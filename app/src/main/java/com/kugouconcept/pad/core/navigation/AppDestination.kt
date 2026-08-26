@@ -29,11 +29,68 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object Favorites : AppDestination {
+        override val route = "my/favorites"
+        override val label = "收藏"
+        override val isTopLevel = false
+    }
+
+    data object RecentPlayback : AppDestination {
+        override val route = "my/recent"
+        override val label = "最近播放"
+        override val isTopLevel = false
+    }
+
+    data object LocalDownload : AppDestination {
+        override val route = "my/local"
+        override val label = "本地 / 下载"
+        override val isTopLevel = false
+    }
+
+    data object PrivateMusicCloud : AppDestination {
+        override val route = "my/cloud"
+        override val label = "私人音乐云盘"
+        override val isTopLevel = false
+    }
+
+    data object ListeningRank : AppDestination {
+        override val route = "my/listening-rank"
+        override val label = "听歌排行"
+        override val isTopLevel = false
+    }
+
+    data object PlaylistDetail : AppDestination {
+        const val playlistIdArgument = "playlistId"
+        const val routePrefix = "my/playlist/"
+
+        override val route = "$routePrefix{$playlistIdArgument}"
+        override val label = "歌单详情"
+        override val isTopLevel = false
+
+        fun routeFor(playlistId: String): String = "$routePrefix$playlistId"
+    }
+
     companion object {
         val topLevelDestinations = listOf(Discover, Library)
-        private val destinations = topLevelDestinations + listOf(FullPlayer, Search)
+        private val destinations = topLevelDestinations + listOf(
+            FullPlayer,
+            Search,
+            Favorites,
+            RecentPlayback,
+            LocalDownload,
+            PrivateMusicCloud,
+            ListeningRank,
+            PlaylistDetail,
+        )
 
-        fun fromRoute(route: String?): AppDestination? =
-            destinations.firstOrNull { it.route == route }
+        fun fromRoute(route: String?): AppDestination? {
+            if (route == null) return null
+            return destinations.firstOrNull { destination ->
+                destination.route == route ||
+                    destination == PlaylistDetail &&
+                    route.startsWith(PlaylistDetail.routePrefix) &&
+                    route.length > PlaylistDetail.routePrefix.length
+            }
+        }
     }
 }

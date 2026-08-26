@@ -7,7 +7,9 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
+import com.kugouconcept.pad.feature.library.FakeMyData
 import com.kugouconcept.pad.feature.library.LibraryScreen
+import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.player.FullPlayerPlaceholderScreen
 import com.kugouconcept.pad.feature.search.SearchPlaceholderScreen
 import com.kugouconcept.pad.playback.PlayerUiState
@@ -27,7 +29,13 @@ fun KcpNavHost(
             DiscoverScreen()
         }
         composable(AppDestination.Library.route) {
-            LibraryScreen()
+            LibraryScreen(
+                onMusicEntryClick = { destination -> navController.navigate(destination.route) },
+                onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
         }
         composable(AppDestination.Search.route) {
             SearchPlaceholderScreen(onBack = navController::navigateUp)
@@ -35,6 +43,31 @@ fun KcpNavHost(
         composable(AppDestination.FullPlayer.route) {
             FullPlayerPlaceholderScreen(
                 playerState = playerState,
+                onBack = navController::navigateUp,
+            )
+        }
+        listOf(
+            AppDestination.Favorites to "账号收藏的音乐会在这里展示。",
+            AppDestination.RecentPlayback to "本设备的播放历史会在这里展示。",
+            AppDestination.LocalDownload to "本设备的本地音乐与下载内容会在这里展示。",
+            AppDestination.PrivateMusicCloud to "账号私人音乐云盘内容会在这里展示。",
+            AppDestination.ListeningRank to "账号最近7天与全部时间的听歌统计会在这里展示。",
+        ).forEach { (destination, message) ->
+            composable(destination.route) {
+                MySecondaryPlaceholderScreen(
+                    title = destination.label,
+                    message = message,
+                    onBack = navController::navigateUp,
+                )
+            }
+        }
+        composable(AppDestination.PlaylistDetail.route) { entry ->
+            val playlist = FakeMyData.playlist(
+                entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument),
+            )
+            MySecondaryPlaceholderScreen(
+                title = playlist?.title ?: AppDestination.PlaylistDetail.label,
+                message = "临时歌单详情 · 最终页面将在后续任务实现。",
                 onBack = navController::navigateUp,
             )
         }

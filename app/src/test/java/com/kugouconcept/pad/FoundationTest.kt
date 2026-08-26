@@ -3,6 +3,8 @@ package com.kugouconcept.pad
 import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
+import com.kugouconcept.pad.feature.library.FakeMyData
+import com.kugouconcept.pad.feature.library.MyMusicSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -23,8 +25,17 @@ class FoundationTest {
         assertEquals(AppDestination.Discover, AppDestination.fromRoute("discover"))
         assertEquals(AppDestination.Library, AppDestination.fromRoute("my"))
         assertEquals(AppDestination.Search, AppDestination.fromRoute("search"))
+        assertEquals(AppDestination.Favorites, AppDestination.fromRoute("my/favorites"))
+        assertEquals(AppDestination.RecentPlayback, AppDestination.fromRoute("my/recent"))
+        assertEquals(AppDestination.LocalDownload, AppDestination.fromRoute("my/local"))
+        assertEquals(AppDestination.PrivateMusicCloud, AppDestination.fromRoute("my/cloud"))
+        assertEquals(AppDestination.ListeningRank, AppDestination.fromRoute("my/listening-rank"))
+        assertEquals(
+            AppDestination.PlaylistDetail,
+            AppDestination.fromRoute("my/playlist/night-cycle"),
+        )
         assertNull(AppDestination.fromRoute("discover/search"))
-        assertNull(AppDestination.fromRoute("my/recent"))
+        assertNull(AppDestination.fromRoute("my/playlist/"))
         assertNull(AppDestination.fromRoute("settings/about"))
     }
 
@@ -46,5 +57,33 @@ class FoundationTest {
             FakeDiscoverData.todaySongs.size,
             FakeDiscoverData.todaySongs.map { it.id }.distinct().size,
         )
+    }
+
+    @Test
+    fun fakeMyData_keepsFourMusicSourcesDistinct() {
+        val entries = FakeMyData.musicEntries
+
+        assertEquals(4, entries.size)
+        assertEquals(entries.size, entries.map { it.id }.distinct().size)
+        assertEquals(MyMusicSource.entries.toSet(), entries.map { it.source }.toSet())
+        assertEquals(
+            "本设备 · 246首",
+            entries.single { it.source == MyMusicSource.DevicePlaybackHistory }.countLabel,
+        )
+        assertEquals(
+            "本设备 · 86首",
+            entries.single { it.source == MyMusicSource.DeviceLocalMedia }.countLabel,
+        )
+    }
+
+    @Test
+    fun fakeMyPlaylists_haveStableUniqueIdsAndUsefulCounts() {
+        val playlists = FakeMyData.playlists
+
+        assertTrue(playlists.isNotEmpty())
+        assertEquals(playlists.size, playlists.map { it.id }.distinct().size)
+        assertTrue(playlists.all { it.songCount > 0 })
+        assertEquals(playlists.first(), FakeMyData.playlist(playlists.first().id))
+        assertNull(FakeMyData.playlist("missing-playlist"))
     }
 }
