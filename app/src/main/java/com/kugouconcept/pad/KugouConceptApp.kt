@@ -26,6 +26,8 @@ import com.kugouconcept.pad.playback.FakePlayerController
 @Composable
 fun KugouConceptApp(
     onQueueRequested: () -> Unit = {},
+    onPlayerMoreRequested: () -> Unit = {},
+    onLyricsRequested: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val playerController = remember {
@@ -76,6 +78,13 @@ fun KugouConceptApp(
             KcpNavHost(
                 navController = navController,
                 playerState = playerState,
+                onPlayerPlayPause = playerController::togglePlayPause,
+                onPlayerPrevious = playerController::playPrevious,
+                onPlayerNext = playerController::playNext,
+                onPlayerRepeat = playerController::cycleRepeatMode,
+                onPlayerQueue = onQueueRequested,
+                onPlayerMore = onPlayerMoreRequested,
+                onPlayerLyrics = onLyricsRequested,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(contentPadding),

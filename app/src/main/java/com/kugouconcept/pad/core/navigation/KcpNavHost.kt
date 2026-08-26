@@ -10,7 +10,7 @@ import com.kugouconcept.pad.feature.discover.DiscoverScreen
 import com.kugouconcept.pad.feature.library.FakeMyData
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
-import com.kugouconcept.pad.feature.player.FullPlayerPlaceholderScreen
+import com.kugouconcept.pad.feature.player.StandardPlayerScreen
 import com.kugouconcept.pad.feature.search.SearchPlaceholderScreen
 import com.kugouconcept.pad.playback.PlayerUiState
 
@@ -18,6 +18,13 @@ import com.kugouconcept.pad.playback.PlayerUiState
 fun KcpNavHost(
     navController: NavHostController,
     playerState: PlayerUiState,
+    onPlayerPlayPause: () -> Unit,
+    onPlayerPrevious: () -> Unit,
+    onPlayerNext: () -> Unit,
+    onPlayerRepeat: () -> Unit,
+    onPlayerQueue: () -> Unit,
+    onPlayerMore: () -> Unit,
+    onPlayerLyrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -41,9 +48,16 @@ fun KcpNavHost(
             SearchPlaceholderScreen(onBack = navController::navigateUp)
         }
         composable(AppDestination.FullPlayer.route) {
-            FullPlayerPlaceholderScreen(
+            StandardPlayerScreen(
                 playerState = playerState,
                 onBack = navController::navigateUp,
+                onMore = onPlayerMore,
+                onLyrics = onPlayerLyrics,
+                onPlayPause = onPlayerPlayPause,
+                onPrevious = onPlayerPrevious,
+                onNext = onPlayerNext,
+                onRepeat = onPlayerRepeat,
+                onQueue = onPlayerQueue,
             )
         }
         listOf(

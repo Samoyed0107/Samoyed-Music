@@ -1,0 +1,511 @@
+package com.kugouconcept.pad.feature.player
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.kugouconcept.pad.core.design.KcpDimensions
+import com.kugouconcept.pad.core.design.KcpRadii
+import com.kugouconcept.pad.core.design.KcpSpacing
+import com.kugouconcept.pad.core.design.KcpTheme
+import com.kugouconcept.pad.core.design.KcpIcon
+import com.kugouconcept.pad.core.design.KcpIconGraphic
+import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.playback.RepeatMode
+
+internal data class PlayerPalette(
+    val sky: Color,
+    val horizon: Color,
+    val water: Color,
+    val glow: Color,
+    val atmosphere: Color,
+)
+
+internal fun playerPaletteFor(song: Song): PlayerPalette {
+    val palettes = listOf(
+        PlayerPalette(
+            sky = Color(0xFFAFD9FA),
+            horizon = Color(0xFFF8D9E4),
+            water = Color(0xFF9DBEEB),
+            glow = Color(0xFFFFF1CB),
+            atmosphere = Color(0xFFC8E9FF),
+        ),
+        PlayerPalette(
+            sky = Color(0xFFC5DDF2),
+            horizon = Color(0xFFE6D8F1),
+            water = Color(0xFFA7C8DC),
+            glow = Color(0xFFFFE4D3),
+            atmosphere = Color(0xFFD7E8F8),
+        ),
+        PlayerPalette(
+            sky = Color(0xFFBFDDE8),
+            horizon = Color(0xFFE7E2D1),
+            water = Color(0xFFA8CFCB),
+            glow = Color(0xFFFFE8C0),
+            atmosphere = Color(0xFFD4EEF0),
+        ),
+        PlayerPalette(
+            sky = Color(0xFFC7CFF0),
+            horizon = Color(0xFFF1D7E4),
+            water = Color(0xFF9EB4D9),
+            glow = Color(0xFFFFE2C7),
+            atmosphere = Color(0xFFDDDDF7),
+        ),
+    )
+    return palettes[(song.id.hashCode() and Int.MAX_VALUE) % palettes.size]
+}
+
+@Composable
+internal fun PlayerAmbientBackground(
+    palette: PlayerPalette,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.fillMaxSize()) {
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFF8FBFF),
+                    palette.atmosphere.copy(alpha = 0.26f),
+                    Color(0xFFFFFAFC),
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+        )
+        drawCircle(
+            color = palette.atmosphere.copy(alpha = 0.18f),
+            radius = size.minDimension * 0.56f,
+            center = Offset(size.width * 0.18f, size.height * 0.20f),
+        )
+        drawCircle(
+            color = palette.horizon.copy(alpha = 0.15f),
+            radius = size.minDimension * 0.48f,
+            center = Offset(size.width * 0.88f, size.height * 0.58f),
+        )
+        drawCircle(
+            color = palette.glow.copy(alpha = 0.12f),
+            radius = size.minDimension * 0.30f,
+            center = Offset(size.width * 0.68f, size.height * 0.22f),
+        )
+    }
+}
+
+@Composable
+internal fun StandardPlayerArtwork(
+    song: Song,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val palette = playerPaletteFor(song)
+    val shape = RoundedCornerShape(KcpRadii.xl)
+    Box(
+        modifier = modifier
+            .size(size)
+            .shadow(
+                elevation = 14.dp,
+                shape = shape,
+                ambientColor = palette.water.copy(alpha = 0.20f),
+                spotColor = palette.water.copy(alpha = 0.24f),
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(palette.sky, palette.horizon, palette.water),
+                ),
+            ),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val horizonY = this.size.height * 0.67f
+            val seed = (song.id.hashCode() and Int.MAX_VALUE) % 7
+
+            drawCircle(
+                color = palette.glow.copy(alpha = 0.92f),
+                radius = this.size.minDimension * 0.026f,
+                center = Offset(this.size.width * 0.50f, horizonY - this.size.height * 0.035f),
+            )
+
+            repeat(8) { index ->
+                val x = this.size.width * (0.10f + index * 0.115f)
+                val y = this.size.height * (0.16f + ((index + seed) % 3) * 0.055f)
+                val cloudRadius = this.size.minDimension * (0.055f + (index % 2) * 0.018f)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.20f),
+                    radius = cloudRadius,
+                    center = Offset(x, y),
+                )
+                drawCircle(
+                    color = palette.horizon.copy(alpha = 0.18f),
+                    radius = cloudRadius * 0.78f,
+                    center = Offset(x + cloudRadius * 0.72f, y + cloudRadius * 0.10f),
+                )
+            }
+
+            drawPath(
+                path = Path().apply {
+                    moveTo(0f, horizonY + this@Canvas.size.height * 0.035f)
+                    lineTo(this@Canvas.size.width * 0.18f, horizonY - this@Canvas.size.height * 0.015f)
+                    lineTo(this@Canvas.size.width * 0.36f, horizonY + this@Canvas.size.height * 0.018f)
+                    lineTo(this@Canvas.size.width * 0.54f, horizonY - this@Canvas.size.height * 0.006f)
+                    lineTo(this@Canvas.size.width, horizonY + this@Canvas.size.height * 0.035f)
+                    lineTo(this@Canvas.size.width, horizonY + this@Canvas.size.height * 0.10f)
+                    lineTo(0f, horizonY + this@Canvas.size.height * 0.10f)
+                    close()
+                },
+                color = Color(0xFF7E9BC4).copy(alpha = 0.20f),
+            )
+
+            repeat(13) { index ->
+                val y = horizonY + this.size.height * (0.045f + index * 0.022f)
+                val inset = this.size.width * ((index + seed) % 4) * 0.025f
+                drawLine(
+                    color = Color.White.copy(alpha = 0.18f + (index % 3) * 0.035f),
+                    start = Offset(inset, y),
+                    end = Offset(this.size.width - inset * 0.6f, y),
+                    strokeWidth = 1.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StandardPlayerProgress(
+    state: PlayerUiState,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+    ) {
+        Text(
+            text = formatPlayerTime(state.currentPositionMs),
+            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            color = KcpTheme.colors.textSecondary,
+        )
+        LinearProgressIndicator(
+            progress = { state.progress },
+            modifier = Modifier
+                .weight(1f)
+                .height(2.dp),
+            color = KcpTheme.colors.accent,
+            trackColor = KcpTheme.colors.divider,
+            strokeCap = StrokeCap.Round,
+        )
+        Text(
+            text = formatPlayerTime(state.durationMs),
+            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            color = KcpTheme.colors.textSecondary,
+        )
+    }
+}
+
+@Composable
+internal fun StandardPlayerControls(
+    state: PlayerUiState,
+    isFavorite: Boolean,
+    onRepeat: () -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onFavorite: () -> Unit,
+    onQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 760.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        StandardPlayerControlButton(
+            icon = StandardPlayerIcon.Repeat,
+            contentDescription = "切换循环模式",
+            stateDescription = when (state.repeatMode) {
+                RepeatMode.ListRepeat -> "列表循环"
+                RepeatMode.SingleRepeat -> "单曲循环"
+            },
+            repeatMode = state.repeatMode,
+            onClick = onRepeat,
+        )
+        StandardPlayerControlButton(
+            icon = StandardPlayerIcon.Previous,
+            contentDescription = "上一首",
+            enabled = state.hasPrevious,
+            onClick = onPrevious,
+        )
+        StandardPlayerControlButton(
+            icon = if (state.isPlaying) StandardPlayerIcon.Pause else StandardPlayerIcon.Play,
+            contentDescription = if (state.isPlaying) "暂停" else "播放",
+            stateDescription = if (state.isPlaying) "正在播放" else "已暂停",
+            prominent = true,
+            onClick = onPlayPause,
+        )
+        StandardPlayerControlButton(
+            icon = StandardPlayerIcon.Next,
+            contentDescription = "下一首",
+            enabled = state.hasNext,
+            onClick = onNext,
+        )
+        StandardPlayerControlButton(
+            icon = StandardPlayerIcon.Favorite,
+            contentDescription = if (isFavorite) "取消收藏" else "收藏",
+            stateDescription = if (isFavorite) "已收藏" else "未收藏",
+            selectedState = isFavorite,
+            onClick = onFavorite,
+        )
+        StandardPlayerControlButton(
+            icon = StandardPlayerIcon.Queue,
+            contentDescription = "播放队列",
+            onClick = onQueue,
+        )
+    }
+}
+
+@Composable
+private fun StandardPlayerControlButton(
+    icon: StandardPlayerIcon,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    prominent: Boolean = false,
+    selectedState: Boolean? = null,
+    stateDescription: String? = null,
+    repeatMode: RepeatMode = RepeatMode.ListRepeat,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .size(if (prominent) 72.dp else 56.dp)
+            .alpha(if (enabled) 1f else 0.34f)
+            .semantics {
+                this.contentDescription = contentDescription
+                selectedState?.let { this.selected = it }
+                stateDescription?.let { this.stateDescription = it }
+            },
+    ) {
+        if (prominent) {
+            Surface(
+                modifier = Modifier.size(68.dp),
+                shape = CircleShape,
+                color = KcpTheme.colors.glassStrong,
+                shadowElevation = 4.dp,
+                tonalElevation = 1.dp,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    StandardPlayerIconGraphic(
+                        icon = icon,
+                        repeatMode = repeatMode,
+                        selected = selectedState == true,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+            }
+        } else {
+            StandardPlayerIconGraphic(
+                icon = icon,
+                repeatMode = repeatMode,
+                selected = selectedState == true,
+                modifier = Modifier.size(27.dp),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PlayerTopAction(
+    graphic: KcpIconGraphic,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.size(52.dp),
+        shape = CircleShape,
+        color = KcpTheme.colors.glassSubtle,
+        shadowElevation = 2.dp,
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics { this.contentDescription = contentDescription },
+        ) {
+            KcpIcon(
+                graphic = graphic,
+                tint = KcpTheme.colors.textPrimary,
+                modifier = Modifier.size(23.dp),
+            )
+        }
+    }
+}
+
+private enum class StandardPlayerIcon {
+    Repeat,
+    Previous,
+    Play,
+    Pause,
+    Next,
+    Favorite,
+    Queue,
+}
+
+@Composable
+private fun StandardPlayerIconGraphic(
+    icon: StandardPlayerIcon,
+    repeatMode: RepeatMode,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val iconColor = if (selected) KcpTheme.colors.accent else KcpTheme.colors.textPrimary
+    val accentColor = KcpTheme.colors.accent
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val strokeWidth = 2.2.dp.toPx()
+
+            when (icon) {
+                StandardPlayerIcon.Repeat -> {
+                    drawLine(iconColor, Offset(w * 0.22f, h * 0.34f), Offset(w * 0.75f, h * 0.34f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.23f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.45f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.78f, h * 0.66f), Offset(w * 0.25f, h * 0.66f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.25f, h * 0.66f), Offset(w * 0.36f, h * 0.55f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.25f, h * 0.66f), Offset(w * 0.36f, h * 0.77f), strokeWidth, StrokeCap.Round)
+                }
+
+                StandardPlayerIcon.Previous -> {
+                    drawLine(iconColor, Offset(w * 0.23f, h * 0.22f), Offset(w * 0.23f, h * 0.78f), strokeWidth, StrokeCap.Round)
+                    drawPath(
+                        Path().apply {
+                            moveTo(w * 0.74f, h * 0.22f)
+                            lineTo(w * 0.31f, h * 0.50f)
+                            lineTo(w * 0.74f, h * 0.78f)
+                            close()
+                        },
+                        color = iconColor,
+                    )
+                }
+
+                StandardPlayerIcon.Play -> drawPath(
+                    Path().apply {
+                        moveTo(w * 0.31f, h * 0.20f)
+                        lineTo(w * 0.80f, h * 0.50f)
+                        lineTo(w * 0.31f, h * 0.80f)
+                        close()
+                    },
+                    color = accentColor,
+                )
+
+                StandardPlayerIcon.Pause -> {
+                    drawRoundRect(
+                        color = accentColor,
+                        topLeft = Offset(w * 0.29f, h * 0.20f),
+                        size = Size(w * 0.15f, h * 0.60f),
+                        cornerRadius = CornerRadius(w * 0.05f),
+                    )
+                    drawRoundRect(
+                        color = accentColor,
+                        topLeft = Offset(w * 0.57f, h * 0.20f),
+                        size = Size(w * 0.15f, h * 0.60f),
+                        cornerRadius = CornerRadius(w * 0.05f),
+                    )
+                }
+
+                StandardPlayerIcon.Next -> {
+                    drawPath(
+                        Path().apply {
+                            moveTo(w * 0.26f, h * 0.22f)
+                            lineTo(w * 0.69f, h * 0.50f)
+                            lineTo(w * 0.26f, h * 0.78f)
+                            close()
+                        },
+                        color = iconColor,
+                    )
+                    drawLine(iconColor, Offset(w * 0.77f, h * 0.22f), Offset(w * 0.77f, h * 0.78f), strokeWidth, StrokeCap.Round)
+                }
+
+                StandardPlayerIcon.Favorite -> {
+                    val heart = Path().apply {
+                        moveTo(w * 0.50f, h * 0.82f)
+                        cubicTo(w * 0.43f, h * 0.75f, w * 0.17f, h * 0.58f, w * 0.17f, h * 0.34f)
+                        cubicTo(w * 0.17f, h * 0.17f, w * 0.38f, h * 0.10f, w * 0.50f, h * 0.29f)
+                        cubicTo(w * 0.62f, h * 0.10f, w * 0.83f, h * 0.17f, w * 0.83f, h * 0.34f)
+                        cubicTo(w * 0.83f, h * 0.58f, w * 0.57f, h * 0.75f, w * 0.50f, h * 0.82f)
+                        close()
+                    }
+                    drawPath(
+                        path = heart,
+                        color = iconColor,
+                        style = if (selected) androidx.compose.ui.graphics.drawscope.Fill else Stroke(width = strokeWidth),
+                    )
+                }
+
+                StandardPlayerIcon.Queue -> {
+                    listOf(0.28f, 0.50f, 0.72f).forEach { y ->
+                        drawLine(
+                            color = iconColor,
+                            start = Offset(w * 0.22f, h * y),
+                            end = Offset(w * 0.80f, h * y),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (icon == StandardPlayerIcon.Repeat && repeatMode == RepeatMode.SingleRepeat) {
+            Text(
+                text = "1",
+                color = iconColor,
+                fontWeight = FontWeight.Bold,
+                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
+internal fun formatPlayerTime(milliseconds: Long): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0L) / 1_000L
+    return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
