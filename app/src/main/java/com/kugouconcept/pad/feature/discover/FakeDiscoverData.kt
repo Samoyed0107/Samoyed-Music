@@ -1,7 +1,15 @@
 package com.kugouconcept.pad.feature.discover
 
 import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.core.model.FakePlaylistCatalog
+import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
+
+sealed interface DiscoverTarget {
+    data class Song(val songId: String) : DiscoverTarget
+    data class Playlist(val playlistId: String) : DiscoverTarget
+    data object None : DiscoverTarget
+}
 
 data class HeroRecommendation(
     val id: String,
@@ -9,15 +17,18 @@ data class HeroRecommendation(
     val title: String,
     val subtitle: String,
     val artworkStyle: DiscoverArtworkStyle,
+    val target: DiscoverTarget,
 )
 
 data class DiscoverRecommendation(
-    val id: String,
-    val title: String,
-    val subtitle: String,
+    val playlist: PlaylistSummary,
     val playCountLabel: String,
     val artworkStyle: DiscoverArtworkStyle,
-)
+) {
+    val id: String get() = playlist.id
+    val title: String get() = playlist.title
+    val subtitle: String get() = playlist.description.orEmpty()
+}
 
 enum class DiscoverArtworkStyle {
     Coast,
@@ -39,6 +50,7 @@ object FakeDiscoverData {
             title = "海风与日落漫游指南",
             subtitle = "在温柔的旋律里，找回松弛的自己",
             artworkStyle = DiscoverArtworkStyle.Coast,
+            target = DiscoverTarget.None,
         ),
         HeroRecommendation(
             id = "hero-blue-hour",
@@ -46,6 +58,7 @@ object FakeDiscoverData {
             title = "世界的尽头是温柔",
             subtitle = "房东的猫",
             artworkStyle = DiscoverArtworkStyle.BlueHour,
+            target = DiscoverTarget.None,
         ),
         HeroRecommendation(
             id = "hero-lotus",
@@ -53,6 +66,7 @@ object FakeDiscoverData {
             title = "一念花开",
             subtitle = "任素汐",
             artworkStyle = DiscoverArtworkStyle.Lotus,
+            target = DiscoverTarget.None,
         ),
     )
 
@@ -73,46 +87,39 @@ object FakeDiscoverData {
 
     val recommendations = listOf(
         DiscoverRecommendation(
-            id = "playlist-healing",
-            title = "治愈时光",
-            subtitle = "温柔旋律，抚慰心灵",
+            playlist = requiredPlaylist("playlist-healing"),
             playCountLabel = "325万",
             artworkStyle = DiscoverArtworkStyle.Greenhouse,
         ),
         DiscoverRecommendation(
-            id = "playlist-tavern",
-            title = "民谣小酒馆",
-            subtitle = "故事与酒都配晚风",
+            playlist = requiredPlaylist("playlist-tavern"),
             playCountLabel = "198万",
             artworkStyle = DiscoverArtworkStyle.Lounge,
         ),
         DiscoverRecommendation(
-            id = "playlist-city-pop",
-            title = "City Pop 探索计划",
-            subtitle = "微醺浪漫 · 都市心动",
+            playlist = requiredPlaylist("playlist-city-pop"),
             playCountLabel = "256万",
             artworkStyle = DiscoverArtworkStyle.City,
         ),
         DiscoverRecommendation(
-            id = "playlist-night",
-            title = "夜晚独处指南",
-            subtitle = "在音乐里安放情绪",
+            playlist = requiredPlaylist("playlist-night"),
             playCountLabel = "182万",
             artworkStyle = DiscoverArtworkStyle.Midnight,
         ),
         DiscoverRecommendation(
-            id = "playlist-headphones",
-            title = "耳机里的私藏浪漫",
-            subtitle = "心动旋律 · 循环播放",
+            playlist = requiredPlaylist("playlist-headphones"),
             playCountLabel = "312万",
             artworkStyle = DiscoverArtworkStyle.Lavender,
         ),
         DiscoverRecommendation(
-            id = "playlist-classic",
-            title = "国风古韵",
-            subtitle = "穿越千年的诗意旋律",
+            playlist = requiredPlaylist("playlist-classic"),
             playCountLabel = "287万",
             artworkStyle = DiscoverArtworkStyle.Mist,
         ),
     )
+
+    private fun requiredPlaylist(playlistId: String): PlaylistSummary =
+        checkNotNull(FakePlaylistCatalog.playlist(playlistId)) {
+            "Missing fake Discover playlist: $playlistId"
+        }
 }

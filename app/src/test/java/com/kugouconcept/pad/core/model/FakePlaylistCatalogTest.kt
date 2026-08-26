@@ -1,0 +1,38 @@
+package com.kugouconcept.pad.core.model
+
+import com.kugouconcept.pad.feature.discover.FakeDiscoverData
+import com.kugouconcept.pad.feature.discover.DiscoverTarget
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class FakePlaylistCatalogTest {
+    @Test
+    fun personalPlaylistIdsResolveThroughSharedCatalog() {
+        FakePlaylistCatalog.personalPlaylists.forEach { playlist ->
+            assertEquals(playlist, FakePlaylistCatalog.playlist(playlist.id))
+            assertEquals(PlaylistOrigin.PersonalLibrary, playlist.origin)
+        }
+    }
+
+    @Test
+    fun discoverRecommendationIdsAreValidUniqueAndResolveThroughSharedCatalog() {
+        val recommendations = FakeDiscoverData.recommendations
+        val ids = recommendations.map { it.playlist.id }
+
+        assertTrue(ids.all(String::isNotBlank))
+        assertEquals(ids.size, ids.distinct().size)
+        recommendations.forEach { recommendation ->
+            assertEquals(
+                recommendation.playlist,
+                FakePlaylistCatalog.playlist(recommendation.playlist.id),
+            )
+            assertEquals(PlaylistOrigin.DiscoverRecommendation, recommendation.playlist.origin)
+        }
+    }
+
+    @Test
+    fun promotionalHeroesUseExplicitNoneTargetsUntilSemanticsAreKnown() {
+        assertTrue(FakeDiscoverData.heroRecommendations.all { it.target == DiscoverTarget.None })
+    }
+}

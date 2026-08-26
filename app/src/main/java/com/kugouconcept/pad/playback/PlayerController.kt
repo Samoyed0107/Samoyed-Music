@@ -39,6 +39,7 @@ data class PlayerUiState(
 interface PlayerController {
     val state: PlayerUiState
 
+    fun playQueue(songs: List<Song>, startIndex: Int)
     fun togglePlayPause()
     fun playPrevious()
     fun playNext()
@@ -67,6 +68,19 @@ class FakePlayerController(
         ),
     )
         private set
+
+    override fun playQueue(songs: List<Song>, startIndex: Int) {
+        if (songs.isEmpty()) return
+
+        val queue = songs.toList()
+        state = playerStateFor(
+            queue = queue,
+            queueIndex = startIndex.coerceIn(queue.indices),
+            positionMs = 0L,
+            isPlaying = true,
+            repeatMode = state.repeatMode,
+        )
+    }
 
     override fun togglePlayPause() {
         if (state.currentSong == null) return

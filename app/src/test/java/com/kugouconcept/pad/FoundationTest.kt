@@ -1,6 +1,7 @@
 package com.kugouconcept.pad
 
 import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
 import com.kugouconcept.pad.feature.library.FakeMyData
@@ -32,10 +33,11 @@ class FoundationTest {
         assertEquals(AppDestination.ListeningRank, AppDestination.fromRoute("my/listening-rank"))
         assertEquals(
             AppDestination.PlaylistDetail,
-            AppDestination.fromRoute("my/playlist/night-cycle"),
+            AppDestination.fromRoute("playlist/night-cycle"),
         )
         assertNull(AppDestination.fromRoute("discover/search"))
-        assertNull(AppDestination.fromRoute("my/playlist/"))
+        assertNull(AppDestination.fromRoute("playlist/"))
+        assertNull(AppDestination.fromRoute("my/playlist/night-cycle"))
         assertNull(AppDestination.fromRoute("settings/about"))
     }
 
@@ -82,8 +84,8 @@ class FoundationTest {
 
         assertTrue(playlists.isNotEmpty())
         assertEquals(playlists.size, playlists.map { it.id }.distinct().size)
-        assertTrue(playlists.all { it.songCount > 0 })
-        assertEquals(playlists.first(), FakeMyData.playlist(playlists.first().id))
-        assertNull(FakeMyData.playlist("missing-playlist"))
+        assertTrue(playlists.all { (it.songCount ?: 0) > 0 })
+        assertEquals(playlists.first(), FakePlaylistCatalog.playlist(playlists.first().id))
+        assertNull(FakePlaylistCatalog.playlist("missing-playlist"))
     }
 }

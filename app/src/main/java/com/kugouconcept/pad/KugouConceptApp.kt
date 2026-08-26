@@ -20,6 +20,8 @@ import com.kugouconcept.pad.core.navigation.navigateToFullPlayer
 import com.kugouconcept.pad.core.navigation.navigateToSearch
 import com.kugouconcept.pad.core.navigation.navigateToTopLevel
 import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
 import com.kugouconcept.pad.playback.FakePlayerController
 
@@ -28,6 +30,8 @@ fun KugouConceptApp(
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
     onLyricsRequested: () -> Unit = {},
+    onSongOverflowRequested: (Song) -> Unit = {},
+    onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
 ) {
     val navController = rememberNavController()
     val playerController = remember {
@@ -78,6 +82,7 @@ fun KugouConceptApp(
             KcpNavHost(
                 navController = navController,
                 playerState = playerState,
+                onPlayerPlayQueue = playerController::playQueue,
                 onPlayerPlayPause = playerController::togglePlayPause,
                 onPlayerPrevious = playerController::playPrevious,
                 onPlayerNext = playerController::playNext,
@@ -85,6 +90,8 @@ fun KugouConceptApp(
                 onPlayerQueue = onQueueRequested,
                 onPlayerMore = onPlayerMoreRequested,
                 onPlayerLyrics = onLyricsRequested,
+                onDiscoverSongOverflow = onSongOverflowRequested,
+                onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(contentPadding),

@@ -51,6 +51,7 @@ import com.kugouconcept.pad.core.design.KcpIconGraphic
 import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
+import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.navigation.AppDestination
 
 private val FourColumnBreakpoint = 960.dp
@@ -61,7 +62,7 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     onMusicEntryClick: (AppDestination) -> Unit = {},
     onListeningRankClick: () -> Unit = {},
-    onPlaylistClick: (UserPlaylistSummary) -> Unit = {},
+    onPlaylistClick: (PlaylistSummary) -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
     onSortPlaylists: () -> Unit = {},
 ) {
@@ -465,8 +466,8 @@ private fun PlaylistAction(
 
 @Composable
 private fun PlaylistList(
-    playlists: List<UserPlaylistSummary>,
-    onPlaylistClick: (UserPlaylistSummary) -> Unit,
+    playlists: List<PlaylistSummary>,
+    onPlaylistClick: (PlaylistSummary) -> Unit,
 ) {
     KcpGlassSurface(
         level = GlassLevel.Level1,
@@ -492,7 +493,7 @@ private fun PlaylistList(
 
 @Composable
 private fun PlaylistRow(
-    playlist: UserPlaylistSummary,
+    playlist: PlaylistSummary,
     onClick: () -> Unit,
 ) {
     Row(
@@ -508,7 +509,7 @@ private fun PlaylistRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
     ) {
-        PlaylistArtwork(style = playlist.artworkStyle)
+        PlaylistArtwork(style = FakeMyData.playlistArtworkStyle(playlist.id))
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(1.dp),

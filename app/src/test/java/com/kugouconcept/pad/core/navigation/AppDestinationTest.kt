@@ -1,0 +1,27 @@
+package com.kugouconcept.pad.core.navigation
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class AppDestinationTest {
+    @Test
+    fun playlistDetail_buildsAndParsesSourceNeutralRoute() {
+        val route = AppDestination.PlaylistDetail.routeFor("playlist-healing")
+
+        assertEquals("playlist/playlist-healing", route)
+        assertEquals("playlist-healing", AppDestination.PlaylistDetail.playlistIdFromRoute(route))
+        assertEquals(AppDestination.PlaylistDetail, AppDestination.fromRoute(route))
+    }
+
+    @Test
+    fun playlistDetail_rejectsLegacyAndInvalidRoutes() {
+        assertNull(AppDestination.PlaylistDetail.playlistIdFromRoute("my/playlist/night-cycle"))
+        assertNull(AppDestination.PlaylistDetail.playlistIdFromRoute("playlist/"))
+        assertNull(AppDestination.PlaylistDetail.playlistIdFromRoute("playlist/a/b"))
+        assertThrows(IllegalArgumentException::class.java) {
+            AppDestination.PlaylistDetail.routeFor("")
+        }
+    }
+}

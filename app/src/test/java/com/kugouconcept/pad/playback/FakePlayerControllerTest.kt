@@ -1,6 +1,7 @@
 package com.kugouconcept.pad.playback
 
 import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.feature.discover.FakeDiscoverData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,5 +68,49 @@ class FakePlayerControllerTest {
 
         controller.cycleRepeatMode()
         assertEquals(RepeatMode.ListRepeat, controller.state.repeatMode)
+    }
+
+    @Test
+    fun playQueue_replacesQueueStartsTappedSongAndResetsPosition() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialPositionMs = 92_000L,
+            initiallyPlaying = false,
+        )
+        val replacementQueue = FakeDiscoverData.todaySongs
+
+        controller.playQueue(replacementQueue, startIndex = 2)
+
+        assertEquals(replacementQueue, controller.state.queue)
+        assertEquals(2, controller.state.currentQueueIndex)
+        assertEquals(replacementQueue[2], controller.state.currentSong)
+        assertEquals(0L, controller.state.currentPositionMs)
+        assertTrue(controller.state.isPlaying)
+
+        controller.playPrevious()
+        assertEquals(replacementQueue[1], controller.state.currentSong)
+        controller.playNext()
+        assertEquals(replacementQueue[2], controller.state.currentSong)
+    }
+
+    @Test
+    fun playQueue_ignoresEmptyQueueAndClampsInvalidIndices() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 1,
+            initialPositionMs = 12_000L,
+        )
+        val stateBeforeEmptyQueue = controller.state
+
+        controller.playQueue(emptyList(), startIndex = 10)
+
+        assertEquals(stateBeforeEmptyQueue, controller.state)
+
+        val replacementQueue = FakeMusicData.songs.take(3)
+        controller.playQueue(replacementQueue, startIndex = -4)
+        assertEquals(replacementQueue.first(), controller.state.currentSong)
+
+        controller.playQueue(replacementQueue, startIndex = 99)
+        assertEquals(replacementQueue.last(), controller.state.currentSong)
     }
 }

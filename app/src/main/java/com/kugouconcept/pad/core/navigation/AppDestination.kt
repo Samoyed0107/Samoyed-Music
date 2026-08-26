@@ -61,13 +61,24 @@ sealed interface AppDestination {
 
     data object PlaylistDetail : AppDestination {
         const val playlistIdArgument = "playlistId"
-        const val routePrefix = "my/playlist/"
+        const val routePrefix = "playlist/"
 
         override val route = "$routePrefix{$playlistIdArgument}"
         override val label = "歌单详情"
         override val isTopLevel = false
 
-        fun routeFor(playlistId: String): String = "$routePrefix$playlistId"
+        fun routeFor(playlistId: String): String {
+            require(playlistId.isNotBlank() && '/' !in playlistId) {
+                "Playlist ID must be a non-blank route segment"
+            }
+            return "$routePrefix$playlistId"
+        }
+
+        fun playlistIdFromRoute(route: String?): String? {
+            if (route == null || !route.startsWith(routePrefix)) return null
+            return route.removePrefix(routePrefix)
+                .takeIf { it.isNotBlank() && '/' !in it && it != "{$playlistIdArgument}" }
+        }
     }
 
     companion object {
@@ -88,8 +99,7 @@ sealed interface AppDestination {
             return destinations.firstOrNull { destination ->
                 destination.route == route ||
                     destination == PlaylistDetail &&
-                    route.startsWith(PlaylistDetail.routePrefix) &&
-                    route.length > PlaylistDetail.routePrefix.length
+                    PlaylistDetail.playlistIdFromRoute(route) != null
             }
         }
     }

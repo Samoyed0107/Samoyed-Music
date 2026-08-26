@@ -6,8 +6,11 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.kugouconcept.pad.core.model.FakePlaylistCatalog
+import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
-import com.kugouconcept.pad.feature.library.FakeMyData
+import com.kugouconcept.pad.feature.discover.FakeDiscoverData
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
@@ -18,6 +21,7 @@ import com.kugouconcept.pad.playback.PlayerUiState
 fun KcpNavHost(
     navController: NavHostController,
     playerState: PlayerUiState,
+    onPlayerPlayQueue: (List<Song>, Int) -> Unit,
     onPlayerPlayPause: () -> Unit,
     onPlayerPrevious: () -> Unit,
     onPlayerNext: () -> Unit,
@@ -25,6 +29,8 @@ fun KcpNavHost(
     onPlayerQueue: () -> Unit,
     onPlayerMore: () -> Unit,
     onPlayerLyrics: () -> Unit,
+    onDiscoverSongOverflow: (Song) -> Unit,
+    onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -33,7 +39,16 @@ fun KcpNavHost(
         modifier = modifier,
     ) {
         composable(AppDestination.Discover.route) {
-            DiscoverScreen()
+            DiscoverScreen(
+                onHeroClick = onDiscoverHeroTarget,
+                onRecommendedSongClick = { startIndex ->
+                    onPlayerPlayQueue(FakeDiscoverData.todaySongs, startIndex)
+                },
+                onSongOverflow = onDiscoverSongOverflow,
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
         }
         composable(AppDestination.Library.route) {
             LibraryScreen(
@@ -76,7 +91,7 @@ fun KcpNavHost(
             }
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
-            val playlist = FakeMyData.playlist(
+            val playlist = FakePlaylistCatalog.playlist(
                 entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument),
             )
             MySecondaryPlaceholderScreen(

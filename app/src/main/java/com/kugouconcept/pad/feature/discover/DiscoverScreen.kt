@@ -46,6 +46,7 @@ import com.kugouconcept.pad.core.design.KcpIconGraphic
 import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
+import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
 
 private val HeroExpandedBreakpoint = 1_000.dp
@@ -55,8 +56,10 @@ private val SongGridBreakpoint = 780.dp
 @Composable
 fun DiscoverScreen(
     modifier: Modifier = Modifier,
-    onHeroPlay: (HeroRecommendation) -> Unit = {},
+    onHeroClick: (DiscoverTarget) -> Unit = {},
+    onRecommendedSongClick: (Int) -> Unit = {},
     onSongOverflow: (Song) -> Unit = {},
+    onPlaylistClick: (PlaylistSummary) -> Unit = {},
     onSeeMore: () -> Unit = {},
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -77,7 +80,7 @@ fun DiscoverScreen(
                 item(key = "discover-heroes") {
                     DiscoverHeroLayout(
                         recommendations = FakeDiscoverData.heroRecommendations,
-                        onPlay = onHeroPlay,
+                        onTarget = onHeroClick,
                     )
                 }
                 item(key = "today-gap") {
@@ -90,6 +93,7 @@ fun DiscoverScreen(
                     Spacer(modifier = Modifier.height(KcpSpacing.sm))
                     TodayRecommendations(
                         songs = FakeDiscoverData.todaySongs,
+                        onSongClick = onRecommendedSongClick,
                         onOverflow = onSongOverflow,
                     )
                 }
@@ -105,7 +109,10 @@ fun DiscoverScreen(
                 }
                 item(key = "for-you-content") {
                     Spacer(modifier = Modifier.height(KcpSpacing.sm))
-                    RecommendationRow(FakeDiscoverData.recommendations)
+                    RecommendationRow(
+                        recommendations = FakeDiscoverData.recommendations,
+                        onPlaylistClick = onPlaylistClick,
+                    )
                 }
             }
         }
@@ -154,7 +161,7 @@ private fun DiscoverHeader() {
 @Composable
 private fun DiscoverHeroLayout(
     recommendations: List<HeroRecommendation>,
-    onPlay: (HeroRecommendation) -> Unit,
+    onTarget: (DiscoverTarget) -> Unit,
 ) {
     if (recommendations.size < 3) return
 
@@ -170,7 +177,7 @@ private fun DiscoverHeroLayout(
                     DiscoverHeroCard(
                         recommendation = recommendations[0],
                         dominant = true,
-                        onPlay = onPlay,
+                        onTarget = onTarget,
                         modifier = Modifier
                             .weight(2.06f)
                             .fillMaxHeight(),
@@ -178,7 +185,7 @@ private fun DiscoverHeroLayout(
                     DiscoverHeroCard(
                         recommendation = recommendations[1],
                         dominant = false,
-                        onPlay = onPlay,
+                        onTarget = onTarget,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -186,7 +193,7 @@ private fun DiscoverHeroLayout(
                     DiscoverHeroCard(
                         recommendation = recommendations[2],
                         dominant = false,
-                        onPlay = onPlay,
+                        onTarget = onTarget,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -199,7 +206,7 @@ private fun DiscoverHeroLayout(
                     DiscoverHeroCard(
                         recommendation = recommendations[0],
                         dominant = true,
-                        onPlay = onPlay,
+                        onTarget = onTarget,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(218.dp),
@@ -214,7 +221,7 @@ private fun DiscoverHeroLayout(
                             DiscoverHeroCard(
                                 recommendation = recommendation,
                                 dominant = false,
-                                onPlay = onPlay,
+                                onTarget = onTarget,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight(),
@@ -230,7 +237,7 @@ private fun DiscoverHeroLayout(
                         DiscoverHeroCard(
                             recommendation = recommendation,
                             dominant = index == 0,
-                            onPlay = onPlay,
+                            onTarget = onTarget,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(if (index == 0) 204.dp else 172.dp),
@@ -246,11 +253,25 @@ private fun DiscoverHeroLayout(
 private fun DiscoverHeroCard(
     recommendation: HeroRecommendation,
     dominant: Boolean,
-    onPlay: (HeroRecommendation) -> Unit,
+    onTarget: (DiscoverTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = artworkPalette(recommendation.artworkStyle)
     val shape = RoundedCornerShape(KcpRadii.lg)
+    val actionContentDescription = heroActionContentDescription(
+        target = recommendation.target,
+        title = recommendation.title,
+    )
+    val actionModifier = if (actionContentDescription != null) {
+        Modifier
+            .clickable(role = Role.Button) { onTarget(recommendation.target) }
+            .semantics {
+                role = Role.Button
+                contentDescription = actionContentDescription
+            }
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier
@@ -321,11 +342,7 @@ private fun DiscoverHeroCard(
                 .padding(KcpSpacing.md)
                 .size(KcpDimensions.minimumTouchTarget)
                 .clip(CircleShape)
-                .clickable(role = Role.Button) { onPlay(recommendation) }
-                .semantics {
-                    role = Role.Button
-                    contentDescription = "播放${recommendation.title}"
-                },
+                .then(actionModifier),
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -343,6 +360,15 @@ private fun DiscoverHeroCard(
             }
         }
     }
+}
+
+internal fun heroActionContentDescription(
+    target: DiscoverTarget,
+    title: String,
+): String? = when (target) {
+    is DiscoverTarget.Song -> "播放$title"
+    is DiscoverTarget.Playlist -> "打开歌单$title"
+    DiscoverTarget.None -> null
 }
 
 @Composable
@@ -394,30 +420,40 @@ private fun DiscoverSectionHeader(
 @Composable
 private fun TodayRecommendations(
     songs: List<Song>,
+    onSongClick: (Int) -> Unit,
     onOverflow: (Song) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val indexedSongs = songs.withIndex().toList()
         if (maxWidth >= SongGridBreakpoint) {
             val splitIndex = (songs.size + 1) / 2
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxl),
             ) {
-                listOf(songs.take(splitIndex), songs.drop(splitIndex)).forEach { columnSongs ->
+                listOf(indexedSongs.take(splitIndex), indexedSongs.drop(splitIndex)).forEach { columnSongs ->
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
                     ) {
-                        columnSongs.forEach { song ->
-                            RecommendedSongRow(song = song, onOverflow = onOverflow)
+                        columnSongs.forEach { indexedSong ->
+                            RecommendedSongRow(
+                                song = indexedSong.value,
+                                onClick = { onSongClick(indexedSong.index) },
+                                onOverflow = onOverflow,
+                            )
                         }
                     }
                 }
             }
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs)) {
-                songs.forEach { song ->
-                    RecommendedSongRow(song = song, onOverflow = onOverflow)
+                indexedSongs.forEach { indexedSong ->
+                    RecommendedSongRow(
+                        song = indexedSong.value,
+                        onClick = { onSongClick(indexedSong.index) },
+                        onOverflow = onOverflow,
+                    )
                 }
             }
         }
@@ -427,6 +463,7 @@ private fun TodayRecommendations(
 @Composable
 private fun RecommendedSongRow(
     song: Song,
+    onClick: () -> Unit,
     onOverflow: (Song) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -436,6 +473,11 @@ private fun RecommendedSongRow(
             .height(58.dp)
             .clip(RoundedCornerShape(KcpRadii.sm))
             .background(KcpTheme.colors.surface.copy(alpha = 0.38f))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "播放${song.title}，${song.artist}"
+            }
             .padding(start = KcpSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
@@ -518,7 +560,10 @@ private fun SongArtwork(song: Song) {
 }
 
 @Composable
-private fun RecommendationRow(recommendations: List<DiscoverRecommendation>) {
+private fun RecommendationRow(
+    recommendations: List<DiscoverRecommendation>,
+    onPlaylistClick: (PlaylistSummary) -> Unit,
+) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val gap = KcpSpacing.sm
         val cardWidth = if (maxWidth >= KcpDimensions.expandedWindowWidth) {
@@ -539,6 +584,7 @@ private fun RecommendationRow(recommendations: List<DiscoverRecommendation>) {
             ) { recommendation ->
                 RecommendationCard(
                     recommendation = recommendation,
+                    onClick = { onPlaylistClick(recommendation.playlist) },
                     modifier = Modifier
                         .width(cardWidth)
                         .fillMaxHeight(),
@@ -551,13 +597,19 @@ private fun RecommendationRow(recommendations: List<DiscoverRecommendation>) {
 @Composable
 private fun RecommendationCard(
     recommendation: DiscoverRecommendation,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = artworkPalette(recommendation.artworkStyle)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(KcpRadii.md))
-            .background(Brush.linearGradient(palette.gradient)),
+            .background(Brush.linearGradient(palette.gradient))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "打开歌单${recommendation.title}"
+            },
     ) {
         AtmosphericArtwork(
             style = recommendation.artworkStyle,

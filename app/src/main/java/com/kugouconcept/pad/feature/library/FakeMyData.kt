@@ -1,5 +1,7 @@
 package com.kugouconcept.pad.feature.library
 
+import com.kugouconcept.pad.core.model.FakePlaylistCatalog
+
 data class MyIdentity(
     val nickname: String,
     val levelLabel: String,
@@ -35,14 +37,6 @@ data class MyMusicEntry(
 data class ListeningRankSummary(
     val title: String,
     val summary: String,
-)
-
-data class UserPlaylistSummary(
-    val id: String,
-    val title: String,
-    val songCount: Int,
-    val description: String?,
-    val artworkStyle: MyArtworkStyle,
 )
 
 object FakeMyData {
@@ -88,50 +82,17 @@ object FakeMyData {
         summary = "最近7天听了 36 首 · 查看全部时间统计",
     )
 
-    val playlists = listOf(
-        UserPlaylistSummary(
-            id = "favorite-moments",
-            title = "我喜欢的音乐",
-            songCount = 128,
-            description = "记录你的喜好",
-            artworkStyle = MyArtworkStyle.CloudDay,
-        ),
-        UserPlaylistSummary(
-            id = "night-cycle",
-            title = "夜晚循环",
-            songCount = 56,
-            description = "夜深人静的陪伴",
-            artworkStyle = MyArtworkStyle.Moon,
-        ),
-        UserPlaylistSummary(
-            id = "on-the-way",
-            title = "通勤路上",
-            songCount = 42,
-            description = "轻松出行",
-            artworkStyle = MyArtworkStyle.Transit,
-        ),
-        UserPlaylistSummary(
-            id = "focus-study",
-            title = "安静学习",
-            songCount = 67,
-            description = "专注提升",
-            artworkStyle = MyArtworkStyle.Study,
-        ),
-        UserPlaylistSummary(
-            id = "chinese-romance",
-            title = "华语收藏",
-            songCount = 93,
-            description = "经典华语",
-            artworkStyle = MyArtworkStyle.Sunset,
-        ),
-        UserPlaylistSummary(
-            id = "light-music",
-            title = "轻音乐",
-            songCount = 37,
-            description = "放松心情",
-            artworkStyle = MyArtworkStyle.Bloom,
-        ),
+    val playlists = FakePlaylistCatalog.personalPlaylists
+
+    private val playlistArtworkStyles = mapOf(
+        "favorite-moments" to MyArtworkStyle.CloudDay,
+        "night-cycle" to MyArtworkStyle.Moon,
+        "on-the-way" to MyArtworkStyle.Transit,
+        "focus-study" to MyArtworkStyle.Study,
+        "chinese-romance" to MyArtworkStyle.Sunset,
+        "light-music" to MyArtworkStyle.Bloom,
     )
 
-    fun playlist(id: String?): UserPlaylistSummary? = playlists.firstOrNull { it.id == id }
+    fun playlistArtworkStyle(playlistId: String): MyArtworkStyle =
+        playlistArtworkStyles.getValue(playlistId)
 }
