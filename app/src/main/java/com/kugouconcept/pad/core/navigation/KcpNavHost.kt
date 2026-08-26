@@ -9,6 +9,7 @@ import androidx.navigation.compose.composable
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.player.FullPlayerPlaceholderScreen
+import com.kugouconcept.pad.feature.search.SearchPlaceholderScreen
 import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
@@ -28,6 +29,9 @@ fun KcpNavHost(
         composable(AppDestination.Library.route) {
             LibraryScreen()
         }
+        composable(AppDestination.Search.route) {
+            SearchPlaceholderScreen(onBack = navController::navigateUp)
+        }
         composable(AppDestination.FullPlayer.route) {
             FullPlayerPlaceholderScreen(
                 playerState = playerState,
@@ -39,6 +43,12 @@ fun KcpNavHost(
 
 fun NavHostController.navigateToFullPlayer() {
     navigate(AppDestination.FullPlayer.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToSearch() {
+    navigate(AppDestination.Search.route) {
         launchSingleTop = true
     }
 }

@@ -23,9 +23,15 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object Search : AppDestination {
+        override val route = "search"
+        override val label = "搜索"
+        override val isTopLevel = false
+    }
+
     companion object {
         val topLevelDestinations = listOf(Discover, Library)
-        private val destinations = topLevelDestinations + FullPlayer
+        private val destinations = topLevelDestinations + listOf(FullPlayer, Search)
 
         fun fromRoute(route: String?): AppDestination? =
             destinations.firstOrNull { it.route == route }
