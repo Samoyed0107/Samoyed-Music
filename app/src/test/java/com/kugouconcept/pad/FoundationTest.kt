@@ -26,6 +26,8 @@ class FoundationTest {
         assertEquals(AppDestination.Discover, AppDestination.fromRoute("discover"))
         assertEquals(AppDestination.Library, AppDestination.fromRoute("my"))
         assertEquals(AppDestination.Search, AppDestination.fromRoute("search"))
+        assertEquals(AppDestination.FullPlayer, AppDestination.fromRoute("player/full"))
+        assertEquals(AppDestination.ImmersiveLyrics, AppDestination.fromRoute("player/lyrics"))
         assertEquals(AppDestination.Favorites, AppDestination.fromRoute("my/favorites"))
         assertEquals(AppDestination.RecentPlayback, AppDestination.fromRoute("my/recent"))
         assertEquals(AppDestination.LocalDownload, AppDestination.fromRoute("my/local"))
@@ -39,6 +41,7 @@ class FoundationTest {
         assertNull(AppDestination.fromRoute("playlist/"))
         assertNull(AppDestination.fromRoute("my/playlist/night-cycle"))
         assertNull(AppDestination.fromRoute("settings/about"))
+        assertNull(AppDestination.fromRoute("player/lyrics/extra"))
     }
 
     @Test

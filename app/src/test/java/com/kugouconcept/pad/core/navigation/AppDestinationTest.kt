@@ -7,6 +7,17 @@ import org.junit.Test
 
 class AppDestinationTest {
     @Test
+    fun immersiveLyrics_requiresExactSecondaryRoute() {
+        assertEquals(
+            AppDestination.ImmersiveLyrics,
+            AppDestination.fromRoute("player/lyrics"),
+        )
+        assertNull(AppDestination.fromRoute("player/lyrics/extra"))
+        assertNull(AppDestination.fromRoute("prefix/player/lyrics"))
+        assertNull(AppDestination.fromRoute("player/lyrics-preview"))
+    }
+
+    @Test
     fun playlistDetail_buildsAndParsesSourceNeutralRoute() {
         val route = AppDestination.PlaylistDetail.routeFor("playlist-healing")
 

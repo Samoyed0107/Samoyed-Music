@@ -44,6 +44,7 @@ import com.kugouconcept.pad.playback.PlayerUiState
 @Composable
 fun StandardPlayerScreen(
     playerState: PlayerUiState,
+    favoriteState: FakeFavoriteUiState,
     onBack: () -> Unit,
     onMore: () -> Unit,
     onLyrics: () -> Unit,
@@ -55,7 +56,6 @@ fun StandardPlayerScreen(
     modifier: Modifier = Modifier,
 ) {
     val song = playerState.currentSong
-    val favoriteState = rememberFakeFavoriteUiState()
     val palette = song?.let(::playerPaletteFor)
 
     Box(
@@ -104,7 +104,8 @@ fun StandardPlayerScreen(
                         PlayerMainContent(
                             song = song,
                             artworkSize = artworkSize,
-                            lyrics = FakeLyricsData.forSong(song.id),
+                            lyrics = FakeLyricsData.forSong(song.id)
+                                .selectionAt(playerState.currentPositionMs),
                             isNarrow = isNarrow,
                             onLyrics = onLyrics,
                             paneGap = paneGap,
@@ -247,7 +248,7 @@ private fun PlayerIdentity(
 }
 
 @Composable
-private fun QualityBadge(quality: AudioQuality) {
+internal fun QualityBadge(quality: AudioQuality) {
     val label = when (quality) {
         AudioQuality.Standard -> null
         AudioQuality.HighQuality -> "HQ"
@@ -264,7 +265,7 @@ private fun QualityBadge(quality: AudioQuality) {
 }
 
 @Composable
-private fun PlayerBadge(
+internal fun PlayerBadge(
     text: String,
     background: Color,
     foreground: Color,
@@ -314,7 +315,7 @@ private fun LyricPreviewPane(
             val distance = kotlin.math.abs(index - preview.currentLineIndex)
             val isCurrent = distance == 0
             Text(
-                text = line,
+                text = line.text,
                 style = if (isCurrent) {
                     KcpTheme.lyricTypography.currentLine.copy(
                         fontSize = if (isNarrow) 20.sp else 24.sp,

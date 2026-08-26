@@ -23,13 +23,13 @@ import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
+import com.kugouconcept.pad.feature.player.rememberFakeFavoriteUiState
 import com.kugouconcept.pad.playback.FakePlayerController
 
 @Composable
 fun KugouConceptApp(
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
-    onLyricsRequested: () -> Unit = {},
     onSongOverflowRequested: (Song) -> Unit = {},
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
 ) {
@@ -42,11 +42,14 @@ fun KugouConceptApp(
         )
     }
     val playerState = playerController.state
+    val favoriteState = rememberFakeFavoriteUiState()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val currentDestination = AppDestination.fromRoute(currentRoute)
     val showTopLevelNavigation = currentRoute == null || currentDestination?.isTopLevel == true
-    val showMiniPlayer = playerState.currentSong != null && currentDestination != AppDestination.FullPlayer
+    val showMiniPlayer = playerState.currentSong != null &&
+        currentDestination != AppDestination.FullPlayer &&
+        currentDestination != AppDestination.ImmersiveLyrics
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -82,6 +85,7 @@ fun KugouConceptApp(
             KcpNavHost(
                 navController = navController,
                 playerState = playerState,
+                favoriteState = favoriteState,
                 onPlayerPlayQueue = playerController::playQueue,
                 onPlayerPlayPause = playerController::togglePlayPause,
                 onPlayerPrevious = playerController::playPrevious,
@@ -89,7 +93,6 @@ fun KugouConceptApp(
                 onPlayerRepeat = playerController::cycleRepeatMode,
                 onPlayerQueue = onQueueRequested,
                 onPlayerMore = onPlayerMoreRequested,
-                onPlayerLyrics = onLyricsRequested,
                 onDiscoverSongOverflow = onSongOverflowRequested,
                 onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
                 modifier = Modifier

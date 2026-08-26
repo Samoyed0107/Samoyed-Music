@@ -23,6 +23,12 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object ImmersiveLyrics : AppDestination {
+        override val route = "player/lyrics"
+        override val label = "沉浸歌词播放器"
+        override val isTopLevel = false
+    }
+
     data object Search : AppDestination {
         override val route = "search"
         override val label = "搜索"
@@ -85,6 +91,7 @@ sealed interface AppDestination {
         val topLevelDestinations = listOf(Discover, Library)
         private val destinations = topLevelDestinations + listOf(
             FullPlayer,
+            ImmersiveLyrics,
             Search,
             Favorites,
             RecentPlayback,

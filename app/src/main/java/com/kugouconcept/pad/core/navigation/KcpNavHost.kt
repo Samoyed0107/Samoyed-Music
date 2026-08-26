@@ -13,6 +13,8 @@ import com.kugouconcept.pad.feature.discover.DiscoverScreen
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
+import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
+import com.kugouconcept.pad.feature.player.ImmersiveLyricsScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
 import com.kugouconcept.pad.feature.search.SearchPlaceholderScreen
 import com.kugouconcept.pad.playback.PlayerUiState
@@ -21,6 +23,7 @@ import com.kugouconcept.pad.playback.PlayerUiState
 fun KcpNavHost(
     navController: NavHostController,
     playerState: PlayerUiState,
+    favoriteState: FakeFavoriteUiState,
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
     onPlayerPlayPause: () -> Unit,
     onPlayerPrevious: () -> Unit,
@@ -28,7 +31,6 @@ fun KcpNavHost(
     onPlayerRepeat: () -> Unit,
     onPlayerQueue: () -> Unit,
     onPlayerMore: () -> Unit,
-    onPlayerLyrics: () -> Unit,
     onDiscoverSongOverflow: (Song) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     modifier: Modifier = Modifier,
@@ -65,9 +67,23 @@ fun KcpNavHost(
         composable(AppDestination.FullPlayer.route) {
             StandardPlayerScreen(
                 playerState = playerState,
+                favoriteState = favoriteState,
                 onBack = navController::navigateUp,
                 onMore = onPlayerMore,
-                onLyrics = onPlayerLyrics,
+                onLyrics = navController::navigateToImmersiveLyrics,
+                onPlayPause = onPlayerPlayPause,
+                onPrevious = onPlayerPrevious,
+                onNext = onPlayerNext,
+                onRepeat = onPlayerRepeat,
+                onQueue = onPlayerQueue,
+            )
+        }
+        composable(AppDestination.ImmersiveLyrics.route) {
+            ImmersiveLyricsScreen(
+                playerState = playerState,
+                favoriteState = favoriteState,
+                onBack = navController::navigateUp,
+                onMore = onPlayerMore,
                 onPlayPause = onPlayerPlayPause,
                 onPrevious = onPlayerPrevious,
                 onNext = onPlayerNext,
@@ -105,6 +121,12 @@ fun KcpNavHost(
 
 fun NavHostController.navigateToFullPlayer() {
     navigate(AppDestination.FullPlayer.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToImmersiveLyrics() {
+    navigate(AppDestination.ImmersiveLyrics.route) {
         launchSingleTop = true
     }
 }

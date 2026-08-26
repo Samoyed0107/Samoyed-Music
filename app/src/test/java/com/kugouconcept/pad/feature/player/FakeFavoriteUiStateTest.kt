@@ -6,6 +6,20 @@ import org.junit.Test
 
 class FakeFavoriteUiStateTest {
     @Test
+    fun sharedFullPlayerOwner_preservesPerSongStateAcrossBothSurfaces() {
+        val sharedOwner = FakeFavoriteUiState()
+        val standardPlayerState = sharedOwner
+        val immersiveLyricsState = sharedOwner
+
+        standardPlayerState.toggle("song-001")
+        assertTrue(immersiveLyricsState.isFavorite("song-001"))
+
+        immersiveLyricsState.toggle("song-002")
+        assertTrue(standardPlayerState.isFavorite("song-001"))
+        assertTrue(standardPlayerState.isFavorite("song-002"))
+    }
+
+    @Test
     fun toggle_tracksFavoritesPerSongWithoutPlaybackOwnership() {
         val state = FakeFavoriteUiState()
 
