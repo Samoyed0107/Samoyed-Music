@@ -17,10 +17,17 @@ sealed interface AppDestination {
         override val isTopLevel = true
     }
 
+    data object FullPlayer : AppDestination {
+        override val route = "player/full"
+        override val label = "完整播放器"
+        override val isTopLevel = false
+    }
+
     companion object {
         val topLevelDestinations = listOf(Discover, Library)
+        private val destinations = topLevelDestinations + FullPlayer
 
         fun fromRoute(route: String?): AppDestination? =
-            topLevelDestinations.firstOrNull { it.route == route }
+            destinations.firstOrNull { it.route == route }
     }
 }

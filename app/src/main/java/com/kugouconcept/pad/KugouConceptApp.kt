@@ -19,6 +19,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,15 +38,30 @@ import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.core.navigation.KcpNavHost
+import com.kugouconcept.pad.core.navigation.navigateToFullPlayer
 import com.kugouconcept.pad.core.navigation.navigateToTopLevel
+import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
+import com.kugouconcept.pad.playback.FakePlayerController
 
 @Composable
-fun KugouConceptApp() {
+fun KugouConceptApp(
+    onQueueRequested: () -> Unit = {},
+) {
     val navController = rememberNavController()
+    val playerController = remember {
+        FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialPositionMs = 92_000L,
+            initiallyPlaying = true,
+        )
+    }
+    val playerState = playerController.state
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val currentDestination = AppDestination.fromRoute(currentRoute)
     val showTopLevelNavigation = currentRoute == null || currentDestination?.isTopLevel == true
+    val showMiniPlayer = playerState.currentSong != null && currentDestination != AppDestination.FullPlayer
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -63,9 +79,23 @@ fun KugouConceptApp() {
                     )
                 }
             },
+            bottomBar = {
+                if (showMiniPlayer) {
+                    CanonicalMiniPlayer(
+                        state = playerState,
+                        onOpenFullPlayer = navController::navigateToFullPlayer,
+                        onPlayPause = playerController::togglePlayPause,
+                        onPrevious = playerController::playPrevious,
+                        onNext = playerController::playNext,
+                        onRepeat = playerController::cycleRepeatMode,
+                        onQueue = onQueueRequested,
+                    )
+                }
+            },
         ) { contentPadding ->
             KcpNavHost(
                 navController = navController,
+                playerState = playerState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(contentPadding),
