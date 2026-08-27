@@ -24,6 +24,8 @@ import com.kugouconcept.pad.core.navigation.navigateToTopLevel
 import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
+import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
+import com.kugouconcept.pad.feature.localmusic.LocalPageAction
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
 import com.kugouconcept.pad.feature.player.rememberFakeFavoriteUiState
 import com.kugouconcept.pad.playback.FakePlayerController
@@ -33,6 +35,8 @@ fun KugouConceptApp(
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
     onSongOverflowRequested: (Song) -> Unit = {},
+    onLocalTrackOverflowRequested: (LocalDownloadTrack) -> Unit = {},
+    onLocalPageMoreRequested: (List<LocalPageAction>) -> Unit = {},
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
 ) {
     val navController = rememberNavController()
@@ -99,6 +103,8 @@ fun KugouConceptApp(
                 onPlayerQueue = onQueueRequested,
                 onPlayerMore = onPlayerMoreRequested,
                 onSongOverflow = onSongOverflowRequested,
+                onLocalTrackOverflow = onLocalTrackOverflowRequested,
+                onLocalPageMore = onLocalPageMoreRequested,
                 onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
                 modifier = Modifier
                     .fillMaxSize()

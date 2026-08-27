@@ -1,0 +1,190 @@
+package com.kugouconcept.pad.feature.localmusic
+
+import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.PlaybackAccess
+import com.kugouconcept.pad.core.model.Song
+
+object FakeLocalDownloadData {
+    val localTracks: List<LocalExternalTrack> = listOf(
+        LocalExternalTrack(
+            id = "local-external-001",
+            title = "枫",
+            artist = "周杰伦",
+            album = "十一月的萧邦",
+            durationMs = 275_000L,
+            quality = AudioQuality.SuperQuality,
+            artworkStyle = LocalArtworkStyle.Autumn,
+            format = "FLAC",
+            fileSizeLabel = "31.8 MB",
+            addedTimeLabel = "今天 09:42",
+            localLocation = "Music/Concept Pad/枫.flac",
+            kugouSongMapping = fakeMappedSong(
+                id = "kugou-maple-001",
+                hash = "fake-kugou-maple-hash",
+                title = "枫",
+                artist = "周杰伦",
+                album = "十一月的萧邦",
+                durationMs = 275_000L,
+                quality = AudioQuality.SuperQuality,
+            ),
+        ),
+        LocalExternalTrack(
+            id = "local-external-002",
+            title = "南三环东路",
+            artist = "DOU DOU",
+            album = "未知专辑",
+            durationMs = 222_000L,
+            quality = AudioQuality.HighQuality,
+            artworkStyle = LocalArtworkStyle.Missing,
+            format = "MP3",
+            fileSizeLabel = "8.7 MB",
+            addedTimeLabel = "昨天 21:08",
+            localLocation = "Music/南三环东路.mp3",
+        ),
+        LocalExternalTrack(
+            id = "local-external-003",
+            title = "好想爱这个世界啊 [Live]",
+            artist = "华晨宇",
+            album = "火星演唱会 Live",
+            durationMs = 317_000L,
+            quality = AudioQuality.HighQuality,
+            artworkStyle = LocalArtworkStyle.Concert,
+            format = "AAC",
+            fileSizeLabel = "12.4 MB",
+            addedTimeLabel = "8月25日",
+            localLocation = "Download/Audio/好想爱这个世界啊.m4a",
+        ),
+        LocalExternalTrack(
+            id = "local-external-004",
+            title = "music_Video",
+            artist = "未知歌手",
+            album = "未知专辑",
+            durationMs = 158_000L,
+            quality = AudioQuality.SuperQuality,
+            artworkStyle = LocalArtworkStyle.Missing,
+            format = "M4A",
+            fileSizeLabel = "6.1 MB",
+            addedTimeLabel = "8月23日",
+            localLocation = "Movies/music_Video.m4a",
+        ),
+    )
+
+    val downloadedTracks: List<DownloadedKugouTrack> = listOf(
+        downloadedTrack(
+            id = "downloaded-kugou-001",
+            songId = "kugou-download-001",
+            title = "风经过的地方",
+            artist = "林屿",
+            album = "蓝色时刻",
+            durationMs = 238_000L,
+            quality = AudioQuality.HighQuality,
+            artworkStyle = LocalArtworkStyle.Coast,
+            size = "9.4 MB",
+            time = "今天 08:16",
+        ),
+        downloadedTrack(
+            id = "downloaded-kugou-002",
+            songId = "kugou-download-002",
+            title = "夜航",
+            artist = "周末信号",
+            album = "微光电台",
+            durationMs = 271_000L,
+            quality = AudioQuality.SuperQuality,
+            artworkStyle = LocalArtworkStyle.BlueHour,
+            size = "28.6 MB",
+            time = "昨天 22:31",
+        ),
+        downloadedTrack(
+            id = "downloaded-kugou-003",
+            songId = "kugou-download-003",
+            title = "白色海岸线",
+            artist = "北纬二十二度",
+            album = "沿海公路",
+            durationMs = 204_000L,
+            quality = AudioQuality.HiRes,
+            artworkStyle = LocalArtworkStyle.Coast,
+            size = "42.7 MB",
+            time = "8月25日",
+        ),
+        downloadedTrack(
+            id = "downloaded-kugou-004",
+            songId = "kugou-download-004",
+            title = "晚风心里吹",
+            artist = "阿梨粤",
+            album = "晚风心里吹",
+            durationMs = 239_000L,
+            quality = AudioQuality.HighQuality,
+            artworkStyle = LocalArtworkStyle.Autumn,
+            size = "9.7 MB",
+            time = "8月24日",
+        ),
+    )
+
+    val scanPresentation = LocalScanPresentation(
+        isScanning = true,
+        scannedTrackCount = 1_248,
+        lastUpdatedLabel = "1 分钟前",
+    )
+
+    fun tracks(section: LocalDownloadSection): List<LocalDownloadTrack> = when (section) {
+        LocalDownloadSection.Local -> localTracks
+        LocalDownloadSection.Downloaded -> downloadedTracks
+    }
+
+    private fun downloadedTrack(
+        id: String,
+        songId: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        quality: AudioQuality,
+        artworkStyle: LocalArtworkStyle,
+        size: String,
+        time: String,
+    ) = DownloadedKugouTrack(
+        id = id,
+        song = fakeMappedSong(
+            id = songId,
+            hash = "fake-$songId-hash",
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+            quality = quality,
+        ),
+        artworkStyle = artworkStyle,
+        downloadedQualityLabel = qualityLabel(quality),
+        format = if (quality == AudioQuality.SuperQuality || quality == AudioQuality.HiRes) "FLAC" else "MP3",
+        fileSizeLabel = size,
+        downloadedTimeLabel = time,
+        localLocation = "KugouConceptPad/Downloads/$songId",
+    )
+
+    private fun fakeMappedSong(
+        id: String,
+        hash: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        quality: AudioQuality,
+    ) = Song(
+        id = id,
+        hash = hash,
+        title = title,
+        artist = artist,
+        album = album,
+        artworkUrl = null,
+        durationMs = durationMs,
+        quality = quality,
+        playbackAccess = PlaybackAccess.Free,
+    )
+}
+
+internal fun qualityLabel(quality: AudioQuality): String = when (quality) {
+    AudioQuality.Standard -> "标准"
+    AudioQuality.HighQuality -> "HQ"
+    AudioQuality.SuperQuality -> "SQ"
+    AudioQuality.HiRes -> "Hi-Res"
+}

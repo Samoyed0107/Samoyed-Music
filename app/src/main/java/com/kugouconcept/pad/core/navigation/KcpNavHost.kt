@@ -13,6 +13,9 @@ import com.kugouconcept.pad.feature.discover.FakeDiscoverData
 import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
+import com.kugouconcept.pad.feature.localmusic.LocalDownloadScreen
+import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
+import com.kugouconcept.pad.feature.localmusic.LocalPageAction
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 import com.kugouconcept.pad.feature.player.ImmersiveLyricsScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
@@ -36,6 +39,8 @@ fun KcpNavHost(
     onPlayerQueue: () -> Unit,
     onPlayerMore: () -> Unit,
     onSongOverflow: (Song) -> Unit,
+    onLocalTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onLocalPageMore: (List<LocalPageAction>) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -124,8 +129,17 @@ fun KcpNavHost(
                 onSongOverflow = onSongOverflow,
             )
         }
+        composable(AppDestination.LocalDownload.route) {
+            LocalDownloadScreen(
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onTrackOverflow = onLocalTrackOverflow,
+                onPageMore = onLocalPageMore,
+            )
+        }
         listOf(
-            AppDestination.LocalDownload to "本设备的本地音乐与下载内容会在这里展示。",
             AppDestination.PrivateMusicCloud to "账号私人音乐云盘内容会在这里展示。",
             AppDestination.ListeningRank to "账号最近7天与全部时间的听歌统计会在这里展示。",
         ).forEach { (destination, message) ->
