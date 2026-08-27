@@ -10,6 +10,7 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
+import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
@@ -114,8 +115,16 @@ fun KcpNavHost(
                 entries = FakeRecentPlaybackData.songEntries,
             )
         }
+        composable(AppDestination.Favorites.route) {
+            FavoritesScreen(
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongOverflow = onSongOverflow,
+            )
+        }
         listOf(
-            AppDestination.Favorites to "账号收藏的音乐会在这里展示。",
             AppDestination.LocalDownload to "本设备的本地音乐与下载内容会在这里展示。",
             AppDestination.PrivateMusicCloud to "账号私人音乐云盘内容会在这里展示。",
             AppDestination.ListeningRank to "账号最近7天与全部时间的听歌统计会在这里展示。",
