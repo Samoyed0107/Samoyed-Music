@@ -6,7 +6,6 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
@@ -16,6 +15,8 @@ import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 import com.kugouconcept.pad.feature.player.ImmersiveLyricsScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
+import com.kugouconcept.pad.feature.playlist.FakePlaylistDetailData
+import com.kugouconcept.pad.feature.playlist.PlaylistDetailScreen
 import com.kugouconcept.pad.feature.search.SearchScreen
 import com.kugouconcept.pad.playback.PlayerUiState
 
@@ -117,14 +118,25 @@ fun KcpNavHost(
             }
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
-            val playlist = FakePlaylistCatalog.playlist(
+            val detail = FakePlaylistDetailData.detail(
                 entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument),
             )
-            MySecondaryPlaceholderScreen(
-                title = playlist?.title ?: AppDestination.PlaylistDetail.label,
-                message = "临时歌单详情 · 最终页面将在后续任务实现。",
-                onBack = navController::navigateUp,
-            )
+            if (detail != null) {
+                PlaylistDetailScreen(
+                    detail = detail,
+                    playerState = playerState,
+                    onBack = navController::navigateUp,
+                    onPlayQueue = onPlayerPlayQueue,
+                    onPlayPause = onPlayerPlayPause,
+                    onSongOverflow = onSongOverflow,
+                )
+            } else {
+                MySecondaryPlaceholderScreen(
+                    title = AppDestination.PlaylistDetail.label,
+                    message = "歌单不存在或暂时无法访问。",
+                    onBack = navController::navigateUp,
+                )
+            }
         }
     }
 }
