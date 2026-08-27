@@ -43,13 +43,9 @@ import com.kugouconcept.pad.core.design.KcpIconGraphic
 import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
+import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.playback.PlayerUiState
-
-internal val enabledSearchResultCategories = setOf(
-    SearchResultCategory.Songs,
-    SearchResultCategory.Albums,
-)
 
 @Composable
 fun SearchScreen(
@@ -59,6 +55,7 @@ fun SearchScreen(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongOverflow: (Song) -> Unit,
+    onPlaylistClick: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state = rememberSearchUiState()
@@ -140,8 +137,14 @@ fun SearchScreen(
                     modifier = Modifier.weight(1f),
                 )
 
-                SearchResultCategory.Videos,
-                SearchResultCategory.Playlists -> Unit
+                SearchResultCategory.Playlists -> SearchResultsPlaylists(
+                    submittedQuery = state.submittedQuery.orEmpty(),
+                    results = FakeSearchPlaylistsData.resolve(state.submittedQuery.orEmpty()),
+                    onPlaylistClick = onPlaylistClick,
+                    modifier = Modifier.weight(1f),
+                )
+
+                SearchResultCategory.Videos -> Unit
             }
         }
     }

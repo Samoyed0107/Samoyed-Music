@@ -69,6 +69,9 @@ fun KcpNavHost(
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,
                 onSongOverflow = onSongOverflow,
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
             )
         }
         composable(AppDestination.FullPlayer.route) {

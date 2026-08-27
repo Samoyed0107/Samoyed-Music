@@ -15,3 +15,9 @@ internal val visibleSearchResultCategories = listOf(
     SearchResultCategory.Albums,
     SearchResultCategory.Playlists,
 )
+
+internal val enabledSearchResultCategories = setOf(
+    SearchResultCategory.Songs,
+    SearchResultCategory.Albums,
+    SearchResultCategory.Playlists,
+)

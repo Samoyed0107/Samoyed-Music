@@ -32,6 +32,25 @@ class FakePlaylistCatalogTest {
     }
 
     @Test
+    fun searchPlaylistIdsHaveExplicitOriginAndResolveThroughSharedCatalog() {
+        FakePlaylistCatalog.searchResultPlaylists.forEach { playlist ->
+            assertEquals(PlaylistOrigin.SearchResults, playlist.origin)
+            assertEquals(playlist, FakePlaylistCatalog.playlist(playlist.id))
+        }
+    }
+
+    @Test
+    fun allPlaylistIdsRemainGloballyUniqueAcrossOrigins() {
+        val ids = FakePlaylistCatalog.allPlaylists.map(PlaylistSummary::id)
+
+        assertTrue(ids.all(String::isNotBlank))
+        assertEquals(ids.size, ids.distinct().size)
+        assertTrue(FakePlaylistCatalog.personalPlaylists.isNotEmpty())
+        assertTrue(FakePlaylistCatalog.discoverRecommendations.isNotEmpty())
+        assertTrue(FakePlaylistCatalog.searchResultPlaylists.isNotEmpty())
+    }
+
+    @Test
     fun promotionalHeroesUseExplicitNoneTargetsUntilSemanticsAreKnown() {
         assertTrue(FakeDiscoverData.heroRecommendations.all { it.target == DiscoverTarget.None })
     }

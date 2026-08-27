@@ -168,6 +168,84 @@ class SearchUiStateTest {
     }
 
     @Test
+    fun songsToPlaylistsAndBack_preservesQueryAndSubmission() {
+        val state = SearchUiState(initialQuery = "where i stand")
+        state.submitQuery()
+
+        assertTrue(
+            state.selectResultCategory(
+                category = SearchResultCategory.Playlists,
+                enabledCategories = enabledSearchResultCategories,
+            ),
+        )
+        assertEquals(SearchResultCategory.Playlists, state.selectedResultCategory)
+        assertEquals("where i stand", state.query)
+        assertEquals("where i stand", state.submittedQuery)
+
+        assertTrue(
+            state.selectResultCategory(
+                category = SearchResultCategory.Songs,
+                enabledCategories = enabledSearchResultCategories,
+            ),
+        )
+        assertEquals(SearchResultCategory.Songs, state.selectedResultCategory)
+        assertEquals("where i stand", state.query)
+        assertEquals("where i stand", state.submittedQuery)
+    }
+
+    @Test
+    fun songsToAlbumsToPlaylistsToSongs_preservesQueryAndSubmission() {
+        val state = SearchUiState(initialQuery = "where i stand")
+        state.submitQuery()
+
+        listOf(
+            SearchResultCategory.Albums,
+            SearchResultCategory.Playlists,
+            SearchResultCategory.Songs,
+        ).forEach { category ->
+            assertTrue(
+                state.selectResultCategory(
+                    category = category,
+                    enabledCategories = enabledSearchResultCategories,
+                ),
+            )
+            assertEquals(category, state.selectedResultCategory)
+            assertEquals("where i stand", state.query)
+            assertEquals("where i stand", state.submittedQuery)
+            assertEquals(SearchContentState.Results, state.contentState)
+        }
+    }
+
+    @Test
+    fun editingQueryFromPlaylists_returnsToSuggestionsAndResetsSongs() {
+        val state = SearchUiState(initialQuery = "where i stand")
+        state.submitQuery()
+        state.selectResultCategory(
+            category = SearchResultCategory.Playlists,
+            enabledCategories = enabledSearchResultCategories,
+        )
+
+        state.updateQuery("where i stand acoustic")
+
+        assertEquals(SearchContentState.Suggestions, state.contentState)
+        assertEquals(null, state.submittedQuery)
+        assertEquals(SearchResultCategory.Songs, state.selectedResultCategory)
+    }
+
+    @Test
+    fun restoredResultsState_keepsPlaylistSelection() {
+        val restored = SearchUiState(
+            initialQuery = "where i stand",
+            initialSubmittedQuery = "where i stand",
+            initialSelectedResultCategory = SearchResultCategory.Playlists,
+        )
+
+        assertEquals(SearchContentState.Results, restored.contentState)
+        assertEquals(SearchResultCategory.Playlists, restored.selectedResultCategory)
+        assertEquals("where i stand", restored.submittedQuery)
+    }
+
+    @Test
     fun selectingDisabledCategory_isRejectedWithoutMutation() {
         val state = SearchUiState(initialQuery = "where i stand")
         state.submitQuery()

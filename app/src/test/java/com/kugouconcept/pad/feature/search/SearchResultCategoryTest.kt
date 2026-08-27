@@ -1,6 +1,8 @@
 package com.kugouconcept.pad.feature.search
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchResultCategoryTest {
@@ -19,5 +21,13 @@ class SearchResultCategoryTest {
             listOf("歌曲", "视频", "专辑", "歌单"),
             visibleSearchResultCategories.map(SearchResultCategory::label),
         )
+    }
+
+    @Test
+    fun enabledCategories_includeSongsAlbumsAndPlaylistsOnly() {
+        assertTrue(SearchResultCategory.Songs in enabledSearchResultCategories)
+        assertTrue(SearchResultCategory.Albums in enabledSearchResultCategories)
+        assertTrue(SearchResultCategory.Playlists in enabledSearchResultCategories)
+        assertFalse(SearchResultCategory.Videos in enabledSearchResultCategories)
     }
 }

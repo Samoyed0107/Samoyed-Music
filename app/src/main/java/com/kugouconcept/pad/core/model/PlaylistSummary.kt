@@ -3,6 +3,7 @@ package com.kugouconcept.pad.core.model
 enum class PlaylistOrigin {
     PersonalLibrary,
     DiscoverRecommendation,
+    SearchResults,
 }
 
 data class PlaylistSummary(

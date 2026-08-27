@@ -91,7 +91,67 @@ object FakePlaylistCatalog {
         ),
     )
 
-    val allPlaylists: List<PlaylistSummary> = personalPlaylists + discoverRecommendations
+    val searchResultPlaylists = listOf(
+        PlaylistSummary(
+            id = "search-playlist-where-i-stand-01",
+            title = "超级好听的英文歌曲",
+            songCount = 128,
+            description = "精选耐听英文流行旋律",
+            origin = PlaylistOrigin.SearchResults,
+        ),
+        PlaylistSummary(
+            id = "search-playlist-where-i-stand-02",
+            title = "欧美 R&B 女声精选",
+            songCount = 96,
+            description = "细腻女声与松弛节奏",
+            origin = PlaylistOrigin.SearchResults,
+        ),
+        PlaylistSummary(
+            id = "search-playlist-where-i-stand-03",
+            title = "无前奏女嗓，一秒倾心",
+            songCount = 74,
+            description = "开口即入心的女声收藏",
+            origin = PlaylistOrigin.SearchResults,
+        ),
+        PlaylistSummary(
+            id = "search-playlist-where-i-stand-04",
+            title = "欧美经典 R&B 精选",
+            songCount = 102,
+            description = "跨越年代的节奏蓝调经典",
+            origin = PlaylistOrigin.SearchResults,
+        ),
+        PlaylistSummary(
+            id = "search-playlist-where-i-stand-05",
+            title = "夜晚氛围 R&B",
+            songCount = 85,
+            description = "适合深夜独处的温柔律动",
+            origin = PlaylistOrigin.SearchResults,
+        ),
+        PlaylistSummary(
+            id = "search-playlist-where-i-stand-06",
+            title = "治愈系英文歌",
+            songCount = 93,
+            description = "云层与海风般的舒缓旋律",
+            origin = PlaylistOrigin.SearchResults,
+        ),
+        PlaylistSummary(
+            id = "search-playlist-where-i-stand-07",
+            title = "耳机里的私藏旋律",
+            songCount = 88,
+            description = "值得反复聆听的小众收藏",
+            origin = PlaylistOrigin.SearchResults,
+        ),
+        PlaylistSummary(
+            id = "search-playlist-where-i-stand-08",
+            title = "深夜慢歌精选",
+            songCount = 75,
+            description = "让夜色慢下来的安静歌单",
+            origin = PlaylistOrigin.SearchResults,
+        ),
+    )
+
+    val allPlaylists: List<PlaylistSummary> =
+        personalPlaylists + discoverRecommendations + searchResultPlaylists
 
     init {
         check(allPlaylists.all { it.id.isNotBlank() }) { "Fake playlist IDs must not be blank" }

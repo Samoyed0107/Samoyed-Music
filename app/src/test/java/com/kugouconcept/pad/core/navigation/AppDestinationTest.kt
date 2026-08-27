@@ -37,6 +37,14 @@ class AppDestinationTest {
     @Test
     fun playlistDetail_rejectsLegacyAndInvalidRoutes() {
         assertNull(AppDestination.PlaylistDetail.playlistIdFromRoute("my/playlist/night-cycle"))
+        assertNull(
+            AppDestination.PlaylistDetail.playlistIdFromRoute(
+                "search/playlist/search-playlist-where-i-stand-01",
+            ),
+        )
+        assertNull(
+            AppDestination.fromRoute("search/playlist/search-playlist-where-i-stand-01"),
+        )
         assertNull(AppDestination.PlaylistDetail.playlistIdFromRoute("playlist/"))
         assertNull(AppDestination.PlaylistDetail.playlistIdFromRoute("playlist/a/b"))
         assertThrows(IllegalArgumentException::class.java) {
