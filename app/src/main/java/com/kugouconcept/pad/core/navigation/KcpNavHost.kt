@@ -16,7 +16,7 @@ import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 import com.kugouconcept.pad.feature.player.ImmersiveLyricsScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
-import com.kugouconcept.pad.feature.search.SearchPlaceholderScreen
+import com.kugouconcept.pad.feature.search.SearchScreen
 import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
@@ -62,7 +62,10 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Search.route) {
-            SearchPlaceholderScreen(onBack = navController::navigateUp)
+            SearchScreen(
+                onBack = navController::navigateUp,
+                onCancel = navController::navigateUp,
+            )
         }
         composable(AppDestination.FullPlayer.route) {
             StandardPlayerScreen(

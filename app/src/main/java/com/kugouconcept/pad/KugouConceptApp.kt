@@ -2,6 +2,7 @@ package com.kugouconcept.pad
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Scaffold
@@ -10,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kugouconcept.pad.core.design.KcpTheme
@@ -47,9 +49,12 @@ fun KugouConceptApp(
     val currentRoute = backStackEntry?.destination?.route
     val currentDestination = AppDestination.fromRoute(currentRoute)
     val showTopLevelNavigation = currentRoute == null || currentDestination?.isTopLevel == true
-    val showMiniPlayer = playerState.currentSong != null &&
-        currentDestination != AppDestination.FullPlayer &&
-        currentDestination != AppDestination.ImmersiveLyrics
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showMiniPlayer = shouldShowMiniPlayer(
+        hasCurrentSong = playerState.currentSong != null,
+        destination = currentDestination,
+        isImeVisible = isImeVisible,
+    )
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -102,3 +107,12 @@ fun KugouConceptApp(
         }
     }
 }
+
+internal fun shouldShowMiniPlayer(
+    hasCurrentSong: Boolean,
+    destination: AppDestination?,
+    isImeVisible: Boolean,
+): Boolean = hasCurrentSong &&
+    destination != AppDestination.FullPlayer &&
+    destination != AppDestination.ImmersiveLyrics &&
+    !(destination == AppDestination.Search && isImeVisible)

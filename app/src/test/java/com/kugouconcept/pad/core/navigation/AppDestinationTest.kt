@@ -7,6 +7,14 @@ import org.junit.Test
 
 class AppDestinationTest {
     @Test
+    fun search_requiresExactSecondaryRoute() {
+        assertEquals(AppDestination.Search, AppDestination.fromRoute("search"))
+        assertNull(AppDestination.fromRoute("discover/search"))
+        assertNull(AppDestination.fromRoute("search/results"))
+        assertNull(AppDestination.fromRoute("prefix/search"))
+    }
+
+    @Test
     fun immersiveLyrics_requiresExactSecondaryRoute() {
         assertEquals(
             AppDestination.ImmersiveLyrics,
