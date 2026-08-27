@@ -25,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -55,7 +57,16 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val state = rememberSearchUiState()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
+    val enabledResultCategories = setOf(SearchResultCategory.Songs)
+    val submitSelectedText: (String) -> Unit = { selectedText ->
+        if (state.submitQuery(selectedText)) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
 
     SearchScaffold(
         query = state.query,
@@ -65,7 +76,15 @@ fun SearchScreen(
         onCancel = onCancel,
         onSubmit = state::submitQuery,
         resultTabs = if (isShowingResults) {
-            { SearchResultTabs() }
+            {
+                SearchResultTabs(
+                    selectedCategory = state.selectedResultCategory,
+                    enabledCategories = enabledResultCategories,
+                    onCategorySelected = { category ->
+                        state.selectResultCategory(category, enabledResultCategories)
+                    },
+                )
+            }
         } else {
             null
         },
@@ -75,40 +94,46 @@ fun SearchScreen(
             SearchContentState.Initial -> SearchInitialContent(
                 recentSearches = state.recentSearches,
                 onClearHistory = state::clearRecentSearches,
-                onRecentSearchClick = state::selectSearchText,
+                onRecentSearchClick = submitSelectedText,
                 modifier = Modifier.weight(1f),
             )
 
             SearchContentState.Suggestions -> SearchSuggestionsContent(
                 query = state.query,
                 suggestions = state.suggestions,
-                onSuggestionClick = state::selectSearchText,
+                onSuggestionClick = submitSelectedText,
                 modifier = Modifier.weight(1f),
             )
 
-            SearchContentState.Results -> SearchResultsSongs(
-                submittedQuery = state.submittedQuery.orEmpty(),
-                results = state.songResults,
-                playerState = playerState,
-                onPlayAll = {
-                    searchPlaybackRequest(state.songResults.songs, startIndex = 0)?.let { request ->
-                        onPlayQueue(request.queue, request.startIndex)
-                    }
-                },
-                onPlayResult = { index ->
-                    state.songResults.songs.getOrNull(index)?.let { result ->
-                        if (playerState.currentSong?.id == result.song.id) {
-                            onPlayPause()
-                        } else {
-                            searchPlaybackRequest(state.songResults.songs, index)?.let { request ->
-                                onPlayQueue(request.queue, request.startIndex)
+            SearchContentState.Results -> when (state.selectedResultCategory) {
+                SearchResultCategory.Songs -> SearchResultsSongs(
+                    submittedQuery = state.submittedQuery.orEmpty(),
+                    results = state.songResults,
+                    playerState = playerState,
+                    onPlayAll = {
+                        searchPlaybackRequest(state.songResults.songs, startIndex = 0)?.let { request ->
+                            onPlayQueue(request.queue, request.startIndex)
+                        }
+                    },
+                    onPlayResult = { index ->
+                        state.songResults.songs.getOrNull(index)?.let { result ->
+                            if (playerState.currentSong?.id == result.song.id) {
+                                onPlayPause()
+                            } else {
+                                searchPlaybackRequest(state.songResults.songs, index)?.let { request ->
+                                    onPlayQueue(request.queue, request.startIndex)
+                                }
                             }
                         }
-                    }
-                },
-                onSongOverflow = onSongOverflow,
-                modifier = Modifier.weight(1f),
-            )
+                    },
+                    onSongOverflow = onSongOverflow,
+                    modifier = Modifier.weight(1f),
+                )
+
+                SearchResultCategory.Videos,
+                SearchResultCategory.Albums,
+                SearchResultCategory.Playlists -> Unit
+            }
         }
     }
 }

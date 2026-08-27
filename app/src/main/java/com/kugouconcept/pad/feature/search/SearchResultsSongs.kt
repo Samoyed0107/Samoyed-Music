@@ -48,7 +48,12 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
-internal fun SearchResultTabs(modifier: Modifier = Modifier) {
+internal fun SearchResultTabs(
+    selectedCategory: SearchResultCategory,
+    enabledCategories: Set<SearchResultCategory>,
+    onCategorySelected: (SearchResultCategory) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -64,28 +69,41 @@ internal fun SearchResultTabs(modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.Bottom,
         ) {
-            ResultTabLabel(text = "歌曲", selected = true)
-            ResultTabLabel(text = "视频", selected = false)
-            ResultTabLabel(text = "专辑", selected = false)
-            ResultTabLabel(text = "歌单", selected = false)
+            visibleSearchResultCategories.forEach { category ->
+                ResultTabLabel(
+                    category = category,
+                    selected = category == selectedCategory,
+                    enabled = category in enabledCategories,
+                    onClick = { onCategorySelected(category) },
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun ResultTabLabel(
-    text: String,
+    category: SearchResultCategory,
     selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .width(72.dp)
-            .fillMaxHeight(),
+            .fillMaxHeight()
+            .then(
+                if (enabled) {
+                    Modifier.clickable(role = Role.Tab, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Bottom,
     ) {
         Text(
-            text = text,
+            text = category.label,
             style = MaterialTheme.typography.titleMedium,
             color = if (selected) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,

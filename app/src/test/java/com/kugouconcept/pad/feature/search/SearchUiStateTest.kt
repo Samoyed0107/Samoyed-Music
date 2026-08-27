@@ -1,6 +1,7 @@
 package com.kugouconcept.pad.feature.search
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,28 +29,39 @@ class SearchUiStateTest {
         assertEquals("where i stand", state.query)
         assertEquals("where i stand", state.submittedQuery)
         assertEquals(SearchContentState.Results, state.contentState)
+        assertEquals(SearchResultCategory.Songs, state.selectedResultCategory)
     }
 
     @Test
     fun editingSubmittedQuery_returnsToSuggestionsUntilResubmitted() {
         val state = SearchUiState(initialQuery = "where i stand")
         state.submitQuery()
+        state.selectResultCategory(
+            category = SearchResultCategory.Albums,
+            enabledCategories = setOf(SearchResultCategory.Songs, SearchResultCategory.Albums),
+        )
 
         state.updateQuery("where i stand acoustic")
 
         assertEquals(SearchContentState.Suggestions, state.contentState)
         assertEquals(null, state.submittedQuery)
+        assertEquals(SearchResultCategory.Songs, state.selectedResultCategory)
     }
 
     @Test
     fun clearSubmittedQuery_returnsToInitial() {
         val state = SearchUiState(initialQuery = "where i stand")
         state.submitQuery()
+        state.selectResultCategory(
+            category = SearchResultCategory.Playlists,
+            enabledCategories = setOf(SearchResultCategory.Songs, SearchResultCategory.Playlists),
+        )
 
         state.clearQuery()
 
         assertEquals(SearchContentState.Initial, state.contentState)
         assertEquals(null, state.submittedQuery)
+        assertEquals(SearchResultCategory.Songs, state.selectedResultCategory)
     }
 
     @Test
@@ -77,15 +89,98 @@ class SearchUiStateTest {
     }
 
     @Test
-    fun recentSelection_entersSameSuggestionsFlowAsTyping() {
+    fun recentSearchText_submitsDirectlyIntoResults() {
         val state = SearchUiState()
         val recentText = FakeSearchData.recentSearches.first().text
 
-        state.selectSearchText(recentText)
+        state.submitQuery(recentText)
 
         assertEquals(recentText, state.query)
-        assertEquals(SearchContentState.Suggestions, state.contentState)
-        assertTrue(state.suggestions.isNotEmpty())
+        assertEquals(recentText, state.submittedQuery)
+        assertEquals(SearchContentState.Results, state.contentState)
+    }
+
+    @Test
+    fun suggestionText_submitsDirectlyIntoResults() {
+        val state = SearchUiState(initialQuery = "where")
+        val suggestionText = FakeSearchData.suggestionsFor("where").first().text
+
+        state.submitQuery(suggestionText)
+
+        assertEquals(suggestionText, state.query)
+        assertEquals(suggestionText, state.submittedQuery)
+        assertEquals(SearchContentState.Results, state.contentState)
+    }
+
+    @Test
+    fun unknownSubmittedText_entersResultsWithEmptySongs() {
+        val state = SearchUiState()
+
+        state.submitQuery("日落前告别")
+
+        assertEquals(SearchContentState.Results, state.contentState)
+        assertTrue(state.songResults.songs.isEmpty())
+    }
+
+    @Test
+    fun defaultCategory_isSongs() {
+        assertEquals(SearchResultCategory.Songs, SearchUiState().selectedResultCategory)
+        assertEquals(
+            SearchResultCategory.Songs,
+            SearchUiState(
+                initialQuery = "where",
+                initialSelectedResultCategory = SearchResultCategory.Albums,
+            ).selectedResultCategory,
+        )
+    }
+
+    @Test
+    fun successfulSubmit_resetsSelectedCategoryToSongs() {
+        val state = SearchUiState(initialQuery = "where i stand")
+        state.submitQuery()
+        state.selectResultCategory(
+            category = SearchResultCategory.Albums,
+            enabledCategories = setOf(SearchResultCategory.Songs, SearchResultCategory.Albums),
+        )
+
+        state.submitQuery("where i stand")
+
+        assertEquals(SearchResultCategory.Songs, state.selectedResultCategory)
+    }
+
+    @Test
+    fun selectingEnabledCategory_preservesSubmittedQuery() {
+        val state = SearchUiState(initialQuery = "where i stand")
+        state.submitQuery()
+        val originalQuery = state.query
+        val originalSubmittedQuery = state.submittedQuery
+
+        val selected = state.selectResultCategory(
+            category = SearchResultCategory.Albums,
+            enabledCategories = setOf(SearchResultCategory.Songs, SearchResultCategory.Albums),
+        )
+
+        assertTrue(selected)
+        assertEquals(SearchResultCategory.Albums, state.selectedResultCategory)
+        assertEquals(originalQuery, state.query)
+        assertEquals(originalSubmittedQuery, state.submittedQuery)
+        assertEquals(SearchContentState.Results, state.contentState)
+    }
+
+    @Test
+    fun selectingDisabledCategory_isRejectedWithoutMutation() {
+        val state = SearchUiState(initialQuery = "where i stand")
+        state.submitQuery()
+
+        val selected = state.selectResultCategory(
+            category = SearchResultCategory.Playlists,
+            enabledCategories = setOf(SearchResultCategory.Songs),
+        )
+
+        assertFalse(selected)
+        assertEquals(SearchResultCategory.Songs, state.selectedResultCategory)
+        assertEquals("where i stand", state.query)
+        assertEquals("where i stand", state.submittedQuery)
     }
 
     @Test

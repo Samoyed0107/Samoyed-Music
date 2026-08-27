@@ -27,6 +27,7 @@ fun searchContentStateFor(
 class SearchUiState(
     initialQuery: String = "",
     initialSubmittedQuery: String? = null,
+    initialSelectedResultCategory: SearchResultCategory = SearchResultCategory.Songs,
     initialRecentSearches: List<RecentSearch> = FakeSearchData.recentSearches,
 ) {
     var query by mutableStateOf(initialQuery)
@@ -36,6 +37,18 @@ class SearchUiState(
         private set
 
     var submittedQuery by mutableStateOf(initialSubmittedQuery)
+        private set
+
+    var selectedResultCategory by mutableStateOf(
+        if (
+            searchContentStateFor(initialQuery, initialSubmittedQuery) ==
+            SearchContentState.Results
+        ) {
+            initialSelectedResultCategory
+        } else {
+            SearchResultCategory.Songs
+        },
+    )
         private set
 
     val contentState: SearchContentState
@@ -48,22 +61,21 @@ class SearchUiState(
         get() = FakeSearchResultsData.resolve(submittedQuery.orEmpty())
 
     fun updateQuery(value: String) {
-        if (value != query) submittedQuery = null
+        if (value != query) {
+            submittedQuery = null
+            selectedResultCategory = SearchResultCategory.Songs
+        }
         query = value
     }
 
     fun clearQuery() {
         query = ""
         submittedQuery = null
+        selectedResultCategory = SearchResultCategory.Songs
     }
 
     fun clearRecentSearches() {
         recentSearches = emptyList()
-    }
-
-    fun selectSearchText(value: String) {
-        query = value
-        submittedQuery = null
     }
 
     fun submitQuery(value: String = query): Boolean {
@@ -72,13 +84,30 @@ class SearchUiState(
 
         query = normalizedQuery
         submittedQuery = normalizedQuery
+        selectedResultCategory = SearchResultCategory.Songs
+        return true
+    }
+
+    fun selectResultCategory(
+        category: SearchResultCategory,
+        enabledCategories: Set<SearchResultCategory>,
+    ): Boolean {
+        if (contentState != SearchContentState.Results || category !in enabledCategories) {
+            return false
+        }
+
+        selectedResultCategory = category
         return true
     }
 
     companion object {
         val Saver: Saver<SearchUiState, ArrayList<String>> = Saver(
             save = { state ->
-                arrayListOf(state.query, state.submittedQuery.orEmpty()).apply {
+                arrayListOf(
+                    state.query,
+                    state.submittedQuery.orEmpty(),
+                    state.selectedResultCategory.name,
+                ).apply {
                     addAll(state.recentSearches.map(RecentSearch::id))
                 }
             },
@@ -86,7 +115,12 @@ class SearchUiState(
                 SearchUiState(
                     initialQuery = saved.firstOrNull().orEmpty(),
                     initialSubmittedQuery = saved.getOrNull(1)?.ifBlank { null },
-                    initialRecentSearches = saved.drop(2).mapNotNull(FakeSearchData::recentSearch),
+                    initialSelectedResultCategory = saved.getOrNull(2)
+                        ?.let { categoryName ->
+                            SearchResultCategory.entries.firstOrNull { it.name == categoryName }
+                        }
+                        ?: SearchResultCategory.Songs,
+                    initialRecentSearches = saved.drop(3).mapNotNull(FakeSearchData::recentSearch),
                 )
             },
         )
