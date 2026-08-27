@@ -31,7 +31,7 @@ fun KcpNavHost(
     onPlayerRepeat: () -> Unit,
     onPlayerQueue: () -> Unit,
     onPlayerMore: () -> Unit,
-    onDiscoverSongOverflow: (Song) -> Unit,
+    onSongOverflow: (Song) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -46,7 +46,7 @@ fun KcpNavHost(
                 onRecommendedSongClick = { startIndex ->
                     onPlayerPlayQueue(FakeDiscoverData.todaySongs, startIndex)
                 },
-                onSongOverflow = onDiscoverSongOverflow,
+                onSongOverflow = onSongOverflow,
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
@@ -65,6 +65,10 @@ fun KcpNavHost(
             SearchScreen(
                 onBack = navController::navigateUp,
                 onCancel = navController::navigateUp,
+                playerState = playerState,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongOverflow = onSongOverflow,
             )
         }
         composable(AppDestination.FullPlayer.route) {

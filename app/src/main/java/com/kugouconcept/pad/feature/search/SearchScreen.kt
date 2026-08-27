@@ -41,15 +41,21 @@ import com.kugouconcept.pad.core.design.KcpIconGraphic
 import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
+import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
 fun SearchScreen(
     onBack: () -> Unit,
     onCancel: () -> Unit,
+    playerState: PlayerUiState,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayPause: () -> Unit,
+    onSongOverflow: (Song) -> Unit,
     modifier: Modifier = Modifier,
-    onSubmit: ((String) -> Unit)? = null,
 ) {
     val state = rememberSearchUiState()
+    val isShowingResults = state.contentState == SearchContentState.Results
 
     SearchScaffold(
         query = state.query,
@@ -57,7 +63,12 @@ fun SearchScreen(
         onClearQuery = state::clearQuery,
         onBack = onBack,
         onCancel = onCancel,
-        onSubmit = onSubmit,
+        onSubmit = state::submitQuery,
+        resultTabs = if (isShowingResults) {
+            { SearchResultTabs() }
+        } else {
+            null
+        },
         modifier = modifier,
     ) {
         when (state.contentState) {
@@ -72,6 +83,30 @@ fun SearchScreen(
                 query = state.query,
                 suggestions = state.suggestions,
                 onSuggestionClick = state::selectSearchText,
+                modifier = Modifier.weight(1f),
+            )
+
+            SearchContentState.Results -> SearchResultsSongs(
+                submittedQuery = state.submittedQuery.orEmpty(),
+                results = state.songResults,
+                playerState = playerState,
+                onPlayAll = {
+                    searchPlaybackRequest(state.songResults.songs, startIndex = 0)?.let { request ->
+                        onPlayQueue(request.queue, request.startIndex)
+                    }
+                },
+                onPlayResult = { index ->
+                    state.songResults.songs.getOrNull(index)?.let { result ->
+                        if (playerState.currentSong?.id == result.song.id) {
+                            onPlayPause()
+                        } else {
+                            searchPlaybackRequest(state.songResults.songs, index)?.let { request ->
+                                onPlayQueue(request.queue, request.startIndex)
+                            }
+                        }
+                    }
+                },
+                onSongOverflow = onSongOverflow,
                 modifier = Modifier.weight(1f),
             )
         }

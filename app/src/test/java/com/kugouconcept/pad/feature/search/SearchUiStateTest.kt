@@ -18,6 +18,52 @@ class SearchUiStateTest {
     }
 
     @Test
+    fun submitNonblankQuery_entersResultsAndKeepsNormalizedQueryVisible() {
+        val state = SearchUiState()
+
+        state.updateQuery("  where i stand  ")
+        val submitted = state.submitQuery()
+
+        assertTrue(submitted)
+        assertEquals("where i stand", state.query)
+        assertEquals("where i stand", state.submittedQuery)
+        assertEquals(SearchContentState.Results, state.contentState)
+    }
+
+    @Test
+    fun editingSubmittedQuery_returnsToSuggestionsUntilResubmitted() {
+        val state = SearchUiState(initialQuery = "where i stand")
+        state.submitQuery()
+
+        state.updateQuery("where i stand acoustic")
+
+        assertEquals(SearchContentState.Suggestions, state.contentState)
+        assertEquals(null, state.submittedQuery)
+    }
+
+    @Test
+    fun clearSubmittedQuery_returnsToInitial() {
+        val state = SearchUiState(initialQuery = "where i stand")
+        state.submitQuery()
+
+        state.clearQuery()
+
+        assertEquals(SearchContentState.Initial, state.contentState)
+        assertEquals(null, state.submittedQuery)
+    }
+
+    @Test
+    fun blankSubmit_doesNotEnterResults() {
+        val state = SearchUiState(initialQuery = "   ")
+
+        val submitted = state.submitQuery()
+
+        assertEquals(false, submitted)
+        assertEquals(SearchContentState.Initial, state.contentState)
+        assertEquals(null, state.submittedQuery)
+    }
+
+    @Test
     fun clearQuery_returnsRouteLocalStateToInitial() {
         val state = SearchUiState()
 

@@ -98,7 +98,7 @@ fun KugouConceptApp(
                 onPlayerRepeat = playerController::cycleRepeatMode,
                 onPlayerQueue = onQueueRequested,
                 onPlayerMore = onPlayerMoreRequested,
-                onDiscoverSongOverflow = onSongOverflowRequested,
+                onSongOverflow = onSongOverflowRequested,
                 onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
                 modifier = Modifier
                     .fillMaxSize()

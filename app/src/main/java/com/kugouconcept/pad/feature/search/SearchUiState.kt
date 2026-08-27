@@ -11,17 +11,22 @@ import androidx.compose.runtime.setValue
 enum class SearchContentState {
     Initial,
     Suggestions,
+    Results,
 }
 
-fun searchContentStateFor(query: String): SearchContentState = if (query.isBlank()) {
-    SearchContentState.Initial
-} else {
-    SearchContentState.Suggestions
+fun searchContentStateFor(
+    query: String,
+    submittedQuery: String? = null,
+): SearchContentState = when {
+    query.isBlank() -> SearchContentState.Initial
+    submittedQuery != null && query == submittedQuery -> SearchContentState.Results
+    else -> SearchContentState.Suggestions
 }
 
 @Stable
 class SearchUiState(
     initialQuery: String = "",
+    initialSubmittedQuery: String? = null,
     initialRecentSearches: List<RecentSearch> = FakeSearchData.recentSearches,
 ) {
     var query by mutableStateOf(initialQuery)
@@ -30,18 +35,26 @@ class SearchUiState(
     var recentSearches by mutableStateOf(initialRecentSearches.toList())
         private set
 
+    var submittedQuery by mutableStateOf(initialSubmittedQuery)
+        private set
+
     val contentState: SearchContentState
-        get() = searchContentStateFor(query)
+        get() = searchContentStateFor(query, submittedQuery)
 
     val suggestions: List<SearchSuggestion>
         get() = FakeSearchData.suggestionsFor(query)
 
+    val songResults: SearchSongResults
+        get() = FakeSearchResultsData.resolve(submittedQuery.orEmpty())
+
     fun updateQuery(value: String) {
+        if (value != query) submittedQuery = null
         query = value
     }
 
     fun clearQuery() {
         query = ""
+        submittedQuery = null
     }
 
     fun clearRecentSearches() {
@@ -50,19 +63,30 @@ class SearchUiState(
 
     fun selectSearchText(value: String) {
         query = value
+        submittedQuery = null
+    }
+
+    fun submitQuery(value: String = query): Boolean {
+        val normalizedQuery = value.trim()
+        if (normalizedQuery.isEmpty()) return false
+
+        query = normalizedQuery
+        submittedQuery = normalizedQuery
+        return true
     }
 
     companion object {
         val Saver: Saver<SearchUiState, ArrayList<String>> = Saver(
             save = { state ->
-                arrayListOf(state.query).apply {
+                arrayListOf(state.query, state.submittedQuery.orEmpty()).apply {
                     addAll(state.recentSearches.map(RecentSearch::id))
                 }
             },
             restore = { saved ->
                 SearchUiState(
                     initialQuery = saved.firstOrNull().orEmpty(),
-                    initialRecentSearches = saved.drop(1).mapNotNull(FakeSearchData::recentSearch),
+                    initialSubmittedQuery = saved.getOrNull(1)?.ifBlank { null },
+                    initialRecentSearches = saved.drop(2).mapNotNull(FakeSearchData::recentSearch),
                 )
             },
         )
