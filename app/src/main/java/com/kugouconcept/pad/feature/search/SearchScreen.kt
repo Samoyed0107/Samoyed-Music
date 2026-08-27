@@ -46,6 +46,11 @@ import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.playback.PlayerUiState
 
+internal val enabledSearchResultCategories = setOf(
+    SearchResultCategory.Songs,
+    SearchResultCategory.Albums,
+)
+
 @Composable
 fun SearchScreen(
     onBack: () -> Unit,
@@ -60,7 +65,6 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
-    val enabledResultCategories = setOf(SearchResultCategory.Songs)
     val submitSelectedText: (String) -> Unit = { selectedText ->
         if (state.submitQuery(selectedText)) {
             focusManager.clearFocus()
@@ -79,9 +83,9 @@ fun SearchScreen(
             {
                 SearchResultTabs(
                     selectedCategory = state.selectedResultCategory,
-                    enabledCategories = enabledResultCategories,
+                    enabledCategories = enabledSearchResultCategories,
                     onCategorySelected = { category ->
-                        state.selectResultCategory(category, enabledResultCategories)
+                        state.selectResultCategory(category, enabledSearchResultCategories)
                     },
                 )
             }
@@ -130,8 +134,13 @@ fun SearchScreen(
                     modifier = Modifier.weight(1f),
                 )
 
+                SearchResultCategory.Albums -> SearchResultsAlbums(
+                    submittedQuery = state.submittedQuery.orEmpty(),
+                    results = FakeSearchAlbumsData.resolve(state.submittedQuery.orEmpty()),
+                    modifier = Modifier.weight(1f),
+                )
+
                 SearchResultCategory.Videos,
-                SearchResultCategory.Albums,
                 SearchResultCategory.Playlists -> Unit
             }
         }
