@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -52,6 +53,29 @@ import com.kugouconcept.pad.core.model.Song
 private val HeroExpandedBreakpoint = 1_000.dp
 private val HeroMediumBreakpoint = 600.dp
 private val SongGridBreakpoint = 780.dp
+private val RecommendationSixColumnBreakpoint = 900.dp
+private val RecommendationFiveColumnBreakpoint = 720.dp
+private val RecommendationFourColumnBreakpoint = 560.dp
+
+private object DiscoverDensity {
+    val PageTopPadding = 0.dp
+    val PageBottomPadding = 4.dp
+    val HeaderToHeroGap = 4.dp
+    val SectionGap = 4.dp
+    val HeadingToContentGap = 2.dp
+    val ExpandedHeroHeight = 160.dp
+    val MediumDominantHeroHeight = 184.dp
+    val MediumSecondaryHeroHeight = 152.dp
+    val CompactDominantHeroHeight = 176.dp
+    val CompactSecondaryHeroHeight = 144.dp
+    val SongRowHeight = 48.dp
+    val SongVisualHeight = 40.dp
+    val SongArtworkSize = 36.dp
+    val SongRowGap = 0.dp
+    val RecommendationRowHeight = 104.dp
+    val RecommendationGap = 8.dp
+    val RecommendationContentPadding = 12.dp
+}
 
 @Composable
 fun DiscoverScreen(
@@ -69,13 +93,13 @@ fun DiscoverScreen(
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = KcpSpacing.xl,
-                    bottom = KcpSpacing.xxl,
+                    top = DiscoverDensity.PageTopPadding,
+                    bottom = DiscoverDensity.PageBottomPadding,
                 ),
             ) {
                 item(key = "discover-header") { DiscoverHeader() }
                 item(key = "discover-header-gap") {
-                    Spacer(modifier = Modifier.height(KcpSpacing.xl))
+                    Spacer(modifier = Modifier.height(DiscoverDensity.HeaderToHeroGap))
                 }
                 item(key = "discover-heroes") {
                     DiscoverHeroLayout(
@@ -84,13 +108,13 @@ fun DiscoverScreen(
                     )
                 }
                 item(key = "today-gap") {
-                    Spacer(modifier = Modifier.height(KcpSpacing.xl))
+                    Spacer(modifier = Modifier.height(DiscoverDensity.SectionGap))
                 }
                 item(key = "today-header") {
                     DiscoverSectionHeader(title = "今日推荐")
                 }
                 item(key = "today-content") {
-                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
+                    Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
                     TodayRecommendations(
                         songs = FakeDiscoverData.todaySongs,
                         onSongClick = onRecommendedSongClick,
@@ -98,7 +122,7 @@ fun DiscoverScreen(
                     )
                 }
                 item(key = "for-you-gap") {
-                    Spacer(modifier = Modifier.height(KcpSpacing.xl))
+                    Spacer(modifier = Modifier.height(DiscoverDensity.SectionGap))
                 }
                 item(key = "for-you-header") {
                     DiscoverSectionHeader(
@@ -108,7 +132,7 @@ fun DiscoverScreen(
                     )
                 }
                 item(key = "for-you-content") {
-                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
+                    Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
                     RecommendationRow(
                         recommendations = FakeDiscoverData.recommendations,
                         onPlaylistClick = onPlaylistClick,
@@ -142,16 +166,16 @@ private fun DiscoverAmbientBackground() {
 
 @Composable
 private fun DiscoverHeader() {
-    Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs)) {
+    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
         Text(
             text = "下午好",
-            style = MaterialTheme.typography.displaySmall,
+            style = MaterialTheme.typography.headlineMedium,
             color = KcpTheme.colors.textPrimary,
             fontWeight = FontWeight.SemiBold,
         )
         Text(
             text = "今天想听点什么？",
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             color = KcpTheme.colors.textSecondary,
             fontWeight = FontWeight.Normal,
         )
@@ -171,7 +195,7 @@ private fun DiscoverHeroLayout(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(224.dp),
+                        .height(DiscoverDensity.ExpandedHeroHeight),
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                 ) {
                     DiscoverHeroCard(
@@ -209,12 +233,12 @@ private fun DiscoverHeroLayout(
                         onTarget = onTarget,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(218.dp),
+                            .height(DiscoverDensity.MediumDominantHeroHeight),
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(182.dp),
+                            .height(DiscoverDensity.MediumSecondaryHeroHeight),
                         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                     ) {
                         recommendations.drop(1).take(2).forEach { recommendation ->
@@ -240,7 +264,13 @@ private fun DiscoverHeroLayout(
                             onTarget = onTarget,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(if (index == 0) 204.dp else 172.dp),
+                                .height(
+                                    if (index == 0) {
+                                        DiscoverDensity.CompactDominantHeroHeight
+                                    } else {
+                                        DiscoverDensity.CompactSecondaryHeroHeight
+                                    },
+                                ),
                         )
                     }
                 }
@@ -434,7 +464,7 @@ private fun TodayRecommendations(
                 listOf(indexedSongs.take(splitIndex), indexedSongs.drop(splitIndex)).forEach { columnSongs ->
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+                        verticalArrangement = Arrangement.spacedBy(DiscoverDensity.SongRowGap),
                     ) {
                         columnSongs.forEach { indexedSong ->
                             RecommendedSongRow(
@@ -447,7 +477,7 @@ private fun TodayRecommendations(
                 }
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs)) {
+            Column(verticalArrangement = Arrangement.spacedBy(DiscoverDensity.SongRowGap)) {
                 indexedSongs.forEach { indexedSong ->
                     RecommendedSongRow(
                         song = indexedSong.value,
@@ -467,28 +497,31 @@ private fun RecommendedSongRow(
     onOverflow: (Song) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(58.dp)
-            .clip(RoundedCornerShape(KcpRadii.sm))
-            .background(KcpTheme.colors.surface.copy(alpha = 0.38f))
+            .height(DiscoverDensity.SongRowHeight)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "播放${song.title}，${song.artist}"
-            }
-            .padding(start = KcpSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+            },
     ) {
-        SongArtwork(song = song)
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(DiscoverDensity.SongVisualHeight)
+                .align(Alignment.Center)
+                .clip(RoundedCornerShape(KcpRadii.sm))
+                .background(KcpTheme.colors.surface.copy(alpha = 0.38f))
+                .padding(start = KcpSpacing.xxs, end = KcpDimensions.minimumTouchTarget),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
         ) {
+            SongArtwork(song = song)
             Text(
                 text = song.title,
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyLarge,
                 color = KcpTheme.colors.textPrimary,
                 fontWeight = FontWeight.Medium,
@@ -497,19 +530,21 @@ private fun RecommendedSongRow(
             )
             Text(
                 text = song.artist,
+                modifier = Modifier.widthIn(max = 88.dp),
                 style = MaterialTheme.typography.bodyMedium,
                 color = KcpTheme.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Text(
+                text = formatDuration(song.durationMs),
+                style = MaterialTheme.typography.bodyMedium,
+                color = KcpTheme.colors.textSecondary,
+            )
         }
-        Text(
-            text = formatDuration(song.durationMs),
-            style = MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
-        )
         Box(
             modifier = Modifier
+                .align(Alignment.CenterEnd)
                 .size(KcpDimensions.minimumTouchTarget)
                 .clip(CircleShape)
                 .clickable(role = Role.Button) { onOverflow(song) }
@@ -533,7 +568,7 @@ private fun SongArtwork(song: Song) {
     val palette = songArtworkPalettes[(song.id.hashCode() and Int.MAX_VALUE) % songArtworkPalettes.size]
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(DiscoverDensity.SongArtworkSize)
             .clip(RoundedCornerShape(10.dp))
             .background(Brush.linearGradient(palette)),
     ) {
@@ -565,17 +600,19 @@ private fun RecommendationRow(
     onPlaylistClick: (PlaylistSummary) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val gap = KcpSpacing.sm
-        val cardWidth = if (maxWidth >= KcpDimensions.expandedWindowWidth) {
-            (maxWidth - gap * 5) / 6
-        } else {
-            210.dp
+        val visibleCardCount = when {
+            maxWidth >= RecommendationSixColumnBreakpoint -> 6
+            maxWidth >= RecommendationFiveColumnBreakpoint -> 5
+            maxWidth >= RecommendationFourColumnBreakpoint -> 4
+            else -> 2
         }
+        val gap = DiscoverDensity.RecommendationGap
+        val cardWidth = (maxWidth - gap * (visibleCardCount - 1)) / visibleCardCount
 
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp),
+                .height(DiscoverDensity.RecommendationRowHeight),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
             items(
@@ -631,7 +668,7 @@ private fun RecommendationCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(KcpSpacing.md),
+                .padding(DiscoverDensity.RecommendationContentPadding),
         ) {
             Text(
                 text = recommendation.title,

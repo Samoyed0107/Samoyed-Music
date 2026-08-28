@@ -10,6 +10,8 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
+import com.kugouconcept.pad.feature.account.session.AccountSessionState
+import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
@@ -29,6 +31,7 @@ import com.kugouconcept.pad.playback.PlayerUiState
 @Composable
 fun KcpNavHost(
     navController: NavHostController,
+    accountSessionState: AccountSessionState,
     playerState: PlayerUiState,
     favoriteState: FakeFavoriteUiState,
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
@@ -42,6 +45,7 @@ fun KcpNavHost(
     onLocalTrackOverflow: (LocalDownloadTrack) -> Unit,
     onLocalPageMore: (List<LocalPageAction>) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
+    onLoginRequested: (LoginRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -63,11 +67,13 @@ fun KcpNavHost(
         }
         composable(AppDestination.Library.route) {
             LibraryScreen(
+                sessionState = accountSessionState,
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
                 onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
+                onLoginRequested = onLoginRequested,
             )
         }
         composable(AppDestination.Search.route) {

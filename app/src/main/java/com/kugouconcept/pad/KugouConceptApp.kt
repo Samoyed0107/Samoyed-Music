@@ -24,6 +24,8 @@ import com.kugouconcept.pad.core.navigation.navigateToTopLevel
 import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
+import com.kugouconcept.pad.feature.account.session.AccountSessionController
+import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.localmusic.LocalPageAction
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
@@ -32,6 +34,7 @@ import com.kugouconcept.pad.playback.FakePlayerController
 
 @Composable
 fun KugouConceptApp(
+    onLoginRequested: (LoginRequest) -> Unit = {},
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
     onSongOverflowRequested: (Song) -> Unit = {},
@@ -40,6 +43,7 @@ fun KugouConceptApp(
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
 ) {
     val navController = rememberNavController()
+    val accountSessionController = remember { AccountSessionController() }
     val playerController = remember {
         FakePlayerController(
             queue = FakeMusicData.songs,
@@ -93,6 +97,7 @@ fun KugouConceptApp(
         ) { contentPadding ->
             KcpNavHost(
                 navController = navController,
+                accountSessionState = accountSessionController.state,
                 playerState = playerState,
                 favoriteState = favoriteState,
                 onPlayerPlayQueue = playerController::playQueue,
@@ -106,6 +111,7 @@ fun KugouConceptApp(
                 onLocalTrackOverflow = onLocalTrackOverflowRequested,
                 onLocalPageMore = onLocalPageMoreRequested,
                 onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
+                onLoginRequested = onLoginRequested,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(contentPadding),

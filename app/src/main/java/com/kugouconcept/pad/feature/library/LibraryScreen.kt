@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.common.KcpPage
+import com.kugouconcept.pad.core.design.KcpContentLane
 import com.kugouconcept.pad.core.design.GlassLevel
 import com.kugouconcept.pad.core.design.KcpDimensions
 import com.kugouconcept.pad.core.design.KcpGlassSurface
@@ -53,74 +54,117 @@ import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.navigation.AppDestination
+import com.kugouconcept.pad.feature.account.session.AccountSessionState
+import com.kugouconcept.pad.feature.account.session.LoginRequest
 
 private val FourColumnBreakpoint = 960.dp
 private val TwoColumnBreakpoint = 560.dp
 
+internal object MyDensity {
+    val PageTopPadding = 4.dp
+    val PageBottomPadding = 8.dp
+    val SectionGap = 8.dp
+    val HeadingToContentGap = 4.dp
+    val PlaylistHeadingToContentGap = 2.dp
+    val LoggedInIdentityHeight = 56.dp
+    val LoggedOutIdentityHeight = 64.dp
+    val IdentityAvatarSize = 48.dp
+    val ExpandedMusicCardHeight = 112.dp
+    val StackedMusicCardHeight = 104.dp
+    val CardContentPadding = 12.dp
+    val ListeningRankHeight = 56.dp
+    val ListeningRankIconSize = 40.dp
+    val PlaylistRowHeight = 56.dp
+    val PlaylistArtworkSize = 40.dp
+    val LoggedOutPlaylistGateHeight = 104.dp
+    val LoggedOutPlaylistGateIconSize = 40.dp
+}
+
 @Composable
 fun LibraryScreen(
+    sessionState: AccountSessionState,
     modifier: Modifier = Modifier,
     onMusicEntryClick: (AppDestination) -> Unit = {},
     onListeningRankClick: () -> Unit = {},
     onPlaylistClick: (PlaylistSummary) -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
     onSortPlaylists: () -> Unit = {},
+    onLoginRequested: (LoginRequest) -> Unit = {},
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         MyAmbientBackground()
 
-        KcpPage {
+        KcpPage(contentLane = KcpContentLane.Editorial) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    top = KcpSpacing.md,
-                    bottom = KcpSpacing.xxl,
+                    top = MyDensity.PageTopPadding,
+                    bottom = MyDensity.PageBottomPadding,
                 ),
             ) {
-                item(key = "my-identity") {
-                    MyIdentityHeader(identity = FakeMyData.identity)
-                }
-                item(key = "my-music-heading") {
-                    Spacer(modifier = Modifier.height(KcpSpacing.md))
-                    MySectionHeading(title = "我的音乐")
-                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
-                }
-                item(key = "my-music-entries") {
-                    MyMusicEntries(
-                        entries = FakeMyData.musicEntries,
-                        onEntryClick = { entry -> onMusicEntryClick(entry.destination()) },
-                    )
-                }
-                item(key = "listening-rank") {
-                    Spacer(modifier = Modifier.height(KcpSpacing.md))
-                    ListeningRankEntry(
-                        summary = FakeMyData.listeningRank,
-                        onClick = onListeningRankClick,
-                    )
-                }
-                item(key = "playlists-heading") {
-                    Spacer(modifier = Modifier.height(KcpSpacing.md))
-                    MySectionHeading(
-                        title = "我的歌单",
-                        actions = {
-                            PlaylistAction(
-                                label = "新建歌单",
-                                graphic = MyGraphic.Add,
-                                onClick = onCreatePlaylist,
-                            )
-                            PlaylistAction(
-                                label = "排序",
-                                graphic = MyGraphic.Sort,
-                                onClick = onSortPlaylists,
-                            )
+                if (sessionState == AccountSessionState.LoggedIn) {
+                    item(key = "my-identity") {
+                        MyIdentityHeader(identity = FakeMyData.identity)
+                    }
+                    item(key = "my-music-heading") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        MySectionHeading(title = "我的音乐")
+                        Spacer(modifier = Modifier.height(MyDensity.HeadingToContentGap))
+                    }
+                    item(key = "my-music-entries") {
+                        MyMusicEntries(
+                            entries = FakeMyData.musicEntries,
+                            onEntryClick = { entry -> onMusicEntryClick(entry.destination()) },
+                        )
+                    }
+                    item(key = "listening-rank") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        ListeningRankEntry(
+                            summary = FakeMyData.listeningRank,
+                            onClick = onListeningRankClick,
+                        )
+                    }
+                    item(key = "playlists-heading") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        MySectionHeading(
+                            title = "我的歌单",
+                            actions = {
+                                PlaylistAction(
+                                    label = "新建歌单",
+                                    graphic = MyGraphic.Add,
+                                    onClick = onCreatePlaylist,
+                                )
+                                PlaylistAction(
+                                    label = "排序",
+                                    graphic = MyGraphic.Sort,
+                                    onClick = onSortPlaylists,
+                                )
+                            },
+                        )
+                        Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                    }
+                    item(key = "playlists") {
+                        PlaylistList(
+                            playlists = FakeMyData.playlists,
+                            onPlaylistClick = onPlaylistClick,
+                        )
+                    }
+                } else {
+                    loggedOutLibraryItems(
+                        onMusicEntryClick = { entry ->
+                            when (val access = resolveMyCapability(sessionState, entry.capability())) {
+                                MyCapabilityAccess.Available -> onMusicEntryClick(entry.destination())
+                                is MyCapabilityAccess.LoginRequired -> onLoginRequested(access.request)
+                                MyCapabilityAccess.Unavailable -> Unit
+                            }
                         },
-                    )
-                    Spacer(modifier = Modifier.height(KcpSpacing.xs))
-                }
-                item(key = "playlists") {
-                    PlaylistList(
-                        playlists = FakeMyData.playlists,
-                        onPlaylistClick = onPlaylistClick,
+                        onListeningRankClick = {
+                            val access = resolveMyCapability(sessionState, MyCapability.ListeningRank)
+                            if (access is MyCapabilityAccess.LoginRequired) {
+                                onLoginRequested(access.request)
+                            }
+                        },
+                        onLoginRequested = onLoginRequested,
                     )
                 }
             }
@@ -161,7 +205,7 @@ private fun MyIdentityHeader(identity: MyIdentity) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 72.dp)
+            .heightIn(min = MyDensity.LoggedInIdentityHeight)
             .padding(horizontal = KcpSpacing.xxs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
@@ -205,7 +249,7 @@ private fun MyIdentityHeader(identity: MyIdentity) {
 private fun LocalAvatar() {
     Box(
         modifier = Modifier
-            .size(64.dp)
+            .size(MyDensity.IdentityAvatarSize)
             .clip(CircleShape)
             .background(
                 Brush.linearGradient(
@@ -234,7 +278,7 @@ private fun LocalAvatar() {
 }
 
 @Composable
-private fun MySectionHeading(
+internal fun MySectionHeading(
     title: String,
     actions: @Composable (() -> Unit)? = null,
 ) {
@@ -245,7 +289,7 @@ private fun MySectionHeading(
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .height(22.dp)
+                .height(18.dp)
                 .clip(RoundedCornerShape(KcpRadii.pill))
                 .background(KcpTheme.colors.accent),
         )
@@ -253,7 +297,7 @@ private fun MySectionHeading(
         Text(
             text = title,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             color = KcpTheme.colors.textPrimary,
             fontWeight = FontWeight.SemiBold,
         )
@@ -268,9 +312,10 @@ private fun MySectionHeading(
 }
 
 @Composable
-private fun MyMusicEntries(
+internal fun MyMusicEntries(
     entries: List<MyMusicEntry>,
     onEntryClick: (MyMusicEntry) -> Unit,
+    loggedOut: Boolean = false,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columnCount = when {
@@ -278,7 +323,11 @@ private fun MyMusicEntries(
             maxWidth >= TwoColumnBreakpoint -> 2
             else -> 1
         }
-        val cardHeight = if (columnCount == 4) 132.dp else 124.dp
+        val cardHeight = if (columnCount == 4) {
+            MyDensity.ExpandedMusicCardHeight
+        } else {
+            MyDensity.StackedMusicCardHeight
+        }
 
         Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
             entries.chunked(columnCount).forEach { rowEntries ->
@@ -290,6 +339,7 @@ private fun MyMusicEntries(
                         MyMusicCard(
                             entry = entry,
                             onClick = { onEntryClick(entry) },
+                            loggedOut = loggedOut,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(cardHeight),
@@ -308,9 +358,11 @@ private fun MyMusicEntries(
 private fun MyMusicCard(
     entry: MyMusicEntry,
     onClick: () -> Unit,
+    loggedOut: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val palette = myArtworkPalette(entry.artworkStyle)
+    val detailLabel = if (loggedOut) entry.loggedOutDetailLabel() else entry.countLabel
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(KcpRadii.lg))
@@ -318,7 +370,7 @@ private fun MyMusicCard(
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
-                contentDescription = "${entry.title}，${entry.countLabel}"
+                contentDescription = "${entry.title}，$detailLabel"
             },
     ) {
         ArtworkAtmosphere(style = entry.artworkStyle, modifier = Modifier.fillMaxSize())
@@ -331,18 +383,30 @@ private fun MyMusicCard(
                     ),
                 ),
         )
-        MyGraphicIcon(
-            graphic = entry.source.graphic(),
-            tint = KcpTheme.colors.accent,
+        Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(KcpSpacing.md)
-                .size(30.dp),
-        )
+                .padding(MyDensity.CardContentPadding),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+        ) {
+            MyGraphicIcon(
+                graphic = entry.source.graphic(),
+                tint = KcpTheme.colors.accent,
+                modifier = Modifier.size(30.dp),
+            )
+            if (loggedOut && entry.capability().requiresAccount) {
+                MyGraphicIcon(
+                    graphic = MyGraphic.Lock,
+                    tint = KcpTheme.colors.textSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(KcpSpacing.md),
+                .padding(MyDensity.CardContentPadding),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -352,7 +416,7 @@ private fun MyMusicCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = entry.countLabel,
+                text = detailLabel,
                 style = MaterialTheme.typography.bodyMedium,
                 color = KcpTheme.colors.textSecondary,
             )
@@ -362,14 +426,14 @@ private fun MyMusicCard(
             tint = KcpTheme.colors.textSecondary,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(KcpSpacing.md)
+                .padding(MyDensity.CardContentPadding)
                 .size(18.dp),
         )
     }
 }
 
 @Composable
-private fun ListeningRankEntry(
+internal fun ListeningRankEntry(
     summary: ListeningRankSummary,
     onClick: () -> Unit,
 ) {
@@ -378,7 +442,7 @@ private fun ListeningRankEntry(
         shape = RoundedCornerShape(KcpRadii.lg),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 76.dp)
+            .heightIn(min = MyDensity.ListeningRankHeight)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
@@ -388,13 +452,13 @@ private fun ListeningRankEntry(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
+                .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.xxs),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
         ) {
             Box(
                 modifier = Modifier
-                    .size(52.dp)
+                    .size(MyDensity.ListeningRankIconSize)
                     .clip(RoundedCornerShape(KcpRadii.md))
                     .background(KcpTheme.colors.accentSoft),
                 contentAlignment = Alignment.Center,
@@ -482,7 +546,9 @@ private fun PlaylistList(
                 )
                 if (index != playlists.lastIndex) {
                     HorizontalDivider(
-                        modifier = Modifier.padding(start = 76.dp),
+                        modifier = Modifier.padding(
+                            start = KcpSpacing.md + MyDensity.PlaylistArtworkSize + KcpSpacing.sm,
+                        ),
                         color = KcpTheme.colors.divider,
                     )
                 }
@@ -499,13 +565,13 @@ private fun PlaylistRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = MyDensity.PlaylistRowHeight)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "歌单${playlist.title}，${playlist.songCount}首"
             }
-            .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.xs),
+            .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.xxs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
     ) {
@@ -545,7 +611,7 @@ private fun PlaylistRow(
 private fun PlaylistArtwork(style: MyArtworkStyle) {
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(MyDensity.PlaylistArtworkSize)
             .clip(RoundedCornerShape(10.dp))
             .background(Brush.linearGradient(myArtworkPalette(style))),
     ) {
@@ -593,6 +659,7 @@ private enum class MyGraphic {
     Trophy,
     Add,
     Sort,
+    Lock,
 }
 
 private fun MyMusicSource.graphic(): MyGraphic = when (this) {
@@ -680,6 +747,25 @@ private fun MyGraphicIcon(
                 drawLine(tint, Offset(w * 0.18f, h * 0.30f), Offset(w * 0.78f, h * 0.30f), stroke, StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.30f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), stroke, StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.46f, h * 0.70f), Offset(w * 0.78f, h * 0.70f), stroke, StrokeCap.Round)
+            }
+
+            MyGraphic.Lock -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.22f, h * 0.44f),
+                    size = Size(w * 0.56f, h * 0.42f),
+                    cornerRadius = CornerRadius(w * 0.08f),
+                    style = Stroke(stroke),
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.31f, h * 0.16f),
+                    size = Size(w * 0.38f, h * 0.52f),
+                    style = Stroke(stroke),
+                )
             }
         }
     }
