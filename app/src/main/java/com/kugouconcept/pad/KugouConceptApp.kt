@@ -25,7 +25,9 @@ import com.kugouconcept.pad.core.navigation.TopLevelNavigation
 import com.kugouconcept.pad.core.navigation.navigateToFullPlayer
 import com.kugouconcept.pad.core.navigation.navigateToSearch
 import com.kugouconcept.pad.core.navigation.navigateToSettings
+import com.kugouconcept.pad.core.navigation.navigateToLogin
 import com.kugouconcept.pad.core.navigation.navigateToTopLevel
+import com.kugouconcept.pad.core.navigation.restoreAfterLogin
 import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
@@ -125,8 +127,17 @@ fun KugouConceptApp(
                     onLocalTrackOverflow = onLocalTrackOverflowRequested,
                     onLocalPageMore = onLocalPageMoreRequested,
                     onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
-                    onLoginRequested = onLoginRequested,
-                    onLoginSuccess = onLoginSuccess,
+                    onLoginRequested = { request ->
+                        accountSessionController.requestLogin(request)
+                        onLoginRequested(request)
+                        navController.navigateToLogin()
+                    },
+                    onLoginCancelled = accountSessionController::cancelLogin,
+                    onLoginSuccess = {
+                        val completedRequest = accountSessionController.completeLogin()
+                        onLoginSuccess()
+                        navController.restoreAfterLogin(completedRequest)
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(contentPadding),

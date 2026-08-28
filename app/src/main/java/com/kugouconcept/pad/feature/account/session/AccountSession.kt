@@ -16,11 +16,30 @@ class AccountSessionController(
     var state: AccountSessionState by mutableStateOf(initialState)
         private set
 
+    var pendingLoginRequest: LoginRequest? by mutableStateOf(null)
+        private set
+
+    fun requestLogin(request: LoginRequest) {
+        pendingLoginRequest = request
+    }
+
+    fun completeLogin(): LoginRequest? {
+        val completedRequest = pendingLoginRequest
+        pendingLoginRequest = null
+        state = AccountSessionState.LoggedIn
+        return completedRequest
+    }
+
+    fun cancelLogin() {
+        pendingLoginRequest = null
+    }
+
     fun markLoggedIn() {
         state = AccountSessionState.LoggedIn
     }
 
     fun markLoggedOut() {
+        pendingLoginRequest = null
         state = AccountSessionState.LoggedOut
     }
 }

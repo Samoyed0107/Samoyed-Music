@@ -48,6 +48,7 @@ fun KcpNavHost(
     onLocalPageMore: (List<LocalPageAction>) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
+    onLoginCancelled: () -> Unit,
     onLoginSuccess: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -150,11 +151,11 @@ fun KcpNavHost(
         }
         composable(AppDestination.Login.route) {
             LoginScreen(
-                onBack = navController::navigateUp,
-                onLoginSuccess = {
-                    onLoginSuccess()
+                onBack = {
+                    onLoginCancelled()
                     navController.navigateUp()
                 },
+                onLoginSuccess = onLoginSuccess,
             )
         }
         composable(AppDestination.Settings.route) {
