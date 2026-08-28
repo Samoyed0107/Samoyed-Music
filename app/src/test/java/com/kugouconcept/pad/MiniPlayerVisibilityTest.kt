@@ -1,7 +1,9 @@
 package com.kugouconcept.pad
 
 import com.kugouconcept.pad.core.navigation.AppDestination
+import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.playback.FakePlayerController
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -34,6 +36,17 @@ class MiniPlayerVisibilityTest {
     }
 
     @Test
+    fun settings_suppressesMiniPlayer() {
+        assertFalse(
+            shouldShowMiniPlayer(
+                currentRoute = AppDestination.Settings.route,
+                destination = AppDestination.Settings,
+                isImeVisible = false,
+            ),
+        )
+    }
+
+    @Test
     fun fullPlayerRoute_suppressesMiniPlayer() {
         assertFalse(
             shouldShowMiniPlayer(
@@ -53,6 +66,25 @@ class MiniPlayerVisibilityTest {
                 isImeVisible = false,
             ),
         )
+    }
+
+    @Test
+    fun settingsVisibilityCheck_doesNotMutatePlaybackState() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 1,
+            initialPositionMs = 42_000L,
+            initiallyPlaying = true,
+        )
+        val stateBeforeEnteringSettings = controller.state
+
+        shouldShowMiniPlayer(
+            currentRoute = AppDestination.Settings.route,
+            destination = AppDestination.Settings,
+            isImeVisible = false,
+        )
+
+        assertEquals(stateBeforeEnteringSettings, controller.state)
     }
 
     @Test

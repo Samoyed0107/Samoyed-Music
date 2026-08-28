@@ -24,6 +24,7 @@ import com.kugouconcept.pad.core.navigation.KcpNavHost
 import com.kugouconcept.pad.core.navigation.TopLevelNavigation
 import com.kugouconcept.pad.core.navigation.navigateToFullPlayer
 import com.kugouconcept.pad.core.navigation.navigateToSearch
+import com.kugouconcept.pad.core.navigation.navigateToSettings
 import com.kugouconcept.pad.core.navigation.navigateToTopLevel
 import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.Song
@@ -90,6 +91,7 @@ fun KugouConceptApp(
                             currentDestination = currentDestination,
                             onDestinationSelected = navController::navigateToTopLevel,
                             onSearch = navController::navigateToSearch,
+                            onSettings = navController::navigateToSettings,
                         )
                     }
                 },
@@ -151,6 +153,7 @@ internal fun shouldShowMiniPlayer(
 ): Boolean = !isLoginRoute(currentRoute) &&
     destination != AppDestination.FullPlayer &&
     destination != AppDestination.ImmersiveLyrics &&
+    destination != AppDestination.Settings &&
     !(destination == AppDestination.Search && isImeVisible)
 
 private fun isLoginRoute(route: String?): Boolean =

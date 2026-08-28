@@ -1,0 +1,60 @@
+package com.kugouconcept.pad.core.navigation
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TopLevelNavigationContractTest {
+    @Test
+    fun discoverExposesSearchOnly() {
+        assertEquals(
+            listOf(TopLevelAction.Search),
+            topLevelActionsFor(AppDestination.Discover),
+        )
+    }
+
+    @Test
+    fun myExposesSearchAndSettingsInFrozenOrder() {
+        assertEquals(
+            listOf(TopLevelAction.Search, TopLevelAction.Settings),
+            topLevelActionsFor(AppDestination.Library),
+        )
+    }
+
+    @Test
+    fun settingsActionTargetsCanonicalSettingsRoute() {
+        assertEquals(AppDestination.Settings, TopLevelAction.Settings.destination)
+        assertEquals("settings", TopLevelAction.Settings.destination.route)
+    }
+
+    @Test
+    fun topLevelTabsRemainExactlyTwoWithPreTask18Point1Geometry() {
+        assertEquals(
+            listOf(AppDestination.Discover, AppDestination.Library),
+            AppDestination.topLevelDestinations,
+        )
+        val source = File(
+            "src/main/java/com/kugouconcept/pad/core/navigation/TopLevelNavigation.kt",
+        ).readText()
+        assertTrue(source.contains(".width(88.dp)"))
+        assertTrue(source.contains(".height(KcpDimensions.minimumTouchTarget)"))
+        assertFalse(source.contains("TopLevelTabMinimumWidth"))
+        assertFalse(source.contains("TopLevelTabHorizontalPadding"))
+        assertFalse(source.contains("widthIn(min ="))
+    }
+
+    @Test
+    fun rootWiresSettingsActionAndSettingsUsesNormalBackStack() {
+        val appSource = File(
+            "src/main/java/com/kugouconcept/pad/KugouConceptApp.kt",
+        ).readText()
+        val navHostSource = File(
+            "src/main/java/com/kugouconcept/pad/core/navigation/KcpNavHost.kt",
+        ).readText()
+
+        assertTrue(appSource.contains("onSettings = navController::navigateToSettings"))
+        assertTrue(navHostSource.contains("onBack = navController::navigateUp"))
+    }
+}

@@ -71,6 +71,12 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object Settings : AppDestination {
+        override val route = "settings"
+        override val label = "设置"
+        override val isTopLevel = false
+    }
+
     data object PlaylistDetail : AppDestination {
         const val playlistIdArgument = "playlistId"
         const val routePrefix = "playlist/"
@@ -105,6 +111,7 @@ sealed interface AppDestination {
             PrivateMusicCloud,
             ListeningRank,
             Login,
+            Settings,
             PlaylistDetail,
         )
 

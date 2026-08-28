@@ -27,6 +27,7 @@ import com.kugouconcept.pad.feature.playlist.PlaylistDetailScreen
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentPlaybackScreen
 import com.kugouconcept.pad.feature.search.SearchScreen
+import com.kugouconcept.pad.feature.settings.SettingsScreen
 import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
@@ -156,6 +157,11 @@ fun KcpNavHost(
                 },
             )
         }
+        composable(AppDestination.Settings.route) {
+            SettingsScreen(
+                onBack = navController::navigateUp,
+            )
+        }
         listOf(
             AppDestination.PrivateMusicCloud to "账号私人音乐云盘内容会在这里展示。",
             AppDestination.ListeningRank to "账号最近7天与全部时间的听歌统计会在这里展示。",
@@ -212,6 +218,12 @@ fun NavHostController.navigateToSearch() {
 
 fun NavHostController.navigateToLogin() {
     navigate(AppDestination.Login.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToSettings() {
+    navigate(AppDestination.Settings.route) {
         launchSingleTop = true
     }
 }

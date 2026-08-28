@@ -16,6 +16,7 @@ enum class KcpIconGraphic {
     More,
     Back,
     ChevronRight,
+    Settings,
 }
 
 @Composable
@@ -95,6 +96,32 @@ fun KcpIcon(
                     end = Offset(width * 0.36f, height * 0.76f),
                     strokeWidth = strokeWidth,
                     cap = StrokeCap.Round,
+                )
+            }
+
+            KcpIconGraphic.Settings -> {
+                val gear = Path().apply {
+                    moveTo(width * 0.50f, height * 0.10f)
+                    lineTo(width * 0.70f, height * 0.18f)
+                    lineTo(width * 0.86f, height * 0.36f)
+                    lineTo(width * 0.82f, height * 0.62f)
+                    lineTo(width * 0.66f, height * 0.82f)
+                    lineTo(width * 0.40f, height * 0.88f)
+                    lineTo(width * 0.18f, height * 0.72f)
+                    lineTo(width * 0.12f, height * 0.46f)
+                    lineTo(width * 0.24f, height * 0.22f)
+                    close()
+                }
+                drawPath(
+                    path = gear,
+                    color = tint,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                )
+                drawCircle(
+                    color = tint,
+                    radius = size.minDimension * 0.16f,
+                    center = Offset(width * 0.5f, height * 0.5f),
+                    style = Stroke(width = strokeWidth),
                 )
             }
         }

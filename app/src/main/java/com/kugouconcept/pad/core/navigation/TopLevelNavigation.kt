@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,11 +37,29 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 
+internal enum class TopLevelAction {
+    Search,
+    Settings,
+    ;
+
+    val destination: AppDestination
+        get() = when (this) {
+            Search -> AppDestination.Search
+            Settings -> AppDestination.Settings
+        }
+}
+
+internal fun topLevelActionsFor(destination: AppDestination?): List<TopLevelAction> = when (destination) {
+    AppDestination.Library -> listOf(TopLevelAction.Search, TopLevelAction.Settings)
+    else -> listOf(TopLevelAction.Search)
+}
+
 @Composable
 fun TopLevelNavigation(
     currentDestination: AppDestination?,
     onDestinationSelected: (AppDestination) -> Unit,
     onSearch: () -> Unit,
+    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -94,24 +113,38 @@ fun TopLevelNavigation(
                 }
             }
 
-            IconButton(
-                onClick = onSearch,
+            Row(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(KcpDimensions.minimumTouchTarget)
-                    .semantics { contentDescription = "搜索" },
+                    .align(Alignment.CenterEnd),
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KcpIcon(
-                        graphic = KcpIconGraphic.Search,
-                        tint = KcpTheme.colors.textPrimary,
-                        modifier = Modifier.size(25.dp),
-                    )
+                topLevelActionsFor(currentDestination).forEach { action ->
+                    val isSearch = action == TopLevelAction.Search
+                    IconButton(
+                        onClick = if (isSearch) onSearch else onSettings,
+                        modifier = Modifier
+                            .size(KcpDimensions.minimumTouchTarget)
+                            .semantics {
+                                contentDescription = if (isSearch) "搜索" else "设置"
+                            },
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            KcpIcon(
+                                graphic = if (isSearch) {
+                                    KcpIconGraphic.Search
+                                } else {
+                                    KcpIconGraphic.Settings
+                                },
+                                tint = KcpTheme.colors.textPrimary,
+                                modifier = Modifier.size(25.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
