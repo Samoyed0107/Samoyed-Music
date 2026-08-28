@@ -51,6 +51,52 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.playback.PlayerUiState
 import com.kugouconcept.pad.playback.RepeatMode
 
+internal data class MiniPlayerControlAvailability(
+    val previous: Boolean,
+    val playPause: Boolean,
+    val next: Boolean,
+    val repeat: Boolean,
+    val queue: Boolean,
+)
+
+internal data class MiniPlayerPresentation(
+    val title: String,
+    val secondaryText: String,
+    val hasCurrentSong: Boolean,
+    val controls: MiniPlayerControlAvailability,
+)
+
+internal fun miniPlayerPresentation(state: PlayerUiState): MiniPlayerPresentation {
+    val song = state.currentSong
+    return if (song == null) {
+        MiniPlayerPresentation(
+            title = "暂无播放歌曲",
+            secondaryText = "选择歌曲开始播放",
+            hasCurrentSong = false,
+            controls = MiniPlayerControlAvailability(
+                previous = false,
+                playPause = false,
+                next = false,
+                repeat = false,
+                queue = true,
+            ),
+        )
+    } else {
+        MiniPlayerPresentation(
+            title = song.title,
+            secondaryText = song.artist,
+            hasCurrentSong = true,
+            controls = MiniPlayerControlAvailability(
+                previous = state.hasPrevious,
+                playPause = true,
+                next = state.hasNext,
+                repeat = true,
+                queue = true,
+            ),
+        )
+    }
+}
+
 @Composable
 fun CanonicalMiniPlayer(
     state: PlayerUiState,
@@ -62,7 +108,8 @@ fun CanonicalMiniPlayer(
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val song = state.currentSong ?: return
+    val song = state.currentSong
+    val presentation = miniPlayerPresentation(state)
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val outerPadding = when {
@@ -72,6 +119,22 @@ fun CanonicalMiniPlayer(
         }
         val useSingleRow = maxWidth >= 1_050.dp
         val shape = RoundedCornerShape(KcpRadii.xl)
+        val playerSurfaceAction = if (presentation.hasCurrentSong) {
+            Modifier
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = "打开完整播放器",
+                    onClick = onOpenFullPlayer,
+                )
+                .semantics {
+                    contentDescription = "正在播放 ${presentation.title}，${presentation.secondaryText}"
+                    role = Role.Button
+                }
+        } else {
+            Modifier.semantics {
+                contentDescription = "${presentation.title}，${presentation.secondaryText}"
+            }
+        }
 
         KcpGlassSurface(
             level = GlassLevel.Level2,
@@ -80,19 +143,12 @@ fun CanonicalMiniPlayer(
                 .fillMaxWidth()
                 .padding(horizontal = outerPadding, vertical = KcpSpacing.sm)
                 .clip(shape)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = "打开完整播放器",
-                    onClick = onOpenFullPlayer,
-                )
-                .semantics {
-                    contentDescription = "正在播放 ${song.title}，${song.artist}"
-                    role = Role.Button
-                },
+                .then(playerSurfaceAction),
         ) {
             if (useSingleRow) {
                 SingleRowPlayer(
                     song = song,
+                    presentation = presentation,
                     state = state,
                     onPlayPause = onPlayPause,
                     onPrevious = onPrevious,
@@ -103,6 +159,7 @@ fun CanonicalMiniPlayer(
             } else {
                 StackedPlayer(
                     song = song,
+                    presentation = presentation,
                     state = state,
                     onPlayPause = onPlayPause,
                     onPrevious = onPrevious,
@@ -117,7 +174,8 @@ fun CanonicalMiniPlayer(
 
 @Composable
 private fun SingleRowPlayer(
-    song: Song,
+    song: Song?,
+    presentation: MiniPlayerPresentation,
     state: PlayerUiState,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -134,6 +192,7 @@ private fun SingleRowPlayer(
     ) {
         SongInfo(
             song = song,
+            presentation = presentation,
             artworkSize = 56.dp,
             modifier = Modifier.weight(1f),
         )
@@ -155,7 +214,8 @@ private fun SingleRowPlayer(
 
 @Composable
 private fun StackedPlayer(
-    song: Song,
+    song: Song?,
+    presentation: MiniPlayerPresentation,
     state: PlayerUiState,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -176,6 +236,7 @@ private fun StackedPlayer(
         ) {
             SongInfo(
                 song = song,
+                presentation = presentation,
                 artworkSize = 52.dp,
                 modifier = Modifier.weight(1f),
             )
@@ -203,7 +264,8 @@ private fun StackedPlayer(
 
 @Composable
 private fun SongInfo(
-    song: Song,
+    song: Song?,
+    presentation: MiniPlayerPresentation,
     artworkSize: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -212,10 +274,14 @@ private fun SongInfo(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
     ) {
-        FakeArtwork(song = song, size = artworkSize)
+        if (song == null) {
+            EmptyArtwork(artworkSize = artworkSize)
+        } else {
+            FakeArtwork(song = song, size = artworkSize)
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = song.title,
+                text = presentation.title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
                 color = KcpTheme.colors.textPrimary,
@@ -223,13 +289,45 @@ private fun SongInfo(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = song.artist,
+                text = presentation.secondaryText,
                 style = MaterialTheme.typography.bodyMedium,
                 color = KcpTheme.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+@Composable
+private fun EmptyArtwork(artworkSize: Dp) {
+    val iconColor = KcpTheme.colors.textSecondary.copy(alpha = 0.52f)
+    Canvas(
+        modifier = Modifier
+            .size(artworkSize)
+            .clip(RoundedCornerShape(KcpRadii.sm))
+            .background(Color(0xFFE9EFF5)),
+    ) {
+        val strokeWidth = 2.dp.toPx()
+        drawLine(
+            color = iconColor,
+            start = Offset(size.width * 0.56f, size.height * 0.27f),
+            end = Offset(size.width * 0.56f, size.height * 0.64f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = iconColor,
+            start = Offset(size.width * 0.56f, size.height * 0.27f),
+            end = Offset(size.width * 0.76f, size.height * 0.33f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(
+            color = iconColor,
+            radius = size.minDimension * 0.10f,
+            center = Offset(size.width * 0.45f, size.height * 0.69f),
+        )
     }
 }
 
@@ -268,6 +366,7 @@ private fun PlayerControls(
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val controls = miniPlayerPresentation(state).controls
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -276,7 +375,7 @@ private fun PlayerControls(
         PlayerControlButton(
             icon = PlayerIcon.Previous,
             contentDescription = "上一首",
-            enabled = state.hasPrevious,
+            enabled = controls.previous,
             onClick = onPrevious,
         )
         PlayerControlButton(
@@ -284,12 +383,13 @@ private fun PlayerControls(
             contentDescription = if (state.isPlaying) "暂停" else "播放",
             stateDescription = if (state.isPlaying) "正在播放" else "已暂停",
             prominent = true,
+            enabled = controls.playPause,
             onClick = onPlayPause,
         )
         PlayerControlButton(
             icon = PlayerIcon.Next,
             contentDescription = "下一首",
-            enabled = state.hasNext,
+            enabled = controls.next,
             onClick = onNext,
         )
         PlayerControlButton(
@@ -300,11 +400,13 @@ private fun PlayerControls(
                 RepeatMode.SingleRepeat -> "单曲循环"
             },
             repeatMode = state.repeatMode,
+            enabled = controls.repeat,
             onClick = onRepeat,
         )
         PlayerControlButton(
             icon = PlayerIcon.Queue,
             contentDescription = "播放队列",
+            enabled = controls.queue,
             onClick = onQueue,
         )
     }

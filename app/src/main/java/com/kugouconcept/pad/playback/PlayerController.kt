@@ -40,6 +40,10 @@ interface PlayerController {
     val state: PlayerUiState
 
     fun playQueue(songs: List<Song>, startIndex: Int)
+    fun playQueueIndex(index: Int)
+    fun removeQueueItem(index: Int)
+    fun clearQueue()
+    fun moveQueueItem(fromIndex: Int, toIndex: Int)
     fun togglePlayPause()
     fun playPrevious()
     fun playNext()
@@ -78,6 +82,91 @@ class FakePlayerController(
             queueIndex = startIndex.coerceIn(queue.indices),
             positionMs = 0L,
             isPlaying = true,
+            repeatMode = state.repeatMode,
+        )
+    }
+
+    override fun playQueueIndex(index: Int) {
+        if (index !in state.queue.indices) return
+
+        if (index == state.currentQueueIndex) {
+            state = state.copy(isPlaying = true)
+            return
+        }
+
+        state = playerStateFor(
+            queue = state.queue,
+            queueIndex = index,
+            positionMs = 0L,
+            isPlaying = true,
+            repeatMode = state.repeatMode,
+        )
+    }
+
+    override fun removeQueueItem(index: Int) {
+        if (index !in state.queue.indices) return
+
+        val updatedQueue = state.queue.toMutableList().apply { removeAt(index) }
+        if (updatedQueue.isEmpty()) {
+            state = playerStateFor(
+                queue = emptyList(),
+                queueIndex = -1,
+                positionMs = 0L,
+                isPlaying = false,
+                repeatMode = state.repeatMode,
+            )
+            return
+        }
+
+        val removedCurrentItem = index == state.currentQueueIndex
+        val updatedCurrentIndex = when {
+            index < state.currentQueueIndex -> state.currentQueueIndex - 1
+            removedCurrentItem -> index.coerceAtMost(updatedQueue.lastIndex)
+            else -> state.currentQueueIndex
+        }
+        state = playerStateFor(
+            queue = updatedQueue,
+            queueIndex = updatedCurrentIndex,
+            positionMs = if (removedCurrentItem) 0L else state.currentPositionMs,
+            isPlaying = state.isPlaying,
+            repeatMode = state.repeatMode,
+        )
+    }
+
+    override fun clearQueue() {
+        if (state.queue.isEmpty()) return
+
+        state = playerStateFor(
+            queue = emptyList(),
+            queueIndex = -1,
+            positionMs = 0L,
+            isPlaying = false,
+            repeatMode = state.repeatMode,
+        )
+    }
+
+    override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in state.queue.indices || toIndex !in state.queue.indices) return
+        if (fromIndex == toIndex) return
+
+        val updatedQueue = state.queue.toMutableList().apply {
+            add(toIndex, removeAt(fromIndex))
+        }
+        val updatedCurrentIndex = when {
+            state.currentQueueIndex == fromIndex -> toIndex
+            fromIndex < state.currentQueueIndex && toIndex >= state.currentQueueIndex -> {
+                state.currentQueueIndex - 1
+            }
+            fromIndex > state.currentQueueIndex && toIndex <= state.currentQueueIndex -> {
+                state.currentQueueIndex + 1
+            }
+            else -> state.currentQueueIndex
+        }
+        state = playerStateFor(
+            queue = updatedQueue,
+            queueIndex = updatedCurrentIndex,
+            positionMs = state.currentPositionMs,
+            isPlaying = state.isPlaying,
             repeatMode = state.repeatMode,
         )
     }

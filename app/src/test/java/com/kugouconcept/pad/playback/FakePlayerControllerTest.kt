@@ -4,6 +4,8 @@ import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -112,5 +114,220 @@ class FakePlayerControllerTest {
 
         controller.playQueue(replacementQueue, startIndex = 99)
         assertEquals(replacementQueue.last(), controller.state.currentSong)
+    }
+
+    @Test
+    fun playQueueIndex_switchesRootPlaybackToTappedIndex() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 0,
+            initialPositionMs = 12_000L,
+            initiallyPlaying = false,
+        )
+
+        controller.playQueueIndex(3)
+
+        assertEquals(3, controller.state.currentQueueIndex)
+        assertSame(FakeMusicData.songs[3], controller.state.currentSong)
+        assertEquals(0L, controller.state.currentPositionMs)
+        assertTrue(controller.state.isPlaying)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun removeBeforeCurrent_preservesCurrentSongIdentityAndPosition() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 3,
+            initialPositionMs = 12_000L,
+            initiallyPlaying = true,
+        )
+        val currentSong = controller.state.currentSong
+
+        controller.removeQueueItem(1)
+
+        assertEquals(2, controller.state.currentQueueIndex)
+        assertSame(currentSong, controller.state.currentSong)
+        assertEquals(12_000L, controller.state.currentPositionMs)
+        assertTrue(controller.state.isPlaying)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun removeAfterCurrent_preservesCurrentSongIdentityAndIndex() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 1,
+            initialPositionMs = 12_000L,
+            initiallyPlaying = true,
+        )
+        val currentSong = controller.state.currentSong
+
+        controller.removeQueueItem(4)
+
+        assertEquals(1, controller.state.currentQueueIndex)
+        assertSame(currentSong, controller.state.currentSong)
+        assertEquals(12_000L, controller.state.currentPositionMs)
+        assertTrue(controller.state.isPlaying)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun removeCurrent_playsNextAtSameIndexAndResetsPosition() {
+        val queue = FakeMusicData.songs.take(5)
+        val controller = FakePlayerController(
+            queue = queue,
+            initialQueueIndex = 2,
+            initialPositionMs = 12_000L,
+            initiallyPlaying = true,
+        )
+
+        controller.removeQueueItem(2)
+
+        assertEquals(queue[3], controller.state.currentSong)
+        assertEquals(2, controller.state.currentQueueIndex)
+        assertEquals(0L, controller.state.currentPositionMs)
+        assertTrue(controller.state.isPlaying)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun removeCurrentAtEnd_fallsBackToPreviousSong() {
+        val queue = FakeMusicData.songs.take(3)
+        val controller = FakePlayerController(
+            queue = queue,
+            initialQueueIndex = queue.lastIndex,
+            initialPositionMs = 12_000L,
+            initiallyPlaying = true,
+        )
+
+        controller.removeQueueItem(queue.lastIndex)
+
+        assertEquals(queue[1], controller.state.currentSong)
+        assertEquals(1, controller.state.currentQueueIndex)
+        assertEquals(0L, controller.state.currentPositionMs)
+        assertTrue(controller.state.isPlaying)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun removeFinalRemainingItem_stopsAndProducesSafeEmptyState() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs.take(1),
+            initiallyPlaying = true,
+        )
+
+        controller.removeQueueItem(0)
+
+        assertTrue(controller.state.queue.isEmpty())
+        assertEquals(-1, controller.state.currentQueueIndex)
+        assertNull(controller.state.currentSong)
+        assertEquals(0L, controller.state.currentPositionMs)
+        assertEquals(0L, controller.state.durationMs)
+        assertFalse(controller.state.isPlaying)
+        assertFalse(controller.state.hasPrevious)
+        assertFalse(controller.state.hasNext)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun emptyQueueMutations_areSafeNoOps() {
+        val controller = FakePlayerController(queue = emptyList(), initiallyPlaying = true)
+        val emptyState = controller.state
+
+        controller.playQueueIndex(0)
+        controller.removeQueueItem(0)
+        controller.moveQueueItem(0, 1)
+        controller.clearQueue()
+        controller.playPrevious()
+        controller.playNext()
+        controller.togglePlayPause()
+
+        assertEquals(emptyState, controller.state)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun removeQueueItem_mutatesImmediatelyWithoutConfirmationState() {
+        val queue = FakeMusicData.songs.take(3)
+        val controller = FakePlayerController(queue = queue)
+
+        controller.removeQueueItem(2)
+
+        assertEquals(queue.take(2), controller.state.queue)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun clearQueue_mutatesRootQueueImmediatelyAndStopsPlayback() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 2,
+            initiallyPlaying = true,
+        )
+
+        controller.clearQueue()
+
+        assertTrue(controller.state.queue.isEmpty())
+        assertEquals(-1, controller.state.currentQueueIndex)
+        assertNull(controller.state.currentSong)
+        assertFalse(controller.state.isPlaying)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun moveQueueItem_preservesOrderAndCurrentSongIdentity() {
+        val queue = FakeMusicData.songs.take(5)
+        val controller = FakePlayerController(
+            queue = queue,
+            initialQueueIndex = 2,
+            initialPositionMs = 12_000L,
+            initiallyPlaying = true,
+        )
+        val currentSong = controller.state.currentSong
+
+        controller.moveQueueItem(fromIndex = 0, toIndex = 4)
+
+        assertEquals(listOf(queue[1], queue[2], queue[3], queue[4], queue[0]), controller.state.queue)
+        assertEquals(1, controller.state.currentQueueIndex)
+        assertSame(currentSong, controller.state.currentSong)
+        assertEquals(12_000L, controller.state.currentPositionMs)
+        assertTrue(controller.state.isPlaying)
+        assertCurrentSongMatchesIndex(controller.state)
+
+        controller.moveQueueItem(fromIndex = 1, toIndex = 4)
+
+        assertSame(currentSong, controller.state.currentSong)
+        assertEquals(4, controller.state.currentQueueIndex)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    @Test
+    fun invalidQueueIndices_neverCorruptBounds() {
+        val controller = FakePlayerController(
+            queue = FakeMusicData.songs.take(3),
+            initialQueueIndex = 1,
+        )
+        val originalState = controller.state
+
+        controller.playQueueIndex(-1)
+        controller.playQueueIndex(3)
+        controller.removeQueueItem(-1)
+        controller.removeQueueItem(3)
+        controller.moveQueueItem(-1, 0)
+        controller.moveQueueItem(0, 3)
+
+        assertEquals(originalState, controller.state)
+        assertCurrentSongMatchesIndex(controller.state)
+    }
+
+    private fun assertCurrentSongMatchesIndex(state: PlayerUiState) {
+        if (state.currentQueueIndex == -1) {
+            assertTrue(state.queue.isEmpty())
+            assertNull(state.currentSong)
+        } else {
+            assertTrue(state.currentQueueIndex in state.queue.indices)
+            assertSame(state.queue[state.currentQueueIndex], state.currentSong)
+        }
     }
 }

@@ -1,16 +1,65 @@
 package com.kugouconcept.pad
 
 import com.kugouconcept.pad.core.navigation.AppDestination
+import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MiniPlayerVisibilityTest {
     @Test
+    fun normalRoute_allowsMiniPlayerWhenRootQueueIsEmpty() {
+        val controller = FakePlayerController(queue = emptyList())
+
+        assertNull(controller.state.currentSong)
+        assertTrue(
+            shouldShowMiniPlayer(
+                currentRoute = AppDestination.Library.route,
+                destination = AppDestination.Library,
+                isImeVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun loginRoute_suppressesMiniPlayer() {
+        assertFalse(
+            shouldShowMiniPlayer(
+                currentRoute = "login/qr",
+                destination = null,
+                isImeVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun fullPlayerRoute_suppressesMiniPlayer() {
+        assertFalse(
+            shouldShowMiniPlayer(
+                currentRoute = AppDestination.FullPlayer.route,
+                destination = AppDestination.FullPlayer,
+                isImeVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun immersiveLyricsRoute_suppressesMiniPlayer() {
+        assertFalse(
+            shouldShowMiniPlayer(
+                currentRoute = AppDestination.ImmersiveLyrics.route,
+                destination = AppDestination.ImmersiveLyrics,
+                isImeVisible = false,
+            ),
+        )
+    }
+
+    @Test
     fun searchWithVisibleIme_suppressesMiniPlayer() {
         assertFalse(
             shouldShowMiniPlayer(
-                hasCurrentSong = true,
+                currentRoute = AppDestination.Search.route,
                 destination = AppDestination.Search,
                 isImeVisible = true,
             ),
@@ -21,25 +70,24 @@ class MiniPlayerVisibilityTest {
     fun searchWithHiddenIme_allowsMiniPlayer() {
         assertTrue(
             shouldShowMiniPlayer(
-                hasCurrentSong = true,
+                currentRoute = AppDestination.Search.route,
                 destination = AppDestination.Search,
                 isImeVisible = false,
             ),
         )
     }
-
     @Test
     fun nonSearchRouteWithVisibleIme_preservesExistingPolicy() {
         assertTrue(
             shouldShowMiniPlayer(
-                hasCurrentSong = true,
+                currentRoute = AppDestination.Library.route,
                 destination = AppDestination.Library,
                 isImeVisible = true,
             ),
         )
         assertFalse(
             shouldShowMiniPlayer(
-                hasCurrentSong = true,
+                currentRoute = AppDestination.FullPlayer.route,
                 destination = AppDestination.FullPlayer,
                 isImeVisible = true,
             ),
@@ -50,7 +98,7 @@ class MiniPlayerVisibilityTest {
     fun login_suppressesMiniPlayer() {
         assertFalse(
             shouldShowMiniPlayer(
-                hasCurrentSong = true,
+                currentRoute = AppDestination.Login.route,
                 destination = AppDestination.Login,
                 isImeVisible = false,
             ),
