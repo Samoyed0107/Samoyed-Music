@@ -35,3 +35,9 @@ object KcpDimensions {
     val mediumWindowWidth = 840.dp
     val expandedWindowWidth = 1200.dp
 }
+
+enum class KcpContentLane(val maxWidth: androidx.compose.ui.unit.Dp) {
+    Default(KcpDimensions.contentMaxWidth),
+    Editorial(1200.dp),
+    Library(1320.dp),
+}

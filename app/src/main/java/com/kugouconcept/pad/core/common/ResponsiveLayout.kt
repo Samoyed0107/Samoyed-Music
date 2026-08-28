@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import com.kugouconcept.pad.core.design.KcpDimensions
+import com.kugouconcept.pad.core.design.KcpContentLane
 import com.kugouconcept.pad.core.design.KcpSpacing
 
 fun pageHorizontalPadding(windowWidth: Dp): Dp = when {
@@ -26,6 +27,7 @@ fun pageHorizontalPadding(windowWidth: Dp): Dp = when {
 @Composable
 fun KcpPage(
     modifier: Modifier = Modifier,
+    contentLane: KcpContentLane = KcpContentLane.Default,
     content: @Composable BoxScope.() -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -39,7 +41,7 @@ fun KcpPage(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .widthIn(max = KcpDimensions.contentMaxWidth)
+                    .widthIn(max = contentLane.maxWidth)
                     .fillMaxSize(),
                 content = content,
             )
@@ -50,9 +52,10 @@ fun KcpPage(
 @Composable
 fun KcpScrollablePage(
     modifier: Modifier = Modifier,
+    contentLane: KcpContentLane = KcpContentLane.Default,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    KcpPage(modifier = modifier) {
+    KcpPage(modifier = modifier, contentLane = contentLane) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
