@@ -7,6 +7,15 @@ import org.junit.Test
 
 class AppDestinationTest {
     @Test
+    fun login_usesOneExactCanonicalRoute() {
+        assertEquals("login", AppDestination.Login.route)
+        assertEquals(AppDestination.Login, AppDestination.fromRoute("login"))
+        assertNull(AppDestination.fromRoute("login/qr"))
+        assertNull(AppDestination.fromRoute("login/phone"))
+        assertNull(AppDestination.fromRoute("account/login"))
+    }
+
+    @Test
     fun search_requiresExactSecondaryRoute() {
         assertEquals(AppDestination.Search, AppDestination.fromRoute("search"))
         assertNull(AppDestination.fromRoute("discover/search"))

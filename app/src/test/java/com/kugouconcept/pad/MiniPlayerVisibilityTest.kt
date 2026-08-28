@@ -45,4 +45,15 @@ class MiniPlayerVisibilityTest {
             ),
         )
     }
+
+    @Test
+    fun login_suppressesMiniPlayer() {
+        assertFalse(
+            shouldShowMiniPlayer(
+                hasCurrentSong = true,
+                destination = AppDestination.Login,
+                isImeVisible = false,
+            ),
+        )
+    }
 }

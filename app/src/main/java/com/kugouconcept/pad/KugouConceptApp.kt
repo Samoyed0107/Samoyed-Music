@@ -41,6 +41,7 @@ fun KugouConceptApp(
     onLocalTrackOverflowRequested: (LocalDownloadTrack) -> Unit = {},
     onLocalPageMoreRequested: (List<LocalPageAction>) -> Unit = {},
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
+    onLoginSuccess: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val accountSessionController = remember { AccountSessionController() }
@@ -112,6 +113,7 @@ fun KugouConceptApp(
                 onLocalPageMore = onLocalPageMoreRequested,
                 onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
                 onLoginRequested = onLoginRequested,
+                onLoginSuccess = onLoginSuccess,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(contentPadding),
@@ -127,4 +129,5 @@ internal fun shouldShowMiniPlayer(
 ): Boolean = hasCurrentSong &&
     destination != AppDestination.FullPlayer &&
     destination != AppDestination.ImmersiveLyrics &&
+    destination != AppDestination.Login &&
     !(destination == AppDestination.Search && isImeVisible)

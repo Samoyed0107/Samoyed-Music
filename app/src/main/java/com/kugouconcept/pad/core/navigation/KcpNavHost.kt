@@ -7,6 +7,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.account.login.LoginScreen
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
@@ -46,6 +47,7 @@ fun KcpNavHost(
     onLocalPageMore: (List<LocalPageAction>) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
+    onLoginSuccess: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     NavHost(
@@ -145,6 +147,15 @@ fun KcpNavHost(
                 onPageMore = onLocalPageMore,
             )
         }
+        composable(AppDestination.Login.route) {
+            LoginScreen(
+                onBack = navController::navigateUp,
+                onLoginSuccess = {
+                    onLoginSuccess()
+                    navController.navigateUp()
+                },
+            )
+        }
         listOf(
             AppDestination.PrivateMusicCloud to "账号私人音乐云盘内容会在这里展示。",
             AppDestination.ListeningRank to "账号最近7天与全部时间的听歌统计会在这里展示。",
@@ -195,6 +206,12 @@ fun NavHostController.navigateToImmersiveLyrics() {
 
 fun NavHostController.navigateToSearch() {
     navigate(AppDestination.Search.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToLogin() {
+    navigate(AppDestination.Login.route) {
         launchSingleTop = true
     }
 }
