@@ -67,13 +67,13 @@ fun FavoritesScreen(
                         }
                     },
                     onPlaySong = { index ->
-                        val song = visibleSongs.getOrNull(index) ?: return@FavoriteSongsContent
-                        val playback = favoriteSongPlaybackState(song, playerState)
-                        val sameQueue = playerState.queue.map(Song::id) == visibleSongs.map(Song::id)
-                        if (playback.isCurrent && sameQueue) onPlayPause()
-                        else favoritePlaybackRequest(visibleSongs, index)?.let {
-                            onPlayQueue(it.queue, it.startIndex)
-                        }
+                        dispatchCollectionSongRowPlayback(
+                            collectionQueue = visibleSongs,
+                            selectedIndex = index,
+                            playerState = playerState,
+                            onPlayQueue = onPlayQueue,
+                            onToggleCurrentSong = onPlayPause,
+                        )
                     },
                     onSongOverflow = onSongOverflow,
                     onSearch = onSearch,
@@ -129,7 +129,7 @@ private fun FavoriteSongsContent(
                             title = song.title,
                             isCurrentSong = playback.isCurrent,
                             isPlaying = playback.isPlaying,
-                            onPlayPause = { onPlaySong(index) },
+                            onRowPlayback = { onPlaySong(index) },
                             onOverflow = { onSongOverflow(song) },
                             artwork = { FavoriteArtwork(song) },
                             titleTrailing = { LibraryQualityBadge(song.quality) },

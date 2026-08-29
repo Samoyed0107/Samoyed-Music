@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,9 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,7 +33,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.design.GlassLevel
 import com.kugouconcept.pad.core.design.KcpDimensions
@@ -45,6 +41,11 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.library.components.LibraryDensity
+import com.kugouconcept.pad.feature.library.components.LibraryMetadataCell
+import com.kugouconcept.pad.feature.library.components.LibrarySongRow
+import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
+import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
 import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
@@ -163,10 +164,6 @@ internal fun SearchResultsSongs(
                     isPlaying = isCurrentSong && playerState.isPlaying,
                     onPlayPause = { onPlayResult(index) },
                     onOverflow = { onSongOverflow(result.song) },
-                )
-                HorizontalDivider(
-                    color = KcpTheme.colors.divider.copy(alpha = 0.48f),
-                    thickness = 0.5.dp,
                 )
             }
         }
@@ -300,37 +297,15 @@ private fun PassiveResultControl(
 
 @Composable
 private fun SearchSongTableHeader() {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(42.dp)
-            .clip(RoundedCornerShape(KcpRadii.md))
-            .background(KcpTheme.colors.glassSubtle.copy(alpha = 0.50f))
-            .padding(horizontal = KcpSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        TableHeader(text = "#", modifier = Modifier.width(52.dp))
-        TableHeader(text = "歌曲", modifier = Modifier.weight(2.2f))
-        TableHeader(text = "歌手", modifier = Modifier.weight(1.2f))
-        TableHeader(text = "专辑", modifier = Modifier.weight(1.5f))
-        TableHeader(text = "音质", modifier = Modifier.weight(0.72f))
-        TableHeader(text = "时长", modifier = Modifier.weight(0.72f))
-        TableHeader(text = "操作", modifier = Modifier.width(104.dp))
+    LibrarySongTableHeader {
+        LibraryTableHeaderCell(text = "#", modifier = Modifier.width(LibraryDensity.indexColumnWidth))
+        LibraryTableHeaderCell(text = "歌曲", modifier = Modifier.weight(2.2f))
+        LibraryTableHeaderCell(text = "歌手", modifier = Modifier.weight(1.2f))
+        LibraryTableHeaderCell(text = "专辑", modifier = Modifier.weight(1.5f))
+        LibraryTableHeaderCell(text = "音质", modifier = Modifier.weight(0.72f))
+        LibraryTableHeaderCell(text = "时长", modifier = Modifier.weight(0.72f))
+        LibraryTableHeaderCell(text = "操作", modifier = Modifier.width(LibraryDensity.actionsColumnWidth))
     }
-}
-
-@Composable
-private fun RowScope.TableHeader(
-    text: String,
-    modifier: Modifier,
-) {
-    Text(
-        text = text,
-        modifier = modifier.padding(horizontal = KcpSpacing.xs),
-        style = MaterialTheme.typography.labelLarge,
-        color = KcpTheme.colors.textSecondary,
-        maxLines = 1,
-    )
 }
 
 @Composable
@@ -342,119 +317,32 @@ private fun SearchSongRow(
     onPlayPause: () -> Unit,
     onOverflow: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 62.dp)
-            .clip(RoundedCornerShape(KcpRadii.sm))
-            .background(
-                if (isCurrentSong) {
-                    KcpTheme.colors.accentSoft.copy(alpha = 0.46f)
-                } else {
-                    Color.Transparent
-                },
-            )
-            .padding(horizontal = KcpSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .width(52.dp)
-                .padding(horizontal = KcpSpacing.xs),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (isCurrentSong) {
-                SearchResultIcon(
-                    glyph = SearchResultGlyph.Equalizer,
-                    tint = KcpTheme.colors.accent,
-                    modifier = Modifier.size(20.dp),
-                )
-            } else {
-                Text(
-                    text = rowNumber.toString(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = KcpTheme.colors.textSecondary,
-                )
-            }
-        }
-        Row(
-            modifier = Modifier
-                .weight(2.2f)
-                .padding(horizontal = KcpSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-        ) {
+    LibrarySongRow(
+        rowNumber = rowNumber,
+        title = result.song.title,
+        isCurrentSong = isCurrentSong,
+        isPlaying = isPlaying,
+        onRowPlayback = onPlayPause,
+        onOverflow = onOverflow,
+        artwork = {
             SearchResultArtwork(
                 identity = result.artworkIdentity,
-                modifier = Modifier.size(42.dp),
+                modifier = Modifier.size(LibraryDensity.songArtworkSize),
             )
-            Text(
-                text = result.song.title,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        ResultMetadataCell(
-            text = result.song.artist,
-            modifier = Modifier.weight(1.2f),
-        )
-        ResultMetadataCell(
-            text = result.albumTitle,
-            modifier = Modifier.weight(1.5f),
-        )
-        Box(
-            modifier = Modifier
-                .weight(0.72f)
-                .padding(horizontal = KcpSpacing.xs),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            SearchQualityBadge(result.qualityLabel)
-        }
-        ResultMetadataCell(
-            text = formatSearchDuration(result.song.durationMs),
-            modifier = Modifier.weight(0.72f),
-        )
-        Row(
-            modifier = Modifier.width(104.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-            SearchRowAction(
-                glyph = if (isPlaying) SearchResultGlyph.Pause else SearchResultGlyph.Play,
-                contentDescription = if (isPlaying) {
-                    "暂停${result.song.title}"
-                } else {
-                    "播放${result.song.title}"
-                },
-                emphasized = true,
-                onClick = onPlayPause,
-            )
-            SearchRowAction(
-                glyph = SearchResultGlyph.More,
-                contentDescription = "${result.song.title}的更多操作",
-                emphasized = false,
-                onClick = onOverflow,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ResultMetadataCell(
-    text: String,
-    modifier: Modifier,
-) {
-    Text(
-        text = text,
-        modifier = modifier.padding(horizontal = KcpSpacing.xs),
-        style = MaterialTheme.typography.bodyMedium,
-        color = KcpTheme.colors.textSecondary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+        },
+        metadata = {
+            LibraryMetadataCell(result.song.artist, Modifier.weight(1.2f))
+            LibraryMetadataCell(result.albumTitle, Modifier.weight(1.5f))
+            Box(
+                modifier = Modifier
+                    .weight(0.72f)
+                    .padding(horizontal = KcpSpacing.xs),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                SearchQualityBadge(result.qualityLabel)
+            }
+            LibraryMetadataCell(formatSearchDuration(result.song.durationMs), Modifier.weight(0.72f))
+        },
     )
 }
 
@@ -472,39 +360,6 @@ private fun SearchQualityBadge(label: String) {
             style = MaterialTheme.typography.labelSmall,
             color = badgeColor,
             maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun SearchRowAction(
-    glyph: SearchResultGlyph,
-    contentDescription: String,
-    emphasized: Boolean,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(KcpDimensions.minimumTouchTarget)
-            .clip(CircleShape)
-            .then(
-                if (emphasized) {
-                    Modifier.background(KcpTheme.colors.glassStrong.copy(alpha = 0.86f))
-                } else {
-                    Modifier
-                },
-            )
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics {
-                role = Role.Button
-                this.contentDescription = contentDescription
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        SearchResultIcon(
-            glyph = glyph,
-            tint = if (emphasized) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
-            modifier = Modifier.size(20.dp),
         )
     }
 }

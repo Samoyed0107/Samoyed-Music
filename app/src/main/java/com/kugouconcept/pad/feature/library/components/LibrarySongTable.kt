@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +37,45 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.AudioQuality
+
+data class LibrarySongRowSelection(
+    val selected: Boolean,
+    val onToggle: () -> Unit,
+)
+
+enum class LibrarySongRowTarget {
+    Body,
+    Mv,
+    Overflow,
+}
+
+data class LibrarySongRowCallbacks(
+    val onPlayback: () -> Unit,
+    val onSelectionToggle: (() -> Unit)? = null,
+    val onMv: (() -> Unit)? = null,
+    val onOverflow: () -> Unit,
+)
+
+/** Pure dispatch boundary used by the composable and row-grammar contract tests. */
+fun dispatchLibrarySongRowTarget(
+    target: LibrarySongRowTarget,
+    selectionMode: Boolean,
+    callbacks: LibrarySongRowCallbacks,
+) {
+    when (target) {
+        LibrarySongRowTarget.Body -> if (selectionMode) {
+            callbacks.onSelectionToggle?.invoke()
+        } else {
+            callbacks.onPlayback()
+        }
+
+        LibrarySongRowTarget.Mv -> if (!selectionMode) callbacks.onMv?.invoke()
+        LibrarySongRowTarget.Overflow -> if (!selectionMode) callbacks.onOverflow()
+    }
+}
+
+/** v1.4 reserves accent blue for indicators/search matches, not current-song titles. */
+fun librarySongTitleUsesAccent(@Suppress("UNUSED_PARAMETER") isCurrentSong: Boolean): Boolean = false
 
 @Composable
 fun LibrarySongTableHeader(
@@ -96,14 +137,27 @@ fun LibrarySongRow(
     title: String,
     isCurrentSong: Boolean,
     isPlaying: Boolean,
-    onPlayPause: () -> Unit,
+    onRowPlayback: () -> Unit,
     onOverflow: () -> Unit,
     artwork: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    onMv: (() -> Unit)? = null,
+    selection: LibrarySongRowSelection? = null,
     titleWeight: Float = 2.2f,
     titleTrailing: @Composable RowScope.() -> Unit = {},
     metadata: @Composable RowScope.() -> Unit = {},
 ) {
+    val callbacks = LibrarySongRowCallbacks(
+        onPlayback = onRowPlayback,
+        onSelectionToggle = selection?.onToggle,
+        onMv = onMv,
+        onOverflow = onOverflow,
+    )
+    val playbackDescription = when {
+        isCurrentSong && isPlaying -> "暂停$title"
+        isCurrentSong -> "继续播放$title"
+        else -> "播放$title"
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -111,64 +165,107 @@ fun LibrarySongRow(
                 .height(LibraryDensity.songRowHeight)
                 .clip(RoundedCornerShape(KcpRadii.sm))
                 .background(
-                    if (isCurrentSong) KcpTheme.colors.accentSoft.copy(alpha = 0.46f)
-                    else Color.Transparent,
+                    when {
+                        selection?.selected == true -> KcpTheme.colors.accentSoft.copy(alpha = 0.38f)
+                        selection == null && isCurrentSong -> KcpTheme.colors.accentSoft.copy(alpha = 0.46f)
+                        else -> Color.Transparent
+                    },
                 )
                 .padding(horizontal = KcpSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .width(LibraryDensity.indexColumnWidth)
-                    .padding(horizontal = KcpSpacing.xs),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (isCurrentSong) {
-                    LibraryIcon(
-                        graphic = LibraryIconGraphic.Equalizer,
-                        tint = KcpTheme.colors.accent,
-                        modifier = Modifier.size(20.dp),
-                    )
-                } else {
-                    Text(
-                        text = rowNumber.toString(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                }
-            }
             Row(
                 modifier = Modifier
-                    .weight(titleWeight)
-                    .padding(horizontal = KcpSpacing.xs),
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clickable(role = Role.Button) {
+                        dispatchLibrarySongRowTarget(
+                            target = LibrarySongRowTarget.Body,
+                            selectionMode = selection != null,
+                            callbacks = callbacks,
+                        )
+                    }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = if (selection != null) {
+                            "${if (selection.selected) "取消选择" else "选择"}$title"
+                        } else {
+                            playbackDescription
+                        }
+                        if (selection != null) selected = selection.selected
+                    },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
             ) {
-                artwork()
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                Box(
+                    modifier = Modifier
+                        .width(LibraryDensity.indexColumnWidth)
+                        .padding(horizontal = KcpSpacing.xs),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(
-                        text = title,
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = KcpTheme.colors.textPrimary,
-                        fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    titleTrailing()
+                    if (selection != null) {
+                        LibrarySelectionMark(
+                            selected = selection.selected,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else if (isCurrentSong) {
+                        LibraryIcon(
+                            graphic = LibraryIconGraphic.Equalizer,
+                            tint = KcpTheme.colors.accent,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = rowNumber.toString(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = KcpTheme.colors.textSecondary,
+                        )
+                    }
                 }
+                Row(
+                    modifier = Modifier
+                        .weight(titleWeight)
+                        .padding(horizontal = KcpSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                ) {
+                    artwork()
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                    ) {
+                        Text(
+                            text = title,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (librarySongTitleUsesAccent(isCurrentSong)) {
+                                KcpTheme.colors.accent
+                            } else {
+                                KcpTheme.colors.textPrimary
+                            },
+                            fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        titleTrailing()
+                    }
+                }
+                metadata()
             }
-            metadata()
-            LibraryRowActions(
-                title = title,
-                isPlaying = isPlaying,
-                onPlayPause = onPlayPause,
-                onOverflow = onOverflow,
-            )
+            if (selection == null) {
+                LibraryRowActions(
+                    title = title,
+                    onMv = onMv,
+                    onMvClick = {
+                        dispatchLibrarySongRowTarget(LibrarySongRowTarget.Mv, false, callbacks)
+                    },
+                    onOverflow = {
+                        dispatchLibrarySongRowTarget(LibrarySongRowTarget.Overflow, false, callbacks)
+                    },
+                )
+            } else {
+                Box(Modifier.width(LibraryDensity.actionsColumnWidth))
+            }
         }
         HorizontalDivider(
             modifier = Modifier.padding(start = LibraryDensity.indexColumnWidth + KcpSpacing.xs),
@@ -215,8 +312,8 @@ fun LibraryQualityBadge(
 @Composable
 fun LibraryRowActions(
     title: String,
-    isPlaying: Boolean,
-    onPlayPause: () -> Unit,
+    onMv: (() -> Unit)?,
+    onMvClick: () -> Unit,
     onOverflow: () -> Unit,
 ) {
     Row(
@@ -224,17 +321,41 @@ fun LibraryRowActions(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        LibraryRowAction(
-            graphic = if (isPlaying) LibraryIconGraphic.Pause else LibraryIconGraphic.Play,
-            contentDescription = if (isPlaying) "暂停$title" else "播放$title",
-            emphasized = true,
-            onClick = onPlayPause,
-        )
+        if (onMv != null) {
+            LibraryMvAction(
+                contentDescription = "播放${title}的MV",
+                onClick = onMvClick,
+            )
+        }
         LibraryRowAction(
             graphic = LibraryIconGraphic.More,
             contentDescription = "${title}的更多操作",
-            emphasized = false,
             onClick = onOverflow,
+        )
+    }
+}
+
+@Composable
+private fun LibraryMvAction(
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(KcpDimensions.minimumTouchTarget)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "MV",
+            style = MaterialTheme.typography.labelMedium,
+            color = KcpTheme.colors.accent,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -243,17 +364,12 @@ fun LibraryRowActions(
 private fun LibraryRowAction(
     graphic: LibraryIconGraphic,
     contentDescription: String,
-    emphasized: Boolean,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .size(KcpDimensions.minimumTouchTarget)
             .clip(CircleShape)
-            .background(
-                if (emphasized) KcpTheme.colors.glassStrong.copy(alpha = 0.86f)
-                else Color.Transparent,
-            )
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
@@ -263,7 +379,7 @@ private fun LibraryRowAction(
     ) {
         LibraryIcon(
             graphic = graphic,
-            tint = if (emphasized) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
+            tint = KcpTheme.colors.textSecondary,
             modifier = Modifier.size(20.dp),
         )
     }

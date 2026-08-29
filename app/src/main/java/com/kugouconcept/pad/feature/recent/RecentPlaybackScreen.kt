@@ -66,13 +66,13 @@ fun RecentPlaybackScreen(
                         recentPlaybackRequest(entries, 0)?.let { onPlayQueue(it.queue, it.startIndex) }
                     },
                     onPlayEntry = { index ->
-                        recentPlaybackRequest(entries, index)?.let { request ->
-                            val entry = entries[index]
-                            val current = playerState.currentSong?.id == entry.song.id
-                            val sameQueue = playerState.queue.map(Song::id) == recentQueue.map(Song::id)
-                            if (current && sameQueue) onPlayPause()
-                            else onPlayQueue(request.queue, request.startIndex)
-                        }
+                        dispatchCollectionSongRowPlayback(
+                            collectionQueue = recentQueue,
+                            selectedIndex = index,
+                            playerState = playerState,
+                            onPlayQueue = onPlayQueue,
+                            onToggleCurrentSong = onPlayPause,
+                        )
                     },
                     onSongOverflow = onSongOverflow,
                     modifier = Modifier.weight(1f),
@@ -121,7 +121,7 @@ private fun RecentSongsContent(
                             title = entry.song.title,
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
-                            onPlayPause = { onPlayEntry(index) },
+                            onRowPlayback = { onPlayEntry(index) },
                             onOverflow = { onSongOverflow(entry.song) },
                             artwork = { RecentArtwork(entry.artworkIdentity) },
                             titleTrailing = {

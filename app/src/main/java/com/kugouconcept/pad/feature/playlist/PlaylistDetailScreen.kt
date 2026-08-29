@@ -59,11 +59,14 @@ fun PlaylistDetailScreen(
                     title = track.title,
                     isCurrentSong = current,
                     isPlaying = current && playerState.isPlaying,
-                    onPlayPause = {
-                        if (current) onPlayPause()
-                        else detail.playbackSelectionFor(track.id)?.let {
-                            onPlayQueue(it.queue, it.startIndex)
-                        }
+                    onRowPlayback = {
+                        dispatchCollectionSongRowPlayback(
+                            collectionQueue = detail.tracks,
+                            selectedIndex = index,
+                            playerState = playerState,
+                            onPlayQueue = onPlayQueue,
+                            onToggleCurrentSong = onPlayPause,
+                        )
                     },
                     onOverflow = { onSongOverflow(track) },
                     artwork = {

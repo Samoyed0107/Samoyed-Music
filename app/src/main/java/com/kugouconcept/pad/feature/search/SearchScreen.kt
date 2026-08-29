@@ -45,6 +45,7 @@ import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
 import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
@@ -117,15 +118,13 @@ fun SearchScreen(
                         }
                     },
                     onPlayResult = { index ->
-                        state.songResults.songs.getOrNull(index)?.let { result ->
-                            if (playerState.currentSong?.id == result.song.id) {
-                                onPlayPause()
-                            } else {
-                                searchPlaybackRequest(state.songResults.songs, index)?.let { request ->
-                                    onPlayQueue(request.queue, request.startIndex)
-                                }
-                            }
-                        }
+                        dispatchCollectionSongRowPlayback(
+                            collectionQueue = state.songResults.songs.map(SearchSongResult::song),
+                            selectedIndex = index,
+                            playerState = playerState,
+                            onPlayQueue = onPlayQueue,
+                            onToggleCurrentSong = onPlayPause,
+                        )
                     },
                     onSongOverflow = onSongOverflow,
                     modifier = Modifier.weight(1f),

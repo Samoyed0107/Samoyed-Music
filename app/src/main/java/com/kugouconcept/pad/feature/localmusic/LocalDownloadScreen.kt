@@ -33,6 +33,7 @@ fun LocalDownloadScreen(
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(LocalDownloadSection.Local) }
     val visibleTracks = FakeLocalDownloadData.tracks(selectedSection)
+    val visibleQueue = visibleTracks.map(LocalDownloadTrack::asPlaybackSong)
 
     Box(modifier.fillMaxSize()) {
         LocalBackground(Modifier.fillMaxSize())
@@ -75,11 +76,13 @@ fun LocalDownloadScreen(
                 tracks = visibleTracks,
                 playerState = playerState,
                 onPlayTrack = { track ->
-                    val current = playerState.currentSong?.id == track.asPlaybackSong().id
-                    if (current) onPlayPause()
-                    else localPlaybackRequest(visibleTracks, track.id)?.let {
-                        onPlayQueue(it.queue, it.startIndex)
-                    }
+                    dispatchCollectionSongRowPlayback(
+                        collectionQueue = visibleQueue,
+                        selectedIndex = visibleTracks.indexOfFirst { it.id == track.id },
+                        playerState = playerState,
+                        onPlayQueue = onPlayQueue,
+                        onToggleCurrentSong = onPlayPause,
+                    )
                 },
                 onTrackOverflow = onTrackOverflow,
                 modifier = Modifier.weight(1f),
@@ -123,7 +126,7 @@ private fun LocalTrackTable(
                         title = track.title,
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
-                        onPlayPause = { onPlayTrack(track) },
+                        onRowPlayback = { onPlayTrack(track) },
                         onOverflow = { onTrackOverflow(track) },
                         artwork = { LocalArtwork(track) },
                         metadata = {

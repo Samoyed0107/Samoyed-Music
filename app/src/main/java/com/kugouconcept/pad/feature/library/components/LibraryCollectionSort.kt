@@ -1,0 +1,131 @@
+package com.kugouconcept.pad.feature.library.components
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.kugouconcept.pad.core.design.GlassLevel
+import com.kugouconcept.pad.core.design.KcpGlassSurface
+import com.kugouconcept.pad.core.design.KcpRadii
+import com.kugouconcept.pad.core.design.KcpSpacing
+import com.kugouconcept.pad.core.design.KcpTheme
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <T> LibrarySortPicker(
+    expanded: Boolean,
+    presentation: CollectionPickerPresentation,
+    state: CollectionSortState,
+    options: List<CollectionSortOption<T>>,
+    onOptionSelected: (CollectionSortOption<T>) -> Unit,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (!expanded) return
+
+    when (presentation) {
+        CollectionPickerPresentation.AnchoredPopover -> Box(modifier) {
+            DropdownMenu(
+                expanded = true,
+                onDismissRequest = onDismissRequest,
+                modifier = Modifier.widthIn(min = 300.dp, max = 360.dp),
+                containerColor = KcpTheme.colors.glassStrong,
+                shape = RoundedCornerShape(KcpRadii.lg),
+            ) {
+                LibrarySortPickerContent(state, options, onOptionSelected)
+            }
+        }
+
+        CollectionPickerPresentation.MediumModal -> Dialog(onDismissRequest = onDismissRequest) {
+            KcpGlassSurface(
+                level = GlassLevel.Level2,
+                shape = RoundedCornerShape(KcpRadii.xl),
+                modifier = Modifier.width(460.dp),
+            ) {
+                Column(Modifier.padding(vertical = KcpSpacing.sm)) {
+                    LibrarySortPickerContent(state, options, onOptionSelected, showTitle = true)
+                }
+            }
+        }
+
+        CollectionPickerPresentation.CompactBottomSheet -> ModalBottomSheet(
+            onDismissRequest = onDismissRequest,
+            containerColor = KcpTheme.colors.glassStrong,
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = KcpSpacing.xl),
+            ) {
+                LibrarySortPickerContent(state, options, onOptionSelected, showTitle = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> LibrarySortPickerContent(
+    state: CollectionSortState,
+    options: List<CollectionSortOption<T>>,
+    onOptionSelected: (CollectionSortOption<T>) -> Unit,
+    showTitle: Boolean = false,
+) {
+    if (showTitle) {
+        Text(
+            text = "选择排序方式",
+            modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.sm),
+            style = MaterialTheme.typography.titleLarge,
+            color = KcpTheme.colors.textPrimary,
+            fontWeight = FontWeight.SemiBold,
+        )
+        HorizontalDivider(color = KcpTheme.colors.divider)
+    }
+    options.forEach { option ->
+        val isSelected = option.id == state.selectedOptionId
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clickable(role = Role.RadioButton) { onOptionSelected(option) }
+                .semantics { selected = isSelected }
+                .padding(horizontal = KcpSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = option.label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            )
+            Text(
+                text = if (isSelected) "✓" else "",
+                style = MaterialTheme.typography.titleLarge,
+                color = if (isSelected) KcpTheme.colors.accent else Color.Transparent,
+            )
+        }
+    }
+}
