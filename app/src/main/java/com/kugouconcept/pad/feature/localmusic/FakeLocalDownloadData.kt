@@ -120,12 +120,6 @@ object FakeLocalDownloadData {
         ),
     )
 
-    val scanPresentation = LocalScanPresentation(
-        isScanning = true,
-        scannedTrackCount = 1_248,
-        lastUpdatedLabel = "1 分钟前",
-    )
-
     fun tracks(section: LocalDownloadSection): List<LocalDownloadTrack> = when (section) {
         LocalDownloadSection.Local -> localTracks
         LocalDownloadSection.Downloaded -> downloadedTracks

@@ -33,8 +33,6 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.account.session.AccountSessionController
 import com.kugouconcept.pad.feature.account.session.LoginRequest
-import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
-import com.kugouconcept.pad.feature.localmusic.LocalPageAction
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
 import com.kugouconcept.pad.feature.player.queue.PlaybackQueueOverlay
 import com.kugouconcept.pad.feature.player.rememberFakeFavoriteUiState
@@ -46,8 +44,6 @@ fun KugouConceptApp(
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
     onSongOverflowRequested: (Song) -> Unit = {},
-    onLocalTrackOverflowRequested: (LocalDownloadTrack) -> Unit = {},
-    onLocalPageMoreRequested: (List<LocalPageAction>) -> Unit = {},
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
     onLoginSuccess: () -> Unit = {},
 ) {
@@ -125,8 +121,6 @@ fun KugouConceptApp(
                     onPlayerQueue = openQueue,
                     onPlayerMore = onPlayerMoreRequested,
                     onSongOverflow = onSongOverflowRequested,
-                    onLocalTrackOverflow = onLocalTrackOverflowRequested,
-                    onLocalPageMore = onLocalPageMoreRequested,
                     onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
                     onLoginRequested = { request ->
                         accountSessionController.requestLogin(request)

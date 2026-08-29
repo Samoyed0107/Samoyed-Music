@@ -27,7 +27,7 @@ internal fun LocalHeader(
     selectedSection: LocalDownloadSection,
     onSectionSelected: (LocalDownloadSection) -> Unit,
     onBack: () -> Unit,
-    onMore: () -> Unit,
+    onMore: (() -> Unit)?,
 ) {
     Box(Modifier.fillMaxWidth().height(LibraryDensity.topUtilityHeight)) {
         LibraryCircleAction(LibraryIconGraphic.Back, "返回我的", onBack, Modifier.align(Alignment.CenterStart))
@@ -38,7 +38,9 @@ internal fun LocalHeader(
             onSectionSelected,
             Modifier.align(Alignment.Center).width(320.dp),
         )
-        LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))
+        if (onMore != null) {
+            LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))
+        }
     }
 }
 
@@ -75,7 +77,7 @@ internal fun LocalArtwork(track: LocalDownloadTrack) {
 }
 
 @Composable
-internal fun LocalScanStatus(presentation: LocalScanPresentation, onScanSongs: () -> Unit) {
+internal fun LocalScanStatus(presentation: LocalScanState, onScanSongs: () -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         KcpGlassSurface(
             level = GlassLevel.Level1,
@@ -90,7 +92,11 @@ internal fun LocalScanStatus(presentation: LocalScanPresentation, onScanSongs: (
                 Text("♫", color = KcpTheme.colors.accent)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (presentation.isScanning) "正在扫描本地音乐库…" else "本地音乐库已更新",
+                        when (presentation.phase) {
+                            LocalScanPhase.LastScanned -> "本地音乐库上次扫描完成"
+                            LocalScanPhase.Scanning -> "正在扫描本地音乐库…"
+                            LocalScanPhase.Completed -> "本地音乐库扫描完成"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = KcpTheme.colors.textPrimary,
                         fontWeight = FontWeight.Medium,
@@ -101,8 +107,27 @@ internal fun LocalScanStatus(presentation: LocalScanPresentation, onScanSongs: (
                         color = KcpTheme.colors.textSecondary,
                     )
                 }
-                LibraryCircleAction(LibraryIconGraphic.Refresh, "重新扫描歌曲", onScanSongs, glass = false)
+                if (!presentation.isScanning) {
+                    LibraryCircleAction(LibraryIconGraphic.Refresh, "重新扫描歌曲", onScanSongs, glass = false)
+                }
             }
         }
+    }
+}
+
+@Composable
+internal fun LocalGroupArtwork(style: LocalArtworkStyle) {
+    val colors = when (style) {
+        LocalArtworkStyle.Autumn -> listOf(Color(0xFFF6C96E), Color(0xFFD77948))
+        LocalArtworkStyle.Concert -> listOf(Color(0xFF172350), Color(0xFF8B315E))
+        LocalArtworkStyle.Coast -> listOf(Color(0xFFB9E9F8), Color(0xFF77BFD7))
+        LocalArtworkStyle.BlueHour -> listOf(Color(0xFF172D4C), Color(0xFF5979A6))
+        LocalArtworkStyle.Missing -> listOf(Color(0xFFE6F1FF), Color(0xFFDDE8F8))
+    }
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(KcpRadii.md)).background(Brush.linearGradient(colors)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("♪", color = Color.White.copy(alpha = .9f), fontWeight = FontWeight.SemiBold)
     }
 }

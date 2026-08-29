@@ -135,6 +135,7 @@ fun RowScope.LibraryQualityCell(
 fun LibrarySongRow(
     rowNumber: Int,
     title: String,
+    titleMatchRanges: List<IntRange> = emptyList(),
     isCurrentSong: Boolean,
     isPlaying: Boolean,
     onRowPlayback: () -> Unit,
@@ -239,7 +240,6 @@ fun LibrarySongRow(
                             text = title,
                             matchRanges = titleMatchRanges,
                             modifier = Modifier.weight(1f, fill = false),
-                            style = MaterialTheme.typography.bodyLarge,
                             color = if (librarySongTitleUsesAccent(isCurrentSong)) {
                                 KcpTheme.colors.accent
                             } else {

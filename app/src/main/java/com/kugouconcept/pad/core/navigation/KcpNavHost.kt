@@ -17,8 +17,6 @@ import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadScreen
-import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
-import com.kugouconcept.pad.feature.localmusic.LocalPageAction
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 import com.kugouconcept.pad.feature.player.ImmersiveLyricsScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
@@ -45,8 +43,6 @@ fun KcpNavHost(
     onPlayerQueue: () -> Unit,
     onPlayerMore: () -> Unit,
     onSongOverflow: (Song) -> Unit,
-    onLocalTrackOverflow: (LocalDownloadTrack) -> Unit,
-    onLocalPageMore: (List<LocalPageAction>) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
     onLoginCancelled: () -> Unit,
@@ -151,8 +147,6 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,
-                onTrackOverflow = onLocalTrackOverflow,
-                onPageMore = onLocalPageMore,
             )
         }
         composable(AppDestination.Login.route) {
