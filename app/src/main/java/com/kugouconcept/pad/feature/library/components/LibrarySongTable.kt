@@ -143,6 +143,7 @@ fun LibrarySongRow(
     modifier: Modifier = Modifier,
     onMv: (() -> Unit)? = null,
     selection: LibrarySongRowSelection? = null,
+    titleMatchRanges: List<IntRange> = emptyList(),
     titleWeight: Float = 2.2f,
     titleTrailing: @Composable RowScope.() -> Unit = {},
     metadata: @Composable RowScope.() -> Unit = {},
@@ -234,8 +235,9 @@ fun LibrarySongRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
                     ) {
-                        Text(
+                        LibraryHighlightedMatchText(
                             text = title,
+                            matchRanges = titleMatchRanges,
                             modifier = Modifier.weight(1f, fill = false),
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (librarySongTitleUsesAccent(isCurrentSong)) {
@@ -244,8 +246,6 @@ fun LibrarySongRow(
                                 KcpTheme.colors.textPrimary
                             },
                             fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                         titleTrailing()
                     }

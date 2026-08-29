@@ -117,6 +117,27 @@ class FakePlayerControllerTest {
     }
 
     @Test
+    fun enqueueNext_insertsDeterministicallyWithoutInterruptingCurrentPlayback() {
+        val queue = FakeMusicData.songs.take(4)
+        val additions = FakeDiscoverData.todaySongs.take(2)
+        val controller = FakePlayerController(
+            queue = queue,
+            initialQueueIndex = 1,
+            initialPositionMs = 12_000L,
+            initiallyPlaying = true,
+        )
+        val current = controller.state.currentSong
+
+        controller.enqueueNext(additions)
+
+        assertEquals(queue.take(2) + additions + queue.drop(2), controller.state.queue)
+        assertSame(current, controller.state.currentSong)
+        assertEquals(1, controller.state.currentQueueIndex)
+        assertEquals(12_000L, controller.state.currentPositionMs)
+        assertTrue(controller.state.isPlaying)
+    }
+
+    @Test
     fun playQueueIndex_switchesRootPlaybackToTappedIndex() {
         val controller = FakePlayerController(
             queue = FakeMusicData.songs,

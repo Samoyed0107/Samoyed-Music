@@ -150,8 +150,60 @@ object FakePlaylistCatalog {
         ),
     )
 
+    val recentPlaybackPlaylists = listOf(
+        PlaylistSummary(
+            id = "recent-playlist-chinese",
+            title = "华语",
+            songCount = 265,
+            description = "哈哈哈哈哈哈哈",
+            origin = PlaylistOrigin.RecentPlayback,
+        ),
+        PlaylistSummary(
+            id = "recent-playlist-absolute-music",
+            title = "absolute music",
+            songCount = 312,
+            description = "Kugou",
+            origin = PlaylistOrigin.RecentPlayback,
+        ),
+        PlaylistSummary(
+            id = "recent-playlist-japanese",
+            title = "日语歌曲",
+            songCount = 198,
+            description = "柚子茶",
+            origin = PlaylistOrigin.RecentPlayback,
+        ),
+        PlaylistSummary(
+            id = "recent-playlist-electronic",
+            title = "Electronic music",
+            songCount = 276,
+            description = "Alan Walker",
+            origin = PlaylistOrigin.RecentPlayback,
+        ),
+        PlaylistSummary(
+            id = "recent-playlist-favorites",
+            title = "我喜欢",
+            songCount = 156,
+            description = "我的收藏",
+            origin = PlaylistOrigin.RecentPlayback,
+        ),
+        PlaylistSummary(
+            id = "recent-playlist-animenzzz",
+            title = "Animenzzz",
+            songCount = 214,
+            description = "Animenzzz",
+            origin = PlaylistOrigin.RecentPlayback,
+        ),
+        PlaylistSummary(
+            id = "recent-playlist-clannad",
+            title = "clannad 团子大家族",
+            songCount = 103,
+            description = "clannad",
+            origin = PlaylistOrigin.RecentPlayback,
+        ),
+    )
+
     val allPlaylists: List<PlaylistSummary> =
-        personalPlaylists + discoverRecommendations + searchResultPlaylists
+        personalPlaylists + discoverRecommendations + searchResultPlaylists + recentPlaybackPlaylists
 
     init {
         check(allPlaylists.all { it.id.isNotBlank() }) { "Fake playlist IDs must not be blank" }

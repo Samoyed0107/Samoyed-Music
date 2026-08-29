@@ -4,6 +4,7 @@ enum class PlaylistOrigin {
     PersonalLibrary,
     DiscoverRecommendation,
     SearchResults,
+    RecentPlayback,
 }
 
 data class PlaylistSummary(

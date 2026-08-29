@@ -1,0 +1,74 @@
+package com.kugouconcept.pad.feature.favorite
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import com.kugouconcept.pad.core.design.KcpSpacing
+import com.kugouconcept.pad.feature.library.components.LibraryAlbumBrowseRow
+import com.kugouconcept.pad.feature.library.components.LibraryArtistBrowseRow
+import com.kugouconcept.pad.feature.library.components.LibraryBrowseCount
+import com.kugouconcept.pad.feature.library.components.LibraryVideoBrowseRow
+import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
+
+@Composable
+internal fun FavoriteBrowseContent(
+    category: FavoriteContentCategory,
+    onArtistSelected: ((FavoriteArtist) -> Unit)?,
+    onAlbumSelected: ((FavoriteAlbum) -> Unit)?,
+    onVideoSelected: ((FavoriteVideo) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+    ) {
+        when (category) {
+            FavoriteContentCategory.Artists -> {
+                item { LibraryBrowseCount("${FakeFavoritesData.artists.size}位歌手") }
+                items(FakeFavoritesData.artists, key = FavoriteArtist::id) { artist ->
+                    LibraryArtistBrowseRow(
+                        name = artist.name,
+                        artworkIdentity = artist.artworkIdentity,
+                        onClick = onArtistSelected?.let { callback -> { callback(artist) } },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            FavoriteContentCategory.Albums -> {
+                item { LibraryBrowseCount("${FakeFavoritesData.albums.size}张专辑") }
+                items(FakeFavoritesData.albums, key = FavoriteAlbum::id) { album ->
+                    LibraryAlbumBrowseRow(
+                        title = album.title,
+                        artist = album.artist,
+                        songCount = album.songCount,
+                        artworkIdentity = album.artworkIdentity,
+                        onClick = onAlbumSelected?.let { callback -> { callback(album) } },
+                    )
+                }
+            }
+
+            FavoriteContentCategory.Videos -> {
+                item { LibraryBrowseCount("${FakeFavoritesData.videos.size}个视频") }
+                items(FakeFavoritesData.videos, key = FavoriteVideo::id) { video ->
+                    LibraryVideoBrowseRow(
+                        title = video.title,
+                        artist = video.artist,
+                        durationLabel = video.durationMs?.let(::formatLibraryDuration),
+                        artworkIdentity = video.artworkIdentity,
+                        onClick = onVideoSelected?.let { callback -> { callback(video) } },
+                    )
+                }
+            }
+
+            FavoriteContentCategory.Songs -> Unit
+        }
+        item { Spacer(Modifier.height(KcpSpacing.sm)) }
+    }
+}

@@ -1,0 +1,109 @@
+package com.kugouconcept.pad.feature.favorite
+
+import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.library.components.CollectionSearchItem
+import com.kugouconcept.pad.feature.library.components.CollectionSearchResults
+import com.kugouconcept.pad.feature.library.components.CollectionSearchState
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
+import com.kugouconcept.pad.feature.library.components.CollectionSortOption
+import com.kugouconcept.pad.feature.library.components.CollectionSortState
+import com.kugouconcept.pad.feature.library.components.filterCollectionSearchItems
+import com.kugouconcept.pad.feature.library.components.sortCollectionItems
+
+internal val favoriteSongSortOptions: List<CollectionSortOption<Song>> = listOf(
+    CollectionSortOption("collection", "收藏顺序", compareBy { 0 }),
+    CollectionSortOption(
+        "song_name",
+        "歌曲名",
+        Comparator<Song> { left, right ->
+            String.CASE_INSENSITIVE_ORDER.compare(left.title, right.title)
+        }.thenBy { it.id },
+    ),
+    CollectionSortOption(
+        "artist_name",
+        "歌手名",
+        Comparator<Song> { left, right ->
+            String.CASE_INSENSITIVE_ORDER.compare(left.artist, right.artist)
+        }.thenBy { it.id },
+    ),
+)
+
+data class FavoriteSongsCollectionState(
+    val songs: List<Song> = FakeFavoritesData.songs,
+    val search: CollectionSearchState = CollectionSearchState(),
+    val selectedSortOptionId: String = favoriteSongSortOptions.first().id,
+    val selection: CollectionSelectionState<String> = CollectionSelectionState(),
+    val pendingRemovalIds: List<String> = emptyList(),
+) {
+    val sortState: CollectionSortState
+        get() = CollectionSortState.create(favoriteSongSortOptions, selectedSortOptionId)
+
+    val sortedSongs: List<Song>
+        get() = sortCollectionItems(songs, sortState, favoriteSongSortOptions)
+
+    val searchResults: CollectionSearchResults<Song>
+        get() = filterCollectionSearchItems(
+            sortedSongs.map { song ->
+                CollectionSearchItem(song.id, song.title, song.artist, song)
+            },
+            search,
+        )
+
+    val displayedSongs: List<Song>
+        get() = searchResults.items.map { it.item.value }
+
+    fun activateSearch(): FavoriteSongsCollectionState = copy(
+        search = search.activate(),
+        selection = selection.exit(),
+    )
+
+    fun updateSearchQuery(query: String): FavoriteSongsCollectionState =
+        copy(search = search.updateQuery(query))
+
+    fun cancelSearch(): FavoriteSongsCollectionState = copy(search = search.cancel())
+
+    fun selectSort(optionId: String): FavoriteSongsCollectionState {
+        val next = sortState.select(optionId, favoriteSongSortOptions)
+        return copy(selectedSortOptionId = next.selectedOptionId)
+    }
+
+    fun enterSelection(): FavoriteSongsCollectionState = copy(
+        search = search.cancel(),
+        selection = selection.enter(),
+    )
+
+    fun exitSelection(): FavoriteSongsCollectionState = copy(selection = selection.exit())
+
+    fun toggleSelection(songId: String): FavoriteSongsCollectionState =
+        copy(selection = selection.toggle(songId))
+
+    fun toggleSelectAll(): FavoriteSongsCollectionState {
+        val ids = sortedSongs.map(Song::id)
+        return copy(
+            selection = if (selection.isAllSelected(ids)) {
+                selection.deselectAll()
+            } else {
+                selection.selectAll(ids)
+            },
+        )
+    }
+
+    fun requestRemoval(): FavoriteSongsCollectionState = if (selection.hasSelection) {
+        copy(pendingRemovalIds = selection.selectedIds)
+    } else {
+        this
+    }
+
+    fun cancelRemoval(): FavoriteSongsCollectionState = copy(pendingRemovalIds = emptyList())
+
+    fun confirmRemoval(): FavoriteSongsCollectionState {
+        if (pendingRemovalIds.isEmpty()) return this
+        val removed = pendingRemovalIds.toSet()
+        val remaining = songs.filterNot { it.id in removed }
+        return copy(
+            songs = remaining,
+            selection = selection.reconcile(remaining.map(Song::id)),
+            pendingRemovalIds = emptyList(),
+        )
+    }
+}

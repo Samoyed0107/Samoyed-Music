@@ -40,6 +40,7 @@ interface PlayerController {
     val state: PlayerUiState
 
     fun playQueue(songs: List<Song>, startIndex: Int)
+    fun enqueueNext(songs: List<Song>)
     fun playQueueIndex(index: Int)
     fun removeQueueItem(index: Int)
     fun clearQueue()
@@ -84,6 +85,21 @@ class FakePlayerController(
             isPlaying = true,
             repeatMode = state.repeatMode,
         )
+    }
+
+    override fun enqueueNext(songs: List<Song>) {
+        val additions = songs.toList()
+        if (additions.isEmpty()) return
+        if (state.currentSong == null) {
+            playQueue(additions, startIndex = 0)
+            return
+        }
+
+        val insertIndex = (state.currentQueueIndex + 1).coerceAtMost(state.queue.size)
+        val updatedQueue = state.queue.toMutableList().apply {
+            addAll(insertIndex, additions)
+        }
+        state = state.copy(queue = updatedQueue)
     }
 
     override fun playQueueIndex(index: Int) {

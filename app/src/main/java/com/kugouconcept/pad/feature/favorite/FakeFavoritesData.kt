@@ -4,6 +4,28 @@ import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 
+data class FavoriteArtist(
+    val id: String,
+    val name: String,
+    val artworkIdentity: String,
+)
+
+data class FavoriteAlbum(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val songCount: Int?,
+    val artworkIdentity: String,
+)
+
+data class FavoriteVideo(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val durationMs: Long?,
+    val artworkIdentity: String,
+)
+
 object FakeFavoritesData {
     val songs: List<Song> = listOf(
         favoriteSong(
@@ -71,6 +93,41 @@ object FakeFavoritesData {
             quality = AudioQuality.SuperQuality,
         ),
     )
+
+    val artists: List<FavoriteArtist> = listOf(
+        FavoriteArtist("favorite-artist-jay-chou", "周杰伦", "artist-jay-chou"),
+        FavoriteArtist("favorite-artist-jj-lin", "林俊杰", "artist-jj-lin"),
+        FavoriteArtist("favorite-artist-eason-chan", "陈奕迅", "artist-eason-chan"),
+        FavoriteArtist("favorite-artist-taylor-swift", "Taylor Swift", "artist-taylor-swift"),
+        FavoriteArtist("favorite-artist-joker-xue", "薛之谦", "artist-joker-xue"),
+        FavoriteArtist("favorite-artist-gem", "G.E.M. 邓紫棋", "artist-gem"),
+    )
+
+    val albums: List<FavoriteAlbum> = listOf(
+        FavoriteAlbum("favorite-album-fantasy", "范特西", "周杰伦", 10, "album-fantasy"),
+        FavoriteAlbum("favorite-album-jay", "Jay", "周杰伦", 10, "album-jay"),
+        FavoriteAlbum("favorite-album-ye-hui-mei", "叶惠美", "周杰伦", 11, "album-ye-hui-mei"),
+        FavoriteAlbum("favorite-album-qi-li-xiang", "七里香", "周杰伦", 10, "album-qi-li-xiang"),
+    )
+
+    val videos: List<FavoriteVideo> = listOf(
+        FavoriteVideo("favorite-video-wont-cry", "说好不哭", "周杰伦", 293_000L, "video-wont-cry"),
+        FavoriteVideo("favorite-video-bubble", "泡沫", "G.E.M. 邓紫棋", 331_000L, "video-bubble"),
+        FavoriteVideo("favorite-video-sunflower", "向日葵", "小霞", 275_000L, "video-sunflower"),
+        FavoriteVideo("favorite-video-lonely-warrior", "孤勇者", "陈奕迅", 282_000L, "video-lonely-warrior"),
+    )
+
+    /** The approved package contains no Purchased catalog data; do not mirror Favorites into it. */
+    val purchasedContentCounts: Map<FavoriteContentCategory, Int> =
+        FavoriteContentCategory.entries.associateWith { 0 }
+
+    init {
+        check((songs.map(Song::id) + artists.map(FavoriteArtist::id) +
+            albums.map(FavoriteAlbum::id) + videos.map(FavoriteVideo::id)).all(String::isNotBlank))
+        check(artists.map(FavoriteArtist::id).distinct().size == artists.size)
+        check(albums.map(FavoriteAlbum::id).distinct().size == albums.size)
+        check(videos.map(FavoriteVideo::id).distinct().size == videos.size)
+    }
 
     private fun favoriteSong(
         number: Int,

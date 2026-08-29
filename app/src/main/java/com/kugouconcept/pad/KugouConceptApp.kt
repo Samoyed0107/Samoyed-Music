@@ -117,6 +117,7 @@ fun KugouConceptApp(
                     playerState = playerState,
                     favoriteState = favoriteState,
                     onPlayerPlayQueue = playerController::playQueue,
+                    onPlayerQueueNext = playerController::enqueueNext,
                     onPlayerPlayPause = playerController::togglePlayPause,
                     onPlayerPrevious = playerController::playPrevious,
                     onPlayerNext = playerController::playNext,

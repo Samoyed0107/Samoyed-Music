@@ -37,6 +37,7 @@ fun KcpNavHost(
     playerState: PlayerUiState,
     favoriteState: FakeFavoriteUiState,
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayerQueueNext: (List<Song>) -> Unit,
     onPlayerPlayPause: () -> Unit,
     onPlayerPrevious: () -> Unit,
     onPlayerNext: () -> Unit,
@@ -125,8 +126,12 @@ fun KcpNavHost(
                 playerState = playerState,
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
                 onPlayPause = onPlayerPlayPause,
                 onSongOverflow = onSongOverflow,
+                onPlaylistSelected = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
                 entries = FakeRecentPlaybackData.songEntries,
             )
         }
@@ -135,6 +140,7 @@ fun KcpNavHost(
                 playerState = playerState,
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
                 onPlayPause = onPlayerPlayPause,
                 onSongOverflow = onSongOverflow,
             )

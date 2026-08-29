@@ -13,11 +13,14 @@ enum class FavoriteCollectionSegment(val label: String) {
     Purchased("已购"),
 }
 
-enum class FavoriteContentCategory(val label: String) {
-    Songs("歌曲"),
-    Artists("歌手"),
-    Albums("专辑"),
-    Videos("视频"),
+enum class FavoriteContentCategory(
+    val label: String,
+    val exposesSongManagement: Boolean,
+) {
+    Songs("歌曲", exposesSongManagement = true),
+    Artists("歌手", exposesSongManagement = false),
+    Albums("专辑", exposesSongManagement = false),
+    Videos("视频", exposesSongManagement = false),
 }
 
 @Stable

@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.design.KcpDimensions
@@ -125,6 +127,8 @@ fun LibraryHighlightedMatchText(
     matchRanges: List<IntRange>,
     modifier: Modifier = Modifier,
     color: Color = KcpTheme.colors.textPrimary,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+    fontWeight: FontWeight? = null,
 ) {
     val accent = KcpTheme.colors.accent
     val annotated = remember(text, matchRanges, color, accent) {
@@ -143,8 +147,9 @@ fun LibraryHighlightedMatchText(
     Text(
         text = annotated,
         modifier = modifier,
-        style = MaterialTheme.typography.bodyLarge,
+        style = style,
         color = color,
+        fontWeight = fontWeight,
         maxLines = 1,
     )
 }

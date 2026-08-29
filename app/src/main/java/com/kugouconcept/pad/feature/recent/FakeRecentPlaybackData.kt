@@ -2,19 +2,29 @@ package com.kugouconcept.pad.feature.recent
 
 import androidx.compose.runtime.Immutable
 import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.PlaybackAccess
+import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
 import java.util.Locale
 
-enum class RecentPlaybackCategory(val label: String) {
-    Songs("歌曲"),
-    Playlists("歌单"),
-    Albums("专辑"),
-    Videos("视频"),
+enum class RecentPlaybackCategory(
+    val label: String,
+    val exposesSongManagement: Boolean,
+) {
+    Songs("歌曲", exposesSongManagement = true),
+    Playlists("歌单", exposesSongManagement = false),
+    Albums("专辑", exposesSongManagement = false),
+    Videos("视频", exposesSongManagement = false),
 }
 
 enum class RecentPlaybackSource {
     CurrentDevicePlaybackHistory,
+}
+
+object RecentPlaybackContract {
+    const val supportsClearAll: Boolean = false
+    const val usesAccountListeningStatistics: Boolean = false
 }
 
 @Immutable
@@ -24,10 +34,37 @@ data class RecentSongEntry(
     val artworkIdentity: String,
 )
 
+@Immutable
+data class RecentPlaylistEntry(
+    val historyEntryId: String,
+    val playlist: PlaylistSummary,
+    val artworkIdentity: String,
+)
+
+@Immutable
+data class RecentAlbumEntry(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val songCount: Int,
+    val artworkIdentity: String,
+)
+
+@Immutable
+data class RecentVideoEntry(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artworkIdentity: String,
+)
+
 object FakeRecentPlaybackData {
     const val pageTitle = "最近播放"
     const val emptySongsTitle = "暂无最近播放"
     const val emptySongsMessage = "播放过的歌曲会出现在这里"
+    const val approvedPlaylistCount = 35
+    const val approvedAlbumCount = 4
+    const val approvedVideoCount = 24
 
     val source = RecentPlaybackSource.CurrentDevicePlaybackHistory
     val categories = RecentPlaybackCategory.entries
@@ -100,6 +137,39 @@ object FakeRecentPlaybackData {
     )
 
     val songs: List<Song> = songEntries.map(RecentSongEntry::song)
+
+    val playlistEntries: List<RecentPlaylistEntry> =
+        FakePlaylistCatalog.recentPlaybackPlaylists.mapIndexed { index, playlist ->
+            RecentPlaylistEntry(
+                historyEntryId = "recent-playlist-history-%02d".format(Locale.ROOT, index + 1),
+                playlist = playlist,
+                artworkIdentity = "recent-playlist-artwork-%02d".format(Locale.ROOT, index + 1),
+            )
+        }
+
+    val albumEntries: List<RecentAlbumEntry> = listOf(
+        RecentAlbumEntry("recent-album-1989-deluxe", "1989 (Deluxe)", "Taylor Swift", 19, "recent-album-artwork-01"),
+        RecentAlbumEntry("recent-album-sighing-clouds", "叹云兮", "曲肖冰", 2, "recent-album-artwork-02"),
+        RecentAlbumEntry("recent-album-12-stories", "12 Stories", "岸部真明", 12, "recent-album-artwork-03"),
+        RecentAlbumEntry("recent-album-everywhere", "Everywhere at the end of time", "The Caretaker", 50, "recent-album-artwork-04"),
+    )
+
+    val videoEntries: List<RecentVideoEntry> = listOf(
+        RecentVideoEntry("recent-video-god-syndrome", "神经病之歌[歌词版]", "言和、洛天依", "recent-video-artwork-01"),
+        RecentVideoEntry("recent-video-rain-live", "《那天下雨了 (Live)》", "周杰伦、林俊杰", "recent-video-artwork-02"),
+        RecentVideoEntry("recent-video-light-chaser", "追光者", "岑宁儿", "recent-video-artwork-03"),
+        RecentVideoEntry("recent-video-little-luck", "小幸运", "田馥甄", "recent-video-artwork-04"),
+        RecentVideoEntry("recent-video-rent", "租购", "薛之谦", "recent-video-artwork-05"),
+        RecentVideoEntry("recent-video-ascended-vibrations", "Ascended Vibrations", "Alan Walker", "recent-video-artwork-06"),
+        RecentVideoEntry("recent-video-fairy-tale", "童话镇 (Live)", "陈一发儿", "recent-video-artwork-07"),
+        RecentVideoEntry("recent-video-love-heaven", "假如爱有天意", "李健", "recent-video-artwork-08"),
+    )
+
+    init {
+        check(playlistEntries.map(RecentPlaylistEntry::historyEntryId).distinct().size == playlistEntries.size)
+        check(albumEntries.map(RecentAlbumEntry::id).distinct().size == albumEntries.size)
+        check(videoEntries.map(RecentVideoEntry::id).distinct().size == videoEntries.size)
+    }
 
     private fun entry(
         index: Int,

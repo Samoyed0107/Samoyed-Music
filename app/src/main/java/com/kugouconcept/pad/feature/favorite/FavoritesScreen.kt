@@ -1,7 +1,7 @@
 package com.kugouconcept.pad.feature.favorite
 
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,79 +9,147 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.common.KcpPage
 import com.kugouconcept.pad.core.design.KcpContentLane
 import com.kugouconcept.pad.core.design.KcpSpacing
+import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
-import com.kugouconcept.pad.feature.library.components.*
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
+import com.kugouconcept.pad.feature.library.components.LibraryCategoryTabs
+import com.kugouconcept.pad.feature.library.components.LibraryCollectionBackHandler
+import com.kugouconcept.pad.feature.library.components.LibraryCollectionRemovalConfirmation
+import com.kugouconcept.pad.feature.library.components.LibraryDensity
+import com.kugouconcept.pad.feature.library.components.LibraryEmptyState
+import com.kugouconcept.pad.feature.library.components.LibraryHighlightedMatchText
+import com.kugouconcept.pad.feature.library.components.LibraryIconGraphic
+import com.kugouconcept.pad.feature.library.components.LibraryListToolbar
+import com.kugouconcept.pad.feature.library.components.LibraryMetadataCell
+import com.kugouconcept.pad.feature.library.components.LibraryQualityBadge
+import com.kugouconcept.pad.feature.library.components.LibraryScopedSearchBar
+import com.kugouconcept.pad.feature.library.components.LibrarySelectionActionBar
+import com.kugouconcept.pad.feature.library.components.LibrarySelectionHeader
+import com.kugouconcept.pad.feature.library.components.LibrarySongRow
+import com.kugouconcept.pad.feature.library.components.LibrarySongRowSelection
+import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
+import com.kugouconcept.pad.feature.library.components.LibrarySortPicker
+import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
+import com.kugouconcept.pad.feature.library.components.LibraryToolbarAction
+import com.kugouconcept.pad.feature.library.components.collectionPickerPresentation
+import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
+import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 import com.kugouconcept.pad.playback.PlayerUiState
+
+internal val favoriteStage1SelectionPolicy = CollectionSelectionPolicies.favorites.copy(
+    actions = CollectionSelectionPolicies.favorites.actions.map { action ->
+        when (action.id) {
+            CollectionSelectionActionId.Download,
+            CollectionSelectionActionId.AddTo -> action.copy(available = false)
+
+            else -> action
+        }
+    },
+)
 
 @Composable
 fun FavoritesScreen(
     playerState: PlayerUiState,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongOverflow: (Song) -> Unit,
     modifier: Modifier = Modifier,
-    onSearch: () -> Unit = {},
-    onSort: () -> Unit = {},
-    onManage: () -> Unit = {},
+    onArtistSelected: ((FavoriteArtist) -> Unit)? = null,
+    onAlbumSelected: ((FavoriteAlbum) -> Unit)? = null,
+    onVideoSelected: ((FavoriteVideo) -> Unit)? = null,
 ) {
     val state = rememberFavoritesUiState()
-    val visibleSongs = when {
-        state.selectedCollection != FavoriteCollectionSegment.Favorites -> emptyList()
-        state.selectedCategory != FavoriteContentCategory.Songs -> emptyList()
-        else -> FakeFavoritesData.songs
+    var songsState by remember { mutableStateOf(FavoriteSongsCollectionState()) }
+    var sortExpanded by remember { mutableStateOf(false) }
+    val songsVisible = state.selectedCollection == FavoriteCollectionSegment.Favorites &&
+        state.selectedCategory == FavoriteContentCategory.Songs
+
+    LibraryCollectionBackHandler(
+        searchActive = songsVisible && songsState.search.isActive,
+        selectionActive = songsVisible && songsState.selection.isActive,
+        onCancelSearch = { songsState = songsState.cancelSearch() },
+        onExitSelection = { songsState = songsState.exitSelection() },
+    )
+
+    if (songsState.pendingRemovalIds.isNotEmpty()) {
+        LibraryCollectionRemovalConfirmation(
+            title = "移出收藏",
+            message = "确定移出已选择的 ${songsState.pendingRemovalIds.size} 首歌曲吗？这只会更新本页 Stage 1 Fake 收藏，不会修改酷狗账号数据。",
+            confirmLabel = "移出收藏",
+            onConfirm = { songsState = songsState.confirmRemoval() },
+            onDismiss = { songsState = songsState.cancelRemoval() },
+        )
     }
 
     Box(modifier = modifier.fillMaxSize()) {
         FavoritesBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
             Column(Modifier.fillMaxSize().padding(top = KcpSpacing.xs)) {
-            FavoritesHeader(state.selectedCollection, state::selectCollection, onBack)
-            LibraryCategoryTabs(
-                items = FavoriteContentCategory.entries,
-                selectedItem = state.selectedCategory,
-                label = FavoriteContentCategory::label,
-                onItemSelected = state::selectCategory,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),
-            )
-            if (visibleSongs.isEmpty()) {
-                val purchased = state.selectedCollection == FavoriteCollectionSegment.Purchased
-                LibraryEmptyState(
-                    title = if (purchased) "暂无已购${state.selectedCategory.label}" else "暂无收藏的${state.selectedCategory.label}",
-                    message = if (purchased) "购买的音乐内容会显示在这里" else "喜欢的音乐内容会显示在这里",
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
-            } else {
-                FavoriteSongsContent(
-                    songs = visibleSongs,
-                    playerState = playerState,
-                    onPlayAll = {
-                        favoritePlaybackRequest(visibleSongs, 0)?.let {
-                            onPlayQueue(it.queue, it.startIndex)
-                        }
+                FavoritesHeader(
+                    selectedCollection = state.selectedCollection,
+                    onCollectionSelected = { collection ->
+                        sortExpanded = false
+                        songsState = songsState.cancelSearch().exitSelection()
+                        state.selectCollection(collection)
                     },
-                    onPlaySong = { index ->
-                        dispatchCollectionSongRowPlayback(
-                            collectionQueue = visibleSongs,
-                            selectedIndex = index,
-                            playerState = playerState,
-                            onPlayQueue = onPlayQueue,
-                            onToggleCurrentSong = onPlayPause,
+                    onBack = onBack,
+                )
+                LibraryCategoryTabs(
+                    items = FavoriteContentCategory.entries,
+                    selectedItem = state.selectedCategory,
+                    label = FavoriteContentCategory::label,
+                    onItemSelected = { category ->
+                        sortExpanded = false
+                        state.selectCategory(category)
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),
+                )
+                when {
+                    state.selectedCollection == FavoriteCollectionSegment.Purchased -> {
+                        PurchasedCollectionEmptyState(
+                            category = state.selectedCategory,
+                            modifier = Modifier.fillMaxWidth().weight(1f),
                         )
-                    },
-                    onSongOverflow = onSongOverflow,
-                    onSearch = onSearch,
-                    onSort = onSort,
-                    onManage = onManage,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+                    }
+
+                    state.selectedCategory == FavoriteContentCategory.Songs -> {
+                        FavoriteSongsContent(
+                            state = songsState,
+                            playerState = playerState,
+                            sortExpanded = sortExpanded,
+                            onStateChange = { songsState = it },
+                            onSortExpandedChange = { sortExpanded = it },
+                            onPlayQueue = onPlayQueue,
+                            onQueueNext = onQueueNext,
+                            onPlayPause = onPlayPause,
+                            onSongOverflow = onSongOverflow,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    else -> FavoriteBrowseContent(
+                        category = state.selectedCategory,
+                        onArtistSelected = onArtistSelected,
+                        onAlbumSelected = onAlbumSelected,
+                        onVideoSelected = onVideoSelected,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -89,58 +157,204 @@ fun FavoritesScreen(
 
 @Composable
 private fun FavoriteSongsContent(
-    songs: List<Song>,
+    state: FavoriteSongsCollectionState,
     playerState: PlayerUiState,
-    onPlayAll: () -> Unit,
-    onPlaySong: (Int) -> Unit,
+    sortExpanded: Boolean,
+    onStateChange: (FavoriteSongsCollectionState) -> Unit,
+    onSortExpandedChange: (Boolean) -> Unit,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
+    onPlayPause: () -> Unit,
     onSongOverflow: (Song) -> Unit,
-    onSearch: () -> Unit,
-    onSort: () -> Unit,
-    onManage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth()) {
-        LibraryListToolbar(
-            songCount = songs.size,
-            onPlayAll = onPlayAll,
-            actions = listOf(
-                LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onSearch),
-                LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onSort),
-                LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onManage),
-            ),
-            playAllContentDescription = "播放全部收藏歌曲",
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val presentation = collectionPickerPresentation(maxWidth.value.toInt())
+        val results = state.searchResults
+        val displayedSongs = state.displayedSongs
+        val selectedIds = state.selection.selectedIds.toSet()
+
+        Column(Modifier.fillMaxSize()) {
+            when {
+                state.search.isActive -> LibraryScopedSearchBar(
+                    state = state.search,
+                    onQueryChange = { onStateChange(state.updateSearchQuery(it)) },
+                    onCancel = { onStateChange(state.cancelSearch()) },
+                )
+
+                state.selection.isActive -> LibrarySelectionHeader(
+                    selectedCount = state.selection.selectedCount,
+                    allSelected = state.selection.isAllSelected(state.sortedSongs.map(Song::id)),
+                    onToggleAll = { onStateChange(state.toggleSelectAll()) },
+                    onDone = { onStateChange(state.exitSelection()) },
+                )
+
+                else -> LibraryListToolbar(
+                    songCount = state.songs.size,
+                    onPlayAll = {
+                        displayedSongs.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
+                    },
+                    actions = listOf(
+                        LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
+                            onSortExpandedChange(false)
+                            onStateChange(state.activateSearch())
+                        }),
+                        LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
+                            onSortExpandedChange(!sortExpanded)
+                        }),
+                        LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onClick = {
+                            onSortExpandedChange(false)
+                            onStateChange(state.enterSelection())
+                        }),
+                    ),
+                    playAllContentDescription = "播放全部收藏歌曲",
+                )
+            }
+
+            when {
+                state.songs.isEmpty() -> LibraryEmptyState(
+                    title = "暂无收藏的歌曲",
+                    message = "本页 Fake 收藏已为空；不会影响酷狗账号数据",
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+
+                results.isExplicitNoResult -> com.kugouconcept.pad.feature.library.components.LibrarySearchNoResults(
+                    query = results.query,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                )
+
+                else -> FavoriteSongRows(
+                    state = state,
+                    displayedSongs = displayedSongs,
+                    playerState = playerState,
+                    onStateChange = onStateChange,
+                    onPlayQueue = onPlayQueue,
+                    onPlayPause = onPlayPause,
+                    onSongOverflow = onSongOverflow,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (state.selection.isActive) {
+                Text(
+                    text = "Stage 1：下载与添加到暂未连接真实账户或文件写入。",
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = KcpTheme.colors.textSecondary,
+                )
+                LibrarySelectionActionBar(
+                    policy = favoriteStage1SelectionPolicy,
+                    selectedCount = state.selection.selectedCount,
+                    onAction = { action ->
+                        when (action) {
+                            CollectionSelectionActionId.PlayNext -> {
+                                val selected = state.sortedSongs.filter { it.id in selectedIds }
+                                onQueueNext(selected)
+                                onStateChange(state.exitSelection())
+                            }
+
+                            CollectionSelectionActionId.RemoveFavorite -> onStateChange(state.requestRemoval())
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+
+        LibrarySortPicker(
+            expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
+            presentation = presentation,
+            state = state.sortState,
+            options = favoriteSongSortOptions,
+            onOptionSelected = { option ->
+                onStateChange(state.selectSort(option.id))
+                onSortExpandedChange(false)
+            },
+            onDismissRequest = { onSortExpandedChange(false) },
+            modifier = Modifier.padding(top = LibraryDensity.toolbarHeight),
         )
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val showArtist = maxWidth >= 760.dp
-            val showDuration = maxWidth >= 620.dp
-            Column(Modifier.fillMaxSize()) {
-                LibrarySongTableHeader {
-                    LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
-                    LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-                    if (showArtist) LibraryTableHeaderCell("歌手", Modifier.weight(1.35f))
-                    if (showDuration) LibraryTableHeaderCell("时长", Modifier.width(92.dp))
-                    LibraryTableHeaderCell("操作", Modifier.width(LibraryDensity.actionsColumnWidth))
-                }
-                LazyColumn(Modifier.fillMaxSize()) {
-                    itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
-                        val playback = favoriteSongPlaybackState(song, playerState)
-                        LibrarySongRow(
-                            rowNumber = index + 1,
-                            title = song.title,
-                            isCurrentSong = playback.isCurrent,
-                            isPlaying = playback.isPlaying,
-                            onRowPlayback = { onPlaySong(index) },
-                            onOverflow = { onSongOverflow(song) },
-                            artwork = { FavoriteArtwork(song) },
-                            titleTrailing = { LibraryQualityBadge(song.quality) },
-                            metadata = {
-                                if (showArtist) LibraryMetadataCell(song.artist, Modifier.weight(1.35f))
-                                if (showDuration) LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.width(92.dp))
-                            },
-                        )
-                    }
+    }
+}
+
+@Composable
+private fun FavoriteSongRows(
+    state: FavoriteSongsCollectionState,
+    displayedSongs: List<Song>,
+    playerState: PlayerUiState,
+    onStateChange: (FavoriteSongsCollectionState) -> Unit,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayPause: () -> Unit,
+    onSongOverflow: (Song) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val showArtist = maxWidth >= 760.dp
+        val showDuration = maxWidth >= 620.dp
+        Column(Modifier.fillMaxSize()) {
+            LibrarySongTableHeader {
+                LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
+                LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
+                if (showArtist) LibraryTableHeaderCell("歌手", Modifier.weight(1.35f))
+                if (showDuration) LibraryTableHeaderCell("时长", Modifier.width(92.dp))
+                LibraryTableHeaderCell("操作", Modifier.width(LibraryDensity.actionsColumnWidth))
+            }
+            LazyColumn(Modifier.fillMaxSize()) {
+                itemsIndexed(displayedSongs, key = { _, song -> song.id }) { index, song ->
+                    val playback = favoriteSongPlaybackState(song, playerState)
+                    val result = state.searchResults.items.first { it.item.id == song.id }
+                    LibrarySongRow(
+                        rowNumber = index + 1,
+                        title = song.title,
+                        titleMatchRanges = result.titleMatchRanges,
+                        isCurrentSong = playback.isCurrent,
+                        isPlaying = playback.isPlaying,
+                        onRowPlayback = {
+                            dispatchCollectionSongRowPlayback(
+                                collectionQueue = displayedSongs,
+                                selectedIndex = index,
+                                playerState = playerState,
+                                onPlayQueue = onPlayQueue,
+                                onToggleCurrentSong = onPlayPause,
+                            )
+                        },
+                        onOverflow = { onSongOverflow(song) },
+                        selection = state.selection.takeIf { it.isActive }?.let { selection ->
+                            LibrarySongRowSelection(
+                                selected = song.id in selection.selectedIds,
+                                onToggle = { onStateChange(state.toggleSelection(song.id)) },
+                            )
+                        },
+                        artwork = { FavoriteArtwork(song) },
+                        titleTrailing = { LibraryQualityBadge(song.quality) },
+                        metadata = {
+                            if (showArtist) {
+                                LibraryHighlightedMatchText(
+                                    text = song.artist,
+                                    matchRanges = result.artistMatchRanges,
+                                    modifier = Modifier.weight(1.35f).padding(horizontal = KcpSpacing.xs),
+                                    color = KcpTheme.colors.textSecondary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            if (showDuration) {
+                                LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.width(92.dp))
+                            }
+                        },
+                    )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PurchasedCollectionEmptyState(
+    category: FavoriteContentCategory,
+    modifier: Modifier = Modifier,
+) {
+    LibraryEmptyState(
+        title = "暂无已购${category.label}",
+        message = "当前批准数据未提供已购目录，本页不会复制收藏内容填充",
+        modifier = modifier,
+    )
 }
