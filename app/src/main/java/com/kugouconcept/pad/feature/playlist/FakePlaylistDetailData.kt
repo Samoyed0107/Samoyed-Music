@@ -3,11 +3,19 @@ package com.kugouconcept.pad.feature.playlist
 import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.PlaylistSummary
+import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 
 data class PlaylistPlaybackSelection(
     val queue: List<Song>,
     val startIndex: Int,
+)
+
+data class PlaylistTrackDownloadCapability(
+    val trackId: String,
+    val availableQualities: Set<AudioQuality>,
+    val requiresPrivilege: Boolean,
 )
 
 data class PlaylistDetail(
@@ -16,6 +24,7 @@ data class PlaylistDetail(
     val description: String,
     val tags: List<String>,
     val tracks: List<Song>,
+    val downloadCapabilities: List<PlaylistTrackDownloadCapability>,
 ) {
     val id: String get() = playlist.id
     val title: String get() = playlist.title
@@ -33,6 +42,9 @@ data class PlaylistDetail(
             null
         }
     }
+
+    fun downloadCapabilityFor(trackId: String): PlaylistTrackDownloadCapability? =
+        downloadCapabilities.firstOrNull { capability -> capability.trackId == trackId }
 }
 
 object FakePlaylistDetailData {
@@ -100,6 +112,20 @@ object FakePlaylistDetailData {
                 ?: "把适合此刻的旋律收进同一段旅程。",
             tags = tagGroups[seed % tagGroups.size],
             tracks = tracks,
+            downloadCapabilities = tracks.map(::downloadCapabilityFor),
+        )
+    }
+
+    private fun downloadCapabilityFor(track: Song): PlaylistTrackDownloadCapability {
+        val qualities = if (track.playbackAccess is PlaybackAccess.Unavailable) {
+            emptySet()
+        } else {
+            AudioQuality.values().take(track.quality.ordinal + 1).toSet()
+        }
+        return PlaylistTrackDownloadCapability(
+            trackId = track.id,
+            availableQualities = qualities,
+            requiresPrivilege = track.playbackAccess is PlaybackAccess.VipRequired,
         )
     }
 

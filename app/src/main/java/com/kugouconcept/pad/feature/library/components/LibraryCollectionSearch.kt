@@ -32,6 +32,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.design.KcpDimensions
 import com.kugouconcept.pad.core.design.KcpRadii
@@ -151,6 +152,7 @@ fun LibraryHighlightedMatchText(
         color = color,
         fontWeight = fontWeight,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 

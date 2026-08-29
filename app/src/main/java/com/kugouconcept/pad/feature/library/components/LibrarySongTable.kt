@@ -146,6 +146,7 @@ fun LibrarySongRow(
     selection: LibrarySongRowSelection? = null,
     titleMatchRanges: List<IntRange> = emptyList(),
     titleWeight: Float = 2.2f,
+    titleContent: (@Composable RowScope.() -> Unit)? = null,
     titleTrailing: @Composable RowScope.() -> Unit = {},
     metadata: @Composable RowScope.() -> Unit = {},
 ) {
@@ -236,17 +237,21 @@ fun LibrarySongRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
                     ) {
-                        LibraryHighlightedMatchText(
-                            text = title,
-                            matchRanges = titleMatchRanges,
-                            modifier = Modifier.weight(1f, fill = false),
-                            color = if (librarySongTitleUsesAccent(isCurrentSong)) {
-                                KcpTheme.colors.accent
-                            } else {
-                                KcpTheme.colors.textPrimary
-                            },
-                            fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
-                        )
+                        if (titleContent != null) {
+                            titleContent()
+                        } else {
+                            LibraryHighlightedMatchText(
+                                text = title,
+                                matchRanges = titleMatchRanges,
+                                modifier = Modifier.weight(1f, fill = false),
+                                color = if (librarySongTitleUsesAccent(isCurrentSong)) {
+                                    KcpTheme.colors.accent
+                                } else {
+                                    KcpTheme.colors.textPrimary
+                                },
+                                fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
                         titleTrailing()
                     }
                 }

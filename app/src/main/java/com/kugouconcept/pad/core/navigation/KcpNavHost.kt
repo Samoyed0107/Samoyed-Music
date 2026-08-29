@@ -185,6 +185,7 @@ fun KcpNavHost(
                     playerState = playerState,
                     onBack = navController::navigateUp,
                     onPlayQueue = onPlayerPlayQueue,
+                    onEnqueueNext = onPlayerQueueNext,
                     onPlayPause = onPlayerPlayPause,
                     onSongOverflow = onSongOverflow,
                 )
