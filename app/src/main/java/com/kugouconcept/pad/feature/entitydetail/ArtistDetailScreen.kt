@@ -1,0 +1,100 @@
+package com.kugouconcept.pad.feature.entitydetail
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.kugouconcept.pad.core.common.KcpPage
+import com.kugouconcept.pad.core.design.*
+import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.library.components.*
+import com.kugouconcept.pad.playback.PlayerUiState
+
+enum class ArtistDetailTab(val label: String) { Songs("歌曲"), Albums("专辑"), Videos("视频"), Details("详情") }
+
+@Composable
+fun ArtistDetailScreen(
+    detail: ArtistDetail,
+    playerState: PlayerUiState,
+    onBack: () -> Unit,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayPause: () -> Unit,
+    onSongOverflow: (Song) -> Unit,
+    onAlbumClick: (String) -> Unit,
+    onVideoClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var tab by rememberSaveable(detail.id) { mutableStateOf(ArtistDetailTab.Songs) }
+    var favorite by rememberSaveable(detail.id) { mutableStateOf(true) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    KcpPage(modifier, KcpContentLane.Library) {
+        DetailAtmosphere(Modifier.matchParentSize())
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
+            item("artist-header") {
+                BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 184.dp)) {
+                    val compact = maxWidth < 900.dp
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                        LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
+                        Spacer(Modifier.width(if (compact) KcpSpacing.sm else KcpSpacing.xl))
+                        EntityArtwork(detail.id, detail.name, if (compact) 132.dp else 168.dp, circle = true)
+                        Spacer(Modifier.width(if (compact) KcpSpacing.md else KcpSpacing.xl))
+                        Column(Modifier.weight(1f).heightIn(min = 168.dp), verticalArrangement = Arrangement.Center) {
+                            Text(detail.name, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
+                            detail.followerLabel?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary) }
+                            Text(detail.descriptor, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
+                        }
+                        DetailAction(if (favorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, { favorite = !favorite }, emphasized = favorite)
+                        LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", { notice = "歌手更多操作为 Stage 1 Fake 状态" }, glass = false)
+                    }
+                }
+                DetailNotice(notice)
+            }
+            item("artist-tabs") {
+                LibraryCategoryTabs(ArtistDetailTab.entries, tab, ArtistDetailTab::label, { tab = it }, Modifier.fillMaxWidth())
+            }
+            when (tab) {
+                ArtistDetailTab.Songs -> {
+                    item("artist-toolbar") { LibraryListToolbar(detail.songs.size, { onPlayQueue(detail.songs, 0) }, emptyList()) }
+                    item("artist-columns") { DetailSongTableHeader() }
+                    itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
+                        val current = playerState.currentSong?.id == song.id
+                        LibrarySongRow(
+                            index + 1, song.title, current, current && playerState.isPlaying,
+                            { dispatchCollectionSongRowPlayback(detail.songs, index, playerState, onPlayQueue, onPlayPause) },
+                            { onSongOverflow(song) },
+                            { EntityArtwork(song.id, song.title, LibraryDensity.songArtworkSize) },
+                            onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
+                            metadata = {
+                                LibraryMetadataCell(song.artist, Modifier.weight(1.2f))
+                                LibraryMetadataCell(song.album ?: "单曲", Modifier.weight(1.5f))
+                                LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(.72f))
+                            },
+                        )
+                    }
+                }
+                ArtistDetailTab.Albums -> itemsIndexed(detail.albums, key = { _, album -> album.id }) { _, album ->
+                    Row(Modifier.fillMaxWidth().height(76.dp).clickable { onAlbumClick(album.id) }, verticalAlignment = Alignment.CenterVertically) {
+                        EntityArtwork(album.id, album.title, 56.dp)
+                        Spacer(Modifier.width(KcpSpacing.md))
+                        Column { Text(album.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold); Text(album.year, color = KcpTheme.colors.textSecondary) }
+                    }
+                }
+                ArtistDetailTab.Videos -> itemsIndexed(detail.videos, key = { _, video -> video.id }) { _, video ->
+                    Row(Modifier.fillMaxWidth().height(92.dp).clickable { onVideoClick(video.id) }, verticalAlignment = Alignment.CenterVertically) {
+                        EntityArtwork(video.id, video.title, 72.dp)
+                        Spacer(Modifier.width(KcpSpacing.md)); Column { Text(video.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold); Text("MV · ${video.album}", color = KcpTheme.colors.textSecondary) }
+                    }
+                }
+                ArtistDetailTab.Details -> item("artist-bio") { Text(detail.biography, Modifier.padding(vertical = KcpSpacing.xl).widthIn(max = 760.dp), style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary) }
+            }
+        }
+    }
+}

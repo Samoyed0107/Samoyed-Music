@@ -99,6 +99,69 @@ sealed interface AppDestination {
         }
     }
 
+    data object ArtistDetail : AppDestination {
+        const val artistIdArgument = "artistId"
+        const val routePrefix = "artist/"
+        override val route = "$routePrefix{$artistIdArgument}"
+        override val label = "歌手详情"
+        override val isTopLevel = false
+        fun routeFor(artistId: String) = canonicalRoute(routePrefix, artistId, "Artist")
+        fun artistIdFromRoute(route: String?) = canonicalId(route, routePrefix, artistIdArgument)
+    }
+
+    data object AlbumDetail : AppDestination {
+        const val albumIdArgument = "albumId"
+        const val routePrefix = "album/"
+        override val route = "$routePrefix{$albumIdArgument}"
+        override val label = "专辑详情"
+        override val isTopLevel = false
+        fun routeFor(albumId: String) = canonicalRoute(routePrefix, albumId, "Album")
+        fun albumIdFromRoute(route: String?) = canonicalId(route, routePrefix, albumIdArgument)
+    }
+
+    data object VideoPlayback : AppDestination {
+        const val videoIdArgument = "videoId"
+        const val routePrefix = "video/"
+        override val route = "$routePrefix{$videoIdArgument}"
+        override val label = "单视频播放"
+        override val isTopLevel = false
+        fun routeFor(videoId: String) = canonicalRoute(routePrefix, videoId, "Video")
+        fun videoIdFromRoute(route: String?) = canonicalId(route, routePrefix, videoIdArgument)
+    }
+
+    data object FullscreenVideoPlayback : AppDestination {
+        const val videoIdArgument = "videoId"
+        const val routeSuffix = "/fullscreen"
+        override val route = "video/{$videoIdArgument}$routeSuffix"
+        override val label = "全屏视频播放"
+        override val isTopLevel = false
+        fun routeFor(videoId: String) = canonicalRoute("video/", videoId, "Video") + routeSuffix
+        fun videoIdFromRoute(route: String?): String? {
+            if (route == null || !route.endsWith(routeSuffix)) return null
+            return canonicalId(route.removeSuffix(routeSuffix), "video/", videoIdArgument)
+        }
+    }
+
+    data object LocalArtistSongs : AppDestination {
+        const val artistIdArgument = "artistId"
+        const val routePrefix = "local/artist/"
+        override val route = "$routePrefix{$artistIdArgument}"
+        override val label = "本地歌手歌曲"
+        override val isTopLevel = false
+        fun routeFor(artistId: String) = canonicalRoute(routePrefix, artistId, "Local artist")
+        fun artistIdFromRoute(route: String?) = canonicalId(route, routePrefix, artistIdArgument)
+    }
+
+    data object LocalAlbumSongs : AppDestination {
+        const val albumIdArgument = "albumId"
+        const val routePrefix = "local/album/"
+        override val route = "$routePrefix{$albumIdArgument}"
+        override val label = "本地专辑歌曲"
+        override val isTopLevel = false
+        fun routeFor(albumId: String) = canonicalRoute(routePrefix, albumId, "Local album")
+        fun albumIdFromRoute(route: String?) = canonicalId(route, routePrefix, albumIdArgument)
+    }
+
     companion object {
         val topLevelDestinations = listOf(Discover, Library)
         private val destinations = topLevelDestinations + listOf(
@@ -113,15 +176,38 @@ sealed interface AppDestination {
             Login,
             Settings,
             PlaylistDetail,
+            ArtistDetail,
+            AlbumDetail,
+            VideoPlayback,
+            FullscreenVideoPlayback,
+            LocalArtistSongs,
+            LocalAlbumSongs,
         )
 
         fun fromRoute(route: String?): AppDestination? {
             if (route == null) return null
             return destinations.firstOrNull { destination ->
-                destination.route == route ||
-                    destination == PlaylistDetail &&
-                    PlaylistDetail.playlistIdFromRoute(route) != null
+                destination.route == route || when (destination) {
+                    PlaylistDetail -> PlaylistDetail.playlistIdFromRoute(route) != null
+                    ArtistDetail -> ArtistDetail.artistIdFromRoute(route) != null
+                    AlbumDetail -> AlbumDetail.albumIdFromRoute(route) != null
+                    VideoPlayback -> VideoPlayback.videoIdFromRoute(route) != null
+                    FullscreenVideoPlayback -> FullscreenVideoPlayback.videoIdFromRoute(route) != null
+                    LocalArtistSongs -> LocalArtistSongs.artistIdFromRoute(route) != null
+                    LocalAlbumSongs -> LocalAlbumSongs.albumIdFromRoute(route) != null
+                    else -> false
+                }
             }
         }
     }
+}
+
+private fun canonicalRoute(prefix: String, id: String, entity: String): String {
+    require(id.isNotBlank() && '/' !in id) { "$entity ID must be a non-blank route segment" }
+    return "$prefix$id"
+}
+
+private fun canonicalId(route: String?, prefix: String, argument: String): String? {
+    if (route == null || !route.startsWith(prefix)) return null
+    return route.removePrefix(prefix).takeIf { it.isNotBlank() && '/' !in it && it != "{$argument}" }
 }

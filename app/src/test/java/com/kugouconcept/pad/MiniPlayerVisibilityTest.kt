@@ -136,4 +136,26 @@ class MiniPlayerVisibilityTest {
             ),
         )
     }
+
+    @Test
+    fun dedicatedVideoRoutes_suppressMiniPlayerWithoutMutatingAudioState() {
+        val audioController = FakePlayerController(FakeMusicData.songs, initialQueueIndex = 2, initiallyPlaying = true)
+        val before = audioController.state
+
+        assertFalse(shouldShowMiniPlayer(AppDestination.VideoPlayback.route, AppDestination.VideoPlayback, false))
+        assertFalse(shouldShowMiniPlayer(AppDestination.FullscreenVideoPlayback.route, AppDestination.FullscreenVideoPlayback, false))
+        assertEquals(before, audioController.state)
+    }
+
+    @Test
+    fun normalEntityAndLocalDetails_keepMiniPlayer() {
+        listOf(
+            AppDestination.ArtistDetail,
+            AppDestination.AlbumDetail,
+            AppDestination.LocalArtistSongs,
+            AppDestination.LocalAlbumSongs,
+        ).forEach { destination ->
+            assertTrue(shouldShowMiniPlayer(destination.route, destination, false))
+        }
+    }
 }

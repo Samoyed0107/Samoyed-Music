@@ -11,6 +11,7 @@ import com.kugouconcept.pad.feature.account.login.LoginScreen
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
+import com.kugouconcept.pad.feature.entitydetail.*
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.favorite.FavoritesScreen
@@ -34,6 +35,7 @@ fun KcpNavHost(
     accountSessionState: AccountSessionState,
     playerState: PlayerUiState,
     favoriteState: FakeFavoriteUiState,
+    videoController: FakeVideoPlaybackController,
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
     onPlayerPlayPause: () -> Unit,
@@ -197,7 +199,54 @@ fun KcpNavHost(
                 )
             }
         }
+        composable(AppDestination.ArtistDetail.route) { entry ->
+            val detail = FakeEntityDetailCatalog.artist(entry.arguments?.getString(AppDestination.ArtistDetail.artistIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.ArtistDetail.label, navController::navigateUp) else ArtistDetailScreen(
+                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onSongOverflow,
+                { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
+                { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.AlbumDetail.route) { entry ->
+            val detail = FakeEntityDetailCatalog.album(entry.arguments?.getString(AppDestination.AlbumDetail.albumIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.AlbumDetail.label, navController::navigateUp) else AlbumDetailScreen(
+                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onSongOverflow,
+                { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.VideoPlayback.route) { entry ->
+            val detail = FakeEntityDetailCatalog.video(entry.arguments?.getString(AppDestination.VideoPlayback.videoIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.VideoPlayback.label, navController::navigateUp) else SingleVideoPlaybackScreen(
+                detail, videoController, navController::navigateUp,
+                { navController.navigate(AppDestination.FullscreenVideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.FullscreenVideoPlayback.route) { entry ->
+            val detail = FakeEntityDetailCatalog.video(entry.arguments?.getString(AppDestination.FullscreenVideoPlayback.videoIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.FullscreenVideoPlayback.label, navController::navigateUp) else FullscreenVideoPlaybackScreen(
+                detail, videoController, navController::navigateUp,
+            )
+        }
+        composable(AppDestination.LocalArtistSongs.route) { entry ->
+            val detail = FakeEntityDetailCatalog.localArtist(entry.arguments?.getString(AppDestination.LocalArtistSongs.artistIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.LocalArtistSongs.label, navController::navigateUp) else LocalArtistSongsScreen(
+                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onLocalTrackOverflow,
+                { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.LocalAlbumSongs.route) { entry ->
+            val detail = FakeEntityDetailCatalog.localAlbum(entry.arguments?.getString(AppDestination.LocalAlbumSongs.albumIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.LocalAlbumSongs.label, navController::navigateUp) else LocalAlbumSongsScreen(
+                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onLocalTrackOverflow,
+                { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
     }
+}
+
+@Composable
+private fun EntityNotFound(title: String, onBack: () -> Unit) {
+    MySecondaryPlaceholderScreen(title = title, message = "该条目不存在或暂时无法访问。", onBack = onBack)
 }
 
 fun NavHostController.navigateToFullPlayer() {

@@ -34,6 +34,7 @@ import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.account.session.AccountSessionController
 import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
+import com.kugouconcept.pad.feature.entitydetail.FakeVideoPlaybackController
 import com.kugouconcept.pad.feature.player.queue.PlaybackQueueOverlay
 import com.kugouconcept.pad.feature.player.rememberFakeFavoriteUiState
 import com.kugouconcept.pad.playback.FakePlayerController
@@ -63,6 +64,7 @@ fun KugouConceptApp(
         onQueueRequested()
     }
     val favoriteState = rememberFakeFavoriteUiState()
+    val videoController = remember { FakeVideoPlaybackController() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val currentDestination = AppDestination.fromRoute(currentRoute)
@@ -112,6 +114,7 @@ fun KugouConceptApp(
                     accountSessionState = accountSessionController.state,
                     playerState = playerState,
                     favoriteState = favoriteState,
+                    videoController = videoController,
                     onPlayerPlayQueue = playerController::playQueue,
                     onPlayerQueueNext = playerController::enqueueNext,
                     onPlayerPlayPause = playerController::togglePlayPause,
@@ -160,6 +163,8 @@ internal fun shouldShowMiniPlayer(
     destination != AppDestination.FullPlayer &&
     destination != AppDestination.ImmersiveLyrics &&
     destination != AppDestination.Settings &&
+    destination != AppDestination.VideoPlayback &&
+    destination != AppDestination.FullscreenVideoPlayback &&
     !(destination == AppDestination.Search && isImeVisible)
 
 private fun isLoginRoute(route: String?): Boolean =

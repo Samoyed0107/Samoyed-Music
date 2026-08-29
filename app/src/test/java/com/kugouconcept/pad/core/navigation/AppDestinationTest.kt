@@ -60,4 +60,47 @@ class AppDestinationTest {
             AppDestination.PlaylistDetail.routeFor("")
         }
     }
+
+    @Test
+    fun entityDetails_buildAndParseCanonicalSourceNeutralRoutes() {
+        val routes = mapOf(
+            AppDestination.ArtistDetail to AppDestination.ArtistDetail.routeFor("artist-lin-lan"),
+            AppDestination.AlbumDetail to AppDestination.AlbumDetail.routeFor("album-tides"),
+            AppDestination.VideoPlayback to AppDestination.VideoPlayback.routeFor("video-night-travel"),
+            AppDestination.FullscreenVideoPlayback to AppDestination.FullscreenVideoPlayback.routeFor("video-night-travel"),
+            AppDestination.LocalArtistSongs to AppDestination.LocalArtistSongs.routeFor("local-artist-jay"),
+            AppDestination.LocalAlbumSongs to AppDestination.LocalAlbumSongs.routeFor("local-album-november-chopin"),
+        )
+
+        assertEquals("artist/artist-lin-lan", routes.getValue(AppDestination.ArtistDetail))
+        assertEquals("album/album-tides", routes.getValue(AppDestination.AlbumDetail))
+        assertEquals("video/video-night-travel", routes.getValue(AppDestination.VideoPlayback))
+        assertEquals("video/video-night-travel/fullscreen", routes.getValue(AppDestination.FullscreenVideoPlayback))
+        assertEquals("local/artist/local-artist-jay", routes.getValue(AppDestination.LocalArtistSongs))
+        assertEquals("local/album/local-album-november-chopin", routes.getValue(AppDestination.LocalAlbumSongs))
+        routes.forEach { (destination, route) -> assertEquals(destination, AppDestination.fromRoute(route)) }
+    }
+
+    @Test
+    fun entityDetails_rejectOriginSpecificAndMalformedRoutes() {
+        listOf(
+            "favorites/artist/artist-lin-lan",
+            "recent/album/album-tides",
+            "favorites/video/video-night-travel",
+            "local/artist-detail/local-artist-jay",
+            "video/video-night-travel/fullscreen/extra",
+        ).forEach { assertNull(AppDestination.fromRoute(it)) }
+        assertThrows(IllegalArgumentException::class.java) { AppDestination.ArtistDetail.routeFor("bad/id") }
+        assertThrows(IllegalArgumentException::class.java) { AppDestination.VideoPlayback.routeFor("") }
+    }
+
+    @Test
+    fun fullscreenRoute_keepsSingleVideoIdentityAndPlaylistRouteStaysUnique() {
+        val videoId = "video-night-travel"
+        assertEquals(videoId, AppDestination.VideoPlayback.videoIdFromRoute(AppDestination.VideoPlayback.routeFor(videoId)))
+        assertEquals(videoId, AppDestination.FullscreenVideoPlayback.videoIdFromRoute(AppDestination.FullscreenVideoPlayback.routeFor(videoId)))
+        assertNull(AppDestination.VideoPlayback.videoIdFromRoute(AppDestination.FullscreenVideoPlayback.routeFor(videoId)))
+        assertEquals(AppDestination.PlaylistDetail, AppDestination.fromRoute("playlist/only-canonical-detail"))
+        assertNull(AppDestination.fromRoute("recent/playlist/only-canonical-detail"))
+    }
 }

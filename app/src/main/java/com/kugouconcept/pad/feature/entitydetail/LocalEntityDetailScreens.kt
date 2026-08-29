@@ -1,0 +1,177 @@
+package com.kugouconcept.pad.feature.entitydetail
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.kugouconcept.pad.core.common.KcpPage
+import com.kugouconcept.pad.core.design.*
+import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.library.components.*
+import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
+import com.kugouconcept.pad.feature.localmusic.LocalExternalTrack
+import com.kugouconcept.pad.feature.localmusic.LocalArtwork
+import com.kugouconcept.pad.playback.PlayerUiState
+
+@Composable
+fun LocalArtistSongsScreen(
+    detail: LocalArtistDetail,
+    playerState: PlayerUiState,
+    onBack: () -> Unit,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayPause: () -> Unit,
+    onTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onVideoClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var search by rememberSaveable { mutableStateOf(CollectionSearchState()) }
+    var descending by rememberSaveable { mutableStateOf(false) }
+    var managing by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
+    val searchItems = detail.tracks.map { CollectionSearchItem(it.id, it.title, it.artist, it) }
+    val filtered = filterCollectionSearchItems(searchItems, search).items.map { it.item.value }
+    val visible = if (descending) filtered.sortedByDescending(LocalExternalTrack::title) else filtered
+    LocalSongsPage(
+        title = detail.artist,
+        subtitle = "本地歌手 · ${detail.tracks.size}首歌曲",
+        tracks = visible,
+        queueTracks = detail.tracks,
+        playerState = playerState,
+        onBack = onBack,
+        onPlayQueue = onPlayQueue,
+        onPlayPause = onPlayPause,
+        onTrackOverflow = onTrackOverflow,
+        onVideoClick = onVideoClick,
+        searchState = search,
+        onSearch = { search = search.activate() },
+        onSearchChange = { search = search.updateQuery(it) },
+        onSearchCancel = { search = search.cancel() },
+        onSort = { descending = !descending },
+        managing = managing,
+        selectedIds = selectedIds,
+        onManage = { managing = !managing; if (!managing) selectedIds = emptySet() },
+        onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
+        showSearchAndSort = true,
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun LocalAlbumSongsScreen(
+    detail: LocalAlbumDetail,
+    playerState: PlayerUiState,
+    onBack: () -> Unit,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayPause: () -> Unit,
+    onTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onVideoClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var managing by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
+    LocalSongsPage(
+        title = detail.title,
+        subtitle = "${detail.artist} · ${detail.year} · ${detail.tracks.size}首 · 本地",
+        tracks = detail.tracks,
+        queueTracks = detail.tracks,
+        playerState = playerState,
+        onBack = onBack,
+        onPlayQueue = onPlayQueue,
+        onPlayPause = onPlayPause,
+        onTrackOverflow = onTrackOverflow,
+        onVideoClick = onVideoClick,
+        searchState = CollectionSearchState(), onSearch = {}, onSearchChange = {}, onSearchCancel = {}, onSort = {},
+        managing = managing,
+        selectedIds = selectedIds,
+        onManage = { managing = !managing; if (!managing) selectedIds = emptySet() },
+        onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
+        showSearchAndSort = false,
+        heroArtwork = true,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LocalSongsPage(
+    title: String,
+    subtitle: String,
+    tracks: List<LocalExternalTrack>,
+    queueTracks: List<LocalExternalTrack>,
+    playerState: PlayerUiState,
+    onBack: () -> Unit,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayPause: () -> Unit,
+    onTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onVideoClick: (String) -> Unit,
+    searchState: CollectionSearchState,
+    onSearch: () -> Unit,
+    onSearchChange: (String) -> Unit,
+    onSearchCancel: () -> Unit,
+    onSort: () -> Unit,
+    managing: Boolean,
+    selectedIds: Set<String>,
+    onManage: () -> Unit,
+    onSelectionToggle: (String) -> Unit,
+    showSearchAndSort: Boolean,
+    modifier: Modifier,
+    heroArtwork: Boolean = false,
+) {
+    val queue = queueTracks.map(LocalExternalTrack::asPlaybackSong)
+    KcpPage(modifier, KcpContentLane.Library) {
+        DetailAtmosphere(Modifier.matchParentSize())
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
+            item("local-header") {
+                Row(Modifier.fillMaxWidth().heightIn(min = if (heroArtwork) 184.dp else 112.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
+                    Spacer(Modifier.width(KcpSpacing.xl))
+                    if (heroArtwork) { EntityArtwork(title, title, 148.dp); Spacer(Modifier.width(KcpSpacing.xxl)) }
+                    Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold); Text(subtitle, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary) }
+                    LibraryCircleAction(LibraryIconGraphic.More, "本地详情更多操作", onManage, glass = false)
+                }
+            }
+            item("local-toolbar") {
+                LibraryListToolbar(
+                    queue.size,
+                    { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
+                    buildList {
+                        if (showSearchAndSort) {
+                            add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onSearch))
+                            add(LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onSort))
+                        }
+                        add(LibraryToolbarAction(if (managing) "完成 (${selectedIds.size})" else "列表管理", LibraryIconGraphic.Manage, onManage))
+                    },
+                )
+                LibraryScopedSearchBar(searchState, onSearchChange, onSearchCancel)
+            }
+            item("local-columns") { DetailSongTableHeader() }
+            itemsIndexed(tracks, key = { _, track -> track.id }) { _, track ->
+                val queueIndex = queueTracks.indexOfFirst { it.id == track.id }
+                val song = track.asPlaybackSong()
+                val current = playerState.currentSong?.id == song.id
+                LibrarySongRow(
+                    rowNumber = queueIndex + 1,
+                    title = track.title,
+                    isCurrentSong = current,
+                    isPlaying = current && playerState.isPlaying,
+                    onRowPlayback = { if (queueIndex >= 0) dispatchCollectionSongRowPlayback(queue, queueIndex, playerState, onPlayQueue, onPlayPause) },
+                    onOverflow = { onTrackOverflow(track) },
+                    artwork = { LocalArtwork(track) },
+                    onMv = FakeEntityDetailCatalog.videoForLocalTrack(track.id)?.let { video -> ({ onVideoClick(video.id) }) },
+                    selection = if (managing) LibrarySongRowSelection(track.id in selectedIds) { onSelectionToggle(track.id) } else null,
+                    metadata = {
+                        LibraryMetadataCell(track.artist, Modifier.weight(1.2f))
+                        LibraryMetadataCell(track.album, Modifier.weight(1.5f))
+                        LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(.72f))
+                    },
+                )
+            }
+        }
+    }
+}
