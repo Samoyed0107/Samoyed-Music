@@ -279,6 +279,7 @@ private fun LoginPanel(
             LoginMode.Qr -> QrLoginContent(
                 uiState = uiState,
                 onStateChange = onStateChange,
+                onLoginSuccess = onLoginSuccess,
                 compactHeight = compactHeight,
             )
 
@@ -296,6 +297,7 @@ private fun LoginPanel(
 private fun QrLoginContent(
     uiState: LoginUiState,
     onStateChange: (LoginUiState) -> Unit,
+    onLoginSuccess: () -> Unit,
     compactHeight: Boolean,
 ) {
     Column(
@@ -319,7 +321,11 @@ private fun QrLoginContent(
             modifier = Modifier.size(if (compactHeight) 190.dp else 230.dp),
         )
         Spacer(modifier = Modifier.height(KcpSpacing.md))
-        QrStatusRow(uiState = uiState, onStateChange = onStateChange)
+        QrStatusRow(
+            uiState = uiState,
+            onStateChange = onStateChange,
+            onLoginSuccess = onLoginSuccess,
+        )
     }
 }
 
@@ -327,23 +333,13 @@ private fun QrLoginContent(
 private fun QrStatusRow(
     uiState: LoginUiState,
     onStateChange: (LoginUiState) -> Unit,
+    onLoginSuccess: () -> Unit,
 ) {
     val message = when (uiState.qrStatus) {
         FakeQrStatus.Waiting -> LoginCopy.qrWaiting
         FakeQrStatus.Confirming -> LoginCopy.qrConfirming
         FakeQrStatus.Expired -> LoginCopy.qrExpired
     }
-    val action = when (uiState.qrStatus) {
-        FakeQrStatus.Waiting -> "模拟扫码"
-        FakeQrStatus.Confirming -> "模拟过期"
-        FakeQrStatus.Expired -> "刷新二维码"
-    }
-    val nextState = when (uiState.qrStatus) {
-        FakeQrStatus.Waiting -> uiState::markFakeQrScanned
-        FakeQrStatus.Confirming -> uiState::expireFakeQr
-        FakeQrStatus.Expired -> uiState::refreshFakeQr
-    }
-
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -363,13 +359,44 @@ private fun QrStatusRow(
             color = KcpTheme.colors.textSecondary,
         )
         Spacer(modifier = Modifier.width(KcpSpacing.xs))
-        TextButton(onClick = { onStateChange(nextState()) }) {
-            Text(
-                text = action,
-                color = KcpTheme.colors.accent,
-                style = MaterialTheme.typography.labelLarge,
+        when (uiState.qrStatus) {
+            FakeQrStatus.Waiting -> QrStatusAction(
+                label = "模拟扫码",
+                onClick = { onStateChange(uiState.markFakeQrScanned()) },
+            )
+
+            FakeQrStatus.Confirming -> {
+                QrStatusAction(
+                    label = "模拟确认登录",
+                    onClick = onLoginSuccess,
+                )
+                QrStatusAction(
+                    label = "模拟过期",
+                    onClick = { onStateChange(uiState.expireFakeQr()) },
+                    primary = false,
+                )
+            }
+
+            FakeQrStatus.Expired -> QrStatusAction(
+                label = "刷新二维码",
+                onClick = { onStateChange(uiState.refreshFakeQr()) },
             )
         }
+    }
+}
+
+@Composable
+private fun QrStatusAction(
+    label: String,
+    onClick: () -> Unit,
+    primary: Boolean = true,
+) {
+    TextButton(onClick = onClick) {
+        Text(
+            text = label,
+            color = if (primary) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 

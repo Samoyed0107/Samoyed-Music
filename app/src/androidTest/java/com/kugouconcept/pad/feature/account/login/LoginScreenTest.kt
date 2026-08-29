@@ -26,8 +26,36 @@ class LoginScreenTest {
 
         composeRule.onNodeWithText(LoginCopy.qrMode).assertIsSelected()
         composeRule.onNodeWithText(LoginCopy.qrTitle).assertIsDisplayed()
+        composeRule.onNodeWithText(LoginCopy.qrWaiting).assertIsDisplayed()
         composeRule.onNodeWithText(LoginCopy.phonePlaceholder).assertDoesNotExist()
         composeRule.onNodeWithText(LoginCopy.verificationPlaceholder).assertDoesNotExist()
+    }
+
+    @Test
+    fun qrConfirming_exposesSuccessAndExpiryAndInvokesSuccessExactlyOnce() {
+        var successCount = 0
+        setLoginContent(onLoginSuccess = { successCount += 1 })
+
+        composeRule.onNodeWithText("模拟扫码").performClick()
+
+        composeRule.onNodeWithText(LoginCopy.qrConfirming).assertIsDisplayed()
+        composeRule.onNodeWithText("模拟确认登录").assertIsDisplayed()
+        composeRule.onNodeWithText("模拟过期").assertIsDisplayed()
+        composeRule.onNodeWithText("模拟确认登录").performClick()
+
+        composeRule.runOnIdle { assertEquals(1, successCount) }
+    }
+
+    @Test
+    fun qrExpiryAndRefresh_preserveTheDeterministicFailurePath() {
+        setLoginContent()
+
+        composeRule.onNodeWithText("模拟扫码").performClick()
+        composeRule.onNodeWithText("模拟过期").performClick()
+
+        composeRule.onNodeWithText(LoginCopy.qrExpired).assertIsDisplayed()
+        composeRule.onNodeWithText("刷新二维码").performClick()
+        composeRule.onNodeWithText(LoginCopy.qrWaiting).assertIsDisplayed()
     }
 
     @Test
