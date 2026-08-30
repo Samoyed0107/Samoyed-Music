@@ -46,7 +46,11 @@ data class LibraryToolbarAction(
     val graphic: LibraryIconGraphic,
     val onClick: (() -> Unit)?,
     val showLabel: Boolean = true,
-)
+    val triggerAnchoredContent: (@Composable () -> Unit)? = null,
+) {
+    val anchorsPopupToTrigger: Boolean
+        get() = triggerAnchoredContent != null
+}
 
 @Composable
 fun <T> LibrarySegmentedControl(
@@ -181,13 +185,16 @@ fun LibraryListToolbar(
                 horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
             ) {
                 actions.forEach { action ->
-                    LibraryToolbarButton(
-                        label = action.label,
-                        graphic = action.graphic,
-                        contentDescription = action.label,
-                        onClick = action.onClick,
-                        showLabel = action.showLabel,
-                    )
+                    Box {
+                        LibraryToolbarButton(
+                            label = action.label,
+                            graphic = action.graphic,
+                            contentDescription = action.label,
+                            onClick = action.onClick,
+                            showLabel = action.showLabel,
+                        )
+                        action.triggerAnchoredContent?.invoke()
+                    }
                 }
             }
         }

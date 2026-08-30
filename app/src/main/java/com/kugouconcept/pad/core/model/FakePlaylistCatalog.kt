@@ -8,6 +8,7 @@ object FakePlaylistCatalog {
             songCount = 128,
             description = "记录你的喜好",
             origin = PlaylistOrigin.PersonalLibrary,
+            writeOwnership = PlaylistWriteOwnership.OwnedWritable,
         ),
         PlaylistSummary(
             id = "night-cycle",
@@ -15,6 +16,7 @@ object FakePlaylistCatalog {
             songCount = 56,
             description = "夜深人静的陪伴",
             origin = PlaylistOrigin.PersonalLibrary,
+            writeOwnership = PlaylistWriteOwnership.OwnedWritable,
         ),
         PlaylistSummary(
             id = "on-the-way",
@@ -22,6 +24,7 @@ object FakePlaylistCatalog {
             songCount = 42,
             description = "轻松出行",
             origin = PlaylistOrigin.PersonalLibrary,
+            writeOwnership = PlaylistWriteOwnership.OwnedWritable,
         ),
         PlaylistSummary(
             id = "focus-study",
@@ -29,6 +32,7 @@ object FakePlaylistCatalog {
             songCount = 67,
             description = "专注提升",
             origin = PlaylistOrigin.PersonalLibrary,
+            writeOwnership = PlaylistWriteOwnership.OwnedWritable,
         ),
         PlaylistSummary(
             id = "chinese-romance",
@@ -36,6 +40,7 @@ object FakePlaylistCatalog {
             songCount = 93,
             description = "经典华语",
             origin = PlaylistOrigin.PersonalLibrary,
+            writeOwnership = PlaylistWriteOwnership.OwnedWritable,
         ),
         PlaylistSummary(
             id = "light-music",
@@ -43,6 +48,7 @@ object FakePlaylistCatalog {
             songCount = 37,
             description = "放松心情",
             origin = PlaylistOrigin.PersonalLibrary,
+            writeOwnership = PlaylistWriteOwnership.OwnedWritable,
         ),
     )
 
@@ -53,6 +59,7 @@ object FakePlaylistCatalog {
             songCount = null,
             description = "温柔旋律，抚慰心灵",
             origin = PlaylistOrigin.DiscoverRecommendation,
+            writeOwnership = PlaylistWriteOwnership.ReadOnly,
         ),
         PlaylistSummary(
             id = "playlist-tavern",
@@ -60,6 +67,7 @@ object FakePlaylistCatalog {
             songCount = null,
             description = "故事与酒都配晚风",
             origin = PlaylistOrigin.DiscoverRecommendation,
+            writeOwnership = PlaylistWriteOwnership.ReadOnly,
         ),
         PlaylistSummary(
             id = "playlist-city-pop",
@@ -67,6 +75,7 @@ object FakePlaylistCatalog {
             songCount = null,
             description = "微醺浪漫 · 都市心动",
             origin = PlaylistOrigin.DiscoverRecommendation,
+            writeOwnership = PlaylistWriteOwnership.ReadOnly,
         ),
         PlaylistSummary(
             id = "playlist-night",
@@ -74,6 +83,7 @@ object FakePlaylistCatalog {
             songCount = null,
             description = "在音乐里安放情绪",
             origin = PlaylistOrigin.DiscoverRecommendation,
+            writeOwnership = PlaylistWriteOwnership.ReadOnly,
         ),
         PlaylistSummary(
             id = "playlist-headphones",
@@ -81,6 +91,7 @@ object FakePlaylistCatalog {
             songCount = null,
             description = "心动旋律 · 循环播放",
             origin = PlaylistOrigin.DiscoverRecommendation,
+            writeOwnership = PlaylistWriteOwnership.ReadOnly,
         ),
         PlaylistSummary(
             id = "playlist-classic",
@@ -88,6 +99,7 @@ object FakePlaylistCatalog {
             songCount = null,
             description = "穿越千年的诗意旋律",
             origin = PlaylistOrigin.DiscoverRecommendation,
+            writeOwnership = PlaylistWriteOwnership.ReadOnly,
         ),
     )
 

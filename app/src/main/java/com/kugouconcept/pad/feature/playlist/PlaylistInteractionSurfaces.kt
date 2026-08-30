@@ -97,7 +97,7 @@ internal fun PlaylistDownloadQualitySurface(
                         )
                         if (option.requiresPrivilege) {
                             Text(
-                                "包含需会员权限的歌曲（演示能力）",
+                                "包含需会员权限的歌曲",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = KcpTheme.colors.textSecondary,
                             )
@@ -136,7 +136,7 @@ internal fun PlaylistShareSurface(
         PanelHeader("分享到", onDismiss)
         ShareActionRow(
             label = "复制链接",
-            supporting = if (payload.isTemporary) "复制 Stage 1 演示链接" else "复制歌单链接",
+            supporting = if (payload.isTemporary) "复制临时歌单链接" else "复制歌单链接",
             graphic = LibraryIconGraphic.Share,
             onClick = onCopyLink,
         )
@@ -173,7 +173,7 @@ internal fun PlaylistAddToSurface(
     PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
         PanelHeader("添加到歌单", onDismiss)
         Text(
-            "已选 $selectedSongCount 首 · Stage 1 仅记录本地演示结果",
+            "已选 $selectedSongCount 首",
             modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.xs),
             style = MaterialTheme.typography.bodyMedium,
             color = KcpTheme.colors.textSecondary,
@@ -225,7 +225,7 @@ internal fun PlaylistRemovalConfirmationSurface(
     PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
         PanelHeader("从此歌单移除", onDismiss)
         Text(
-            "确定从当前歌单移除已选 $trackCount 首歌曲吗？此操作只修改当前 Stage 1 展示歌单，不会改动全局播放队列。",
+            "确定从当前歌单移除已选 $trackCount 首歌曲吗？不会改动全局播放队列。",
             modifier = Modifier.padding(KcpSpacing.lg),
             style = MaterialTheme.typography.bodyLarge,
             color = KcpTheme.colors.textPrimary,

@@ -2,9 +2,9 @@ package com.kugouconcept.pad.feature.playlist
 
 import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.Song
-import com.kugouconcept.pad.core.model.PlaylistOrigin
 import com.kugouconcept.pad.core.model.PlaylistSummary
-import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.core.model.PlaylistWriteOwnership
+import com.kugouconcept.pad.feature.library.components.CollectionCapabilities
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionPolicy
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.CollectionSearchItem
@@ -128,37 +128,38 @@ fun playlistSortOptions(originalOrder: List<Song>): List<CollectionSortOption<So
         ),
         CollectionSortOption(
             id = "title",
-            label = "歌曲",
+            label = "歌曲名",
             comparator = compareBy(String.CASE_INSENSITIVE_ORDER) { song -> song.title },
         ),
         CollectionSortOption(
             id = "artist",
-            label = "歌手",
+            label = "歌手名",
             comparator = compareBy(String.CASE_INSENSITIVE_ORDER) { song -> song.artist },
         ),
         CollectionSortOption(
-            id = "album",
-            label = "专辑",
-            comparator = compareBy<Song, String?>(nullsLast(String.CASE_INSENSITIVE_ORDER)) { song -> song.album },
-        ),
-        CollectionSortOption(
-            id = "duration",
-            label = "时长",
-            comparator = compareBy<Song, Long?>(nullsLast()) { song -> song.durationMs },
+            id = "play_count",
+            label = "播放次数",
+            comparator = compareByDescending<Song> { song -> deterministicPlaylistPlayCount(song.id) }
+                .thenBy(Song::id),
         ),
     )
 }
 
+private fun deterministicPlaylistPlayCount(songId: String): Int = songId.hashCode().ushr(1) % 1_000
+
 fun playlistSelectionPolicy(playlist: PlaylistSummary): CollectionSelectionActionPolicy =
-    if (playlist.origin == PlaylistOrigin.PersonalLibrary) {
+    if (playlistCollectionCapabilities(playlist).canRemoveFromSource) {
         CollectionSelectionPolicies.playlist
     } else {
-        CollectionSelectionPolicies.playlist.copy(
-            id = "playlist_detail_browse_songs",
-            actions = CollectionSelectionPolicies.playlist.actions.filterNot {
-                it.id == CollectionSelectionActionId.RemoveFromPlaylist
-            },
-        )
+        CollectionSelectionPolicies.readOnlyDetail
+    }
+
+fun playlistCollectionCapabilities(playlist: PlaylistSummary): CollectionCapabilities =
+    when (playlist.writeOwnership) {
+        PlaylistWriteOwnership.OwnedWritable -> CollectionCapabilities.OwnedManageablePlaylist
+        PlaylistWriteOwnership.ReadOnly,
+        PlaylistWriteOwnership.Unknown,
+        -> CollectionCapabilities.ReadOnly
     }
 
 fun playlistDownloadOptions(
@@ -206,7 +207,7 @@ fun playlistSharePayload(detail: PlaylistDetail): PlaylistSharePayload {
     return PlaylistSharePayload(
         title = detail.title,
         copyLink = temporaryLink,
-        systemShareText = "${detail.title} · ${detail.creator}\n$temporaryLink\nStage 1 演示分享，暂无正式酷狗链接",
+        systemShareText = "${detail.title} · ${detail.creator}\n$temporaryLink",
         isTemporary = true,
     )
 }

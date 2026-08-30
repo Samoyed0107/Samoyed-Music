@@ -35,11 +35,16 @@ class FavoritesClosureTest {
     }
 
     @Test
-    fun songsSortOptionsUseOnlyExistingTitleArtistAndCollectionOrder() {
+    fun songsSortOptionsMatchFrozenFavoriteDimensionsWithoutCustomSort() {
         assertEquals(
-            listOf("collection", "song_name", "artist_name"),
+            listOf("collection", "song_name", "artist_name", "play_count"),
             favoriteSongSortOptions.map { it.id },
         )
+        assertEquals(
+            listOf("收藏时间", "歌曲名", "歌手名", "播放次数"),
+            favoriteSongSortOptions.map { it.label },
+        )
+        assertFalse(favoriteSongSortOptions.any { it.id == "custom" || it.label == "自定义" })
         val sorted = FavoriteSongsCollectionState().selectSort("song_name").sortedSongs(FakeFavoritesData.songs)
         assertEquals(
             sorted.map { it.title }.sortedWith(String.CASE_INSENSITIVE_ORDER),

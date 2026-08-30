@@ -116,7 +116,7 @@ fun MySecondaryPlaceholderScreen(
                     modifier = Modifier.widthIn(max = 460.dp),
                 ) {
                     Text(
-                        text = "此占位仅用于验证路由、返回栈与全局 Mini Player。",
+                        text = "该页面暂未开放。",
                         modifier = Modifier.padding(
                             horizontal = KcpSpacing.xl,
                             vertical = KcpSpacing.md,

@@ -219,6 +219,8 @@ fun KcpNavHost(
                     onPlayPause = onPlayerPlayPause,
                     onSongOverflow = onSongOverflow,
                     onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                    isSaved = favoriteState.isPlaylistSaved(detail.id),
+                    onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
                 )
             } else {
                 MySecondaryPlaceholderScreen(
@@ -231,29 +233,52 @@ fun KcpNavHost(
         composable(AppDestination.ArtistDetail.route) { entry ->
             val detail = FakeEntityDetailCatalog.artist(entry.arguments?.getString(AppDestination.ArtistDetail.artistIdArgument))
             if (detail == null) EntityNotFound(AppDestination.ArtistDetail.label, navController::navigateUp) else ArtistDetailScreen(
-                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onSongOverflow,
-                { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
-                { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                detail = detail,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongOverflow = onSongOverflow,
+                onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                isFavorite = favoriteState.isArtistFavorite(detail.id),
+                onFavoriteToggle = { favoriteState.toggleArtist(detail.asFavoriteArtist()) },
             )
         }
         composable(AppDestination.AlbumDetail.route) { entry ->
             val detail = FakeEntityDetailCatalog.album(entry.arguments?.getString(AppDestination.AlbumDetail.albumIdArgument))
             if (detail == null) EntityNotFound(AppDestination.AlbumDetail.label, navController::navigateUp) else AlbumDetailScreen(
-                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onSongOverflow,
-                { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                detail = detail,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onEnqueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongOverflow = onSongOverflow,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                isFavorite = favoriteState.isAlbumFavorite(detail.id),
+                onFavoriteToggle = { favoriteState.toggleAlbum(detail.asFavoriteAlbum()) },
             )
         }
         composable(AppDestination.VideoPlayback.route) { entry ->
             val detail = FakeEntityDetailCatalog.video(entry.arguments?.getString(AppDestination.VideoPlayback.videoIdArgument))
             if (detail == null) EntityNotFound(AppDestination.VideoPlayback.label, navController::navigateUp) else SingleVideoPlaybackScreen(
-                detail, videoController, navController::navigateUp,
-                { navController.navigate(AppDestination.FullscreenVideoPlayback.routeFor(it)) },
+                video = detail,
+                controller = videoController,
+                onBack = navController::navigateUp,
+                onFullscreen = { navController.navigate(AppDestination.FullscreenVideoPlayback.routeFor(it)) },
+                isFavorite = favoriteState.isVideoFavorite(detail.id),
+                onFavoriteToggle = { favoriteState.toggleVideo(detail.asFavoriteVideo()) },
             )
         }
         composable(AppDestination.FullscreenVideoPlayback.route) { entry ->
             val detail = FakeEntityDetailCatalog.video(entry.arguments?.getString(AppDestination.FullscreenVideoPlayback.videoIdArgument))
             if (detail == null) EntityNotFound(AppDestination.FullscreenVideoPlayback.label, navController::navigateUp) else FullscreenVideoPlaybackScreen(
-                detail, videoController, navController::navigateUp,
+                video = detail,
+                controller = videoController,
+                onBack = navController::navigateUp,
+                isFavorite = favoriteState.isVideoFavorite(detail.id),
+                onFavoriteToggle = { favoriteState.toggleVideo(detail.asFavoriteVideo()) },
             )
         }
         composable(AppDestination.LocalArtistSongs.route) { entry ->

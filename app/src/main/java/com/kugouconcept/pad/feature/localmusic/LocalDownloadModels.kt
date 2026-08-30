@@ -203,13 +203,26 @@ fun groupLocalAlbums(tracks: List<LocalExternalTrack>): List<LocalAlbumCollectio
             .thenBy(String.CASE_INSENSITIVE_ORDER, LocalAlbumCollection::artist),
     )
 
-val localTrackSortOptions: List<CollectionSortOption<LocalDownloadTrack>> = listOf(
-    CollectionSortOption("default", "默认", compareBy { 0 }),
-    CollectionSortOption("title", "歌曲", compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }),
-    CollectionSortOption("artist", "歌手", compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }),
-    CollectionSortOption("album", "专辑", compareBy(String.CASE_INSENSITIVE_ORDER) { it.album }),
-    CollectionSortOption("duration", "时长", compareBy { it.durationMs }),
+fun localTrackSortOptions(section: LocalDownloadSection): List<CollectionSortOption<LocalDownloadTrack>> = listOf(
+    CollectionSortOption(
+        id = "source_time",
+        label = when (section) {
+            LocalDownloadSection.Local -> "添加时间"
+            LocalDownloadSection.Downloaded -> "下载时间"
+        },
+        comparator = compareBy { 0 },
+    ),
+    CollectionSortOption("title", "歌曲名", compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }),
+    CollectionSortOption("artist", "歌手名", compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }),
+    CollectionSortOption(
+        "play_count",
+        "播放次数",
+        compareByDescending<LocalDownloadTrack> { track -> deterministicLocalPlayCount(track.id) }
+            .thenBy(LocalDownloadTrack::id),
+    ),
 )
+
+private fun deterministicLocalPlayCount(trackId: String): Int = trackId.hashCode().ushr(1) % 1_000
 
 data class LocalTrackCollectionResult(
     val tracks: List<LocalDownloadTrack>,
@@ -222,6 +235,7 @@ fun localTrackCollectionResult(
     tracks: List<LocalDownloadTrack>,
     searchState: CollectionSearchState,
     sortState: CollectionSortState,
+    sortOptions: List<CollectionSortOption<LocalDownloadTrack>>,
 ): LocalTrackCollectionResult {
     val searchResults = filterCollectionSearchItems(
         items = tracks.map { track ->
@@ -232,7 +246,7 @@ fun localTrackCollectionResult(
     val sorted = sortCollectionItems(
         items = searchResults.items.map { it.item.value },
         state = sortState,
-        availableOptions = localTrackSortOptions,
+        availableOptions = sortOptions,
     )
     return LocalTrackCollectionResult(
         tracks = sorted,
@@ -344,7 +358,7 @@ data class LocalConfirmationRequest(
     }
     val message: String = when (kind) {
         LocalConfirmationKind.RemoveLocal -> "确定从本地音乐中移除“$targetLabel”？设备中的歌曲文件会保留，可通过恢复歌曲找回。"
-        LocalConfirmationKind.DeleteDownload -> "确定删除“$targetLabel”的下载状态？Stage 1 仅更新应用内 Fake 数据，不会删除设备文件。"
+        LocalConfirmationKind.DeleteDownload -> "确定从下载列表移除“$targetLabel”？设备中的歌曲文件会保留。"
     }
     val confirmLabel: String = when (kind) {
         LocalConfirmationKind.RemoveLocal -> "移除"

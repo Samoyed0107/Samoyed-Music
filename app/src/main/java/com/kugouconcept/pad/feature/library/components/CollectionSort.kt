@@ -51,7 +51,12 @@ enum class CollectionPickerPresentation {
 }
 
 fun collectionPickerPresentation(windowWidthDp: Int): CollectionPickerPresentation = when {
-    windowWidthDp >= 840 -> CollectionPickerPresentation.AnchoredPopover
+    windowWidthDp >= 600 -> CollectionPickerPresentation.AnchoredPopover
+    else -> CollectionPickerPresentation.CompactBottomSheet
+}
+
+fun collectionAdaptiveSurfacePresentation(windowWidthDp: Int): CollectionPickerPresentation = when {
+    windowWidthDp >= 720 -> CollectionPickerPresentation.AnchoredPopover
     windowWidthDp >= 600 -> CollectionPickerPresentation.MediumModal
     else -> CollectionPickerPresentation.CompactBottomSheet
 }

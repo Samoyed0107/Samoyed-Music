@@ -57,6 +57,28 @@ data class LocalAlbumDetail(
     val tracks: List<LocalExternalTrack>,
 )
 
+fun ArtistDetail.asFavoriteArtist(): FavoriteArtist = FavoriteArtist(
+    id = id,
+    name = name,
+    artworkIdentity = id,
+)
+
+fun AlbumDetail.asFavoriteAlbum(): FavoriteAlbum = FavoriteAlbum(
+    id = id,
+    title = title,
+    artist = artist,
+    songCount = songs.size,
+    artworkIdentity = id,
+)
+
+fun VideoDetail.asFavoriteVideo(): FavoriteVideo = FavoriteVideo(
+    id = id,
+    title = title,
+    artist = artist,
+    durationMs = durationMs,
+    artworkIdentity = artworkIdentity,
+)
+
 object FakeEntityDetailCatalog {
     const val ARTIST_LIN_LAN = "artist-lin-lan"
     const val ALBUM_TIDES = "album-tides"
@@ -94,7 +116,7 @@ object FakeEntityDetailCatalog {
                 ArtistAlbumSummary("album-city-light", "城市微光", "2023"),
             ),
             videos = listOf(nightTravel),
-            biography = "林岚以清澈的人声与克制的电子氛围描绘城市、海岸与清晨。此页为 Stage 1 确定性 Fake 内容。",
+            biography = "林岚以清澈的人声与克制的电子氛围描绘城市、海岸与清晨。",
         ),
     ).associateBy(ArtistDetail::id)
 
@@ -236,12 +258,12 @@ object FakeEntityDetailCatalog {
             id = artist.id,
             name = artist.name,
             followerLabel = null,
-            descriptor = "收藏歌手 · Stage 1 Fake 详情",
+            descriptor = "收藏歌手",
             songs = matchingSongs,
             albums = FakeFavoritesData.albums.filter { it.artist == artist.name }
-                .map { ArtistAlbumSummary(it.id, it.title, "Stage 1") },
+                .map { ArtistAlbumSummary(it.id, it.title, "年份未知") },
             videos = FakeFavoritesData.videos.filter { it.artist == artist.name }.map(::favoriteVideoDetail),
-            biography = "此歌手详情由收藏入口的稳定歌手 ID 打开；收藏写入仍为 Stage 1 内存状态。",
+            biography = "在这里查看歌手的歌曲、专辑与视频。",
         )
     }
 
@@ -249,7 +271,7 @@ object FakeEntityDetailCatalog {
         id = album.id,
         title = album.title,
         artist = album.artist,
-        year = "Stage 1",
+        year = "年份未知",
         genre = "收藏专辑",
         songs = songsForAlbum(album.id, album.title, album.artist),
     )

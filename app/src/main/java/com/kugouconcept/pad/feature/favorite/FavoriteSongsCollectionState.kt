@@ -11,7 +11,7 @@ import com.kugouconcept.pad.feature.library.components.filterCollectionSearchIte
 import com.kugouconcept.pad.feature.library.components.sortCollectionItems
 
 internal val favoriteSongSortOptions: List<CollectionSortOption<Song>> = listOf(
-    CollectionSortOption("collection", "收藏顺序", compareBy { 0 }),
+    CollectionSortOption("collection", "收藏时间", compareBy { 0 }),
     CollectionSortOption(
         "song_name",
         "歌曲名",
@@ -26,7 +26,15 @@ internal val favoriteSongSortOptions: List<CollectionSortOption<Song>> = listOf(
             String.CASE_INSENSITIVE_ORDER.compare(left.artist, right.artist)
         }.thenBy { it.id },
     ),
+    CollectionSortOption(
+        "play_count",
+        "播放次数",
+        compareByDescending<Song> { song -> deterministicFavoritePlayCount(song.id) }
+            .thenBy(Song::id),
+    ),
 )
+
+private fun deterministicFavoritePlayCount(songId: String): Int = songId.hashCode().ushr(1) % 1_000
 
 data class FavoriteSongsCollectionState(
     val search: CollectionSearchState = CollectionSearchState(),

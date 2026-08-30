@@ -39,7 +39,9 @@ fun LocalDownloadScreen(
     var downloadedTracks by remember { mutableStateOf(FakeLocalDownloadData.downloadedTracks) }
     var excludedLocalTracks by remember { mutableStateOf(emptyList<LocalExternalTrack>()) }
     var searchState by remember { mutableStateOf(CollectionSearchState()) }
-    var sortState by remember { mutableStateOf(CollectionSortState.create(localTrackSortOptions)) }
+    var sortState by remember {
+        mutableStateOf(CollectionSortState.create(localTrackSortOptions(LocalDownloadSection.Local)))
+    }
     var selectionState by remember { mutableStateOf(CollectionSelectionState<String>()) }
     var sortExpanded by remember { mutableStateOf(false) }
     var pageMoreExpanded by remember { mutableStateOf(false) }
@@ -53,7 +55,8 @@ fun LocalDownloadScreen(
         LocalDownloadSection.Local -> localTracks
         LocalDownloadSection.Downloaded -> downloadedTracks
     }
-    val collection = localTrackCollectionResult(sourceTracks, searchState, sortState)
+    val sortOptions = localTrackSortOptions(selectedSection)
+    val collection = localTrackCollectionResult(sourceTracks, searchState, sortState, sortOptions)
     val visibleTracks = collection.tracks
     val selectionPolicy = when (selectedSection) {
         LocalDownloadSection.Local -> CollectionSelectionPolicies.local
@@ -89,7 +92,8 @@ fun LocalDownloadScreen(
     )
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val presentation = collectionPickerPresentation(maxWidth.value.toInt())
+        val presentation = collectionAdaptiveSurfacePresentation(maxWidth.value.toInt())
+        val sortPresentation = collectionPickerPresentation(maxWidth.value.toInt())
         LocalBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
             Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
@@ -99,6 +103,7 @@ fun LocalDownloadScreen(
                         selectedSection = section
                         selectedCategory = LocalMediaCategory.Songs
                         resetSongModes()
+                        sortState = CollectionSortState.create(localTrackSortOptions(section))
                     },
                     onBack = onBack,
                     onMore = if (selectedSection == LocalDownloadSection.Local) {
@@ -128,14 +133,22 @@ fun LocalDownloadScreen(
                         searchState = searchState,
                         selectionState = selectionState,
                         selectionPolicy = selectionPolicy,
-                        sortLabel = localTrackSortOptions.single { it.id == sortState.selectedOptionId }.label,
+                        sortLabel = sortOptions.single { it.id == sortState.selectedOptionId }.label,
+                        sortOptions = sortOptions,
+                        sortPresentation = sortPresentation,
+                        sortState = sortState,
+                        sortExpanded = sortExpanded,
                         onPlayQueue = onPlayQueue,
                         onPlayPause = onPlayPause,
                         onSearchStateChange = {
                             searchState = it
                             if (it.isActive) sortExpanded = false
                         },
-                        onSort = { sortExpanded = true },
+                        onSortExpandedChange = { sortExpanded = it },
+                        onSortOptionSelected = { option ->
+                            sortState = sortState.select(option.id, sortOptions)
+                            sortExpanded = false
+                        },
                         onSelectionStateChange = { selectionState = it },
                         onRowMore = { rowMenuTrack = it },
                         onSelectionAction = { action ->
@@ -143,8 +156,8 @@ fun LocalDownloadScreen(
                             when (action) {
                                 CollectionSelectionActionId.Play -> selected.takeIf { it.isNotEmpty() }
                                     ?.let { onPlayQueue(it.map(LocalDownloadTrack::asPlaybackSong), 0) }
-                                CollectionSelectionActionId.PlayNext -> operationNotice = "已将 ${selected.size} 首加入下一首播放（Stage 1 Fake）"
-                                CollectionSelectionActionId.AddTo -> operationNotice = "已记录 ${selected.size} 首添加到操作（Stage 1 Fake）"
+                                CollectionSelectionActionId.PlayNext -> operationNotice = "下一首播放功能暂不可用"
+                                CollectionSelectionActionId.AddTo -> operationNotice = "添加到歌单功能暂不可用"
                                 CollectionSelectionActionId.RemoveLocal -> confirmation = localConfirmationRequest(LocalConfirmationKind.RemoveLocal, selected)
                                 CollectionSelectionActionId.DeleteDownload -> confirmation = localConfirmationRequest(LocalConfirmationKind.DeleteDownload, selected)
                                 else -> Unit
@@ -169,19 +182,6 @@ fun LocalDownloadScreen(
                 }
             }
         }
-
-        LibrarySortPicker(
-            expanded = sortExpanded,
-            presentation = presentation,
-            state = sortState,
-            options = localTrackSortOptions,
-            onOptionSelected = { option ->
-                sortState = sortState.select(option.id, localTrackSortOptions)
-                sortExpanded = false
-            },
-            onDismissRequest = { sortExpanded = false },
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 142.dp, end = 32.dp),
-        )
         LocalPageMoreSurface(
             expanded = pageMoreExpanded,
             presentation = presentation,
@@ -207,10 +207,10 @@ fun LocalDownloadScreen(
                     when (action.id) {
                         LocalRowActionId.RemoveLocal -> confirmation = localConfirmationRequest(LocalConfirmationKind.RemoveLocal, listOf(track))
                         LocalRowActionId.DeleteDownload -> confirmation = localConfirmationRequest(LocalConfirmationKind.DeleteDownload, listOf(track))
-                        LocalRowActionId.PlayNext -> operationNotice = "已将《${track.title}》加入下一首播放（Stage 1 Fake）"
-                        LocalRowActionId.Favorite -> operationNotice = "已记录《${track.title}》收藏操作（Stage 1 Fake）"
-                        LocalRowActionId.AddToPlaylist -> operationNotice = "已记录《${track.title}》添加到歌单操作（Stage 1 Fake）"
-                        LocalRowActionId.Share -> operationNotice = "本地分享能力待系统内容 URI 接入；未声称分享成功"
+                        LocalRowActionId.PlayNext -> operationNotice = "下一首播放功能暂不可用"
+                        LocalRowActionId.Favorite -> operationNotice = "收藏功能暂不可用"
+                        LocalRowActionId.AddToPlaylist -> operationNotice = "添加到歌单功能暂不可用"
+                        LocalRowActionId.Share -> operationNotice = "当前歌曲暂不支持分享"
                         LocalRowActionId.SongInfo -> operationNotice = localTrackInfo(track)
                     }
                 },
@@ -231,7 +231,7 @@ fun LocalDownloadScreen(
                         }
                         LocalConfirmationKind.DeleteDownload -> {
                             downloadedTracks = downloadedTracks.filterNot { it.id in request.trackIds }
-                            operationNotice = "已更新 ${request.trackIds.size} 首下载的 Stage 1 Fake 状态；设备文件未改动"
+                            operationNotice = "已从下载列表移除 ${request.trackIds.size} 首；设备文件未改动"
                         }
                     }
                     selectionState = selectionState.exit()
@@ -273,10 +273,15 @@ private fun LocalSongsContent(
     selectionState: CollectionSelectionState<String>,
     selectionPolicy: CollectionSelectionActionPolicy,
     sortLabel: String,
+    sortOptions: List<CollectionSortOption<LocalDownloadTrack>>,
+    sortPresentation: CollectionPickerPresentation,
+    sortState: CollectionSortState,
+    sortExpanded: Boolean,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSearchStateChange: (CollectionSearchState) -> Unit,
-    onSort: () -> Unit,
+    onSortExpandedChange: (Boolean) -> Unit,
+    onSortOptionSelected: (CollectionSortOption<LocalDownloadTrack>) -> Unit,
     onSelectionStateChange: (CollectionSelectionState<String>) -> Unit,
     onRowMore: (LocalDownloadTrack) -> Unit,
     onSelectionAction: (CollectionSelectionActionId) -> Unit,
@@ -307,7 +312,21 @@ private fun LocalSongsContent(
                 onPlayAll = { if (tracks.isNotEmpty()) onPlayQueue(tracks.map(LocalDownloadTrack::asPlaybackSong), 0) },
                 actions = listOf(
                     LibraryToolbarAction("搜索", LibraryIconGraphic.Search, { onSearchStateChange(searchState.activate()) }, showLabel = false),
-                    LibraryToolbarAction(sortLabel, LibraryIconGraphic.Sort, onSort),
+                    LibraryToolbarAction(
+                        sortLabel,
+                        LibraryIconGraphic.Sort,
+                        { onSortExpandedChange(!sortExpanded) },
+                        triggerAnchoredContent = {
+                            LibrarySortPicker(
+                                expanded = sortExpanded,
+                                presentation = sortPresentation,
+                                state = sortState,
+                                options = sortOptions,
+                                onOptionSelected = onSortOptionSelected,
+                                onDismissRequest = { onSortExpandedChange(false) },
+                            )
+                        },
+                    ),
                     LibraryToolbarAction("管理", LibraryIconGraphic.Manage, { onSelectionStateChange(selectionState.enter()) }),
                 ),
                 playAllContentDescription = "播放当前本地或下载歌曲",

@@ -28,6 +28,8 @@ fun SingleVideoPlaybackScreen(
     controller: FakeVideoPlaybackController,
     onBack: () -> Unit,
     onFullscreen: (String) -> Unit,
+    isFavorite: Boolean,
+    onFavoriteToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(video.id) { controller.prepare(video) }
@@ -38,7 +40,7 @@ fun SingleVideoPlaybackScreen(
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.sm)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack, glass = false)
-                LibraryCircleAction(LibraryIconGraphic.More, "视频更多操作", { notice = "视频更多操作为 Stage 1 Fake 状态" }, glass = false)
+                LibraryCircleAction(LibraryIconGraphic.More, "视频更多操作", { notice = "暂无更多可用操作" }, glass = false)
             }
             Spacer(Modifier.height(KcpSpacing.xs))
             VideoFrame(
@@ -58,9 +60,14 @@ fun SingleVideoPlaybackScreen(
                     Text("专辑 · ${video.album}", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
                     DetailNotice(notice)
                 }
-                DetailAction(if (state.isFavorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, controller::toggleFavorite, state.isFavorite)
+                DetailAction(
+                    if (isFavorite) "已收藏" else "收藏",
+                    LibraryIconGraphic.EmptyCollection,
+                    onFavoriteToggle,
+                    isFavorite,
+                )
                 Spacer(Modifier.width(KcpSpacing.md))
-                DetailAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪（Stage 1 Fake）" })
+                DetailAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪" })
             }
         }
     }
@@ -71,6 +78,8 @@ fun FullscreenVideoPlaybackScreen(
     video: VideoDetail,
     controller: FakeVideoPlaybackController,
     onBack: () -> Unit,
+    isFavorite: Boolean,
+    onFavoriteToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(video.id) { controller.prepare(video); controller.showControls() }
@@ -93,7 +102,10 @@ fun FullscreenVideoPlaybackScreen(
                 LibraryCircleAction(LibraryIconGraphic.Back, "退出全屏", onBack, glass = false)
                 Spacer(Modifier.width(KcpSpacing.sm))
                 Column(Modifier.weight(1f)) { Text(video.title, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.SemiBold); Text(video.artist, color = Color.White.copy(alpha = .78f)) }
-                Box(Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f)).clickable { controller.toggleFavorite() }, contentAlignment = Alignment.Center) { Text(if (state.isFavorite) "♥" else "♡", color = Color.White, style = MaterialTheme.typography.titleLarge) }
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f)).clickable(onClick = onFavoriteToggle),
+                    contentAlignment = Alignment.Center,
+                ) { Text(if (isFavorite) "♥" else "♡", color = Color.White, style = MaterialTheme.typography.titleLarge) }
                 Spacer(Modifier.width(KcpSpacing.sm))
                 Box(Modifier.height(48.dp).clip(RoundedCornerShape(KcpRadii.md)).background(Color.White.copy(alpha = .12f)).padding(horizontal = KcpSpacing.md), contentAlignment = Alignment.Center) { Text("1080P", color = Color.White, style = MaterialTheme.typography.titleMedium) }
             }

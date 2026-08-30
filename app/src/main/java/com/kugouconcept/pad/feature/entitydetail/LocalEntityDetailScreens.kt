@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.common.KcpPage
@@ -19,6 +20,11 @@ import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.localmusic.LocalExternalTrack
 import com.kugouconcept.pad.feature.localmusic.LocalArtwork
 import com.kugouconcept.pad.playback.PlayerUiState
+
+private val localArtistSortOptions = listOf(
+    CollectionSortOption<LocalExternalTrack>("default", "默认", compareBy { 0 }),
+    CollectionSortOption("title_descending", "歌曲 Z-A", compareByDescending(LocalExternalTrack::title)),
+)
 
 @Composable
 fun LocalArtistSongsScreen(
@@ -33,12 +39,14 @@ fun LocalArtistSongsScreen(
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
 ) {
     var search by rememberSaveable { mutableStateOf(CollectionSearchState()) }
-    var descending by rememberSaveable { mutableStateOf(false) }
+    var sortState by remember(detail.id) { mutableStateOf(CollectionSortState.create(localArtistSortOptions)) }
+    var sortExpanded by remember { mutableStateOf(false) }
     var managing by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
     val searchItems = detail.tracks.map { CollectionSearchItem(it.id, it.title, it.artist, it) }
     val filtered = filterCollectionSearchItems(searchItems, search).items.map { it.item.value }
-    val visible = if (descending) filtered.sortedByDescending(LocalExternalTrack::title) else filtered
+    val visible = sortCollectionItems(filtered, sortState, localArtistSortOptions)
+    val sortPresentation = collectionPickerPresentation(LocalConfiguration.current.screenWidthDp)
     LibraryCollectionSearchActivity(search.isActive, onCollectionSearchActiveChange)
     LibraryCollectionBackHandler(
         searchActive = search.isActive,
@@ -58,13 +66,19 @@ fun LocalArtistSongsScreen(
         onTrackOverflow = onTrackOverflow,
         onVideoClick = onVideoClick,
         searchState = search,
-        onSearch = { search = search.activate() },
+        onSearch = {
+            sortExpanded = false
+            search = search.activate()
+        },
         onSearchChange = { search = search.updateQuery(it) },
         onSearchCancel = { search = search.cancel() },
-        onSort = { descending = !descending },
         managing = managing,
         selectedIds = selectedIds,
-        onManage = { managing = !managing; if (!managing) selectedIds = emptySet() },
+        onManage = {
+            sortExpanded = false
+            managing = !managing
+            if (!managing) selectedIds = emptySet()
+        },
         onToggleAll = {
             selectedIds = if (selectedIds.containsAll(visible.map(LocalExternalTrack::id))) {
                 emptySet()
@@ -73,7 +87,25 @@ fun LocalArtistSongsScreen(
             }
         },
         onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
-        showSearchAndSort = true,
+        showSearch = true,
+        sortAction = LibraryToolbarAction(
+            label = localArtistSortOptions.single { it.id == sortState.selectedOptionId }.label,
+            graphic = LibraryIconGraphic.Sort,
+            onClick = { sortExpanded = !sortExpanded },
+            triggerAnchoredContent = {
+                LibrarySortPicker(
+                    expanded = sortExpanded && !search.isActive && !managing,
+                    presentation = sortPresentation,
+                    state = sortState,
+                    options = localArtistSortOptions,
+                    onOptionSelected = { option ->
+                        sortState = sortState.select(option.id, localArtistSortOptions)
+                        sortExpanded = false
+                    },
+                    onDismissRequest = { sortExpanded = false },
+                )
+            },
+        ),
         modifier = modifier,
     )
 }
@@ -108,7 +140,7 @@ fun LocalAlbumSongsScreen(
         onPlayPause = onPlayPause,
         onTrackOverflow = onTrackOverflow,
         onVideoClick = onVideoClick,
-        searchState = CollectionSearchState(), onSearch = {}, onSearchChange = {}, onSearchCancel = {}, onSort = {},
+        searchState = CollectionSearchState(), onSearch = {}, onSearchChange = {}, onSearchCancel = {},
         managing = managing,
         selectedIds = selectedIds,
         onManage = { managing = !managing; if (!managing) selectedIds = emptySet() },
@@ -120,7 +152,8 @@ fun LocalAlbumSongsScreen(
             }
         },
         onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
-        showSearchAndSort = false,
+        showSearch = false,
+        sortAction = null,
         heroArtwork = true,
         modifier = modifier,
     )
@@ -142,13 +175,13 @@ private fun LocalSongsPage(
     onSearch: () -> Unit,
     onSearchChange: (String) -> Unit,
     onSearchCancel: () -> Unit,
-    onSort: () -> Unit,
     managing: Boolean,
     selectedIds: Set<String>,
     onManage: () -> Unit,
     onToggleAll: () -> Unit,
     onSelectionToggle: (String) -> Unit,
-    showSearchAndSort: Boolean,
+    showSearch: Boolean,
+    sortAction: LibraryToolbarAction?,
     modifier: Modifier,
     heroArtwork: Boolean = false,
 ) {
@@ -178,10 +211,10 @@ private fun LocalSongsPage(
                         queue.size,
                         { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
                         buildList {
-                            if (showSearchAndSort) {
+                            if (showSearch) {
                                 add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onSearch))
-                                add(LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onSort))
                             }
+                            sortAction?.let(::add)
                             add(LibraryToolbarAction("列表管理", LibraryIconGraphic.Manage, onManage))
                         },
                     )

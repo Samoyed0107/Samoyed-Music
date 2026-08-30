@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -23,17 +22,35 @@ fun AlbumDetailScreen(
     playerState: PlayerUiState,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onEnqueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongOverflow: (Song) -> Unit,
     onVideoClick: (String) -> Unit,
+    isFavorite: Boolean,
+    onFavoriteToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var favorite by rememberSaveable(detail.id) { mutableStateOf(true) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var selectionState by remember(detail.id) { mutableStateOf(CollectionSelectionState<String>()) }
+    val capabilities = remoteAlbumCollectionCapabilities()
+    val selectionPolicy = CollectionSelectionPolicies.readOnlyDetail
+    val selectedSongs = detail.songs.filter { it.id in selectionState.selectedIds }
+
+    LibraryCollectionBackHandler(
+        searchActive = false,
+        selectionActive = selectionState.isActive,
+        onCancelSearch = {},
+        onExitSelection = { selectionState = selectionState.exit() },
+    )
+
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
-            item("album-header") {
+        Column(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(vertical = KcpSpacing.xs),
+            ) {
+                item("album-header") {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val compact = maxWidth < 980.dp
                     Row(Modifier.fillMaxWidth().heightIn(min = 210.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -47,31 +64,88 @@ fun AlbumDetailScreen(
                             Text("${detail.year}  |  ${detail.songs.size}首歌  |  ${detail.genre}", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
                             Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
                                 DetailAction("播放全部", LibraryIconGraphic.Play, { onPlayQueue(detail.songs, 0) }, true)
-                                DetailAction("下载", LibraryIconGraphic.Download, { notice = "已选择整张专辑下载（Stage 1 Fake）" })
-                                DetailAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪（Stage 1 Fake）" })
-                                DetailAction(if (favorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, { favorite = !favorite })
+                                DetailAction("下载", LibraryIconGraphic.Download, { notice = "已选择整张专辑下载" })
+                                DetailAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪" })
+                                DetailAction(
+                                    if (isFavorite) "已收藏" else "收藏",
+                                    LibraryIconGraphic.EmptyCollection,
+                                    onFavoriteToggle,
+                                )
                             }
                             DetailNotice(notice)
                         }
-                        LibraryCircleAction(LibraryIconGraphic.More, "专辑更多操作", { notice = "专辑更多操作为 Stage 1 Fake 状态" }, glass = false)
+                        LibraryCircleAction(LibraryIconGraphic.More, "专辑更多操作", { notice = "暂无更多可用操作" }, glass = false)
                     }
                 }
             }
-            item("album-columns") { DetailSongTableHeader(showAlbum = false) }
-            itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
-                val current = playerState.currentSong?.id == song.id
-                LibrarySongRow(
-                    rowNumber = index + 1,
-                    title = song.title,
-                    isCurrentSong = current,
-                    isPlaying = current && playerState.isPlaying,
-                    onRowPlayback = { dispatchCollectionSongRowPlayback(detail.songs, index, playerState, onPlayQueue, onPlayPause) },
-                    onOverflow = { onSongOverflow(song) },
-                    artwork = {},
-                    onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
-                    metadata = {
-                        LibraryMetadataCell(song.artist, Modifier.weight(1.2f))
-                        LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(.72f))
+                item("album-toolbar") {
+                    if (selectionState.isActive) {
+                        LibrarySelectionHeader(
+                            selectedCount = selectionState.selectedCount,
+                            allSelected = selectionState.isAllSelected(detail.songs.map(Song::id)),
+                            onToggleAll = {
+                                selectionState = if (selectionState.isAllSelected(detail.songs.map(Song::id))) {
+                                    selectionState.deselectAll()
+                                } else {
+                                    selectionState.selectAll(detail.songs.map(Song::id))
+                                }
+                            },
+                            onDone = { selectionState = selectionState.exit() },
+                        )
+                    } else {
+                        LibraryListToolbar(
+                            songCount = detail.songs.size,
+                            onPlayAll = { if (detail.songs.isNotEmpty()) onPlayQueue(detail.songs, 0) },
+                            actions = listOf(
+                                LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = {
+                                    selectionState = selectionState.enter()
+                                }),
+                            ),
+                        )
+                    }
+                }
+                item("album-columns") { DetailSongTableHeader(showAlbum = false) }
+                itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
+                    val current = playerState.currentSong?.id == song.id
+                    LibrarySongRow(
+                        rowNumber = index + 1,
+                        title = song.title,
+                        isCurrentSong = current,
+                        isPlaying = current && playerState.isPlaying,
+                        onRowPlayback = { dispatchCollectionSongRowPlayback(detail.songs, index, playerState, onPlayQueue, onPlayPause) },
+                        onOverflow = { onSongOverflow(song) },
+                        artwork = {},
+                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
+                        selection = if (selectionState.isActive) {
+                            LibrarySongRowSelection(
+                                selected = song.id in selectionState.selectedIds,
+                                onToggle = { selectionState = selectionState.toggle(song.id) },
+                            )
+                        } else {
+                            null
+                        },
+                        metadata = {
+                            LibraryMetadataCell(song.artist, Modifier.weight(1.2f))
+                            LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(.72f))
+                        },
+                    )
+                }
+            }
+            if (capabilities.canMultiSelect && selectionState.isActive) {
+                LibrarySelectionActionBar(
+                    policy = selectionPolicy,
+                    selectedCount = selectionState.selectedCount,
+                    onAction = { action ->
+                        when (action) {
+                            CollectionSelectionActionId.PlayNext -> {
+                                onEnqueueNext(selectedSongs)
+                                notice = "已将 ${selectedSongs.size} 首加入下一首播放"
+                            }
+                            CollectionSelectionActionId.Download -> notice = "已选择 ${selectedSongs.size} 首歌曲下载"
+                            CollectionSelectionActionId.AddTo -> notice = "已选择 ${selectedSongs.size} 首歌曲添加到歌单"
+                            else -> Unit
+                        }
+                        selectionState = selectionState.exit()
                     },
                 )
             }

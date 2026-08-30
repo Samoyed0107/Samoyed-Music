@@ -2,7 +2,6 @@ package com.kugouconcept.pad.feature.library.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,24 +41,18 @@ fun <T> LibrarySortPicker(
     options: List<CollectionSortOption<T>>,
     onOptionSelected: (CollectionSortOption<T>) -> Unit,
     onDismissRequest: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     if (!expanded) return
 
     when (presentation) {
-        CollectionPickerPresentation.AnchoredPopover -> Box(
-            modifier = modifier.fillMaxWidth(),
-            contentAlignment = Alignment.TopEnd,
+        CollectionPickerPresentation.AnchoredPopover -> DropdownMenu(
+            expanded = true,
+            onDismissRequest = onDismissRequest,
+            modifier = Modifier.widthIn(min = 300.dp, max = 360.dp),
+            containerColor = KcpTheme.colors.glassStrong,
+            shape = RoundedCornerShape(KcpRadii.lg),
         ) {
-            DropdownMenu(
-                expanded = true,
-                onDismissRequest = onDismissRequest,
-                modifier = Modifier.widthIn(min = 300.dp, max = 360.dp),
-                containerColor = KcpTheme.colors.glassStrong,
-                shape = RoundedCornerShape(KcpRadii.lg),
-            ) {
-                LibrarySortPickerContent(state, options, onOptionSelected)
-            }
+            LibrarySortPickerContent(state, options, onOptionSelected)
         }
 
         CollectionPickerPresentation.MediumModal -> Dialog(onDismissRequest = onDismissRequest) {

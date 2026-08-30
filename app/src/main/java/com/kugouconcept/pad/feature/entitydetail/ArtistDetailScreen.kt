@@ -30,10 +30,11 @@ fun ArtistDetailScreen(
     onSongOverflow: (Song) -> Unit,
     onAlbumClick: (String) -> Unit,
     onVideoClick: (String) -> Unit,
+    isFavorite: Boolean,
+    onFavoriteToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var tab by rememberSaveable(detail.id) { mutableStateOf(ArtistDetailTab.Songs) }
-    var favorite by rememberSaveable(detail.id) { mutableStateOf(true) }
     var notice by remember { mutableStateOf<String?>(null) }
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
@@ -51,8 +52,13 @@ fun ArtistDetailScreen(
                             detail.followerLabel?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary) }
                             Text(detail.descriptor, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
                         }
-                        DetailAction(if (favorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, { favorite = !favorite }, emphasized = favorite)
-                        LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", { notice = "歌手更多操作为 Stage 1 Fake 状态" }, glass = false)
+                        DetailAction(
+                            if (isFavorite) "已收藏" else "收藏",
+                            LibraryIconGraphic.EmptyCollection,
+                            onFavoriteToggle,
+                            emphasized = isFavorite,
+                        )
+                        LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", { notice = "暂无更多可用操作" }, glass = false)
                     }
                 }
                 DetailNotice(notice)

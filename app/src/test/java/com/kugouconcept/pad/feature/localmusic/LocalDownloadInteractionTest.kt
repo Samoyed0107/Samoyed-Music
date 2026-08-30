@@ -14,23 +14,47 @@ class LocalDownloadInteractionTest {
     @Test
     fun localAndDownloadSongs_shareSearchAndSortWithoutCollapsingSourceTypes() {
         val titleSearch = CollectionSearchState().activate().updateQuery("枫")
-        val defaultSort = CollectionSortState.create(localTrackSortOptions)
-        val local = localTrackCollectionResult(FakeLocalDownloadData.localTracks, titleSearch, defaultSort)
+        val localOptions = localTrackSortOptions(LocalDownloadSection.Local)
+        val downloadOptions = localTrackSortOptions(LocalDownloadSection.Downloaded)
+        val localDefaultSort = CollectionSortState.create(localOptions)
+        val downloadDefaultSort = CollectionSortState.create(downloadOptions)
+        val local = localTrackCollectionResult(
+            FakeLocalDownloadData.localTracks,
+            titleSearch,
+            localDefaultSort,
+            localOptions,
+        )
 
         assertEquals(listOf("local-external-001"), local.tracks.map { it.id })
         assertTrue(local.tracks.single() is LocalExternalTrack)
         assertTrue(local.titleMatches.getValue("local-external-001").isNotEmpty())
 
         val artistSearch = CollectionSearchState().activate().updateQuery("周末信号")
-        val downloads = localTrackCollectionResult(FakeLocalDownloadData.downloadedTracks, artistSearch, defaultSort)
+        val downloads = localTrackCollectionResult(
+            FakeLocalDownloadData.downloadedTracks,
+            artistSearch,
+            downloadDefaultSort,
+            downloadOptions,
+        )
         assertEquals(listOf("downloaded-kugou-002"), downloads.tracks.map { it.id })
         assertTrue(downloads.tracks.single() is DownloadedKugouTrack)
         assertTrue(downloads.artistMatches.getValue("downloaded-kugou-002").isNotEmpty())
 
-        val byDuration = defaultSort.select("duration", localTrackSortOptions)
-        val sorted = localTrackCollectionResult(FakeLocalDownloadData.localTracks, CollectionSearchState(), byDuration)
-        assertEquals(sorted.tracks.map { it.durationMs }.sorted(), sorted.tracks.map { it.durationMs })
-        assertEquals(listOf("default", "title", "artist", "album", "duration"), localTrackSortOptions.map { it.id })
+        val byTitle = localDefaultSort.select("title", localOptions)
+        val sorted = localTrackCollectionResult(
+            FakeLocalDownloadData.localTracks,
+            CollectionSearchState(),
+            byTitle,
+            localOptions,
+        )
+        assertEquals(
+            sorted.tracks.map { it.title }.sortedWith(String.CASE_INSENSITIVE_ORDER),
+            sorted.tracks.map { it.title },
+        )
+        assertEquals(listOf("source_time", "title", "artist", "play_count"), localOptions.map { it.id })
+        assertEquals(listOf("添加时间", "歌曲名", "歌手名", "播放次数"), localOptions.map { it.label })
+        assertEquals(listOf("下载时间", "歌曲名", "歌手名", "播放次数"), downloadOptions.map { it.label })
+        assertFalse((localOptions + downloadOptions).any { it.id == "custom" || it.label == "自定义" })
     }
 
     @Test
@@ -136,7 +160,7 @@ class LocalDownloadInteractionTest {
         assertFalse(localRequest.mutatesPhysicalFiles)
         assertFalse(downloadRequest.mutatesPhysicalFiles)
         assertTrue("文件会保留" in localRequest.message)
-        assertTrue("不会删除设备文件" in downloadRequest.message)
+        assertTrue("歌曲文件会保留" in downloadRequest.message)
         assertEquals(2, downloadRequest.trackIds.size)
     }
 }

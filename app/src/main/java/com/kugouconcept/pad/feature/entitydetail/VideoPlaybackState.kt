@@ -10,7 +10,6 @@ data class VideoPlaybackUiState(
     val isPlaying: Boolean = true,
     val positionMs: Long = 83_000L,
     val controlsVisible: Boolean = true,
-    val isFavorite: Boolean = true,
 )
 
 @Stable
@@ -29,10 +28,6 @@ class FakeVideoPlaybackController {
 
     fun togglePlayPause() {
         if (state.videoId != null) state = state.copy(isPlaying = !state.isPlaying, controlsVisible = true)
-    }
-
-    fun toggleFavorite() {
-        if (state.videoId != null) state = state.copy(isFavorite = !state.isFavorite, controlsVisible = true)
     }
 
     fun showControls() { if (state.videoId != null) state = state.copy(controlsVisible = true) }

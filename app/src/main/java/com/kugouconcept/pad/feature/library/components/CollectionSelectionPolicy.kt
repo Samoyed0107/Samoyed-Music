@@ -83,6 +83,15 @@ object CollectionSelectionPolicies {
         ),
     )
 
+    val readOnlyDetail = CollectionSelectionActionPolicy(
+        id = "read_only_collection_detail",
+        actions = listOf(
+            action(CollectionSelectionActionId.PlayNext, "下一首播放"),
+            action(CollectionSelectionActionId.Download, "下载"),
+            action(CollectionSelectionActionId.AddTo, "添加"),
+        ),
+    )
+
     private fun action(
         id: CollectionSelectionActionId,
         label: String,

@@ -103,7 +103,7 @@ fun FavoritesScreen(
     if (songsState.pendingRemovalIds.isNotEmpty()) {
         LibraryCollectionRemovalConfirmation(
             title = "移出收藏",
-            message = "确定移出已选择的 ${songsState.pendingRemovalIds.size} 首歌曲吗？这只会更新本页 Stage 1 Fake 收藏，不会修改酷狗账号数据。",
+            message = "确定移出已选择的 ${songsState.pendingRemovalIds.size} 首歌曲吗？此操作仅影响当前收藏列表。",
             confirmLabel = "移出收藏",
             onConfirm = {
                 val removedIds = songsState.pendingRemovalIds
@@ -164,6 +164,9 @@ fun FavoritesScreen(
 
                     else -> FavoriteBrowseContent(
                         category = state.selectedCategory,
+                        artists = favoriteState.favoriteArtists,
+                        albums = favoriteState.favoriteAlbums,
+                        videos = favoriteState.favoriteVideos,
                         onArtistSelected = onArtistSelected,
                         onAlbumSelected = onAlbumSelected,
                         onVideoSelected = onVideoSelected,
@@ -223,6 +226,18 @@ private fun FavoriteSongsContent(
                         }),
                         LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
                             onSortExpandedChange(!sortExpanded)
+                        }, triggerAnchoredContent = {
+                            LibrarySortPicker(
+                                expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
+                                presentation = presentation,
+                                state = state.sortState,
+                                options = favoriteSongSortOptions,
+                                onOptionSelected = { option ->
+                                    onStateChange(state.selectSort(option.id))
+                                    onSortExpandedChange(false)
+                                },
+                                onDismissRequest = { onSortExpandedChange(false) },
+                            )
                         }),
                         LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onClick = {
                             onSortExpandedChange(false)
@@ -236,7 +251,7 @@ private fun FavoriteSongsContent(
             when {
                 songs.isEmpty() -> LibraryEmptyState(
                     title = "暂无收藏的歌曲",
-                    message = "本页 Fake 收藏已为空；不会影响酷狗账号数据",
+                    message = "收藏歌曲后会显示在这里",
                     modifier = Modifier.fillMaxWidth().weight(1f),
                 )
 
@@ -259,12 +274,6 @@ private fun FavoriteSongsContent(
             }
 
             if (state.selection.isActive) {
-                Text(
-                    text = "Stage 1：下载与添加到暂未连接真实账户或文件写入。",
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = KcpTheme.colors.textSecondary,
-                )
                 LibrarySelectionActionBar(
                     policy = favoriteStage1SelectionPolicy,
                     selectedCount = state.selection.selectedCount,
@@ -283,19 +292,6 @@ private fun FavoriteSongsContent(
                 )
             }
         }
-
-        LibrarySortPicker(
-            expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
-            presentation = presentation,
-            state = state.sortState,
-            options = favoriteSongSortOptions,
-            onOptionSelected = { option ->
-                onStateChange(state.selectSort(option.id))
-                onSortExpandedChange(false)
-            },
-            onDismissRequest = { onSortExpandedChange(false) },
-            modifier = Modifier.padding(top = LibraryDensity.toolbarHeight),
-        )
     }
 }
 

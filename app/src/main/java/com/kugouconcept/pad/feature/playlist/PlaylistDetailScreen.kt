@@ -30,6 +30,7 @@ import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.library.components.CollectionAccess
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
@@ -70,8 +71,13 @@ fun PlaylistDetailScreen(
     onSongOverflow: (Song) -> Unit,
     modifier: Modifier = Modifier,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
+    isSaved: Boolean = false,
+    onToggleSaved: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val capabilities = remember(detail.id, detail.playlist.writeOwnership) {
+        playlistCollectionCapabilities(detail.playlist)
+    }
     val sortOptions = remember(detail.id) { playlistSortOptions(detail.tracks) }
     val selectionPolicy = remember(detail.id) { playlistSelectionPolicy(detail.playlist) }
     var displayedTracks by remember(detail.id) { mutableStateOf(detail.tracks) }
@@ -87,7 +93,7 @@ fun PlaylistDetailScreen(
     val selectedTracks = selectedPlaylistTracks(displayedTracks, selectionState.selectedIds)
 
     LibraryCollectionSearchActivity(
-        isActive = searchState.isActive,
+        isActive = capabilities.canSearch && searchState.isActive,
         onActiveChange = onCollectionSearchActiveChange,
     )
 
@@ -116,6 +122,9 @@ fun PlaylistDetailScreen(
                     },
                     onDownload = { openDownload(PlaylistDownloadScope.WholePlaylist, displayedTracks) },
                     onShare = { interactionState = interactionState.openShare() },
+                    showSaveAction = capabilities.access == CollectionAccess.READ_ONLY,
+                    isSaved = isSaved,
+                    onToggleSaved = onToggleSaved,
                 )
                 interactionState.feedback?.let { message ->
                     PlaylistFeedbackBanner(
@@ -150,33 +159,39 @@ fun PlaylistDetailScreen(
                             onPlayAll = {
                                 if (displayedTracks.isNotEmpty()) onPlayQueue(displayedTracks, 0)
                             },
-                            actions = listOf(
-                                LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
-                                    sortPickerOpen = false
-                                    searchState = searchState.activate()
-                                }),
-                                LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
-                                    sortPickerOpen = true
-                                }),
-                                LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onClick = {
-                                    sortPickerOpen = false
-                                    selectionState = selectionState.enter()
-                                }),
-                            ),
+                            actions = buildList {
+                                if (capabilities.canSearch) {
+                                    add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
+                                        sortPickerOpen = false
+                                        searchState = searchState.activate()
+                                    }))
+                                }
+                                if (capabilities.canSort) {
+                                    add(LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
+                                        sortPickerOpen = true
+                                    }, triggerAnchoredContent = {
+                                        LibrarySortPicker(
+                                            expanded = sortPickerOpen && !searchState.isActive && !selectionState.isActive,
+                                            presentation = collectionPickerPresentation(windowWidthDp),
+                                            state = sortState,
+                                            options = sortOptions,
+                                            onOptionSelected = { option ->
+                                                sortState = sortState.select(option.id, sortOptions)
+                                                sortPickerOpen = false
+                                            },
+                                            onDismissRequest = { sortPickerOpen = false },
+                                        )
+                                    }))
+                                }
+                                if (capabilities.canMultiSelect) {
+                                    add(LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = {
+                                        sortPickerOpen = false
+                                        selectionState = selectionState.enter()
+                                    }))
+                                }
+                            },
                         )
                     }
-                    LibrarySortPicker(
-                        expanded = sortPickerOpen && !searchState.isActive && !selectionState.isActive,
-                        presentation = collectionPickerPresentation(windowWidthDp),
-                        state = sortState,
-                        options = sortOptions,
-                        onOptionSelected = { option ->
-                            sortState = sortState.select(option.id, sortOptions)
-                            sortPickerOpen = false
-                        },
-                        onDismissRequest = { sortPickerOpen = false },
-                        modifier = Modifier.align(Alignment.TopEnd),
-                    )
                 }
                 PlaylistTableHeader()
                 if (searchResults.isExplicitNoResult) {
@@ -267,7 +282,9 @@ fun PlaylistDetailScreen(
                                     interactionState = interactionState.openAddToPlaylist()
                                 }
                                 CollectionSelectionActionId.RemoveFromPlaylist -> {
-                                    interactionState = interactionState.openRemovalConfirmation(selectionState.selectedIds)
+                                    if (capabilities.canRemoveFromSource) {
+                                        interactionState = interactionState.openRemovalConfirmation(selectionState.selectedIds)
+                                    }
                                 }
                                 else -> Unit
                             }
@@ -291,7 +308,7 @@ fun PlaylistDetailScreen(
                         val quality = interactionState.selectedDownloadQuality
                             ?: return@PlaylistDownloadQualitySurface
                         interactionState = interactionState.complete(
-                            "已创建 ${request.trackIds.size} 首 · ${playlistDownloadQualityLabel(quality)} 的 Stage 1 本地下载状态",
+                            "已选择 ${request.trackIds.size} 首 · ${playlistDownloadQualityLabel(quality)}",
                         )
                         selectionState = selectionState.exit()
                     },
@@ -336,7 +353,7 @@ fun PlaylistDetailScreen(
                             playlist.id == interactionState.selectedTargetPlaylistId
                         } ?: return@PlaylistAddToSurface
                         interactionState = interactionState.complete(
-                            "已将 ${selectedTracks.size} 首添加到“${target.title}”（Stage 1 本地演示状态）",
+                            "已选择 ${selectedTracks.size} 首，目标歌单：“${target.title}”",
                         )
                         selectionState = selectionState.exit()
                     },

@@ -2,7 +2,11 @@ package com.kugouconcept.pad.feature.playlist
 
 import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
+import com.kugouconcept.pad.core.model.PlaylistOrigin
+import com.kugouconcept.pad.core.model.PlaylistSummary
+import com.kugouconcept.pad.core.model.PlaylistWriteOwnership
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.library.components.CollectionAccess
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
@@ -43,7 +47,7 @@ class PlaylistDetailInteractionsTest {
     fun playlistSortOptionsAreDatasetAwareAndContainNoFakeCustomSort() {
         val options = playlistSortOptions(detail.tracks)
         assertEquals(
-            listOf("歌单顺序", "歌曲", "歌手", "专辑", "时长"),
+            listOf("歌单顺序", "歌曲名", "歌手名", "播放次数"),
             options.map { option -> option.label },
         )
         assertFalse(options.any { option -> option.id == "custom" || option.label == "自定义排序" })
@@ -77,6 +81,57 @@ class PlaylistDetailInteractionsTest {
             playlistSortOptions(ownedTracks).map { it.id },
             playlistSortOptions(otherTracks).map { it.id },
         )
+    }
+
+    @Test
+    fun capabilityClassificationRequiresExplicitOwnershipAndUnknownDefaultsReadOnly() {
+        val owned = FakePlaylistCatalog.personalPlaylists.first()
+        val readOnly = FakePlaylistCatalog.discoverRecommendations.first()
+        val unknown = PlaylistSummary(
+            id = "unconfirmed",
+            title = "未确认写权限",
+            songCount = 1,
+            description = null,
+            origin = PlaylistOrigin.PersonalLibrary,
+            writeOwnership = PlaylistWriteOwnership.Unknown,
+        )
+
+        val ownedCapabilities = playlistCollectionCapabilities(owned)
+        assertEquals(CollectionAccess.OWNED_MANAGEABLE, ownedCapabilities.access)
+        assertTrue(ownedCapabilities.canSearch)
+        assertTrue(ownedCapabilities.canSort)
+        assertTrue(ownedCapabilities.canMultiSelect)
+        assertTrue(ownedCapabilities.canRemoveFromSource)
+        assertFalse(ownedCapabilities.canReorderSource)
+
+        listOf(readOnly, unknown).forEach { playlist ->
+            val capabilities = playlistCollectionCapabilities(playlist)
+            assertEquals(CollectionAccess.READ_ONLY, capabilities.access)
+            assertFalse(capabilities.canSearch)
+            assertFalse(capabilities.canSort)
+            assertTrue(capabilities.canMultiSelect)
+            assertFalse(capabilities.canRemoveFromSource)
+            assertFalse(capabilities.canReorderSource)
+        }
+    }
+
+    @Test
+    fun readOnlySelectionActionsAreExactlySafeBatchActions() {
+        val readOnly = FakePlaylistCatalog.discoverRecommendations.first()
+        val policy = playlistSelectionPolicy(readOnly)
+
+        assertEquals(
+            listOf(
+                CollectionSelectionActionId.PlayNext,
+                CollectionSelectionActionId.Download,
+                CollectionSelectionActionId.AddTo,
+            ),
+            policy.actions.map { it.id },
+        )
+        assertEquals(listOf("下一首播放", "下载", "添加"), policy.actions.map { it.label })
+        assertTrue(policy.actions.none { it.destructive })
+        assertFalse(playlistCollectionCapabilities(readOnly).canRemoveFromSource)
+        assertFalse(playlistCollectionCapabilities(readOnly).canReorderSource)
     }
 
     @Test
@@ -134,7 +189,7 @@ class PlaylistDetailInteractionsTest {
         assertTrue(payload.isTemporary)
         assertTrue(payload.copyLink.contains(detail.id))
         assertTrue(payload.copyLink.contains("example.invalid"))
-        assertTrue(payload.systemShareText.contains("Stage 1"))
+        assertFalse(payload.systemShareText.contains("Stage 1"))
 
         val opened = PlaylistInteractionState().openShare()
         assertEquals(PlaylistInteractionSurface.Share, opened.surface)

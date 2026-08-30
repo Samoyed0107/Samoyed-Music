@@ -67,7 +67,12 @@ fun KugouConceptApp(
         isQueueOpen = true
         onQueueRequested()
     }
-    val favoriteState = rememberFakeFavoriteUiState(FakeFavoritesData.songs)
+    val favoriteState = rememberFakeFavoriteUiState(
+        initialFavoriteSongs = FakeFavoritesData.songs,
+        initialFavoriteArtists = FakeFavoritesData.artists,
+        initialFavoriteAlbums = FakeFavoritesData.albums,
+        initialFavoriteVideos = FakeFavoritesData.videos,
+    )
     val videoController = remember { FakeVideoPlaybackController() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route

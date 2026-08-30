@@ -2,6 +2,7 @@ package com.kugouconcept.pad.feature.library.components
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollectionSortTest {
@@ -44,7 +45,24 @@ class CollectionSortTest {
     @Test
     fun pickerPresentationIsTabletFirstAndAdaptive() {
         assertEquals(CollectionPickerPresentation.AnchoredPopover, collectionPickerPresentation(1280))
-        assertEquals(CollectionPickerPresentation.MediumModal, collectionPickerPresentation(720))
+        assertEquals(CollectionPickerPresentation.AnchoredPopover, collectionPickerPresentation(800))
+        assertEquals(CollectionPickerPresentation.AnchoredPopover, collectionPickerPresentation(720))
+        assertEquals(CollectionPickerPresentation.AnchoredPopover, collectionPickerPresentation(719))
+        assertEquals(CollectionPickerPresentation.AnchoredPopover, collectionPickerPresentation(600))
         assertEquals(CollectionPickerPresentation.CompactBottomSheet, collectionPickerPresentation(599))
+    }
+
+    @Test
+    fun sortPopupContract_isOwnedByItsToolbarTriggerAnchor() {
+        val sortAction = LibraryToolbarAction(
+            label = "排序",
+            graphic = LibraryIconGraphic.Sort,
+            onClick = {},
+            triggerAnchoredContent = {},
+        )
+        val ordinaryAction = LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {})
+
+        assertTrue(sortAction.anchorsPopupToTrigger)
+        assertFalse(ordinaryAction.anchorsPopupToTrigger)
     }
 }

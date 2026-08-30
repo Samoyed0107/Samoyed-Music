@@ -128,7 +128,7 @@ internal fun LocalRestoreSurface(
     val content: @Composable () -> Unit = {
         Column(Modifier.padding(KcpSpacing.lg), verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
             Text("恢复歌曲", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-            Text("仅恢复此前从应用内本地音乐移除、且 Fake 数据中仍存在的歌曲。", style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
+            Text("仅恢复此前从应用内本地音乐移除、且当前仍可恢复的歌曲。", style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
             if (tracks.isEmpty()) {
                 Text("暂无可恢复歌曲", modifier = Modifier.padding(vertical = KcpSpacing.xl), color = KcpTheme.colors.textSecondary)
             } else {
@@ -165,7 +165,7 @@ internal fun LocalRestoreSurface(
 internal fun LocalNoticeSurface(notice: String, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Stage 1 状态") },
+        title = { Text("操作结果") },
         text = { Text(notice) },
         confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } },
         containerColor = KcpTheme.colors.glassStrong,

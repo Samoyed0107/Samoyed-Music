@@ -99,7 +99,7 @@ fun RecentPlaybackScreen(
     if (songsState.pendingRemovalIds.isNotEmpty()) {
         LibraryCollectionRemovalConfirmation(
             title = "从最近播放移除",
-            message = "确定移除已选择的 ${songsState.pendingRemovalIds.size} 条当前设备 Fake 播放历史吗？这不会删除媒体文件，也不会清空其他播放记录。",
+            message = "确定移除已选择的 ${songsState.pendingRemovalIds.size} 条当前设备播放历史吗？不会删除媒体文件，也不会清空其他播放记录。",
             confirmLabel = "移除记录",
             onConfirm = { songsState = songsState.confirmRemoval() },
             onDismiss = { songsState = songsState.cancelRemoval() },
@@ -198,6 +198,18 @@ private fun RecentSongsContent(
                         }),
                         LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
                             onSortExpandedChange(!sortExpanded)
+                        }, triggerAnchoredContent = {
+                            LibrarySortPicker(
+                                expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
+                                presentation = presentation,
+                                state = state.sortState,
+                                options = recentSongSortOptions,
+                                onOptionSelected = { option ->
+                                    onStateChange(state.selectSort(option.id))
+                                    onSortExpandedChange(false)
+                                },
+                                onDismissRequest = { onSortExpandedChange(false) },
+                            )
                         }),
                         LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onClick = {
                             onSortExpandedChange(false)
@@ -211,7 +223,7 @@ private fun RecentSongsContent(
             when {
                 state.entries.isEmpty() -> LibraryEmptyState(
                     title = FakeRecentPlaybackData.emptySongsTitle,
-                    message = "本页当前设备 Fake 播放历史已为空",
+                    message = FakeRecentPlaybackData.emptySongsMessage,
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     graphic = LibraryIconGraphic.HistoryMusic,
                 )
@@ -234,12 +246,6 @@ private fun RecentSongsContent(
             }
 
             if (state.selection.isActive) {
-                Text(
-                    text = "Stage 1：下载与添加到暂未连接真实账户或文件写入。",
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = KcpTheme.colors.textSecondary,
-                )
                 LibrarySelectionActionBar(
                     policy = recentStage1SelectionPolicy,
                     selectedCount = state.selection.selectedCount,
@@ -260,19 +266,6 @@ private fun RecentSongsContent(
                 )
             }
         }
-
-        LibrarySortPicker(
-            expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
-            presentation = presentation,
-            state = state.sortState,
-            options = recentSongSortOptions,
-            onOptionSelected = { option ->
-                onStateChange(state.selectSort(option.id))
-                onSortExpandedChange(false)
-            },
-            onDismissRequest = { onSortExpandedChange(false) },
-            modifier = Modifier.padding(top = LibraryDensity.toolbarHeight),
-        )
     }
 }
 

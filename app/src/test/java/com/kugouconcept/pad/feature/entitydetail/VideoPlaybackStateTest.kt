@@ -1,6 +1,8 @@
 package com.kugouconcept.pad.feature.entitydetail
 
 import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
+import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.*
 import org.junit.Test
@@ -26,6 +28,7 @@ class VideoPlaybackStateTest {
         assertFalse(methodNames.any { it.contains("previous", ignoreCase = true) })
         assertFalse(methodNames.any { it.contains("next", ignoreCase = true) })
         assertFalse(methodNames.any { it.contains("queue", ignoreCase = true) })
+        assertFalse(methodNames.any { it.contains("favorite", ignoreCase = true) })
     }
 
     @Test
@@ -48,15 +51,17 @@ class VideoPlaybackStateTest {
         val audioBefore = audio.state
         val video = requireNotNull(FakeEntityDetailCatalog.video(FakeEntityDetailCatalog.VIDEO_NIGHT_TRAVEL))
         val videoController = FakeVideoPlaybackController()
+        val favorites = FakeFavoriteUiState(initialFavoriteVideos = FakeFavoritesData.videos)
 
         videoController.prepare(video)
         videoController.togglePlayPause()
-        videoController.toggleFavorite()
+        val videoBeforeFavoriteMutation = videoController.state
+        favorites.toggleVideo(video.asFavoriteVideo())
         videoController.prepare(video)
 
         assertEquals(audioBefore, audio.state)
+        assertEquals(videoBeforeFavoriteMutation, videoController.state)
         assertEquals(video.id, videoController.state.videoId)
         assertFalse(videoController.state.isPlaying)
-        assertFalse(videoController.state.isFavorite)
     }
 }

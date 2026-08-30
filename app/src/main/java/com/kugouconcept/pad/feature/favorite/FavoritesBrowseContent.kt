@@ -19,6 +19,9 @@ import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 @Composable
 internal fun FavoriteBrowseContent(
     category: FavoriteContentCategory,
+    artists: List<FavoriteArtist>,
+    albums: List<FavoriteAlbum>,
+    videos: List<FavoriteVideo>,
     onArtistSelected: ((FavoriteArtist) -> Unit)?,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)?,
     onVideoSelected: ((FavoriteVideo) -> Unit)?,
@@ -30,8 +33,8 @@ internal fun FavoriteBrowseContent(
     ) {
         when (category) {
             FavoriteContentCategory.Artists -> {
-                item { LibraryBrowseCount("${FakeFavoritesData.artists.size}位歌手") }
-                items(FakeFavoritesData.artists, key = FavoriteArtist::id) { artist ->
+                item { LibraryBrowseCount("${artists.size}位歌手") }
+                items(artists, key = FavoriteArtist::id) { artist ->
                     LibraryArtistBrowseRow(
                         name = artist.name,
                         artworkIdentity = artist.artworkIdentity,
@@ -42,8 +45,8 @@ internal fun FavoriteBrowseContent(
             }
 
             FavoriteContentCategory.Albums -> {
-                item { LibraryBrowseCount("${FakeFavoritesData.albums.size}张专辑") }
-                items(FakeFavoritesData.albums, key = FavoriteAlbum::id) { album ->
+                item { LibraryBrowseCount("${albums.size}张专辑") }
+                items(albums, key = FavoriteAlbum::id) { album ->
                     LibraryAlbumBrowseRow(
                         title = album.title,
                         artist = album.artist,
@@ -55,8 +58,8 @@ internal fun FavoriteBrowseContent(
             }
 
             FavoriteContentCategory.Videos -> {
-                item { LibraryBrowseCount("${FakeFavoritesData.videos.size}个视频") }
-                items(FakeFavoritesData.videos, key = FavoriteVideo::id) { video ->
+                item { LibraryBrowseCount("${videos.size}个视频") }
+                items(videos, key = FavoriteVideo::id) { video ->
                     LibraryVideoBrowseRow(
                         title = video.title,
                         artist = video.artist,
