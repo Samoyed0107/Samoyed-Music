@@ -6,6 +6,15 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.localmusic.FakeLocalDownloadData
 import com.kugouconcept.pad.feature.localmusic.LocalArtworkStyle
 import com.kugouconcept.pad.feature.localmusic.LocalExternalTrack
+import com.kugouconcept.pad.feature.localmusic.groupLocalAlbums
+import com.kugouconcept.pad.feature.localmusic.groupLocalArtists
+import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
+import com.kugouconcept.pad.feature.favorite.FavoriteAlbum
+import com.kugouconcept.pad.feature.favorite.FavoriteArtist
+import com.kugouconcept.pad.feature.favorite.FavoriteVideo
+import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
+import com.kugouconcept.pad.feature.recent.RecentAlbumEntry
+import com.kugouconcept.pad.feature.recent.RecentVideoEntry
 
 data class ArtistAlbumSummary(val id: String, val title: String, val year: String)
 
@@ -183,12 +192,102 @@ object FakeEntityDetailCatalog {
         .associateBy(LocalAlbumDetail::id)
 
     fun artist(id: String?): ArtistDetail? = artistDetails[id]
+        ?: FakeFavoritesData.artists.firstOrNull { it.id == id }?.let(::favoriteArtistDetail)
+
     fun album(id: String?): AlbumDetail? = albumDetails[id]
+        ?: FakeFavoritesData.albums.firstOrNull { it.id == id }?.let(::favoriteAlbumDetail)
+        ?: FakeRecentPlaybackData.albumEntries.firstOrNull { it.id == id }?.let(::recentAlbumDetail)
+
     fun video(id: String?): VideoDetail? = videoDetails[id]
+        ?: FakeFavoritesData.videos.firstOrNull { it.id == id }?.let(::favoriteVideoDetail)
+        ?: FakeRecentPlaybackData.videoEntries.firstOrNull { it.id == id }?.let(::recentVideoDetail)
     fun videoForSong(songId: String): VideoDetail? = songVideos[songId]
     fun videoForLocalTrack(trackId: String): VideoDetail? = localTrackVideos[trackId]
     fun localArtist(id: String?): LocalArtistDetail? = localArtists[id]
+        ?: groupLocalArtists(FakeLocalDownloadData.localTracks)
+            .firstOrNull { it.id == id }
+            ?.let { collection ->
+                LocalArtistDetail(
+                    id = collection.id,
+                    artist = collection.artist,
+                    tracks = FakeLocalDownloadData.localTracks.filter { it.artist == collection.artist },
+                )
+            }
+
     fun localAlbum(id: String?): LocalAlbumDetail? = localAlbums[id]
+        ?: groupLocalAlbums(FakeLocalDownloadData.localTracks)
+            .firstOrNull { it.id == id }
+            ?.let { collection ->
+                LocalAlbumDetail(
+                    id = collection.id,
+                    title = collection.album,
+                    artist = collection.artist,
+                    year = "本地元数据",
+                    tracks = FakeLocalDownloadData.localTracks.filter {
+                        it.album == collection.album && it.artist == collection.artist
+                    },
+                )
+            }
+
+    private fun favoriteArtistDetail(artist: FavoriteArtist): ArtistDetail {
+        val matchingSongs = FakeFavoritesData.songs.filter { it.artist == artist.name }
+            .ifEmpty { listOf(song("${artist.id}-song-1", "${artist.name}代表作", artist.name, "收藏歌手精选", 240_000L)) }
+        return ArtistDetail(
+            id = artist.id,
+            name = artist.name,
+            followerLabel = null,
+            descriptor = "收藏歌手 · Stage 1 Fake 详情",
+            songs = matchingSongs,
+            albums = FakeFavoritesData.albums.filter { it.artist == artist.name }
+                .map { ArtistAlbumSummary(it.id, it.title, "Stage 1") },
+            videos = FakeFavoritesData.videos.filter { it.artist == artist.name }.map(::favoriteVideoDetail),
+            biography = "此歌手详情由收藏入口的稳定歌手 ID 打开；收藏写入仍为 Stage 1 内存状态。",
+        )
+    }
+
+    private fun favoriteAlbumDetail(album: FavoriteAlbum): AlbumDetail = AlbumDetail(
+        id = album.id,
+        title = album.title,
+        artist = album.artist,
+        year = "Stage 1",
+        genre = "收藏专辑",
+        songs = songsForAlbum(album.id, album.title, album.artist),
+    )
+
+    private fun recentAlbumDetail(album: RecentAlbumEntry): AlbumDetail = AlbumDetail(
+        id = album.id,
+        title = album.title,
+        artist = album.artist,
+        year = "最近播放",
+        genre = "当前设备历史",
+        songs = songsForAlbum(album.id, album.title, album.artist),
+    )
+
+    private fun songsForAlbum(id: String, title: String, artist: String): List<Song> =
+        FakeFavoritesData.songs.filter { it.album == title && it.artist == artist }
+            .ifEmpty {
+                (1..3).map { number ->
+                    song("$id-song-$number", "$title · 曲目$number", artist, title, 210_000L + number * 15_000L)
+                }
+            }
+
+    private fun favoriteVideoDetail(video: FavoriteVideo): VideoDetail = VideoDetail(
+        id = video.id,
+        title = video.title,
+        artist = video.artist,
+        album = "收藏视频",
+        durationMs = video.durationMs ?: 0L,
+        artworkIdentity = video.artworkIdentity,
+    )
+
+    private fun recentVideoDetail(video: RecentVideoEntry): VideoDetail = VideoDetail(
+        id = video.id,
+        title = video.title,
+        artist = video.artist,
+        album = "最近播放 · 当前设备",
+        durationMs = 0L,
+        artworkIdentity = video.artworkIdentity,
+    )
 
     private fun song(
         id: String,

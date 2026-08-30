@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,8 @@ import com.kugouconcept.pad.feature.account.session.AccountSessionController
 import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
 import com.kugouconcept.pad.feature.entitydetail.FakeVideoPlaybackController
+import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
+import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.player.queue.PlaybackQueueOverlay
 import com.kugouconcept.pad.feature.player.rememberFakeFavoriteUiState
 import com.kugouconcept.pad.playback.FakePlayerController
@@ -45,6 +48,7 @@ fun KugouConceptApp(
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
     onSongOverflowRequested: (Song) -> Unit = {},
+    onLocalTrackOverflowRequested: (LocalDownloadTrack) -> Unit = {},
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
     onLoginSuccess: () -> Unit = {},
 ) {
@@ -63,17 +67,22 @@ fun KugouConceptApp(
         isQueueOpen = true
         onQueueRequested()
     }
-    val favoriteState = rememberFakeFavoriteUiState()
+    val favoriteState = rememberFakeFavoriteUiState(FakeFavoritesData.songs)
     val videoController = remember { FakeVideoPlaybackController() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val currentDestination = AppDestination.fromRoute(currentRoute)
+    val collectionSearchPresentation = remember { CollectionSearchPresentationState() }
+    LaunchedEffect(currentRoute) {
+        collectionSearchPresentation.onRouteChanged(currentRoute)
+    }
     val showTopLevelNavigation = currentRoute == null || currentDestination?.isTopLevel == true
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showMiniPlayer = shouldShowMiniPlayer(
         currentRoute = currentRoute,
         destination = currentDestination,
         isImeVisible = isImeVisible,
+        isCollectionSearchActive = collectionSearchPresentation.isActiveFor(currentRoute),
     )
 
     Surface(
@@ -124,6 +133,10 @@ fun KugouConceptApp(
                     onPlayerQueue = openQueue,
                     onPlayerMore = onPlayerMoreRequested,
                     onSongOverflow = onSongOverflowRequested,
+                    onLocalTrackOverflow = onLocalTrackOverflowRequested,
+                    onCollectionSearchActiveChange = { active ->
+                        collectionSearchPresentation.report(currentRoute, active)
+                    },
                     onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
                     onLoginRequested = { request ->
                         accountSessionController.requestLogin(request)
@@ -159,12 +172,14 @@ internal fun shouldShowMiniPlayer(
     currentRoute: String?,
     destination: AppDestination?,
     isImeVisible: Boolean,
+    isCollectionSearchActive: Boolean = false,
 ): Boolean = !isLoginRoute(currentRoute) &&
     destination != AppDestination.FullPlayer &&
     destination != AppDestination.ImmersiveLyrics &&
     destination != AppDestination.Settings &&
     destination != AppDestination.VideoPlayback &&
     destination != AppDestination.FullscreenVideoPlayback &&
+    !isCollectionSearchActive &&
     !(destination == AppDestination.Search && isImeVisible)
 
 private fun isLoginRoute(route: String?): Boolean =

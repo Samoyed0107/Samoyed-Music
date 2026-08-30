@@ -135,7 +135,6 @@ fun RowScope.LibraryQualityCell(
 fun LibrarySongRow(
     rowNumber: Int,
     title: String,
-    titleMatchRanges: List<IntRange> = emptyList(),
     isCurrentSong: Boolean,
     isPlaying: Boolean,
     onRowPlayback: () -> Unit,

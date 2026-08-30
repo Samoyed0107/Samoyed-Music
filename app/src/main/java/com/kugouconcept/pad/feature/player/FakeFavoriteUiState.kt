@@ -3,21 +3,27 @@ package com.kugouconcept.pad.feature.player
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import com.kugouconcept.pad.core.model.Song
 
 @Stable
 class FakeFavoriteUiState(
-    initialFavoriteSongIds: Set<String> = emptySet(),
+    initialFavoriteSongs: List<Song> = emptyList(),
 ) {
-    var favoriteSongIds by mutableStateOf(initialFavoriteSongIds)
+    var favoriteSongIds: Set<String> by mutableStateOf(initialFavoriteSongs.mapTo(linkedSetOf(), Song::id))
         private set
+
+    var songCatalog by mutableStateOf(initialFavoriteSongs.associateBy(Song::id))
+        private set
+
+    val favoriteSongs: List<Song>
+        get() = songCatalog.values.filter { it.id in favoriteSongIds }
 
     fun isFavorite(songId: String): Boolean = songId in favoriteSongIds
 
-    fun toggle(songId: String) {
+    private fun toggleId(songId: String) {
         favoriteSongIds = if (isFavorite(songId)) {
             favoriteSongIds - songId
         } else {
@@ -25,17 +31,19 @@ class FakeFavoriteUiState(
         }
     }
 
-    companion object {
-        val Saver: Saver<FakeFavoriteUiState, ArrayList<String>> = Saver(
-            save = { ArrayList(it.favoriteSongIds) },
-            restore = { FakeFavoriteUiState(it.toSet()) },
-        )
+    fun toggle(song: Song) {
+        songCatalog = songCatalog + (song.id to song)
+        toggleId(song.id)
     }
+
+    fun removeAll(songIds: Collection<String>) {
+        favoriteSongIds = favoriteSongIds - songIds.toSet()
+    }
+
 }
 
 @Composable
-fun rememberFakeFavoriteUiState(): FakeFavoriteUiState = rememberSaveable(
-    saver = FakeFavoriteUiState.Saver,
-) {
-    FakeFavoriteUiState()
-}
+fun rememberFakeFavoriteUiState(initialFavoriteSongs: List<Song> = emptyList()): FakeFavoriteUiState =
+    remember(initialFavoriteSongs) {
+        FakeFavoriteUiState(initialFavoriteSongs = initialFavoriteSongs)
+    }

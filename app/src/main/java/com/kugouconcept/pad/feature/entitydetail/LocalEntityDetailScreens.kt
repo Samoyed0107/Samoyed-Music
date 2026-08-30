@@ -30,6 +30,7 @@ fun LocalArtistSongsScreen(
     onTrackOverflow: (LocalDownloadTrack) -> Unit,
     onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onCollectionSearchActiveChange: (Boolean) -> Unit = {},
 ) {
     var search by rememberSaveable { mutableStateOf(CollectionSearchState()) }
     var descending by rememberSaveable { mutableStateOf(false) }
@@ -38,6 +39,13 @@ fun LocalArtistSongsScreen(
     val searchItems = detail.tracks.map { CollectionSearchItem(it.id, it.title, it.artist, it) }
     val filtered = filterCollectionSearchItems(searchItems, search).items.map { it.item.value }
     val visible = if (descending) filtered.sortedByDescending(LocalExternalTrack::title) else filtered
+    LibraryCollectionSearchActivity(search.isActive, onCollectionSearchActiveChange)
+    LibraryCollectionBackHandler(
+        searchActive = search.isActive,
+        selectionActive = managing,
+        onCancelSearch = { search = search.cancel() },
+        onExitSelection = { managing = false; selectedIds = emptySet() },
+    )
     LocalSongsPage(
         title = detail.artist,
         subtitle = "本地歌手 · ${detail.tracks.size}首歌曲",
@@ -57,6 +65,13 @@ fun LocalArtistSongsScreen(
         managing = managing,
         selectedIds = selectedIds,
         onManage = { managing = !managing; if (!managing) selectedIds = emptySet() },
+        onToggleAll = {
+            selectedIds = if (selectedIds.containsAll(visible.map(LocalExternalTrack::id))) {
+                emptySet()
+            } else {
+                visible.mapTo(linkedSetOf(), LocalExternalTrack::id)
+            }
+        },
         onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
         showSearchAndSort = true,
         modifier = modifier,
@@ -76,6 +91,12 @@ fun LocalAlbumSongsScreen(
 ) {
     var managing by rememberSaveable { mutableStateOf(false) }
     var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
+    LibraryCollectionBackHandler(
+        searchActive = false,
+        selectionActive = managing,
+        onCancelSearch = {},
+        onExitSelection = { managing = false; selectedIds = emptySet() },
+    )
     LocalSongsPage(
         title = detail.title,
         subtitle = "${detail.artist} · ${detail.year} · ${detail.tracks.size}首 · 本地",
@@ -91,6 +112,13 @@ fun LocalAlbumSongsScreen(
         managing = managing,
         selectedIds = selectedIds,
         onManage = { managing = !managing; if (!managing) selectedIds = emptySet() },
+        onToggleAll = {
+            selectedIds = if (selectedIds.containsAll(detail.tracks.map(LocalExternalTrack::id))) {
+                emptySet()
+            } else {
+                detail.tracks.mapTo(linkedSetOf(), LocalExternalTrack::id)
+            }
+        },
         onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
         showSearchAndSort = false,
         heroArtwork = true,
@@ -118,6 +146,7 @@ private fun LocalSongsPage(
     managing: Boolean,
     selectedIds: Set<String>,
     onManage: () -> Unit,
+    onToggleAll: () -> Unit,
     onSelectionToggle: (String) -> Unit,
     showSearchAndSort: Boolean,
     modifier: Modifier,
@@ -137,18 +166,26 @@ private fun LocalSongsPage(
                 }
             }
             item("local-toolbar") {
-                LibraryListToolbar(
-                    queue.size,
-                    { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
-                    buildList {
-                        if (showSearchAndSort) {
-                            add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onSearch))
-                            add(LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onSort))
-                        }
-                        add(LibraryToolbarAction(if (managing) "完成 (${selectedIds.size})" else "列表管理", LibraryIconGraphic.Manage, onManage))
-                    },
-                )
-                LibraryScopedSearchBar(searchState, onSearchChange, onSearchCancel)
+                when {
+                    searchState.isActive -> LibraryScopedSearchBar(searchState, onSearchChange, onSearchCancel)
+                    managing -> LibrarySelectionHeader(
+                        selectedCount = selectedIds.size,
+                        allSelected = tracks.isNotEmpty() && selectedIds.containsAll(tracks.map(LocalExternalTrack::id)),
+                        onToggleAll = onToggleAll,
+                        onDone = onManage,
+                    )
+                    else -> LibraryListToolbar(
+                        queue.size,
+                        { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
+                        buildList {
+                            if (showSearchAndSort) {
+                                add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onSearch))
+                                add(LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onSort))
+                            }
+                            add(LibraryToolbarAction("列表管理", LibraryIconGraphic.Manage, onManage))
+                        },
+                    )
+                }
             }
             item("local-columns") { DetailSongTableHeader() }
             itemsIndexed(tracks, key = { _, track -> track.id }) { _, track ->

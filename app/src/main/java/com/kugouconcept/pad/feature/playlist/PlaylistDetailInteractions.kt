@@ -2,6 +2,11 @@ package com.kugouconcept.pad.feature.playlist
 
 import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.core.model.PlaylistOrigin
+import com.kugouconcept.pad.core.model.PlaylistSummary
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionPolicy
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.CollectionSearchItem
 import com.kugouconcept.pad.feature.library.components.CollectionSortOption
 
@@ -143,6 +148,18 @@ fun playlistSortOptions(originalOrder: List<Song>): List<CollectionSortOption<So
         ),
     )
 }
+
+fun playlistSelectionPolicy(playlist: PlaylistSummary): CollectionSelectionActionPolicy =
+    if (playlist.origin == PlaylistOrigin.PersonalLibrary) {
+        CollectionSelectionPolicies.playlist
+    } else {
+        CollectionSelectionPolicies.playlist.copy(
+            id = "playlist_detail_browse_songs",
+            actions = CollectionSelectionPolicies.playlist.actions.filterNot {
+                it.id == CollectionSelectionActionId.RemoveFromPlaylist
+            },
+        )
+    }
 
 fun playlistDownloadOptions(
     detail: PlaylistDetail,

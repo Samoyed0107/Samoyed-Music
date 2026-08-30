@@ -158,4 +158,56 @@ class MiniPlayerVisibilityTest {
             assertTrue(shouldShowMiniPlayer(destination.route, destination, false))
         }
     }
+
+    @Test
+    fun collectionSearch_suppressesMiniPlayerUntilCancel() {
+        listOf(
+            AppDestination.Favorites,
+            AppDestination.RecentPlayback,
+            AppDestination.LocalDownload,
+            AppDestination.PlaylistDetail,
+        ).forEach { destination ->
+            assertFalse(
+                shouldShowMiniPlayer(
+                    currentRoute = destination.route,
+                    destination = destination,
+                    isImeVisible = false,
+                    isCollectionSearchActive = true,
+                ),
+            )
+            assertTrue(
+                shouldShowMiniPlayer(
+                    currentRoute = destination.route,
+                    destination = destination,
+                    isImeVisible = false,
+                    isCollectionSearchActive = false,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun collectionSearchSuppression_isRouteLocalAndDoesNotLeakAfterNavigation() {
+        val presentation = CollectionSearchPresentationState()
+        presentation.report(AppDestination.PlaylistDetail.route, true)
+        assertTrue(presentation.isActiveFor(AppDestination.PlaylistDetail.route))
+        assertFalse(
+            shouldShowMiniPlayer(
+                currentRoute = AppDestination.PlaylistDetail.route,
+                destination = AppDestination.PlaylistDetail,
+                isImeVisible = false,
+                isCollectionSearchActive = true,
+            ),
+        )
+        presentation.onRouteChanged(AppDestination.Library.route)
+        assertFalse(presentation.isActiveFor(AppDestination.Library.route))
+        assertTrue(
+            shouldShowMiniPlayer(
+                currentRoute = AppDestination.Library.route,
+                destination = AppDestination.Library,
+                isImeVisible = false,
+                isCollectionSearchActive = false,
+            ),
+        )
+    }
 }

@@ -29,7 +29,6 @@ internal val favoriteSongSortOptions: List<CollectionSortOption<Song>> = listOf(
 )
 
 data class FavoriteSongsCollectionState(
-    val songs: List<Song> = FakeFavoritesData.songs,
     val search: CollectionSearchState = CollectionSearchState(),
     val selectedSortOptionId: String = favoriteSongSortOptions.first().id,
     val selection: CollectionSelectionState<String> = CollectionSelectionState(),
@@ -38,19 +37,19 @@ data class FavoriteSongsCollectionState(
     val sortState: CollectionSortState
         get() = CollectionSortState.create(favoriteSongSortOptions, selectedSortOptionId)
 
-    val sortedSongs: List<Song>
-        get() = sortCollectionItems(songs, sortState, favoriteSongSortOptions)
+    fun sortedSongs(songs: List<Song>): List<Song> =
+        sortCollectionItems(songs, sortState, favoriteSongSortOptions)
 
-    val searchResults: CollectionSearchResults<Song>
-        get() = filterCollectionSearchItems(
-            sortedSongs.map { song ->
+    fun searchResults(songs: List<Song>): CollectionSearchResults<Song> =
+        filterCollectionSearchItems(
+            sortedSongs(songs).map { song ->
                 CollectionSearchItem(song.id, song.title, song.artist, song)
             },
             search,
         )
 
-    val displayedSongs: List<Song>
-        get() = searchResults.items.map { it.item.value }
+    fun displayedSongs(songs: List<Song>): List<Song> =
+        searchResults(songs).items.map { it.item.value }
 
     fun activateSearch(): FavoriteSongsCollectionState = copy(
         search = search.activate(),
@@ -77,8 +76,8 @@ data class FavoriteSongsCollectionState(
     fun toggleSelection(songId: String): FavoriteSongsCollectionState =
         copy(selection = selection.toggle(songId))
 
-    fun toggleSelectAll(): FavoriteSongsCollectionState {
-        val ids = sortedSongs.map(Song::id)
+    fun toggleSelectAll(songs: List<Song>): FavoriteSongsCollectionState {
+        val ids = sortedSongs(songs).map(Song::id)
         return copy(
             selection = if (selection.isAllSelected(ids)) {
                 selection.deselectAll()
@@ -96,13 +95,17 @@ data class FavoriteSongsCollectionState(
 
     fun cancelRemoval(): FavoriteSongsCollectionState = copy(pendingRemovalIds = emptyList())
 
+    fun reconcileSongs(authoritativeSongs: List<Song>): FavoriteSongsCollectionState = copy(
+        selection = selection.reconcile(authoritativeSongs.map(Song::id)),
+        pendingRemovalIds = pendingRemovalIds.filter { pendingId ->
+            authoritativeSongs.any { it.id == pendingId }
+        },
+    )
+
     fun confirmRemoval(): FavoriteSongsCollectionState {
         if (pendingRemovalIds.isEmpty()) return this
-        val removed = pendingRemovalIds.toSet()
-        val remaining = songs.filterNot { it.id in removed }
         return copy(
-            songs = remaining,
-            selection = selection.reconcile(remaining.map(Song::id)),
+            selection = selection.exit(),
             pendingRemovalIds = emptyList(),
         )
     }

@@ -1,5 +1,7 @@
 package com.kugouconcept.pad.feature.entitydetail
 
+import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -38,5 +40,23 @@ class VideoPlaybackStateTest {
         assertFalse(controller.state.controlsVisible)
         controller.showControls()
         assertTrue(controller.state.controlsVisible)
+    }
+
+    @Test
+    fun videoPlaybackAndFullscreenStateNeverMutateTheAudioQueue() {
+        val audio = FakePlayerController(FakeMusicData.songs, initialQueueIndex = 1, initialPositionMs = 44_000L, initiallyPlaying = true)
+        val audioBefore = audio.state
+        val video = requireNotNull(FakeEntityDetailCatalog.video(FakeEntityDetailCatalog.VIDEO_NIGHT_TRAVEL))
+        val videoController = FakeVideoPlaybackController()
+
+        videoController.prepare(video)
+        videoController.togglePlayPause()
+        videoController.toggleFavorite()
+        videoController.prepare(video)
+
+        assertEquals(audioBefore, audio.state)
+        assertEquals(video.id, videoController.state.videoId)
+        assertFalse(videoController.state.isPlaying)
+        assertFalse(videoController.state.isFavorite)
     }
 }

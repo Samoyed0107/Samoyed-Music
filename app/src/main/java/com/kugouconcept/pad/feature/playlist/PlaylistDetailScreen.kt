@@ -32,10 +32,10 @@ import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
-import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
 import com.kugouconcept.pad.feature.library.components.CollectionSortState
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionBackHandler
+import com.kugouconcept.pad.feature.library.components.LibraryCollectionSearchActivity
 import com.kugouconcept.pad.feature.library.components.LibraryDensity
 import com.kugouconcept.pad.feature.library.components.LibraryHighlightedMatchText
 import com.kugouconcept.pad.feature.library.components.LibraryIconGraphic
@@ -69,9 +69,11 @@ fun PlaylistDetailScreen(
     onPlayPause: () -> Unit,
     onSongOverflow: (Song) -> Unit,
     modifier: Modifier = Modifier,
+    onCollectionSearchActiveChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val sortOptions = remember(detail.id) { playlistSortOptions(detail.tracks) }
+    val selectionPolicy = remember(detail.id) { playlistSelectionPolicy(detail.playlist) }
     var displayedTracks by remember(detail.id) { mutableStateOf(detail.tracks) }
     var searchState by remember(detail.id) { mutableStateOf(CollectionSearchState()) }
     var sortState by remember(detail.id) { mutableStateOf(CollectionSortState.create(sortOptions)) }
@@ -83,6 +85,11 @@ fun PlaylistDetailScreen(
     val searchResults = filterCollectionSearchItems(playlistSearchItems(sortedTracks), searchState)
     val visibleResults = searchResults.items
     val selectedTracks = selectedPlaylistTracks(displayedTracks, selectionState.selectedIds)
+
+    LibraryCollectionSearchActivity(
+        isActive = searchState.isActive,
+        onActiveChange = onCollectionSearchActiveChange,
+    )
 
     fun openDownload(scope: PlaylistDownloadScope, tracks: List<Song>) {
         val request = PlaylistDownloadRequest(scope, tracks.map(Song::id))
@@ -242,7 +249,7 @@ fun PlaylistDetailScreen(
                 }
                 if (selectionState.isActive) {
                     LibrarySelectionActionBar(
-                        policy = CollectionSelectionPolicies.playlist,
+                        policy = selectionPolicy,
                         selectedCount = selectionState.selectedCount,
                         onAction = { action ->
                             when (action) {
@@ -317,7 +324,7 @@ fun PlaylistDetailScreen(
             }
 
             if (interactionState.surface == PlaylistInteractionSurface.AddToPlaylist) {
-                val targets = FakePlaylistCatalog.allPlaylists.filterNot { playlist -> playlist.id == detail.id }
+                val targets = FakePlaylistCatalog.personalPlaylists.filterNot { playlist -> playlist.id == detail.id }
                 PlaylistAddToSurface(
                     targets = targets,
                     selectedTargetId = interactionState.selectedTargetPlaylistId,

@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,6 +28,7 @@ import com.kugouconcept.pad.feature.library.components.CollectionSelectionAction
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.LibraryCategoryTabs
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionBackHandler
+import com.kugouconcept.pad.feature.library.components.LibraryCollectionSearchActivity
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionRemovalConfirmation
 import com.kugouconcept.pad.feature.library.components.LibraryDensity
 import com.kugouconcept.pad.feature.library.components.LibraryEmptyState
@@ -48,6 +50,7 @@ import com.kugouconcept.pad.feature.library.components.collectionPickerPresentat
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
 import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 
 internal val favoriteStage1SelectionPolicy = CollectionSelectionPolicies.favorites.copy(
     actions = CollectionSelectionPolicies.favorites.actions.map { action ->
@@ -63,6 +66,7 @@ internal val favoriteStage1SelectionPolicy = CollectionSelectionPolicies.favorit
 @Composable
 fun FavoritesScreen(
     playerState: PlayerUiState,
+    favoriteState: FakeFavoriteUiState,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
@@ -72,12 +76,22 @@ fun FavoritesScreen(
     onArtistSelected: ((FavoriteArtist) -> Unit)? = null,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)? = null,
     onVideoSelected: ((FavoriteVideo) -> Unit)? = null,
+    onCollectionSearchActiveChange: (Boolean) -> Unit = {},
 ) {
     val state = rememberFavoritesUiState()
     var songsState by remember { mutableStateOf(FavoriteSongsCollectionState()) }
     var sortExpanded by remember { mutableStateOf(false) }
     val songsVisible = state.selectedCollection == FavoriteCollectionSegment.Favorites &&
         state.selectedCategory == FavoriteContentCategory.Songs
+
+    LibraryCollectionSearchActivity(
+        isActive = songsVisible && songsState.search.isActive,
+        onActiveChange = onCollectionSearchActiveChange,
+    )
+
+    LaunchedEffect(favoriteState.favoriteSongIds, favoriteState.songCatalog) {
+        songsState = songsState.reconcileSongs(favoriteState.favoriteSongs)
+    }
 
     LibraryCollectionBackHandler(
         searchActive = songsVisible && songsState.search.isActive,
@@ -91,7 +105,11 @@ fun FavoritesScreen(
             title = "移出收藏",
             message = "确定移出已选择的 ${songsState.pendingRemovalIds.size} 首歌曲吗？这只会更新本页 Stage 1 Fake 收藏，不会修改酷狗账号数据。",
             confirmLabel = "移出收藏",
-            onConfirm = { songsState = songsState.confirmRemoval() },
+            onConfirm = {
+                val removedIds = songsState.pendingRemovalIds
+                favoriteState.removeAll(removedIds)
+                songsState = songsState.confirmRemoval()
+            },
             onDismiss = { songsState = songsState.cancelRemoval() },
         )
     }
@@ -115,6 +133,7 @@ fun FavoritesScreen(
                     label = FavoriteContentCategory::label,
                     onItemSelected = { category ->
                         sortExpanded = false
+                        songsState = songsState.cancelSearch().exitSelection()
                         state.selectCategory(category)
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),
@@ -130,6 +149,7 @@ fun FavoritesScreen(
                     state.selectedCategory == FavoriteContentCategory.Songs -> {
                         FavoriteSongsContent(
                             state = songsState,
+                            songs = favoriteState.favoriteSongs,
                             playerState = playerState,
                             sortExpanded = sortExpanded,
                             onStateChange = { songsState = it },
@@ -158,6 +178,7 @@ fun FavoritesScreen(
 @Composable
 private fun FavoriteSongsContent(
     state: FavoriteSongsCollectionState,
+    songs: List<Song>,
     playerState: PlayerUiState,
     sortExpanded: Boolean,
     onStateChange: (FavoriteSongsCollectionState) -> Unit,
@@ -170,8 +191,9 @@ private fun FavoriteSongsContent(
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
-        val results = state.searchResults
-        val displayedSongs = state.displayedSongs
+        val results = state.searchResults(songs)
+        val sortedSongs = state.sortedSongs(songs)
+        val displayedSongs = state.displayedSongs(songs)
         val selectedIds = state.selection.selectedIds.toSet()
 
         Column(Modifier.fillMaxSize()) {
@@ -184,13 +206,13 @@ private fun FavoriteSongsContent(
 
                 state.selection.isActive -> LibrarySelectionHeader(
                     selectedCount = state.selection.selectedCount,
-                    allSelected = state.selection.isAllSelected(state.sortedSongs.map(Song::id)),
-                    onToggleAll = { onStateChange(state.toggleSelectAll()) },
+                    allSelected = state.selection.isAllSelected(sortedSongs.map(Song::id)),
+                    onToggleAll = { onStateChange(state.toggleSelectAll(songs)) },
                     onDone = { onStateChange(state.exitSelection()) },
                 )
 
                 else -> LibraryListToolbar(
-                    songCount = state.songs.size,
+                    songCount = songs.size,
                     onPlayAll = {
                         displayedSongs.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
                     },
@@ -212,7 +234,7 @@ private fun FavoriteSongsContent(
             }
 
             when {
-                state.songs.isEmpty() -> LibraryEmptyState(
+                songs.isEmpty() -> LibraryEmptyState(
                     title = "暂无收藏的歌曲",
                     message = "本页 Fake 收藏已为空；不会影响酷狗账号数据",
                     modifier = Modifier.fillMaxWidth().weight(1f),
@@ -225,6 +247,7 @@ private fun FavoriteSongsContent(
 
                 else -> FavoriteSongRows(
                     state = state,
+                    searchResults = results,
                     displayedSongs = displayedSongs,
                     playerState = playerState,
                     onStateChange = onStateChange,
@@ -248,7 +271,7 @@ private fun FavoriteSongsContent(
                     onAction = { action ->
                         when (action) {
                             CollectionSelectionActionId.PlayNext -> {
-                                val selected = state.sortedSongs.filter { it.id in selectedIds }
+                                val selected = sortedSongs.filter { it.id in selectedIds }
                                 onQueueNext(selected)
                                 onStateChange(state.exitSelection())
                             }
@@ -279,6 +302,7 @@ private fun FavoriteSongsContent(
 @Composable
 private fun FavoriteSongRows(
     state: FavoriteSongsCollectionState,
+    searchResults: com.kugouconcept.pad.feature.library.components.CollectionSearchResults<Song>,
     displayedSongs: List<Song>,
     playerState: PlayerUiState,
     onStateChange: (FavoriteSongsCollectionState) -> Unit,
@@ -301,7 +325,7 @@ private fun FavoriteSongRows(
             LazyColumn(Modifier.fillMaxSize()) {
                 itemsIndexed(displayedSongs, key = { _, song -> song.id }) { index, song ->
                     val playback = favoriteSongPlaybackState(song, playerState)
-                    val result = state.searchResults.items.first { it.item.id == song.id }
+                    val result = searchResults.items.first { it.item.id == song.id }
                     LibrarySongRow(
                         rowNumber = index + 1,
                         title = song.title,

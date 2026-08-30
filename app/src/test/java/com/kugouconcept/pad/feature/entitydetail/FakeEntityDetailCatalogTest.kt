@@ -1,6 +1,11 @@
 package com.kugouconcept.pad.feature.entitydetail
 
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
+import com.kugouconcept.pad.feature.localmusic.FakeLocalDownloadData
+import com.kugouconcept.pad.feature.localmusic.groupLocalAlbums
+import com.kugouconcept.pad.feature.localmusic.groupLocalArtists
+import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.*
 import org.junit.Test
@@ -64,5 +69,22 @@ class FakeEntityDetailCatalogTest {
             assertEquals(track.title, video.title)
             assertSame(video, FakeEntityDetailCatalog.video(video.id))
         }
+    }
+
+    @Test
+    fun everyLegitimateBrowseSourceIdResolvesOnCanonicalDetailCatalog() {
+        assertTrue(FakeFavoritesData.artists.all { FakeEntityDetailCatalog.artist(it.id)?.id == it.id })
+        assertTrue(FakeFavoritesData.albums.all { FakeEntityDetailCatalog.album(it.id)?.id == it.id })
+        assertTrue(FakeFavoritesData.videos.all { FakeEntityDetailCatalog.video(it.id)?.id == it.id })
+        assertTrue(FakeRecentPlaybackData.albumEntries.all { FakeEntityDetailCatalog.album(it.id)?.id == it.id })
+        assertTrue(FakeRecentPlaybackData.videoEntries.all { FakeEntityDetailCatalog.video(it.id)?.id == it.id })
+        assertTrue(
+            groupLocalArtists(FakeLocalDownloadData.localTracks)
+                .all { FakeEntityDetailCatalog.localArtist(it.id)?.id == it.id },
+        )
+        assertTrue(
+            groupLocalAlbums(FakeLocalDownloadData.localTracks)
+                .all { FakeEntityDetailCatalog.localAlbum(it.id)?.id == it.id },
+        )
     }
 }

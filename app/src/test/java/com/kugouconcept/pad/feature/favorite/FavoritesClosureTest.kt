@@ -26,12 +26,12 @@ class FavoritesClosureTest {
         val titleState = FavoriteSongsCollectionState()
             .activateSearch()
             .updateSearchQuery("dream")
-        assertEquals(listOf("Dream It Possible"), titleState.displayedSongs.map { it.title })
+        assertEquals(listOf("Dream It Possible"), titleState.displayedSongs(FakeFavoritesData.songs).map { it.title })
         assertTrue(titleState.search.isActive)
 
         val artistState = titleState.updateSearchQuery("delacey")
-        assertEquals(listOf("Dream It Possible"), artistState.displayedSongs.map { it.title })
-        assertTrue(artistState.searchResults.items.single().artistMatchRanges.isNotEmpty())
+        assertEquals(listOf("Dream It Possible"), artistState.displayedSongs(FakeFavoritesData.songs).map { it.title })
+        assertTrue(artistState.searchResults(FakeFavoritesData.songs).items.single().artistMatchRanges.isNotEmpty())
     }
 
     @Test
@@ -40,7 +40,7 @@ class FavoritesClosureTest {
             listOf("collection", "song_name", "artist_name"),
             favoriteSongSortOptions.map { it.id },
         )
-        val sorted = FavoriteSongsCollectionState().selectSort("song_name").sortedSongs
+        val sorted = FavoriteSongsCollectionState().selectSort("song_name").sortedSongs(FakeFavoritesData.songs)
         assertEquals(
             sorted.map { it.title }.sortedWith(String.CASE_INSENSITIVE_ORDER),
             sorted.map { it.title },
@@ -81,10 +81,7 @@ class FavoritesClosureTest {
             .requestRemoval()
 
         assertEquals(targetIds, pending.pendingRemovalIds)
-        assertEquals(original, pending.songs)
-
         val confirmed = pending.confirmRemoval()
-        assertEquals(original.drop(2), confirmed.songs)
         assertTrue(confirmed.selection.selectedIds.isEmpty())
         assertTrue(confirmed.pendingRemovalIds.isEmpty())
         assertEquals(original, FakeFavoritesData.songs)

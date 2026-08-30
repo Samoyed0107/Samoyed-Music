@@ -30,6 +30,7 @@ import com.kugouconcept.pad.feature.library.components.CollectionSelectionAction
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.LibraryCategoryTabs
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionBackHandler
+import com.kugouconcept.pad.feature.library.components.LibraryCollectionSearchActivity
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionRemovalConfirmation
 import com.kugouconcept.pad.feature.library.components.LibraryDensity
 import com.kugouconcept.pad.feature.library.components.LibraryEmptyState
@@ -76,11 +77,17 @@ fun RecentPlaybackScreen(
     entries: List<RecentSongEntry> = FakeRecentPlaybackData.songEntries,
     onAlbumSelected: ((RecentAlbumEntry) -> Unit)? = null,
     onVideoSelected: ((RecentVideoEntry) -> Unit)? = null,
+    onCollectionSearchActiveChange: (Boolean) -> Unit = {},
 ) {
     var selectedCategory by rememberSaveable { mutableStateOf(RecentPlaybackCategory.Songs) }
     var songsState by remember(entries) { mutableStateOf(RecentSongsCollectionState(entries = entries)) }
     var sortExpanded by remember { mutableStateOf(false) }
     val songsVisible = selectedCategory == RecentPlaybackCategory.Songs
+
+    LibraryCollectionSearchActivity(
+        isActive = songsVisible && songsState.search.isActive,
+        onActiveChange = onCollectionSearchActiveChange,
+    )
 
     LibraryCollectionBackHandler(
         searchActive = songsVisible && songsState.search.isActive,
@@ -110,6 +117,7 @@ fun RecentPlaybackScreen(
                     label = RecentPlaybackCategory::label,
                     onItemSelected = {
                         sortExpanded = false
+                        songsState = songsState.cancelSearch().exitSelection()
                         selectedCategory = it
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),

@@ -57,6 +57,29 @@ class PlaylistDetailInteractionsTest {
     }
 
     @Test
+    fun removalPolicyUsesKnownOwnershipWithoutInventingNewSortRules() {
+        val owned = FakePlaylistCatalog.personalPlaylists.first()
+        val other = FakePlaylistCatalog.discoverRecommendations.first()
+
+        assertTrue(
+            playlistSelectionPolicy(owned).actions.any {
+                it.id == CollectionSelectionActionId.RemoveFromPlaylist
+            },
+        )
+        assertFalse(
+            playlistSelectionPolicy(other).actions.any {
+                it.id == CollectionSelectionActionId.RemoveFromPlaylist
+            },
+        )
+        val ownedTracks = requireNotNull(FakePlaylistDetailData.detail(owned.id)).tracks
+        val otherTracks = requireNotNull(FakePlaylistDetailData.detail(other.id)).tracks
+        assertEquals(
+            playlistSortOptions(ownedTracks).map { it.id },
+            playlistSortOptions(otherTracks).map { it.id },
+        )
+    }
+
+    @Test
     fun playlistSelectionPolicyAndSelectedCountStayPageSpecific() {
         val policy = CollectionSelectionPolicies.playlist
         assertEquals(

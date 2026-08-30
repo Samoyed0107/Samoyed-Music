@@ -15,8 +15,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,6 +120,21 @@ fun LibraryScopedSearchBar(
             contentAlignment = Alignment.Center,
         ) {
             Text("取消", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.accent)
+        }
+    }
+}
+
+/** Reports route-local collection Search to the root Mini Player owner and clears it on disposal. */
+@Composable
+fun LibraryCollectionSearchActivity(
+    isActive: Boolean,
+    onActiveChange: (Boolean) -> Unit,
+) {
+    val currentCallback = rememberUpdatedState(onActiveChange)
+    DisposableEffect(isActive) {
+        currentCallback.value(isActive)
+        onDispose {
+            if (isActive) currentCallback.value(false)
         }
     }
 }

@@ -110,7 +110,7 @@ fun ImmersiveLyricsScreen(
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
-                            onFavorite = { favoriteState.toggle(song.id) },
+                    onFavorite = { favoriteState.toggle(song) },
                             onQueue = onQueue,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )

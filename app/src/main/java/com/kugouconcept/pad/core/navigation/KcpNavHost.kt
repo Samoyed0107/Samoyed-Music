@@ -18,6 +18,7 @@ import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadScreen
+import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 import com.kugouconcept.pad.feature.player.ImmersiveLyricsScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
@@ -45,6 +46,8 @@ fun KcpNavHost(
     onPlayerQueue: () -> Unit,
     onPlayerMore: () -> Unit,
     onSongOverflow: (Song) -> Unit,
+    onLocalTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onCollectionSearchActiveChange: (Boolean) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
     onLoginCancelled: () -> Unit,
@@ -130,17 +133,35 @@ fun KcpNavHost(
                 onPlaylistSelected = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
+                onAlbumSelected = { album ->
+                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                },
+                onVideoSelected = { video ->
+                    navController.navigate(AppDestination.VideoPlayback.routeFor(video.id))
+                },
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 entries = FakeRecentPlaybackData.songEntries,
             )
         }
         composable(AppDestination.Favorites.route) {
             FavoritesScreen(
                 playerState = playerState,
+                favoriteState = favoriteState,
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onQueueNext = onPlayerQueueNext,
                 onPlayPause = onPlayerPlayPause,
                 onSongOverflow = onSongOverflow,
+                onArtistSelected = { artist ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artist.id))
+                },
+                onAlbumSelected = { album ->
+                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                },
+                onVideoSelected = { video ->
+                    navController.navigate(AppDestination.VideoPlayback.routeFor(video.id))
+                },
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
             )
         }
         composable(AppDestination.LocalDownload.route) {
@@ -149,6 +170,13 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,
+                onLocalArtistSongs = { artist ->
+                    navController.navigate(AppDestination.LocalArtistSongs.routeFor(artist.id))
+                },
+                onLocalAlbumSongs = { album ->
+                    navController.navigate(AppDestination.LocalAlbumSongs.routeFor(album.id))
+                },
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
             )
         }
         composable(AppDestination.Login.route) {
@@ -190,6 +218,7 @@ fun KcpNavHost(
                     onEnqueueNext = onPlayerQueueNext,
                     onPlayPause = onPlayerPlayPause,
                     onSongOverflow = onSongOverflow,
+                    onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 )
             } else {
                 MySecondaryPlaceholderScreen(
@@ -232,6 +261,7 @@ fun KcpNavHost(
             if (detail == null) EntityNotFound(AppDestination.LocalArtistSongs.label, navController::navigateUp) else LocalArtistSongsScreen(
                 detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onLocalTrackOverflow,
                 { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
             )
         }
         composable(AppDestination.LocalAlbumSongs.route) { entry ->

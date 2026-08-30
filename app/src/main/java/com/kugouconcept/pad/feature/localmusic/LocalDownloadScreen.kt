@@ -31,6 +31,7 @@ fun LocalDownloadScreen(
     modifier: Modifier = Modifier,
     onLocalArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
     onLocalAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
+    onCollectionSearchActiveChange: (Boolean) -> Unit = {},
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(LocalDownloadSection.Local) }
     var selectedCategory by rememberSaveable { mutableStateOf(LocalMediaCategory.Songs) }
@@ -58,6 +59,11 @@ fun LocalDownloadScreen(
         LocalDownloadSection.Local -> CollectionSelectionPolicies.local
         LocalDownloadSection.Downloaded -> CollectionSelectionPolicies.download
     }
+
+    LibraryCollectionSearchActivity(
+        isActive = selectedCategory == LocalMediaCategory.Songs && searchState.isActive,
+        onActiveChange = onCollectionSearchActiveChange,
+    )
 
     fun resetSongModes() {
         searchState = CollectionSearchState()
@@ -125,7 +131,10 @@ fun LocalDownloadScreen(
                         sortLabel = localTrackSortOptions.single { it.id == sortState.selectedOptionId }.label,
                         onPlayQueue = onPlayQueue,
                         onPlayPause = onPlayPause,
-                        onSearchStateChange = { searchState = it },
+                        onSearchStateChange = {
+                            searchState = it
+                            if (it.isActive) sortExpanded = false
+                        },
                         onSort = { sortExpanded = true },
                         onSelectionStateChange = { selectionState = it },
                         onRowMore = { rowMenuTrack = it },
@@ -274,8 +283,14 @@ private fun LocalSongsContent(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
-        if (selectionState.isActive) {
-            LibrarySelectionHeader(
+        when {
+            searchState.isActive -> LibraryScopedSearchBar(
+                state = searchState,
+                onQueryChange = { onSearchStateChange(searchState.updateQuery(it)) },
+                onCancel = { onSearchStateChange(searchState.cancel()) },
+            )
+
+            selectionState.isActive -> LibrarySelectionHeader(
                 selectedCount = selectionState.selectedCount,
                 allSelected = selectionState.isAllSelected(tracks.map { it.id }),
                 onToggleAll = {
@@ -286,8 +301,8 @@ private fun LocalSongsContent(
                 },
                 onDone = { onSelectionStateChange(selectionState.exit()) },
             )
-        } else {
-            LibraryListToolbar(
+
+            else -> LibraryListToolbar(
                 songCount = tracks.size,
                 onPlayAll = { if (tracks.isNotEmpty()) onPlayQueue(tracks.map(LocalDownloadTrack::asPlaybackSong), 0) },
                 actions = listOf(
@@ -298,11 +313,6 @@ private fun LocalSongsContent(
                 playAllContentDescription = "播放当前本地或下载歌曲",
             )
         }
-        LibraryScopedSearchBar(
-            state = searchState,
-            onQueryChange = { onSearchStateChange(searchState.updateQuery(it)) },
-            onCancel = { onSearchStateChange(searchState.cancel()) },
-        )
         if (collection.isExplicitNoResult) {
             LibrarySearchNoResults(searchState.query, Modifier.fillMaxWidth().weight(1f))
         } else {

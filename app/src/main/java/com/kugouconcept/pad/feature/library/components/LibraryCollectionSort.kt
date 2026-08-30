@@ -47,7 +47,10 @@ fun <T> LibrarySortPicker(
     if (!expanded) return
 
     when (presentation) {
-        CollectionPickerPresentation.AnchoredPopover -> Box(modifier) {
+        CollectionPickerPresentation.AnchoredPopover -> Box(
+            modifier = modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopEnd,
+        ) {
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = onDismissRequest,
