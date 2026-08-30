@@ -16,9 +16,11 @@ import com.kugouconcept.pad.core.common.KcpPage
 import com.kugouconcept.pad.core.design.*
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.*
-import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.localmusic.LocalExternalTrack
 import com.kugouconcept.pad.feature.localmusic.LocalArtwork
+import com.kugouconcept.pad.feature.localmusic.requestLocalTrackSongActions
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.playback.PlayerUiState
 
 private val localArtistSortOptions = listOf(
@@ -33,7 +35,7 @@ fun LocalArtistSongsScreen(
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
-    onTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
@@ -63,7 +65,8 @@ fun LocalArtistSongsScreen(
         onBack = onBack,
         onPlayQueue = onPlayQueue,
         onPlayPause = onPlayPause,
-        onTrackOverflow = onTrackOverflow,
+        onSongActionRequest = onSongActionRequest,
+        songActionContext = SongActionContext.LocalArtist,
         onVideoClick = onVideoClick,
         searchState = search,
         onSearch = {
@@ -117,7 +120,7 @@ fun LocalAlbumSongsScreen(
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
-    onTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -138,7 +141,8 @@ fun LocalAlbumSongsScreen(
         onBack = onBack,
         onPlayQueue = onPlayQueue,
         onPlayPause = onPlayPause,
-        onTrackOverflow = onTrackOverflow,
+        onSongActionRequest = onSongActionRequest,
+        songActionContext = SongActionContext.LocalAlbum,
         onVideoClick = onVideoClick,
         searchState = CollectionSearchState(), onSearch = {}, onSearchChange = {}, onSearchCancel = {},
         managing = managing,
@@ -169,7 +173,8 @@ private fun LocalSongsPage(
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
-    onTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
+    songActionContext: SongActionContext,
     onVideoClick: (String) -> Unit,
     searchState: CollectionSearchState,
     onSearch: () -> Unit,
@@ -231,7 +236,14 @@ private fun LocalSongsPage(
                     isCurrentSong = current,
                     isPlaying = current && playerState.isPlaying,
                     onRowPlayback = { if (queueIndex >= 0) dispatchCollectionSongRowPlayback(queue, queueIndex, playerState, onPlayQueue, onPlayPause) },
-                    onOverflow = { onTrackOverflow(track) },
+                    onOverflow = { anchor ->
+                        requestLocalTrackSongActions(
+                            track = track,
+                            context = songActionContext,
+                            anchor = anchor,
+                            onSongActionRequest = onSongActionRequest,
+                        )
+                    },
                     artwork = { LocalArtwork(track) },
                     onMv = FakeEntityDetailCatalog.videoForLocalTrack(track.id)?.let { video -> ({ onVideoClick(video.id) }) },
                     selection = if (managing) LibrarySongRowSelection(track.id in selectedIds) { onSelectionToggle(track.id) } else null,

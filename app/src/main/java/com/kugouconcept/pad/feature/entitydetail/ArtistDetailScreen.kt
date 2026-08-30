@@ -17,6 +17,10 @@ import com.kugouconcept.pad.core.design.*
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.*
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongDownloadState
+import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 
 enum class ArtistDetailTab(val label: String) { Songs("歌曲"), Albums("专辑"), Videos("视频"), Details("详情") }
 
@@ -27,7 +31,7 @@ fun ArtistDetailScreen(
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     onAlbumClick: (String) -> Unit,
     onVideoClick: (String) -> Unit,
     isFavorite: Boolean,
@@ -75,7 +79,16 @@ fun ArtistDetailScreen(
                         LibrarySongRow(
                             index + 1, song.title, current, current && playerState.isPlaying,
                             { dispatchCollectionSongRowPlayback(detail.songs, index, playerState, onPlayQueue, onPlayPause) },
-                            { onSongOverflow(song) },
+                            { anchor ->
+                                onSongActionRequest(
+                                    remoteSongActionRequest(
+                                        song = song,
+                                        context = SongActionContext.RemoteCatalog,
+                                        anchor = anchor,
+                                        downloadState = SongDownloadState.Available,
+                                    ),
+                                )
+                            },
                             { EntityArtwork(song.id, song.title, LibraryDensity.songArtworkSize) },
                             onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
                             metadata = {

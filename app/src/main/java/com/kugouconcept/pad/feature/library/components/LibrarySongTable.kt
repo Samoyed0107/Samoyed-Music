@@ -20,10 +20,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -37,6 +43,8 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.feature.songaction.SongOverflowAnchor
+import kotlin.math.roundToInt
 
 data class LibrarySongRowSelection(
     val selected: Boolean,
@@ -138,7 +146,7 @@ fun LibrarySongRow(
     isCurrentSong: Boolean,
     isPlaying: Boolean,
     onRowPlayback: () -> Unit,
-    onOverflow: () -> Unit,
+    onOverflow: (SongOverflowAnchor?) -> Unit,
     artwork: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     onMv: (() -> Unit)? = null,
@@ -153,7 +161,7 @@ fun LibrarySongRow(
         onPlayback = onRowPlayback,
         onSelectionToggle = selection?.onToggle,
         onMv = onMv,
-        onOverflow = onOverflow,
+        onOverflow = {},
     )
     val playbackDescription = when {
         isCurrentSong && isPlaying -> "暂停$title"
@@ -263,8 +271,12 @@ fun LibrarySongRow(
                     onMvClick = {
                         dispatchLibrarySongRowTarget(LibrarySongRowTarget.Mv, false, callbacks)
                     },
-                    onOverflow = {
-                        dispatchLibrarySongRowTarget(LibrarySongRowTarget.Overflow, false, callbacks)
+                    onOverflow = { anchor ->
+                        dispatchLibrarySongRowTarget(
+                            LibrarySongRowTarget.Overflow,
+                            false,
+                            callbacks.copy(onOverflow = { onOverflow(anchor) }),
+                        )
                     },
                 )
             } else {
@@ -318,8 +330,9 @@ fun LibraryRowActions(
     title: String,
     onMv: (() -> Unit)?,
     onMvClick: () -> Unit,
-    onOverflow: () -> Unit,
+    onOverflow: (SongOverflowAnchor?) -> Unit,
 ) {
+    var overflowAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Row(
         modifier = Modifier.width(LibraryDensity.actionsColumnWidth),
         verticalAlignment = Alignment.CenterVertically,
@@ -334,7 +347,16 @@ fun LibraryRowActions(
         LibraryRowAction(
             graphic = LibraryIconGraphic.More,
             contentDescription = "${title}的更多操作",
-            onClick = onOverflow,
+            modifier = Modifier.onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInWindow()
+                overflowAnchor = SongOverflowAnchor(
+                    left = bounds.left.roundToInt(),
+                    top = bounds.top.roundToInt(),
+                    right = bounds.right.roundToInt(),
+                    bottom = bounds.bottom.roundToInt(),
+                )
+            },
+            onClick = { onOverflow(overflowAnchor) },
         )
     }
 }
@@ -368,10 +390,11 @@ private fun LibraryMvAction(
 private fun LibraryRowAction(
     graphic: LibraryIconGraphic,
     contentDescription: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(KcpDimensions.minimumTouchTarget)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)

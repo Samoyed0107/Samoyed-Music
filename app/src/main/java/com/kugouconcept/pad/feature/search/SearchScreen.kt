@@ -47,6 +47,7 @@ import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
 
 @Composable
 fun SearchScreen(
@@ -55,7 +56,7 @@ fun SearchScreen(
     playerState: PlayerUiState,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -126,7 +127,7 @@ fun SearchScreen(
                             onToggleCurrentSong = onPlayPause,
                         )
                     },
-                    onSongOverflow = onSongOverflow,
+                    onSongActionRequest = onSongActionRequest,
                     modifier = Modifier.weight(1f),
                 )
 

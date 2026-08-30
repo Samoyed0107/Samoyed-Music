@@ -1,5 +1,6 @@
 package com.kugouconcept.pad
 
+import android.content.Intent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kugouconcept.pad.core.design.KcpTheme
@@ -30,16 +32,26 @@ import com.kugouconcept.pad.core.navigation.navigateToLogin
 import com.kugouconcept.pad.core.navigation.navigateToTopLevel
 import com.kugouconcept.pad.core.navigation.restoreAfterLogin
 import com.kugouconcept.pad.core.model.FakeMusicData
-import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.account.session.AccountSessionController
 import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
 import com.kugouconcept.pad.feature.entitydetail.FakeVideoPlaybackController
 import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
-import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.player.queue.PlaybackQueueOverlay
 import com.kugouconcept.pad.feature.player.rememberFakeFavoriteUiState
+import com.kugouconcept.pad.feature.songaction.AddSongsToPlaylistRequest
+import com.kugouconcept.pad.feature.songaction.DownloadSongsRequest
+import com.kugouconcept.pad.feature.songaction.RemoveSongsFromPlaylistRequest
+import com.kugouconcept.pad.feature.songaction.SongAction
+import com.kugouconcept.pad.feature.songaction.SongActionConfirmationSurface
+import com.kugouconcept.pad.feature.songaction.SongActionHandlers
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongInformation
+import com.kugouconcept.pad.feature.songaction.SongInformationSurface
+import com.kugouconcept.pad.feature.songaction.SongOverflowSurface
+import com.kugouconcept.pad.feature.songaction.dispatchSongAction
+import com.kugouconcept.pad.feature.songaction.songActionsFor
 import com.kugouconcept.pad.playback.FakePlayerController
 
 @Composable
@@ -47,11 +59,13 @@ fun KugouConceptApp(
     onLoginRequested: (LoginRequest) -> Unit = {},
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
-    onSongOverflowRequested: (Song) -> Unit = {},
-    onLocalTrackOverflowRequested: (LocalDownloadTrack) -> Unit = {},
+    onAddSongsToPlaylistRequested: (AddSongsToPlaylistRequest) -> Unit = {},
+    onDownloadSongsRequested: (DownloadSongsRequest) -> Unit = {},
+    onRemoveSongsFromPlaylistRequested: (RemoveSongsFromPlaylistRequest) -> Unit = {},
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
     onLoginSuccess: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val accountSessionController = remember { AccountSessionController() }
     val playerController = remember {
@@ -73,6 +87,9 @@ fun KugouConceptApp(
         initialFavoriteAlbums = FakeFavoritesData.albums,
         initialFavoriteVideos = FakeFavoritesData.videos,
     )
+    var activeSongActionRequest by remember { mutableStateOf<SongActionRequest?>(null) }
+    var activeSongInformation by remember { mutableStateOf<SongInformation?>(null) }
+    var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
     val videoController = remember { FakeVideoPlaybackController() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -80,6 +97,9 @@ fun KugouConceptApp(
     val collectionSearchPresentation = remember { CollectionSearchPresentationState() }
     LaunchedEffect(currentRoute) {
         collectionSearchPresentation.onRouteChanged(currentRoute)
+        activeSongActionRequest = null
+        activeSongInformation = null
+        pendingSongConfirmation = null
     }
     val showTopLevelNavigation = currentRoute == null || currentDestination?.isTopLevel == true
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -137,8 +157,8 @@ fun KugouConceptApp(
                     onPlayerRepeat = playerController::cycleRepeatMode,
                     onPlayerQueue = openQueue,
                     onPlayerMore = onPlayerMoreRequested,
-                    onSongOverflow = onSongOverflowRequested,
-                    onLocalTrackOverflow = onLocalTrackOverflowRequested,
+                    onSongActionRequest = { request -> activeSongActionRequest = request },
+                    onRemoveSongsFromPlaylistRequested = onRemoveSongsFromPlaylistRequested,
                     onCollectionSearchActiveChange = { active ->
                         collectionSearchPresentation.report(currentRoute, active)
                     },
@@ -169,6 +189,66 @@ fun KugouConceptApp(
                 onClearQueue = playerController::clearQueue,
                 onCycleRepeatMode = playerController::cycleRepeatMode,
             )
+
+            activeSongActionRequest?.let { request ->
+                val favoriteTarget = request.capabilities.favoriteSong
+                SongOverflowSurface(
+                    request = request,
+                    actions = songActionsFor(
+                        request = request,
+                        isFavorite = favoriteTarget?.let { favoriteState.isFavorite(it.id) } == true,
+                    ),
+                    onAction = { action ->
+                        activeSongActionRequest = null
+                        dispatchSongAction(
+                            action = action,
+                            request = request,
+                            handlers = SongActionHandlers(
+                                onPlayNext = { playerController.enqueueNext(listOf(it)) },
+                                onToggleFavorite = favoriteState::toggle,
+                                onAddToPlaylist = onAddSongsToPlaylistRequested,
+                                onDownload = onDownloadSongsRequested,
+                                onShare = { song ->
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, song.title)
+                                        putExtra(Intent.EXTRA_TEXT, "${song.title} · ${song.artist}")
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "分享歌曲"))
+                                },
+                                onShowInformation = { activeSongInformation = it },
+                                onConfirmationRequired = { destructiveAction, onConfirmed ->
+                                    pendingSongConfirmation = PendingSongConfirmation(
+                                        action = destructiveAction,
+                                        songTitle = request.song.title,
+                                        onConfirmed = onConfirmed,
+                                    )
+                                },
+                            ),
+                        )
+                    },
+                    onDismiss = { activeSongActionRequest = null },
+                )
+            }
+
+            activeSongInformation?.let { information ->
+                SongInformationSurface(
+                    information = information,
+                    onDismiss = { activeSongInformation = null },
+                )
+            }
+
+            pendingSongConfirmation?.let { pending ->
+                SongActionConfirmationSurface(
+                    action = pending.action,
+                    songTitle = pending.songTitle,
+                    onConfirm = {
+                        pending.onConfirmed()
+                        pendingSongConfirmation = null
+                    },
+                    onDismiss = { pendingSongConfirmation = null },
+                )
+            }
         }
     }
 }
@@ -189,3 +269,9 @@ internal fun shouldShowMiniPlayer(
 
 private fun isLoginRoute(route: String?): Boolean =
     route == "login" || route?.startsWith("login/") == true
+
+private data class PendingSongConfirmation(
+    val action: SongAction,
+    val songTitle: String,
+    val onConfirmed: () -> Unit,
+)

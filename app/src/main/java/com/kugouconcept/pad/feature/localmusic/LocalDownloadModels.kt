@@ -306,44 +306,6 @@ data class LocalRestoreState(
     fun close(): LocalRestoreState = LocalRestoreState()
 }
 
-enum class LocalRowActionId {
-    PlayNext,
-    Favorite,
-    AddToPlaylist,
-    Share,
-    SongInfo,
-    RemoveLocal,
-    DeleteDownload,
-}
-
-data class LocalRowAction(
-    val id: LocalRowActionId,
-    val label: String,
-    val destructive: Boolean = false,
-)
-
-fun localRowActions(track: LocalDownloadTrack): List<LocalRowAction> = when (track) {
-    is LocalExternalTrack -> buildList {
-        add(LocalRowAction(LocalRowActionId.PlayNext, "下一首播放"))
-        if (track.kugouSongMapping != null) {
-            add(LocalRowAction(LocalRowActionId.Favorite, "收藏"))
-            add(LocalRowAction(LocalRowActionId.AddToPlaylist, "添加到歌单"))
-        }
-        add(LocalRowAction(LocalRowActionId.Share, "分享"))
-        add(LocalRowAction(LocalRowActionId.SongInfo, "歌曲信息"))
-        add(LocalRowAction(LocalRowActionId.RemoveLocal, "从本地音乐移除", destructive = true))
-    }
-
-    is DownloadedKugouTrack -> listOf(
-        LocalRowAction(LocalRowActionId.PlayNext, "下一首播放"),
-        LocalRowAction(LocalRowActionId.Favorite, "收藏"),
-        LocalRowAction(LocalRowActionId.AddToPlaylist, "添加到歌单"),
-        LocalRowAction(LocalRowActionId.Share, "分享"),
-        LocalRowAction(LocalRowActionId.SongInfo, "歌曲信息"),
-        LocalRowAction(LocalRowActionId.DeleteDownload, "删除下载", destructive = true),
-    )
-}
-
 enum class LocalConfirmationKind { RemoveLocal, DeleteDownload }
 
 data class LocalConfirmationRequest(
@@ -353,12 +315,12 @@ data class LocalConfirmationRequest(
 ) {
     val mutatesPhysicalFiles: Boolean = false
     val title: String = when (kind) {
-        LocalConfirmationKind.RemoveLocal -> "移除本地歌曲"
-        LocalConfirmationKind.DeleteDownload -> "删除下载记录"
+        LocalConfirmationKind.RemoveLocal -> "从本地音乐移除"
+        LocalConfirmationKind.DeleteDownload -> "删除下载"
     }
     val message: String = when (kind) {
-        LocalConfirmationKind.RemoveLocal -> "确定从本地音乐中移除“$targetLabel”？设备中的歌曲文件会保留，可通过恢复歌曲找回。"
-        LocalConfirmationKind.DeleteDownload -> "确定从下载列表移除“$targetLabel”？设备中的歌曲文件会保留。"
+        LocalConfirmationKind.RemoveLocal -> "确定从本地音乐移除“$targetLabel”吗？歌曲文件将保留在设备中。"
+        LocalConfirmationKind.DeleteDownload -> "确定删除“$targetLabel”的下载吗？"
     }
     val confirmLabel: String = when (kind) {
         LocalConfirmationKind.RemoveLocal -> "移除"

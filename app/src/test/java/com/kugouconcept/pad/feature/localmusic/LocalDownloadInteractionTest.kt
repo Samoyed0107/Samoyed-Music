@@ -5,6 +5,10 @@ import com.kugouconcept.pad.feature.library.components.CollectionSelectionAction
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
 import com.kugouconcept.pad.feature.library.components.CollectionSortState
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionId
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.songActionsFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -128,24 +132,70 @@ class LocalDownloadInteractionTest {
         val mappedLocal = FakeLocalDownloadData.localTracks.first { it.kugouSongMapping != null }
         val downloaded = FakeLocalDownloadData.downloadedTracks.first()
 
-        val unmappedIds = localRowActions(unmappedLocal).map { it.id }
-        val mappedIds = localRowActions(mappedLocal).map { it.id }
-        val downloadedIds = localRowActions(downloaded).map { it.id }
+        val unmappedIds = songActionsFor(
+            localTrackSongActionRequest(
+                unmappedLocal,
+                SongActionContext.LocalLibrary,
+                onRemoveLocalConfirmed = {},
+            ),
+            isFavorite = false,
+        ).map { it.id }
+        val mappedIds = songActionsFor(
+            localTrackSongActionRequest(
+                mappedLocal,
+                SongActionContext.LocalLibrary,
+                onRemoveLocalConfirmed = {},
+            ),
+            isFavorite = false,
+        ).map { it.id }
+        val downloadedActions = songActionsFor(
+            localTrackSongActionRequest(
+                downloaded,
+                SongActionContext.DownloadCollection,
+                onDeleteDownloadConfirmed = {},
+            ),
+            isFavorite = false,
+        )
+        val downloadedIds = downloadedActions.map { it.id }
 
         assertEquals(
-            listOf(LocalRowActionId.PlayNext, LocalRowActionId.Share, LocalRowActionId.SongInfo, LocalRowActionId.RemoveLocal),
+            listOf(
+                SongActionId.PlayNext,
+                SongActionId.Share,
+                SongActionId.SongInfo,
+                SongActionId.RemoveLocal,
+            ),
             unmappedIds,
         )
-        assertTrue(LocalRowActionId.Favorite in mappedIds)
-        assertTrue(LocalRowActionId.AddToPlaylist in mappedIds)
-        assertTrue(LocalRowActionId.DeleteDownload !in mappedIds)
-        assertTrue(LocalRowActionId.DeleteDownload in downloadedIds)
-        assertTrue(LocalRowActionId.RemoveLocal !in downloadedIds)
-        assertTrue(localRowActions(downloaded).none { "升级音质" in it.label })
+        assertTrue(SongActionId.Favorite !in unmappedIds)
+        assertTrue(SongActionId.AddToPlaylist !in unmappedIds)
+        assertTrue(SongActionId.Download !in unmappedIds)
+        assertTrue(SongActionId.Favorite in mappedIds)
+        assertTrue(SongActionId.AddToPlaylist in mappedIds)
+        assertTrue(SongActionId.DeleteDownload !in mappedIds)
+        assertTrue(SongActionId.DeleteDownload in downloadedIds)
+        assertTrue(SongActionId.RemoveLocal !in downloadedIds)
+        assertTrue(downloadedActions.none { "升级音质" in it.label })
     }
 
     @Test
-    fun confirmationState_isPageOwnedFakeAndNeverClaimsPhysicalMutation() {
+    fun localRowOverflow_dispatchesOneCanonicalSongActionRequest() {
+        val track = FakeLocalDownloadData.localTracks.first()
+        val requests = mutableListOf<SongActionRequest>()
+
+        requestLocalTrackSongActions(
+            track = track,
+            context = SongActionContext.LocalLibrary,
+            onSongActionRequest = requests::add,
+        )
+
+        assertEquals(1, requests.size)
+        assertEquals(track.asPlaybackSong(), requests.single().song)
+        assertEquals(SongActionContext.LocalLibrary, requests.single().context)
+    }
+
+    @Test
+    fun confirmationCopy_isProductFacingAndKeepsFilesOnDeviceForLocalRemoval() {
         val localRequest = localConfirmationRequest(
             LocalConfirmationKind.RemoveLocal,
             listOf(FakeLocalDownloadData.localTracks.first()),
@@ -159,8 +209,10 @@ class LocalDownloadInteractionTest {
         requireNotNull(downloadRequest)
         assertFalse(localRequest.mutatesPhysicalFiles)
         assertFalse(downloadRequest.mutatesPhysicalFiles)
-        assertTrue("文件会保留" in localRequest.message)
-        assertTrue("歌曲文件会保留" in downloadRequest.message)
+        assertEquals("从本地音乐移除", localRequest.title)
+        assertEquals("确定从本地音乐移除“${localRequest.targetLabel}”吗？歌曲文件将保留在设备中。", localRequest.message)
+        assertEquals("删除下载", downloadRequest.title)
+        assertEquals("确定删除“${downloadRequest.targetLabel}”的下载吗？", downloadRequest.message)
         assertEquals(2, downloadRequest.trackIds.size)
     }
 }

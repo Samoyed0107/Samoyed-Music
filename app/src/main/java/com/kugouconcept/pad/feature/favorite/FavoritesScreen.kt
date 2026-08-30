@@ -51,6 +51,10 @@ import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRow
 import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 import com.kugouconcept.pad.playback.PlayerUiState
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongDownloadState
+import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 
 internal val favoriteStage1SelectionPolicy = CollectionSelectionPolicies.favorites.copy(
     actions = CollectionSelectionPolicies.favorites.actions.map { action ->
@@ -71,7 +75,7 @@ fun FavoritesScreen(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     modifier: Modifier = Modifier,
     onArtistSelected: ((FavoriteArtist) -> Unit)? = null,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)? = null,
@@ -157,7 +161,7 @@ fun FavoritesScreen(
                             onPlayQueue = onPlayQueue,
                             onQueueNext = onQueueNext,
                             onPlayPause = onPlayPause,
-                            onSongOverflow = onSongOverflow,
+                            onSongActionRequest = onSongActionRequest,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -189,7 +193,7 @@ private fun FavoriteSongsContent(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -268,7 +272,7 @@ private fun FavoriteSongsContent(
                     onStateChange = onStateChange,
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
-                    onSongOverflow = onSongOverflow,
+                    onSongActionRequest = onSongActionRequest,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -304,7 +308,7 @@ private fun FavoriteSongRows(
     onStateChange: (FavoriteSongsCollectionState) -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -337,7 +341,16 @@ private fun FavoriteSongRows(
                                 onToggleCurrentSong = onPlayPause,
                             )
                         },
-                        onOverflow = { onSongOverflow(song) },
+                        onOverflow = { anchor ->
+                            onSongActionRequest(
+                                remoteSongActionRequest(
+                                    song = song,
+                                    context = SongActionContext.Favorites,
+                                    anchor = anchor,
+                                    downloadState = SongDownloadState.Available,
+                                ),
+                            )
+                        },
                         selection = state.selection.takeIf { it.isActive }?.let { selection ->
                             LibrarySongRowSelection(
                                 selected = song.id in selection.selectedIds,

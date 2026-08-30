@@ -26,6 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +37,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -49,6 +55,12 @@ import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongOverflowAnchor
+import com.kugouconcept.pad.feature.songaction.SongDownloadState
+import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
+import kotlin.math.roundToInt
 
 private val HeroExpandedBreakpoint = 1_000.dp
 private val HeroMediumBreakpoint = 600.dp
@@ -82,7 +94,7 @@ fun DiscoverScreen(
     modifier: Modifier = Modifier,
     onHeroClick: (DiscoverTarget) -> Unit = {},
     onRecommendedSongClick: (Int) -> Unit = {},
-    onSongOverflow: (Song) -> Unit = {},
+    onSongActionRequest: (SongActionRequest) -> Unit = {},
     onPlaylistClick: (PlaylistSummary) -> Unit = {},
     onSeeMore: () -> Unit = {},
 ) {
@@ -118,7 +130,7 @@ fun DiscoverScreen(
                     TodayRecommendations(
                         songs = FakeDiscoverData.todaySongs,
                         onSongClick = onRecommendedSongClick,
-                        onOverflow = onSongOverflow,
+                        onOverflow = onSongActionRequest,
                     )
                 }
                 item(key = "for-you-gap") {
@@ -451,7 +463,7 @@ private fun DiscoverSectionHeader(
 private fun TodayRecommendations(
     songs: List<Song>,
     onSongClick: (Int) -> Unit,
-    onOverflow: (Song) -> Unit,
+    onOverflow: (SongActionRequest) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val indexedSongs = songs.withIndex().toList()
@@ -494,9 +506,10 @@ private fun TodayRecommendations(
 private fun RecommendedSongRow(
     song: Song,
     onClick: () -> Unit,
-    onOverflow: (Song) -> Unit,
+    onOverflow: (SongActionRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var overflowAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -547,7 +560,25 @@ private fun RecommendedSongRow(
                 .align(Alignment.CenterEnd)
                 .size(KcpDimensions.minimumTouchTarget)
                 .clip(CircleShape)
-                .clickable(role = Role.Button) { onOverflow(song) }
+                .onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInWindow()
+                    overflowAnchor = SongOverflowAnchor(
+                        bounds.left.roundToInt(),
+                        bounds.top.roundToInt(),
+                        bounds.right.roundToInt(),
+                        bounds.bottom.roundToInt(),
+                    )
+                }
+                .clickable(role = Role.Button) {
+                    onOverflow(
+                        remoteSongActionRequest(
+                            song = song,
+                            context = SongActionContext.RemoteCatalog,
+                            anchor = overflowAnchor,
+                            downloadState = SongDownloadState.Available,
+                        ),
+                    )
+                }
                 .semantics {
                     role = Role.Button
                     contentDescription = "${song.title}的更多操作"

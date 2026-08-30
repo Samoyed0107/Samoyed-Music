@@ -47,6 +47,11 @@ import com.kugouconcept.pad.feature.library.components.LibrarySongRow
 import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
 import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongOverflowAnchor
+import com.kugouconcept.pad.feature.songaction.SongDownloadState
+import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 
 @Composable
 internal fun SearchResultTabs(
@@ -129,7 +134,7 @@ internal fun SearchResultsSongs(
     playerState: PlayerUiState,
     onPlayAll: () -> Unit,
     onPlayResult: (Int) -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (results.songs.isEmpty()) {
@@ -163,7 +168,16 @@ internal fun SearchResultsSongs(
                     isCurrentSong = isCurrentSong,
                     isPlaying = isCurrentSong && playerState.isPlaying,
                     onPlayPause = { onPlayResult(index) },
-                    onOverflow = { onSongOverflow(result.song) },
+                    onOverflow = { anchor ->
+                        onSongActionRequest(
+                            remoteSongActionRequest(
+                                song = result.song,
+                                context = SongActionContext.Search,
+                                anchor = anchor,
+                                downloadState = SongDownloadState.Available,
+                            ),
+                        )
+                    },
                 )
             }
         }
@@ -315,7 +329,7 @@ private fun SearchSongRow(
     isCurrentSong: Boolean,
     isPlaying: Boolean,
     onPlayPause: () -> Unit,
-    onOverflow: () -> Unit,
+    onOverflow: (SongOverflowAnchor?) -> Unit,
 ) {
     LibrarySongRow(
         rowNumber = rowNumber,

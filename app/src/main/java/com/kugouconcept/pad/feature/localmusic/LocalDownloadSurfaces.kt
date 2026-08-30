@@ -56,42 +56,6 @@ internal fun LocalPageMoreSurface(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LocalRowActionSurface(
-    track: LocalDownloadTrack,
-    actions: List<LocalRowAction>,
-    presentation: CollectionPickerPresentation,
-    onDismiss: () -> Unit,
-    onAction: (LocalRowAction) -> Unit,
-) {
-    val content: @Composable () -> Unit = {
-        LocalSurfaceTitle(track.title)
-        actions.forEach { action ->
-            LocalActionRow(action.label, action.destructive) { onAction(action) }
-        }
-    }
-    when (presentation) {
-        CollectionPickerPresentation.AnchoredPopover -> Box(
-            Modifier.fillMaxSize().padding(end = 32.dp),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            DropdownMenu(
-                expanded = true,
-                onDismissRequest = onDismiss,
-                modifier = Modifier.widthIn(min = 300.dp, max = 360.dp),
-                containerColor = KcpTheme.colors.glassStrong,
-                shape = RoundedCornerShape(KcpRadii.lg),
-            ) { content() }
-        }
-        CollectionPickerPresentation.MediumModal -> LocalModal(onDismiss, 420.dp, content)
-        CollectionPickerPresentation.CompactBottomSheet -> ModalBottomSheet(
-            onDismissRequest = onDismiss,
-            containerColor = KcpTheme.colors.glassStrong,
-        ) { Column(Modifier.fillMaxWidth().padding(bottom = KcpSpacing.xl)) { content() } }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 internal fun LocalConfirmationSurface(
     request: LocalConfirmationRequest,
     presentation: CollectionPickerPresentation,

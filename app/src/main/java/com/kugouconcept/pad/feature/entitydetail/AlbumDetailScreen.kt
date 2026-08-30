@@ -15,6 +15,10 @@ import com.kugouconcept.pad.core.design.*
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.*
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongDownloadState
+import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 
 @Composable
 fun AlbumDetailScreen(
@@ -24,7 +28,7 @@ fun AlbumDetailScreen(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onEnqueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
@@ -113,7 +117,16 @@ fun AlbumDetailScreen(
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
                         onRowPlayback = { dispatchCollectionSongRowPlayback(detail.songs, index, playerState, onPlayQueue, onPlayPause) },
-                        onOverflow = { onSongOverflow(song) },
+                        onOverflow = { anchor ->
+                            onSongActionRequest(
+                                remoteSongActionRequest(
+                                    song = song,
+                                    context = SongActionContext.RemoteAlbum,
+                                    anchor = anchor,
+                                    downloadState = SongDownloadState.Available,
+                                ),
+                            )
+                        },
                         artwork = {},
                         onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
                         selection = if (selectionState.isActive) {

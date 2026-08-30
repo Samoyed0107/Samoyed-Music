@@ -59,6 +59,14 @@ import com.kugouconcept.pad.feature.library.components.filterCollectionSearchIte
 import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 import com.kugouconcept.pad.feature.library.components.sortCollectionItems
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.songaction.RemoveSongsFromPlaylistRequest
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongCollectionAccess
+import com.kugouconcept.pad.feature.songaction.SongDownloadState
+import com.kugouconcept.pad.feature.songaction.SongSourceRemoval
+import com.kugouconcept.pad.feature.songaction.SongSourceRemovalKind
+import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 
 @Composable
 fun PlaylistDetailScreen(
@@ -68,7 +76,8 @@ fun PlaylistDetailScreen(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onEnqueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
+    onRemoveSongsFromPlaylistRequested: (RemoveSongsFromPlaylistRequest) -> Unit,
     modifier: Modifier = Modifier,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     isSaved: Boolean = false,
@@ -221,7 +230,44 @@ fun PlaylistDetailScreen(
                                         onToggleCurrentSong = onPlayPause,
                                     )
                                 },
-                                onOverflow = { onSongOverflow(track) },
+                                onOverflow = { anchor ->
+                                    val access = if (capabilities.canRemoveFromSource) {
+                                        SongCollectionAccess.OwnedWritable
+                                    } else {
+                                        SongCollectionAccess.ReadOnly
+                                    }
+                                    onSongActionRequest(
+                                        remoteSongActionRequest(
+                                            song = track,
+                                            context = SongActionContext.Playlist(detail.id, access),
+                                            anchor = anchor,
+                                            sourceRemoval = if (access == SongCollectionAccess.OwnedWritable) {
+                                                SongSourceRemoval(
+                                                    SongSourceRemovalKind.OwnedPlaylist,
+                                                    onConfirmed = {
+                                                        onRemoveSongsFromPlaylistRequested(
+                                                            RemoveSongsFromPlaylistRequest(
+                                                                playlistId = detail.id,
+                                                                songIds = listOf(track.id),
+                                                            ),
+                                                        )
+                                                    },
+                                                )
+                                            } else {
+                                                null
+                                            },
+                                            downloadState = if (
+                                                detail.downloadCapabilityFor(track.id)
+                                                    ?.availableQualities
+                                                    ?.isNotEmpty() == true
+                                            ) {
+                                                SongDownloadState.Available
+                                            } else {
+                                                SongDownloadState.Unsupported
+                                            },
+                                        ),
+                                    )
+                                },
                                 selection = if (selectionState.isActive) {
                                     LibrarySongRowSelection(
                                         selected = track.id in selectionState.selectedIds,

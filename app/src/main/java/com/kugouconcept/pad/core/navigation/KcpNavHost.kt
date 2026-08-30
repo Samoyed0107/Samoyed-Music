@@ -18,7 +18,6 @@ import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadScreen
-import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 import com.kugouconcept.pad.feature.player.ImmersiveLyricsScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
@@ -28,6 +27,8 @@ import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentPlaybackScreen
 import com.kugouconcept.pad.feature.search.SearchScreen
 import com.kugouconcept.pad.feature.settings.SettingsScreen
+import com.kugouconcept.pad.feature.songaction.RemoveSongsFromPlaylistRequest
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
@@ -45,8 +46,8 @@ fun KcpNavHost(
     onPlayerRepeat: () -> Unit,
     onPlayerQueue: () -> Unit,
     onPlayerMore: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
-    onLocalTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
+    onRemoveSongsFromPlaylistRequested: (RemoveSongsFromPlaylistRequest) -> Unit,
     onCollectionSearchActiveChange: (Boolean) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
@@ -65,7 +66,7 @@ fun KcpNavHost(
                 onRecommendedSongClick = { startIndex ->
                     onPlayerPlayQueue(FakeDiscoverData.todaySongs, startIndex)
                 },
-                onSongOverflow = onSongOverflow,
+                onSongActionRequest = onSongActionRequest,
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
@@ -89,7 +90,7 @@ fun KcpNavHost(
                 playerState = playerState,
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,
-                onSongOverflow = onSongOverflow,
+                onSongActionRequest = onSongActionRequest,
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
@@ -129,7 +130,7 @@ fun KcpNavHost(
                 onPlayQueue = onPlayerPlayQueue,
                 onQueueNext = onPlayerQueueNext,
                 onPlayPause = onPlayerPlayPause,
-                onSongOverflow = onSongOverflow,
+                onSongActionRequest = onSongActionRequest,
                 onPlaylistSelected = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
@@ -151,7 +152,7 @@ fun KcpNavHost(
                 onPlayQueue = onPlayerPlayQueue,
                 onQueueNext = onPlayerQueueNext,
                 onPlayPause = onPlayerPlayPause,
-                onSongOverflow = onSongOverflow,
+                onSongActionRequest = onSongActionRequest,
                 onArtistSelected = { artist ->
                     navController.navigate(AppDestination.ArtistDetail.routeFor(artist.id))
                 },
@@ -170,6 +171,7 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = onSongActionRequest,
                 onLocalArtistSongs = { artist ->
                     navController.navigate(AppDestination.LocalArtistSongs.routeFor(artist.id))
                 },
@@ -217,7 +219,8 @@ fun KcpNavHost(
                     onPlayQueue = onPlayerPlayQueue,
                     onEnqueueNext = onPlayerQueueNext,
                     onPlayPause = onPlayerPlayPause,
-                    onSongOverflow = onSongOverflow,
+                    onSongActionRequest = onSongActionRequest,
+                    onRemoveSongsFromPlaylistRequested = onRemoveSongsFromPlaylistRequested,
                     onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                     isSaved = favoriteState.isPlaylistSaved(detail.id),
                     onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
@@ -238,7 +241,7 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,
-                onSongOverflow = onSongOverflow,
+                onSongActionRequest = onSongActionRequest,
                 onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 isFavorite = favoriteState.isArtistFavorite(detail.id),
@@ -254,7 +257,7 @@ fun KcpNavHost(
                 onPlayQueue = onPlayerPlayQueue,
                 onEnqueueNext = onPlayerQueueNext,
                 onPlayPause = onPlayerPlayPause,
-                onSongOverflow = onSongOverflow,
+                onSongActionRequest = onSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 isFavorite = favoriteState.isAlbumFavorite(detail.id),
                 onFavoriteToggle = { favoriteState.toggleAlbum(detail.asFavoriteAlbum()) },
@@ -284,7 +287,7 @@ fun KcpNavHost(
         composable(AppDestination.LocalArtistSongs.route) { entry ->
             val detail = FakeEntityDetailCatalog.localArtist(entry.arguments?.getString(AppDestination.LocalArtistSongs.artistIdArgument))
             if (detail == null) EntityNotFound(AppDestination.LocalArtistSongs.label, navController::navigateUp) else LocalArtistSongsScreen(
-                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onLocalTrackOverflow,
+                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onSongActionRequest,
                 { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
             )
@@ -292,7 +295,7 @@ fun KcpNavHost(
         composable(AppDestination.LocalAlbumSongs.route) { entry ->
             val detail = FakeEntityDetailCatalog.localAlbum(entry.arguments?.getString(AppDestination.LocalAlbumSongs.albumIdArgument))
             if (detail == null) EntityNotFound(AppDestination.LocalAlbumSongs.label, navController::navigateUp) else LocalAlbumSongsScreen(
-                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onLocalTrackOverflow,
+                detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onSongActionRequest,
                 { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
             )
         }

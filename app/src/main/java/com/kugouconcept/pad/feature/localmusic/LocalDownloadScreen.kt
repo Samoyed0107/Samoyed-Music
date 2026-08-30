@@ -20,6 +20,9 @@ import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.*
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongOverflowAnchor
 import kotlinx.coroutines.delay
 
 @Composable
@@ -28,6 +31,7 @@ fun LocalDownloadScreen(
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     modifier: Modifier = Modifier,
     onLocalArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
     onLocalAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
@@ -45,7 +49,6 @@ fun LocalDownloadScreen(
     var selectionState by remember { mutableStateOf(CollectionSelectionState<String>()) }
     var sortExpanded by remember { mutableStateOf(false) }
     var pageMoreExpanded by remember { mutableStateOf(false) }
-    var rowMenuTrack by remember { mutableStateOf<LocalDownloadTrack?>(null) }
     var confirmation by remember { mutableStateOf<LocalConfirmationRequest?>(null) }
     var restoreState by remember { mutableStateOf(LocalRestoreState()) }
     var scanState by remember { mutableStateOf(LocalScanState()) }
@@ -72,7 +75,6 @@ fun LocalDownloadScreen(
         searchState = CollectionSearchState()
         selectionState = CollectionSelectionState()
         sortExpanded = false
-        rowMenuTrack = null
     }
 
     LaunchedEffect(scanState.phase) {
@@ -150,7 +152,35 @@ fun LocalDownloadScreen(
                             sortExpanded = false
                         },
                         onSelectionStateChange = { selectionState = it },
-                        onRowMore = { rowMenuTrack = it },
+                        onRowMore = { track, anchor ->
+                            requestLocalTrackSongActions(
+                                track = track,
+                                context = if (selectedSection == LocalDownloadSection.Local) {
+                                    SongActionContext.LocalLibrary
+                                } else {
+                                    SongActionContext.DownloadCollection
+                                },
+                                anchor = anchor,
+                                onRemoveLocalConfirmed = if (track is LocalExternalTrack) {
+                                    {
+                                        excludedLocalTracks = (excludedLocalTracks + track).distinctBy { it.id }
+                                        localTracks = localTracks.filterNot { it.id == track.id }
+                                        operationNotice = "已从本地音乐移除 1 首"
+                                    }
+                                } else {
+                                    null
+                                },
+                                onDeleteDownloadConfirmed = if (track is DownloadedKugouTrack) {
+                                    {
+                                        downloadedTracks = downloadedTracks.filterNot { it.id == track.id }
+                                        operationNotice = "已从下载列表移除 1 首"
+                                    }
+                                } else {
+                                    null
+                                },
+                                onSongActionRequest = onSongActionRequest,
+                            )
+                        },
                         onSelectionAction = { action ->
                             val selected = visibleTracks.filter { it.id in selectionState.selectedIds }
                             when (action) {
@@ -196,26 +226,6 @@ fun LocalDownloadScreen(
             },
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 24.dp),
         )
-        rowMenuTrack?.let { track ->
-            LocalRowActionSurface(
-                track = track,
-                actions = localRowActions(track),
-                presentation = presentation,
-                onDismiss = { rowMenuTrack = null },
-                onAction = { action ->
-                    rowMenuTrack = null
-                    when (action.id) {
-                        LocalRowActionId.RemoveLocal -> confirmation = localConfirmationRequest(LocalConfirmationKind.RemoveLocal, listOf(track))
-                        LocalRowActionId.DeleteDownload -> confirmation = localConfirmationRequest(LocalConfirmationKind.DeleteDownload, listOf(track))
-                        LocalRowActionId.PlayNext -> operationNotice = "下一首播放功能暂不可用"
-                        LocalRowActionId.Favorite -> operationNotice = "收藏功能暂不可用"
-                        LocalRowActionId.AddToPlaylist -> operationNotice = "添加到歌单功能暂不可用"
-                        LocalRowActionId.Share -> operationNotice = "当前歌曲暂不支持分享"
-                        LocalRowActionId.SongInfo -> operationNotice = localTrackInfo(track)
-                    }
-                },
-            )
-        }
         confirmation?.let { request ->
             LocalConfirmationSurface(
                 request = request,
@@ -227,11 +237,11 @@ fun LocalDownloadScreen(
                             val removed = localTracks.filter { it.id in request.trackIds }
                             excludedLocalTracks = (excludedLocalTracks + removed).distinctBy { it.id }
                             localTracks = localTracks.filterNot { it.id in request.trackIds }
-                            operationNotice = "已从应用内本地音乐移除 ${removed.size} 首；设备文件未改动"
+                            operationNotice = "已从本地音乐移除 ${removed.size} 首"
                         }
                         LocalConfirmationKind.DeleteDownload -> {
                             downloadedTracks = downloadedTracks.filterNot { it.id in request.trackIds }
-                            operationNotice = "已从下载列表移除 ${request.trackIds.size} 首；设备文件未改动"
+                            operationNotice = "已从下载列表移除 ${request.trackIds.size} 首"
                         }
                     }
                     selectionState = selectionState.exit()
@@ -283,7 +293,7 @@ private fun LocalSongsContent(
     onSortExpandedChange: (Boolean) -> Unit,
     onSortOptionSelected: (CollectionSortOption<LocalDownloadTrack>) -> Unit,
     onSelectionStateChange: (CollectionSelectionState<String>) -> Unit,
-    onRowMore: (LocalDownloadTrack) -> Unit,
+    onRowMore: (LocalDownloadTrack, SongOverflowAnchor?) -> Unit,
     onSelectionAction: (CollectionSelectionActionId) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -372,7 +382,7 @@ private fun LocalTrackTable(
     selectionState: CollectionSelectionState<String>,
     onPlayTrack: (LocalDownloadTrack) -> Unit,
     onToggleSelection: (LocalDownloadTrack) -> Unit,
-    onTrackOverflow: (LocalDownloadTrack) -> Unit,
+    onTrackOverflow: (LocalDownloadTrack, SongOverflowAnchor?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -399,7 +409,7 @@ private fun LocalTrackTable(
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
                         onRowPlayback = { onPlayTrack(track) },
-                        onOverflow = { onTrackOverflow(track) },
+                        onOverflow = { anchor -> onTrackOverflow(track, anchor) },
                         artwork = { LocalArtwork(track) },
                         selection = if (selectionState.isActive) LibrarySongRowSelection(
                             selected = track.id in selectionState.selectedIds,
@@ -480,9 +490,4 @@ private fun LocalBrowseRow(
         }
         if (onClick != null) Text("›", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textSecondary)
     }
-}
-
-private fun localTrackInfo(track: LocalDownloadTrack): String = when (track) {
-    is LocalExternalTrack -> "${track.title} · ${track.artist} · ${track.album} · ${track.format} · ${track.fileSizeLabel} · ${track.localLocation}"
-    is DownloadedKugouTrack -> "${track.title} · ${track.artist} · ${track.album} · ${track.downloadedQualityLabel} · ${track.format} · ${track.fileSizeLabel}"
 }

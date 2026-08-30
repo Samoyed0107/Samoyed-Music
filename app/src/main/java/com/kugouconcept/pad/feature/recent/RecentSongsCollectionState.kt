@@ -112,4 +112,15 @@ data class RecentSongsCollectionState(
             pendingRemovalIds = emptyList(),
         )
     }
+
+    fun removeHistoryEntries(historyEntryIds: Collection<String>): RecentSongsCollectionState {
+        val removed = historyEntryIds.toSet()
+        if (removed.isEmpty()) return this
+        val remaining = entries.filterNot { it.historyEntryId in removed }
+        return copy(
+            entries = remaining,
+            selection = selection.reconcile(remaining.map(RecentSongEntry::historyEntryId)),
+            pendingRemovalIds = emptyList(),
+        )
+    }
 }

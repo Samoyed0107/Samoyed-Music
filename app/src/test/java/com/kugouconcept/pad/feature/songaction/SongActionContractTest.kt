@@ -1,0 +1,231 @@
+package com.kugouconcept.pad.feature.songaction
+
+import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.PlaybackAccess
+import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.localmusic.FakeLocalDownloadData
+import com.kugouconcept.pad.feature.localmusic.localTrackSongActionRequest
+import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
+import com.kugouconcept.pad.playback.FakePlayerController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SongActionContractTest {
+    private val song = Song(
+        id = "song-action-1",
+        hash = "hash-song-action-1",
+        title = "Northbound",
+        artist = "Mira",
+        album = "Open Roads",
+        artworkUrl = null,
+        durationMs = 245_000L,
+        quality = AudioQuality.SuperQuality,
+        playbackAccess = PlaybackAccess.Free,
+    )
+
+    @Test
+    fun actionMatrix_isCapabilityDrivenForCanonicalContexts() {
+        val remote = remoteSongActionRequest(
+            song,
+            SongActionContext.RemoteCatalog,
+            downloadState = SongDownloadState.Available,
+        )
+        assertEquals(
+            listOf(
+                SongActionId.PlayNext,
+                SongActionId.Favorite,
+                SongActionId.AddToPlaylist,
+                SongActionId.Download,
+                SongActionId.Share,
+                SongActionId.SongInfo,
+            ),
+            songActionsFor(remote, isFavorite = false).map(SongAction::id),
+        )
+
+        val recent = remoteSongActionRequest(
+            song,
+            SongActionContext.Recent,
+            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.Recent) {},
+        )
+        assertEquals(SongActionId.RemoveRecent, songActionsFor(recent, false).last().id)
+
+        val mismatchedRemote = remoteSongActionRequest(
+            song,
+            SongActionContext.RemoteCatalog,
+            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.Recent) {},
+        )
+        assertFalse(songActionsFor(mismatchedRemote, false).any { it.id == SongActionId.RemoveRecent })
+
+        val favorites = remoteSongActionRequest(song, SongActionContext.Favorites)
+        assertFalse(songActionsFor(favorites, true).any { it.id == SongActionId.RemoveRecent })
+        assertFalse(songActionsFor(favorites, true).any { it.id == SongActionId.RemoveFromPlaylist })
+    }
+
+    @Test
+    fun readOnlyPlaylist_cannotRemoveSource_evenWithMismatchedCallback() {
+        val request = remoteSongActionRequest(
+            song,
+            SongActionContext.Playlist("public-1", SongCollectionAccess.ReadOnly),
+            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.OwnedPlaylist) {},
+        )
+
+        assertFalse(songActionsFor(request, false).any { it.id == SongActionId.RemoveFromPlaylist })
+    }
+
+    @Test
+    fun ownedPlaylist_exposesTypedSourceRemoval() {
+        val request = remoteSongActionRequest(
+            song,
+            SongActionContext.Playlist("owned-1", SongCollectionAccess.OwnedWritable),
+            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.OwnedPlaylist) {},
+        )
+
+        assertEquals(SongActionId.RemoveFromPlaylist, songActionsFor(request, false).last().id)
+    }
+
+    @Test
+    fun favoriteLabel_usesFrozenMembershipWording() {
+        val request = remoteSongActionRequest(song, SongActionContext.Search)
+
+        assertEquals("收藏", songActionsFor(request, false).single { it.id == SongActionId.Favorite }.label)
+        assertEquals("已收藏", songActionsFor(request, true).single { it.id == SongActionId.Favorite }.label)
+    }
+
+    @Test
+    fun favoriteDispatch_usesExistingRootOwner_withoutChangingPlayback() {
+        val favorites = FakeFavoriteUiState()
+        val player = FakePlayerController(
+            queue = listOf(song, song.copy(id = "song-action-2")),
+            initialQueueIndex = 0,
+            initialPositionMs = 81_000L,
+            initiallyPlaying = true,
+        )
+        val before = player.state
+        val request = remoteSongActionRequest(song, SongActionContext.RemoteCatalog)
+        val favoriteAction = songActionsFor(request, false).single { it.id == SongActionId.Favorite }
+
+        dispatchSongAction(favoriteAction, request, handlers(player, favorites))
+        assertTrue(favorites.isFavorite(song.id))
+        assertEquals(listOf(song.id), favorites.favoriteSongs.map(Song::id))
+        assertEquals(before, player.state)
+
+        dispatchSongAction(favoriteAction, request, handlers(player, favorites))
+        assertFalse(favorites.isFavorite(song.id))
+        assertEquals(before, player.state)
+    }
+
+    @Test
+    fun downloadAction_reflectsAvailableAndCompletedManagedState() {
+        val available = remoteSongActionRequest(
+            song,
+            SongActionContext.RemoteCatalog,
+            downloadState = SongDownloadState.Available,
+        )
+        val downloaded = localTrackSongActionRequest(
+            track = FakeLocalDownloadData.downloadedTracks.first(),
+            context = SongActionContext.DownloadCollection,
+            onDeleteDownloadConfirmed = {},
+        )
+
+        assertNotNull(songActionsFor(available, false).find { it.id == SongActionId.Download && it.label == "下载" })
+        assertNotNull(
+            songActionsFor(downloaded, false).find {
+                it.id == SongActionId.DeleteDownload && it.label == "删除下载" && it.destructive
+            },
+        )
+        assertNull(songActionsFor(downloaded, false).find { it.id == SongActionId.Download })
+    }
+
+    @Test
+    fun destructiveConfirmationCopy_containsNoImplementationBoundaryLanguage() {
+        val downloaded = localTrackSongActionRequest(
+            track = FakeLocalDownloadData.downloadedTracks.first(),
+            context = SongActionContext.DownloadCollection,
+            onDeleteDownloadConfirmed = {},
+        )
+        val local = localTrackSongActionRequest(
+            track = FakeLocalDownloadData.localTracks.first(),
+            context = SongActionContext.LocalLibrary,
+            onRemoveLocalConfirmed = {},
+        )
+        val deleteAction = songActionsFor(downloaded, false).single { it.id == SongActionId.DeleteDownload }
+        val removeLocalAction = songActionsFor(local, false).single { it.id == SongActionId.RemoveLocal }
+        val messages = listOf(
+            songActionConfirmationMessage(deleteAction, song.title),
+            songActionConfirmationMessage(removeLocalAction, song.title),
+        )
+
+        assertEquals("确定删除“${song.title}”的下载吗？", messages[0])
+        assertEquals("确定将“${song.title}”从本地音乐移除吗？歌曲文件将保留在设备中。", messages[1])
+        listOf("受管下载记录", "不会声称", "未声明物理删除", "Stage 1", "Fake").forEach { forbidden ->
+            assertTrue(messages.none { forbidden in it })
+        }
+    }
+
+    @Test
+    fun songInformation_neverFabricatesRemotePath_butKeepsKnownLocalMetadata() {
+        val remote = remoteSongInformation(song)
+        val local = localTrackSongActionRequest(
+            track = FakeLocalDownloadData.localTracks.first(),
+            context = SongActionContext.LocalLibrary,
+        ).information
+
+        assertFalse(remote.fields.any { it.id == SongInformationFieldId.LocalPath })
+        assertTrue(local.fields.any { it.id == SongInformationFieldId.LocalPath })
+        assertTrue(local.fields.any { it.id == SongInformationFieldId.Format })
+        assertTrue(local.fields.any { it.id == SongInformationFieldId.FileSize })
+    }
+
+    @Test
+    fun addToPlaylist_usesPlaylistSongIndependentlyOfFavoriteSong() {
+        val request = remoteSongActionRequest(song, SongActionContext.Search).let { remote ->
+            remote.copy(
+                capabilities = remote.capabilities.copy(
+                    favoriteSong = null,
+                    playlistSong = song,
+                ),
+            )
+        }
+        var emitted: AddSongsToPlaylistRequest? = null
+        val action = songActionsFor(request, false).single { it.id == SongActionId.AddToPlaylist }
+
+        dispatchSongAction(
+            action,
+            request,
+            handlers(
+                player = FakePlayerController(emptyList()),
+                favorites = FakeFavoriteUiState(),
+                onAdd = { emitted = it },
+            ),
+        )
+
+        assertEquals(AddSongsToPlaylistRequest(listOf(song.id)), emitted)
+    }
+
+    @Test
+    fun triggerLocalAnchor_opensBelowOrFlipsAboveAndClampsToViewport() {
+        val normal = SongOverflowAnchor(left = 900, top = 200, right = 948, bottom = 248)
+        assertEquals(628 to 248, normal.popupPosition(1_000, 700, 320, 300, 16))
+
+        val nearBottom = SongOverflowAnchor(left = 900, top = 620, right = 948, bottom = 668)
+        assertEquals(628 to 320, nearBottom.popupPosition(1_000, 700, 320, 300, 16))
+    }
+
+    private fun handlers(
+        player: FakePlayerController,
+        favorites: FakeFavoriteUiState,
+        onAdd: (AddSongsToPlaylistRequest) -> Unit = {},
+    ): SongActionHandlers = SongActionHandlers(
+        onPlayNext = { player.enqueueNext(listOf(it)) },
+        onToggleFavorite = favorites::toggle,
+        onAddToPlaylist = onAdd,
+        onDownload = {},
+        onShare = {},
+        onShowInformation = {},
+        onConfirmationRequired = { _, confirmed -> confirmed() },
+    )
+}

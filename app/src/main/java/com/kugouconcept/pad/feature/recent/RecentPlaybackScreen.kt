@@ -53,6 +53,12 @@ import com.kugouconcept.pad.feature.library.components.collectionPickerPresentat
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
 import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongDownloadState
+import com.kugouconcept.pad.feature.songaction.SongSourceRemoval
+import com.kugouconcept.pad.feature.songaction.SongSourceRemovalKind
+import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 
 internal val recentStage1SelectionPolicy = CollectionSelectionPolicies.recent.copy(
     actions = CollectionSelectionPolicies.recent.actions.map { action ->
@@ -71,7 +77,7 @@ fun RecentPlaybackScreen(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
     onPlaylistSelected: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
     entries: List<RecentSongEntry> = FakeRecentPlaybackData.songEntries,
@@ -132,7 +138,10 @@ fun RecentPlaybackScreen(
                         onPlayQueue = onPlayQueue,
                         onQueueNext = onQueueNext,
                         onPlayPause = onPlayPause,
-                        onSongOverflow = onSongOverflow,
+                        onSongActionRequest = onSongActionRequest,
+                        onRemoveHistoryEntry = { historyEntryId ->
+                            songsState = songsState.removeHistoryEntries(listOf(historyEntryId))
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -159,7 +168,8 @@ private fun RecentSongsContent(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
+    onRemoveHistoryEntry: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -240,7 +250,8 @@ private fun RecentSongsContent(
                     onStateChange = onStateChange,
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
-                    onSongOverflow = onSongOverflow,
+                    onSongActionRequest = onSongActionRequest,
+                    onRemoveHistoryEntry = onRemoveHistoryEntry,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -277,7 +288,8 @@ private fun RecentSongRows(
     onStateChange: (RecentSongsCollectionState) -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
-    onSongOverflow: (Song) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
+    onRemoveHistoryEntry: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -310,7 +322,20 @@ private fun RecentSongRows(
                                 onToggleCurrentSong = onPlayPause,
                             )
                         },
-                        onOverflow = { onSongOverflow(entry.song) },
+                        onOverflow = { anchor ->
+                            onSongActionRequest(
+                                remoteSongActionRequest(
+                                    song = entry.song,
+                                    context = SongActionContext.Recent,
+                                    anchor = anchor,
+                                    downloadState = SongDownloadState.Available,
+                                    sourceRemoval = SongSourceRemoval(
+                                        kind = SongSourceRemovalKind.Recent,
+                                        onConfirmed = { onRemoveHistoryEntry(entry.historyEntryId) },
+                                    ),
+                                ),
+                            )
+                        },
                         selection = state.selection.takeIf { it.isActive }?.let { selection ->
                             LibrarySongRowSelection(
                                 selected = entry.historyEntryId in selection.selectedIds,
