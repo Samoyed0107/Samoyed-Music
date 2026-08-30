@@ -14,7 +14,6 @@ enum class PlaylistInteractionSurface {
     None,
     DownloadQuality,
     Share,
-    AddToPlaylist,
     ConfirmRemoval,
 }
 
@@ -47,7 +46,6 @@ data class PlaylistInteractionState(
     val downloadRequest: PlaylistDownloadRequest? = null,
     val selectedDownloadQuality: AudioQuality? = null,
     val pendingRemovalIds: List<String> = emptyList(),
-    val selectedTargetPlaylistId: String? = null,
     val feedback: String? = null,
     val linkCopied: Boolean = false,
 ) {
@@ -76,19 +74,6 @@ data class PlaylistInteractionState(
 
     fun markLinkCopied(): PlaylistInteractionState = copy(linkCopied = true)
 
-    fun openAddToPlaylist(): PlaylistInteractionState = copy(
-        surface = PlaylistInteractionSurface.AddToPlaylist,
-        selectedTargetPlaylistId = null,
-        feedback = null,
-    )
-
-    fun selectTargetPlaylist(playlistId: String): PlaylistInteractionState =
-        if (surface == PlaylistInteractionSurface.AddToPlaylist) {
-            copy(selectedTargetPlaylistId = playlistId)
-        } else {
-            this
-        }
-
     fun openRemovalConfirmation(trackIds: List<String>): PlaylistInteractionState = copy(
         surface = PlaylistInteractionSurface.ConfirmRemoval,
         pendingRemovalIds = trackIds.distinct(),
@@ -100,7 +85,6 @@ data class PlaylistInteractionState(
         downloadRequest = null,
         selectedDownloadQuality = null,
         pendingRemovalIds = emptyList(),
-        selectedTargetPlaylistId = null,
         linkCopied = false,
     )
 

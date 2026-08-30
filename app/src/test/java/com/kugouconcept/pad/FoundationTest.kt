@@ -85,7 +85,7 @@ class FoundationTest {
 
     @Test
     fun fakeMyPlaylists_haveStableUniqueIdsAndUsefulCounts() {
-        val playlists = FakeMyData.playlists
+        val playlists = FakePlaylistCatalog.personalPlaylists
 
         assertTrue(playlists.isNotEmpty())
         assertEquals(playlists.size, playlists.map { it.id }.distinct().size)

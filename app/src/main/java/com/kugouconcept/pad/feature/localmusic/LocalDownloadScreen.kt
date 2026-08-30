@@ -23,6 +23,7 @@ import com.kugouconcept.pad.playback.PlayerUiState
 import com.kugouconcept.pad.feature.songaction.SongActionContext
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.feature.songaction.SongOverflowAnchor
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 import kotlinx.coroutines.delay
 
 @Composable
@@ -36,6 +37,7 @@ fun LocalDownloadScreen(
     onLocalArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
     onLocalAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(LocalDownloadSection.Local) }
     var selectedCategory by rememberSaveable { mutableStateOf(LocalMediaCategory.Songs) }
@@ -187,7 +189,11 @@ fun LocalDownloadScreen(
                                 CollectionSelectionActionId.Play -> selected.takeIf { it.isNotEmpty() }
                                     ?.let { onPlayQueue(it.map(LocalDownloadTrack::asPlaybackSong), 0) }
                                 CollectionSelectionActionId.PlayNext -> operationNotice = "下一首播放功能暂不可用"
-                                CollectionSelectionActionId.AddTo -> operationNotice = "添加到歌单功能暂不可用"
+                                CollectionSelectionActionId.AddTo -> {
+                                    PlaylistAddRequest.of(selected.map(LocalDownloadTrack::asPlaybackSong))
+                                        ?.let(onAddToPlaylist)
+                                    selectionState = selectionState.exit()
+                                }
                                 CollectionSelectionActionId.RemoveLocal -> confirmation = localConfirmationRequest(LocalConfirmationKind.RemoveLocal, selected)
                                 CollectionSelectionActionId.DeleteDownload -> confirmation = localConfirmationRequest(LocalConfirmationKind.DeleteDownload, selected)
                                 else -> Unit

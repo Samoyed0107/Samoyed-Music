@@ -16,11 +16,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,7 +45,6 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.AudioQuality
-import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.feature.library.components.LibraryIcon
 import com.kugouconcept.pad.feature.library.components.LibraryIconGraphic
 
@@ -162,16 +163,22 @@ internal fun PlaylistShareSurface(
 
 @Composable
 internal fun PlaylistAddToSurface(
-    targets: List<PlaylistSummary>,
-    selectedTargetId: String?,
+    targets: List<PlaylistAddTargetState>,
     selectedSongCount: Int,
     windowWidthDp: Int,
-    onTargetSelected: (String) -> Unit,
+    onTargetToggled: (String) -> Unit,
+    onCreatePlaylist: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
-        PanelHeader("添加到歌单", onDismiss)
+        PanelHeader(
+            title = "添加到歌单",
+            onDismiss = onDismiss,
+            trailingAction = {
+                TextButton(onClick = onCreatePlaylist) { Text("+ 新建歌单") }
+            },
+        )
         Text(
             "已选 $selectedSongCount 首",
             modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.xs),
@@ -184,31 +191,84 @@ internal fun PlaylistAddToSurface(
                 .verticalScroll(rememberScrollState()),
         ) {
             targets.forEach { target ->
-                val selected = target.id == selectedTargetId
+                val playlist = target.playlist
+                val fullyExisting = target.existingMembership == ExistingPlaylistMembership.All
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(role = Role.RadioButton) { onTargetSelected(target.id) }
-                        .semantics { this.selected = selected }
+                        .clickable(
+                            enabled = !fullyExisting,
+                            role = Role.Checkbox,
+                        ) { onTargetToggled(playlist.id) }
+                        .semantics { this.selected = target.pending || fullyExisting }
                         .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioButton(selected = selected, onClick = null)
-                    Spacer(Modifier.width(KcpSpacing.sm))
-                    Text(
-                        target.title,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = KcpTheme.colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Checkbox(
+                        checked = target.pending || fullyExisting,
+                        enabled = !fullyExisting,
+                        onCheckedChange = null,
                     )
+                    Spacer(Modifier.width(KcpSpacing.sm))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            playlist.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = KcpTheme.colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        when (target.existingMembership) {
+                            ExistingPlaylistMembership.All -> "已包含全部"
+                            ExistingPlaylistMembership.Partial -> "已包含部分；添加时仅补齐缺少歌曲"
+                            ExistingPlaylistMembership.None -> null
+                        }?.let { membershipLabel ->
+                            Text(
+                                membershipLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                    }
                 }
             }
         }
         PanelActions(
             confirmLabel = "添加",
-            confirmEnabled = selectedTargetId != null,
+            confirmEnabled = targets.any(PlaylistAddTargetState::pending),
+            onConfirm = onConfirm,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
+internal fun NewPlaylistSurface(
+    name: String,
+    windowWidthDp: Int,
+    onNameChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
+        PanelHeader("新建歌单", onDismiss)
+        OutlinedTextField(
+            value = name,
+            onValueChange = onNameChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
+            label = { Text("歌单名称") },
+            singleLine = true,
+            supportingText = {
+                if (name.isNotEmpty() && name.trim().isEmpty()) {
+                    Text("歌单名称不能为空")
+                }
+            },
+        )
+        PanelActions(
+            confirmLabel = "创建",
+            confirmEnabled = name.trim().isNotEmpty(),
             onConfirm = onConfirm,
             onDismiss = onDismiss,
         )
@@ -268,7 +328,11 @@ internal fun PlaylistFeedbackBanner(
 }
 
 @Composable
-private fun PanelHeader(title: String, onDismiss: () -> Unit) {
+private fun PanelHeader(
+    title: String,
+    onDismiss: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -282,13 +346,16 @@ private fun PanelHeader(title: String, onDismiss: () -> Unit) {
             color = KcpTheme.colors.textPrimary,
             fontWeight = FontWeight.SemiBold,
         )
-        TextButton(
-            onClick = onDismiss,
-            modifier = Modifier.semantics {
-                role = Role.Button
-                contentDescription = "关闭$title"
-            },
-        ) { Text("关闭") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            trailingAction?.invoke()
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.semantics {
+                    role = Role.Button
+                    contentDescription = "关闭$title"
+                },
+            ) { Text("关闭") }
+        }
     }
     HorizontalDivider(color = KcpTheme.colors.divider)
 }

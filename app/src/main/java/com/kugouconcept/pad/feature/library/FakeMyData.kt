@@ -1,7 +1,5 @@
 package com.kugouconcept.pad.feature.library
 
-import com.kugouconcept.pad.core.model.FakePlaylistCatalog
-
 data class MyIdentity(
     val nickname: String,
     val levelLabel: String,
@@ -82,8 +80,6 @@ object FakeMyData {
         summary = "最近7天听了 36 首 · 查看全部时间统计",
     )
 
-    val playlists = FakePlaylistCatalog.personalPlaylists
-
     private val playlistArtworkStyles = mapOf(
         "favorite-moments" to MyArtworkStyle.CloudDay,
         "night-cycle" to MyArtworkStyle.Moon,
@@ -94,5 +90,6 @@ object FakeMyData {
     )
 
     fun playlistArtworkStyle(playlistId: String): MyArtworkStyle =
-        playlistArtworkStyles.getValue(playlistId)
+        playlistArtworkStyles[playlistId]
+            ?: MyArtworkStyle.entries[(playlistId.hashCode() and Int.MAX_VALUE) % MyArtworkStyle.entries.size]
 }

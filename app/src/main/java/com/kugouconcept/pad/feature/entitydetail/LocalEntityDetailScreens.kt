@@ -22,6 +22,14 @@ import com.kugouconcept.pad.feature.localmusic.requestLocalTrackSongActions
 import com.kugouconcept.pad.feature.songaction.SongActionContext
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.playback.PlayerUiState
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
+
+private val localEntityAddSelectionPolicy = CollectionSelectionActionPolicy(
+    id = "local_entity_add_to_playlist",
+    actions = CollectionSelectionPolicies.local.actions.filter { action ->
+        action.id == CollectionSelectionActionId.AddTo
+    },
+)
 
 private val localArtistSortOptions = listOf(
     CollectionSortOption<LocalExternalTrack>("default", "默认", compareBy { 0 }),
@@ -39,6 +47,7 @@ fun LocalArtistSongsScreen(
     onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     var search by rememberSaveable { mutableStateOf(CollectionSearchState()) }
     var sortState by remember(detail.id) { mutableStateOf(CollectionSortState.create(localArtistSortOptions)) }
@@ -109,6 +118,7 @@ fun LocalArtistSongsScreen(
                 )
             },
         ),
+        onAddToPlaylist = onAddToPlaylist,
         modifier = modifier,
     )
 }
@@ -122,6 +132,7 @@ fun LocalAlbumSongsScreen(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var managing by rememberSaveable { mutableStateOf(false) }
@@ -158,6 +169,7 @@ fun LocalAlbumSongsScreen(
         onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
         showSearch = false,
         sortAction = null,
+        onAddToPlaylist = onAddToPlaylist,
         heroArtwork = true,
         modifier = modifier,
     )
@@ -187,13 +199,15 @@ private fun LocalSongsPage(
     onSelectionToggle: (String) -> Unit,
     showSearch: Boolean,
     sortAction: LibraryToolbarAction?,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier,
     heroArtwork: Boolean = false,
 ) {
     val queue = queueTracks.map(LocalExternalTrack::asPlaybackSong)
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
+        Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
             item("local-header") {
                 Row(Modifier.fillMaxWidth().heightIn(min = if (heroArtwork) 184.dp else 112.dp), verticalAlignment = Alignment.CenterVertically) {
                     LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
@@ -254,6 +268,23 @@ private fun LocalSongsPage(
                     },
                 )
             }
+        }
+        if (managing) {
+            LibrarySelectionActionBar(
+                policy = localEntityAddSelectionPolicy,
+                selectedCount = selectedIds.size,
+                onAction = { action ->
+                    if (action == CollectionSelectionActionId.AddTo) {
+                        PlaylistAddRequest.of(
+                            tracks.filter { it.id in selectedIds }.map(LocalExternalTrack::asPlaybackSong),
+                        )?.let {
+                            onAddToPlaylist(it)
+                            onManage()
+                        }
+                    }
+                },
+            )
+        }
         }
     }
 }

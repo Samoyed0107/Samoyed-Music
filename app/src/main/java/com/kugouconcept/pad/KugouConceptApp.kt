@@ -19,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kugouconcept.pad.core.design.KcpTheme
@@ -52,6 +53,10 @@ import com.kugouconcept.pad.feature.songaction.SongInformationSurface
 import com.kugouconcept.pad.feature.songaction.SongOverflowSurface
 import com.kugouconcept.pad.feature.songaction.dispatchSongAction
 import com.kugouconcept.pad.feature.songaction.songActionsFor
+import com.kugouconcept.pad.feature.playlist.NewPlaylistSurface
+import com.kugouconcept.pad.feature.playlist.PlaylistAddCoordinator
+import com.kugouconcept.pad.feature.playlist.PlaylistAddToSurface
+import com.kugouconcept.pad.feature.playlist.defaultStage1PlaylistLibraryState
 import com.kugouconcept.pad.playback.FakePlayerController
 
 @Composable
@@ -90,6 +95,10 @@ fun KugouConceptApp(
     var activeSongActionRequest by remember { mutableStateOf<SongActionRequest?>(null) }
     var activeSongInformation by remember { mutableStateOf<SongInformation?>(null) }
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
+    val playlistLibrary = remember { defaultStage1PlaylistLibraryState() }
+    val playlistAddCoordinator = remember { PlaylistAddCoordinator(playlistLibrary) }
+    var newPlaylistContext by remember { mutableStateOf<NewPlaylistContext?>(null) }
+    var newPlaylistName by remember { mutableStateOf("") }
     val videoController = remember { FakeVideoPlaybackController() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -148,6 +157,7 @@ fun KugouConceptApp(
                     accountSessionState = accountSessionController.state,
                     playerState = playerState,
                     favoriteState = favoriteState,
+                    playlistLibrary = playlistLibrary,
                     videoController = videoController,
                     onPlayerPlayQueue = playerController::playQueue,
                     onPlayerQueueNext = playerController::enqueueNext,
@@ -159,6 +169,11 @@ fun KugouConceptApp(
                     onPlayerMore = onPlayerMoreRequested,
                     onSongActionRequest = { request -> activeSongActionRequest = request },
                     onRemoveSongsFromPlaylistRequested = onRemoveSongsFromPlaylistRequested,
+                    onAddToPlaylist = playlistAddCoordinator::open,
+                    onCreatePlaylist = {
+                        newPlaylistName = ""
+                        newPlaylistContext = NewPlaylistContext.My
+                    },
                     onCollectionSearchActiveChange = { active ->
                         collectionSearchPresentation.report(currentRoute, active)
                     },
@@ -249,8 +264,53 @@ fun KugouConceptApp(
                     onDismiss = { pendingSongConfirmation = null },
                 )
             }
+
+            val windowWidthDp = LocalConfiguration.current.screenWidthDp
+            if (playlistAddCoordinator.isOpen && newPlaylistContext == null) {
+                val request = playlistAddCoordinator.activeRequest
+                if (request != null) {
+                    PlaylistAddToSurface(
+                        targets = playlistAddCoordinator.targets,
+                        selectedSongCount = request.songs.size,
+                        windowWidthDp = windowWidthDp,
+                        onTargetToggled = playlistAddCoordinator::toggleTarget,
+                        onCreatePlaylist = {
+                            newPlaylistName = ""
+                            newPlaylistContext = NewPlaylistContext.AddToPicker
+                        },
+                        onConfirm = { playlistAddCoordinator.submit() },
+                        onDismiss = playlistAddCoordinator::dismiss,
+                    )
+                }
+            }
+
+            newPlaylistContext?.let { context ->
+                NewPlaylistSurface(
+                    name = newPlaylistName,
+                    windowWidthDp = windowWidthDp,
+                    onNameChange = { newPlaylistName = it },
+                    onConfirm = {
+                        val created = playlistLibrary.createPlaylist(newPlaylistName)
+                            ?: return@NewPlaylistSurface
+                        if (context == NewPlaylistContext.AddToPicker) {
+                            playlistAddCoordinator.selectCreatedPlaylist(created.id)
+                        }
+                        newPlaylistContext = null
+                        newPlaylistName = ""
+                    },
+                    onDismiss = {
+                        newPlaylistContext = null
+                        newPlaylistName = ""
+                    },
+                )
+            }
         }
     }
+}
+
+private enum class NewPlaylistContext {
+    My,
+    AddToPicker,
 }
 
 internal fun shouldShowMiniPlayer(

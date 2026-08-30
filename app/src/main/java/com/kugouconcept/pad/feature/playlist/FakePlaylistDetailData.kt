@@ -86,6 +86,24 @@ object FakePlaylistDetailData {
 
     fun detail(playlistId: String?): PlaylistDetail? = detailsById[playlistId]
 
+    fun ownedDetail(
+        playlist: PlaylistSummary,
+        tracks: List<Song>,
+    ): PlaylistDetail {
+        val seed = positiveHash(playlist.id)
+        val staticDetail = detailsById[playlist.id]
+        return PlaylistDetail(
+            playlist = playlist,
+            creator = staticDetail?.creator ?: "夜雨听风",
+            description = playlist.description?.takeIf(String::isNotBlank)
+                ?: staticDetail?.description
+                ?: "把适合此刻的旋律收进同一段旅程。",
+            tags = staticDetail?.tags ?: tagGroups[seed % tagGroups.size],
+            tracks = tracks,
+            downloadCapabilities = tracks.map(::downloadCapabilityFor),
+        )
+    }
+
     private fun buildDetail(playlist: PlaylistSummary): PlaylistDetail {
         val seed = positiveHash(playlist.id)
         val trackCount = playlist.songCount ?: DEFAULT_DISCOVER_TRACK_COUNT

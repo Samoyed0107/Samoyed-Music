@@ -87,13 +87,13 @@ class RecentClosureTest {
     }
 
     @Test
-    fun stage1DoesNotClaimDownloadOrPlaylistWrites() {
+    fun stage1KeepsDownloadDeferredAndUsesSharedPlaylistWrites() {
         assertFalse(
             recentStage1SelectionPolicy.actions
                 .first { it.id == CollectionSelectionActionId.Download }
                 .available,
         )
-        assertFalse(
+        assertTrue(
             recentStage1SelectionPolicy.actions
                 .first { it.id == CollectionSelectionActionId.AddTo }
                 .available,

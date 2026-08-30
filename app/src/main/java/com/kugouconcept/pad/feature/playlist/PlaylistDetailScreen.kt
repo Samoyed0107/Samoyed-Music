@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,7 +29,6 @@ import com.kugouconcept.pad.core.common.KcpPage
 import com.kugouconcept.pad.core.design.KcpContentLane
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
-import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.CollectionAccess
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
@@ -82,6 +82,8 @@ fun PlaylistDetailScreen(
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     isSaved: Boolean = false,
     onToggleSaved: () -> Unit = {},
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
+    onRemoveFromPlaylist: (Collection<String>) -> Int = { 0 },
 ) {
     val context = LocalContext.current
     val capabilities = remember(detail.id, detail.playlist.writeOwnership) {
@@ -95,6 +97,11 @@ fun PlaylistDetailScreen(
     var sortPickerOpen by remember(detail.id) { mutableStateOf(false) }
     var selectionState by remember(detail.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var interactionState by remember(detail.id) { mutableStateOf(PlaylistInteractionState()) }
+
+    LaunchedEffect(detail.tracks) {
+        displayedTracks = detail.tracks
+        selectionState = selectionState.reconcile(detail.tracks.map(Song::id))
+    }
 
     val sortedTracks = sortCollectionItems(displayedTracks, sortState, sortOptions)
     val searchResults = filterCollectionSearchItems(playlistSearchItems(sortedTracks), searchState)
@@ -325,7 +332,8 @@ fun PlaylistDetailScreen(
                                     openDownload(PlaylistDownloadScope.Selection, selectedTracks)
                                 }
                                 CollectionSelectionActionId.AddTo -> {
-                                    interactionState = interactionState.openAddToPlaylist()
+                                    PlaylistAddRequest.of(selectedTracks)?.let(onAddToPlaylist)
+                                    selectionState = selectionState.exit()
                                 }
                                 CollectionSelectionActionId.RemoveFromPlaylist -> {
                                     if (capabilities.canRemoveFromSource) {
@@ -386,37 +394,17 @@ fun PlaylistDetailScreen(
                 )
             }
 
-            if (interactionState.surface == PlaylistInteractionSurface.AddToPlaylist) {
-                val targets = FakePlaylistCatalog.personalPlaylists.filterNot { playlist -> playlist.id == detail.id }
-                PlaylistAddToSurface(
-                    targets = targets,
-                    selectedTargetId = interactionState.selectedTargetPlaylistId,
-                    selectedSongCount = selectedTracks.size,
-                    windowWidthDp = windowWidthDp,
-                    onTargetSelected = { id -> interactionState = interactionState.selectTargetPlaylist(id) },
-                    onConfirm = {
-                        val target = targets.firstOrNull { playlist ->
-                            playlist.id == interactionState.selectedTargetPlaylistId
-                        } ?: return@PlaylistAddToSurface
-                        interactionState = interactionState.complete(
-                            "已选择 ${selectedTracks.size} 首，目标歌单：“${target.title}”",
-                        )
-                        selectionState = selectionState.exit()
-                    },
-                    onDismiss = { interactionState = interactionState.dismissSurface() },
-                )
-            }
-
             if (interactionState.surface == PlaylistInteractionSurface.ConfirmRemoval) {
                 PlaylistRemovalConfirmationSurface(
                     trackCount = interactionState.pendingRemovalIds.size,
                     windowWidthDp = windowWidthDp,
                     onConfirm = {
                         val removedIds = interactionState.pendingRemovalIds
+                        val removedCount = onRemoveFromPlaylist(removedIds)
                         displayedTracks = removeDisplayedPlaylistTracks(displayedTracks, removedIds)
                         selectionState = selectionState.exit()
                         interactionState = interactionState.complete(
-                            "已从当前展示歌单移除 ${removedIds.size} 首；全局播放队列保持不变",
+                            "已从当前歌单移除 $removedCount 首；全局播放队列保持不变",
                         )
                     },
                     onDismiss = { interactionState = interactionState.dismissSurface() },

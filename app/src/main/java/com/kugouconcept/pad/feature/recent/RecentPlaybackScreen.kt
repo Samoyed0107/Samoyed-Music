@@ -59,12 +59,12 @@ import com.kugouconcept.pad.feature.songaction.SongDownloadState
 import com.kugouconcept.pad.feature.songaction.SongSourceRemoval
 import com.kugouconcept.pad.feature.songaction.SongSourceRemovalKind
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 
 internal val recentStage1SelectionPolicy = CollectionSelectionPolicies.recent.copy(
     actions = CollectionSelectionPolicies.recent.actions.map { action ->
         when (action.id) {
-            CollectionSelectionActionId.Download,
-            CollectionSelectionActionId.AddTo -> action.copy(available = false)
+            CollectionSelectionActionId.Download -> action.copy(available = false)
             else -> action
         }
     },
@@ -84,6 +84,7 @@ fun RecentPlaybackScreen(
     onAlbumSelected: ((RecentAlbumEntry) -> Unit)? = null,
     onVideoSelected: ((RecentVideoEntry) -> Unit)? = null,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     var selectedCategory by rememberSaveable { mutableStateOf(RecentPlaybackCategory.Songs) }
     var songsState by remember(entries) { mutableStateOf(RecentSongsCollectionState(entries = entries)) }
@@ -142,6 +143,7 @@ fun RecentPlaybackScreen(
                         onRemoveHistoryEntry = { historyEntryId ->
                             songsState = songsState.removeHistoryEntries(listOf(historyEntryId))
                         },
+                        onAddToPlaylist = onAddToPlaylist,
                         modifier = Modifier.weight(1f),
                     )
                 } else {
@@ -170,6 +172,7 @@ private fun RecentSongsContent(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onRemoveHistoryEntry: (String) -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -271,6 +274,13 @@ private fun RecentSongsContent(
                             }
 
                             CollectionSelectionActionId.RemoveRecent -> onStateChange(state.requestRemoval())
+                            CollectionSelectionActionId.AddTo -> {
+                                val selected = state.sortedEntries
+                                    .filter { it.historyEntryId in selectedIds }
+                                    .map(RecentSongEntry::song)
+                                PlaylistAddRequest.of(selected)?.let(onAddToPlaylist)
+                                onStateChange(state.exitSelection())
+                            }
                             else -> Unit
                         }
                     },

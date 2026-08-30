@@ -23,6 +23,8 @@ import com.kugouconcept.pad.feature.player.ImmersiveLyricsScreen
 import com.kugouconcept.pad.feature.player.StandardPlayerScreen
 import com.kugouconcept.pad.feature.playlist.FakePlaylistDetailData
 import com.kugouconcept.pad.feature.playlist.PlaylistDetailScreen
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
+import com.kugouconcept.pad.feature.playlist.Stage1PlaylistLibraryState
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentPlaybackScreen
 import com.kugouconcept.pad.feature.search.SearchScreen
@@ -37,6 +39,7 @@ fun KcpNavHost(
     accountSessionState: AccountSessionState,
     playerState: PlayerUiState,
     favoriteState: FakeFavoriteUiState,
+    playlistLibrary: Stage1PlaylistLibraryState,
     videoController: FakeVideoPlaybackController,
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
@@ -48,6 +51,8 @@ fun KcpNavHost(
     onPlayerMore: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onRemoveSongsFromPlaylistRequested: (RemoveSongsFromPlaylistRequest) -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    onCreatePlaylist: () -> Unit,
     onCollectionSearchActiveChange: (Boolean) -> Unit,
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
@@ -80,6 +85,11 @@ fun KcpNavHost(
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
+                ownedPlaylists = playlistLibrary.ownedPlaylistSummaries,
+                savedPlaylists = favoriteState.savedPlaylists,
+                ownedPlaylistSort = playlistLibrary.selectedSort,
+                onOwnedPlaylistSortSelected = playlistLibrary::selectSort,
+                onCreatePlaylist = onCreatePlaylist,
                 onLoginRequested = onLoginRequested,
             )
         }
@@ -141,6 +151,7 @@ fun KcpNavHost(
                     navController.navigate(AppDestination.VideoPlayback.routeFor(video.id))
                 },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
                 entries = FakeRecentPlaybackData.songEntries,
             )
         }
@@ -163,6 +174,7 @@ fun KcpNavHost(
                     navController.navigate(AppDestination.VideoPlayback.routeFor(video.id))
                 },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
             )
         }
         composable(AppDestination.LocalDownload.route) {
@@ -179,6 +191,7 @@ fun KcpNavHost(
                     navController.navigate(AppDestination.LocalAlbumSongs.routeFor(album.id))
                 },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
             )
         }
         composable(AppDestination.Login.route) {
@@ -208,9 +221,13 @@ fun KcpNavHost(
             }
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
-            val detail = FakePlaylistDetailData.detail(
-                entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument),
-            )
+            val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
+            val ownedSummary = playlistId?.let(playlistLibrary::summary)
+            val detail = if (ownedSummary != null) {
+                FakePlaylistDetailData.ownedDetail(ownedSummary, playlistLibrary.songs(ownedSummary.id))
+            } else {
+                FakePlaylistDetailData.detail(playlistId)
+            }
             if (detail != null) {
                 PlaylistDetailScreen(
                     detail = detail,
@@ -222,6 +239,10 @@ fun KcpNavHost(
                     onSongActionRequest = onSongActionRequest,
                     onRemoveSongsFromPlaylistRequested = onRemoveSongsFromPlaylistRequested,
                     onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onRemoveFromPlaylist = { trackIds ->
+                        playlistLibrary.removeFromPlaylist(detail.id, trackIds)
+                    },
                     isSaved = favoriteState.isPlaylistSaved(detail.id),
                     onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
                 )
@@ -261,6 +282,7 @@ fun KcpNavHost(
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 isFavorite = favoriteState.isAlbumFavorite(detail.id),
                 onFavoriteToggle = { favoriteState.toggleAlbum(detail.asFavoriteAlbum()) },
+                onAddToPlaylist = onAddToPlaylist,
             )
         }
         composable(AppDestination.VideoPlayback.route) { entry ->
@@ -290,6 +312,7 @@ fun KcpNavHost(
                 detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onSongActionRequest,
                 { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
             )
         }
         composable(AppDestination.LocalAlbumSongs.route) { entry ->
@@ -297,6 +320,7 @@ fun KcpNavHost(
             if (detail == null) EntityNotFound(AppDestination.LocalAlbumSongs.label, navController::navigateUp) else LocalAlbumSongsScreen(
                 detail, playerState, navController::navigateUp, onPlayerPlayQueue, onPlayerPlayPause, onSongActionRequest,
                 { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onAddToPlaylist = onAddToPlaylist,
             )
         }
     }

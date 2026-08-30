@@ -19,6 +19,7 @@ import com.kugouconcept.pad.feature.songaction.SongActionContext
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.feature.songaction.SongDownloadState
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 
 @Composable
 fun AlbumDetailScreen(
@@ -32,6 +33,7 @@ fun AlbumDetailScreen(
     onVideoClick: (String) -> Unit,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var notice by remember { mutableStateOf<String?>(null) }
@@ -155,7 +157,8 @@ fun AlbumDetailScreen(
                                 notice = "已将 ${selectedSongs.size} 首加入下一首播放"
                             }
                             CollectionSelectionActionId.Download -> notice = "已选择 ${selectedSongs.size} 首歌曲下载"
-                            CollectionSelectionActionId.AddTo -> notice = "已选择 ${selectedSongs.size} 首歌曲添加到歌单"
+                            CollectionSelectionActionId.AddTo -> PlaylistAddRequest.of(selectedSongs)
+                                ?.let(onAddToPlaylist)
                             else -> Unit
                         }
                         selectionState = selectionState.exit()

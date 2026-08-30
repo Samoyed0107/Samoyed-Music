@@ -24,8 +24,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -53,12 +58,40 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.PlaylistSummary
+import com.kugouconcept.pad.core.model.PlaylistWriteOwnership
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.account.session.LoginRequest
+import com.kugouconcept.pad.feature.library.components.CollectionSortOption
+import com.kugouconcept.pad.feature.library.components.CollectionSortState
+import com.kugouconcept.pad.feature.library.components.LibrarySortPicker
+import com.kugouconcept.pad.feature.library.components.collectionPickerPresentation
+import com.kugouconcept.pad.feature.playlist.OwnedPlaylistSort
 
 private val FourColumnBreakpoint = 960.dp
 private val TwoColumnBreakpoint = 560.dp
+
+data class MyPlaylistSections(
+    val owned: List<PlaylistSummary>,
+    val saved: List<PlaylistSummary>,
+)
+
+fun myPlaylistSections(
+    ownedPlaylists: List<PlaylistSummary>,
+    savedPlaylists: List<PlaylistSummary>,
+): MyPlaylistSections = MyPlaylistSections(
+    owned = ownedPlaylists.filter { it.writeOwnership == PlaylistWriteOwnership.OwnedWritable },
+    saved = savedPlaylists.filter { it.writeOwnership != PlaylistWriteOwnership.OwnedWritable },
+)
+
+internal fun myOwnedPlaylistSortOptions(): List<CollectionSortOption<PlaylistSummary>> =
+    OwnedPlaylistSort.entries.map { sort ->
+        CollectionSortOption(
+            id = sort.optionId,
+            label = sort.label,
+            comparator = compareBy(PlaylistSummary::id),
+        )
+    }
 
 internal object MyDensity {
     val PageTopPadding = 4.dp
@@ -87,10 +120,20 @@ fun LibraryScreen(
     onMusicEntryClick: (AppDestination) -> Unit = {},
     onListeningRankClick: () -> Unit = {},
     onPlaylistClick: (PlaylistSummary) -> Unit = {},
+    ownedPlaylists: List<PlaylistSummary> = emptyList(),
+    savedPlaylists: List<PlaylistSummary> = emptyList(),
+    ownedPlaylistSort: OwnedPlaylistSort = OwnedPlaylistSort.RecentlyUpdated,
+    onOwnedPlaylistSortSelected: (OwnedPlaylistSort) -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
-    onSortPlaylists: () -> Unit = {},
     onLoginRequested: (LoginRequest) -> Unit = {},
 ) {
+    var sortExpanded by remember { mutableStateOf(false) }
+    val sortOptions = remember { myOwnedPlaylistSortOptions() }
+    val sortState = remember(ownedPlaylistSort) {
+        CollectionSortState.create(sortOptions, ownedPlaylistSort.optionId)
+    }
+    val pickerPresentation = collectionPickerPresentation(LocalConfiguration.current.screenWidthDp)
+    val sections = myPlaylistSections(ownedPlaylists, savedPlaylists)
     Box(modifier = modifier.fillMaxSize()) {
         MyAmbientBackground()
 
@@ -124,10 +167,10 @@ fun LibraryScreen(
                             onClick = onListeningRankClick,
                         )
                     }
-                    item(key = "playlists-heading") {
+                    item(key = "owned-playlists-heading") {
                         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
                         MySectionHeading(
-                            title = "我的歌单",
+                            title = "我创建的歌单",
                             actions = {
                                 PlaylistAction(
                                     label = "新建歌单",
@@ -137,16 +180,44 @@ fun LibraryScreen(
                                 PlaylistAction(
                                     label = "排序",
                                     graphic = MyGraphic.Sort,
-                                    onClick = onSortPlaylists,
+                                    onClick = { sortExpanded = !sortExpanded },
+                                    anchoredContent = {
+                                        LibrarySortPicker(
+                                            expanded = sortExpanded,
+                                            presentation = pickerPresentation,
+                                            state = sortState,
+                                            options = sortOptions,
+                                            onOptionSelected = { option ->
+                                                OwnedPlaylistSort.entries
+                                                    .firstOrNull { it.optionId == option.id }
+                                                    ?.let(onOwnedPlaylistSortSelected)
+                                                sortExpanded = false
+                                            },
+                                            onDismissRequest = { sortExpanded = false },
+                                        )
+                                    },
                                 )
                             },
                         )
                         Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
                     }
-                    item(key = "playlists") {
+                    item(key = "owned-playlists") {
                         PlaylistList(
-                            playlists = FakeMyData.playlists,
+                            playlists = sections.owned,
                             onPlaylistClick = onPlaylistClick,
+                            emptyMessage = "还没有创建歌单",
+                        )
+                    }
+                    item(key = "saved-playlists-heading") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        MySectionHeading(title = "我收藏的歌单")
+                        Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                    }
+                    item(key = "saved-playlists") {
+                        PlaylistList(
+                            playlists = sections.saved,
+                            onPlaylistClick = onPlaylistClick,
+                            emptyMessage = "还没有收藏歌单",
                         )
                     }
                 } else {
@@ -501,30 +572,34 @@ private fun PlaylistAction(
     label: String,
     graphic: MyGraphic,
     onClick: () -> Unit,
+    anchoredContent: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier = Modifier
-            .height(KcpDimensions.minimumTouchTarget)
-            .clip(RoundedCornerShape(KcpRadii.md))
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics {
-                role = Role.Button
-                contentDescription = label
-            }
-            .padding(horizontal = KcpSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-    ) {
-        MyGraphicIcon(
-            graphic = graphic,
-            tint = KcpTheme.colors.accent,
-            modifier = Modifier.size(19.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = KcpTheme.colors.accent,
-        )
+    Box {
+        Row(
+            modifier = Modifier
+                .height(KcpDimensions.minimumTouchTarget)
+                .clip(RoundedCornerShape(KcpRadii.md))
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = label
+                }
+                .padding(horizontal = KcpSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+        ) {
+            MyGraphicIcon(
+                graphic = graphic,
+                tint = KcpTheme.colors.accent,
+                modifier = Modifier.size(19.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = KcpTheme.colors.accent,
+            )
+        }
+        anchoredContent?.invoke()
     }
 }
 
@@ -532,6 +607,7 @@ private fun PlaylistAction(
 private fun PlaylistList(
     playlists: List<PlaylistSummary>,
     onPlaylistClick: (PlaylistSummary) -> Unit,
+    emptyMessage: String,
 ) {
     KcpGlassSurface(
         level = GlassLevel.Level1,
@@ -539,6 +615,14 @@ private fun PlaylistList(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
+            if (playlists.isEmpty()) {
+                Text(
+                    text = emptyMessage,
+                    modifier = Modifier.padding(KcpSpacing.md),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KcpTheme.colors.textSecondary,
+                )
+            }
             playlists.forEachIndexed { index, playlist ->
                 PlaylistRow(
                     playlist = playlist,

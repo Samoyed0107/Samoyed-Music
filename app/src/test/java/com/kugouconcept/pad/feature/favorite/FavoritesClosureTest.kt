@@ -53,7 +53,7 @@ class FavoritesClosureTest {
     }
 
     @Test
-    fun selectionPolicyIsPageSpecificAndNonPersistentActionsArePassive() {
+    fun selectionPolicyKeepsDownloadDeferredAndEnablesSharedPlaylistAdd() {
         assertEquals(
             listOf(
                 CollectionSelectionActionId.PlayNext,
@@ -68,7 +68,7 @@ class FavoritesClosureTest {
                 .first { it.id == CollectionSelectionActionId.Download }
                 .available,
         )
-        assertFalse(
+        assertTrue(
             favoriteStage1SelectionPolicy.actions
                 .first { it.id == CollectionSelectionActionId.AddTo }
                 .available,

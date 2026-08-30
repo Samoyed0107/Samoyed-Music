@@ -55,12 +55,12 @@ import com.kugouconcept.pad.feature.songaction.SongActionContext
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.feature.songaction.SongDownloadState
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 
 internal val favoriteStage1SelectionPolicy = CollectionSelectionPolicies.favorites.copy(
     actions = CollectionSelectionPolicies.favorites.actions.map { action ->
         when (action.id) {
-            CollectionSelectionActionId.Download,
-            CollectionSelectionActionId.AddTo -> action.copy(available = false)
+            CollectionSelectionActionId.Download -> action.copy(available = false)
 
             else -> action
         }
@@ -81,6 +81,7 @@ fun FavoritesScreen(
     onAlbumSelected: ((FavoriteAlbum) -> Unit)? = null,
     onVideoSelected: ((FavoriteVideo) -> Unit)? = null,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     val state = rememberFavoritesUiState()
     var songsState by remember { mutableStateOf(FavoriteSongsCollectionState()) }
@@ -162,6 +163,7 @@ fun FavoritesScreen(
                             onQueueNext = onQueueNext,
                             onPlayPause = onPlayPause,
                             onSongActionRequest = onSongActionRequest,
+                            onAddToPlaylist = onAddToPlaylist,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -194,6 +196,7 @@ private fun FavoriteSongsContent(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -290,6 +293,11 @@ private fun FavoriteSongsContent(
                             }
 
                             CollectionSelectionActionId.RemoveFavorite -> onStateChange(state.requestRemoval())
+                            CollectionSelectionActionId.AddTo -> {
+                                val selected = sortedSongs.filter { it.id in selectedIds }
+                                PlaylistAddRequest.of(selected)?.let(onAddToPlaylist)
+                                onStateChange(state.exitSelection())
+                            }
                             else -> Unit
                         }
                     },
