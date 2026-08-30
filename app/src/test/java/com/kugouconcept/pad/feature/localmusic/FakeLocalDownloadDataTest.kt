@@ -1,7 +1,6 @@
 package com.kugouconcept.pad.feature.localmusic
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,21 +73,15 @@ class FakeLocalDownloadDataTest {
     }
 
     @Test
-    fun pageActions_exposeOnlyScanAndRestoreWhileUpgradeQualityRemainsHidden() {
+    fun pageActions_exposeScanOnly() {
         assertEquals(
-            listOf(LocalPageActionId.ScanSongs, LocalPageActionId.RestoreSongs),
-            LocalPageActionPolicy.visibleActions.map { it.id },
+            listOf(LocalPageActionId.ScanSongs),
+            LocalPageActionPolicy.actions.map { it.id },
         )
         assertEquals(
-            listOf("扫描歌曲", "恢复歌曲"),
-            LocalPageActionPolicy.visibleActions.map { it.label },
+            listOf("扫描歌曲"),
+            LocalPageActionPolicy.actions.map { it.label },
         )
-
-        val upgradeQuality = LocalPageActionPolicy.actions.single {
-            it.id == LocalPageActionId.UpgradeQuality
-        }
-        assertEquals(LocalPageActionAvailability.DeferredHidden, upgradeQuality.availability)
-        assertFalse(upgradeQuality.isVisible)
     }
 
     @Test

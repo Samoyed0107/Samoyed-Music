@@ -43,7 +43,6 @@ fun LocalDownloadScreen(
     var selectedCategory by rememberSaveable { mutableStateOf(LocalMediaCategory.Songs) }
     var localTracks by remember { mutableStateOf(FakeLocalDownloadData.localTracks) }
     var downloadedTracks by remember { mutableStateOf(FakeLocalDownloadData.downloadedTracks) }
-    var excludedLocalTracks by remember { mutableStateOf(emptyList<LocalExternalTrack>()) }
     var searchState by remember { mutableStateOf(CollectionSearchState()) }
     var sortState by remember {
         mutableStateOf(CollectionSortState.create(localTrackSortOptions(LocalDownloadSection.Local)))
@@ -52,8 +51,7 @@ fun LocalDownloadScreen(
     var sortExpanded by remember { mutableStateOf(false) }
     var pageMoreExpanded by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<LocalConfirmationRequest?>(null) }
-    var restoreState by remember { mutableStateOf(LocalRestoreState()) }
-    var scanState by remember { mutableStateOf(LocalScanState()) }
+    var scanState by remember { mutableStateOf<LocalScanState>(LocalScanState.LastScanned()) }
     var operationNotice by remember { mutableStateOf<String?>(null) }
 
     val sourceTracks: List<LocalDownloadTrack> = when (selectedSection) {
@@ -79,8 +77,12 @@ fun LocalDownloadScreen(
         sortExpanded = false
     }
 
-    LaunchedEffect(scanState.phase) {
-        if (scanState.phase == LocalScanPhase.Scanning) {
+    fun startScan() {
+        scanState = scanState.start()
+    }
+
+    LaunchedEffect(scanState) {
+        if (scanState == LocalScanState.Scanning) {
             delay(900)
             scanState = scanState.complete()
         }
@@ -214,7 +216,7 @@ fun LocalDownloadScreen(
                 }
                 if (selectedSection == LocalDownloadSection.Local) {
                     Spacer(Modifier.height(KcpSpacing.xs))
-                    LocalScanStatus(scanState) { scanState = scanState.start() }
+                    LocalScanStatus(scanState, ::startScan)
                 }
             }
         }
@@ -225,9 +227,7 @@ fun LocalDownloadScreen(
             onAction = { action ->
                 pageMoreExpanded = false
                 when (action.id) {
-                    LocalPageActionId.ScanSongs -> scanState = scanState.start()
-                    LocalPageActionId.RestoreSongs -> restoreState = restoreState.open(excludedLocalTracks.map { it.id })
-                    LocalPageActionId.UpgradeQuality -> Unit
+                    LocalPageActionId.ScanSongs -> startScan()
                 }
             },
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 24.dp),
@@ -241,7 +241,6 @@ fun LocalDownloadScreen(
                     when (request.kind) {
                         LocalConfirmationKind.RemoveLocal -> {
                             val removed = localTracks.filter { it.id in request.trackIds }
-                            excludedLocalTracks = (excludedLocalTracks + removed).distinctBy { it.id }
                             localTracks = localTracks.filterNot { it.id in request.trackIds }
                             operationNotice = "已从本地音乐移除 ${removed.size} 首"
                         }
@@ -252,25 +251,6 @@ fun LocalDownloadScreen(
                     }
                     selectionState = selectionState.exit()
                     confirmation = null
-                },
-            )
-        }
-        if (restoreState.phase == LocalRestorePhase.Picking) {
-            LocalRestoreSurface(
-                tracks = excludedLocalTracks,
-                state = restoreState,
-                presentation = presentation,
-                onToggle = { restoreState = restoreState.toggle(it) },
-                onDismiss = { restoreState = restoreState.close() },
-                onRestore = {
-                    val restoredIds = restoreState.selectedTrackIds
-                    val restored = excludedLocalTracks.filter { it.id in restoredIds }
-                    val originalOrder = FakeLocalDownloadData.localTracks.mapIndexed { index, track -> track.id to index }.toMap()
-                    localTracks = (localTracks + restored).distinctBy { it.id }
-                        .sortedBy { originalOrder[it.id] ?: Int.MAX_VALUE }
-                    excludedLocalTracks = excludedLocalTracks.filterNot { it.id in restoredIds }
-                    restoreState = restoreState.complete()
-                    operationNotice = "已恢复 ${restored.size} 首到应用内本地音乐；未执行文件系统操作"
                 },
             )
         }

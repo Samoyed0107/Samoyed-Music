@@ -18,7 +18,6 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.feature.library.components.CollectionPickerPresentation
-import com.kugouconcept.pad.feature.library.components.LibrarySelectionMark
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,7 +31,7 @@ internal fun LocalPageMoreSurface(
     if (!expanded) return
     val content: @Composable () -> Unit = {
         LocalSurfaceTitle("本地音乐工具")
-        LocalPageActionPolicy.visibleActions.forEach { action ->
+        LocalPageActionPolicy.actions.forEach { action ->
             LocalActionRow(action.label, false) { onAction(action) }
         }
     }
@@ -76,52 +75,6 @@ internal fun LocalConfirmationSurface(
         ModalBottomSheet(onDismissRequest = onDismiss, containerColor = KcpTheme.colors.glassStrong) { content() }
     } else {
         LocalModal(onDismiss, if (presentation == CollectionPickerPresentation.AnchoredPopover) 480.dp else 520.dp, content)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun LocalRestoreSurface(
-    tracks: List<LocalExternalTrack>,
-    state: LocalRestoreState,
-    presentation: CollectionPickerPresentation,
-    onToggle: (String) -> Unit,
-    onDismiss: () -> Unit,
-    onRestore: () -> Unit,
-) {
-    val content: @Composable () -> Unit = {
-        Column(Modifier.padding(KcpSpacing.lg), verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
-            Text("恢复歌曲", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-            Text("仅恢复此前从应用内本地音乐移除、且当前仍可恢复的歌曲。", style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
-            if (tracks.isEmpty()) {
-                Text("暂无可恢复歌曲", modifier = Modifier.padding(vertical = KcpSpacing.xl), color = KcpTheme.colors.textSecondary)
-            } else {
-                tracks.forEach { track ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Checkbox) { onToggle(track.id) },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-                    ) {
-                        LibrarySelectionMark(track.id in state.selectedTrackIds, Modifier.size(20.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(track.title, color = KcpTheme.colors.textPrimary)
-                            Text("${track.artist} · ${track.album}", style = MaterialTheme.typography.bodySmall, color = KcpTheme.colors.textSecondary)
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("取消") }
-                Button(onClick = onRestore, enabled = state.selectedTrackIds.isNotEmpty()) {
-                    Text("恢复 ${state.selectedTrackIds.size} 首")
-                }
-            }
-        }
-    }
-    if (presentation == CollectionPickerPresentation.CompactBottomSheet) {
-        ModalBottomSheet(onDismissRequest = onDismiss, containerColor = KcpTheme.colors.glassStrong) { content() }
-    } else {
-        LocalModal(onDismiss, if (presentation == CollectionPickerPresentation.AnchoredPopover) 520.dp else 560.dp, content)
     }
 }
 

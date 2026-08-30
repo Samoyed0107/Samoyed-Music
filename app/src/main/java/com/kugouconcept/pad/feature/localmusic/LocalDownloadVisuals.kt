@@ -92,22 +92,26 @@ internal fun LocalScanStatus(presentation: LocalScanState, onScanSongs: () -> Un
                 Text("♫", color = KcpTheme.colors.accent)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        when (presentation.phase) {
-                            LocalScanPhase.LastScanned -> "本地音乐库上次扫描完成"
-                            LocalScanPhase.Scanning -> "正在扫描本地音乐库…"
-                            LocalScanPhase.Completed -> "本地音乐库扫描完成"
+                        when (presentation) {
+                            is LocalScanState.LastScanned -> "本地音乐来源扫描状态"
+                            LocalScanState.Scanning -> "正在模拟扫描本地音乐来源…"
+                            is LocalScanState.Completed -> "本地音乐来源扫描演示完成"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = KcpTheme.colors.textPrimary,
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        "已扫描 ${"%,d".format(presentation.scannedTrackCount)} 首歌曲，更新于 ${presentation.lastUpdatedLabel}",
+                        when (presentation) {
+                            LocalScanState.Scanning -> "Stage 1 仅演示${LocalScanPolicy.sourceDescription}，不读取设备存储"
+                            is LocalScanState.LastScanned -> "演示发现 ${"%,d".format(presentation.discoveredSongCount)} 首歌曲，状态更新于 ${presentation.lastUpdatedLabel}"
+                            is LocalScanState.Completed -> "演示发现 ${"%,d".format(presentation.discoveredSongCount)} 首歌曲，状态更新于 ${presentation.lastUpdatedLabel}"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = KcpTheme.colors.textSecondary,
                     )
                 }
-                if (!presentation.isScanning) {
+                if (presentation != LocalScanState.Scanning) {
                     LibraryCircleAction(LibraryIconGraphic.Refresh, "重新扫描歌曲", onScanSongs, glass = false)
                 }
             }

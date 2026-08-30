@@ -91,43 +91,20 @@ data class DownloadedKugouTrack(
 
 enum class LocalPageActionId {
     ScanSongs,
-    RestoreSongs,
-    UpgradeQuality,
-}
-
-enum class LocalPageActionAvailability {
-    Available,
-    DeferredHidden,
 }
 
 data class LocalPageAction(
     val id: LocalPageActionId,
     val label: String,
-    val availability: LocalPageActionAvailability,
-) {
-    val isVisible: Boolean get() = availability == LocalPageActionAvailability.Available
-}
+)
 
 object LocalPageActionPolicy {
     val actions = listOf(
         LocalPageAction(
             id = LocalPageActionId.ScanSongs,
             label = "扫描歌曲",
-            availability = LocalPageActionAvailability.Available,
-        ),
-        LocalPageAction(
-            id = LocalPageActionId.RestoreSongs,
-            label = "恢复歌曲",
-            availability = LocalPageActionAvailability.Available,
-        ),
-        LocalPageAction(
-            id = LocalPageActionId.UpgradeQuality,
-            label = "升级音质",
-            availability = LocalPageActionAvailability.DeferredHidden,
         ),
     )
-
-    val visibleActions: List<LocalPageAction> = actions.filter(LocalPageAction::isVisible)
 }
 
 data class LocalPlaybackRequest(
@@ -256,54 +233,39 @@ fun localTrackCollectionResult(
     )
 }
 
-enum class LocalScanPhase { LastScanned, Scanning, Completed }
-
-data class LocalScanState(
-    val phase: LocalScanPhase = LocalScanPhase.LastScanned,
-    val scannedTrackCount: Int = 4,
-    val lastUpdatedLabel: String = "1 分钟前",
-) {
-    val isScanning: Boolean get() = phase == LocalScanPhase.Scanning
-
-    fun start(): LocalScanState = copy(phase = LocalScanPhase.Scanning, lastUpdatedLabel = "正在扫描")
-
-    fun complete(): LocalScanState = copy(
-        phase = LocalScanPhase.Completed,
-        scannedTrackCount = scannedTrackCount + 2,
-        lastUpdatedLabel = "刚刚",
-    )
+object LocalScanPolicy {
+    const val sourceDescription = "用户可见的本地音乐来源"
+    const val isDeterministicFake = true
+    const val performsStorageAccess = false
+    const val mutatesPlayback = false
 }
 
-enum class LocalRestorePhase { Closed, Picking, Completed }
+sealed interface LocalScanState {
+    data class LastScanned(
+        val discoveredSongCount: Int = 4,
+        val lastUpdatedLabel: String = "1 分钟前",
+    ) : LocalScanState
 
-data class LocalRestoreState(
-    val phase: LocalRestorePhase = LocalRestorePhase.Closed,
-    val availableTrackIds: List<String> = emptyList(),
-    val selectedTrackIds: List<String> = emptyList(),
-) {
-    fun open(availableIds: List<String>): LocalRestoreState = copy(
-        phase = LocalRestorePhase.Picking,
-        availableTrackIds = availableIds.distinct(),
-        selectedTrackIds = emptyList(),
-    )
+    data object Scanning : LocalScanState
 
-    fun toggle(trackId: String): LocalRestoreState {
-        if (phase != LocalRestorePhase.Picking || trackId !in availableTrackIds) return this
-        return copy(
-            selectedTrackIds = if (trackId in selectedTrackIds) {
-                selectedTrackIds - trackId
-            } else {
-                selectedTrackIds + trackId
-            },
-        )
+    data class Completed(
+        val discoveredSongCount: Int = 6,
+        val lastUpdatedLabel: String = "刚刚",
+    ) : LocalScanState
+
+    fun start(): LocalScanState = when (this) {
+        Scanning -> this
+        is LastScanned,
+        is Completed,
+        -> Scanning
     }
 
-    fun complete(): LocalRestoreState = if (selectedTrackIds.isEmpty()) this else copy(
-        phase = LocalRestorePhase.Completed,
-        availableTrackIds = availableTrackIds - selectedTrackIds.toSet(),
-    )
-
-    fun close(): LocalRestoreState = LocalRestoreState()
+    fun complete(): LocalScanState = when (this) {
+        Scanning -> Completed()
+        is LastScanned,
+        is Completed,
+        -> this
+    }
 }
 
 enum class LocalConfirmationKind { RemoveLocal, DeleteDownload }

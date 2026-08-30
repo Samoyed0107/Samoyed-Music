@@ -1,5 +1,6 @@
 package com.kugouconcept.pad.feature.localmusic
 
+import com.kugouconcept.pad.playback.FakePlayerController
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
@@ -13,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class LocalDownloadInteractionTest {
     @Test
@@ -98,32 +100,65 @@ class LocalDownloadInteractionTest {
 
     @Test
     fun scanLifecycle_isExplicitAndDeterministic() {
-        val lastScanned = LocalScanState(scannedTrackCount = 4)
+        val lastScanned = LocalScanState.LastScanned(discoveredSongCount = 4)
         val scanning = lastScanned.start()
-        val completed = scanning.complete()
+        val completed = scanning.complete() as LocalScanState.Completed
+        val rescanning = completed.start()
+        val rescanned = rescanning.complete()
 
-        assertEquals(LocalScanPhase.LastScanned, lastScanned.phase)
-        assertEquals(LocalScanPhase.Scanning, scanning.phase)
-        assertTrue(scanning.isScanning)
-        assertEquals(LocalScanPhase.Completed, completed.phase)
-        assertEquals(6, completed.scannedTrackCount)
+        assertEquals(LocalScanState.Scanning, scanning)
+        assertEquals(scanning, scanning.start())
+        assertEquals(6, completed.discoveredSongCount)
         assertEquals("刚刚", completed.lastUpdatedLabel)
+        assertEquals(LocalScanState.Scanning, rescanning)
+        assertEquals(completed, rescanned)
+        assertEquals(lastScanned, lastScanned.complete())
+        assertEquals(LocalPageActionId.ScanSongs, LocalPageActionPolicy.actions.single().id)
     }
 
     @Test
-    fun restoreLifecycle_onlyCompletesWithExplicitSelection() {
-        val initial = LocalRestoreState()
-        val picking = initial.open(listOf("a", "b", "a"))
-        val unchanged = picking.complete()
-        val completed = picking.toggle("b").complete()
+    fun scanPolicy_isFakeLocalSourceOnlyAndDoesNotMutatePlayback() {
+        val controller = FakePlayerController(
+            queue = FakeLocalDownloadData.localTracks.map(LocalDownloadTrack::asPlaybackSong),
+            initialQueueIndex = 1,
+            initialPositionMs = 12_000L,
+            initiallyPlaying = true,
+        )
+        val playbackBeforeScan = controller.state
 
-        assertEquals(LocalRestorePhase.Picking, picking.phase)
-        assertEquals(listOf("a", "b"), picking.availableTrackIds)
-        assertEquals(picking, unchanged)
-        assertEquals(LocalRestorePhase.Completed, completed.phase)
-        assertEquals(listOf("b"), completed.selectedTrackIds)
-        assertEquals(listOf("a"), completed.availableTrackIds)
-        assertEquals(LocalRestoreState(), completed.close())
+        LocalScanState.LastScanned().start().complete()
+
+        assertEquals("用户可见的本地音乐来源", LocalScanPolicy.sourceDescription)
+        assertTrue(LocalScanPolicy.isDeterministicFake)
+        assertFalse(LocalScanPolicy.performsStorageAccess)
+        assertFalse(LocalScanPolicy.mutatesPlayback)
+        assertEquals(playbackBeforeScan, controller.state)
+    }
+
+    @Test
+    fun localFeature_hasNoRestoreFlowOrStorageApi() {
+        val localSource = File("src/main/java/com/kugouconcept/pad/feature/localmusic")
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .joinToString(separator = "\n") { it.readText() }
+
+        listOf("LocalRestore", "RestoreSongs", "恢复歌曲", "已恢复").forEach { forbidden ->
+            assertFalse(localSource.contains(forbidden))
+        }
+        listOf(
+            "MediaStore",
+            "ContentResolver",
+            "DocumentFile",
+            "ACTION_OPEN_DOCUMENT",
+            "ACTION_OPEN_DOCUMENT_TREE",
+            "READ_MEDIA_AUDIO",
+            "READ_EXTERNAL_STORAGE",
+            "MANAGE_EXTERNAL_STORAGE",
+            "Files.walk",
+            "walkTopDown",
+        ).forEach { forbidden ->
+            assertFalse(localSource.contains(forbidden))
+        }
     }
 
     @Test
