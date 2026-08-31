@@ -15,7 +15,6 @@ fun localTrackSongActionRequest(
     context: SongActionContext,
     anchor: SongOverflowAnchor? = null,
     onRemoveLocalConfirmed: (() -> Unit)? = null,
-    onDeleteDownloadConfirmed: (() -> Unit)? = null,
 ): SongActionRequest {
     val playbackSong = track.asPlaybackSong()
     return when (track) {
@@ -51,8 +50,7 @@ fun localTrackSongActionRequest(
                 favoriteSong = track.song,
                 playlistSong = track.song,
                 canAddToPlaylist = true,
-                downloadState = onDeleteDownloadConfirmed?.let(SongDownloadState::CompletedManaged)
-                    ?: SongDownloadState.Unsupported,
+                canDownload = true,
                 canShare = true,
             ),
             information = localSongInformation(
@@ -74,7 +72,6 @@ fun requestLocalTrackSongActions(
     context: SongActionContext,
     anchor: SongOverflowAnchor? = null,
     onRemoveLocalConfirmed: (() -> Unit)? = null,
-    onDeleteDownloadConfirmed: (() -> Unit)? = null,
     onSongActionRequest: (SongActionRequest) -> Unit,
 ) {
     onSongActionRequest(
@@ -83,7 +80,6 @@ fun requestLocalTrackSongActions(
             context = context,
             anchor = anchor,
             onRemoveLocalConfirmed = onRemoveLocalConfirmed,
-            onDeleteDownloadConfirmed = onDeleteDownloadConfirmed,
         ),
     )
 }

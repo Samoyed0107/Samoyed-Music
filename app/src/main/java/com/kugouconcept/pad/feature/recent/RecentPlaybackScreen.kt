@@ -26,6 +26,10 @@ import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
+import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
+import com.kugouconcept.pad.feature.localmusic.Stage1BatchDownloadConfirmation
+import com.kugouconcept.pad.feature.localmusic.Stage1DownloadPlan
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.LibraryCategoryTabs
@@ -61,10 +65,10 @@ import com.kugouconcept.pad.feature.songaction.SongSourceRemovalKind
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 
-internal val recentStage1SelectionPolicy = CollectionSelectionPolicies.recent.copy(
+internal fun recentStage1SelectionPolicy(downloadEnabled: Boolean) = CollectionSelectionPolicies.recent.copy(
     actions = CollectionSelectionPolicies.recent.actions.map { action ->
         when (action.id) {
-            CollectionSelectionActionId.Download -> action.copy(available = false)
+            CollectionSelectionActionId.Download -> action.copy(available = downloadEnabled)
             else -> action
         }
     },
@@ -78,6 +82,7 @@ fun RecentPlaybackScreen(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    downloadLibrary: Stage1DownloadLibraryState,
     onPlaylistSelected: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
     entries: List<RecentSongEntry> = FakeRecentPlaybackData.songEntries,
@@ -140,6 +145,12 @@ fun RecentPlaybackScreen(
                         onQueueNext = onQueueNext,
                         onPlayPause = onPlayPause,
                         onSongActionRequest = onSongActionRequest,
+                        downloadLibrary = downloadLibrary,
+                        onVideoClick = { videoId ->
+                            FakeEntityDetailCatalog.video(videoId)?.let { video ->
+                                onVideoSelected?.invoke(video)
+                            }
+                        },
                         onRemoveHistoryEntry = { historyEntryId ->
                             songsState = songsState.removeHistoryEntries(listOf(historyEntryId))
                         },
@@ -171,16 +182,35 @@ private fun RecentSongsContent(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    downloadLibrary: Stage1DownloadLibraryState,
+    onVideoClick: (String) -> Unit,
     onRemoveHistoryEntry: (String) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
         val results = state.searchResults
         val displayedEntries = state.displayedEntries
         val displayedQueue = displayedEntries.map(RecentSongEntry::song)
         val selectedIds = state.selection.selectedIds.toSet()
+        val selectedSongs = state.sortedEntries
+            .filter { it.historyEntryId in selectedIds }
+            .map(RecentSongEntry::song)
+        val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
+
+        pendingDownloadPlan?.let { pendingPlan ->
+            Stage1BatchDownloadConfirmation(
+                plan = pendingPlan,
+                onConfirm = {
+                    downloadLibrary.confirmDownloads(pendingPlan)
+                    pendingDownloadPlan = null
+                    onStateChange(state.exitSelection())
+                },
+                onDismiss = { pendingDownloadPlan = null },
+            )
+        }
 
         Column(Modifier.fillMaxSize()) {
             when {
@@ -254,6 +284,7 @@ private fun RecentSongsContent(
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
+                    onVideoClick = onVideoClick,
                     onRemoveHistoryEntry = onRemoveHistoryEntry,
                     modifier = Modifier.weight(1f),
                 )
@@ -261,7 +292,7 @@ private fun RecentSongsContent(
 
             if (state.selection.isActive) {
                 LibrarySelectionActionBar(
-                    policy = recentStage1SelectionPolicy,
+                    policy = recentStage1SelectionPolicy(downloadPlan.selectedCount > 0),
                     selectedCount = state.selection.selectedCount,
                     onAction = { action ->
                         when (action) {
@@ -274,11 +305,11 @@ private fun RecentSongsContent(
                             }
 
                             CollectionSelectionActionId.RemoveRecent -> onStateChange(state.requestRemoval())
+                            CollectionSelectionActionId.Download -> {
+                                pendingDownloadPlan = downloadPlan
+                            }
                             CollectionSelectionActionId.AddTo -> {
-                                val selected = state.sortedEntries
-                                    .filter { it.historyEntryId in selectedIds }
-                                    .map(RecentSongEntry::song)
-                                PlaylistAddRequest.of(selected)?.let(onAddToPlaylist)
+                                PlaylistAddRequest.of(selectedSongs)?.let(onAddToPlaylist)
                                 onStateChange(state.exitSelection())
                             }
                             else -> Unit
@@ -299,6 +330,7 @@ private fun RecentSongRows(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
     onRemoveHistoryEntry: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -338,7 +370,7 @@ private fun RecentSongRows(
                                     song = entry.song,
                                     context = SongActionContext.Recent,
                                     anchor = anchor,
-                                    downloadState = SongDownloadState.Available,
+                                    canDownload = true,
                                     sourceRemoval = SongSourceRemoval(
                                         kind = SongSourceRemovalKind.Recent,
                                         onConfirmed = { onRemoveHistoryEntry(entry.historyEntryId) },
@@ -346,6 +378,8 @@ private fun RecentSongRows(
                                 ),
                             )
                         },
+                        onMv = FakeEntityDetailCatalog.videoForSong(entry.song.id)
+                            ?.let { video -> ({ onVideoClick(video.id) }) },
                         selection = state.selection.takeIf { it.isActive }?.let { selection ->
                             LibrarySongRowSelection(
                                 selected = entry.historyEntryId in selection.selectedIds,

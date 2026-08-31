@@ -63,7 +63,7 @@ internal fun FavoriteBrowseContent(
                     LibraryVideoBrowseRow(
                         title = video.title,
                         artist = video.artist,
-                        durationLabel = video.durationMs?.let(::formatLibraryDuration),
+                        durationLabel = video.durationMs.takeIf { it > 0L }?.let(::formatLibraryDuration),
                         artworkIdentity = video.artworkIdentity,
                         onClick = onVideoSelected?.let { callback -> { callback(video) } },
                     )

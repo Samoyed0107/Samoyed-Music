@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,23 +32,25 @@ fun SingleVideoPlaybackScreen(
     onFullscreen: (String) -> Unit,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
+    onShare: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(video.id) { controller.prepare(video) }
     val state = controller.state
-    var notice by remember { mutableStateOf<String?>(null) }
     KcpPage(modifier, KcpContentLane.Default) {
         DetailAtmosphere(Modifier.matchParentSize())
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.sm)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack, glass = false)
-                LibraryCircleAction(LibraryIconGraphic.More, "视频更多操作", { notice = "暂无更多可用操作" }, glass = false)
             }
             Spacer(Modifier.height(KcpSpacing.xs))
             VideoFrame(
                 video = video,
                 state = state,
                 onToggle = controller::togglePlayPause,
+                onOpenQualityPicker = controller::openQualityPicker,
+                onDismissQualityPicker = controller::dismissQualityPicker,
+                onQualitySelected = controller::selectQuality,
                 onFullscreen = { onFullscreen(video.id) },
                 modifier = Modifier.fillMaxWidth().weight(1f).heightIn(min = 300.dp),
             )
@@ -58,7 +62,6 @@ fun SingleVideoPlaybackScreen(
                     Text("${video.title}  MV", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
                     Text("${video.artist}  ›", style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
                     Text("专辑 · ${video.album}", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
-                    DetailNotice(notice)
                 }
                 DetailAction(
                     if (isFavorite) "已收藏" else "收藏",
@@ -67,7 +70,7 @@ fun SingleVideoPlaybackScreen(
                     isFavorite,
                 )
                 Spacer(Modifier.width(KcpSpacing.md))
-                DetailAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪" })
+                DetailAction("分享", LibraryIconGraphic.Share, onShare)
             }
         }
     }
@@ -84,8 +87,8 @@ fun FullscreenVideoPlaybackScreen(
 ) {
     LaunchedEffect(video.id) { controller.prepare(video); controller.showControls() }
     val state = controller.state
-    LaunchedEffect(state.videoId, state.controlsVisible, state.isPlaying) {
-        if (state.controlsVisible && state.isPlaying) {
+    LaunchedEffect(state.videoId, state.controlsVisible, state.isPlaying, state.qualityPickerVisible) {
+        if (state.controlsVisible && state.isPlaying && !state.qualityPickerVisible) {
             delay(2_800L)
             controller.hideControls()
         }
@@ -107,7 +110,15 @@ fun FullscreenVideoPlaybackScreen(
                     contentAlignment = Alignment.Center,
                 ) { Text(if (isFavorite) "♥" else "♡", color = Color.White, style = MaterialTheme.typography.titleLarge) }
                 Spacer(Modifier.width(KcpSpacing.sm))
-                Box(Modifier.height(48.dp).clip(RoundedCornerShape(KcpRadii.md)).background(Color.White.copy(alpha = .12f)).padding(horizontal = KcpSpacing.md), contentAlignment = Alignment.Center) { Text("1080P", color = Color.White, style = MaterialTheme.typography.titleMedium) }
+                VideoQualityControl(
+                    qualities = state.availableQualities,
+                    selectedQuality = state.selectedQuality,
+                    pickerVisible = state.qualityPickerVisible,
+                    onOpenPicker = controller::openQualityPicker,
+                    onDismissPicker = controller::dismissQualityPicker,
+                    onQualitySelected = controller::selectQuality,
+                    tint = Color.White,
+                )
             }
             Box(Modifier.align(Alignment.Center).size(104.dp).clip(CircleShape).background(Color.Black.copy(alpha = .24f)), contentAlignment = Alignment.Center) {
                 LibraryIcon(if (state.isPlaying) LibraryIconGraphic.Pause else LibraryIconGraphic.Play, Color.White, Modifier.size(44.dp))
@@ -122,6 +133,9 @@ private fun VideoFrame(
     video: VideoDetail,
     state: VideoPlaybackUiState,
     onToggle: () -> Unit,
+    onOpenQualityPicker: () -> Unit,
+    onDismissQualityPicker: () -> Unit,
+    onQualitySelected: (VideoQuality) -> Unit,
     onFullscreen: () -> Unit,
     modifier: Modifier,
 ) {
@@ -133,7 +147,69 @@ private fun VideoFrame(
             Spacer(Modifier.width(KcpSpacing.lg))
             VideoProgress(video, state, Modifier.weight(1f), Color.White)
             Spacer(Modifier.width(KcpSpacing.lg))
+            VideoQualityControl(
+                qualities = state.availableQualities,
+                selectedQuality = state.selectedQuality,
+                pickerVisible = state.qualityPickerVisible,
+                onOpenPicker = onOpenQualityPicker,
+                onDismissPicker = onDismissQualityPicker,
+                onQualitySelected = onQualitySelected,
+                tint = Color.White,
+            )
+            if (state.availableQualities.isNotEmpty()) Spacer(Modifier.width(KcpSpacing.sm))
             Box(Modifier.size(48.dp).clickable(onClick = onFullscreen), contentAlignment = Alignment.Center) { Text("⛶", color = Color.White, style = MaterialTheme.typography.headlineMedium) }
+        }
+    }
+}
+
+@Composable
+private fun VideoQualityControl(
+    qualities: List<VideoQuality>,
+    selectedQuality: VideoQuality?,
+    pickerVisible: Boolean,
+    onOpenPicker: () -> Unit,
+    onDismissPicker: () -> Unit,
+    onQualitySelected: (VideoQuality) -> Unit,
+    tint: Color,
+) {
+    val contract = videoQualityPickerContract(qualities, selectedQuality)
+    if (contract.mode == VideoQualityControlMode.Hidden) return
+    val selected = requireNotNull(contract.selectedQuality)
+    Box {
+        val interaction = if (contract.mode == VideoQualityControlMode.Selectable) {
+            Modifier.clickable(onClick = onOpenPicker)
+        } else {
+            Modifier
+        }
+        Box(
+            Modifier
+                .height(40.dp)
+                .clip(RoundedCornerShape(KcpRadii.md))
+                .background(Color.White.copy(alpha = .12f))
+                .then(interaction)
+                .padding(horizontal = KcpSpacing.sm),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(selected.label, color = tint, style = MaterialTheme.typography.bodyMedium)
+        }
+        DropdownMenu(
+            expanded = pickerVisible && contract.mode == VideoQualityControlMode.Selectable,
+            onDismissRequest = onDismissPicker,
+        ) {
+            Text(
+                "当前清晰度",
+                modifier = Modifier.padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.xs),
+                style = MaterialTheme.typography.labelMedium,
+                color = KcpTheme.colors.textSecondary,
+            )
+            contract.options.asReversed().forEach { quality ->
+                DropdownMenuItem(
+                    text = { Text(if (quality == selected) "✓ ${quality.label}" else "  ${quality.label}") },
+                    onClick = {
+                        onQualitySelected(quality)
+                    },
+                )
+            }
         }
     }
 }

@@ -2,6 +2,7 @@ package com.kugouconcept.pad.feature.songaction
 
 import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 
 enum class SongActionId {
     PlayNext,
@@ -64,6 +65,7 @@ data class SongActionCapabilities(
     val favoriteSong: Song? = null,
     val playlistSong: Song? = null,
     val canAddToPlaylist: Boolean = false,
+    val canDownload: Boolean = false,
     val downloadState: SongDownloadState = SongDownloadState.Unsupported,
     val canShare: Boolean = true,
     val canShowInformation: Boolean = true,
@@ -153,35 +155,6 @@ data class SongActionRequest(
     val anchor: SongOverflowAnchor? = null,
     val sourceRemoval: SongSourceRemoval? = null,
 )
-
-data class AddSongsToPlaylistRequest(
-    val songIds: List<String>,
-) {
-    init {
-        require(songIds.isNotEmpty())
-        require(songIds.distinct().size == songIds.size)
-    }
-}
-
-data class DownloadSongsRequest(
-    val songIds: List<String>,
-) {
-    init {
-        require(songIds.isNotEmpty())
-        require(songIds.distinct().size == songIds.size)
-    }
-}
-
-data class RemoveSongsFromPlaylistRequest(
-    val playlistId: String,
-    val songIds: List<String>,
-) {
-    init {
-        require(playlistId.isNotBlank())
-        require(songIds.isNotEmpty())
-        require(songIds.distinct().size == songIds.size)
-    }
-}
 
 fun songActionsFor(
     request: SongActionRequest,
@@ -273,7 +246,7 @@ fun remoteSongActionRequest(
     context: SongActionContext,
     anchor: SongOverflowAnchor? = null,
     sourceRemoval: SongSourceRemoval? = null,
-    downloadState: SongDownloadState = SongDownloadState.Unsupported,
+    canDownload: Boolean = false,
 ): SongActionRequest = SongActionRequest(
     song = song,
     context = context,
@@ -281,7 +254,7 @@ fun remoteSongActionRequest(
         favoriteSong = song,
         playlistSong = song,
         canAddToPlaylist = true,
-        downloadState = downloadState,
+        canDownload = canDownload,
     ),
     information = remoteSongInformation(song),
     anchor = anchor,
@@ -356,8 +329,8 @@ private fun AudioQuality.informationLabel(): String = when (this) {
 data class SongActionHandlers(
     val onPlayNext: (Song) -> Unit,
     val onToggleFavorite: (Song) -> Unit,
-    val onAddToPlaylist: (AddSongsToPlaylistRequest) -> Unit,
-    val onDownload: (DownloadSongsRequest) -> Unit,
+    val onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    val onDownload: (Song) -> Unit,
     val onShare: (Song) -> Unit,
     val onShowInformation: (SongInformation) -> Unit,
     val onConfirmationRequired: (SongAction, () -> Unit) -> Unit,
@@ -380,9 +353,9 @@ fun dispatchSongAction(
         SongActionId.PlayNext -> handlers.onPlayNext(request.song)
         SongActionId.Favorite -> request.capabilities.favoriteSong?.let(handlers.onToggleFavorite)
         SongActionId.AddToPlaylist -> request.capabilities.playlistSong?.let { song ->
-            handlers.onAddToPlaylist(AddSongsToPlaylistRequest(listOf(song.id)))
+            handlers.onAddToPlaylist(PlaylistAddRequest.single(song))
         }
-        SongActionId.Download -> handlers.onDownload(DownloadSongsRequest(listOf(request.song.id)))
+        SongActionId.Download -> handlers.onDownload(request.song)
         SongActionId.Share -> handlers.onShare(request.song)
         SongActionId.SongInfo -> handlers.onShowInformation(request.information)
         SongActionId.DeleteDownload -> {

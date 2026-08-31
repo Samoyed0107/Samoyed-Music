@@ -7,8 +7,13 @@ import com.kugouconcept.pad.feature.library.components.CollectionSearchItem
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
 import com.kugouconcept.pad.feature.library.components.CollectionSortOption
 import com.kugouconcept.pad.feature.library.components.CollectionSortState
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionDefinition
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionPolicy
 import com.kugouconcept.pad.feature.library.components.filterCollectionSearchItems
 import com.kugouconcept.pad.feature.library.components.sortCollectionItems
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 enum class LocalDownloadSection(val label: String) {
     Local("本地"),
@@ -75,10 +80,10 @@ data class DownloadedKugouTrack(
     val song: Song,
     override val artworkStyle: LocalArtworkStyle,
     val downloadedQualityLabel: String,
-    val format: String,
-    val fileSizeLabel: String,
-    val downloadedTimeLabel: String,
-    val localLocation: String,
+    val format: String?,
+    val fileSizeLabel: String?,
+    val downloadedTimeLabel: String?,
+    val localLocation: String?,
 ) : LocalDownloadTrack {
     override val title: String get() = song.title
     override val artist: String get() = song.artist
@@ -130,6 +135,7 @@ data class LocalArtistCollection(
     val artist: String,
     val songCount: Int,
     val artworkStyle: LocalArtworkStyle,
+    val section: LocalDownloadSection = LocalDownloadSection.Local,
 )
 
 data class LocalAlbumCollection(
@@ -138,6 +144,7 @@ data class LocalAlbumCollection(
     val artist: String,
     val songCount: Int,
     val artworkStyle: LocalArtworkStyle,
+    val section: LocalDownloadSection = LocalDownloadSection.Local,
 )
 
 data class LocalBrowseCollectionPolicy(
@@ -150,35 +157,104 @@ data class LocalBrowseCollectionPolicy(
 val localArtistsBrowsePolicy = LocalBrowseCollectionPolicy()
 val localAlbumsBrowsePolicy = LocalBrowseCollectionPolicy()
 
-fun groupLocalArtists(tracks: List<LocalExternalTrack>): List<LocalArtistCollection> =
-    tracks.groupBy { it.artist.trim().ifEmpty { "未知歌手" } }
+fun groupLocalArtists(tracks: List<LocalDownloadTrack>): List<LocalArtistCollection> =
+    groupArtists(tracks, LocalDownloadSection.Local)
+
+fun groupDownloadedArtists(tracks: List<DownloadedKugouTrack>): List<LocalArtistCollection> =
+    groupArtists(tracks, LocalDownloadSection.Downloaded)
+
+private fun groupArtists(
+    tracks: List<LocalDownloadTrack>,
+    section: LocalDownloadSection,
+): List<LocalArtistCollection> =
+    tracks.groupBy { normalizedArtist(it.artist) }
         .map { (artist, groupedTracks) ->
             LocalArtistCollection(
-                id = "local-artist:$artist",
+                id = artistCollectionId(section, artist),
                 artist = artist,
                 songCount = groupedTracks.size,
                 artworkStyle = groupedTracks.first().artworkStyle,
+                section = section,
             )
         }
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER, LocalArtistCollection::artist))
 
-fun groupLocalAlbums(tracks: List<LocalExternalTrack>): List<LocalAlbumCollection> =
+fun groupLocalAlbums(tracks: List<LocalDownloadTrack>): List<LocalAlbumCollection> =
+    groupAlbums(tracks, LocalDownloadSection.Local)
+
+fun groupDownloadedAlbums(tracks: List<DownloadedKugouTrack>): List<LocalAlbumCollection> =
+    groupAlbums(tracks, LocalDownloadSection.Downloaded)
+
+private fun groupAlbums(
+    tracks: List<LocalDownloadTrack>,
+    section: LocalDownloadSection,
+): List<LocalAlbumCollection> =
     tracks.groupBy {
-        val album = it.album.trim().ifEmpty { "未知专辑" }
-        val artist = it.artist.trim().ifEmpty { "未知歌手" }
+        val album = normalizedAlbum(it.album)
+        val artist = normalizedArtist(it.artist)
         album to artist
     }.map { (identity, groupedTracks) ->
         LocalAlbumCollection(
-            id = "local-album:${identity.first}|${identity.second}",
+            id = albumCollectionId(section, identity.first, identity.second),
             album = identity.first,
             artist = identity.second,
             songCount = groupedTracks.size,
             artworkStyle = groupedTracks.first().artworkStyle,
+            section = section,
         )
     }.sortedWith(
         compareBy(String.CASE_INSENSITIVE_ORDER, LocalAlbumCollection::album)
             .thenBy(String.CASE_INSENSITIVE_ORDER, LocalAlbumCollection::artist),
     )
+
+fun tracksForArtistCollection(
+    collectionId: String,
+    tracks: List<LocalDownloadTrack>,
+    section: LocalDownloadSection,
+): List<LocalDownloadTrack> = tracks.filter { track ->
+    artistCollectionId(section, normalizedArtist(track.artist)) == collectionId
+}
+
+fun LocalDownloadTrack.sourceAwareAssetId(): String = when (this) {
+    is LocalExternalTrack -> "external:$id"
+    is DownloadedKugouTrack -> "managed-download:$id"
+}
+
+fun tracksForAlbumCollection(
+    collectionId: String,
+    tracks: List<LocalDownloadTrack>,
+    section: LocalDownloadSection,
+): List<LocalDownloadTrack> = tracks.filter { track ->
+    albumCollectionId(
+        section = section,
+        album = normalizedAlbum(track.album),
+        artist = normalizedArtist(track.artist),
+    ) == collectionId
+}
+
+fun artistCollectionId(section: LocalDownloadSection, artist: String): String =
+    stableCollectionId(
+        prefix = if (section == LocalDownloadSection.Local) "local-artist" else "download-artist",
+        identity = normalizedArtist(artist),
+    )
+
+fun albumCollectionId(section: LocalDownloadSection, album: String, artist: String): String =
+    stableCollectionId(
+        prefix = if (section == LocalDownloadSection.Local) "local-album" else "download-album",
+        identity = "${normalizedAlbum(album)}\u0000${normalizedArtist(artist)}",
+    )
+
+private fun normalizedArtist(artist: String): String = artist.trim().ifEmpty { "未知歌手" }
+
+private fun normalizedAlbum(album: String): String = album.trim().ifEmpty { "未知专辑" }
+
+private fun stableCollectionId(prefix: String, identity: String): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(identity.toByteArray(StandardCharsets.UTF_8))
+        .take(12)
+        .joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    return "$prefix-$digest"
+}
 
 fun localTrackSortOptions(section: LocalDownloadSection): List<CollectionSortOption<LocalDownloadTrack>> = listOf(
     CollectionSortOption(
@@ -232,6 +308,80 @@ fun localTrackCollectionResult(
         isExplicitNoResult = searchResults.isExplicitNoResult,
     )
 }
+
+enum class LocalSelectionDestructiveKind { RemoveExternalLocal, DeleteManagedDownload, MixedSources }
+
+data class LocalSelectionPlan(
+    val selectedTracks: List<LocalDownloadTrack>,
+    val playbackSongs: List<Song>,
+    val playlistSongs: List<Song>,
+    val externalTrackIds: List<String>,
+    val managedTrackIds: List<String>,
+    val destructiveKind: LocalSelectionDestructiveKind?,
+) {
+    val allPlaylistEligible: Boolean
+        get() = selectedTracks.isNotEmpty() && playlistSongs.size == selectedTracks.size
+}
+
+fun localSelectionPlan(tracks: Collection<LocalDownloadTrack>): LocalSelectionPlan {
+    val selected = tracks.distinctBy(LocalDownloadTrack::sourceAwareAssetId)
+    val external = selected.filterIsInstance<LocalExternalTrack>()
+    val managed = selected.filterIsInstance<DownloadedKugouTrack>()
+    val destructiveKind = when {
+        selected.isEmpty() -> null
+        external.size == selected.size -> LocalSelectionDestructiveKind.RemoveExternalLocal
+        managed.size == selected.size -> LocalSelectionDestructiveKind.DeleteManagedDownload
+        else -> LocalSelectionDestructiveKind.MixedSources
+    }
+    return LocalSelectionPlan(
+        selectedTracks = selected,
+        playbackSongs = selected.map(LocalDownloadTrack::asPlaybackSong),
+        playlistSongs = selected.mapNotNull { track ->
+            when (track) {
+                is LocalExternalTrack -> track.kugouSongMapping
+                is DownloadedKugouTrack -> track.song
+            }
+        },
+        externalTrackIds = external.map(LocalExternalTrack::id),
+        managedTrackIds = managed.map(DownloadedKugouTrack::id),
+        destructiveKind = destructiveKind,
+    )
+}
+
+fun localUnionSelectionPolicy(plan: LocalSelectionPlan): CollectionSelectionActionPolicy =
+    CollectionSelectionActionPolicy(
+        id = "local_union_songs",
+        actions = buildList {
+            add(CollectionSelectionActionDefinition(CollectionSelectionActionId.Play, "播放"))
+            add(CollectionSelectionActionDefinition(CollectionSelectionActionId.PlayNext, "下一首播放"))
+            add(
+                CollectionSelectionActionDefinition(
+                    CollectionSelectionActionId.AddTo,
+                    "添加到",
+                    available = plan.allPlaylistEligible,
+                ),
+            )
+            when (plan.destructiveKind) {
+                LocalSelectionDestructiveKind.RemoveExternalLocal -> add(
+                    CollectionSelectionActionDefinition(
+                        CollectionSelectionActionId.RemoveLocal,
+                        "移除",
+                        destructive = true,
+                    ),
+                )
+                LocalSelectionDestructiveKind.DeleteManagedDownload -> add(
+                    CollectionSelectionActionDefinition(
+                        CollectionSelectionActionId.DeleteDownload,
+                        "删除下载",
+                        destructive = true,
+                    ),
+                )
+                LocalSelectionDestructiveKind.MixedSources,
+                null,
+                -> Unit
+            }
+        },
+    )
 
 object LocalScanPolicy {
     const val sourceDescription = "用户可见的本地音乐来源"

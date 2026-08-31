@@ -24,6 +24,11 @@ import com.kugouconcept.pad.core.design.KcpContentLane
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
+import com.kugouconcept.pad.feature.entitydetail.asFavoriteVideo
+import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
+import com.kugouconcept.pad.feature.localmusic.Stage1BatchDownloadConfirmation
+import com.kugouconcept.pad.feature.localmusic.Stage1DownloadPlan
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.LibraryCategoryTabs
@@ -57,10 +62,10 @@ import com.kugouconcept.pad.feature.songaction.SongDownloadState
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 
-internal val favoriteStage1SelectionPolicy = CollectionSelectionPolicies.favorites.copy(
+internal fun favoriteStage1SelectionPolicy(downloadEnabled: Boolean) = CollectionSelectionPolicies.favorites.copy(
     actions = CollectionSelectionPolicies.favorites.actions.map { action ->
         when (action.id) {
-            CollectionSelectionActionId.Download -> action.copy(available = false)
+            CollectionSelectionActionId.Download -> action.copy(available = downloadEnabled)
 
             else -> action
         }
@@ -76,6 +81,7 @@ fun FavoritesScreen(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    downloadLibrary: Stage1DownloadLibraryState,
     modifier: Modifier = Modifier,
     onArtistSelected: ((FavoriteArtist) -> Unit)? = null,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)? = null,
@@ -163,6 +169,10 @@ fun FavoritesScreen(
                             onQueueNext = onQueueNext,
                             onPlayPause = onPlayPause,
                             onSongActionRequest = onSongActionRequest,
+                            downloadLibrary = downloadLibrary,
+                            onVideoClick = { videoId ->
+                                FakeEntityDetailCatalog.video(videoId)?.let { onVideoSelected?.invoke(it.asFavoriteVideo()) }
+                            },
                             onAddToPlaylist = onAddToPlaylist,
                             modifier = Modifier.weight(1f),
                         )
@@ -196,15 +206,32 @@ private fun FavoriteSongsContent(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    downloadLibrary: Stage1DownloadLibraryState,
+    onVideoClick: (String) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
         val results = state.searchResults(songs)
         val sortedSongs = state.sortedSongs(songs)
         val displayedSongs = state.displayedSongs(songs)
         val selectedIds = state.selection.selectedIds.toSet()
+        val selectedSongs = sortedSongs.filter { it.id in selectedIds }
+        val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
+
+        pendingDownloadPlan?.let { pendingPlan ->
+            Stage1BatchDownloadConfirmation(
+                plan = pendingPlan,
+                onConfirm = {
+                    downloadLibrary.confirmDownloads(pendingPlan)
+                    pendingDownloadPlan = null
+                    onStateChange(state.exitSelection())
+                },
+                onDismiss = { pendingDownloadPlan = null },
+            )
+        }
 
         Column(Modifier.fillMaxSize()) {
             when {
@@ -276,13 +303,14 @@ private fun FavoriteSongsContent(
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
+                    onVideoClick = onVideoClick,
                     modifier = Modifier.weight(1f),
                 )
             }
 
             if (state.selection.isActive) {
                 LibrarySelectionActionBar(
-                    policy = favoriteStage1SelectionPolicy,
+                    policy = favoriteStage1SelectionPolicy(downloadPlan.selectedCount > 0),
                     selectedCount = state.selection.selectedCount,
                     onAction = { action ->
                         when (action) {
@@ -293,9 +321,11 @@ private fun FavoriteSongsContent(
                             }
 
                             CollectionSelectionActionId.RemoveFavorite -> onStateChange(state.requestRemoval())
+                            CollectionSelectionActionId.Download -> {
+                                pendingDownloadPlan = downloadPlan
+                            }
                             CollectionSelectionActionId.AddTo -> {
-                                val selected = sortedSongs.filter { it.id in selectedIds }
-                                PlaylistAddRequest.of(selected)?.let(onAddToPlaylist)
+                                PlaylistAddRequest.of(selectedSongs)?.let(onAddToPlaylist)
                                 onStateChange(state.exitSelection())
                             }
                             else -> Unit
@@ -317,6 +347,7 @@ private fun FavoriteSongRows(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -355,10 +386,12 @@ private fun FavoriteSongRows(
                                     song = song,
                                     context = SongActionContext.Favorites,
                                     anchor = anchor,
-                                    downloadState = SongDownloadState.Available,
+                                    canDownload = true,
                                 ),
                             )
                         },
+                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)
+                            ?.let { video -> ({ onVideoClick(video.id) }) },
                         selection = state.selection.takeIf { it.isActive }?.let { selection ->
                             LibrarySongRowSelection(
                                 selected = song.id in selection.selectedIds,

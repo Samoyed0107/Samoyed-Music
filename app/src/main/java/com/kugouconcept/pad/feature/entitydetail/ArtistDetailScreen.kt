@@ -85,7 +85,7 @@ fun ArtistDetailScreen(
                                         song = song,
                                         context = SongActionContext.RemoteCatalog,
                                         anchor = anchor,
-                                        downloadState = SongDownloadState.Available,
+                                        canDownload = true,
                                     ),
                                 )
                             },

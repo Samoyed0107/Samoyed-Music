@@ -178,14 +178,6 @@ fun playlistDownloadOptions(
     }
 }
 
-fun removeDisplayedPlaylistTracks(
-    displayedTracks: List<Song>,
-    trackIds: Collection<String>,
-): List<Song> {
-    val removedIds = trackIds.toSet()
-    return displayedTracks.filterNot { track -> track.id in removedIds }
-}
-
 fun playlistSharePayload(detail: PlaylistDetail): PlaylistSharePayload {
     val temporaryLink = "https://example.invalid/kugouconcept/playlist/${detail.id}"
     return PlaylistSharePayload(

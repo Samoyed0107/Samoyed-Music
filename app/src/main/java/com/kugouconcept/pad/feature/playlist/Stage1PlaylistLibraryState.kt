@@ -109,7 +109,7 @@ class Stage1PlaylistLibraryState(
             title = title,
             createdAt = timestamp,
             updatedAt = timestamp,
-            description = "本机 Stage 1 歌单",
+            description = "我创建的歌单",
         )
         ownedById = LinkedHashMap(ownedById).apply { put(id, playlist) }
         membershipByPlaylistId = membershipByPlaylistId + (id to emptyList())

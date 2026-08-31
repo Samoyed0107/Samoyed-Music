@@ -57,6 +57,7 @@ fun SearchScreen(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -128,6 +129,7 @@ fun SearchScreen(
                         )
                     },
                     onSongActionRequest = onSongActionRequest,
+                    onVideoClick = onVideoClick,
                     modifier = Modifier.weight(1f),
                 )
 

@@ -4,28 +4,29 @@ import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.localmusic.FakeLocalDownloadData
+import com.kugouconcept.pad.feature.localmusic.DownloadedKugouTrack
+import com.kugouconcept.pad.feature.localmusic.LocalDownloadSection
+import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.localmusic.LocalArtworkStyle
 import com.kugouconcept.pad.feature.localmusic.LocalExternalTrack
+import com.kugouconcept.pad.feature.localmusic.groupDownloadedAlbums
+import com.kugouconcept.pad.feature.localmusic.groupDownloadedArtists
 import com.kugouconcept.pad.feature.localmusic.groupLocalAlbums
 import com.kugouconcept.pad.feature.localmusic.groupLocalArtists
+import com.kugouconcept.pad.feature.localmusic.tracksForAlbumCollection
+import com.kugouconcept.pad.feature.localmusic.tracksForArtistCollection
+import com.kugouconcept.pad.feature.localmusic.derivedLocalTracks
 import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
 import com.kugouconcept.pad.feature.favorite.FavoriteAlbum
 import com.kugouconcept.pad.feature.favorite.FavoriteArtist
 import com.kugouconcept.pad.feature.favorite.FavoriteVideo
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentAlbumEntry
-import com.kugouconcept.pad.feature.recent.RecentVideoEntry
 
 data class ArtistAlbumSummary(val id: String, val title: String, val year: String)
 
-data class VideoDetail(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val album: String,
-    val durationMs: Long,
-    val artworkIdentity: String,
-)
+typealias VideoDetail = com.kugouconcept.pad.core.model.VideoEntity
+typealias VideoQuality = com.kugouconcept.pad.core.model.VideoQuality
 
 data class ArtistDetail(
     val id: String,
@@ -47,14 +48,20 @@ data class AlbumDetail(
     val songs: List<Song>,
 )
 
-data class LocalArtistDetail(val id: String, val artist: String, val tracks: List<LocalExternalTrack>)
+data class LocalArtistDetail(
+    val id: String,
+    val artist: String,
+    val tracks: List<LocalDownloadTrack>,
+    val section: LocalDownloadSection = LocalDownloadSection.Local,
+)
 
 data class LocalAlbumDetail(
     val id: String,
     val title: String,
     val artist: String,
     val year: String,
-    val tracks: List<LocalExternalTrack>,
+    val tracks: List<LocalDownloadTrack>,
+    val section: LocalDownloadSection = LocalDownloadSection.Local,
 )
 
 fun ArtistDetail.asFavoriteArtist(): FavoriteArtist = FavoriteArtist(
@@ -71,13 +78,7 @@ fun AlbumDetail.asFavoriteAlbum(): FavoriteAlbum = FavoriteAlbum(
     artworkIdentity = id,
 )
 
-fun VideoDetail.asFavoriteVideo(): FavoriteVideo = FavoriteVideo(
-    id = id,
-    title = title,
-    artist = artist,
-    durationMs = durationMs,
-    artworkIdentity = artworkIdentity,
-)
+fun VideoDetail.asFavoriteVideo(): FavoriteVideo = this
 
 object FakeEntityDetailCatalog {
     const val ARTIST_LIN_LAN = "artist-lin-lan"
@@ -93,6 +94,8 @@ object FakeEntityDetailCatalog {
         album = "时差与回声",
         durationMs = 292_000L,
         artworkIdentity = "city-blue-hour",
+        ownedShareUrl = "https://www.kugou.com/mv/$VIDEO_NIGHT_TRAVEL",
+        availableQualities = listOf(VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
     )
 
     private val artistDetails = listOf(
@@ -166,8 +169,25 @@ object FakeEntityDetailCatalog {
 
     private val songVideos: Map<String, VideoDetail> = buildMap {
         put("linlan-003", nightTravel)
+        put(FakeFavoritesData.songs.first().id, FakeFavoritesData.videos.first())
+        put(FakeRecentPlaybackData.songEntries.first().song.id, FakeRecentPlaybackData.videoEntries.first())
         albumDetails.getValue(ALBUM_TIDES).songs.filter(Song::hasFakeVideo).forEach { song ->
-            put(song.id, VideoDetail("video-${song.id}", song.title, song.artist, song.album ?: "单曲", song.durationMs ?: 0L, "mv-${song.id}"))
+            put(
+                song.id,
+                VideoDetail(
+                    "video-${song.id}",
+                    song.title,
+                    song.artist,
+                    song.album ?: "单曲",
+                    song.durationMs ?: 0L,
+                    "mv-${song.id}",
+                    availableQualities = if (song.id.endsWith("003")) {
+                        listOf(VideoQuality.P1080)
+                    } else {
+                        listOf(VideoQuality.P720, VideoQuality.P1080)
+                    },
+                ),
+            )
         }
     }
 
@@ -190,21 +210,30 @@ object FakeEntityDetailCatalog {
         localTrack("local-november-006", "麦芽糖", "周杰伦", "十一月的萧邦", 243_000L, LocalArtworkStyle.Autumn, true),
     )
 
-    private val localTrackVideos: Map<String, VideoDetail> = (jayTracks + novemberTracks)
+    private val localTrackVideosBySongId: Map<String, VideoDetail> = (jayTracks + novemberTracks)
         .distinctBy(LocalExternalTrack::id)
         .filter { it.kugouSongMapping != null }
         .associate { track ->
-            track.id to VideoDetail(
-                id = "video-${track.id}",
+            val song = requireNotNull(track.kugouSongMapping)
+            song.id to VideoDetail(
+                id = "video-${song.id}",
                 title = track.title,
                 artist = track.artist,
                 album = track.album,
                 durationMs = track.durationMs,
                 artworkIdentity = "local-mv-${track.id}",
+                availableQualities = listOf(VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
             )
         }
 
-    private val videoDetails = (listOf(nightTravel) + songVideos.values + localTrackVideos.values)
+    private val canonicalSongVideos = songVideos + localTrackVideosBySongId
+
+    private val videoDetails = (
+        listOf(nightTravel) +
+            canonicalSongVideos.values +
+            FakeFavoritesData.videos +
+            FakeRecentPlaybackData.videoEntries
+        )
         .distinctBy(VideoDetail::id)
         .associateBy(VideoDetail::id)
 
@@ -221,23 +250,38 @@ object FakeEntityDetailCatalog {
         ?: FakeRecentPlaybackData.albumEntries.firstOrNull { it.id == id }?.let(::recentAlbumDetail)
 
     fun video(id: String?): VideoDetail? = videoDetails[id]
-        ?: FakeFavoritesData.videos.firstOrNull { it.id == id }?.let(::favoriteVideoDetail)
-        ?: FakeRecentPlaybackData.videoEntries.firstOrNull { it.id == id }?.let(::recentVideoDetail)
-    fun videoForSong(songId: String): VideoDetail? = songVideos[songId]
-    fun videoForLocalTrack(trackId: String): VideoDetail? = localTrackVideos[trackId]
-    fun localArtist(id: String?): LocalArtistDetail? = localArtists[id]
-        ?: groupLocalArtists(FakeLocalDownloadData.localTracks)
+    fun videoForSong(songId: String): VideoDetail? = canonicalSongVideos[songId]
+    fun allVideos(): List<VideoDetail> = videoDetails.values.toList()
+
+    fun localArtist(
+        id: String?,
+        tracks: List<LocalDownloadTrack> = derivedLocalTracks(
+            FakeLocalDownloadData.localTracks,
+            FakeLocalDownloadData.downloadedTracks,
+        ),
+    ): LocalArtistDetail? = localArtists[id]
+        ?: groupLocalArtists(tracks)
             .firstOrNull { it.id == id }
             ?.let { collection ->
                 LocalArtistDetail(
                     id = collection.id,
                     artist = collection.artist,
-                    tracks = FakeLocalDownloadData.localTracks.filter { it.artist == collection.artist },
+                    tracks = tracksForArtistCollection(
+                        collection.id,
+                        tracks,
+                        LocalDownloadSection.Local,
+                    ),
                 )
             }
 
-    fun localAlbum(id: String?): LocalAlbumDetail? = localAlbums[id]
-        ?: groupLocalAlbums(FakeLocalDownloadData.localTracks)
+    fun localAlbum(
+        id: String?,
+        tracks: List<LocalDownloadTrack> = derivedLocalTracks(
+            FakeLocalDownloadData.localTracks,
+            FakeLocalDownloadData.downloadedTracks,
+        ),
+    ): LocalAlbumDetail? = localAlbums[id]
+        ?: groupLocalAlbums(tracks)
             .firstOrNull { it.id == id }
             ?.let { collection ->
                 LocalAlbumDetail(
@@ -245,9 +289,45 @@ object FakeEntityDetailCatalog {
                     title = collection.album,
                     artist = collection.artist,
                     year = "本地元数据",
-                    tracks = FakeLocalDownloadData.localTracks.filter {
-                        it.album == collection.album && it.artist == collection.artist
-                    },
+                    tracks = tracksForAlbumCollection(
+                        collection.id,
+                        tracks,
+                        LocalDownloadSection.Local,
+                    ),
+                )
+            }
+
+    fun downloadArtist(id: String?, tracks: List<DownloadedKugouTrack>): LocalArtistDetail? =
+        groupDownloadedArtists(tracks)
+            .firstOrNull { it.id == id }
+            ?.let { collection ->
+                LocalArtistDetail(
+                    id = collection.id,
+                    artist = collection.artist,
+                    tracks = tracksForArtistCollection(
+                        collection.id,
+                        tracks,
+                        LocalDownloadSection.Downloaded,
+                    ),
+                    section = LocalDownloadSection.Downloaded,
+                )
+            }
+
+    fun downloadAlbum(id: String?, tracks: List<DownloadedKugouTrack>): LocalAlbumDetail? =
+        groupDownloadedAlbums(tracks)
+            .firstOrNull { it.id == id }
+            ?.let { collection ->
+                LocalAlbumDetail(
+                    id = collection.id,
+                    title = collection.album,
+                    artist = collection.artist,
+                    year = "已下载",
+                    tracks = tracksForAlbumCollection(
+                        collection.id,
+                        tracks,
+                        LocalDownloadSection.Downloaded,
+                    ),
+                    section = LocalDownloadSection.Downloaded,
                 )
             }
 
@@ -262,7 +342,7 @@ object FakeEntityDetailCatalog {
             songs = matchingSongs,
             albums = FakeFavoritesData.albums.filter { it.artist == artist.name }
                 .map { ArtistAlbumSummary(it.id, it.title, "年份未知") },
-            videos = FakeFavoritesData.videos.filter { it.artist == artist.name }.map(::favoriteVideoDetail),
+            videos = FakeFavoritesData.videos.filter { it.artist == artist.name },
             biography = "在这里查看歌手的歌曲、专辑与视频。",
         )
     }
@@ -292,24 +372,6 @@ object FakeEntityDetailCatalog {
                     song("$id-song-$number", "$title · 曲目$number", artist, title, 210_000L + number * 15_000L)
                 }
             }
-
-    private fun favoriteVideoDetail(video: FavoriteVideo): VideoDetail = VideoDetail(
-        id = video.id,
-        title = video.title,
-        artist = video.artist,
-        album = "收藏视频",
-        durationMs = video.durationMs ?: 0L,
-        artworkIdentity = video.artworkIdentity,
-    )
-
-    private fun recentVideoDetail(video: RecentVideoEntry): VideoDetail = VideoDetail(
-        id = video.id,
-        title = video.title,
-        artist = video.artist,
-        album = "最近播放 · 当前设备",
-        durationMs = 0L,
-        artworkIdentity = video.artworkIdentity,
-    )
 
     private fun song(
         id: String,

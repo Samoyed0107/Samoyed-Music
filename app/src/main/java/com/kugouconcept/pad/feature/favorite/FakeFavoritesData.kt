@@ -3,6 +3,8 @@ package com.kugouconcept.pad.feature.favorite
 import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.core.model.VideoEntity
+import com.kugouconcept.pad.core.model.VideoQuality
 
 data class FavoriteArtist(
     val id: String,
@@ -18,13 +20,7 @@ data class FavoriteAlbum(
     val artworkIdentity: String,
 )
 
-data class FavoriteVideo(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val durationMs: Long?,
-    val artworkIdentity: String,
-)
+typealias FavoriteVideo = VideoEntity
 
 object FakeFavoritesData {
     val songs: List<Song> = listOf(
@@ -111,10 +107,10 @@ object FakeFavoritesData {
     )
 
     val videos: List<FavoriteVideo> = listOf(
-        FavoriteVideo("favorite-video-wont-cry", "说好不哭", "周杰伦", 293_000L, "video-wont-cry"),
-        FavoriteVideo("favorite-video-bubble", "泡沫", "G.E.M. 邓紫棋", 331_000L, "video-bubble"),
-        FavoriteVideo("favorite-video-sunflower", "向日葵", "小霞", 275_000L, "video-sunflower"),
-        FavoriteVideo("favorite-video-lonely-warrior", "孤勇者", "陈奕迅", 282_000L, "video-lonely-warrior"),
+        favoriteVideo("favorite-video-wont-cry", "说好不哭", "周杰伦", 293_000L, "video-wont-cry", VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
+        favoriteVideo("favorite-video-bubble", "泡沫", "G.E.M. 邓紫棋", 331_000L, "video-bubble", VideoQuality.P720, VideoQuality.P1080),
+        favoriteVideo("favorite-video-sunflower", "向日葵", "小霞", 275_000L, "video-sunflower", VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
+        favoriteVideo("favorite-video-lonely-warrior", "孤勇者", "陈奕迅", 282_000L, "video-lonely-warrior", VideoQuality.P720, VideoQuality.P1080),
     )
 
     /** The approved package contains no Purchased catalog data; do not mirror Favorites into it. */
@@ -146,5 +142,22 @@ object FakeFavoritesData {
         durationMs = durationMs,
         quality = quality,
         playbackAccess = PlaybackAccess.Free,
+    )
+
+    private fun favoriteVideo(
+        id: String,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        artworkIdentity: String,
+        vararg qualities: VideoQuality,
+    ): FavoriteVideo = VideoEntity(
+        id = id,
+        title = title,
+        artist = artist,
+        album = "收藏视频",
+        durationMs = durationMs,
+        artworkIdentity = artworkIdentity,
+        availableQualities = qualities.toList(),
     )
 }

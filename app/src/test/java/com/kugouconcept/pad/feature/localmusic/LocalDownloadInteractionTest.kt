@@ -184,10 +184,11 @@ class LocalDownloadInteractionTest {
             isFavorite = false,
         ).map { it.id }
         val downloadedActions = songActionsFor(
-            localTrackSongActionRequest(
-                downloaded,
-                SongActionContext.DownloadCollection,
-                onDeleteDownloadConfirmed = {},
+            Stage1DownloadLibraryState(FakeLocalDownloadData.downloadedTracks).resolve(
+                localTrackSongActionRequest(
+                    downloaded,
+                    SongActionContext.DownloadCollection,
+                ),
             ),
             isFavorite = false,
         )
@@ -211,6 +212,19 @@ class LocalDownloadInteractionTest {
         assertTrue(SongActionId.DeleteDownload in downloadedIds)
         assertTrue(SongActionId.RemoveLocal !in downloadedIds)
         assertTrue(downloadedActions.none { "升级音质" in it.label })
+
+        val sameTextWithoutCanonicalMapping = mappedLocal.copy(
+            id = "same-text-without-canonical-mapping",
+            kugouSongMapping = null,
+        )
+        val sameTextIds = songActionsFor(
+            localTrackSongActionRequest(sameTextWithoutCanonicalMapping, SongActionContext.LocalLibrary),
+            isFavorite = false,
+        ).map { it.id }
+        assertEquals(mappedLocal.title, sameTextWithoutCanonicalMapping.title)
+        assertEquals(mappedLocal.artist, sameTextWithoutCanonicalMapping.artist)
+        assertFalse(SongActionId.Favorite in sameTextIds)
+        assertFalse(SongActionId.AddToPlaylist in sameTextIds)
     }
 
     @Test

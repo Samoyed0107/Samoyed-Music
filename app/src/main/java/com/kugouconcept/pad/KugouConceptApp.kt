@@ -1,6 +1,5 @@
 package com.kugouconcept.pad
 
-import android.content.Intent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +32,8 @@ import com.kugouconcept.pad.core.navigation.navigateToLogin
 import com.kugouconcept.pad.core.navigation.navigateToTopLevel
 import com.kugouconcept.pad.core.navigation.restoreAfterLogin
 import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.core.sharing.launchSystemShare
+import com.kugouconcept.pad.core.sharing.textSharePayload
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.account.session.AccountSessionController
 import com.kugouconcept.pad.feature.account.session.LoginRequest
@@ -41,9 +42,6 @@ import com.kugouconcept.pad.feature.entitydetail.FakeVideoPlaybackController
 import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
 import com.kugouconcept.pad.feature.player.queue.PlaybackQueueOverlay
 import com.kugouconcept.pad.feature.player.rememberFakeFavoriteUiState
-import com.kugouconcept.pad.feature.songaction.AddSongsToPlaylistRequest
-import com.kugouconcept.pad.feature.songaction.DownloadSongsRequest
-import com.kugouconcept.pad.feature.songaction.RemoveSongsFromPlaylistRequest
 import com.kugouconcept.pad.feature.songaction.SongAction
 import com.kugouconcept.pad.feature.songaction.SongActionConfirmationSurface
 import com.kugouconcept.pad.feature.songaction.SongActionHandlers
@@ -57,6 +55,8 @@ import com.kugouconcept.pad.feature.playlist.NewPlaylistSurface
 import com.kugouconcept.pad.feature.playlist.PlaylistAddCoordinator
 import com.kugouconcept.pad.feature.playlist.PlaylistAddToSurface
 import com.kugouconcept.pad.feature.playlist.defaultStage1PlaylistLibraryState
+import com.kugouconcept.pad.feature.localmusic.defaultStage1DownloadLibraryState
+import com.kugouconcept.pad.feature.localmusic.defaultStage1ExternalLocalLibraryState
 import com.kugouconcept.pad.playback.FakePlayerController
 
 @Composable
@@ -64,9 +64,6 @@ fun KugouConceptApp(
     onLoginRequested: (LoginRequest) -> Unit = {},
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
-    onAddSongsToPlaylistRequested: (AddSongsToPlaylistRequest) -> Unit = {},
-    onDownloadSongsRequested: (DownloadSongsRequest) -> Unit = {},
-    onRemoveSongsFromPlaylistRequested: (RemoveSongsFromPlaylistRequest) -> Unit = {},
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
     onLoginSuccess: () -> Unit = {},
 ) {
@@ -97,6 +94,8 @@ fun KugouConceptApp(
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
     val playlistLibrary = remember { defaultStage1PlaylistLibraryState() }
     val playlistAddCoordinator = remember { PlaylistAddCoordinator(playlistLibrary) }
+    val externalLocalLibrary = remember { defaultStage1ExternalLocalLibraryState() }
+    val downloadLibrary = remember { defaultStage1DownloadLibraryState() }
     var newPlaylistContext by remember { mutableStateOf<NewPlaylistContext?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
     val videoController = remember { FakeVideoPlaybackController() }
@@ -158,7 +157,19 @@ fun KugouConceptApp(
                     playerState = playerState,
                     favoriteState = favoriteState,
                     playlistLibrary = playlistLibrary,
+                    externalLocalLibrary = externalLocalLibrary,
+                    downloadLibrary = downloadLibrary,
                     videoController = videoController,
+                    onVideoShare = { video ->
+                        context.launchSystemShare(
+                            textSharePayload(
+                                title = video.title,
+                                creator = video.artist,
+                                chooserTitle = "分享视频",
+                                stableUrl = video.ownedShareUrl,
+                            ),
+                        )
+                    },
                     onPlayerPlayQueue = playerController::playQueue,
                     onPlayerQueueNext = playerController::enqueueNext,
                     onPlayerPlayPause = playerController::togglePlayPause,
@@ -168,7 +179,6 @@ fun KugouConceptApp(
                     onPlayerQueue = openQueue,
                     onPlayerMore = onPlayerMoreRequested,
                     onSongActionRequest = { request -> activeSongActionRequest = request },
-                    onRemoveSongsFromPlaylistRequested = onRemoveSongsFromPlaylistRequested,
                     onAddToPlaylist = playlistAddCoordinator::open,
                     onCreatePlaylist = {
                         newPlaylistName = ""
@@ -221,15 +231,16 @@ fun KugouConceptApp(
                             handlers = SongActionHandlers(
                                 onPlayNext = { playerController.enqueueNext(listOf(it)) },
                                 onToggleFavorite = favoriteState::toggle,
-                                onAddToPlaylist = onAddSongsToPlaylistRequested,
-                                onDownload = onDownloadSongsRequested,
+                                onAddToPlaylist = playlistAddCoordinator::open,
+                                onDownload = { song -> downloadLibrary.completeDownload(song) },
                                 onShare = { song ->
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, song.title)
-                                        putExtra(Intent.EXTRA_TEXT, "${song.title} · ${song.artist}")
-                                    }
-                                    context.startActivity(Intent.createChooser(shareIntent, "分享歌曲"))
+                                    context.launchSystemShare(
+                                        textSharePayload(
+                                            title = song.title,
+                                            creator = song.artist,
+                                            chooserTitle = "分享歌曲",
+                                        ),
+                                    )
                                 },
                                 onShowInformation = { activeSongInformation = it },
                                 onConfirmationRequired = { destructiveAction, onConfirmed ->

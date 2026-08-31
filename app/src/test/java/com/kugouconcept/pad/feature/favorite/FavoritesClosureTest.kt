@@ -1,6 +1,8 @@
 package com.kugouconcept.pad.feature.favorite
 
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
+import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -53,7 +55,10 @@ class FavoritesClosureTest {
     }
 
     @Test
-    fun selectionPolicyKeepsDownloadDeferredAndEnablesSharedPlaylistAdd() {
+    fun selectionPolicyKeepsDownloadEntryAvailableForHonestConfirmationState() {
+        val downloadLibrary = Stage1DownloadLibraryState(emptyList())
+        val selected = FakeFavoritesData.songs.take(2)
+        val enabledPolicy = favoriteStage1SelectionPolicy(downloadLibrary.planDownloads(selected).selectedCount > 0)
         assertEquals(
             listOf(
                 CollectionSelectionActionId.PlayNext,
@@ -61,18 +66,44 @@ class FavoritesClosureTest {
                 CollectionSelectionActionId.AddTo,
                 CollectionSelectionActionId.RemoveFavorite,
             ),
-            favoriteStage1SelectionPolicy.actions.map { it.id },
+            enabledPolicy.actions.map { it.id },
         )
-        assertFalse(
-            favoriteStage1SelectionPolicy.actions
+        assertTrue(
+            enabledPolicy.actions
                 .first { it.id == CollectionSelectionActionId.Download }
                 .available,
         )
         assertTrue(
-            favoriteStage1SelectionPolicy.actions
+            enabledPolicy.actions
                 .first { it.id == CollectionSelectionActionId.AddTo }
                 .available,
         )
+
+        downloadLibrary.completeDownloads(selected)
+        assertTrue(
+            favoriteStage1SelectionPolicy(downloadLibrary.planDownloads(selected).selectedCount > 0).actions
+                .first { it.id == CollectionSelectionActionId.Download }
+                .available,
+        )
+        assertTrue(downloadLibrary.planDownloads(selected).isAllDownloaded)
+    }
+
+    @Test
+    fun selectionDownloadAddsOnlyMissingWithoutChangingFavoritesOrPlayback() {
+        val sourceBefore = FakeFavoritesData.songs.toList()
+        val selected = sourceBefore.take(3)
+        val downloadLibrary = Stage1DownloadLibraryState(emptyList())
+        downloadLibrary.completeDownload(selected.first())
+        val player = FakePlayerController(sourceBefore, initialQueueIndex = 1, initiallyPlaying = true)
+        val playbackBefore = player.state
+
+        val plan = downloadLibrary.planDownloads(selected)
+        assertEquals(selected.drop(1).map { it.id }, plan.eligibleMissingSongs.map { it.id })
+        assertEquals(setOf(selected.first().id), downloadLibrary.managedSongIds)
+        assertEquals(2, downloadLibrary.confirmDownloads(plan))
+        assertEquals(selected.mapTo(linkedSetOf()) { it.id }, downloadLibrary.managedSongIds)
+        assertEquals(sourceBefore, FakeFavoritesData.songs)
+        assertEquals(playbackBefore, player.state)
     }
 
     @Test

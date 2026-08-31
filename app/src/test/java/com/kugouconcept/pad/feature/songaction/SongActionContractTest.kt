@@ -4,7 +4,11 @@ import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.localmusic.FakeLocalDownloadData
+import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
 import com.kugouconcept.pad.feature.localmusic.localTrackSongActionRequest
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
+import com.kugouconcept.pad.feature.playlist.PlaylistAddCoordinator
+import com.kugouconcept.pad.feature.playlist.defaultStage1PlaylistLibraryState
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
 import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.assertEquals
@@ -15,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SongActionContractTest {
+    private val downloads = Stage1DownloadLibraryState(FakeLocalDownloadData.downloadedTracks)
     private val song = Song(
         id = "song-action-1",
         hash = "hash-song-action-1",
@@ -29,10 +34,12 @@ class SongActionContractTest {
 
     @Test
     fun actionMatrix_isCapabilityDrivenForCanonicalContexts() {
-        val remote = remoteSongActionRequest(
-            song,
-            SongActionContext.RemoteCatalog,
-            downloadState = SongDownloadState.Available,
+        val remote = downloads.resolve(
+            remoteSongActionRequest(
+                song,
+                SongActionContext.RemoteCatalog,
+                canDownload = true,
+            ),
         )
         assertEquals(
             listOf(
@@ -120,15 +127,18 @@ class SongActionContractTest {
 
     @Test
     fun downloadAction_reflectsAvailableAndCompletedManagedState() {
-        val available = remoteSongActionRequest(
-            song,
-            SongActionContext.RemoteCatalog,
-            downloadState = SongDownloadState.Available,
+        val available = downloads.resolve(
+            remoteSongActionRequest(
+                song,
+                SongActionContext.RemoteCatalog,
+                canDownload = true,
+            ),
         )
-        val downloaded = localTrackSongActionRequest(
-            track = FakeLocalDownloadData.downloadedTracks.first(),
-            context = SongActionContext.DownloadCollection,
-            onDeleteDownloadConfirmed = {},
+        val downloaded = downloads.resolve(
+            localTrackSongActionRequest(
+                track = FakeLocalDownloadData.downloadedTracks.first(),
+                context = SongActionContext.DownloadCollection,
+            ),
         )
 
         assertNotNull(songActionsFor(available, false).find { it.id == SongActionId.Download && it.label == "下载" })
@@ -142,10 +152,11 @@ class SongActionContractTest {
 
     @Test
     fun destructiveConfirmationCopy_containsNoImplementationBoundaryLanguage() {
-        val downloaded = localTrackSongActionRequest(
-            track = FakeLocalDownloadData.downloadedTracks.first(),
-            context = SongActionContext.DownloadCollection,
-            onDeleteDownloadConfirmed = {},
+        val downloaded = downloads.resolve(
+            localTrackSongActionRequest(
+                track = FakeLocalDownloadData.downloadedTracks.first(),
+                context = SongActionContext.DownloadCollection,
+            ),
         )
         val local = localTrackSongActionRequest(
             track = FakeLocalDownloadData.localTracks.first(),
@@ -181,7 +192,7 @@ class SongActionContractTest {
     }
 
     @Test
-    fun addToPlaylist_usesPlaylistSongIndependentlyOfFavoriteSong() {
+    fun addToPlaylist_usesCanonicalRootCoordinatorAndPlaylistSongIndependentlyOfFavoriteSong() {
         val request = remoteSongActionRequest(song, SongActionContext.Search).let { remote ->
             remote.copy(
                 capabilities = remote.capabilities.copy(
@@ -190,7 +201,7 @@ class SongActionContractTest {
                 ),
             )
         }
-        var emitted: AddSongsToPlaylistRequest? = null
+        val coordinator = PlaylistAddCoordinator(defaultStage1PlaylistLibraryState())
         val action = songActionsFor(request, false).single { it.id == SongActionId.AddToPlaylist }
 
         dispatchSongAction(
@@ -199,11 +210,12 @@ class SongActionContractTest {
             handlers(
                 player = FakePlayerController(emptyList()),
                 favorites = FakeFavoriteUiState(),
-                onAdd = { emitted = it },
+                onAdd = coordinator::open,
             ),
         )
 
-        assertEquals(AddSongsToPlaylistRequest(listOf(song.id)), emitted)
+        assertEquals(listOf(song.id), coordinator.activeRequest?.songs?.map(Song::id))
+        assertTrue(coordinator.isOpen)
     }
 
     @Test
@@ -218,7 +230,7 @@ class SongActionContractTest {
     private fun handlers(
         player: FakePlayerController,
         favorites: FakeFavoriteUiState,
-        onAdd: (AddSongsToPlaylistRequest) -> Unit = {},
+        onAdd: (PlaylistAddRequest) -> Unit = {},
     ): SongActionHandlers = SongActionHandlers(
         onPlayNext = { player.enqueueNext(listOf(it)) },
         onToggleFavorite = favorites::toggle,

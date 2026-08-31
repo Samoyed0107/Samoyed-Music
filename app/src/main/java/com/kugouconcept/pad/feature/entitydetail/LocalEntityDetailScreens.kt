@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -16,25 +15,70 @@ import com.kugouconcept.pad.core.common.KcpPage
 import com.kugouconcept.pad.core.design.*
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.*
-import com.kugouconcept.pad.feature.localmusic.LocalExternalTrack
-import com.kugouconcept.pad.feature.localmusic.LocalArtwork
-import com.kugouconcept.pad.feature.localmusic.requestLocalTrackSongActions
+import com.kugouconcept.pad.feature.localmusic.*
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 import com.kugouconcept.pad.feature.songaction.SongActionContext
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.playback.PlayerUiState
-import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 
-private val localEntityAddSelectionPolicy = CollectionSelectionActionPolicy(
-    id = "local_entity_add_to_playlist",
-    actions = CollectionSelectionPolicies.local.actions.filter { action ->
-        action.id == CollectionSelectionActionId.AddTo
-    },
+internal val canonicalGroupedDetailToolbarLabels = listOf("搜索", "排序", "管理")
+
+internal fun groupedDetailSelectionPolicy(
+    section: LocalDownloadSection,
+    selectedTracks: List<LocalDownloadTrack>,
+): CollectionSelectionActionPolicy = if (section == LocalDownloadSection.Downloaded) {
+    CollectionSelectionPolicies.download
+} else {
+    localUnionSelectionPolicy(localSelectionPlan(selectedTracks))
+}
+
+private val groupedDetailSortOptions = listOf(
+    CollectionSortOption<LocalDownloadTrack>("default", "默认", compareBy { 0 }),
+    CollectionSortOption("title", "歌曲名 A-Z", compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }),
+    CollectionSortOption("title_descending", "歌曲名 Z-A", compareByDescending(LocalDownloadTrack::title)),
 )
 
-private val localArtistSortOptions = listOf(
-    CollectionSortOption<LocalExternalTrack>("default", "默认", compareBy { 0 }),
-    CollectionSortOption("title_descending", "歌曲 Z-A", compareByDescending(LocalExternalTrack::title)),
+internal data class LocalGroupedDetailScreenModel(
+    val title: String,
+    val subtitle: String,
+    val tracks: List<LocalDownloadTrack>,
+    val songActionContext: SongActionContext,
+    val showSearch: Boolean,
+    val heroArtwork: Boolean,
 )
+
+internal fun localArtistScreenModel(detail: LocalArtistDetail): LocalGroupedDetailScreenModel =
+    LocalGroupedDetailScreenModel(
+        title = detail.artist,
+        subtitle = if (detail.section == LocalDownloadSection.Downloaded) {
+            "下载歌手 · ${detail.tracks.size}首歌曲"
+        } else {
+            "本地歌手 · ${detail.tracks.size}首歌曲"
+        },
+        tracks = detail.tracks,
+        songActionContext = if (detail.section == LocalDownloadSection.Downloaded) {
+            SongActionContext.DownloadCollection
+        } else {
+            SongActionContext.LocalArtist
+        },
+        showSearch = true,
+        heroArtwork = false,
+    )
+
+internal fun localAlbumScreenModel(detail: LocalAlbumDetail): LocalGroupedDetailScreenModel =
+    LocalGroupedDetailScreenModel(
+        title = detail.title,
+        subtitle = "${detail.artist} · ${detail.year} · ${detail.tracks.size}首 · " +
+            if (detail.section == LocalDownloadSection.Downloaded) "下载" else "本地",
+        tracks = detail.tracks,
+        songActionContext = if (detail.section == LocalDownloadSection.Downloaded) {
+            SongActionContext.DownloadCollection
+        } else {
+            SongActionContext.LocalAlbum
+        },
+        showSearch = true,
+        heroArtwork = true,
+    )
 
 @Composable
 fun LocalArtistSongsScreen(
@@ -42,86 +86,23 @@ fun LocalArtistSongsScreen(
     playerState: PlayerUiState,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
+    onRemoveExternalTracks: (List<String>) -> Int,
+    onDeleteDownloadTracks: (List<String>) -> Int,
     modifier: Modifier = Modifier,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
-) {
-    var search by rememberSaveable { mutableStateOf(CollectionSearchState()) }
-    var sortState by remember(detail.id) { mutableStateOf(CollectionSortState.create(localArtistSortOptions)) }
-    var sortExpanded by remember { mutableStateOf(false) }
-    var managing by rememberSaveable { mutableStateOf(false) }
-    var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
-    val searchItems = detail.tracks.map { CollectionSearchItem(it.id, it.title, it.artist, it) }
-    val filtered = filterCollectionSearchItems(searchItems, search).items.map { it.item.value }
-    val visible = sortCollectionItems(filtered, sortState, localArtistSortOptions)
-    val sortPresentation = collectionPickerPresentation(LocalConfiguration.current.screenWidthDp)
-    LibraryCollectionSearchActivity(search.isActive, onCollectionSearchActiveChange)
-    LibraryCollectionBackHandler(
-        searchActive = search.isActive,
-        selectionActive = managing,
-        onCancelSearch = { search = search.cancel() },
-        onExitSelection = { managing = false; selectedIds = emptySet() },
-    )
-    LocalSongsPage(
-        title = detail.artist,
-        subtitle = "本地歌手 · ${detail.tracks.size}首歌曲",
-        tracks = visible,
-        queueTracks = detail.tracks,
-        playerState = playerState,
-        onBack = onBack,
-        onPlayQueue = onPlayQueue,
-        onPlayPause = onPlayPause,
-        onSongActionRequest = onSongActionRequest,
-        songActionContext = SongActionContext.LocalArtist,
-        onVideoClick = onVideoClick,
-        searchState = search,
-        onSearch = {
-            sortExpanded = false
-            search = search.activate()
-        },
-        onSearchChange = { search = search.updateQuery(it) },
-        onSearchCancel = { search = search.cancel() },
-        managing = managing,
-        selectedIds = selectedIds,
-        onManage = {
-            sortExpanded = false
-            managing = !managing
-            if (!managing) selectedIds = emptySet()
-        },
-        onToggleAll = {
-            selectedIds = if (selectedIds.containsAll(visible.map(LocalExternalTrack::id))) {
-                emptySet()
-            } else {
-                visible.mapTo(linkedSetOf(), LocalExternalTrack::id)
-            }
-        },
-        onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
-        showSearch = true,
-        sortAction = LibraryToolbarAction(
-            label = localArtistSortOptions.single { it.id == sortState.selectedOptionId }.label,
-            graphic = LibraryIconGraphic.Sort,
-            onClick = { sortExpanded = !sortExpanded },
-            triggerAnchoredContent = {
-                LibrarySortPicker(
-                    expanded = sortExpanded && !search.isActive && !managing,
-                    presentation = sortPresentation,
-                    state = sortState,
-                    options = localArtistSortOptions,
-                    onOptionSelected = { option ->
-                        sortState = sortState.select(option.id, localArtistSortOptions)
-                        sortExpanded = false
-                    },
-                    onDismissRequest = { sortExpanded = false },
-                )
-            },
-        ),
-        onAddToPlaylist = onAddToPlaylist,
-        modifier = modifier,
-    )
-}
+) = LocalGroupedSongsScreen(
+    model = localArtistScreenModel(detail), detailId = detail.id, section = detail.section,
+    playerState = playerState, onBack = onBack, onPlayQueue = onPlayQueue, onQueueNext = onQueueNext,
+    onPlayPause = onPlayPause, onSongActionRequest = onSongActionRequest, onVideoClick = onVideoClick,
+    onRemoveExternalTracks = onRemoveExternalTracks, onDeleteDownloadTracks = onDeleteDownloadTracks,
+    onCollectionSearchActiveChange = onCollectionSearchActiveChange, onAddToPlaylist = onAddToPlaylist,
+    modifier = modifier,
+)
 
 @Composable
 fun LocalAlbumSongsScreen(
@@ -129,162 +110,222 @@ fun LocalAlbumSongsScreen(
     playerState: PlayerUiState,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
+    onRemoveExternalTracks: (List<String>) -> Int,
+    onDeleteDownloadTracks: (List<String>) -> Int,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
+    onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
-) {
-    var managing by rememberSaveable { mutableStateOf(false) }
-    var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
-    LibraryCollectionBackHandler(
-        searchActive = false,
-        selectionActive = managing,
-        onCancelSearch = {},
-        onExitSelection = { managing = false; selectedIds = emptySet() },
-    )
-    LocalSongsPage(
-        title = detail.title,
-        subtitle = "${detail.artist} · ${detail.year} · ${detail.tracks.size}首 · 本地",
-        tracks = detail.tracks,
-        queueTracks = detail.tracks,
-        playerState = playerState,
-        onBack = onBack,
-        onPlayQueue = onPlayQueue,
-        onPlayPause = onPlayPause,
-        onSongActionRequest = onSongActionRequest,
-        songActionContext = SongActionContext.LocalAlbum,
-        onVideoClick = onVideoClick,
-        searchState = CollectionSearchState(), onSearch = {}, onSearchChange = {}, onSearchCancel = {},
-        managing = managing,
-        selectedIds = selectedIds,
-        onManage = { managing = !managing; if (!managing) selectedIds = emptySet() },
-        onToggleAll = {
-            selectedIds = if (selectedIds.containsAll(detail.tracks.map(LocalExternalTrack::id))) {
-                emptySet()
-            } else {
-                detail.tracks.mapTo(linkedSetOf(), LocalExternalTrack::id)
-            }
-        },
-        onSelectionToggle = { id -> selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id },
-        showSearch = false,
-        sortAction = null,
-        onAddToPlaylist = onAddToPlaylist,
-        heroArtwork = true,
-        modifier = modifier,
-    )
-}
+) = LocalGroupedSongsScreen(
+    model = localAlbumScreenModel(detail), detailId = detail.id, section = detail.section,
+    playerState = playerState, onBack = onBack, onPlayQueue = onPlayQueue, onQueueNext = onQueueNext,
+    onPlayPause = onPlayPause, onSongActionRequest = onSongActionRequest, onVideoClick = onVideoClick,
+    onRemoveExternalTracks = onRemoveExternalTracks, onDeleteDownloadTracks = onDeleteDownloadTracks,
+    onCollectionSearchActiveChange = onCollectionSearchActiveChange, onAddToPlaylist = onAddToPlaylist,
+    modifier = modifier,
+)
 
 @Composable
-private fun LocalSongsPage(
-    title: String,
-    subtitle: String,
-    tracks: List<LocalExternalTrack>,
-    queueTracks: List<LocalExternalTrack>,
+private fun LocalGroupedSongsScreen(
+    model: LocalGroupedDetailScreenModel,
+    detailId: String,
+    section: LocalDownloadSection,
     playerState: PlayerUiState,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
-    songActionContext: SongActionContext,
     onVideoClick: (String) -> Unit,
-    searchState: CollectionSearchState,
-    onSearch: () -> Unit,
-    onSearchChange: (String) -> Unit,
-    onSearchCancel: () -> Unit,
-    managing: Boolean,
-    selectedIds: Set<String>,
-    onManage: () -> Unit,
-    onToggleAll: () -> Unit,
-    onSelectionToggle: (String) -> Unit,
-    showSearch: Boolean,
-    sortAction: LibraryToolbarAction?,
+    onRemoveExternalTracks: (List<String>) -> Int,
+    onDeleteDownloadTracks: (List<String>) -> Int,
+    onCollectionSearchActiveChange: (Boolean) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier,
-    heroArtwork: Boolean = false,
 ) {
-    val queue = queueTracks.map(LocalExternalTrack::asPlaybackSong)
+    var search by remember(detailId) { mutableStateOf(CollectionSearchState()) }
+    var sortState by remember(detailId) { mutableStateOf(CollectionSortState.create(groupedDetailSortOptions)) }
+    var sortExpanded by remember(detailId) { mutableStateOf(false) }
+    var selection by remember(detailId) { mutableStateOf(CollectionSelectionState<String>()) }
+    var confirmation by remember(detailId) { mutableStateOf<LocalConfirmationRequest?>(null) }
+    var notice by remember(detailId) { mutableStateOf<String?>(null) }
+    val collection = localTrackCollectionResult(model.tracks, search, sortState, groupedDetailSortOptions)
+    val visibleTracks = collection.tracks
+    val selectedTracks = visibleTracks.filter { it.id in selection.selectedIds }
+    val selectedPlan = localSelectionPlan(selectedTracks)
+    val selectionPolicy = groupedDetailSelectionPolicy(section, selectedTracks)
+    val queue = visibleTracks.map(LocalDownloadTrack::asPlaybackSong)
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val sortPresentation = collectionPickerPresentation(widthDp)
+    val confirmationPresentation = collectionAdaptiveSurfacePresentation(widthDp)
+
+    LibraryCollectionSearchActivity(search.isActive, onCollectionSearchActiveChange)
+    LibraryCollectionBackHandler(
+        searchActive = search.isActive,
+        selectionActive = selection.isActive,
+        onCancelSearch = { search = search.cancel() },
+        onExitSelection = { selection = selection.exit() },
+    )
+    LaunchedEffect(visibleTracks.map(LocalDownloadTrack::id)) {
+        selection = selection.reconcile(visibleTracks.map(LocalDownloadTrack::id))
+    }
+
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
         Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
-            item("local-header") {
-                Row(Modifier.fillMaxWidth().heightIn(min = if (heroArtwork) 184.dp else 112.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
-                    Spacer(Modifier.width(KcpSpacing.xl))
-                    if (heroArtwork) { EntityArtwork(title, title, 148.dp); Spacer(Modifier.width(KcpSpacing.xxl)) }
-                    Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold); Text(subtitle, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary) }
-                    LibraryCircleAction(LibraryIconGraphic.More, "本地详情更多操作", onManage, glass = false)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = if (model.heroArtwork) 184.dp else 112.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
+                Spacer(Modifier.width(KcpSpacing.xl))
+                if (model.heroArtwork) {
+                    EntityArtwork(model.title, model.title, 148.dp)
+                    Spacer(Modifier.width(KcpSpacing.xxl))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(model.title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
+                    Text(model.subtitle, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
                 }
             }
-            item("local-toolbar") {
-                when {
-                    searchState.isActive -> LibraryScopedSearchBar(searchState, onSearchChange, onSearchCancel)
-                    managing -> LibrarySelectionHeader(
-                        selectedCount = selectedIds.size,
-                        allSelected = tracks.isNotEmpty() && selectedIds.containsAll(tracks.map(LocalExternalTrack::id)),
-                        onToggleAll = onToggleAll,
-                        onDone = onManage,
-                    )
-                    else -> LibraryListToolbar(
-                        queue.size,
-                        { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
-                        buildList {
-                            if (showSearch) {
-                                add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onSearch))
-                            }
-                            sortAction?.let(::add)
-                            add(LibraryToolbarAction("列表管理", LibraryIconGraphic.Manage, onManage))
-                        },
-                    )
-                }
-            }
-            item("local-columns") { DetailSongTableHeader() }
-            itemsIndexed(tracks, key = { _, track -> track.id }) { _, track ->
-                val queueIndex = queueTracks.indexOfFirst { it.id == track.id }
-                val song = track.asPlaybackSong()
-                val current = playerState.currentSong?.id == song.id
-                LibrarySongRow(
-                    rowNumber = queueIndex + 1,
-                    title = track.title,
-                    isCurrentSong = current,
-                    isPlaying = current && playerState.isPlaying,
-                    onRowPlayback = { if (queueIndex >= 0) dispatchCollectionSongRowPlayback(queue, queueIndex, playerState, onPlayQueue, onPlayPause) },
-                    onOverflow = { anchor ->
-                        requestLocalTrackSongActions(
-                            track = track,
-                            context = songActionContext,
-                            anchor = anchor,
-                            onSongActionRequest = onSongActionRequest,
-                        )
+            when {
+                search.isActive -> LibraryScopedSearchBar(search, { search = search.updateQuery(it) }, { search = search.cancel() })
+                selection.isActive -> LibrarySelectionHeader(
+                    selectedCount = selection.selectedCount,
+                    allSelected = visibleTracks.isNotEmpty() && selection.isAllSelected(visibleTracks.map(LocalDownloadTrack::id)),
+                    onToggleAll = {
+                        selection = if (selection.isAllSelected(visibleTracks.map(LocalDownloadTrack::id))) {
+                            selection.deselectAll()
+                        } else {
+                            selection.selectAll(visibleTracks.map(LocalDownloadTrack::id))
+                        }
                     },
-                    artwork = { LocalArtwork(track) },
-                    onMv = FakeEntityDetailCatalog.videoForLocalTrack(track.id)?.let { video -> ({ onVideoClick(video.id) }) },
-                    selection = if (managing) LibrarySongRowSelection(track.id in selectedIds) { onSelectionToggle(track.id) } else null,
-                    metadata = {
-                        LibraryMetadataCell(track.artist, Modifier.weight(1.2f))
-                        LibraryMetadataCell(track.album, Modifier.weight(1.5f))
-                        LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(.72f))
+                    onDone = { selection = selection.exit() },
+                )
+                else -> LibraryListToolbar(
+                    songCount = visibleTracks.size,
+                    onPlayAll = { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
+                    actions = listOf(
+                        LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
+                            sortExpanded = false
+                            search = search.activate()
+                        }),
+                        LibraryToolbarAction(
+                            "排序", LibraryIconGraphic.Sort, onClick = { sortExpanded = !sortExpanded },
+                            triggerAnchoredContent = {
+                                LibrarySortPicker(
+                                    expanded = sortExpanded && !search.isActive && !selection.isActive,
+                                    presentation = sortPresentation,
+                                    state = sortState,
+                                    options = groupedDetailSortOptions,
+                                    onOptionSelected = { option ->
+                                        sortState = sortState.select(option.id, groupedDetailSortOptions)
+                                        sortExpanded = false
+                                    },
+                                    onDismissRequest = { sortExpanded = false },
+                                )
+                            },
+                        ),
+                        LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onClick = {
+                            sortExpanded = false
+                            selection = selection.enter()
+                        }),
+                    ),
+                )
+            }
+            DetailSongTableHeader()
+            if (collection.isExplicitNoResult) {
+                LibrarySearchNoResults(search.query, Modifier.fillMaxWidth().weight(1f))
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
+                    itemsIndexed(visibleTracks, key = { _, track -> track.id }) { index, track ->
+                        val song = track.asPlaybackSong()
+                        val current = playerState.currentSong?.id == song.id
+                        LibrarySongRow(
+                            rowNumber = index + 1,
+                            title = track.title,
+                            titleMatchRanges = collection.titleMatches[track.id].orEmpty(),
+                            isCurrentSong = current,
+                            isPlaying = current && playerState.isPlaying,
+                            onRowPlayback = { dispatchCollectionSongRowPlayback(queue, index, playerState, onPlayQueue, onPlayPause) },
+                            onOverflow = { anchor ->
+                                requestLocalTrackSongActions(
+                                    track = track,
+                                    context = model.songActionContext,
+                                    anchor = anchor,
+                                    onRemoveLocalConfirmed = if (track is LocalExternalTrack) {
+                                        { onRemoveExternalTracks(listOf(track.id)) }
+                                    } else null,
+                                    onSongActionRequest = onSongActionRequest,
+                                )
+                            },
+                            artwork = { LocalArtwork(track) },
+                            onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
+                            selection = selection.takeIf { it.isActive }?.let {
+                                LibrarySongRowSelection(track.id in it.selectedIds) { selection = selection.toggle(track.id) }
+                            },
+                            metadata = {
+                                LibraryMetadataCell(track.artist, Modifier.weight(1.2f))
+                                LibraryMetadataCell(track.album, Modifier.weight(1.5f))
+                                LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(.72f))
+                            },
+                        )
+                    }
+                }
+            }
+            if (selection.isActive) {
+                LibrarySelectionActionBar(
+                    policy = selectionPolicy,
+                    selectedCount = selection.selectedCount,
+                    onAction = { action ->
+                        when (action) {
+                            CollectionSelectionActionId.Play -> selectedPlan.playbackSongs.takeIf { it.isNotEmpty() }
+                                ?.let { onPlayQueue(it, 0) }
+                            CollectionSelectionActionId.PlayNext -> selectedPlan.playbackSongs.takeIf { it.isNotEmpty() }
+                                ?.let(onQueueNext)
+                            CollectionSelectionActionId.AddTo -> PlaylistAddRequest.of(
+                                selectedPlan.playlistSongs.takeIf { selectedPlan.allPlaylistEligible }.orEmpty(),
+                            )?.let {
+                                onAddToPlaylist(it)
+                                selection = selection.exit()
+                            }
+                            CollectionSelectionActionId.RemoveLocal -> confirmation = localConfirmationRequest(
+                                LocalConfirmationKind.RemoveLocal,
+                                selectedTracks.filterIsInstance<LocalExternalTrack>(),
+                            )
+                            CollectionSelectionActionId.DeleteDownload -> confirmation = localConfirmationRequest(
+                                LocalConfirmationKind.DeleteDownload,
+                                selectedTracks.filterIsInstance<DownloadedKugouTrack>(),
+                            )
+                            else -> Unit
+                        }
                     },
                 )
             }
         }
-        if (managing) {
-            LibrarySelectionActionBar(
-                policy = localEntityAddSelectionPolicy,
-                selectedCount = selectedIds.size,
-                onAction = { action ->
-                    if (action == CollectionSelectionActionId.AddTo) {
-                        PlaylistAddRequest.of(
-                            tracks.filter { it.id in selectedIds }.map(LocalExternalTrack::asPlaybackSong),
-                        )?.let {
-                            onAddToPlaylist(it)
-                            onManage()
-                        }
+
+        confirmation?.let { request ->
+            LocalConfirmationSurface(
+                request = request,
+                presentation = confirmationPresentation,
+                onDismiss = { confirmation = null },
+                onConfirm = {
+                    val affected = when (request.kind) {
+                        LocalConfirmationKind.RemoveLocal -> onRemoveExternalTracks(request.trackIds)
+                        LocalConfirmationKind.DeleteDownload -> onDeleteDownloadTracks(request.trackIds)
                     }
+                    notice = when (request.kind) {
+                        LocalConfirmationKind.RemoveLocal -> "已从本地音乐移除 $affected 首"
+                        LocalConfirmationKind.DeleteDownload -> "已从下载列表移除 $affected 首"
+                    }
+                    selection = selection.exit()
+                    confirmation = null
                 },
             )
         }
-        }
+        notice?.let { LocalNoticeSurface(it) { notice = null } }
     }
 }

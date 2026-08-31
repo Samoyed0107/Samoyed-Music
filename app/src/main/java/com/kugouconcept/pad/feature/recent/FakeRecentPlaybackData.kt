@@ -6,6 +6,8 @@ import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.core.model.VideoEntity
+import com.kugouconcept.pad.core.model.VideoQuality
 import java.util.Locale
 
 enum class RecentPlaybackCategory(
@@ -50,13 +52,7 @@ data class RecentAlbumEntry(
     val artworkIdentity: String,
 )
 
-@Immutable
-data class RecentVideoEntry(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val artworkIdentity: String,
-)
+typealias RecentVideoEntry = VideoEntity
 
 object FakeRecentPlaybackData {
     const val pageTitle = "最近播放"
@@ -155,14 +151,14 @@ object FakeRecentPlaybackData {
     )
 
     val videoEntries: List<RecentVideoEntry> = listOf(
-        RecentVideoEntry("recent-video-god-syndrome", "神经病之歌[歌词版]", "言和、洛天依", "recent-video-artwork-01"),
-        RecentVideoEntry("recent-video-rain-live", "《那天下雨了 (Live)》", "周杰伦、林俊杰", "recent-video-artwork-02"),
-        RecentVideoEntry("recent-video-light-chaser", "追光者", "岑宁儿", "recent-video-artwork-03"),
-        RecentVideoEntry("recent-video-little-luck", "小幸运", "田馥甄", "recent-video-artwork-04"),
-        RecentVideoEntry("recent-video-rent", "租购", "薛之谦", "recent-video-artwork-05"),
-        RecentVideoEntry("recent-video-ascended-vibrations", "Ascended Vibrations", "Alan Walker", "recent-video-artwork-06"),
-        RecentVideoEntry("recent-video-fairy-tale", "童话镇 (Live)", "陈一发儿", "recent-video-artwork-07"),
-        RecentVideoEntry("recent-video-love-heaven", "假如爱有天意", "李健", "recent-video-artwork-08"),
+        recentVideo("recent-video-god-syndrome", "神经病之歌[歌词版]", "言和、洛天依", "recent-video-artwork-01", VideoQuality.P720),
+        recentVideo("recent-video-rain-live", "《那天下雨了 (Live)》", "周杰伦、林俊杰", "recent-video-artwork-02", VideoQuality.P720, VideoQuality.P1080),
+        recentVideo("recent-video-light-chaser", "追光者", "岑宁儿", "recent-video-artwork-03", VideoQuality.P1080),
+        recentVideo("recent-video-little-luck", "小幸运", "田馥甄", "recent-video-artwork-04", VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
+        recentVideo("recent-video-rent", "租购", "薛之谦", "recent-video-artwork-05", VideoQuality.P720, VideoQuality.P1080),
+        recentVideo("recent-video-ascended-vibrations", "Ascended Vibrations", "Alan Walker", "recent-video-artwork-06", VideoQuality.P1080, VideoQuality.P2K),
+        recentVideo("recent-video-fairy-tale", "童话镇 (Live)", "陈一发儿", "recent-video-artwork-07", VideoQuality.P720),
+        recentVideo("recent-video-love-heaven", "假如爱有天意", "李健", "recent-video-artwork-08", VideoQuality.P720, VideoQuality.P1080),
     )
 
     init {
@@ -196,6 +192,22 @@ object FakeRecentPlaybackData {
             ),
         )
     }
+
+    private fun recentVideo(
+        id: String,
+        title: String,
+        artist: String,
+        artworkIdentity: String,
+        vararg qualities: VideoQuality,
+    ): RecentVideoEntry = VideoEntity(
+        id = id,
+        title = title,
+        artist = artist,
+        album = "最近播放 · 当前设备",
+        durationMs = 0L,
+        artworkIdentity = artworkIdentity,
+        availableQualities = qualities.toList(),
+    )
 }
 
 internal data class RecentPlaybackRequest(

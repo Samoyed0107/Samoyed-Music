@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.common.KcpPage
 import com.kugouconcept.pad.core.design.KcpDimensions
+import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
 import com.kugouconcept.pad.core.design.KcpIcon
 import com.kugouconcept.pad.core.design.KcpIconGraphic
 import com.kugouconcept.pad.core.design.KcpRadii
@@ -95,6 +96,7 @@ fun DiscoverScreen(
     onHeroClick: (DiscoverTarget) -> Unit = {},
     onRecommendedSongClick: (Int) -> Unit = {},
     onSongActionRequest: (SongActionRequest) -> Unit = {},
+    onVideoClick: (String) -> Unit = {},
     onPlaylistClick: (PlaylistSummary) -> Unit = {},
     onSeeMore: () -> Unit = {},
 ) {
@@ -131,6 +133,7 @@ fun DiscoverScreen(
                         songs = FakeDiscoverData.todaySongs,
                         onSongClick = onRecommendedSongClick,
                         onOverflow = onSongActionRequest,
+                        onVideoClick = onVideoClick,
                     )
                 }
                 item(key = "for-you-gap") {
@@ -464,6 +467,7 @@ private fun TodayRecommendations(
     songs: List<Song>,
     onSongClick: (Int) -> Unit,
     onOverflow: (SongActionRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val indexedSongs = songs.withIndex().toList()
@@ -483,6 +487,8 @@ private fun TodayRecommendations(
                                 song = indexedSong.value,
                                 onClick = { onSongClick(indexedSong.index) },
                                 onOverflow = onOverflow,
+                                onMv = FakeEntityDetailCatalog.videoForSong(indexedSong.value.id)
+                                    ?.let { video -> ({ onVideoClick(video.id) }) },
                             )
                         }
                     }
@@ -495,6 +501,8 @@ private fun TodayRecommendations(
                         song = indexedSong.value,
                         onClick = { onSongClick(indexedSong.index) },
                         onOverflow = onOverflow,
+                        onMv = FakeEntityDetailCatalog.videoForSong(indexedSong.value.id)
+                            ?.let { video -> ({ onVideoClick(video.id) }) },
                     )
                 }
             }
@@ -507,6 +515,7 @@ private fun RecommendedSongRow(
     song: Song,
     onClick: () -> Unit,
     onOverflow: (SongActionRequest) -> Unit,
+    onMv: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     var overflowAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
@@ -527,7 +536,10 @@ private fun RecommendedSongRow(
                 .align(Alignment.Center)
                 .clip(RoundedCornerShape(KcpRadii.sm))
                 .background(KcpTheme.colors.surface.copy(alpha = 0.38f))
-                .padding(start = KcpSpacing.xxs, end = KcpDimensions.minimumTouchTarget),
+                .padding(
+                    start = KcpSpacing.xxs,
+                    end = if (onMv == null) KcpDimensions.minimumTouchTarget else KcpDimensions.minimumTouchTarget * 2,
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
         ) {
@@ -555,41 +567,58 @@ private fun RecommendedSongRow(
                 color = KcpTheme.colors.textSecondary,
             )
         }
-        Box(
+        Row(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .size(KcpDimensions.minimumTouchTarget)
-                .clip(CircleShape)
-                .onGloballyPositioned { coordinates ->
-                    val bounds = coordinates.boundsInWindow()
-                    overflowAnchor = SongOverflowAnchor(
-                        bounds.left.roundToInt(),
-                        bounds.top.roundToInt(),
-                        bounds.right.roundToInt(),
-                        bounds.bottom.roundToInt(),
-                    )
-                }
-                .clickable(role = Role.Button) {
-                    onOverflow(
-                        remoteSongActionRequest(
-                            song = song,
-                            context = SongActionContext.RemoteCatalog,
-                            anchor = overflowAnchor,
-                            downloadState = SongDownloadState.Available,
-                        ),
-                    )
-                }
-                .semantics {
-                    role = Role.Button
-                    contentDescription = "${song.title}的更多操作"
-                },
-            contentAlignment = Alignment.Center,
+                .height(KcpDimensions.minimumTouchTarget),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            KcpIcon(
-                graphic = KcpIconGraphic.More,
-                tint = KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(20.dp),
-            )
+            onMv?.let { callback ->
+                Box(
+                    Modifier
+                        .size(KcpDimensions.minimumTouchTarget)
+                        .clickable(role = Role.Button, onClick = callback)
+                        .semantics { contentDescription = "播放${song.title}的MV" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("MV", color = KcpTheme.colors.accent, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(KcpDimensions.minimumTouchTarget)
+                    .clip(CircleShape)
+                    .onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.boundsInWindow()
+                        overflowAnchor = SongOverflowAnchor(
+                            bounds.left.roundToInt(),
+                            bounds.top.roundToInt(),
+                            bounds.right.roundToInt(),
+                            bounds.bottom.roundToInt(),
+                        )
+                    }
+                    .clickable(role = Role.Button) {
+                        onOverflow(
+                            remoteSongActionRequest(
+                                song = song,
+                                context = SongActionContext.RemoteCatalog,
+                                anchor = overflowAnchor,
+                                canDownload = true,
+                            ),
+                        )
+                    }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "${song.title}的更多操作"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                KcpIcon(
+                    graphic = KcpIconGraphic.More,
+                    tint = KcpTheme.colors.textSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }

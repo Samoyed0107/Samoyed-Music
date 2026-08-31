@@ -18,6 +18,7 @@ import com.kugouconcept.pad.core.design.KcpContentLane
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
 import com.kugouconcept.pad.feature.library.components.*
 import com.kugouconcept.pad.playback.PlayerUiState
 import com.kugouconcept.pad.feature.songaction.SongActionContext
@@ -31,18 +32,22 @@ fun LocalDownloadScreen(
     playerState: PlayerUiState,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    externalLibrary: Stage1ExternalLocalLibraryState,
+    downloadLibrary: Stage1DownloadLibraryState,
     modifier: Modifier = Modifier,
     onLocalArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
     onLocalAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
+    onDownloadArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
+    onDownloadAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
+    onVideoClick: (String) -> Unit = {},
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(LocalDownloadSection.Local) }
     var selectedCategory by rememberSaveable { mutableStateOf(LocalMediaCategory.Songs) }
-    var localTracks by remember { mutableStateOf(FakeLocalDownloadData.localTracks) }
-    var downloadedTracks by remember { mutableStateOf(FakeLocalDownloadData.downloadedTracks) }
     var searchState by remember { mutableStateOf(CollectionSearchState()) }
     var sortState by remember {
         mutableStateOf(CollectionSortState.create(localTrackSortOptions(LocalDownloadSection.Local)))
@@ -51,18 +56,20 @@ fun LocalDownloadScreen(
     var sortExpanded by remember { mutableStateOf(false) }
     var pageMoreExpanded by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<LocalConfirmationRequest?>(null) }
-    var scanState by remember { mutableStateOf<LocalScanState>(LocalScanState.LastScanned()) }
     var operationNotice by remember { mutableStateOf<String?>(null) }
 
+    val localTracks = derivedLocalTracks(externalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val sourceTracks: List<LocalDownloadTrack> = when (selectedSection) {
         LocalDownloadSection.Local -> localTracks
-        LocalDownloadSection.Downloaded -> downloadedTracks
+        LocalDownloadSection.Downloaded -> downloadLibrary.downloadedTracks
     }
     val sortOptions = localTrackSortOptions(selectedSection)
     val collection = localTrackCollectionResult(sourceTracks, searchState, sortState, sortOptions)
     val visibleTracks = collection.tracks
+    val selectedTracks = visibleTracks.filter { it.id in selectionState.selectedIds }
+    val localPlan = localSelectionPlan(selectedTracks)
     val selectionPolicy = when (selectedSection) {
-        LocalDownloadSection.Local -> CollectionSelectionPolicies.local
+        LocalDownloadSection.Local -> localUnionSelectionPolicy(localPlan)
         LocalDownloadSection.Downloaded -> CollectionSelectionPolicies.download
     }
 
@@ -78,13 +85,13 @@ fun LocalDownloadScreen(
     }
 
     fun startScan() {
-        scanState = scanState.start()
+        externalLibrary.startScan()
     }
 
-    LaunchedEffect(scanState) {
-        if (scanState == LocalScanState.Scanning) {
+    LaunchedEffect(externalLibrary.scanState) {
+        if (externalLibrary.scanState == LocalScanState.Scanning) {
             delay(900)
-            scanState = scanState.complete()
+            externalLibrary.completeScan()
         }
     }
     LaunchedEffect(visibleTracks.map { it.id }) {
@@ -125,9 +132,6 @@ fun LocalDownloadScreen(
                         selectedCategory = category
                         resetSongModes()
                     },
-                    enabled = { category ->
-                        selectedSection == LocalDownloadSection.Local || category == LocalMediaCategory.Songs
-                    },
                     modifier = Modifier.width(320.dp),
                 )
                 Spacer(Modifier.height(KcpSpacing.xs))
@@ -139,7 +143,6 @@ fun LocalDownloadScreen(
                         searchState = searchState,
                         selectionState = selectionState,
                         selectionPolicy = selectionPolicy,
-                        sortLabel = sortOptions.single { it.id == sortState.selectedOptionId }.label,
                         sortOptions = sortOptions,
                         sortPresentation = sortPresentation,
                         sortState = sortState,
@@ -167,17 +170,8 @@ fun LocalDownloadScreen(
                                 anchor = anchor,
                                 onRemoveLocalConfirmed = if (track is LocalExternalTrack) {
                                     {
-                                        excludedLocalTracks = (excludedLocalTracks + track).distinctBy { it.id }
-                                        localTracks = localTracks.filterNot { it.id == track.id }
-                                        operationNotice = "已从本地音乐移除 1 首"
-                                    }
-                                } else {
-                                    null
-                                },
-                                onDeleteDownloadConfirmed = if (track is DownloadedKugouTrack) {
-                                    {
-                                        downloadedTracks = downloadedTracks.filterNot { it.id == track.id }
-                                        operationNotice = "已从下载列表移除 1 首"
+                                        val removed = externalLibrary.removeTracks(listOf(track.id))
+                                        operationNotice = "已从本地音乐移除 $removed 首"
                                     }
                                 } else {
                                     null
@@ -186,13 +180,15 @@ fun LocalDownloadScreen(
                             )
                         },
                         onSelectionAction = { action ->
-                            val selected = visibleTracks.filter { it.id in selectionState.selectedIds }
+                            val selected = selectedTracks
+                            val plan = localSelectionPlan(selected)
                             when (action) {
-                                CollectionSelectionActionId.Play -> selected.takeIf { it.isNotEmpty() }
-                                    ?.let { onPlayQueue(it.map(LocalDownloadTrack::asPlaybackSong), 0) }
-                                CollectionSelectionActionId.PlayNext -> operationNotice = "下一首播放功能暂不可用"
+                                CollectionSelectionActionId.Play -> plan.playbackSongs.takeIf { it.isNotEmpty() }
+                                    ?.let { onPlayQueue(it, 0) }
+                                CollectionSelectionActionId.PlayNext -> plan.playbackSongs.takeIf { it.isNotEmpty() }
+                                    ?.let(onQueueNext)
                                 CollectionSelectionActionId.AddTo -> {
-                                    PlaylistAddRequest.of(selected.map(LocalDownloadTrack::asPlaybackSong))
+                                    PlaylistAddRequest.of(plan.playlistSongs.takeIf { plan.allPlaylistEligible }.orEmpty())
                                         ?.let(onAddToPlaylist)
                                     selectionState = selectionState.exit()
                                 }
@@ -201,22 +197,35 @@ fun LocalDownloadScreen(
                                 else -> Unit
                             }
                         },
+                        onVideoClick = onVideoClick,
                         modifier = Modifier.weight(1f),
                     )
                     LocalMediaCategory.Artists -> LocalArtistsBrowse(
-                        artists = groupLocalArtists(localTracks),
-                        onArtistSelected = onLocalArtistSongs,
+                        artists = when (selectedSection) {
+                            LocalDownloadSection.Local -> groupLocalArtists(localTracks)
+                            LocalDownloadSection.Downloaded -> groupDownloadedArtists(downloadLibrary.downloadedTracks)
+                        },
+                        onArtistSelected = when (selectedSection) {
+                            LocalDownloadSection.Local -> onLocalArtistSongs
+                            LocalDownloadSection.Downloaded -> onDownloadArtistSongs
+                        },
                         modifier = Modifier.weight(1f),
                     )
                     LocalMediaCategory.Albums -> LocalAlbumsBrowse(
-                        albums = groupLocalAlbums(localTracks),
-                        onAlbumSelected = onLocalAlbumSongs,
+                        albums = when (selectedSection) {
+                            LocalDownloadSection.Local -> groupLocalAlbums(localTracks)
+                            LocalDownloadSection.Downloaded -> groupDownloadedAlbums(downloadLibrary.downloadedTracks)
+                        },
+                        onAlbumSelected = when (selectedSection) {
+                            LocalDownloadSection.Local -> onLocalAlbumSongs
+                            LocalDownloadSection.Downloaded -> onDownloadAlbumSongs
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 }
                 if (selectedSection == LocalDownloadSection.Local) {
                     Spacer(Modifier.height(KcpSpacing.xs))
-                    LocalScanStatus(scanState, ::startScan)
+                    LocalScanStatus(externalLibrary.scanState, ::startScan)
                 }
             }
         }
@@ -240,13 +249,12 @@ fun LocalDownloadScreen(
                 onConfirm = {
                     when (request.kind) {
                         LocalConfirmationKind.RemoveLocal -> {
-                            val removed = localTracks.filter { it.id in request.trackIds }
-                            localTracks = localTracks.filterNot { it.id in request.trackIds }
-                            operationNotice = "已从本地音乐移除 ${removed.size} 首"
+                            val removed = externalLibrary.removeTracks(request.trackIds)
+                            operationNotice = "已从本地音乐移除 $removed 首"
                         }
                         LocalConfirmationKind.DeleteDownload -> {
-                            downloadedTracks = downloadedTracks.filterNot { it.id in request.trackIds }
-                            operationNotice = "已从下载列表移除 ${request.trackIds.size} 首"
+                            val removed = downloadLibrary.removeTracks(request.trackIds)
+                            operationNotice = "已从下载列表移除 $removed 首"
                         }
                     }
                     selectionState = selectionState.exit()
@@ -268,7 +276,6 @@ private fun LocalSongsContent(
     searchState: CollectionSearchState,
     selectionState: CollectionSelectionState<String>,
     selectionPolicy: CollectionSelectionActionPolicy,
-    sortLabel: String,
     sortOptions: List<CollectionSortOption<LocalDownloadTrack>>,
     sortPresentation: CollectionPickerPresentation,
     sortState: CollectionSortState,
@@ -281,6 +288,7 @@ private fun LocalSongsContent(
     onSelectionStateChange: (CollectionSelectionState<String>) -> Unit,
     onRowMore: (LocalDownloadTrack, SongOverflowAnchor?) -> Unit,
     onSelectionAction: (CollectionSelectionActionId) -> Unit,
+    onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
@@ -307,9 +315,9 @@ private fun LocalSongsContent(
                 songCount = tracks.size,
                 onPlayAll = { if (tracks.isNotEmpty()) onPlayQueue(tracks.map(LocalDownloadTrack::asPlaybackSong), 0) },
                 actions = listOf(
-                    LibraryToolbarAction("搜索", LibraryIconGraphic.Search, { onSearchStateChange(searchState.activate()) }, showLabel = false),
+                    LibraryToolbarAction("搜索", LibraryIconGraphic.Search, { onSearchStateChange(searchState.activate()) }),
                     LibraryToolbarAction(
-                        sortLabel,
+                        "排序",
                         LibraryIconGraphic.Sort,
                         { onSortExpandedChange(!sortExpanded) },
                         triggerAnchoredContent = {
@@ -347,6 +355,7 @@ private fun LocalSongsContent(
                 },
                 onToggleSelection = { onSelectionStateChange(selectionState.toggle(it.id)) },
                 onTrackOverflow = onRowMore,
+                onVideoClick = onVideoClick,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -369,6 +378,7 @@ private fun LocalTrackTable(
     onPlayTrack: (LocalDownloadTrack) -> Unit,
     onToggleSelection: (LocalDownloadTrack) -> Unit,
     onTrackOverflow: (LocalDownloadTrack, SongOverflowAnchor?) -> Unit,
+    onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -397,6 +407,8 @@ private fun LocalTrackTable(
                         onRowPlayback = { onPlayTrack(track) },
                         onOverflow = { anchor -> onTrackOverflow(track, anchor) },
                         artwork = { LocalArtwork(track) },
+                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)
+                            ?.let { video -> ({ onVideoClick(video.id) }) },
                         selection = if (selectionState.isActive) LibrarySongRowSelection(
                             selected = track.id in selectionState.selectedIds,
                             onToggle = { onToggleSelection(track) },

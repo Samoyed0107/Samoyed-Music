@@ -154,6 +154,8 @@ class MiniPlayerVisibilityTest {
             AppDestination.AlbumDetail,
             AppDestination.LocalArtistSongs,
             AppDestination.LocalAlbumSongs,
+            AppDestination.DownloadArtistSongs,
+            AppDestination.DownloadAlbumSongs,
         ).forEach { destination ->
             assertTrue(shouldShowMiniPlayer(destination.route, destination, false))
         }

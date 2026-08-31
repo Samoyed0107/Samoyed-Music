@@ -103,7 +103,7 @@ internal fun LocalScanStatus(presentation: LocalScanState, onScanSongs: () -> Un
                     )
                     Text(
                         when (presentation) {
-                            LocalScanState.Scanning -> "Stage 1 仅演示${LocalScanPolicy.sourceDescription}，不读取设备存储"
+                            LocalScanState.Scanning -> "当前扫描为功能预览，不读取设备存储"
                             is LocalScanState.LastScanned -> "演示发现 ${"%,d".format(presentation.discoveredSongCount)} 首歌曲，状态更新于 ${presentation.lastUpdatedLabel}"
                             is LocalScanState.Completed -> "演示发现 ${"%,d".format(presentation.discoveredSongCount)} 首歌曲，状态更新于 ${presentation.lastUpdatedLabel}"
                         },

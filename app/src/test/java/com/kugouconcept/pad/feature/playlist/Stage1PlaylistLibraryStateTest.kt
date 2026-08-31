@@ -8,6 +8,7 @@ import com.kugouconcept.pad.core.model.PlaylistWriteOwnership
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.myPlaylistSections
 import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
+import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -154,6 +155,28 @@ class Stage1PlaylistLibraryStateTest {
         assertEquals(1, library.removeFromPlaylist("target", listOf("one", "missing")))
         assertEquals(listOf("two"), library.songs("target").map(Song::id))
         assertEquals(1, library.summary("target")?.songCount)
+    }
+
+    @Test
+    fun ownedPlaylistRemovalDoesNotMutatePlaybackState() {
+        val one = song("one")
+        val two = song("two")
+        val library = Stage1PlaylistLibraryState(
+            initialOwnedPlaylists = listOf(owned("target", "Target", 1, 1)),
+            initialMembership = mapOf("target" to listOf(one, two)),
+        )
+        val player = FakePlayerController(
+            queue = listOf(one, two),
+            initialQueueIndex = 0,
+            initialPositionMs = 61_000L,
+            initiallyPlaying = true,
+        )
+        val before = player.state
+
+        assertEquals(1, library.removeFromPlaylist("target", listOf(one.id)))
+
+        assertEquals(listOf(two.id), library.songs("target").map(Song::id))
+        assertEquals(before, player.state)
     }
 
     @Test

@@ -1,0 +1,47 @@
+package com.kugouconcept.pad.feature.localmusic
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/** Root owner for scanned/imported external-local assets only. */
+@Stable
+class Stage1ExternalLocalLibraryState(
+    initialTracks: List<LocalExternalTrack>,
+    initialScanState: LocalScanState = LocalScanState.LastScanned(),
+) {
+    var externalTracks by mutableStateOf(initialTracks.distinctBy(LocalExternalTrack::id))
+        private set
+
+    var scanState by mutableStateOf(initialScanState)
+        private set
+
+    fun removeTracks(trackIds: Collection<String>): Int {
+        val ids = trackIds.toSet()
+        val remaining = externalTracks.filterNot { it.id in ids }
+        val removed = externalTracks.size - remaining.size
+        if (removed > 0) externalTracks = remaining
+        return removed
+    }
+
+    fun startScan() {
+        scanState = scanState.start()
+    }
+
+    fun completeScan() {
+        scanState = scanState.complete()
+    }
+}
+
+/** Derived Local view. Source identities remain distinct and no display-text dedupe is performed. */
+fun derivedLocalTracks(
+    externalTracks: List<LocalExternalTrack>,
+    managedDownloads: List<DownloadedKugouTrack>,
+): List<LocalDownloadTrack> = buildList {
+    addAll(externalTracks)
+    addAll(managedDownloads)
+}
+
+fun defaultStage1ExternalLocalLibraryState(): Stage1ExternalLocalLibraryState =
+    Stage1ExternalLocalLibraryState(FakeLocalDownloadData.localTracks)

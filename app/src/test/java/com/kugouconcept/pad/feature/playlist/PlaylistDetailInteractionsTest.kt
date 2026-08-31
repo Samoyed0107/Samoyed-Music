@@ -199,38 +199,6 @@ class PlaylistDetailInteractionsTest {
     }
 
     @Test
-    fun confirmedFakeRemovalPreservesPlaylistCatalogIdentityAndOriginalDetail() {
-        val originalPlaylist = detail.playlist
-        val originalTracks = detail.tracks
-        val removedIds = originalTracks.take(2).map(Song::id)
-        val displayed = removeDisplayedPlaylistTracks(originalTracks, removedIds)
-
-        assertEquals(originalTracks.size - 2, displayed.size)
-        assertTrue(displayed.none { track -> track.id in removedIds })
-        assertSame(originalPlaylist, detail.playlist)
-        assertEquals(originalTracks, detail.tracks)
-        assertSame(originalPlaylist, FakePlaylistCatalog.playlist(detail.id))
-    }
-
-    @Test
-    fun displayListRemovalDoesNotSilentlyMutateRootPlaybackQueue() {
-        val controller = FakePlayerController(
-            queue = detail.tracks,
-            initialQueueIndex = 0,
-            initiallyPlaying = true,
-        )
-        val rootQueue = controller.state.queue
-        val currentSong = controller.state.currentSong
-
-        val displayed = removeDisplayedPlaylistTracks(detail.tracks, listOf(currentSong!!.id))
-
-        assertFalse(displayed.any { track -> track.id == currentSong.id })
-        assertSame(rootQueue, controller.state.queue)
-        assertSame(currentSong, controller.state.currentSong)
-        assertTrue(controller.state.isPlaying)
-    }
-
-    @Test
     fun explicitPlayNextActionChangesOnlyTheRootQueueAsRequested() {
         val rootQueue = detail.tracks.take(3)
         val selected = detail.tracks.drop(3).take(2)

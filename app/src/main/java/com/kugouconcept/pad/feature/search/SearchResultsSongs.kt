@@ -41,6 +41,7 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
 import com.kugouconcept.pad.feature.library.components.LibraryDensity
 import com.kugouconcept.pad.feature.library.components.LibraryMetadataCell
 import com.kugouconcept.pad.feature.library.components.LibrarySongRow
@@ -135,6 +136,7 @@ internal fun SearchResultsSongs(
     onPlayAll: () -> Unit,
     onPlayResult: (Int) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (results.songs.isEmpty()) {
@@ -174,10 +176,12 @@ internal fun SearchResultsSongs(
                                 song = result.song,
                                 context = SongActionContext.Search,
                                 anchor = anchor,
-                                downloadState = SongDownloadState.Available,
+                                canDownload = true,
                             ),
                         )
                     },
+                    onMv = FakeEntityDetailCatalog.videoForSong(result.song.id)
+                        ?.let { video -> ({ onVideoClick(video.id) }) },
                 )
             }
         }
@@ -330,6 +334,7 @@ private fun SearchSongRow(
     isPlaying: Boolean,
     onPlayPause: () -> Unit,
     onOverflow: (SongOverflowAnchor?) -> Unit,
+    onMv: (() -> Unit)?,
 ) {
     LibrarySongRow(
         rowNumber = rowNumber,
@@ -338,6 +343,7 @@ private fun SearchSongRow(
         isPlaying = isPlaying,
         onRowPlayback = onPlayPause,
         onOverflow = onOverflow,
+        onMv = onMv,
         artwork = {
             SearchResultArtwork(
                 identity = result.artworkIdentity,

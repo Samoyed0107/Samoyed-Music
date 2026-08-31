@@ -162,6 +162,26 @@ sealed interface AppDestination {
         fun albumIdFromRoute(route: String?) = canonicalId(route, routePrefix, albumIdArgument)
     }
 
+    data object DownloadArtistSongs : AppDestination {
+        const val artistIdArgument = "artistId"
+        const val routePrefix = "download/artist/"
+        override val route = "$routePrefix{$artistIdArgument}"
+        override val label = "下载歌手歌曲"
+        override val isTopLevel = false
+        fun routeFor(artistId: String) = canonicalRoute(routePrefix, artistId, "Download artist")
+        fun artistIdFromRoute(route: String?) = canonicalId(route, routePrefix, artistIdArgument)
+    }
+
+    data object DownloadAlbumSongs : AppDestination {
+        const val albumIdArgument = "albumId"
+        const val routePrefix = "download/album/"
+        override val route = "$routePrefix{$albumIdArgument}"
+        override val label = "下载专辑歌曲"
+        override val isTopLevel = false
+        fun routeFor(albumId: String) = canonicalRoute(routePrefix, albumId, "Download album")
+        fun albumIdFromRoute(route: String?) = canonicalId(route, routePrefix, albumIdArgument)
+    }
+
     companion object {
         val topLevelDestinations = listOf(Discover, Library)
         private val destinations = topLevelDestinations + listOf(
@@ -182,6 +202,8 @@ sealed interface AppDestination {
             FullscreenVideoPlayback,
             LocalArtistSongs,
             LocalAlbumSongs,
+            DownloadArtistSongs,
+            DownloadAlbumSongs,
         )
 
         fun fromRoute(route: String?): AppDestination? {
@@ -195,6 +217,8 @@ sealed interface AppDestination {
                     FullscreenVideoPlayback -> FullscreenVideoPlayback.videoIdFromRoute(route) != null
                     LocalArtistSongs -> LocalArtistSongs.artistIdFromRoute(route) != null
                     LocalAlbumSongs -> LocalAlbumSongs.albumIdFromRoute(route) != null
+                    DownloadArtistSongs -> DownloadArtistSongs.artistIdFromRoute(route) != null
+                    DownloadAlbumSongs -> DownloadAlbumSongs.albumIdFromRoute(route) != null
                     else -> false
                 }
             }
@@ -203,11 +227,13 @@ sealed interface AppDestination {
 }
 
 private fun canonicalRoute(prefix: String, id: String, entity: String): String {
-    require(id.isNotBlank() && '/' !in id) { "$entity ID must be a non-blank route segment" }
+    require(id.matches(ROUTE_SAFE_SEGMENT)) { "$entity ID must be one route-safe ASCII segment" }
     return "$prefix$id"
 }
 
 private fun canonicalId(route: String?, prefix: String, argument: String): String? {
     if (route == null || !route.startsWith(prefix)) return null
-    return route.removePrefix(prefix).takeIf { it.isNotBlank() && '/' !in it && it != "{$argument}" }
+    return route.removePrefix(prefix).takeIf { it.matches(ROUTE_SAFE_SEGMENT) && it != "{$argument}" }
 }
+
+private val ROUTE_SAFE_SEGMENT = Regex("[A-Za-z0-9._~-]+")

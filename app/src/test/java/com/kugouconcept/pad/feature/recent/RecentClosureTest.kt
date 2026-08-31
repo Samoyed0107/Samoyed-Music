@@ -2,6 +2,8 @@ package com.kugouconcept.pad.feature.recent
 
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
+import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -46,7 +48,7 @@ class RecentClosureTest {
         val selected = RecentSongsCollectionState().enterSelection()
             .toggleSelection(FakeRecentPlaybackData.songEntries.first().historyEntryId)
         assertEquals(1, selected.selection.selectedCount)
-        assertEquals(CollectionSelectionActionId.RemoveRecent, recentStage1SelectionPolicy.actions.last().id)
+        assertEquals(CollectionSelectionActionId.RemoveRecent, recentStage1SelectionPolicy(false).actions.last().id)
     }
 
     @Test
@@ -87,16 +89,44 @@ class RecentClosureTest {
     }
 
     @Test
-    fun stage1KeepsDownloadDeferredAndUsesSharedPlaylistWrites() {
-        assertFalse(
-            recentStage1SelectionPolicy.actions
+    fun stage1DownloadEnablementUsesRootMissingSongPlanAndKeepsSharedPlaylistWrites() {
+        val library = Stage1DownloadLibraryState(emptyList())
+        val selected = FakeRecentPlaybackData.songEntries.take(2).map(RecentSongEntry::song)
+        assertTrue(
+            recentStage1SelectionPolicy(library.planDownloads(selected).selectedCount > 0).actions
                 .first { it.id == CollectionSelectionActionId.Download }
                 .available,
         )
         assertTrue(
-            recentStage1SelectionPolicy.actions
+            recentStage1SelectionPolicy(true).actions
                 .first { it.id == CollectionSelectionActionId.AddTo }
                 .available,
         )
+
+        library.completeDownloads(selected)
+        assertTrue(
+            recentStage1SelectionPolicy(library.planDownloads(selected).selectedCount > 0).actions
+                .first { it.id == CollectionSelectionActionId.Download }
+                .available,
+        )
+        assertTrue(library.planDownloads(selected).isAllDownloaded)
+    }
+
+    @Test
+    fun selectionDownloadAddsOnlyMissingWithoutChangingHistoryOrPlayback() {
+        val sourceBefore = FakeRecentPlaybackData.songEntries.toList()
+        val selected = sourceBefore.take(3).map(RecentSongEntry::song)
+        val library = Stage1DownloadLibraryState(emptyList())
+        library.completeDownload(selected.first())
+        val player = FakePlayerController(selected, initialQueueIndex = 1, initiallyPlaying = true)
+        val playbackBefore = player.state
+
+        val plan = library.planDownloads(selected)
+        assertEquals(selected.drop(1).map { it.id }, plan.eligibleMissingSongs.map { it.id })
+        assertEquals(setOf(selected.first().id), library.managedSongIds)
+        assertEquals(2, library.confirmDownloads(plan))
+        assertEquals(selected.mapTo(linkedSetOf()) { it.id }, library.managedSongIds)
+        assertEquals(sourceBefore, FakeRecentPlaybackData.songEntries)
+        assertEquals(playbackBefore, player.state)
     }
 }

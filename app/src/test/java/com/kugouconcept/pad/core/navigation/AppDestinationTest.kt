@@ -70,6 +70,8 @@ class AppDestinationTest {
             AppDestination.FullscreenVideoPlayback to AppDestination.FullscreenVideoPlayback.routeFor("video-night-travel"),
             AppDestination.LocalArtistSongs to AppDestination.LocalArtistSongs.routeFor("local-artist-jay"),
             AppDestination.LocalAlbumSongs to AppDestination.LocalAlbumSongs.routeFor("local-album-november-chopin"),
+            AppDestination.DownloadArtistSongs to AppDestination.DownloadArtistSongs.routeFor("download-artist-ab12"),
+            AppDestination.DownloadAlbumSongs to AppDestination.DownloadAlbumSongs.routeFor("download-album-cd34"),
         )
 
         assertEquals("artist/artist-lin-lan", routes.getValue(AppDestination.ArtistDetail))
@@ -78,6 +80,8 @@ class AppDestinationTest {
         assertEquals("video/video-night-travel/fullscreen", routes.getValue(AppDestination.FullscreenVideoPlayback))
         assertEquals("local/artist/local-artist-jay", routes.getValue(AppDestination.LocalArtistSongs))
         assertEquals("local/album/local-album-november-chopin", routes.getValue(AppDestination.LocalAlbumSongs))
+        assertEquals("download/artist/download-artist-ab12", routes.getValue(AppDestination.DownloadArtistSongs))
+        assertEquals("download/album/download-album-cd34", routes.getValue(AppDestination.DownloadAlbumSongs))
         routes.forEach { (destination, route) -> assertEquals(destination, AppDestination.fromRoute(route)) }
     }
 
@@ -92,6 +96,8 @@ class AppDestinationTest {
         ).forEach { assertNull(AppDestination.fromRoute(it)) }
         assertThrows(IllegalArgumentException::class.java) { AppDestination.ArtistDetail.routeFor("bad/id") }
         assertThrows(IllegalArgumentException::class.java) { AppDestination.VideoPlayback.routeFor("") }
+        assertThrows(IllegalArgumentException::class.java) { AppDestination.LocalArtistSongs.routeFor("local-artist:DOU DOU") }
+        assertThrows(IllegalArgumentException::class.java) { AppDestination.LocalAlbumSongs.routeFor("未知专辑|未知歌手") }
     }
 
     @Test
