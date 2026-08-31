@@ -1,5 +1,6 @@
 package com.kugouconcept.pad.feature.discover
 
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.CollectionCapabilities
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionPolicy
@@ -20,6 +21,24 @@ enum class DiscoverMoreEntry(
 enum class DiscoverCollectionKind {
     Daily,
     Ranking,
+    NewSongs,
+}
+
+enum class DiscoverHeaderAction(val label: String) {
+    PlayAll("播放全部"),
+    Download("下载"),
+    Share("分享"),
+}
+
+fun discoverHeaderActions(kind: DiscoverCollectionKind): List<DiscoverHeaderAction> = when (kind) {
+    DiscoverCollectionKind.Daily -> listOf(
+        DiscoverHeaderAction.PlayAll,
+        DiscoverHeaderAction.Download,
+        DiscoverHeaderAction.Share,
+    )
+    DiscoverCollectionKind.Ranking,
+    DiscoverCollectionKind.NewSongs,
+    -> listOf(DiscoverHeaderAction.PlayAll)
 }
 
 data class DiscoverReadOnlyCollection(
@@ -56,7 +75,7 @@ data class RankingSourceSelection(
 
 data class RecognitionMatch(
     val song: Song,
-    val artistId: String?,
+    val artistRef: ArtistRef?,
 )
 
 sealed interface RecognitionUiState {
@@ -136,4 +155,12 @@ fun rankingCollection(source: RankingSource): DiscoverReadOnlyCollection = Disco
     title = source.label,
     subtitle = source.subtitle,
     songs = FakeDiscoverData.rankingSongsBySource.getValue(source),
+)
+
+fun newSongRecommendationCollection(): DiscoverReadOnlyCollection = DiscoverReadOnlyCollection(
+    id = "discover-new-song-recommendations",
+    kind = DiscoverCollectionKind.NewSongs,
+    title = "新歌推荐",
+    subtitle = "精选新歌 · 演示内容",
+    songs = FakeDiscoverData.newSongRecommendationSongs,
 )

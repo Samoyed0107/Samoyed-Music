@@ -71,6 +71,8 @@ fun VideoDetail.asFavoriteVideo(): FavoriteVideo = this
 
 object FakeEntityDetailCatalog {
     const val ARTIST_LIN_LAN = "artist-lin-lan"
+    const val ARTIST_YAN_HE = "artist-yan-he"
+    const val ARTIST_LUO_TIAN_YI = "artist-luo-tianyi"
     const val ALBUM_TIDES = "album-tides"
     const val VIDEO_NIGHT_TRAVEL = "video-night-travel"
     const val LOCAL_ARTIST_JAY = "local-artist-jay"
@@ -85,7 +87,7 @@ object FakeEntityDetailCatalog {
         artworkIdentity = "city-blue-hour",
         ownedShareUrl = "https://www.kugou.com/mv/$VIDEO_NIGHT_TRAVEL",
         availableQualities = listOf(VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
-        artistRef = ArtistRef(ARTIST_LIN_LAN, "林岚"),
+        artistRefs = listOf(ArtistRef(ARTIST_LIN_LAN, "林岚")),
     )
 
     private val artistDetails = listOf(
@@ -110,6 +112,34 @@ object FakeEntityDetailCatalog {
             ),
             videos = listOf(nightTravel),
             introduction = "林岚以清澈的人声与克制的电子氛围描绘城市、海岸与清晨。她的作品常以细腻的旋律记录人与城市之间的距离，也在电子音色与原声乐器之间保留温暖的呼吸感。近年来，她持续通过专辑与现场影像探索夜色、潮汐和清晨等主题。",
+            introductionDisclosure = "演示内容",
+        ),
+        ArtistDetail(
+            id = ARTIST_YAN_HE,
+            name = "言和",
+            followerLabel = null,
+            descriptor = "虚拟歌手",
+            songs = listOf(song("yanhe-demo-001", "演示曲目", "言和", "演示专辑", 236_000L)),
+            albums = emptyList(),
+            videos = FakeRecentPlaybackData.videoEntries.filter { video ->
+                video.artistRefs.any { it.id == ARTIST_YAN_HE }
+            },
+            introduction = "当前展示的是演示歌手介绍。正式版本将在接入可验证的歌手资料后展示完整简介；在此之前，这段演示文本仅用于呈现歌手介绍区域的阅读层级、折叠与展开效果，不代表真实人物经历、履历或官方资料。",
+            artworkIdentity = "artist-yan-he",
+            introductionDisclosure = "演示内容",
+        ),
+        ArtistDetail(
+            id = ARTIST_LUO_TIAN_YI,
+            name = "洛天依",
+            followerLabel = null,
+            descriptor = "虚拟歌手",
+            songs = listOf(song("luotianyi-demo-001", "演示曲目", "洛天依", "演示专辑", 242_000L)),
+            albums = emptyList(),
+            videos = FakeRecentPlaybackData.videoEntries.filter { video ->
+                video.artistRefs.any { it.id == ARTIST_LUO_TIAN_YI }
+            },
+            introduction = "当前展示的是演示歌手介绍。正式版本将在接入可验证的歌手资料后展示完整简介；在此之前，这段演示文本仅用于呈现歌手介绍区域的阅读层级、折叠与展开效果，不代表真实人物经历、履历或官方资料。",
+            artworkIdentity = "artist-luo-tianyi",
             introductionDisclosure = "演示内容",
         ),
     ).associateBy(ArtistDetail::id)
@@ -337,8 +367,9 @@ object FakeEntityDetailCatalog {
             albums = FakeFavoritesData.albums.filter { it.artist == artist.name }
                 .map { ArtistAlbumSummary(it.id, it.title, "年份未知") },
             videos = FakeFavoritesData.videos.filter { it.artist == artist.name },
-            introduction = null,
+            introduction = "当前展示的是演示歌手介绍。正式版本将在接入可验证的歌手资料后展示完整简介；在此之前，这段演示文本仅用于呈现歌手介绍区域的阅读层级、折叠与展开效果，不代表真实人物经历、履历或官方资料。",
             artworkIdentity = artist.artworkIdentity,
+            introductionDisclosure = "演示内容",
         )
     }
 

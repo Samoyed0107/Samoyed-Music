@@ -1,14 +1,20 @@
 package com.kugouconcept.pad.feature.discover
 
 import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
+import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
+import com.kugouconcept.pad.feature.recent.RecentAlbumEntry
 
 sealed interface DiscoverTarget {
     data class Song(val songId: String) : DiscoverTarget
     data class Playlist(val playlistId: String) : DiscoverTarget
+    data object PlaylistRecommendations : DiscoverTarget
+    data object AlbumRecommendations : DiscoverTarget
+    data object NewSongRecommendations : DiscoverTarget
     data object None : DiscoverTarget
 }
 
@@ -51,7 +57,7 @@ object FakeDiscoverData {
             title = "海风与日落漫游指南",
             subtitle = "在温柔的旋律里，找回松弛的自己",
             artworkStyle = DiscoverArtworkStyle.Coast,
-            target = DiscoverTarget.None,
+            target = DiscoverTarget.PlaylistRecommendations,
         ),
         HeroRecommendation(
             id = "hero-blue-hour",
@@ -59,7 +65,7 @@ object FakeDiscoverData {
             title = "世界的尽头是温柔",
             subtitle = "房东的猫",
             artworkStyle = DiscoverArtworkStyle.BlueHour,
-            target = DiscoverTarget.None,
+            target = DiscoverTarget.AlbumRecommendations,
         ),
         HeroRecommendation(
             id = "hero-lotus",
@@ -67,7 +73,7 @@ object FakeDiscoverData {
             title = "一念花开",
             subtitle = "任素汐",
             artworkStyle = DiscoverArtworkStyle.Lotus,
-            target = DiscoverTarget.None,
+            target = DiscoverTarget.NewSongRecommendations,
         ),
     )
 
@@ -133,6 +139,15 @@ object FakeDiscoverData {
 
     val dailyRecommendationSongs: List<Song> = FakeMusicData.songs
 
+    val playlistRecommendations: List<PlaylistSummary> =
+        FakePlaylistCatalog.discoverRecommendations.take(6)
+
+    val albumRecommendations: List<RecentAlbumEntry> =
+        FakeRecentPlaybackData.albumEntries
+
+    val newSongRecommendationSongs: List<Song> =
+        FakeMusicData.songs.asReversed()
+
     val rankingSongsBySource: Map<RankingSource, List<Song>> = RankingSource.entries.associateWith { source ->
         val songs = FakeMusicData.songs
         val offset = source.ordinal * 2
@@ -143,7 +158,7 @@ object FakeDiscoverData {
         val artist = checkNotNull(FakeEntityDetailCatalog.artist(FakeEntityDetailCatalog.ARTIST_LIN_LAN))
         RecognitionMatch(
             song = artist.songs.first(),
-            artistId = artist.id,
+            artistRef = ArtistRef(artist.id, artist.name),
         )
     }
 

@@ -335,6 +335,7 @@ internal fun shouldShowMiniPlayer(
 ): Boolean = !isLoginRoute(currentRoute) &&
     destination != AppDestination.FullPlayer &&
     destination != AppDestination.ImmersiveLyrics &&
+    destination != AppDestination.Recognition &&
     !isSettingsSystemRoute(currentRoute) &&
     destination != AppDestination.VideoPlayback &&
     destination != AppDestination.FullscreenVideoPlayback &&

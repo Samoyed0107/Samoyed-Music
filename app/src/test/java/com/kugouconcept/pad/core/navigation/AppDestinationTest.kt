@@ -29,6 +29,9 @@ class AppDestinationTest {
             "discover/more" to AppDestination.DiscoverMore,
             "discover/daily" to AppDestination.DailyRecommendation,
             "discover/ranking" to AppDestination.DiscoverRanking,
+            "discover/recommend/playlists" to AppDestination.DiscoverPlaylistRecommendations,
+            "discover/recommend/albums" to AppDestination.DiscoverAlbumRecommendations,
+            "discover/recommend/new-songs" to AppDestination.DiscoverNewSongRecommendations,
             "discover/recognition" to AppDestination.Recognition,
         )
         routes.forEach { (route, destination) -> assertEquals(destination, AppDestination.fromRoute(route)) }
@@ -134,5 +137,43 @@ class AppDestinationTest {
         assertEquals(AppDestination.SettingsDocument, AppDestination.fromRoute(documentRoute))
         assertEquals("changelog", AppDestination.SettingsDocument.documentIdFromRoute(documentRoute))
         assertNull(AppDestination.fromRoute("settings/messages/welcome/extra"))
+    }
+
+    @Test
+    fun allWave1Destinations_coexistWithCanonicalSharedEntityRoutes() {
+        val routes = listOf(
+            AppDestination.SettingsAccount.route,
+            AppDestination.MessageCenter.route,
+            AppDestination.MessageDetail.routeFor("welcome"),
+            AppDestination.SettingsDocument.routeFor("privacy-settings"),
+            AppDestination.DiscoverMore.route,
+            AppDestination.DailyRecommendation.route,
+            AppDestination.DiscoverRanking.route,
+            AppDestination.DiscoverPlaylistRecommendations.route,
+            AppDestination.DiscoverAlbumRecommendations.route,
+            AppDestination.DiscoverNewSongRecommendations.route,
+            AppDestination.Recognition.route,
+            AppDestination.ArtistDetail.routeFor("artist-lin-lan"),
+            AppDestination.PlaylistDetail.routeFor("playlist-healing"),
+        )
+
+        assertEquals(routes.size, routes.distinct().size)
+        routes.forEach { route -> assertEquals(route, AppDestination.fromRoute(route)?.let { destination ->
+            when (destination) {
+                AppDestination.MessageDetail -> AppDestination.MessageDetail.routeFor(
+                    checkNotNull(AppDestination.MessageDetail.messageIdFromRoute(route)),
+                )
+                AppDestination.SettingsDocument -> AppDestination.SettingsDocument.routeFor(
+                    checkNotNull(AppDestination.SettingsDocument.documentIdFromRoute(route)),
+                )
+                AppDestination.ArtistDetail -> AppDestination.ArtistDetail.routeFor(
+                    checkNotNull(AppDestination.ArtistDetail.artistIdFromRoute(route)),
+                )
+                AppDestination.PlaylistDetail -> AppDestination.PlaylistDetail.routeFor(
+                    checkNotNull(AppDestination.PlaylistDetail.playlistIdFromRoute(route)),
+                )
+                else -> destination.route
+            }
+        }) }
     }
 }

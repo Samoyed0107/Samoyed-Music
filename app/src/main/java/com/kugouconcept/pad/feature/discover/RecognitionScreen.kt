@@ -45,6 +45,7 @@ import com.kugouconcept.pad.core.design.KcpContentLane
 import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.feature.library.components.LibraryCircleAction
 import com.kugouconcept.pad.feature.library.components.LibraryIconGraphic
 import kotlinx.coroutines.delay
@@ -55,7 +56,7 @@ private const val RECOGNITION_STAGE_DELAY_MS = 850L
 fun RecognitionScreen(
     onBack: () -> Unit,
     onMatchedSong: (RecognitionMatch) -> Unit,
-    onMatchedArtist: (String) -> Unit,
+    onMatchedArtist: (ArtistRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var state by remember { mutableStateOf<RecognitionUiState>(RecognitionUiState.Idle) }
@@ -113,7 +114,7 @@ private fun RecognitionStateContent(
     state: RecognitionUiState,
     dispatch: (RecognitionEvent) -> Unit,
     onMatchedSong: (RecognitionMatch) -> Unit,
-    onMatchedArtist: (String) -> Unit,
+    onMatchedArtist: (ArtistRef) -> Unit,
 ) {
     Column(
         modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(KcpSpacing.xl),
@@ -162,7 +163,7 @@ private fun RecognitionStateContent(
 private fun RecognitionMatchedActions(
     result: RecognitionMatch,
     onSong: (RecognitionMatch) -> Unit,
-    onArtist: (String) -> Unit,
+    onArtist: (ArtistRef) -> Unit,
     onRetry: () -> Unit,
 ) {
     Column(
@@ -170,34 +171,63 @@ private fun RecognitionMatchedActions(
             .fillMaxWidth()
             .clip(RoundedCornerShape(KcpRadii.lg))
             .background(KcpTheme.colors.glassSubtle)
+            .clickable(role = Role.Button) { onSong(result) }
+            .semantics {
+                role = Role.Button
+                contentDescription = "播放${result.song.title}并打开完整播放器"
+            }
             .padding(KcpSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
     ) {
-        Text(
-            text = result.song.title,
-            style = MaterialTheme.typography.titleLarge,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = result.song.artist,
-            modifier = if (result.artistId != null) {
-                Modifier
-                    .clip(RoundedCornerShape(KcpRadii.sm))
-                    .clickable(role = Role.Button) { onArtist(result.artistId) }
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = "打开歌手${result.song.artist}"
-                    }
-                    .padding(vertical = KcpSpacing.xs)
-            } else {
-                Modifier
-            },
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (result.artistId != null) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .clip(RoundedCornerShape(KcpRadii.md))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF86ADD2), Color(0xFFE5C3D0)),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("♪", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+            ) {
+                Text(
+                    text = result.song.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = result.song.artist,
+                    modifier = if (result.artistRef != null) {
+                        Modifier
+                            .clip(RoundedCornerShape(KcpRadii.sm))
+                            .clickable(role = Role.Button) { onArtist(result.artistRef) }
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "打开歌手${result.song.artist}"
+                            }
+                            .padding(vertical = KcpSpacing.xs)
+                    } else {
+                        Modifier
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (result.artistRef != null) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
+                )
+            }
+            Button(onClick = { onSong(result) }) { Text("播放") }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
-            Button(onClick = { onSong(result) }) { Text("播放歌曲") }
             OutlinedButton(onClick = onRetry) { Text("重新识别") }
         }
     }

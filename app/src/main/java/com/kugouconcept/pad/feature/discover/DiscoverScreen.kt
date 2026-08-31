@@ -321,7 +321,8 @@ private fun DiscoverHeroCard(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(Brush.linearGradient(palette.gradient)),
+            .background(Brush.linearGradient(palette.gradient))
+            .then(actionModifier),
     ) {
         AtmosphericArtwork(
             style = recommendation.artworkStyle,
@@ -386,8 +387,7 @@ private fun DiscoverHeroCard(
                 .align(Alignment.BottomEnd)
                 .padding(KcpSpacing.md)
                 .size(KcpDimensions.minimumTouchTarget)
-                .clip(CircleShape)
-                .then(actionModifier),
+                .clip(CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -413,6 +413,9 @@ internal fun heroActionContentDescription(
 ): String? = when (target) {
     is DiscoverTarget.Song -> "播放$title"
     is DiscoverTarget.Playlist -> "打开歌单$title"
+    DiscoverTarget.PlaylistRecommendations -> "打开歌单推荐"
+    DiscoverTarget.AlbumRecommendations -> "打开专辑推荐"
+    DiscoverTarget.NewSongRecommendations -> "打开新歌推荐"
     DiscoverTarget.None -> null
 }
 

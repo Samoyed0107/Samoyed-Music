@@ -7,16 +7,16 @@ import org.junit.Test
 
 class SearchAlbumsCategoryContractTest {
     @Test
-    fun enabledPolicy_containsSongsAlbumsAndPlaylistsOnly() {
+    fun enabledPolicy_containsAllFourResultCategories() {
         assertEquals(
             setOf(
                 SearchResultCategory.Songs,
+                SearchResultCategory.Videos,
                 SearchResultCategory.Albums,
                 SearchResultCategory.Playlists,
             ),
             enabledSearchResultCategories,
         )
-        assertFalse(SearchResultCategory.Videos in enabledSearchResultCategories)
     }
 
     @Test
@@ -47,18 +47,18 @@ class SearchAlbumsCategoryContractTest {
     }
 
     @Test
-    fun videosRemainDisabledWithoutStateMutation() {
+    fun videosAreSelectableWithoutLosingSubmittedQuery() {
         val state = SearchUiState(initialQuery = "where i stand")
         state.submitQuery()
         state.selectResultCategory(SearchResultCategory.Albums, enabledSearchResultCategories)
 
-        assertFalse(
+        assertTrue(
             state.selectResultCategory(
                 SearchResultCategory.Videos,
                 enabledSearchResultCategories,
             ),
         )
-        assertEquals(SearchResultCategory.Albums, state.selectedResultCategory)
+        assertEquals(SearchResultCategory.Videos, state.selectedResultCategory)
         assertEquals("where i stand", state.query)
         assertEquals("where i stand", state.submittedQuery)
     }

@@ -3,6 +3,7 @@ package com.kugouconcept.pad.feature.settings
 import com.kugouconcept.pad.feature.account.session.AccountCapability
 import com.kugouconcept.pad.feature.account.session.LoginOrigin
 import com.kugouconcept.pad.feature.account.session.LoginRequest
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,5 +29,18 @@ class MessageCenterStateTest {
         val request = LoginRequest(LoginOrigin.Settings, AccountCapability.MessageCenter)
         assertEquals(LoginOrigin.Settings, request.origin)
         assertEquals(AccountCapability.MessageCenter, request.intendedCapability)
+    }
+
+    @Test fun productionUi_keepsDisclosureAndHonestStatesWithoutManualStateInjectors() {
+        val source = File("src/main/java/com/kugouconcept/pad/feature/settings/MessageCenter.kt").readText()
+
+        assertFalse(source.contains("清空演示内容"))
+        assertFalse(source.contains("恢复演示内容"))
+        assertTrue(source.contains("text = \"演示内容\""))
+        assertTrue(source.contains("Text(\"暂无消息\""))
+        assertTrue(source.contains("Text(\"当前没有可展示的消息。\""))
+        assertTrue(source.contains("MessageLoggedOut(onLogin)"))
+        assertTrue(source.contains("fun MessageDetailScreen("))
+        assertTrue(source.contains("state.messages.isEmpty() -> MessageEmpty()"))
     }
 }

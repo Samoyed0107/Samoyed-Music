@@ -69,6 +69,24 @@ enum class LyricSizeLevel(val label: String) {
     Large("大"), VeryLarge("很大"), Huge("极大")
 }
 
+data class PageLyricsTypographyPreference(
+    val font: LyricFontChoice,
+    val size: LyricSizeLevel,
+)
+
+val SettingsUiState.pageLyricsTypography: PageLyricsTypographyPreference
+    get() = PageLyricsTypographyPreference(pageLyricsFont, pageLyricsSize)
+
+enum class SettingsChoiceAnchorPolicy {
+    TriggerLocal,
+}
+
+object SettingsPanelLayoutContract {
+    const val rightContentScrollable: Boolean = true
+    const val oneActiveChoiceAtATime: Boolean = true
+    val choiceAnchorPolicy: SettingsChoiceAnchorPolicy = SettingsChoiceAnchorPolicy.TriggerLocal
+}
+
 enum class CacheClearState { Idle, Confirmation, Clearing, Completed }
 
 @Immutable

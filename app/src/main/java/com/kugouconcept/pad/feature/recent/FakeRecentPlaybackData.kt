@@ -2,6 +2,7 @@ package com.kugouconcept.pad.feature.recent
 
 import androidx.compose.runtime.Immutable
 import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.PlaylistSummary
@@ -151,14 +152,14 @@ object FakeRecentPlaybackData {
     )
 
     val videoEntries: List<RecentVideoEntry> = listOf(
-        recentVideo("recent-video-god-syndrome", "神经病之歌[歌词版]", "言和、洛天依", "recent-video-artwork-01", VideoQuality.P720),
-        recentVideo("recent-video-rain-live", "《那天下雨了 (Live)》", "周杰伦、林俊杰", "recent-video-artwork-02", VideoQuality.P720, VideoQuality.P1080),
-        recentVideo("recent-video-light-chaser", "追光者", "岑宁儿", "recent-video-artwork-03", VideoQuality.P1080),
-        recentVideo("recent-video-little-luck", "小幸运", "田馥甄", "recent-video-artwork-04", VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
-        recentVideo("recent-video-rent", "租购", "薛之谦", "recent-video-artwork-05", VideoQuality.P720, VideoQuality.P1080),
-        recentVideo("recent-video-ascended-vibrations", "Ascended Vibrations", "Alan Walker", "recent-video-artwork-06", VideoQuality.P1080, VideoQuality.P2K),
-        recentVideo("recent-video-fairy-tale", "童话镇 (Live)", "陈一发儿", "recent-video-artwork-07", VideoQuality.P720),
-        recentVideo("recent-video-love-heaven", "假如爱有天意", "李健", "recent-video-artwork-08", VideoQuality.P720, VideoQuality.P1080),
+        recentVideo("recent-video-god-syndrome", "神经病之歌[歌词版]", "言和、洛天依", "recent-video-artwork-01", listOf(ArtistRef("artist-yan-he", "言和"), ArtistRef("artist-luo-tianyi", "洛天依")), VideoQuality.P720),
+        recentVideo("recent-video-rain-live", "《那天下雨了 (Live)》", "周杰伦、林俊杰", "recent-video-artwork-02", listOf(ArtistRef("favorite-artist-jay-chou", "周杰伦"), ArtistRef("favorite-artist-jj-lin", "林俊杰")), VideoQuality.P720, VideoQuality.P1080),
+        recentVideo("recent-video-light-chaser", "追光者", "岑宁儿", "recent-video-artwork-03", emptyList(), VideoQuality.P1080),
+        recentVideo("recent-video-little-luck", "小幸运", "田馥甄", "recent-video-artwork-04", emptyList(), VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
+        recentVideo("recent-video-rent", "租购", "薛之谦", "recent-video-artwork-05", listOf(ArtistRef("favorite-artist-joker-xue", "薛之谦")), VideoQuality.P720, VideoQuality.P1080),
+        recentVideo("recent-video-ascended-vibrations", "Ascended Vibrations", "Alan Walker", "recent-video-artwork-06", emptyList(), VideoQuality.P1080, VideoQuality.P2K),
+        recentVideo("recent-video-fairy-tale", "童话镇 (Live)", "陈一发儿", "recent-video-artwork-07", emptyList(), VideoQuality.P720),
+        recentVideo("recent-video-love-heaven", "假如爱有天意", "李健", "recent-video-artwork-08", emptyList(), VideoQuality.P720, VideoQuality.P1080),
     )
 
     init {
@@ -198,6 +199,7 @@ object FakeRecentPlaybackData {
         title: String,
         artist: String,
         artworkIdentity: String,
+        artistRefs: List<ArtistRef>,
         vararg qualities: VideoQuality,
     ): RecentVideoEntry = VideoEntity(
         id = id,
@@ -207,6 +209,7 @@ object FakeRecentPlaybackData {
         durationMs = 0L,
         artworkIdentity = artworkIdentity,
         availableQualities = qualities.toList(),
+        artistRefs = artistRefs,
     )
 }
 

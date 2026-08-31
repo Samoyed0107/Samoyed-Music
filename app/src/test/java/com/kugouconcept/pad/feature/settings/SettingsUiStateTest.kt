@@ -98,6 +98,24 @@ class SettingsUiStateTest {
             SettingsAction.SelectChoice(SettingsControl.DesktopLyricsSize, LyricSizeLevel.VeryLarge.name))
         assertEquals(LyricSizeLevel.Huge, bothSizesChanged.pageLyricsSize)
         assertEquals(LyricSizeLevel.VeryLarge, bothSizesChanged.desktopLyricsSize)
+        assertEquals(
+            PageLyricsTypographyPreference(LyricFontChoice.SystemSans, LyricSizeLevel.Huge),
+            bothSizesChanged.pageLyricsTypography,
+        )
+    }
+
+    @Test fun settingsRightPanelIsScrollableAndChoiceCardsUseOneTriggerLocalAnchor() {
+        val components = File("src/main/java/com/kugouconcept/pad/feature/settings/SettingsComponents.kt").readText()
+        val screen = File("src/main/java/com/kugouconcept/pad/feature/settings/SettingsScreen.kt").readText()
+
+        assertTrue(SettingsPanelLayoutContract.rightContentScrollable)
+        assertTrue(SettingsPanelLayoutContract.oneActiveChoiceAtATime)
+        assertEquals(SettingsChoiceAnchorPolicy.TriggerLocal, SettingsPanelLayoutContract.choiceAnchorPolicy)
+        assertTrue(components.contains(".verticalScroll(rememberScrollState())"))
+        assertTrue(components.contains("Box(contentAlignment = Alignment.CenterEnd)"))
+        assertTrue(components.contains("SettingsChoiceCard("))
+        assertTrue(screen.contains("var activeChoiceName"))
+        assertTrue(screen.contains("activeChoiceName = null"))
     }
 
     @Test fun restoredLyricsPreferences_toggleOnlyLocalState() {

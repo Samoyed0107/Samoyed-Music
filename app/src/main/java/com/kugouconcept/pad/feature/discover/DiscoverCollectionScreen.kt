@@ -26,7 +26,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,8 +123,9 @@ fun RankingScreen(
     modifier: Modifier = Modifier,
 ) {
     var sourceSelection by remember { mutableStateOf(RankingSourceSelection()) }
+    val collection = rankingCollection(sourceSelection.selected)
     DiscoverReadOnlyCollectionScreen(
-        collection = rankingCollection(sourceSelection.selected),
+        collection = collection,
         playerState = playerState,
         downloadLibrary = downloadLibrary,
         onBack = onBack,
@@ -137,6 +137,34 @@ fun RankingScreen(
         onVideoClick = onVideoClick,
         rankingSourceSelection = sourceSelection,
         onRankingSourceSelected = { source -> sourceSelection = sourceSelection.select(source) },
+        modifier = modifier,
+    )
+}
+
+@Composable
+fun NewSongRecommendationScreen(
+    playerState: PlayerUiState,
+    downloadLibrary: Stage1DownloadLibraryState,
+    onBack: () -> Unit,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
+    onPlayPause: () -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DiscoverReadOnlyCollectionScreen(
+        collection = newSongRecommendationCollection(),
+        playerState = playerState,
+        downloadLibrary = downloadLibrary,
+        onBack = onBack,
+        onPlayQueue = onPlayQueue,
+        onQueueNext = onQueueNext,
+        onPlayPause = onPlayPause,
+        onSongActionRequest = onSongActionRequest,
+        onAddToPlaylist = onAddToPlaylist,
+        onVideoClick = onVideoClick,
         modifier = modifier,
     )
 }
@@ -160,9 +188,9 @@ private fun DiscoverReadOnlyCollectionScreen(
     val context = LocalContext.current
     var selection by remember(collection.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
-    var isFavorite by rememberSaveable(collection.kind.name) { mutableStateOf(false) }
     val songs = collection.songs
     val selectedSongs = songs.filter { it.id in selection.selectedIds }
+    val onPlayAll: () -> Unit = { if (songs.isNotEmpty()) onPlayQueue(songs, 0) }
 
     LaunchedEffect(collection.id) {
         selection = selection.reconcile(songs.map(Song::id)).exit()
@@ -189,11 +217,9 @@ private fun DiscoverReadOnlyCollectionScreen(
         Column(Modifier.fillMaxSize()) {
             DiscoverCollectionHeader(
                 collection = collection,
-                isFavorite = isFavorite,
                 onBack = onBack,
-                onPlayAll = { if (songs.isNotEmpty()) onPlayQueue(songs, 0) },
+                onPlayAll = onPlayAll,
                 onDownload = { pendingDownloadPlan = downloadLibrary.planDownloads(songs) },
-                onToggleFavorite = { isFavorite = !isFavorite },
                 onShare = {
                     context.launchSystemShare(
                         textSharePayload(
@@ -239,7 +265,7 @@ private fun DiscoverReadOnlyCollectionScreen(
             } else {
                 LibraryListToolbar(
                     songCount = songs.size,
-                    onPlayAll = { if (songs.isNotEmpty()) onPlayQueue(songs, 0) },
+                    onPlayAll = onPlayAll,
                     actions = listOf(
                         LibraryToolbarAction(
                             label = "多选",
@@ -333,11 +359,9 @@ private fun DiscoverReadOnlyCollectionScreen(
 @Composable
 private fun DiscoverCollectionHeader(
     collection: DiscoverReadOnlyCollection,
-    isFavorite: Boolean,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
     onDownload: () -> Unit,
-    onToggleFavorite: () -> Unit,
     onShare: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = KcpSpacing.sm)) {
@@ -371,15 +395,28 @@ private fun DiscoverCollectionHeader(
                 )
                 Spacer(Modifier.height(KcpSpacing.sm))
                 Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
-                    DiscoverHeaderAction("播放全部", LibraryIconGraphic.Play, true, onPlayAll)
-                    DiscoverHeaderAction("下载", LibraryIconGraphic.Download, false, onDownload)
-                    DiscoverHeaderAction(
-                        if (isFavorite) "已收藏" else "收藏",
-                        LibraryIconGraphic.EmptyCollection,
-                        false,
-                        onToggleFavorite,
-                    )
-                    DiscoverHeaderAction("分享", LibraryIconGraphic.Share, false, onShare)
+                    discoverHeaderActions(collection.kind).forEach { action ->
+                        when (action) {
+                            DiscoverHeaderAction.PlayAll -> DiscoverHeaderAction(
+                                label = action.label,
+                                graphic = LibraryIconGraphic.Play,
+                                emphasized = true,
+                                onClick = onPlayAll,
+                            )
+                            DiscoverHeaderAction.Download -> DiscoverHeaderAction(
+                                label = action.label,
+                                graphic = LibraryIconGraphic.Download,
+                                emphasized = false,
+                                onClick = onDownload,
+                            )
+                            DiscoverHeaderAction.Share -> DiscoverHeaderAction(
+                                label = action.label,
+                                graphic = LibraryIconGraphic.Share,
+                                emphasized = false,
+                                onClick = onShare,
+                            )
+                        }
+                    }
                 }
             }
         }

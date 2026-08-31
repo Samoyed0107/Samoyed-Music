@@ -53,6 +53,24 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object DiscoverPlaylistRecommendations : AppDestination {
+        override val route = "discover/recommend/playlists"
+        override val label = "歌单推荐"
+        override val isTopLevel = false
+    }
+
+    data object DiscoverAlbumRecommendations : AppDestination {
+        override val route = "discover/recommend/albums"
+        override val label = "专辑推荐"
+        override val isTopLevel = false
+    }
+
+    data object DiscoverNewSongRecommendations : AppDestination {
+        override val route = "discover/recommend/new-songs"
+        override val label = "新歌推荐"
+        override val isTopLevel = false
+    }
+
     data object Recognition : AppDestination {
         override val route = "discover/recognition"
         override val label = "听歌识曲"
@@ -247,6 +265,9 @@ sealed interface AppDestination {
             DiscoverMore,
             DailyRecommendation,
             DiscoverRanking,
+            DiscoverPlaylistRecommendations,
+            DiscoverAlbumRecommendations,
+            DiscoverNewSongRecommendations,
             Recognition,
             Favorites,
             RecentPlayback,

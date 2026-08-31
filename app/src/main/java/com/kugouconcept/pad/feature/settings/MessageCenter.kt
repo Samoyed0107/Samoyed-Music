@@ -12,7 +12,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,11 +92,10 @@ fun MessageCenterScreen(
     SettingsSecondaryScaffold("消息中心", onBack, modifier) {
         when {
             sessionState == AccountSessionState.LoggedOut -> MessageLoggedOut(onLogin)
-            state.messages.isEmpty() -> MessageEmpty(state::restoreDemoContent)
+            state.messages.isEmpty() -> MessageEmpty()
             else -> MessageList(
                 messages = state.messages,
                 onMessageClick = onMessageClick,
-                onClear = state::clearDemoContent,
             )
         }
     }
@@ -107,17 +105,14 @@ fun MessageCenterScreen(
 private fun MessageList(
     messages: List<Stage1Message>,
     onMessageClick: (String) -> Unit,
-    onClear: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.md)) {
-        Row(
+        Text(
+            text = "演示内容",
             modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("演示内容", modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge, color = KcpTheme.colors.accent)
-            TextButton(onClick = onClear) { Text("清空演示内容") }
-        }
+            style = MaterialTheme.typography.labelLarge,
+            color = KcpTheme.colors.accent,
+        )
         KcpGlassSurface(
             level = GlassLevel.Level1,
             shape = RoundedCornerShape(KcpRadii.xxl),
@@ -175,7 +170,7 @@ private fun MessageLoggedOut(onLogin: () -> Unit) {
 }
 
 @androidx.compose.runtime.Composable
-private fun MessageEmpty(onRestore: () -> Unit) {
+private fun MessageEmpty() {
     KcpGlassSurface(
         level = GlassLevel.Level1,
         shape = RoundedCornerShape(KcpRadii.xxl),
@@ -184,7 +179,6 @@ private fun MessageEmpty(onRestore: () -> Unit) {
         Column(Modifier.padding(KcpSpacing.xl), verticalArrangement = Arrangement.spacedBy(KcpSpacing.md)) {
             Text("暂无消息", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
             Text("当前没有可展示的消息。", color = KcpTheme.colors.textSecondary)
-            TextButton(onClick = onRestore) { Text("恢复演示内容") }
         }
     }
 }

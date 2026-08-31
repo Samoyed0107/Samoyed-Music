@@ -12,6 +12,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.account.login.LoginScreen
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
@@ -21,6 +22,9 @@ import com.kugouconcept.pad.feature.discover.FakeDiscoverData
 import com.kugouconcept.pad.feature.discover.MoreRecommendationsScreen
 import com.kugouconcept.pad.feature.discover.RankingScreen
 import com.kugouconcept.pad.feature.discover.RecognitionScreen
+import com.kugouconcept.pad.feature.discover.PlaylistRecommendationScreen
+import com.kugouconcept.pad.feature.discover.AlbumRecommendationScreen
+import com.kugouconcept.pad.feature.discover.NewSongRecommendationScreen
 import com.kugouconcept.pad.feature.entitydetail.*
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.account.session.AccountCapability
@@ -95,7 +99,28 @@ fun KcpNavHost(
     ) {
         composable(AppDestination.Discover.route) {
             DiscoverScreen(
-                onHeroClick = onDiscoverHeroTarget,
+                onHeroClick = { target ->
+                    onDiscoverHeroTarget(target)
+                    when (target) {
+                        DiscoverTarget.PlaylistRecommendations -> navController.navigate(
+                            AppDestination.DiscoverPlaylistRecommendations.route,
+                        )
+                        DiscoverTarget.AlbumRecommendations -> navController.navigate(
+                            AppDestination.DiscoverAlbumRecommendations.route,
+                        )
+                        DiscoverTarget.NewSongRecommendations -> navController.navigate(
+                            AppDestination.DiscoverNewSongRecommendations.route,
+                        )
+                        is DiscoverTarget.Playlist -> navController.navigate(
+                            AppDestination.PlaylistDetail.routeFor(target.playlistId),
+                        )
+                        is DiscoverTarget.Song -> FakeMusicData.songs
+                            .indexOfFirst { it.id == target.songId }
+                            .takeIf { it >= 0 }
+                            ?.let { onPlayerPlayQueue(FakeMusicData.songs, it) }
+                        DiscoverTarget.None -> Unit
+                    }
+                },
                 onRecommendedSongClick = { startIndex ->
                     onPlayerPlayQueue(FakeDiscoverData.todaySongs, startIndex)
                 },
@@ -143,6 +168,35 @@ fun KcpNavHost(
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
             )
         }
+        composable(AppDestination.DiscoverPlaylistRecommendations.route) {
+            PlaylistRecommendationScreen(
+                onBack = navController::navigateUp,
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
+        }
+        composable(AppDestination.DiscoverAlbumRecommendations.route) {
+            AlbumRecommendationScreen(
+                onBack = navController::navigateUp,
+                onAlbumClick = { album ->
+                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                },
+            )
+        }
+        composable(AppDestination.DiscoverNewSongRecommendations.route) {
+            NewSongRecommendationScreen(
+                playerState = playerState,
+                downloadLibrary = downloadLibrary,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
         composable(AppDestination.Recognition.route) {
             RecognitionScreen(
                 onBack = navController::navigateUp,
@@ -150,8 +204,8 @@ fun KcpNavHost(
                     onPlayerPlayQueue(listOf(match.song), 0)
                     navController.navigateToFullPlayer()
                 },
-                onMatchedArtist = { artistId ->
-                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistId))
+                onMatchedArtist = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                 },
             )
         }

@@ -59,6 +59,31 @@ class MiniPlayerVisibilityTest {
     }
 
     @Test
+    fun discoverSecondaryRoutes_followNormalMiniPlayerVisibility() {
+        listOf(
+            AppDestination.DiscoverMore,
+            AppDestination.DailyRecommendation,
+            AppDestination.DiscoverRanking,
+            AppDestination.DiscoverPlaylistRecommendations,
+            AppDestination.DiscoverAlbumRecommendations,
+            AppDestination.DiscoverNewSongRecommendations,
+        ).forEach { destination ->
+            assertTrue(shouldShowMiniPlayer(destination.route, destination, isImeVisible = false))
+        }
+    }
+
+    @Test
+    fun recognitionRoute_suppressesCanonicalMiniPlayer() {
+        assertFalse(
+            shouldShowMiniPlayer(
+                AppDestination.Recognition.route,
+                AppDestination.Recognition,
+                isImeVisible = false,
+            ),
+        )
+    }
+
+    @Test
     fun fullPlayerRoute_suppressesMiniPlayer() {
         assertFalse(
             shouldShowMiniPlayer(

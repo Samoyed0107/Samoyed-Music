@@ -30,12 +30,13 @@ class DiscoverStage1ContractTest {
     }
 
     @Test
-    fun dailyAndRanking_areExplicitReadOnlyCollectionsWithSafeSelectionOnly() {
+    fun dailyRankingAndNewSongs_areExplicitReadOnlyCollectionsWithSafeSelectionOnly() {
         val collections = listOf(
             dailyRecommendationCollection(),
             rankingCollection(RankingSource.Rising),
             rankingCollection(RankingSource.Hot),
             rankingCollection(RankingSource.New),
+            newSongRecommendationCollection(),
         )
         collections.forEach { collection ->
             assertEquals(CollectionAccess.READ_ONLY, collection.capabilities.access)
@@ -54,6 +55,67 @@ class DiscoverStage1ContractTest {
             )
             assertTrue(collection.selectionPolicy.actions.none { it.destructive })
         }
+    }
+
+    @Test
+    fun productionHeaderPolicyMatchesDailyRankingAndNewSongAcceptance() {
+        assertEquals(
+            listOf(
+                DiscoverHeaderAction.PlayAll,
+                DiscoverHeaderAction.Download,
+                DiscoverHeaderAction.Share,
+            ),
+            discoverHeaderActions(DiscoverCollectionKind.Daily),
+        )
+        val playAllOnly = listOf(DiscoverHeaderAction.PlayAll)
+        assertEquals(playAllOnly, discoverHeaderActions(DiscoverCollectionKind.Ranking))
+        assertEquals(playAllOnly, discoverHeaderActions(DiscoverCollectionKind.NewSongs))
+        DiscoverCollectionKind.entries.forEach { kind ->
+            assertFalse(discoverHeaderActions(kind).any { it.label.contains("收藏") })
+        }
+        assertEquals(
+            listOf("下一首播放", "下载", "添加"),
+            rankingCollection(RankingSource.Rising).selectionPolicy.actions.map { it.label },
+        )
+    }
+
+    @Test
+    fun productionHeaderConsumesPolicyAndSharesRealPlayAllWithListToolbar() {
+        val screen = productionSource("DiscoverCollectionScreen.kt")
+
+        assertTrue(screen.contains("discoverHeaderActions(collection.kind).forEach"))
+        assertTrue(screen.contains("DiscoverHeaderAction.PlayAll -> DiscoverHeaderAction("))
+        assertTrue(screen.contains("onClick = onPlayAll"))
+        assertTrue(screen.contains("val onPlayAll: () -> Unit = { if (songs.isNotEmpty()) onPlayQueue(songs, 0) }"))
+        assertEquals(2, Regex("onPlayAll = onPlayAll").findAll(screen).count())
+        assertTrue(screen.contains("label = \"多选\""))
+        assertTrue(screen.contains("onClick = { selection = selection.enter() }"))
+    }
+
+    @Test
+    fun newSongProductCopyContainsNoImplementationOrTestWording() {
+        val collection = newSongRecommendationCollection()
+        val visibleCopy = listOf(collection.title, collection.subtitle).joinToString(" ")
+
+        assertEquals("精选新歌 · 演示内容", collection.subtitle)
+        listOf("Stage1", "Stage 1", "Fake", "Mock", "用于验证", "测试状态", "调试")
+            .forEach { forbidden -> assertFalse(forbidden, visibleCopy.contains(forbidden, ignoreCase = true)) }
+    }
+
+    @Test
+    fun discoverCollectionFavoriteOwnershipIsRemovedWithoutTouchingEntityOwners() {
+        val favoriteState = productionSource("FakeFavoriteUiState.kt")
+        val collectionScreen = productionSource("DiscoverCollectionScreen.kt")
+        val navHost = productionSource("KcpNavHost.kt")
+
+        listOf("DiscoverCollectionFavorite", "favoriteDiscoverCollection", "isCollectionFavorite")
+            .forEach { removed ->
+                assertFalse(favoriteState.contains(removed))
+                assertFalse(collectionScreen.contains(removed))
+                assertFalse(navHost.contains(removed))
+            }
+        listOf("isFavorite", "isArtistFavorite", "isAlbumFavorite", "isVideoFavorite", "isPlaylistSaved")
+            .forEach { existingOwner -> assertTrue(favoriteState.contains(existingOwner)) }
     }
 
     @Test
@@ -88,6 +150,39 @@ class DiscoverStage1ContractTest {
                 AppDestination.fromRoute(AppDestination.PlaylistDetail.routeFor(recommendation.id)),
             )
         }
+    }
+
+    @Test
+    fun discoverLandingRecommendationsCloseThroughMinimalSharedRoutes() {
+        assertEquals(
+            listOf(
+                DiscoverTarget.PlaylistRecommendations,
+                DiscoverTarget.AlbumRecommendations,
+                DiscoverTarget.NewSongRecommendations,
+            ),
+            FakeDiscoverData.heroRecommendations.map(HeroRecommendation::target),
+        )
+        assertTrue(FakeDiscoverData.playlistRecommendations.isNotEmpty())
+        FakeDiscoverData.playlistRecommendations.forEach { playlist ->
+            assertEquals(PlaylistWriteOwnership.ReadOnly, playlist.writeOwnership)
+            assertNotNull(FakePlaylistDetailData.detail(playlist.id))
+            assertEquals(
+                AppDestination.PlaylistDetail,
+                AppDestination.fromRoute(AppDestination.PlaylistDetail.routeFor(playlist.id)),
+            )
+        }
+        assertTrue(FakeDiscoverData.albumRecommendations.isNotEmpty())
+        FakeDiscoverData.albumRecommendations.forEach { album ->
+            assertNotNull(FakeEntityDetailCatalog.album(album.id))
+            assertEquals(
+                AppDestination.AlbumDetail,
+                AppDestination.fromRoute(AppDestination.AlbumDetail.routeFor(album.id)),
+            )
+        }
+        assertEquals(
+            AppDestination.DiscoverNewSongRecommendations,
+            AppDestination.fromRoute("discover/recommend/new-songs"),
+        )
     }
 
     @Test
@@ -146,13 +241,16 @@ class DiscoverStage1ContractTest {
     @Test
     fun recognitionDisclosesDemoAndMatchedEntitiesStayCanonical() {
         val match = FakeDiscoverData.recognitionMatch
-        val artist = FakeEntityDetailCatalog.artist(match.artistId)
+        val artistRef = checkNotNull(match.artistRef)
+        val artist = FakeEntityDetailCatalog.artist(artistRef.id)
 
         assertEquals("演示模式", RECOGNITION_DEMO_DISCLOSURE)
         assertFalse(recognitionMessage(RecognitionUiState.Matching).contains("Fake", ignoreCase = true))
         assertFalse(recognitionMessage(RecognitionUiState.Matching).contains("Mock", ignoreCase = true))
         assertNotNull(artist)
-        assertTrue(artist!!.songs.any { it.id == match.song.id })
+        assertEquals(artist!!.id, artistRef.id)
+        assertEquals(artist.name, artistRef.name)
+        assertTrue(artist.songs.any { it.id == match.song.id })
         assertEquals(
             AppDestination.ArtistDetail,
             AppDestination.fromRoute(AppDestination.ArtistDetail.routeFor(artist.id)),
@@ -189,8 +287,22 @@ class DiscoverStage1ContractTest {
         assertTrue(screen.contains("RECOGNITION_DEMO_DISCLOSURE"))
         assertTrue(navHost.contains("onPlayerPlayQueue(listOf(match.song), 0)"))
         assertTrue(navHost.contains("navController.navigateToFullPlayer()"))
-        assertTrue(navHost.contains("AppDestination.ArtistDetail.routeFor(artistId)"))
+        assertTrue(navHost.contains("AppDestination.ArtistDetail.routeFor(artistRef.id)"))
         assertFalse(navHost.contains("artist.name =="))
+        assertFalse(productionSource("DiscoverContracts.kt").contains("val artistId:"))
+    }
+
+    @Test
+    fun recognitionMatchedCardAndPlayButtonShareFullPlayerHandoff() {
+        val screen = productionSource("RecognitionScreen.kt")
+        val navHost = productionSource("KcpNavHost.kt")
+
+        assertTrue(screen.contains("播放${'$'}{result.song.title}并打开完整播放器"))
+        assertTrue(screen.contains(".clickable(role = Role.Button) { onSong(result) }"))
+        assertTrue(screen.contains("Button(onClick = { onSong(result) }) { Text(\"播放\") }"))
+        assertTrue(screen.contains("onArtist(result.artistRef)"))
+        assertTrue(navHost.contains("onPlayerPlayQueue(listOf(match.song), 0)"))
+        assertTrue(navHost.contains("navController.navigateToFullPlayer()"))
     }
 
     @Test

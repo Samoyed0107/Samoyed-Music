@@ -38,14 +38,43 @@ class ArtistDetailClosureTest {
     @Test
     fun introductionIsOptionalAndDemoBiographyIsDisclosedWithProductCopy() {
         val demo = requireNotNull(FakeEntityDetailCatalog.artist(FakeEntityDetailCatalog.ARTIST_LIN_LAN))
-        val optional = requireNotNull(FakeEntityDetailCatalog.artist(FakeFavoritesData.artists.first().id))
+        val acceptanceArtist = requireNotNull(FakeEntityDetailCatalog.artist(FakeFavoritesData.artists.first().id))
+        val optional = demo.copy(id = "optional-introduction", introduction = null, introductionDisclosure = null)
 
         assertTrue(!demo.introduction.isNullOrBlank())
         assertEquals("演示内容", demo.introductionDisclosure)
         assertFalse(demo.introductionDisclosure.orEmpty().contains("Fake", ignoreCase = true))
         assertFalse(demo.introductionDisclosure.orEmpty().contains("Mock", ignoreCase = true))
+        assertTrue(!acceptanceArtist.introduction.isNullOrBlank())
+        assertEquals("演示内容", acceptanceArtist.introductionDisclosure)
         assertNull(optional.introduction)
         assertNull(optional.introductionDisclosure)
+    }
+
+    @Test
+    fun acceptanceArtistCopyIsHonestLongFormAndContainsNoImplementationWording() {
+        val artists = listOf(
+            requireNotNull(FakeEntityDetailCatalog.artist("artist-yan-he")),
+            requireNotNull(FakeEntityDetailCatalog.artist("artist-luo-tianyi")),
+        )
+
+        artists.forEach { artist ->
+            val introduction = requireNotNull(artist.introduction)
+            val visibleCopy = buildString {
+                append(artist.descriptor)
+                append(' ')
+                append(artist.songs.joinToString(" ") { it.title })
+                append(' ')
+                append(introduction)
+            }
+            assertEquals("虚拟歌手", artist.descriptor)
+            assertEquals("演示曲目", artist.songs.single().title)
+            assertEquals("演示内容", artist.introductionDisclosure)
+            assertTrue(introduction.length > 80)
+            assertTrue(introduction.contains("不代表真实人物经历、履历或官方资料"))
+            listOf("Stage1", "Stage 1", "Fake", "Mock", "用于验证", "测试状态", "调试")
+                .forEach { forbidden -> assertFalse(forbidden, visibleCopy.contains(forbidden, ignoreCase = true)) }
+        }
     }
 
     @Test
@@ -76,11 +105,28 @@ class ArtistDetailClosureTest {
             durationMs = 1L,
             artworkIdentity = "passive",
             availableQualities = listOf(VideoQuality.P720),
-            artistRef = null,
         )
         val sameDisplayWithCanonicalIdentity = ArtistRef(FakeEntityDetailCatalog.ARTIST_LIN_LAN, "林岚")
 
         assertEquals(sameDisplayWithCanonicalIdentity.name, passive.artist)
+        assertTrue(passive.artistRefs.isEmpty())
         assertNull(passive.artistRef)
+    }
+
+    @Test
+    fun videoArtistIdentitySupportsZeroOneAndMultipleWithoutNameGuessing() {
+        val zero = VideoEntity("v0", "零", "未解析文本", "单曲", 1L, "v0", availableQualities = emptyList())
+        val one = FakeEntityDetailCatalog.nightTravel
+        val multiple = requireNotNull(FakeEntityDetailCatalog.video("recent-video-god-syndrome"))
+
+        assertTrue(zero.artistRefs.isEmpty())
+        assertEquals(listOf(FakeEntityDetailCatalog.ARTIST_LIN_LAN), one.artistRefs.map(ArtistRef::id))
+        assertEquals(listOf("artist-yan-he", "artist-luo-tianyi"), multiple.artistRefs.map(ArtistRef::id))
+        assertEquals("言和、洛天依", multiple.artist)
+        multiple.artistRefs.forEach { artistRef ->
+            val detail = requireNotNull(FakeEntityDetailCatalog.artist(artistRef.id))
+            assertTrue(!detail.introduction.isNullOrBlank())
+            assertEquals("演示内容", detail.introductionDisclosure)
+        }
     }
 }

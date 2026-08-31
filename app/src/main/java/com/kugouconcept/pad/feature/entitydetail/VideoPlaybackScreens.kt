@@ -17,6 +17,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.common.KcpPage
@@ -62,15 +66,7 @@ fun SingleVideoPlaybackScreen(
                 Spacer(Modifier.width(KcpSpacing.lg))
                 Column(Modifier.weight(1f)) {
                     Text("${video.title}  MV", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
-                    val artistInteraction = video.artistRef?.let { artistRef ->
-                        Modifier.clickable { onArtistClick(artistRef) }
-                    } ?: Modifier
-                    Text(
-                        text = video.artist + if (video.artistRef != null) "  ›" else "",
-                        modifier = artistInteraction,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = KcpTheme.colors.textSecondary,
-                    )
+                    VideoArtistTargets(video = video, onArtistClick = onArtistClick)
                     Text("专辑 · ${video.album}", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
                 }
                 DetailAction(
@@ -82,6 +78,55 @@ fun SingleVideoPlaybackScreen(
                 Spacer(Modifier.width(KcpSpacing.md))
                 DetailAction("分享", LibraryIconGraphic.Share, onShare)
             }
+        }
+    }
+}
+
+@Composable
+private fun VideoArtistTargets(
+    video: VideoDetail,
+    onArtistClick: (ArtistRef) -> Unit,
+) {
+    if (video.artistRefs.isEmpty()) {
+        Text(
+            text = video.artist,
+            style = MaterialTheme.typography.titleMedium,
+            color = KcpTheme.colors.textSecondary,
+        )
+        return
+    }
+
+    val canonicalLabel = video.artistRefs.joinToString("、", transform = ArtistRef::name)
+    if (canonicalLabel != video.artist) {
+        Text(
+            text = video.artist,
+            style = MaterialTheme.typography.titleMedium,
+            color = KcpTheme.colors.textSecondary,
+        )
+        Text(
+            text = "可查看的歌手",
+            style = MaterialTheme.typography.labelMedium,
+            color = KcpTheme.colors.textSecondary,
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs)) {
+        video.artistRefs.forEachIndexed { index, artistRef ->
+            if (index > 0) {
+                Text("、", style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
+            }
+            Text(
+                text = artistRef.name,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(KcpRadii.sm))
+                    .clickable(role = Role.Button) { onArtistClick(artistRef) }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "打开歌手${artistRef.name}"
+                    }
+                    .padding(vertical = KcpSpacing.xxs),
+                style = MaterialTheme.typography.titleMedium,
+                color = KcpTheme.colors.accent,
+            )
         }
     }
 }

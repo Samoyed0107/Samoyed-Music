@@ -24,10 +24,10 @@ class SearchResultCategoryTest {
     }
 
     @Test
-    fun enabledCategories_includeSongsAlbumsAndPlaylistsOnly() {
+    fun enabledCategories_includeAllFourCanonicalResultTypes() {
         assertTrue(SearchResultCategory.Songs in enabledSearchResultCategories)
+        assertTrue(SearchResultCategory.Videos in enabledSearchResultCategories)
         assertTrue(SearchResultCategory.Albums in enabledSearchResultCategories)
         assertTrue(SearchResultCategory.Playlists in enabledSearchResultCategories)
-        assertFalse(SearchResultCategory.Videos in enabledSearchResultCategories)
     }
 }

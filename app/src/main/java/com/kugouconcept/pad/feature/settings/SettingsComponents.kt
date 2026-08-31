@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -160,6 +162,7 @@ internal fun SettingsContentPanel(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.md)
+                .verticalScroll(rememberScrollState())
                 .semantics {
                     contentDescription = "${state.selectedCategory.label}设置内容"
                 },
@@ -244,7 +247,6 @@ private fun SettingsRow(
                 }
             }
     }
-    Box(modifier = Modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -267,48 +269,51 @@ private fun SettingsRow(
                 )
             }
         }
-        if (row.value != null) {
-            Text(
-                text = row.value,
-                modifier = Modifier.padding(end = KcpSpacing.sm),
-                style = MaterialTheme.typography.bodyMedium,
-                color = KcpTheme.colors.textSecondary,
-            )
-        }
-        when (row.interaction) {
-            SettingsControlInteraction.Toggle -> SettingsToggleIndicator(
-                checked = row.toggleValue == true,
-            )
+        Box(contentAlignment = Alignment.CenterEnd) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (row.value != null) {
+                    Text(
+                        text = row.value,
+                        modifier = Modifier.padding(end = KcpSpacing.sm),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
+                when (row.interaction) {
+                    SettingsControlInteraction.Toggle -> SettingsToggleIndicator(
+                        checked = row.toggleValue == true,
+                    )
 
-            SettingsControlInteraction.Choice -> KcpIcon(
+                    SettingsControlInteraction.Choice -> KcpIcon(
                     graphic = KcpIconGraphic.ChevronRight,
                     tint = KcpTheme.colors.textSecondary,
                     modifier = Modifier.size(19.dp),
                 )
 
-            SettingsControlInteraction.Action -> Text(
-                text = "清除",
-                style = MaterialTheme.typography.labelLarge,
-                color = KcpTheme.colors.accent,
-            )
+                    SettingsControlInteraction.Action -> Text(
+                        text = "清除",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = KcpTheme.colors.accent,
+                    )
 
-            SettingsControlInteraction.Navigation -> KcpIcon(
-                graphic = KcpIconGraphic.ChevronRight,
-                tint = KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(19.dp),
-            )
+                    SettingsControlInteraction.Navigation -> KcpIcon(
+                        graphic = KcpIconGraphic.ChevronRight,
+                        tint = KcpTheme.colors.textSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
 
-            SettingsControlInteraction.Passive -> Unit
-        }
-    }
-        if (row.interaction == SettingsControlInteraction.Choice) {
-            SettingsChoiceCard(
-                expanded = choiceExpanded,
-                options = choiceOptionsFor(row.control),
-                selectedOptionId = selectedChoiceId,
-                onSelect = onChoiceSelected,
-                onDismiss = onChoiceDismissed,
-            )
+                    SettingsControlInteraction.Passive -> Unit
+                }
+            }
+            if (row.interaction == SettingsControlInteraction.Choice) {
+                SettingsChoiceCard(
+                    expanded = choiceExpanded,
+                    options = choiceOptionsFor(row.control),
+                    selectedOptionId = selectedChoiceId,
+                    onSelect = onChoiceSelected,
+                    onDismiss = onChoiceDismissed,
+                )
+            }
         }
     }
 }

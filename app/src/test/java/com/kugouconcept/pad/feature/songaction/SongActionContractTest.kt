@@ -151,6 +151,38 @@ class SongActionContractTest {
     }
 
     @Test
+    fun singleSongDownload_requiresConfirmationAndDelegatesOnlyAfterConfirm() {
+        val library = Stage1DownloadLibraryState(emptyList())
+        val request = library.resolve(
+            remoteSongActionRequest(song, SongActionContext.RemoteCatalog, canDownload = true),
+        )
+        val action = songActionsFor(request, false).single { it.id == SongActionId.Download }
+        var pendingConfirm: (() -> Unit)? = null
+
+        dispatchSongAction(
+            action = action,
+            request = request,
+            handlers = SongActionHandlers(
+                onPlayNext = {},
+                onToggleFavorite = {},
+                onAddToPlaylist = {},
+                onDownload = library::completeDownload,
+                onShare = {},
+                onShowInformation = {},
+                onConfirmationRequired = { requestedAction, confirmed ->
+                    assertEquals(SongActionId.Download, requestedAction.id)
+                    pendingConfirm = confirmed
+                },
+            ),
+        )
+
+        assertFalse(library.isDownloaded(song.id))
+        assertEquals("确认下载“${song.title}”吗？", songActionConfirmationMessage(action, song.title))
+        requireNotNull(pendingConfirm).invoke()
+        assertTrue(library.isDownloaded(song.id))
+    }
+
+    @Test
     fun destructiveConfirmationCopy_containsNoImplementationBoundaryLanguage() {
         val downloaded = downloads.resolve(
             localTrackSongActionRequest(

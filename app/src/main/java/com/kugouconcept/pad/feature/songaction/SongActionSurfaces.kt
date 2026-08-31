@@ -225,7 +225,12 @@ fun SongActionConfirmationSurface(
                 Text(message, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("取消") }
-                    TextButton(onClick = onConfirm) { Text(action.label, color = Color(0xFFD94B55)) }
+                    TextButton(onClick = onConfirm) {
+                        Text(
+                            action.label,
+                            color = if (action.destructive) Color(0xFFD94B55) else KcpTheme.colors.accent,
+                        )
+                    }
                 }
             }
         }

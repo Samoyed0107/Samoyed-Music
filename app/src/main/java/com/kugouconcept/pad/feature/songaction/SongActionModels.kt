@@ -337,6 +337,7 @@ data class SongActionHandlers(
 )
 
 fun songActionConfirmationMessage(action: SongAction, songTitle: String): String = when (action.id) {
+    SongActionId.Download -> "确认下载“$songTitle”吗？"
     SongActionId.DeleteDownload -> "确定删除“$songTitle”的下载吗？"
     SongActionId.RemoveFromPlaylist -> "确定将“$songTitle”从此歌单移除吗？"
     SongActionId.RemoveRecent -> "确定将“$songTitle”从最近播放移除吗？"
@@ -355,7 +356,9 @@ fun dispatchSongAction(
         SongActionId.AddToPlaylist -> request.capabilities.playlistSong?.let { song ->
             handlers.onAddToPlaylist(PlaylistAddRequest.single(song))
         }
-        SongActionId.Download -> handlers.onDownload(request.song)
+        SongActionId.Download -> handlers.onConfirmationRequired(action) {
+            handlers.onDownload(request.song)
+        }
         SongActionId.Share -> handlers.onShare(request.song)
         SongActionId.SongInfo -> handlers.onShowInformation(request.information)
         SongActionId.DeleteDownload -> {

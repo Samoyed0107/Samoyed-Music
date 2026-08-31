@@ -51,7 +51,14 @@ class FakePlaylistCatalogTest {
     }
 
     @Test
-    fun promotionalHeroesUseExplicitNoneTargetsUntilSemanticsAreKnown() {
-        assertTrue(FakeDiscoverData.heroRecommendations.all { it.target == DiscoverTarget.None })
+    fun promotionalHeroesUseThreeClosedRecommendationTargets() {
+        assertEquals(
+            listOf(
+                DiscoverTarget.PlaylistRecommendations,
+                DiscoverTarget.AlbumRecommendations,
+                DiscoverTarget.NewSongRecommendations,
+            ),
+            FakeDiscoverData.heroRecommendations.map { it.target },
+        )
     }
 }
