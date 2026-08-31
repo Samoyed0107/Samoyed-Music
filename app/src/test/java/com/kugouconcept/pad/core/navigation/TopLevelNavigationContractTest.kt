@@ -8,9 +8,9 @@ import org.junit.Test
 
 class TopLevelNavigationContractTest {
     @Test
-    fun discoverExposesSearchOnly() {
+    fun discoverExposesFrozenSearchAndRecognitionPair() {
         assertEquals(
-            listOf(TopLevelAction.Search),
+            listOf(TopLevelAction.Search, TopLevelAction.Recognition),
             topLevelActionsFor(AppDestination.Discover),
         )
     }
@@ -27,6 +27,12 @@ class TopLevelNavigationContractTest {
     fun settingsActionTargetsCanonicalSettingsRoute() {
         assertEquals(AppDestination.Settings, TopLevelAction.Settings.destination)
         assertEquals("settings", TopLevelAction.Settings.destination.route)
+    }
+
+    @Test
+    fun recognitionActionTargetsDedicatedDiscoverRoute() {
+        assertEquals(AppDestination.Recognition, TopLevelAction.Recognition.destination)
+        assertEquals("discover/recognition", TopLevelAction.Recognition.destination.route)
     }
 
     @Test
@@ -55,6 +61,7 @@ class TopLevelNavigationContractTest {
         ).readText()
 
         assertTrue(appSource.contains("onSettings = navController::navigateToSettings"))
+        assertTrue(appSource.contains("onRecognition = navController::navigateToRecognition"))
         assertTrue(navHostSource.contains("onBack = navController::navigateUp"))
     }
 }

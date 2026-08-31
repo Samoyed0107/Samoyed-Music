@@ -10,7 +10,11 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.account.login.LoginScreen
 import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.discover.DiscoverScreen
+import com.kugouconcept.pad.feature.discover.DailyRecommendationScreen
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
+import com.kugouconcept.pad.feature.discover.MoreRecommendationsScreen
+import com.kugouconcept.pad.feature.discover.RankingScreen
+import com.kugouconcept.pad.feature.discover.RecognitionScreen
 import com.kugouconcept.pad.feature.entitydetail.*
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.account.session.LoginRequest
@@ -82,6 +86,55 @@ fun KcpNavHost(
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+                onSeeMore = { navController.navigate(AppDestination.DiscoverMore.route) },
+            )
+        }
+        composable(AppDestination.DiscoverMore.route) {
+            MoreRecommendationsScreen(
+                onBack = navController::navigateUp,
+                onDailyClick = { navController.navigate(AppDestination.DailyRecommendation.route) },
+                onRankingClick = { navController.navigate(AppDestination.DiscoverRanking.route) },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
+        }
+        composable(AppDestination.DailyRecommendation.route) {
+            DailyRecommendationScreen(
+                playerState = playerState,
+                downloadLibrary = downloadLibrary,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.DiscoverRanking.route) {
+            RankingScreen(
+                playerState = playerState,
+                downloadLibrary = downloadLibrary,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.Recognition.route) {
+            RecognitionScreen(
+                onBack = navController::navigateUp,
+                onMatchedSong = { match ->
+                    onPlayerPlayQueue(listOf(match.song), 0)
+                    navController.navigateToFullPlayer()
+                },
+                onMatchedArtist = { artistId ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistId))
                 },
             )
         }
@@ -440,6 +493,12 @@ fun NavHostController.navigateToImmersiveLyrics() {
 
 fun NavHostController.navigateToSearch() {
     navigate(AppDestination.Search.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToRecognition() {
+    navigate(AppDestination.Recognition.route) {
         launchSingleTop = true
     }
 }

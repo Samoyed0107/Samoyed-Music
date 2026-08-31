@@ -39,17 +39,20 @@ import com.kugouconcept.pad.core.design.KcpTheme
 
 internal enum class TopLevelAction {
     Search,
+    Recognition,
     Settings,
     ;
 
     val destination: AppDestination
         get() = when (this) {
             Search -> AppDestination.Search
+            Recognition -> AppDestination.Recognition
             Settings -> AppDestination.Settings
         }
 }
 
 internal fun topLevelActionsFor(destination: AppDestination?): List<TopLevelAction> = when (destination) {
+    AppDestination.Discover -> listOf(TopLevelAction.Search, TopLevelAction.Recognition)
     AppDestination.Library -> listOf(TopLevelAction.Search, TopLevelAction.Settings)
     else -> listOf(TopLevelAction.Search)
 }
@@ -59,6 +62,7 @@ fun TopLevelNavigation(
     currentDestination: AppDestination?,
     onDestinationSelected: (AppDestination) -> Unit,
     onSearch: () -> Unit,
+    onRecognition: () -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -119,13 +123,20 @@ fun TopLevelNavigation(
                 horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
             ) {
                 topLevelActionsFor(currentDestination).forEach { action ->
-                    val isSearch = action == TopLevelAction.Search
                     IconButton(
-                        onClick = if (isSearch) onSearch else onSettings,
+                        onClick = when (action) {
+                            TopLevelAction.Search -> onSearch
+                            TopLevelAction.Recognition -> onRecognition
+                            TopLevelAction.Settings -> onSettings
+                        },
                         modifier = Modifier
                             .size(KcpDimensions.minimumTouchTarget)
                             .semantics {
-                                contentDescription = if (isSearch) "搜索" else "设置"
+                                contentDescription = when (action) {
+                                    TopLevelAction.Search -> "搜索"
+                                    TopLevelAction.Recognition -> "听歌识曲"
+                                    TopLevelAction.Settings -> "设置"
+                                }
                             },
                     ) {
                         Box(
@@ -135,10 +146,10 @@ fun TopLevelNavigation(
                             contentAlignment = Alignment.Center,
                         ) {
                             KcpIcon(
-                                graphic = if (isSearch) {
-                                    KcpIconGraphic.Search
-                                } else {
-                                    KcpIconGraphic.Settings
+                                graphic = when (action) {
+                                    TopLevelAction.Search -> KcpIconGraphic.Search
+                                    TopLevelAction.Recognition -> KcpIconGraphic.Recognition
+                                    TopLevelAction.Settings -> KcpIconGraphic.Settings
                                 },
                                 tint = KcpTheme.colors.textPrimary,
                                 modifier = Modifier.size(25.dp),

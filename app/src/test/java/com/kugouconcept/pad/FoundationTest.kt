@@ -26,6 +26,10 @@ class FoundationTest {
         assertEquals(AppDestination.Discover, AppDestination.fromRoute("discover"))
         assertEquals(AppDestination.Library, AppDestination.fromRoute("my"))
         assertEquals(AppDestination.Search, AppDestination.fromRoute("search"))
+        assertEquals(AppDestination.DiscoverMore, AppDestination.fromRoute("discover/more"))
+        assertEquals(AppDestination.DailyRecommendation, AppDestination.fromRoute("discover/daily"))
+        assertEquals(AppDestination.DiscoverRanking, AppDestination.fromRoute("discover/ranking"))
+        assertEquals(AppDestination.Recognition, AppDestination.fromRoute("discover/recognition"))
         assertEquals(AppDestination.FullPlayer, AppDestination.fromRoute("player/full"))
         assertEquals(AppDestination.ImmersiveLyrics, AppDestination.fromRoute("player/lyrics"))
         assertEquals(AppDestination.Favorites, AppDestination.fromRoute("my/favorites"))
@@ -60,6 +64,7 @@ class FoundationTest {
         assertEquals(3, FakeDiscoverData.heroRecommendations.size)
         assertEquals(6, FakeDiscoverData.todaySongs.size)
         assertEquals(6, FakeDiscoverData.recommendations.size)
+        assertEquals(12, FakeDiscoverData.moreRecommendations.size)
         assertEquals(
             FakeDiscoverData.todaySongs.size,
             FakeDiscoverData.todaySongs.map { it.id }.distinct().size,

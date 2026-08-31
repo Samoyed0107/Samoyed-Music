@@ -4,6 +4,7 @@ import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
 
 sealed interface DiscoverTarget {
     data class Song(val songId: String) : DiscoverTarget
@@ -117,6 +118,34 @@ object FakeDiscoverData {
             artworkStyle = DiscoverArtworkStyle.Mist,
         ),
     )
+
+    val moreRecommendations: List<DiscoverRecommendation> =
+        FakePlaylistCatalog.discoverRecommendations.mapIndexed { index, playlist ->
+            DiscoverRecommendation(
+                playlist = playlist,
+                playCountLabel = listOf(
+                    "325万", "198万", "256万", "182万", "312万", "287万",
+                    "164万", "221万", "193万", "276万", "145万", "208万",
+                )[index],
+                artworkStyle = DiscoverArtworkStyle.entries[index % DiscoverArtworkStyle.entries.size],
+            )
+        }
+
+    val dailyRecommendationSongs: List<Song> = FakeMusicData.songs
+
+    val rankingSongsBySource: Map<RankingSource, List<Song>> = RankingSource.entries.associateWith { source ->
+        val songs = FakeMusicData.songs
+        val offset = source.ordinal * 2
+        List(songs.size) { index -> songs[(index + offset) % songs.size] }
+    }
+
+    val recognitionMatch: RecognitionMatch by lazy {
+        val artist = checkNotNull(FakeEntityDetailCatalog.artist(FakeEntityDetailCatalog.ARTIST_LIN_LAN))
+        RecognitionMatch(
+            song = artist.songs.first(),
+            artistId = artist.id,
+        )
+    }
 
     private fun requiredPlaylist(playlistId: String): PlaylistSummary =
         checkNotNull(FakePlaylistCatalog.playlist(playlistId)) {

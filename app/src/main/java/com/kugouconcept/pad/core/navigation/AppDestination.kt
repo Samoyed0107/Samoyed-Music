@@ -35,6 +35,30 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object DiscoverMore : AppDestination {
+        override val route = "discover/more"
+        override val label = "更多推荐"
+        override val isTopLevel = false
+    }
+
+    data object DailyRecommendation : AppDestination {
+        override val route = "discover/daily"
+        override val label = "每日推荐"
+        override val isTopLevel = false
+    }
+
+    data object DiscoverRanking : AppDestination {
+        override val route = "discover/ranking"
+        override val label = "排行榜"
+        override val isTopLevel = false
+    }
+
+    data object Recognition : AppDestination {
+        override val route = "discover/recognition"
+        override val label = "听歌识曲"
+        override val isTopLevel = false
+    }
+
     data object Favorites : AppDestination {
         override val route = "my/favorites"
         override val label = "收藏"
@@ -188,6 +212,10 @@ sealed interface AppDestination {
             FullPlayer,
             ImmersiveLyrics,
             Search,
+            DiscoverMore,
+            DailyRecommendation,
+            DiscoverRanking,
+            Recognition,
             Favorites,
             RecentPlayback,
             LocalDownload,

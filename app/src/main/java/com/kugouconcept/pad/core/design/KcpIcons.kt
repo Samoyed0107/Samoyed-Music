@@ -17,6 +17,7 @@ enum class KcpIconGraphic {
     Back,
     ChevronRight,
     Settings,
+    Recognition,
 }
 
 @Composable
@@ -122,6 +123,39 @@ fun KcpIcon(
                     radius = size.minDimension * 0.16f,
                     center = Offset(width * 0.5f, height * 0.5f),
                     style = Stroke(width = strokeWidth),
+                )
+            }
+
+            KcpIconGraphic.Recognition -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(width * .36f, height * .12f),
+                    size = androidx.compose.ui.geometry.Size(width * .28f, height * .45f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(width * .14f),
+                    style = Stroke(width = strokeWidth),
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = 0f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(width * .23f, height * .32f),
+                    size = androidx.compose.ui.geometry.Size(width * .54f, height * .38f),
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(width * .5f, height * .7f),
+                    end = Offset(width * .5f, height * .87f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(width * .36f, height * .87f),
+                    end = Offset(width * .64f, height * .87f),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round,
                 )
             }
         }

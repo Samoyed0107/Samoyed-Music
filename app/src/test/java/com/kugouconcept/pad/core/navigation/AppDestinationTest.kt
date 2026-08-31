@@ -24,6 +24,19 @@ class AppDestinationTest {
     }
 
     @Test
+    fun discoverSecondaryRoutes_areExactAndRecognitionIsDedicated() {
+        val routes = mapOf(
+            "discover/more" to AppDestination.DiscoverMore,
+            "discover/daily" to AppDestination.DailyRecommendation,
+            "discover/ranking" to AppDestination.DiscoverRanking,
+            "discover/recognition" to AppDestination.Recognition,
+        )
+        routes.forEach { (route, destination) -> assertEquals(destination, AppDestination.fromRoute(route)) }
+        assertNull(AppDestination.fromRoute("discover/style"))
+        assertNull(AppDestination.fromRoute("discover/recognition/result"))
+    }
+
+    @Test
     fun immersiveLyrics_requiresExactSecondaryRoute() {
         assertEquals(
             AppDestination.ImmersiveLyrics,

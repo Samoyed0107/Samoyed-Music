@@ -27,6 +27,7 @@ import com.kugouconcept.pad.core.navigation.KcpNavHost
 import com.kugouconcept.pad.core.navigation.TopLevelNavigation
 import com.kugouconcept.pad.core.navigation.navigateToFullPlayer
 import com.kugouconcept.pad.core.navigation.navigateToSearch
+import com.kugouconcept.pad.core.navigation.navigateToRecognition
 import com.kugouconcept.pad.core.navigation.navigateToSettings
 import com.kugouconcept.pad.core.navigation.navigateToLogin
 import com.kugouconcept.pad.core.navigation.navigateToTopLevel
@@ -133,6 +134,7 @@ fun KugouConceptApp(
                             currentDestination = currentDestination,
                             onDestinationSelected = navController::navigateToTopLevel,
                             onSearch = navController::navigateToSearch,
+                            onRecognition = navController::navigateToRecognition,
                             onSettings = navController::navigateToSettings,
                         )
                     }
