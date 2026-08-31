@@ -50,10 +50,13 @@ enum class AccountCapability {
     PrivateMusicCloud,
     ListeningRank,
     SyncedPlaylists,
+    MessageCenter,
+    AccountSettings,
 }
 
 enum class LoginOrigin {
     My,
+    Settings,
 }
 
 data class LoginRequest(

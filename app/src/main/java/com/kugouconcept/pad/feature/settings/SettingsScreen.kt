@@ -9,14 +9,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,14 +34,26 @@ import com.kugouconcept.pad.core.design.KcpIcon
 import com.kugouconcept.pad.core.design.KcpIconGraphic
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
+import kotlinx.coroutines.delay
 
 @Composable
 fun SettingsScreen(
+    state: SettingsUiState,
+    onAction: (SettingsAction) -> Unit,
+    onNavigate: (SettingsControl) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var uiState by rememberSaveable(stateSaver = SettingsUiStateSaver) {
-        mutableStateOf(SettingsUiState())
+    var activeChoiceName by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeChoice = activeChoiceName?.let { name ->
+        SettingsControl.entries.firstOrNull { it.name == name }
+    }
+
+    LaunchedEffect(state.cacheClearState) {
+        if (state.cacheClearState == CacheClearState.Clearing) {
+            delay(450)
+            onAction(SettingsAction.CompleteCacheClear)
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -59,23 +74,30 @@ fun SettingsScreen(
                 ) {
                     SettingsCategoryNavigation(
                         categories = SettingsCategory.frozenOrder,
-                        selectedCategory = uiState.selectedCategory,
+                        selectedCategory = state.selectedCategory,
                         onCategorySelected = { category ->
-                            uiState = updateSettingsState(
-                                uiState,
-                                SettingsAction.SelectCategory(category),
-                            )
+                            activeChoiceName = null
+                            onAction(SettingsAction.SelectCategory(category))
                         },
                         modifier = Modifier.width(236.dp),
                     )
                     SettingsContentPanel(
-                        state = uiState,
+                        state = state,
+                        activeChoice = activeChoice,
                         onControlActivated = { control ->
-                            uiState = updateSettingsState(
-                                uiState,
-                                SettingsAction.ActivateControl(control),
-                            )
+                            when (control.interaction) {
+                                SettingsControlInteraction.Toggle -> onAction(SettingsAction.Toggle(control))
+                                SettingsControlInteraction.Choice -> activeChoiceName = control.name
+                                SettingsControlInteraction.Action -> onAction(SettingsAction.RequestCacheClear)
+                                SettingsControlInteraction.Navigation -> onNavigate(control)
+                                SettingsControlInteraction.Passive -> Unit
+                            }
                         },
+                        onChoiceSelected = { control, optionId ->
+                            onAction(SettingsAction.SelectChoice(control, optionId))
+                            activeChoiceName = null
+                        },
+                        onChoiceDismissed = { activeChoiceName = null },
                         modifier = Modifier
                             .weight(1f)
                             .padding(start = KcpSpacing.lg),
@@ -83,40 +105,27 @@ fun SettingsScreen(
                 }
             }
         }
+
+        if (state.cacheClearState == CacheClearState.Confirmation) {
+            AlertDialog(
+                onDismissRequest = { onAction(SettingsAction.DismissCacheClear) },
+                title = { Text("清除缓存") },
+                text = { Text("确定清除本页展示的演示数据吗？此操作不会删除歌曲或下载内容。") },
+                confirmButton = {
+                    Button(onClick = { onAction(SettingsAction.ConfirmCacheClear) }) {
+                        Text("清除")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onAction(SettingsAction.DismissCacheClear) }) {
+                        Text("取消")
+                    }
+                },
+                containerColor = KcpTheme.colors.glassStrong,
+            )
+        }
     }
 }
-
-private val SettingsUiStateSaver = listSaver<SettingsUiState, Any>(
-    save = { state ->
-        listOf(
-            state.selectedCategory.ordinal,
-            state.playWithOtherApps,
-            state.sleepTimer.ordinal,
-            state.downloadQuality.ordinal,
-            state.cacheBytes,
-            state.useAppNotificationStyle,
-            state.carBluetoothLyrics,
-            state.desktopLyrics,
-            state.lockScreenLyrics,
-        )
-    },
-    restore = { values ->
-        SettingsUiState(
-            selectedCategory = SettingsCategory.frozenOrder
-                .getOrElse(values[0] as Int) { SettingsCategory.default },
-            playWithOtherApps = values[1] as Boolean,
-            sleepTimer = FakeSleepTimer.entries
-                .getOrElse(values[2] as Int) { FakeSleepTimer.Off },
-            downloadQuality = FakeDownloadQuality.entries
-                .getOrElse(values[3] as Int) { FakeDownloadQuality.Standard },
-            cacheBytes = values[4] as Long,
-            useAppNotificationStyle = values[5] as Boolean,
-            carBluetoothLyrics = values[6] as Boolean,
-            desktopLyrics = values[7] as Boolean,
-            lockScreenLyrics = values[8] as Boolean,
-        )
-    },
-)
 
 @Composable
 private fun SettingsHeader(onBack: () -> Unit) {

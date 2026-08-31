@@ -47,6 +47,18 @@ class MiniPlayerVisibilityTest {
     }
 
     @Test
+    fun entireSettingsAndMessageSystemFlow_suppressesMiniPlayer() {
+        listOf(
+            AppDestination.SettingsAccount.route to AppDestination.SettingsAccount,
+            AppDestination.MessageCenter.route to AppDestination.MessageCenter,
+            AppDestination.MessageDetail.routeFor("welcome") to AppDestination.MessageDetail,
+            AppDestination.SettingsDocument.routeFor("changelog") to AppDestination.SettingsDocument,
+        ).forEach { (route, destination) ->
+            assertFalse(shouldShowMiniPlayer(route, destination, isImeVisible = false))
+        }
+    }
+
+    @Test
     fun fullPlayerRoute_suppressesMiniPlayer() {
         assertFalse(
             shouldShowMiniPlayer(

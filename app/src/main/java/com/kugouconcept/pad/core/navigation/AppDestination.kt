@@ -101,6 +101,38 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object SettingsAccount : AppDestination {
+        override val route = "settings/account"
+        override val label = "账号和绑定设置"
+        override val isTopLevel = false
+    }
+
+    data object MessageCenter : AppDestination {
+        override val route = "settings/messages"
+        override val label = "消息中心"
+        override val isTopLevel = false
+    }
+
+    data object MessageDetail : AppDestination {
+        const val messageIdArgument = "messageId"
+        const val routePrefix = "settings/messages/"
+        override val route = "$routePrefix{$messageIdArgument}"
+        override val label = "消息详情"
+        override val isTopLevel = false
+        fun routeFor(messageId: String) = canonicalRoute(routePrefix, messageId, "Message")
+        fun messageIdFromRoute(route: String?) = canonicalId(route, routePrefix, messageIdArgument)
+    }
+
+    data object SettingsDocument : AppDestination {
+        const val documentIdArgument = "documentId"
+        const val routePrefix = "settings/document/"
+        override val route = "$routePrefix{$documentIdArgument}"
+        override val label = "设置说明"
+        override val isTopLevel = false
+        fun routeFor(documentId: String) = canonicalRoute(routePrefix, documentId, "Settings document")
+        fun documentIdFromRoute(route: String?) = canonicalId(route, routePrefix, documentIdArgument)
+    }
+
     data object PlaylistDetail : AppDestination {
         const val playlistIdArgument = "playlistId"
         const val routePrefix = "playlist/"
@@ -223,6 +255,10 @@ sealed interface AppDestination {
             ListeningRank,
             Login,
             Settings,
+            SettingsAccount,
+            MessageCenter,
+            MessageDetail,
+            SettingsDocument,
             PlaylistDetail,
             ArtistDetail,
             AlbumDetail,
@@ -239,6 +275,8 @@ sealed interface AppDestination {
             return destinations.firstOrNull { destination ->
                 destination.route == route || when (destination) {
                     PlaylistDetail -> PlaylistDetail.playlistIdFromRoute(route) != null
+                    MessageDetail -> MessageDetail.messageIdFromRoute(route) != null
+                    SettingsDocument -> SettingsDocument.documentIdFromRoute(route) != null
                     ArtistDetail -> ArtistDetail.artistIdFromRoute(route) != null
                     AlbumDetail -> AlbumDetail.albumIdFromRoute(route) != null
                     VideoPlayback -> VideoPlayback.videoIdFromRoute(route) != null

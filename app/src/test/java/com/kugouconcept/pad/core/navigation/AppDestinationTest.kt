@@ -122,4 +122,17 @@ class AppDestinationTest {
         assertEquals(AppDestination.PlaylistDetail, AppDestination.fromRoute("playlist/only-canonical-detail"))
         assertNull(AppDestination.fromRoute("recent/playlist/only-canonical-detail"))
     }
+
+    @Test
+    fun settingsSystemRoutes_areCanonicalAndTyped() {
+        val messageRoute = AppDestination.MessageDetail.routeFor("welcome")
+        val documentRoute = AppDestination.SettingsDocument.routeFor("changelog")
+        assertEquals(AppDestination.SettingsAccount, AppDestination.fromRoute("settings/account"))
+        assertEquals(AppDestination.MessageCenter, AppDestination.fromRoute("settings/messages"))
+        assertEquals(AppDestination.MessageDetail, AppDestination.fromRoute(messageRoute))
+        assertEquals("welcome", AppDestination.MessageDetail.messageIdFromRoute(messageRoute))
+        assertEquals(AppDestination.SettingsDocument, AppDestination.fromRoute(documentRoute))
+        assertEquals("changelog", AppDestination.SettingsDocument.documentIdFromRoute(documentRoute))
+        assertNull(AppDestination.fromRoute("settings/messages/welcome/extra"))
+    }
 }

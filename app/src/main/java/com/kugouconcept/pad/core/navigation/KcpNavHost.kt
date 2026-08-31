@@ -1,7 +1,13 @@
 package com.kugouconcept.pad.core.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -17,6 +23,8 @@ import com.kugouconcept.pad.feature.discover.RankingScreen
 import com.kugouconcept.pad.feature.discover.RecognitionScreen
 import com.kugouconcept.pad.feature.entitydetail.*
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
+import com.kugouconcept.pad.feature.account.session.AccountCapability
+import com.kugouconcept.pad.feature.account.session.LoginOrigin
 import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
@@ -35,7 +43,7 @@ import com.kugouconcept.pad.feature.playlist.Stage1PlaylistLibraryState
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentPlaybackScreen
 import com.kugouconcept.pad.feature.search.SearchScreen
-import com.kugouconcept.pad.feature.settings.SettingsScreen
+import com.kugouconcept.pad.feature.settings.*
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.playback.PlayerUiState
 
@@ -66,8 +74,17 @@ fun KcpNavHost(
     onLoginRequested: (LoginRequest) -> Unit,
     onLoginCancelled: () -> Unit,
     onLoginSuccess: () -> Unit,
+    onLogout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val versionName = remember(context) {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "未知"
+    }
+    var settingsUiState by rememberSaveable(stateSaver = SettingsUiStateSaver) {
+        mutableStateOf(SettingsUiState())
+    }
+    val messageCenterState = remember { Stage1MessageCenterState() }
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
         onSongActionRequest(downloadLibrary.resolve(request))
     }
@@ -282,8 +299,66 @@ fun KcpNavHost(
         }
         composable(AppDestination.Settings.route) {
             SettingsScreen(
+                state = settingsUiState,
+                onAction = { action -> settingsUiState = updateSettingsState(settingsUiState, action) },
+                onNavigate = { control ->
+                    when (control) {
+                        SettingsControl.AccountBinding -> navController.navigate(AppDestination.SettingsAccount.route)
+                        SettingsControl.MessageCenter -> navController.navigate(AppDestination.MessageCenter.route)
+                        else -> control.documentIdOrNull()?.let { documentId ->
+                            navController.navigate(AppDestination.SettingsDocument.routeFor(documentId.routeId))
+                        }
+                    }
+                },
                 onBack = navController::navigateUp,
             )
+        }
+        composable(AppDestination.SettingsAccount.route) {
+            AccountBindingScreen(
+                sessionState = accountSessionState,
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.Settings, AccountCapability.AccountSettings))
+                },
+                onLogout = onLogout,
+                onBack = navController::navigateUp,
+            )
+        }
+        composable(AppDestination.MessageCenter.route) {
+            MessageCenterScreen(
+                sessionState = accountSessionState,
+                state = messageCenterState,
+                onMessageClick = { messageId ->
+                    messageCenterState.markRead(messageId)
+                    navController.navigate(AppDestination.MessageDetail.routeFor(messageId))
+                },
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.Settings, AccountCapability.MessageCenter))
+                },
+                onBack = navController::navigateUp,
+            )
+        }
+        composable(AppDestination.MessageDetail.route) { entry ->
+            val messageId = entry.arguments?.getString(AppDestination.MessageDetail.messageIdArgument)
+            MessageDetailScreen(
+                message = messageCenterState.message(messageId),
+                onBack = navController::navigateUp,
+            )
+        }
+        composable(AppDestination.SettingsDocument.route) { entry ->
+            val documentId = SettingsDocumentId.fromRouteId(
+                entry.arguments?.getString(AppDestination.SettingsDocument.documentIdArgument),
+            )
+            if (documentId == null) {
+                SettingsDocumentScreen(
+                    document = SettingsDocument("设置说明", listOf("该内容不存在或暂时无法访问。")),
+                    onBack = navController::navigateUp,
+                )
+            } else {
+                SettingsDocumentScreen(
+                    document = settingsDocument(documentId, versionName),
+                    onBack = navController::navigateUp,
+                )
+            }
         }
         listOf(
             AppDestination.PrivateMusicCloud to "账号私人音乐云盘内容会在这里展示。",

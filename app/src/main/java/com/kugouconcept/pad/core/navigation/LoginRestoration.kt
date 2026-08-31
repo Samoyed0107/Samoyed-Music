@@ -9,6 +9,8 @@ internal fun destinationAfterLogin(request: LoginRequest): AppDestination =
         AccountCapability.Favorites -> AppDestination.Favorites
         AccountCapability.PrivateMusicCloud -> AppDestination.PrivateMusicCloud
         AccountCapability.ListeningRank -> AppDestination.ListeningRank
+        AccountCapability.MessageCenter -> AppDestination.MessageCenter
+        AccountCapability.AccountSettings -> AppDestination.SettingsAccount
         AccountCapability.AccountOverview,
         AccountCapability.SyncedPlaylists,
         -> AppDestination.Library

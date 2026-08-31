@@ -1,179 +1,204 @@
 package com.kugouconcept.pad.feature.settings
 
 import com.kugouconcept.pad.core.navigation.AppDestination
+import androidx.compose.runtime.saveable.SaverScope
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsUiStateTest {
-    @Test
-    fun categories_matchFrozenArtworkOrder() {
-        assertEquals(
-            listOf(
-                "播放",
-                "音效",
-                "下载与存储",
-                "个性化",
-                "歌词与系统",
-                "账户与隐私",
-                "关于",
-            ),
-            SettingsCategory.frozenOrder.map(SettingsCategory::label),
-        )
+    @Test fun categories_matchFrozenArtworkOrder() {
+        assertEquals(listOf("播放", "音效", "下载与存储", "个性化", "歌词与系统", "账户与隐私", "关于"),
+            SettingsCategory.frozenOrder.map(SettingsCategory::label))
     }
 
-    @Test
-    fun everyCategory_hasIntentionalRenderableContent() {
-        val state = SettingsUiState()
-
-        SettingsCategory.frozenOrder.forEach { category ->
-            when (val content = settingsContentFor(state, category)) {
-                is SettingsPanelContent.Rows -> assertTrue(
-                    "${category.label} must not render an empty row list",
-                    content.rows.isNotEmpty(),
-                )
-
-                is SettingsPanelContent.Deferred -> {
-                    assertTrue(content.title.isNotBlank())
-                    assertTrue(content.message.isNotBlank())
-                }
+    @Test fun everyCategory_hasIntentionalRenderableContent() {
+        SettingsCategory.entries.forEach { category ->
+            when (val content = settingsContentFor(SettingsUiState(), category)) {
+                is SettingsPanelContent.Rows -> assertTrue(content.rows.isNotEmpty())
+                is SettingsPanelContent.Deferred -> assertTrue(content.message.isNotBlank())
             }
         }
     }
 
-    @Test
-    fun categories_exposeOnlyTheFinalContentContract() {
+    @Test fun rows_matchNewestFrozenStage1Contract() {
         val state = SettingsUiState()
-
-        assertEquals(
-            listOf("与其它应用同时播放", "定时关闭"),
-            rowsFor(state, SettingsCategory.Playback).map(SettingsRowUiModel::title),
-        )
-        assertEquals(
-            listOf("下载音质", "下载位置", "清除缓存"),
-            rowsFor(state, SettingsCategory.DownloadsAndStorage)
-                .map(SettingsRowUiModel::title),
-        )
-        assertEquals(
-            listOf("主题风格"),
-            rowsFor(state, SettingsCategory.Personalization).map(SettingsRowUiModel::title),
-        )
-        assertEquals(
-            listOf("使用 App 通知栏样式", "车载蓝牙歌词", "桌面歌词", "锁屏歌词", "状态栏歌词"),
-            rowsFor(state, SettingsCategory.LyricsAndSystem).map(SettingsRowUiModel::title),
-        )
-        assertEquals(
-            listOf("账号和绑定设置", "隐私设置", "应用权限说明", "个人信息收集清单", "第三方共享及 SDK 清单"),
-            rowsFor(state, SettingsCategory.AccountAndPrivacy).map(SettingsRowUiModel::title),
-        )
-        assertEquals(
-            listOf("关于酷狗概念版", "版本信息", "用户协议", "隐私政策"),
-            rowsFor(state, SettingsCategory.About).map(SettingsRowUiModel::title),
-        )
-        assertFalse(SettingsControl.entries.any { it.title == "播放设置" })
+        assertEquals(listOf("与其它应用同时播放", "定时关闭"), titles(state, SettingsCategory.Playback))
+        assertEquals(listOf("下载音质", "下载位置", "清除缓存"), titles(state, SettingsCategory.DownloadsAndStorage))
+        assertEquals(listOf("主题风格", "语言"), titles(state, SettingsCategory.Personalization))
+        assertEquals(listOf("使用 App 通知栏样式", "车载蓝牙歌词", "桌面歌词", "锁屏歌词", "状态栏歌词",
+            "页面歌词字体", "页面歌词字号", "桌面歌词字体", "桌面歌词字号"),
+            titles(state, SettingsCategory.LyricsAndSystem))
+        assertEquals(listOf("账号和绑定设置", "消息中心", "隐私设置", "应用权限说明", "个人信息收集清单", "第三方共享及 SDK 清单"),
+            titles(state, SettingsCategory.AccountAndPrivacy))
+        assertEquals(listOf("版本信息", "更新日志", "项目源码（GitHub）", "免责声明", "简版隐私说明"),
+            titles(state, SettingsCategory.About))
     }
 
-    @Test
-    fun soundEffects_isIntentionallyDeferredInsteadOfBlank() {
-        val content = settingsContentFor(SettingsUiState(), SettingsCategory.SoundEffects)
-
-        assertTrue(content is SettingsPanelContent.Deferred)
-        content as SettingsPanelContent.Deferred
-        assertEquals("音效功能将在后续版本提供", content.title)
-        assertEquals("当前版本专注基础播放体验", content.message)
+    @Test fun playbackPreferences_andSleepTimer_areRealIndependentState() {
+        val toggled = updateSettingsState(SettingsUiState(), SettingsAction.Toggle(SettingsControl.PlayWithOtherApps))
+        val timed = updateSettingsState(toggled,
+            SettingsAction.SelectChoice(SettingsControl.SleepTimer, SleepTimerOption.ThirtyMinutes.name))
+        assertFalse(timed.playWithOtherApps)
+        assertEquals(SleepTimerOption.ThirtyMinutes, timed.sleepTimer)
+        assertTrue(settingsContentFor(timed, SettingsCategory.Playback).toString().contains("当前未连接播放停止执行"))
     }
 
-    @Test
-    fun categorySwitching_preservesRouteAndPreferenceState() {
-        val changedPreferences = updateSettingsState(
-            updateSettingsState(
-                SettingsUiState(),
-                SettingsAction.ActivateControl(SettingsControl.PlayWithOtherApps),
-            ),
-            SettingsAction.ActivateControl(SettingsControl.SleepTimer),
-        )
-        val switched = updateSettingsState(
-            changedPreferences,
-            SettingsAction.SelectCategory(SettingsCategory.AccountAndPrivacy),
-        )
-
-        assertEquals(SettingsCategory.AccountAndPrivacy, switched.selectedCategory)
-        assertFalse(switched.playWithOtherApps)
-        assertEquals(FakeSleepTimer.ThirtyMinutes, switched.sleepTimer)
-        assertSame(AppDestination.Settings, AppDestination.fromRoute("settings"))
-        assertFalse(AppDestination.Settings.isTopLevel)
-        SettingsCategory.frozenOrder.forEach { category ->
-            assertEquals(
-                "Category ${category.name} must not create a deep route",
-                null,
-                AppDestination.fromRoute("settings/${category.name.lowercase()}"),
-            )
-        }
+    @Test fun downloadQuality_isPreferenceAndUnavailableSqCannotBeSelected() {
+        val changed = updateSettingsState(SettingsUiState(),
+            SettingsAction.SelectChoice(SettingsControl.DownloadQuality, DownloadQualityPreference.High.name))
+        assertEquals(DownloadQualityPreference.High, changed.downloadQuality)
+        val ignored = updateSettingsState(changed,
+            SettingsAction.SelectChoice(SettingsControl.DownloadQuality, "SuperQuality"))
+        assertEquals(changed, ignored)
+        assertFalse(choiceOptionsFor(SettingsControl.DownloadQuality).single { it.id == "SuperQuality" }.available)
     }
 
-    @Test
-    fun fakeControls_updateDeterministically() {
+    @Test fun cacheClear_requiresConfirmationAndExposesCompletion() {
+        val requested = updateSettingsState(SettingsUiState(), SettingsAction.RequestCacheClear)
+        assertEquals(CacheClearState.Confirmation, requested.cacheClearState)
+        assertNotEquals(0L, requested.cacheBytes)
+        val clearing = updateSettingsState(requested, SettingsAction.ConfirmCacheClear)
+        assertEquals(CacheClearState.Clearing, clearing.cacheClearState)
+        val completed = updateSettingsState(clearing, SettingsAction.CompleteCacheClear)
+        assertEquals(0L, completed.cacheBytes)
+        assertEquals(CacheClearState.Completed, completed.cacheClearState)
+    }
+
+    @Test fun themeOnlyAllowsLight_andLanguageIsPassive() {
         val initial = SettingsUiState()
-        val changed = listOf(
-            SettingsControl.PlayWithOtherApps,
-            SettingsControl.SleepTimer,
-            SettingsControl.DownloadQuality,
-            SettingsControl.ClearCache,
+        listOf(ThemePreference.FollowSystem, ThemePreference.Dark).forEach { deferred ->
+            assertEquals(initial, updateSettingsState(initial,
+                SettingsAction.SelectChoice(SettingsControl.ThemeStyle, deferred.name)))
+        }
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.Language.interaction)
+        assertTrue(settingsContentFor(initial, SettingsCategory.Personalization).toString().contains("简体中文"))
+    }
+
+    @Test fun pageAndDesktopLyricsTypography_areIndependentSevenLevelModels() {
+        assertEquals(7, LyricSizeLevel.entries.size)
+        val pageFontChanged = updateSettingsState(SettingsUiState(),
+            SettingsAction.SelectChoice(SettingsControl.PageLyricsFont, LyricFontChoice.SystemSans.name))
+        assertEquals(LyricFontChoice.SystemSans, pageFontChanged.pageLyricsFont)
+        assertEquals(LyricFontChoice.FollowDefault, pageFontChanged.desktopLyricsFont)
+        val bothFontsChanged = updateSettingsState(pageFontChanged,
+            SettingsAction.SelectChoice(SettingsControl.DesktopLyricsFont, LyricFontChoice.SystemSerif.name))
+        assertEquals(LyricFontChoice.SystemSans, bothFontsChanged.pageLyricsFont)
+        assertEquals(LyricFontChoice.SystemSerif, bothFontsChanged.desktopLyricsFont)
+
+        val pageSizeChanged = updateSettingsState(bothFontsChanged,
+            SettingsAction.SelectChoice(SettingsControl.PageLyricsSize, LyricSizeLevel.Huge.name))
+        assertEquals(LyricSizeLevel.Huge, pageSizeChanged.pageLyricsSize)
+        assertEquals(LyricSizeLevel.Standard, pageSizeChanged.desktopLyricsSize)
+        val bothSizesChanged = updateSettingsState(pageSizeChanged,
+            SettingsAction.SelectChoice(SettingsControl.DesktopLyricsSize, LyricSizeLevel.VeryLarge.name))
+        assertEquals(LyricSizeLevel.Huge, bothSizesChanged.pageLyricsSize)
+        assertEquals(LyricSizeLevel.VeryLarge, bothSizesChanged.desktopLyricsSize)
+    }
+
+    @Test fun restoredLyricsPreferences_toggleOnlyLocalState() {
+        val initial = SettingsUiState()
+        val controls = listOf(
             SettingsControl.AppNotificationStyle,
             SettingsControl.CarBluetoothLyrics,
             SettingsControl.DesktopLyrics,
             SettingsControl.LockScreenLyrics,
-        ).fold(initial) { state, control ->
-            updateSettingsState(state, SettingsAction.ActivateControl(control))
+        )
+        val changed = controls.fold(initial) { state, control ->
+            updateSettingsState(state, SettingsAction.Toggle(control))
         }
 
-        assertFalse(changed.playWithOtherApps)
-        assertEquals(FakeSleepTimer.ThirtyMinutes, changed.sleepTimer)
-        assertEquals(FakeDownloadQuality.High, changed.downloadQuality)
-        assertEquals(0L, changed.cacheBytes)
         assertFalse(changed.useAppNotificationStyle)
         assertTrue(changed.carBluetoothLyrics)
         assertTrue(changed.desktopLyrics)
         assertFalse(changed.lockScreenLyrics)
-        assertEquals("0 B", formatFakeCacheSize(changed.cacheBytes))
+        assertEquals(initial.pageLyricsFont, changed.pageLyricsFont)
+        assertEquals(initial.pageLyricsSize, changed.pageLyricsSize)
+        assertEquals(initial.desktopLyricsFont, changed.desktopLyricsFont)
+        assertEquals(initial.desktopLyricsSize, changed.desktopLyricsSize)
+
+        val rows = rows(SettingsUiState(), SettingsCategory.LyricsAndSystem)
+        controls.forEach { control ->
+            val row = rows.single { it.control == control }
+            assertTrue(row.supportingText!!.startsWith("仅记录本机偏好"))
+            assertTrue(row.supportingText!!.contains("当前未连接"))
+        }
     }
 
-    @Test
-    fun passiveControls_doNotMutateFakeState() {
+    @Test fun statusBarLyrics_isPassiveUnavailableAndCannotMutateState() {
         val initial = SettingsUiState()
-        SettingsControl.entries
-            .filter { it.interaction == SettingsControlInteraction.Passive }
-            .forEach { control ->
-                assertEquals(
-                    initial,
-                    updateSettingsState(initial, SettingsAction.ActivateControl(control)),
-                )
-            }
+        val row = rows(initial, SettingsCategory.LyricsAndSystem)
+            .single { it.control == SettingsControl.StatusBarLyrics }
+
+        assertEquals(SettingsControlInteraction.Passive, row.interaction)
+        assertEquals("当前版本暂不支持", row.value)
+        assertEquals(initial,
+            updateSettingsState(initial, SettingsAction.Toggle(SettingsControl.StatusBarLyrics)))
     }
 
-    @Test
-    fun settingsFeatureDoesNotOwnAMiniPlayer() {
-        val settingsDirectory = File(
-            "src/main/java/com/kugouconcept/pad/feature/settings",
+    @Test fun lyricsAndSystemSaver_roundtripPreservesRestoredAndTypographyFields() {
+        val original = SettingsUiState(
+            selectedCategory = SettingsCategory.LyricsAndSystem,
+            useAppNotificationStyle = false,
+            carBluetoothLyrics = true,
+            desktopLyrics = true,
+            lockScreenLyrics = false,
+            pageLyricsFont = LyricFontChoice.SystemSans,
+            pageLyricsSize = LyricSizeLevel.VerySmall,
+            desktopLyricsFont = LyricFontChoice.SystemMonospace,
+            desktopLyricsSize = LyricSizeLevel.VeryLarge,
         )
-        assertTrue(settingsDirectory.isDirectory)
-        val settingsSource = settingsDirectory.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .joinToString(separator = "\n") { it.readText() }
+        val scope = object : SaverScope {
+            override fun canBeSaved(value: Any): Boolean = true
+        }
+        val saved = with(SettingsUiStateSaver) { with(scope) { save(original) } }
 
-        assertFalse(settingsSource.contains("CanonicalMiniPlayer"))
-        assertFalse(settingsSource.contains("fun MiniPlayer"))
+        assertEquals(original, SettingsUiStateSaver.restore(requireNotNull(saved)))
     }
 
-    private fun rowsFor(
-        state: SettingsUiState,
-        category: SettingsCategory,
-    ): List<SettingsRowUiModel> {
-        val content = settingsContentFor(state, category)
-        assertTrue(content is SettingsPanelContent.Rows)
-        return (content as SettingsPanelContent.Rows).rows
+    @Test fun messageAndAboutRows_areNavigation_notDeadChevrons() {
+        val interactive = setOf(SettingsControl.AccountBinding, SettingsControl.MessageCenter,
+            SettingsControl.VersionInformation, SettingsControl.Changelog, SettingsControl.ProjectSource,
+            SettingsControl.Disclaimer, SettingsControl.SimplifiedPrivacy)
+        interactive.forEach { assertEquals(SettingsControlInteraction.Navigation, it.interaction) }
+        assertSame(AppDestination.MessageCenter, AppDestination.fromRoute("settings/messages"))
+        assertFalse(SettingsControl.entries.any { it.title in setOf("检查更新", "版本与更新", "应用内更新") })
     }
+
+    @Test fun passiveDeferredAndInteractiveRows_haveExplicitStage1Behavior() {
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.DownloadLocation.interaction)
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.Language.interaction)
+        val sound = settingsContentFor(SettingsUiState(), SettingsCategory.SoundEffects)
+            as SettingsPanelContent.Deferred
+        assertEquals("当前版本暂不支持", sound.message)
+        SettingsCategory.entries.filterNot { it == SettingsCategory.SoundEffects }.forEach { category ->
+            val rows = (settingsContentFor(SettingsUiState(), category) as SettingsPanelContent.Rows).rows
+            rows.filter { it.interaction != SettingsControlInteraction.Passive }.forEach {
+                assertTrue(it.interaction in setOf(
+                    SettingsControlInteraction.Toggle,
+                    SettingsControlInteraction.Choice,
+                    SettingsControlInteraction.Action,
+                    SettingsControlInteraction.Navigation,
+                ))
+            }
+        }
+    }
+
+    @Test fun productionUiDoesNotExposeDeveloperFakeOrMockWording() {
+        val source = File("src/main/java/com/kugouconcept/pad/feature/settings").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }.joinToString("\n") { it.readText() }
+        val quotedStrings = Regex("\\\"([^\\\"]*)\\\"").findAll(source).map { it.groupValues[1] }.toList()
+        assertFalse(quotedStrings.any { "Fake" in it || "Mock" in it || "Stage1 Fake State" in it })
+        assertFalse(source.contains("CanonicalMiniPlayer"))
+    }
+
+    private fun titles(state: SettingsUiState, category: SettingsCategory): List<String> =
+        rows(state, category).map { it.title }
+
+    private fun rows(state: SettingsUiState, category: SettingsCategory): List<SettingsRowUiModel> =
+        (settingsContentFor(state, category) as SettingsPanelContent.Rows).rows
 }

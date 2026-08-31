@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -142,7 +145,10 @@ private fun SettingsCategoryItem(
 @Composable
 internal fun SettingsContentPanel(
     state: SettingsUiState,
+    activeChoice: SettingsControl?,
     onControlActivated: (SettingsControl) -> Unit,
+    onChoiceSelected: (SettingsControl, String) -> Unit,
+    onChoiceDismissed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     KcpGlassSurface(
@@ -162,7 +168,13 @@ internal fun SettingsContentPanel(
                 is SettingsPanelContent.Rows -> content.rows.forEachIndexed { index, row ->
                     SettingsRow(
                         row = row,
+                        choiceExpanded = activeChoice == row.control,
+                        selectedChoiceId = selectedChoiceId(state, row.control),
                         onActivate = { onControlActivated(row.control) },
+                        onChoiceSelected = { optionId ->
+                            onChoiceSelected(row.control, optionId)
+                        },
+                        onChoiceDismissed = onChoiceDismissed,
                     )
                     if (index != content.rows.lastIndex) {
                         HorizontalDivider(color = KcpTheme.colors.divider)
@@ -200,7 +212,11 @@ private fun SettingsDeferredContent(content: SettingsPanelContent.Deferred) {
 @Composable
 private fun SettingsRow(
     row: SettingsRowUiModel,
+    choiceExpanded: Boolean,
+    selectedChoiceId: String?,
     onActivate: () -> Unit,
+    onChoiceSelected: (String) -> Unit,
+    onChoiceDismissed: () -> Unit,
 ) {
     val interactionModifier = when (row.interaction) {
         SettingsControlInteraction.Passive -> Modifier
@@ -216,6 +232,7 @@ private fun SettingsRow(
 
         SettingsControlInteraction.Choice,
         SettingsControlInteraction.Action,
+        SettingsControlInteraction.Navigation,
         -> Modifier
             .clickable(role = Role.Button, onClick = onActivate)
             .semantics {
@@ -227,20 +244,29 @@ private fun SettingsRow(
                 }
             }
     }
+    Box(modifier = Modifier.fillMaxWidth()) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(if (row.supportingText == null) 64.dp else 76.dp)
             .then(interactionModifier)
             .padding(horizontal = KcpSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = row.title,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = row.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textPrimary,
+            )
+            row.supportingText?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = KcpTheme.colors.textSecondary,
+                )
+            }
+        }
         if (row.value != null) {
             Text(
                 text = row.value,
@@ -266,7 +292,71 @@ private fun SettingsRow(
                 color = KcpTheme.colors.accent,
             )
 
+            SettingsControlInteraction.Navigation -> KcpIcon(
+                graphic = KcpIconGraphic.ChevronRight,
+                tint = KcpTheme.colors.textSecondary,
+                modifier = Modifier.size(19.dp),
+            )
+
             SettingsControlInteraction.Passive -> Unit
+        }
+    }
+        if (row.interaction == SettingsControlInteraction.Choice) {
+            SettingsChoiceCard(
+                expanded = choiceExpanded,
+                options = choiceOptionsFor(row.control),
+                selectedOptionId = selectedChoiceId,
+                onSelect = onChoiceSelected,
+                onDismiss = onChoiceDismissed,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsChoiceCard(
+    expanded: Boolean,
+    options: List<SettingsChoiceOption>,
+    selectedOptionId: String?,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.widthIn(min = 280.dp, max = 360.dp),
+        containerColor = KcpTheme.colors.glassStrong,
+        shape = RoundedCornerShape(KcpRadii.lg),
+    ) {
+        options.forEach { option ->
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(
+                            text = option.label,
+                            color = if (option.available) KcpTheme.colors.textPrimary
+                            else KcpTheme.colors.textSecondary,
+                            fontWeight = if (option.id == selectedOptionId) FontWeight.SemiBold
+                            else FontWeight.Normal,
+                        )
+                        option.supportingText?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                    }
+                },
+                trailingIcon = {
+                    when {
+                        option.id == selectedOptionId -> Text("✓", color = KcpTheme.colors.accent)
+                        !option.available -> Text("后续版本", color = KcpTheme.colors.textSecondary)
+                    }
+                },
+                enabled = option.available,
+                onClick = { onSelect(option.id) },
+            )
         }
     }
 }

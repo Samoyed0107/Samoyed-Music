@@ -2,6 +2,9 @@ package com.kugouconcept.pad.core.navigation
 
 import com.kugouconcept.pad.feature.account.session.AccountSessionController
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
+import com.kugouconcept.pad.feature.account.session.AccountCapability
+import com.kugouconcept.pad.feature.account.session.LoginOrigin
+import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.library.MyCapability
 import com.kugouconcept.pad.feature.library.MyCapabilityAccess
 import com.kugouconcept.pad.feature.library.accountOverviewLoginRequest
@@ -65,6 +68,18 @@ class AccountLoginIntegrationTest {
 
         assertEquals(AccountSessionState.LoggedIn, controller.state)
         assertEquals(AppDestination.Library, destinationAfterLogin(completedRequest))
+    }
+
+    @Test
+    fun settingsAccountDestinations_restoreAfterLogin() {
+        assertEquals(
+            AppDestination.MessageCenter,
+            destinationAfterLogin(LoginRequest(LoginOrigin.Settings, AccountCapability.MessageCenter)),
+        )
+        assertEquals(
+            AppDestination.SettingsAccount,
+            destinationAfterLogin(LoginRequest(LoginOrigin.Settings, AccountCapability.AccountSettings)),
+        )
     }
 
     private fun completeLoginFor(capability: MyCapability): AppDestination {

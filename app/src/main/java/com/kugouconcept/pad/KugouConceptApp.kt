@@ -201,6 +201,7 @@ fun KugouConceptApp(
                         onLoginSuccess()
                         navController.restoreAfterLogin(completedRequest)
                     },
+                    onLogout = accountSessionController::markLoggedOut,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(contentPadding),
@@ -334,7 +335,7 @@ internal fun shouldShowMiniPlayer(
 ): Boolean = !isLoginRoute(currentRoute) &&
     destination != AppDestination.FullPlayer &&
     destination != AppDestination.ImmersiveLyrics &&
-    destination != AppDestination.Settings &&
+    !isSettingsSystemRoute(currentRoute) &&
     destination != AppDestination.VideoPlayback &&
     destination != AppDestination.FullscreenVideoPlayback &&
     !isCollectionSearchActive &&
@@ -342,6 +343,9 @@ internal fun shouldShowMiniPlayer(
 
 private fun isLoginRoute(route: String?): Boolean =
     route == "login" || route?.startsWith("login/") == true
+
+private fun isSettingsSystemRoute(route: String?): Boolean =
+    route == AppDestination.Settings.route || route?.startsWith("settings/") == true
 
 private data class PendingSongConfirmation(
     val action: SongAction,
