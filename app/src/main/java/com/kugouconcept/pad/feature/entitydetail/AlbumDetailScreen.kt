@@ -1,5 +1,6 @@
 package com.kugouconcept.pad.feature.entitydetail
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -13,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.common.KcpPage
 import com.kugouconcept.pad.core.design.*
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.feature.library.components.*
 import com.kugouconcept.pad.playback.PlayerUiState
 import com.kugouconcept.pad.feature.songaction.SongActionContext
@@ -33,6 +35,7 @@ fun AlbumDetailScreen(
     onVideoClick: (String) -> Unit,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
+    onArtistClick: (ArtistRef) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -66,7 +69,16 @@ fun AlbumDetailScreen(
                         Spacer(Modifier.width(if (compact) KcpSpacing.md else KcpSpacing.xxl))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
                             Text(detail.title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
-                            Text("${detail.artist}  ›", style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Medium)
+                            val artistInteraction = detail.artistRef?.let { artistRef ->
+                                Modifier.clickable { onArtistClick(artistRef) }
+                            } ?: Modifier
+                            Text(
+                                text = detail.artist + if (detail.artistRef != null) "  ›" else "",
+                                modifier = artistInteraction,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = KcpTheme.colors.textPrimary,
+                                fontWeight = FontWeight.Medium,
+                            )
                             Text("${detail.year}  |  ${detail.songs.size}首歌  |  ${detail.genre}", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
                             Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
                                 DetailAction("播放全部", LibraryIconGraphic.Play, { onPlayQueue(detail.songs, 0) }, true)

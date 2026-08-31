@@ -32,10 +32,22 @@ internal fun groupedDetailSelectionPolicy(
     localUnionSelectionPolicy(localSelectionPlan(selectedTracks))
 }
 
-private val groupedDetailSortOptions = listOf(
-    CollectionSortOption<LocalDownloadTrack>("default", "默认", compareBy { 0 }),
-    CollectionSortOption("title", "歌曲名 A-Z", compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }),
-    CollectionSortOption("title_descending", "歌曲名 Z-A", compareByDescending(LocalDownloadTrack::title)),
+internal enum class LocalGroupedDetailKind { Artist, Album }
+
+internal fun groupedDetailSortSpec(
+    section: LocalDownloadSection,
+    kind: LocalGroupedDetailKind,
+) = localTrackSortSpec(
+    when (kind) {
+        LocalGroupedDetailKind.Artist -> when (section) {
+            LocalDownloadSection.Local -> SongCollectionSortContext.LocalArtistSongs
+            LocalDownloadSection.Downloaded -> SongCollectionSortContext.DownloadArtistSongs
+        }
+        LocalGroupedDetailKind.Album -> when (section) {
+            LocalDownloadSection.Local -> SongCollectionSortContext.LocalAlbumSongs
+            LocalDownloadSection.Downloaded -> SongCollectionSortContext.DownloadAlbumSongs
+        }
+    },
 )
 
 internal data class LocalGroupedDetailScreenModel(
@@ -45,6 +57,7 @@ internal data class LocalGroupedDetailScreenModel(
     val songActionContext: SongActionContext,
     val showSearch: Boolean,
     val heroArtwork: Boolean,
+    val kind: LocalGroupedDetailKind,
 )
 
 internal fun localArtistScreenModel(detail: LocalArtistDetail): LocalGroupedDetailScreenModel =
@@ -63,6 +76,7 @@ internal fun localArtistScreenModel(detail: LocalArtistDetail): LocalGroupedDeta
         },
         showSearch = true,
         heroArtwork = false,
+        kind = LocalGroupedDetailKind.Artist,
     )
 
 internal fun localAlbumScreenModel(detail: LocalAlbumDetail): LocalGroupedDetailScreenModel =
@@ -78,6 +92,7 @@ internal fun localAlbumScreenModel(detail: LocalAlbumDetail): LocalGroupedDetail
         },
         showSearch = true,
         heroArtwork = true,
+        kind = LocalGroupedDetailKind.Album,
     )
 
 @Composable
@@ -146,13 +161,15 @@ private fun LocalGroupedSongsScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier,
 ) {
+    val sortSpec = remember(section, model.kind) { groupedDetailSortSpec(section, model.kind) }
+    val sortOptions = sortSpec.options
     var search by remember(detailId) { mutableStateOf(CollectionSearchState()) }
-    var sortState by remember(detailId) { mutableStateOf(CollectionSortState.create(groupedDetailSortOptions)) }
+    var sortState by remember(detailId) { mutableStateOf(sortSpec.state()) }
     var sortExpanded by remember(detailId) { mutableStateOf(false) }
     var selection by remember(detailId) { mutableStateOf(CollectionSelectionState<String>()) }
     var confirmation by remember(detailId) { mutableStateOf<LocalConfirmationRequest?>(null) }
     var notice by remember(detailId) { mutableStateOf<String?>(null) }
-    val collection = localTrackCollectionResult(model.tracks, search, sortState, groupedDetailSortOptions)
+    val collection = localTrackCollectionResult(model.tracks, search, sortState, sortOptions)
     val visibleTracks = collection.tracks
     val selectedTracks = visibleTracks.filter { it.id in selection.selectedIds }
     val selectedPlan = localSelectionPlan(selectedTracks)
@@ -220,9 +237,9 @@ private fun LocalGroupedSongsScreen(
                                     expanded = sortExpanded && !search.isActive && !selection.isActive,
                                     presentation = sortPresentation,
                                     state = sortState,
-                                    options = groupedDetailSortOptions,
+                                    options = sortOptions,
                                     onOptionSelected = { option ->
-                                        sortState = sortState.select(option.id, groupedDetailSortOptions)
+                                        sortState = sortState.select(option.id, sortOptions)
                                         sortExpanded = false
                                     },
                                     onDismissRequest = { sortExpanded = false },

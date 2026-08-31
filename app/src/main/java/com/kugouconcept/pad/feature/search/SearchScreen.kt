@@ -44,6 +44,7 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.PlaylistSummary
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
 import com.kugouconcept.pad.playback.PlayerUiState
@@ -58,6 +59,7 @@ fun SearchScreen(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
+    onArtistClick: (ArtistRef) -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -105,7 +107,9 @@ fun SearchScreen(
             SearchContentState.Suggestions -> SearchSuggestionsContent(
                 query = state.query,
                 suggestions = state.suggestions,
-                onSuggestionClick = submitSelectedText,
+                onSuggestionClick = { suggestion ->
+                    suggestion.artistRef?.let(onArtistClick) ?: submitSelectedText(suggestion.text)
+                },
                 modifier = Modifier.weight(1f),
             )
 
@@ -270,7 +274,7 @@ private fun RecentSearchRow(
 private fun SearchSuggestionsContent(
     query: String,
     suggestions: List<SearchSuggestion>,
-    onSuggestionClick: (String) -> Unit,
+    onSuggestionClick: (SearchSuggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (suggestions.isEmpty()) {
@@ -300,7 +304,7 @@ private fun SearchSuggestionsContent(
                 SuggestionRow(
                     query = query,
                     suggestion = suggestion,
-                    onClick = { onSuggestionClick(suggestion.text) },
+                    onClick = { onSuggestionClick(suggestion) },
                 )
                 HorizontalDivider(
                     color = KcpTheme.colors.divider,

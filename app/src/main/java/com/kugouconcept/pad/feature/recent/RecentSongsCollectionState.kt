@@ -4,30 +4,26 @@ import com.kugouconcept.pad.feature.library.components.CollectionSearchItem
 import com.kugouconcept.pad.feature.library.components.CollectionSearchResults
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
+import com.kugouconcept.pad.feature.library.components.CollectionSongSortProjection
 import com.kugouconcept.pad.feature.library.components.CollectionSortOption
 import com.kugouconcept.pad.feature.library.components.CollectionSortState
+import com.kugouconcept.pad.feature.library.components.SongCollectionSortContext
+import com.kugouconcept.pad.feature.library.components.collectionSongSortSpec
+import com.kugouconcept.pad.feature.library.components.deterministicStage1PlayCount
 import com.kugouconcept.pad.feature.library.components.filterCollectionSearchItems
 import com.kugouconcept.pad.feature.library.components.sortCollectionItems
 
-internal val recentSongSortOptions: List<CollectionSortOption<RecentSongEntry>> = listOf(
-    CollectionSortOption("recent_order", "最近播放顺序", compareBy { 0 }),
-    CollectionSortOption(
-        "song_name",
-        "歌曲名",
-        Comparator<RecentSongEntry> { left, right ->
-            String.CASE_INSENSITIVE_ORDER.compare(left.song.title, right.song.title)
-        }
-            .thenBy { it.historyEntryId },
-    ),
-    CollectionSortOption(
-        "artist_name",
-        "歌手名",
-        Comparator<RecentSongEntry> { left, right ->
-            String.CASE_INSENSITIVE_ORDER.compare(left.song.artist, right.song.artist)
-        }
-            .thenBy { it.historyEntryId },
+internal val recentSongSortSpec = collectionSongSortSpec(
+    context = SongCollectionSortContext.Recent,
+    projection = CollectionSongSortProjection(
+        stableId = RecentSongEntry::historyEntryId,
+        title = { entry -> entry.song.title },
+        artist = { entry -> entry.song.artist },
+        playCount = { entry -> deterministicStage1PlayCount(entry.historyEntryId) },
     ),
 )
+
+internal val recentSongSortOptions: List<CollectionSortOption<RecentSongEntry>> = recentSongSortSpec.options
 
 data class RecentSongsCollectionState(
     val entries: List<RecentSongEntry> = FakeRecentPlaybackData.songEntries,

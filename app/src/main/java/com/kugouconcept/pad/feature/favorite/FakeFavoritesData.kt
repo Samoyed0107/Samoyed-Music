@@ -1,6 +1,7 @@
 package com.kugouconcept.pad.feature.favorite
 
 import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.core.model.VideoEntity
@@ -107,10 +108,10 @@ object FakeFavoritesData {
     )
 
     val videos: List<FavoriteVideo> = listOf(
-        favoriteVideo("favorite-video-wont-cry", "说好不哭", "周杰伦", 293_000L, "video-wont-cry", VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
-        favoriteVideo("favorite-video-bubble", "泡沫", "G.E.M. 邓紫棋", 331_000L, "video-bubble", VideoQuality.P720, VideoQuality.P1080),
-        favoriteVideo("favorite-video-sunflower", "向日葵", "小霞", 275_000L, "video-sunflower", VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
-        favoriteVideo("favorite-video-lonely-warrior", "孤勇者", "陈奕迅", 282_000L, "video-lonely-warrior", VideoQuality.P720, VideoQuality.P1080),
+        favoriteVideo("favorite-video-wont-cry", "说好不哭", "周杰伦", 293_000L, "video-wont-cry", ArtistRef("favorite-artist-jay-chou", "周杰伦"), VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
+        favoriteVideo("favorite-video-bubble", "泡沫", "G.E.M. 邓紫棋", 331_000L, "video-bubble", ArtistRef("favorite-artist-gem", "G.E.M. 邓紫棋"), VideoQuality.P720, VideoQuality.P1080),
+        favoriteVideo("favorite-video-sunflower", "向日葵", "小霞", 275_000L, "video-sunflower", null, VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
+        favoriteVideo("favorite-video-lonely-warrior", "孤勇者", "陈奕迅", 282_000L, "video-lonely-warrior", ArtistRef("favorite-artist-eason-chan", "陈奕迅"), VideoQuality.P720, VideoQuality.P1080),
     )
 
     /** The approved package contains no Purchased catalog data; do not mirror Favorites into it. */
@@ -150,6 +151,7 @@ object FakeFavoritesData {
         artist: String,
         durationMs: Long,
         artworkIdentity: String,
+        artistRef: ArtistRef?,
         vararg qualities: VideoQuality,
     ): FavoriteVideo = VideoEntity(
         id = id,
@@ -159,5 +161,6 @@ object FakeFavoritesData {
         durationMs = durationMs,
         artworkIdentity = artworkIdentity,
         availableQualities = qualities.toList(),
+        artistRef = artistRef,
     )
 }

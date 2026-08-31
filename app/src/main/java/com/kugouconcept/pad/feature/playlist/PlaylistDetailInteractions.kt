@@ -8,7 +8,11 @@ import com.kugouconcept.pad.feature.library.components.CollectionCapabilities
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionPolicy
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import com.kugouconcept.pad.feature.library.components.CollectionSearchItem
+import com.kugouconcept.pad.feature.library.components.CollectionSongSortProjection
 import com.kugouconcept.pad.feature.library.components.CollectionSortOption
+import com.kugouconcept.pad.feature.library.components.SongCollectionSortContext
+import com.kugouconcept.pad.feature.library.components.collectionSongSortSpec
+import com.kugouconcept.pad.feature.library.components.deterministicStage1PlayCount
 
 enum class PlaylistInteractionSurface {
     None,
@@ -102,34 +106,19 @@ fun playlistSearchItems(tracks: List<Song>): List<CollectionSearchItem<Song>> = 
     )
 }
 
-fun playlistSortOptions(originalOrder: List<Song>): List<CollectionSortOption<Song>> {
-    val originalIndices = originalOrder.mapIndexed { index, song -> song.id to index }.toMap()
-    return listOf(
-        CollectionSortOption(
-            id = "playlist_order",
-            label = "歌单顺序",
-            comparator = compareBy { song -> originalIndices[song.id] ?: Int.MAX_VALUE },
-        ),
-        CollectionSortOption(
-            id = "title",
-            label = "歌曲名",
-            comparator = compareBy(String.CASE_INSENSITIVE_ORDER) { song -> song.title },
-        ),
-        CollectionSortOption(
-            id = "artist",
-            label = "歌手名",
-            comparator = compareBy(String.CASE_INSENSITIVE_ORDER) { song -> song.artist },
-        ),
-        CollectionSortOption(
-            id = "play_count",
-            label = "播放次数",
-            comparator = compareByDescending<Song> { song -> deterministicPlaylistPlayCount(song.id) }
-                .thenBy(Song::id),
-        ),
-    )
-}
+private val playlistSongSortSpec = collectionSongSortSpec(
+    context = SongCollectionSortContext.OwnedPlaylist,
+    projection = CollectionSongSortProjection(
+        stableId = Song::id,
+        title = Song::title,
+        artist = Song::artist,
+        playCount = { song -> deterministicStage1PlayCount(song.id) },
+    ),
+)
 
-private fun deterministicPlaylistPlayCount(songId: String): Int = songId.hashCode().ushr(1) % 1_000
+fun playlistSortOptions(
+    @Suppress("UNUSED_PARAMETER") originalOrder: List<Song>,
+): List<CollectionSortOption<Song>> = playlistSongSortSpec.options
 
 fun playlistSelectionPolicy(playlist: PlaylistSummary): CollectionSelectionActionPolicy =
     if (playlistCollectionCapabilities(playlist).canRemoveFromSource) {

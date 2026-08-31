@@ -5,12 +5,16 @@ import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.library.components.CollectionSearchItem
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
+import com.kugouconcept.pad.feature.library.components.CollectionSongSortProjection
 import com.kugouconcept.pad.feature.library.components.CollectionSortOption
 import com.kugouconcept.pad.feature.library.components.CollectionSortState
+import com.kugouconcept.pad.feature.library.components.SongCollectionSortContext
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionDefinition
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionPolicy
 import com.kugouconcept.pad.feature.library.components.filterCollectionSearchItems
+import com.kugouconcept.pad.feature.library.components.collectionSongSortSpec
+import com.kugouconcept.pad.feature.library.components.deterministicStage1PlayCount
 import com.kugouconcept.pad.feature.library.components.sortCollectionItems
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -256,26 +260,23 @@ private fun stableCollectionId(prefix: String, identity: String): String {
     return "$prefix-$digest"
 }
 
-fun localTrackSortOptions(section: LocalDownloadSection): List<CollectionSortOption<LocalDownloadTrack>> = listOf(
-    CollectionSortOption(
-        id = "source_time",
-        label = when (section) {
-            LocalDownloadSection.Local -> "添加时间"
-            LocalDownloadSection.Downloaded -> "下载时间"
+fun localTrackSortOptions(section: LocalDownloadSection): List<CollectionSortOption<LocalDownloadTrack>> =
+    localTrackSortSpec(
+        when (section) {
+            LocalDownloadSection.Local -> SongCollectionSortContext.LocalSongs
+            LocalDownloadSection.Downloaded -> SongCollectionSortContext.DownloadSongs
         },
-        comparator = compareBy { 0 },
-    ),
-    CollectionSortOption("title", "歌曲名", compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }),
-    CollectionSortOption("artist", "歌手名", compareBy(String.CASE_INSENSITIVE_ORDER) { it.artist }),
-    CollectionSortOption(
-        "play_count",
-        "播放次数",
-        compareByDescending<LocalDownloadTrack> { track -> deterministicLocalPlayCount(track.id) }
-            .thenBy(LocalDownloadTrack::id),
+    ).options
+
+fun localTrackSortSpec(context: SongCollectionSortContext) = collectionSongSortSpec(
+    context = context,
+    projection = CollectionSongSortProjection<LocalDownloadTrack>(
+        stableId = LocalDownloadTrack::id,
+        title = LocalDownloadTrack::title,
+        artist = LocalDownloadTrack::artist,
+        playCount = { track -> deterministicStage1PlayCount(track.id) },
     ),
 )
-
-private fun deterministicLocalPlayCount(trackId: String): Int = trackId.hashCode().ushr(1) % 1_000
 
 data class LocalTrackCollectionResult(
     val tracks: List<LocalDownloadTrack>,

@@ -110,6 +110,9 @@ fun KcpNavHost(
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
@@ -304,6 +307,9 @@ fun KcpNavHost(
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 isFavorite = favoriteState.isAlbumFavorite(detail.id),
                 onFavoriteToggle = { favoriteState.toggleAlbum(detail.asFavoriteAlbum()) },
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
                 onAddToPlaylist = onAddToPlaylist,
             )
         }
@@ -317,6 +323,9 @@ fun KcpNavHost(
                 isFavorite = favoriteState.isVideoFavorite(detail.id),
                 onFavoriteToggle = { favoriteState.toggleVideo(detail.asFavoriteVideo()) },
                 onShare = { onVideoShare(detail) },
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
             )
         }
         composable(AppDestination.FullscreenVideoPlayback.route) { entry ->

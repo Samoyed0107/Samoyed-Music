@@ -1,6 +1,7 @@
 package com.kugouconcept.pad.feature.search
 
 import androidx.compose.runtime.Immutable
+import com.kugouconcept.pad.core.model.ArtistRef
 
 @Immutable
 data class RecentSearch(
@@ -12,6 +13,7 @@ data class RecentSearch(
 data class SearchSuggestion(
     val id: String,
     val text: String,
+    val artistRef: ArtistRef? = null,
 )
 
 object FakeSearchData {
@@ -49,6 +51,11 @@ object FakeSearchData {
         SearchSuggestion(id = "suggestion-cn-04", text = "夜空中最亮的星"),
         SearchSuggestion(id = "suggestion-cn-05", text = "周杰伦 晴天"),
         SearchSuggestion(id = "suggestion-cn-06", text = "成都"),
+        SearchSuggestion(
+            id = "suggestion-artist-jay-chou",
+            text = "周杰伦",
+            artistRef = ArtistRef("favorite-artist-jay-chou", "周杰伦"),
+        ),
     )
 
     fun recentSearch(id: String): RecentSearch? = recentSearches.firstOrNull { it.id == id }

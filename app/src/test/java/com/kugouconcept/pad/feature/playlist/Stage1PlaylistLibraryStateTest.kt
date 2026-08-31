@@ -68,6 +68,7 @@ class Stage1PlaylistLibraryStateTest {
         )
         val membershipBefore = library.songs("a")
 
+        assertEquals(listOf("最近更新", "创建时间", "歌单名称"), OwnedPlaylistSort.entries.map { it.label })
         assertEquals(listOf("c", "b", "a"), library.ownedPlaylists.map(OwnedPlaylist::id))
         library.selectSort(OwnedPlaylistSort.CreatedAt)
         assertEquals(listOf("a", "c", "b"), library.ownedPlaylists.map(OwnedPlaylist::id))

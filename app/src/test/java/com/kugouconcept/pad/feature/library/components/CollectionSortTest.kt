@@ -6,7 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollectionSortTest {
-    private data class Item(val title: String, val artist: String)
+    private data class Item(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val playCount: Long = 0,
+    )
 
     private val options = listOf(
         CollectionSortOption<Item>("default", "默认", compareBy { 0 }),
@@ -16,7 +21,7 @@ class CollectionSortTest {
 
     @Test
     fun callerSuppliesOptionsAndSelectedOptionDrivesDeterministicSorting() {
-        val items = listOf(Item("B", "A"), Item("A", "B"))
+        val items = listOf(Item("1", "B", "A"), Item("2", "A", "B"))
         val state = CollectionSortState.create(options).select("title", options)
 
         assertEquals("title", state.selectedOptionId)
@@ -33,13 +38,63 @@ class CollectionSortTest {
     }
 
     @Test
-    fun foundationDoesNotInjectUniversalOrFakeCustomOptions() {
-        val recentOptions = options.take(2)
-        val localOptions = options + CollectionSortOption("album", "专辑", compareBy { it.title })
+    fun oneTypedSpecOwnsTheExactFrozenMatrixForEverySongCollectionContext() {
+        val projection = CollectionSongSortProjection<Item>(
+            stableId = Item::id,
+            title = Item::title,
+            artist = Item::artist,
+            playCount = Item::playCount,
+        )
+        val expectedLabels = mapOf(
+            SongCollectionSortContext.Favorites to listOf("收藏时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.Recent to listOf("最近播放顺序", "歌曲名", "歌手名"),
+            SongCollectionSortContext.LocalSongs to listOf("添加时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.DownloadSongs to listOf("下载时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.OwnedPlaylist to listOf("歌单顺序", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.LocalArtistSongs to listOf("添加时间", "歌曲名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.DownloadArtistSongs to listOf("下载时间", "歌曲名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.LocalAlbumSongs to listOf("添加时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.DownloadAlbumSongs to listOf("下载时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+        )
 
-        assertEquals(listOf("default", "title"), recentOptions.map { it.id })
-        assertEquals(listOf("default", "title", "artist", "album"), localOptions.map { it.id })
-        assertFalse((recentOptions + localOptions).any { it.id == "custom" || it.label == "自定义排序" })
+        SongCollectionSortContext.entries.forEach { context ->
+            val spec = collectionSongSortSpec(context, projection)
+            assertEquals(context.name, expectedLabels.getValue(context), spec.options.map { it.label })
+            assertFalse(spec.options.any { "A-Z" in it.label || "Z-A" in it.label })
+            spec.options.firstOrNull { it.id == CollectionSortDimension.Custom.optionId }?.let { custom ->
+                assertEquals(CollectionSortAvailability.FutureUnavailable, custom.availability)
+                assertEquals("当前版本暂不支持", custom.supportingText)
+                assertFalse(custom.isSelectable)
+                assertEquals(
+                    CollectionSortDimension.SourceOrder.optionId,
+                    spec.state().select(custom.id, spec.options).selectedOptionId,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun supportedOrderingIsDeterministicAndNeverMutatesSourceMembership() {
+        val source = listOf(
+            Item("3", "same", "B", 4),
+            Item("2", "Same", "A", 9),
+            Item("1", "Alpha", "C", 9),
+        )
+        val before = source.toList()
+        val spec = collectionSongSortSpec(
+            SongCollectionSortContext.Favorites,
+            CollectionSongSortProjection(Item::id, Item::title, Item::artist, Item::playCount),
+        )
+
+        val byTitle = spec.sort(source, spec.state(CollectionSortDimension.SongName.optionId))
+        val byPlayCount = spec.sort(source, spec.state(CollectionSortDimension.PlayCount.optionId))
+
+        assertEquals(listOf("1", "2", "3"), byTitle.map { it.id })
+        assertEquals(listOf("1", "2", "3"), byPlayCount.map { it.id })
+        assertEquals(before, source)
+        assertEquals(source.map { it.id }.toSet(), byTitle.map { it.id }.toSet())
+        assertEquals(source.map { it.id }.toSet(), byPlayCount.map { it.id }.toSet())
+        assertEquals(source, spec.sort(source, spec.state()))
     }
 
     @Test

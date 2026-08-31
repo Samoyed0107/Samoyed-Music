@@ -23,7 +23,8 @@ class FakeSearchDataTest {
         assertEquals(suggestions.size, suggestions.map { it.id }.distinct().size)
         assertTrue(suggestions.all { it.id.isNotBlank() && it.text.isNotBlank() })
         assertEquals("suggestion-you-01", suggestions.first().id)
-        assertEquals("suggestion-cn-06", suggestions.last().id)
+        assertEquals("suggestion-artist-jay-chou", suggestions.last().id)
+        assertEquals("favorite-artist-jay-chou", suggestions.last().artistRef?.id)
     }
 
     @Test

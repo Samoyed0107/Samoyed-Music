@@ -5,36 +5,26 @@ import com.kugouconcept.pad.feature.library.components.CollectionSearchItem
 import com.kugouconcept.pad.feature.library.components.CollectionSearchResults
 import com.kugouconcept.pad.feature.library.components.CollectionSearchState
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
+import com.kugouconcept.pad.feature.library.components.CollectionSongSortProjection
 import com.kugouconcept.pad.feature.library.components.CollectionSortOption
 import com.kugouconcept.pad.feature.library.components.CollectionSortState
+import com.kugouconcept.pad.feature.library.components.SongCollectionSortContext
+import com.kugouconcept.pad.feature.library.components.collectionSongSortSpec
+import com.kugouconcept.pad.feature.library.components.deterministicStage1PlayCount
 import com.kugouconcept.pad.feature.library.components.filterCollectionSearchItems
 import com.kugouconcept.pad.feature.library.components.sortCollectionItems
 
-internal val favoriteSongSortOptions: List<CollectionSortOption<Song>> = listOf(
-    CollectionSortOption("collection", "收藏时间", compareBy { 0 }),
-    CollectionSortOption(
-        "song_name",
-        "歌曲名",
-        Comparator<Song> { left, right ->
-            String.CASE_INSENSITIVE_ORDER.compare(left.title, right.title)
-        }.thenBy { it.id },
-    ),
-    CollectionSortOption(
-        "artist_name",
-        "歌手名",
-        Comparator<Song> { left, right ->
-            String.CASE_INSENSITIVE_ORDER.compare(left.artist, right.artist)
-        }.thenBy { it.id },
-    ),
-    CollectionSortOption(
-        "play_count",
-        "播放次数",
-        compareByDescending<Song> { song -> deterministicFavoritePlayCount(song.id) }
-            .thenBy(Song::id),
+internal val favoriteSongSortSpec = collectionSongSortSpec(
+    context = SongCollectionSortContext.Favorites,
+    projection = CollectionSongSortProjection(
+        stableId = Song::id,
+        title = Song::title,
+        artist = Song::artist,
+        playCount = { song -> deterministicStage1PlayCount(song.id) },
     ),
 )
 
-private fun deterministicFavoritePlayCount(songId: String): Int = songId.hashCode().ushr(1) % 1_000
+internal val favoriteSongSortOptions: List<CollectionSortOption<Song>> = favoriteSongSortSpec.options
 
 data class FavoriteSongsCollectionState(
     val search: CollectionSearchState = CollectionSearchState(),

@@ -17,6 +17,7 @@ data class VideoEntity(
     val ownedShareUrl: String? = null,
     val availableQualities: List<VideoQuality>,
     val defaultQuality: VideoQuality? = availableQualities.lastOrNull(),
+    val artistRef: ArtistRef? = null,
 ) {
     init {
         require(id.isNotBlank()) { "A video entity requires a stable ID." }

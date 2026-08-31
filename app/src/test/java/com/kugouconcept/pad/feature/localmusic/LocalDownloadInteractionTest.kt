@@ -46,7 +46,7 @@ class LocalDownloadInteractionTest {
         assertTrue(downloads.tracks.single() is DownloadedKugouTrack)
         assertTrue(downloads.artistMatches.getValue("downloaded-kugou-002").isNotEmpty())
 
-        val byTitle = localDefaultSort.select("title", localOptions)
+        val byTitle = localDefaultSort.select("song_name", localOptions)
         val sorted = localTrackCollectionResult(
             FakeLocalDownloadData.localTracks,
             CollectionSearchState(),
@@ -57,10 +57,10 @@ class LocalDownloadInteractionTest {
             sorted.tracks.map { it.title }.sortedWith(String.CASE_INSENSITIVE_ORDER),
             sorted.tracks.map { it.title },
         )
-        assertEquals(listOf("source_time", "title", "artist", "play_count"), localOptions.map { it.id })
-        assertEquals(listOf("添加时间", "歌曲名", "歌手名", "播放次数"), localOptions.map { it.label })
-        assertEquals(listOf("下载时间", "歌曲名", "歌手名", "播放次数"), downloadOptions.map { it.label })
-        assertFalse((localOptions + downloadOptions).any { it.id == "custom" || it.label == "自定义" })
+        assertEquals(listOf("source_order", "song_name", "artist_name", "play_count", "custom"), localOptions.map { it.id })
+        assertEquals(listOf("添加时间", "歌曲名", "歌手名", "播放次数", "自定义排序"), localOptions.map { it.label })
+        assertEquals(listOf("下载时间", "歌曲名", "歌手名", "播放次数", "自定义排序"), downloadOptions.map { it.label })
+        assertTrue((localOptions + downloadOptions).filter { it.id == "custom" }.all { !it.isSelectable })
     }
 
     @Test

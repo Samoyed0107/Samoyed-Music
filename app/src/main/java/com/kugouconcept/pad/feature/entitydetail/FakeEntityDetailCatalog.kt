@@ -1,6 +1,7 @@
 package com.kugouconcept.pad.feature.entitydetail
 
 import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.localmusic.FakeLocalDownloadData
@@ -23,21 +24,8 @@ import com.kugouconcept.pad.feature.favorite.FavoriteVideo
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentAlbumEntry
 
-data class ArtistAlbumSummary(val id: String, val title: String, val year: String)
-
 typealias VideoDetail = com.kugouconcept.pad.core.model.VideoEntity
 typealias VideoQuality = com.kugouconcept.pad.core.model.VideoQuality
-
-data class ArtistDetail(
-    val id: String,
-    val name: String,
-    val followerLabel: String?,
-    val descriptor: String,
-    val songs: List<Song>,
-    val albums: List<ArtistAlbumSummary>,
-    val videos: List<VideoDetail>,
-    val biography: String,
-)
 
 data class AlbumDetail(
     val id: String,
@@ -46,6 +34,7 @@ data class AlbumDetail(
     val year: String,
     val genre: String,
     val songs: List<Song>,
+    val artistRef: ArtistRef? = null,
 )
 
 data class LocalArtistDetail(
@@ -96,6 +85,7 @@ object FakeEntityDetailCatalog {
         artworkIdentity = "city-blue-hour",
         ownedShareUrl = "https://www.kugou.com/mv/$VIDEO_NIGHT_TRAVEL",
         availableQualities = listOf(VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
+        artistRef = ArtistRef(ARTIST_LIN_LAN, "林岚"),
     )
 
     private val artistDetails = listOf(
@@ -119,7 +109,8 @@ object FakeEntityDetailCatalog {
                 ArtistAlbumSummary("album-city-light", "城市微光", "2023"),
             ),
             videos = listOf(nightTravel),
-            biography = "林岚以清澈的人声与克制的电子氛围描绘城市、海岸与清晨。",
+            introduction = "林岚以清澈的人声与克制的电子氛围描绘城市、海岸与清晨。她的作品常以细腻的旋律记录人与城市之间的距离，也在电子音色与原声乐器之间保留温暖的呼吸感。近年来，她持续通过专辑与现场影像探索夜色、潮汐和清晨等主题。",
+            introductionDisclosure = "演示内容",
         ),
     ).associateBy(ArtistDetail::id)
 
@@ -148,6 +139,7 @@ object FakeEntityDetailCatalog {
             year = "2025",
             genre = "流行 · 氛围",
             songs = artistDetails.getValue(ARTIST_LIN_LAN).songs.take(4),
+            artistRef = ArtistRef(ARTIST_LIN_LAN, "林岚"),
         ),
         AlbumDetail(
             id = "album-time-echo",
@@ -156,6 +148,7 @@ object FakeEntityDetailCatalog {
             year = "2024",
             genre = "独立流行",
             songs = artistDetails.getValue(ARTIST_LIN_LAN).songs.drop(2).take(3),
+            artistRef = ArtistRef(ARTIST_LIN_LAN, "林岚"),
         ),
         AlbumDetail(
             id = "album-city-light",
@@ -164,6 +157,7 @@ object FakeEntityDetailCatalog {
             year = "2023",
             genre = "流行",
             songs = artistDetails.getValue(ARTIST_LIN_LAN).songs.drop(1).take(4),
+            artistRef = ArtistRef(ARTIST_LIN_LAN, "林岚"),
         ),
     ).associateBy(AlbumDetail::id)
 
@@ -343,7 +337,8 @@ object FakeEntityDetailCatalog {
             albums = FakeFavoritesData.albums.filter { it.artist == artist.name }
                 .map { ArtistAlbumSummary(it.id, it.title, "年份未知") },
             videos = FakeFavoritesData.videos.filter { it.artist == artist.name },
-            biography = "在这里查看歌手的歌曲、专辑与视频。",
+            introduction = null,
+            artworkIdentity = artist.artworkIdentity,
         )
     }
 
@@ -354,6 +349,14 @@ object FakeEntityDetailCatalog {
         year = "年份未知",
         genre = "收藏专辑",
         songs = songsForAlbum(album.id, album.title, album.artist),
+        artistRef = when (album.id) {
+            "favorite-album-fantasy",
+            "favorite-album-jay",
+            "favorite-album-ye-hui-mei",
+            "favorite-album-qi-li-xiang",
+            -> ArtistRef("favorite-artist-jay-chou", "周杰伦")
+            else -> null
+        },
     )
 
     private fun recentAlbumDetail(album: RecentAlbumEntry): AlbumDetail = AlbumDetail(

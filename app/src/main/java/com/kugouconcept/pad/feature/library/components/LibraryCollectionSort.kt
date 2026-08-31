@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -100,23 +101,43 @@ private fun <T> LibrarySortPickerContent(
         HorizontalDivider(color = KcpTheme.colors.divider)
     }
     options.forEach { option ->
-        val isSelected = option.id == state.selectedOptionId
+        val isSelected = option.isSelectable && option.id == state.selectedOptionId
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .clickable(role = Role.RadioButton) { onOptionSelected(option) }
-                .semantics { selected = isSelected }
+                .heightIn(min = if (option.supportingText == null) 52.dp else 64.dp)
+                .clickable(
+                    enabled = option.isSelectable,
+                    role = Role.RadioButton,
+                    onClick = { onOptionSelected(option) },
+                )
+                .semantics {
+                    selected = isSelected
+                    if (!option.isSelectable) disabled()
+                }
                 .padding(horizontal = KcpSpacing.lg),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = option.label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = option.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (option.isSelectable) {
+                        KcpTheme.colors.textPrimary
+                    } else {
+                        KcpTheme.colors.textSecondary
+                    },
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+                option.supportingText?.let { supportingText ->
+                    Text(
+                        text = supportingText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KcpTheme.colors.textSecondary.copy(alpha = .72f),
+                    )
+                }
+            }
             Text(
                 text = if (isSelected) "✓" else "",
                 style = MaterialTheme.typography.titleLarge,

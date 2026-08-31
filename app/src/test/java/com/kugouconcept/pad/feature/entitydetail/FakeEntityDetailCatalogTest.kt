@@ -14,6 +14,7 @@ import com.kugouconcept.pad.feature.localmusic.LocalDownloadSection
 import com.kugouconcept.pad.feature.songaction.SongActionContext
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
+import com.kugouconcept.pad.feature.library.components.CollectionSortAvailability
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
 import com.kugouconcept.pad.feature.localmusic.derivedLocalTracks
 import com.kugouconcept.pad.feature.localmusic.localUnionSelectionPolicy
@@ -194,6 +195,27 @@ class FakeEntityDetailCatalogTest {
         ).actions.map { it.id }
         assertFalse(CollectionSelectionActionId.RemoveLocal in mixedActions)
         assertFalse(CollectionSelectionActionId.DeleteDownload in mixedActions)
+    }
+
+    @Test
+    fun groupedArtistAndAlbumSortSpecsMatchTheirSourceSpecificFrozenMatrices() {
+        val expected = mapOf(
+            (LocalDownloadSection.Local to LocalGroupedDetailKind.Artist) to
+                listOf("添加时间", "歌曲名", "播放次数", "自定义排序"),
+            (LocalDownloadSection.Downloaded to LocalGroupedDetailKind.Artist) to
+                listOf("下载时间", "歌曲名", "播放次数", "自定义排序"),
+            (LocalDownloadSection.Local to LocalGroupedDetailKind.Album) to
+                listOf("添加时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            (LocalDownloadSection.Downloaded to LocalGroupedDetailKind.Album) to
+                listOf("下载时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+        )
+
+        expected.forEach { (surface, labels) ->
+            val spec = groupedDetailSortSpec(surface.first, surface.second)
+            assertEquals(labels, spec.options.map { it.label })
+            assertFalse(spec.options.any { "A-Z" in it.label || "Z-A" in it.label })
+            assertEquals(CollectionSortAvailability.FutureUnavailable, spec.options.last().availability)
+        }
     }
 
     @Test

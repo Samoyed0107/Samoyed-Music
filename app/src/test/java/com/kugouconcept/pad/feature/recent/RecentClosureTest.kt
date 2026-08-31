@@ -36,7 +36,7 @@ class RecentClosureTest {
         assertTrue(searched.search.isActive)
 
         assertEquals(
-            listOf("recent_order", "song_name", "artist_name"),
+            listOf("source_order", "song_name", "artist_name"),
             recentSongSortOptions.map { it.id },
         )
         val sorted = RecentSongsCollectionState().selectSort("artist_name").sortedEntries

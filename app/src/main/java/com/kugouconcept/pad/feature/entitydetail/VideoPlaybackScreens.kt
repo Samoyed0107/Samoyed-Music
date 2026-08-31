@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.common.KcpPage
 import com.kugouconcept.pad.core.design.*
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.feature.library.components.*
 import kotlinx.coroutines.delay
 
@@ -33,6 +34,7 @@ fun SingleVideoPlaybackScreen(
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
     onShare: () -> Unit,
+    onArtistClick: (ArtistRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(video.id) { controller.prepare(video) }
@@ -60,7 +62,15 @@ fun SingleVideoPlaybackScreen(
                 Spacer(Modifier.width(KcpSpacing.lg))
                 Column(Modifier.weight(1f)) {
                     Text("${video.title}  MV", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
-                    Text("${video.artist}  ›", style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
+                    val artistInteraction = video.artistRef?.let { artistRef ->
+                        Modifier.clickable { onArtistClick(artistRef) }
+                    } ?: Modifier
+                    Text(
+                        text = video.artist + if (video.artistRef != null) "  ›" else "",
+                        modifier = artistInteraction,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = KcpTheme.colors.textSecondary,
+                    )
                     Text("专辑 · ${video.album}", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
                 }
                 DetailAction(

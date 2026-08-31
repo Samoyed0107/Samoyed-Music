@@ -44,15 +44,16 @@ class PlaylistDetailInteractionsTest {
     }
 
     @Test
-    fun playlistSortOptionsAreDatasetAwareAndContainNoFakeCustomSort() {
+    fun playlistSortOptionsUseCanonicalOwnedMatrixAndFutureOnlyCustomSort() {
         val options = playlistSortOptions(detail.tracks)
         assertEquals(
-            listOf("歌单顺序", "歌曲名", "歌手名", "播放次数"),
+            listOf("歌单顺序", "歌曲名", "歌手名", "播放次数", "自定义排序"),
             options.map { option -> option.label },
         )
-        assertFalse(options.any { option -> option.id == "custom" || option.label == "自定义排序" })
+        assertFalse(options.last().isSelectable)
+        assertEquals("当前版本暂不支持", options.last().supportingText)
 
-        val titleState = CollectionSortState.create(options).select("title", options)
+        val titleState = CollectionSortState.create(options).select("song_name", options)
         val sorted = sortCollectionItems(detail.tracks, titleState, options)
         assertEquals(
             detail.tracks.map(Song::title).sortedWith(String.CASE_INSENSITIVE_ORDER),

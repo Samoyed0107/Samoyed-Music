@@ -1,6 +1,7 @@
 package com.kugouconcept.pad.feature.favorite
 
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.library.components.CollectionSortAvailability
 import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
 import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.assertEquals
@@ -37,16 +38,20 @@ class FavoritesClosureTest {
     }
 
     @Test
-    fun songsSortOptionsMatchFrozenFavoriteDimensionsWithoutCustomSort() {
+    fun songsSortOptionsMatchFrozenFavoriteDimensionsWithUnavailableCustomSort() {
         assertEquals(
-            listOf("collection", "song_name", "artist_name", "play_count"),
+            listOf("source_order", "song_name", "artist_name", "play_count", "custom"),
             favoriteSongSortOptions.map { it.id },
         )
         assertEquals(
-            listOf("收藏时间", "歌曲名", "歌手名", "播放次数"),
+            listOf("收藏时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
             favoriteSongSortOptions.map { it.label },
         )
-        assertFalse(favoriteSongSortOptions.any { it.id == "custom" || it.label == "自定义" })
+        val custom = favoriteSongSortOptions.last()
+        assertEquals(CollectionSortAvailability.FutureUnavailable, custom.availability)
+        assertEquals("当前版本暂不支持", custom.supportingText)
+        assertFalse(custom.isSelectable)
+        assertEquals("source_order", FavoriteSongsCollectionState().selectSort("custom").selectedSortOptionId)
         val sorted = FavoriteSongsCollectionState().selectSort("song_name").sortedSongs(FakeFavoritesData.songs)
         assertEquals(
             sorted.map { it.title }.sortedWith(String.CASE_INSENSITIVE_ORDER),
@@ -86,6 +91,21 @@ class FavoritesClosureTest {
                 .available,
         )
         assertTrue(downloadLibrary.planDownloads(selected).isAllDownloaded)
+    }
+
+    @Test
+    fun changingViewSortDoesNotRewritePlaybackQueueOrSourceMembership() {
+        val source = FakeFavoritesData.songs
+        val player = FakePlayerController(source, initialQueueIndex = 2, initiallyPlaying = true)
+        val playbackBefore = player.state
+
+        val displayed = FavoriteSongsCollectionState()
+            .selectSort("artist_name")
+            .sortedSongs(source)
+
+        assertEquals(playbackBefore, player.state)
+        assertEquals(source, FakeFavoritesData.songs)
+        assertEquals(source.map { it.id }.toSet(), displayed.map { it.id }.toSet())
     }
 
     @Test

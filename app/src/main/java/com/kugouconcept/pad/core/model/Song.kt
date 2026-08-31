@@ -10,6 +10,7 @@ data class Song(
     val durationMs: Long?,
     val quality: AudioQuality,
     val playbackAccess: PlaybackAccess,
+    val artistRef: ArtistRef? = null,
 )
 
 enum class AudioQuality {

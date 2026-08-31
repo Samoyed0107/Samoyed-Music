@@ -6,11 +6,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kugouconcept.pad.core.common.KcpPage
 import com.kugouconcept.pad.core.design.*
@@ -23,6 +25,18 @@ import com.kugouconcept.pad.feature.songaction.SongDownloadState
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 
 enum class ArtistDetailTab(val label: String) { Songs("歌曲"), Albums("专辑"), Videos("视频"), Details("详情") }
+
+internal const val ArtistIntroductionCollapsedMaxLines = 3
+
+data class ArtistIntroductionState(
+    val isExpanded: Boolean = false,
+) {
+    val actionLabel: String
+        get() = if (isExpanded) "收起" else "展开"
+
+    fun toggle(hasIntroduction: Boolean): ArtistIntroductionState =
+        if (hasIntroduction) copy(isExpanded = !isExpanded) else this
+}
 
 @Composable
 fun ArtistDetailScreen(
@@ -39,6 +53,7 @@ fun ArtistDetailScreen(
     modifier: Modifier = Modifier,
 ) {
     var tab by rememberSaveable(detail.id) { mutableStateOf(ArtistDetailTab.Songs) }
+    var introductionExpanded by rememberSaveable(detail.id) { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
@@ -49,7 +64,7 @@ fun ArtistDetailScreen(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
                         Spacer(Modifier.width(if (compact) KcpSpacing.sm else KcpSpacing.xl))
-                        EntityArtwork(detail.id, detail.name, if (compact) 132.dp else 168.dp, circle = true)
+                        EntityArtwork(detail.artworkIdentity ?: detail.id, detail.name, if (compact) 132.dp else 168.dp, circle = true)
                         Spacer(Modifier.width(if (compact) KcpSpacing.md else KcpSpacing.xl))
                         Column(Modifier.weight(1f).heightIn(min = 168.dp), verticalArrangement = Arrangement.Center) {
                             Text(detail.name, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
@@ -112,7 +127,63 @@ fun ArtistDetailScreen(
                         Spacer(Modifier.width(KcpSpacing.md)); Column { Text(video.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold); Text("MV · ${video.album}", color = KcpTheme.colors.textSecondary) }
                     }
                 }
-                ArtistDetailTab.Details -> item("artist-bio") { Text(detail.biography, Modifier.padding(vertical = KcpSpacing.xl).widthIn(max = 760.dp), style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary) }
+                ArtistDetailTab.Details -> item("artist-introduction") {
+                    ArtistIntroductionContent(
+                        introduction = detail.introduction,
+                        disclosure = detail.introductionDisclosure,
+                        state = ArtistIntroductionState(introductionExpanded),
+                        onToggle = {
+                            introductionExpanded = ArtistIntroductionState(introductionExpanded)
+                                .toggle(!detail.introduction.isNullOrBlank())
+                                .isExpanded
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistIntroductionContent(
+    introduction: String?,
+    disclosure: String?,
+    state: ArtistIntroductionState,
+    onToggle: () -> Unit,
+) {
+    val availableIntroduction = introduction?.takeIf(String::isNotBlank)
+    Column(
+        Modifier
+            .padding(vertical = KcpSpacing.xl)
+            .widthIn(max = 760.dp),
+        verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "歌手介绍",
+                style = MaterialTheme.typography.titleLarge,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            disclosure?.takeIf(String::isNotBlank)?.let { label ->
+                Spacer(Modifier.width(KcpSpacing.sm))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = KcpTheme.colors.textSecondary.copy(alpha = .68f),
+                )
+            }
+        }
+        Text(
+            text = availableIntroduction ?: "暂无歌手介绍",
+            style = MaterialTheme.typography.bodyLarge,
+            color = KcpTheme.colors.textSecondary,
+            maxLines = if (state.isExpanded) Int.MAX_VALUE else ArtistIntroductionCollapsedMaxLines,
+            overflow = if (state.isExpanded) TextOverflow.Clip else TextOverflow.Ellipsis,
+        )
+        if (availableIntroduction != null) {
+            TextButton(onClick = onToggle) {
+                Text(state.actionLabel)
             }
         }
     }
