@@ -36,6 +36,8 @@ class FoundationTest {
         assertEquals(AppDestination.RecentPlayback, AppDestination.fromRoute("my/recent"))
         assertEquals(AppDestination.LocalDownload, AppDestination.fromRoute("my/local"))
         assertEquals(AppDestination.PrivateMusicCloud, AppDestination.fromRoute("my/cloud"))
+        assertEquals(AppDestination.PrivateMusicCloudSearch, AppDestination.fromRoute("my/cloud/search"))
+        assertEquals(AppDestination.PrivateMusicCloudUpload, AppDestination.fromRoute("my/cloud/upload"))
         assertEquals(AppDestination.ListeningRank, AppDestination.fromRoute("my/listening-rank"))
         assertEquals(AppDestination.Login, AppDestination.fromRoute("login"))
         assertEquals(AppDestination.Settings, AppDestination.fromRoute("settings"))

@@ -101,6 +101,18 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object PrivateMusicCloudSearch : AppDestination {
+        override val route = "my/cloud/search"
+        override val label = "云盘搜索"
+        override val isTopLevel = false
+    }
+
+    data object PrivateMusicCloudUpload : AppDestination {
+        override val route = "my/cloud/upload"
+        override val label = "选择歌曲上传"
+        override val isTopLevel = false
+    }
+
     data object ListeningRank : AppDestination {
         override val route = "my/listening-rank"
         override val label = "听歌排行"
@@ -279,6 +291,8 @@ sealed interface AppDestination {
             RecentPlayback,
             LocalDownload,
             PrivateMusicCloud,
+            PrivateMusicCloudSearch,
+            PrivateMusicCloudUpload,
             ListeningRank,
             Profile,
             Login,

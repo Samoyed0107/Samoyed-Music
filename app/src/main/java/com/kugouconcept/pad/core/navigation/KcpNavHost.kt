@@ -30,6 +30,10 @@ import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.account.session.AccountCapability
 import com.kugouconcept.pad.feature.account.session.LoginOrigin
 import com.kugouconcept.pad.feature.account.session.LoginRequest
+import com.kugouconcept.pad.feature.cloud.CloudSearchScreen
+import com.kugouconcept.pad.feature.cloud.CloudUploadPickerScreen
+import com.kugouconcept.pad.feature.cloud.PrivateMusicCloudScreen
+import com.kugouconcept.pad.feature.cloud.defaultStage1CloudLibraryState
 import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
@@ -93,6 +97,8 @@ fun KcpNavHost(
     }
     val messageCenterState = remember { Stage1MessageCenterState() }
     val listeningRankState = remember { Stage1ListeningRankState() }
+    val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
+    val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
         onSongActionRequest(downloadLibrary.resolve(request))
     }
@@ -445,16 +451,55 @@ fun KcpNavHost(
                 onSongActionRequest = resolvedSongActionRequest,
             )
         }
-        listOf(
-            AppDestination.PrivateMusicCloud to "账号私人音乐云盘内容会在这里展示。",
-        ).forEach { (destination, message) ->
-            composable(destination.route) {
-                MySecondaryPlaceholderScreen(
-                    title = destination.label,
-                    message = message,
-                    onBack = navController::navigateUp,
-                )
-            }
+        composable(AppDestination.PrivateMusicCloud.route) {
+            PrivateMusicCloudScreen(
+                sessionState = accountSessionState,
+                state = cloudLibrary,
+                localTracks = localTracks,
+                playerState = playerState,
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                },
+                onBack = navController::navigateUp,
+                onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
+                onUpload = {
+                    cloudLibrary.openUploadPicker(localTracks, preselectAllEligible = false)
+                    navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
+                },
+                onUploadAll = {
+                    cloudLibrary.openUploadPicker(localTracks, preselectAllEligible = true)
+                    navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
+                },
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+            )
+        }
+        composable(AppDestination.PrivateMusicCloudSearch.route) {
+            CloudSearchScreen(
+                sessionState = accountSessionState,
+                state = cloudLibrary,
+                localTracks = localTracks,
+                playerState = playerState,
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                },
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+            )
+        }
+        composable(AppDestination.PrivateMusicCloudUpload.route) {
+            CloudUploadPickerScreen(
+                sessionState = accountSessionState,
+                state = cloudLibrary,
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                },
+                onCancel = navController::navigateUp,
+                onConfirmed = { navController.navigateUp() },
+            )
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)

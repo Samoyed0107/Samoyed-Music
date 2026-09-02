@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -124,20 +126,38 @@ private fun SongActionRow(
     action: SongAction,
     onClick: () -> Unit,
 ) {
+    val interactionModifier = if (action.enabled) {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .height(if (action.supportingText == null) 48.dp else 60.dp)
+            .then(interactionModifier)
+            .semantics { if (!action.enabled) disabled() }
             .padding(horizontal = KcpSpacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = action.label,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (action.destructive) Color(0xFFD94B55) else KcpTheme.colors.textPrimary,
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = action.label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = when {
+                    !action.enabled -> KcpTheme.colors.textSecondary
+                    action.destructive -> Color(0xFFD94B55)
+                    else -> KcpTheme.colors.textPrimary
+                },
+            )
+            action.supportingText?.let { supportingText ->
+                Text(
+                    text = supportingText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = KcpTheme.colors.textSecondary,
+                )
+            }
+        }
     }
 }
 

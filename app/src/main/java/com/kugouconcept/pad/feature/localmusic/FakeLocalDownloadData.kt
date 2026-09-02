@@ -18,6 +18,10 @@ object FakeLocalDownloadData {
             fileSizeLabel = "31.8 MB",
             addedTimeLabel = "今天 09:42",
             localLocation = "Music/Concept Pad/枫.flac",
+            audioAssetCapability = LocalAudioAssetCapability(
+                backingFileAvailability = LocalBackingFileAvailability.Available,
+                sizeBytes = 31_800_000L,
+            ),
             kugouSongMapping = fakeMappedSong(
                 id = "kugou-maple-001",
                 hash = "fake-kugou-maple-hash",
@@ -40,6 +44,10 @@ object FakeLocalDownloadData {
             fileSizeLabel = "8.7 MB",
             addedTimeLabel = "昨天 21:08",
             localLocation = "Music/南三环东路.mp3",
+            audioAssetCapability = LocalAudioAssetCapability(
+                backingFileAvailability = LocalBackingFileAvailability.Missing,
+                sizeBytes = null,
+            ),
         ),
         LocalExternalTrack(
             id = "local-external-003",
@@ -53,6 +61,11 @@ object FakeLocalDownloadData {
             fileSizeLabel = "12.4 MB",
             addedTimeLabel = "8月25日",
             localLocation = "Download/Audio/好想爱这个世界啊.m4a",
+            audioAssetCapability = LocalAudioAssetCapability(
+                backingFileAvailability = LocalBackingFileAvailability.Available,
+                sizeBytes = 12_400_000L,
+                cloudUploadRestriction = LocalCloudUploadRestriction.VipRestricted,
+            ),
         ),
         LocalExternalTrack(
             id = "local-external-004",
@@ -66,6 +79,10 @@ object FakeLocalDownloadData {
             fileSizeLabel = "6.1 MB",
             addedTimeLabel = "8月23日",
             localLocation = "Movies/music_Video.m4a",
+            audioAssetCapability = LocalAudioAssetCapability(
+                backingFileAvailability = LocalBackingFileAvailability.Unavailable,
+                sizeBytes = 6_100_000L,
+            ),
         ),
     )
 
@@ -79,7 +96,7 @@ object FakeLocalDownloadData {
             durationMs = 238_000L,
             quality = AudioQuality.HighQuality,
             artworkStyle = LocalArtworkStyle.Coast,
-            size = "9.4 MB",
+            sizeBytes = 9_400_000L,
             time = "今天 08:16",
         ),
         downloadedTrack(
@@ -91,7 +108,7 @@ object FakeLocalDownloadData {
             durationMs = 271_000L,
             quality = AudioQuality.SuperQuality,
             artworkStyle = LocalArtworkStyle.BlueHour,
-            size = "28.6 MB",
+            sizeBytes = 28_600_000L,
             time = "昨天 22:31",
         ),
         downloadedTrack(
@@ -103,7 +120,7 @@ object FakeLocalDownloadData {
             durationMs = 204_000L,
             quality = AudioQuality.HiRes,
             artworkStyle = LocalArtworkStyle.Coast,
-            size = "42.7 MB",
+            sizeBytes = 42_700_000L,
             time = "8月25日",
         ),
         downloadedTrack(
@@ -115,7 +132,7 @@ object FakeLocalDownloadData {
             durationMs = 239_000L,
             quality = AudioQuality.HighQuality,
             artworkStyle = LocalArtworkStyle.Autumn,
-            size = "9.7 MB",
+            sizeBytes = 9_700_000L,
             time = "8月24日",
         ),
     )
@@ -134,7 +151,7 @@ object FakeLocalDownloadData {
         durationMs: Long,
         quality: AudioQuality,
         artworkStyle: LocalArtworkStyle,
-        size: String,
+        sizeBytes: Long,
         time: String,
     ) = DownloadedKugouTrack(
         id = id,
@@ -150,9 +167,13 @@ object FakeLocalDownloadData {
         artworkStyle = artworkStyle,
         downloadedQualityLabel = qualityLabel(quality),
         format = if (quality == AudioQuality.SuperQuality || quality == AudioQuality.HiRes) "FLAC" else "MP3",
-        fileSizeLabel = size,
+        fileSizeLabel = "%.1f MB".format(sizeBytes / 1_000_000.0),
         downloadedTimeLabel = time,
         localLocation = "KugouConceptPad/Downloads/$songId",
+        audioAssetCapability = LocalAudioAssetCapability(
+            backingFileAvailability = LocalBackingFileAvailability.Available,
+            sizeBytes = sizeBytes,
+        ),
     )
 
     private fun fakeMappedSong(

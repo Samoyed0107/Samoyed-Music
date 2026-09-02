@@ -9,6 +9,7 @@ enum class SongActionId {
     Favorite,
     AddToPlaylist,
     Download,
+    DownloadToLocal,
     DeleteDownload,
     Share,
     SongInfo,
@@ -22,6 +23,8 @@ data class SongAction(
     val label: String,
     val destructive: Boolean = false,
     val group: SongActionGroup,
+    val enabled: Boolean = true,
+    val supportingText: String? = null,
 )
 
 enum class SongActionGroup {
@@ -50,6 +53,7 @@ sealed interface SongActionContext {
     data object DownloadCollection : SongActionContext
     data object LocalArtist : SongActionContext
     data object LocalAlbum : SongActionContext
+    data object CloudLibrary : SongActionContext
 }
 
 sealed interface SongDownloadState {
@@ -66,6 +70,7 @@ data class SongActionCapabilities(
     val playlistSong: Song? = null,
     val canAddToPlaylist: Boolean = false,
     val canDownload: Boolean = false,
+    val cloudDownloadToLocalUnavailableReason: String? = null,
     val downloadState: SongDownloadState = SongDownloadState.Unsupported,
     val canShare: Boolean = true,
     val canShowInformation: Boolean = true,
@@ -181,6 +186,17 @@ fun songActionsFor(
         )
         is SongDownloadState.CompletedManaged -> Unit
         SongDownloadState.Unsupported -> Unit
+    }
+    request.capabilities.cloudDownloadToLocalUnavailableReason?.let { reason ->
+        add(
+            SongAction(
+                id = SongActionId.DownloadToLocal,
+                label = "下载到本地",
+                group = SongActionGroup.PersonalLibrary,
+                enabled = false,
+                supportingText = reason,
+            ),
+        )
     }
     if (request.capabilities.canShare) {
         add(SongAction(SongActionId.Share, "分享", group = SongActionGroup.ExternalInformation))
@@ -338,6 +354,7 @@ data class SongActionHandlers(
 
 fun songActionConfirmationMessage(action: SongAction, songTitle: String): String = when (action.id) {
     SongActionId.Download -> "确认下载“$songTitle”吗？"
+    SongActionId.DownloadToLocal -> "当前版本暂不支持下载到本地。"
     SongActionId.DeleteDownload -> "确定删除“$songTitle”的下载吗？"
     SongActionId.RemoveFromPlaylist -> "确定将“$songTitle”从此歌单移除吗？"
     SongActionId.RemoveRecent -> "确定将“$songTitle”从最近播放移除吗？"
@@ -359,6 +376,7 @@ fun dispatchSongAction(
         SongActionId.Download -> handlers.onConfirmationRequired(action) {
             handlers.onDownload(request.song)
         }
+        SongActionId.DownloadToLocal -> Unit
         SongActionId.Share -> handlers.onShare(request.song)
         SongActionId.SongInfo -> handlers.onShowInformation(request.information)
         SongActionId.DeleteDownload -> {

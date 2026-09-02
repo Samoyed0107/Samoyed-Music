@@ -71,6 +71,15 @@ class Stage1DownloadLibraryState(
             fileSizeLabel = null,
             downloadedTimeLabel = "刚刚",
             localLocation = null,
+            audioAssetCapability = LocalAudioAssetCapability(
+                backingFileAvailability = LocalBackingFileAvailability.Available,
+                sizeBytes = null,
+                cloudUploadRestriction = if (song.playbackAccess is PlaybackAccess.VipRequired) {
+                    LocalCloudUploadRestriction.VipRestricted
+                } else {
+                    LocalCloudUploadRestriction.None
+                },
+            ),
         )
         downloadsBySongId = LinkedHashMap(downloadsBySongId).apply { put(song.id, track) }
         return track

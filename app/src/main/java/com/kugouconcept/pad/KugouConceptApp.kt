@@ -340,7 +340,7 @@ internal fun shouldShowMiniPlayer(
     destination != AppDestination.VideoPlayback &&
     destination != AppDestination.FullscreenVideoPlayback &&
     !isCollectionSearchActive &&
-    !(destination == AppDestination.Search && isImeVisible)
+    !(destination in setOf(AppDestination.Search, AppDestination.PrivateMusicCloudSearch) && isImeVisible)
 
 private fun isLoginRoute(route: String?): Boolean =
     route == "login" || route?.startsWith("login/") == true

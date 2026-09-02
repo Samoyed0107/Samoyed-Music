@@ -46,8 +46,31 @@ sealed interface LocalDownloadTrack {
     val durationMs: Long
     val quality: AudioQuality
     val artworkStyle: LocalArtworkStyle
+    val audioAssetCapability: LocalAudioAssetCapability
 
     fun asPlaybackSong(): Song
+}
+
+enum class LocalBackingFileAvailability {
+    Available,
+    Missing,
+    Unavailable,
+}
+
+enum class LocalCloudUploadRestriction {
+    None,
+    VipRestricted,
+}
+
+/** Explicit Local-domain capability used by Cloud without probing demo paths or display text. */
+data class LocalAudioAssetCapability(
+    val backingFileAvailability: LocalBackingFileAvailability,
+    val sizeBytes: Long?,
+    val cloudUploadRestriction: LocalCloudUploadRestriction = LocalCloudUploadRestriction.None,
+) {
+    init {
+        require(sizeBytes == null || sizeBytes >= 0L)
+    }
 }
 
 /** A file discovered on the current device, with an optional Kugou entity mapping. */
@@ -64,6 +87,10 @@ data class LocalExternalTrack(
     val addedTimeLabel: String,
     val localLocation: String,
     val kugouSongMapping: Song? = null,
+    override val audioAssetCapability: LocalAudioAssetCapability = LocalAudioAssetCapability(
+        backingFileAvailability = LocalBackingFileAvailability.Available,
+        sizeBytes = null,
+    ),
 ) : LocalDownloadTrack {
     override fun asPlaybackSong(): Song = kugouSongMapping ?: Song(
         id = "local-playback:$id",
@@ -88,6 +115,10 @@ data class DownloadedKugouTrack(
     val fileSizeLabel: String?,
     val downloadedTimeLabel: String?,
     val localLocation: String?,
+    override val audioAssetCapability: LocalAudioAssetCapability = LocalAudioAssetCapability(
+        backingFileAvailability = LocalBackingFileAvailability.Available,
+        sizeBytes = null,
+    ),
 ) : LocalDownloadTrack {
     override val title: String get() = song.title
     override val artist: String get() = song.artist
