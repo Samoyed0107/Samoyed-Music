@@ -5,7 +5,10 @@ import com.kugouconcept.pad.core.model.VideoEntity
 import com.kugouconcept.pad.core.model.VideoQuality
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
+import com.kugouconcept.pad.feature.localmusic.FakeLocalDownloadData
+import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.search.FakeSearchData
+import com.kugouconcept.pad.feature.search.FakeSearchVideosData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -128,5 +131,44 @@ class ArtistDetailClosureTest {
             assertTrue(!detail.introduction.isNullOrBlank())
             assertEquals("演示内容", detail.introductionDisclosure)
         }
+    }
+
+    @Test
+    fun localAndDownloadVideosPropagateOnlyExplicitCanonicalArtistRefs() {
+        val localMappedSong = requireNotNull(FakeLocalDownloadData.localTracks.first().kugouSongMapping)
+        val downloadMappedSong = FakeLocalDownloadData.downloadedTracks.first().song
+        val localVideo = requireNotNull(FakeEntityDetailCatalog.videoForSong(localMappedSong.id))
+        val downloadVideo = requireNotNull(FakeEntityDetailCatalog.videoForSong(downloadMappedSong.id))
+
+        assertEquals(listOf(requireNotNull(localMappedSong.artistRef)), localVideo.artistRefs)
+        assertEquals(listOf(requireNotNull(downloadMappedSong.artistRef)), downloadVideo.artistRefs)
+        (localVideo.artistRefs + downloadVideo.artistRefs).forEach { artistRef ->
+            val route = AppDestination.ArtistDetail.routeFor(artistRef.id)
+            assertEquals(artistRef.id, AppDestination.ArtistDetail.artistIdFromRoute(route))
+            assertEquals(artistRef.id, FakeEntityDetailCatalog.artist(artistRef.id)?.id)
+        }
+
+        val sameNameWithoutMapping = FakeLocalDownloadData.localTracks.first().copy(
+            id = "same-display-name-without-canonical-mapping",
+            kugouSongMapping = null,
+        )
+        assertEquals(localMappedSong.artist, sameNameWithoutMapping.artist)
+        assertNull(FakeEntityDetailCatalog.videoForSong(sameNameWithoutMapping.asPlaybackSong().id))
+    }
+
+    @Test
+    fun favoriteRecentAndSearchVideosRetainCanonicalRefsWhileUnresolvedNamesStayPassive() {
+        val favorite = FakeFavoritesData.videos.first { it.artistRefs.isNotEmpty() }
+        val recent = FakeRecentPlaybackData.videoEntries.first { it.artistRefs.size > 1 }
+        val search = FakeSearchVideosData.resolve("where i stand").first { it.artistRefs.isNotEmpty() }
+        val unresolved = FakeFavoritesData.videos.first { it.artistRefs.isEmpty() }
+
+        (favorite.artistRefs + recent.artistRefs + search.artistRefs).forEach { artistRef ->
+            assertEquals(artistRef.id, FakeEntityDetailCatalog.artist(artistRef.id)?.id)
+            assertTrue(AppDestination.ArtistDetail.routeFor(artistRef.id).startsWith("artist/"))
+        }
+        assertTrue(unresolved.artist.isNotBlank())
+        assertTrue(unresolved.artistRefs.isEmpty())
+        assertNull(unresolved.artistRef)
     }
 }

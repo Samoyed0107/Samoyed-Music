@@ -26,20 +26,15 @@ enum class DiscoverCollectionKind {
 
 enum class DiscoverHeaderAction(val label: String) {
     PlayAll("播放全部"),
-    Download("下载"),
-    Share("分享"),
 }
 
-fun discoverHeaderActions(kind: DiscoverCollectionKind): List<DiscoverHeaderAction> = when (kind) {
-    DiscoverCollectionKind.Daily -> listOf(
-        DiscoverHeaderAction.PlayAll,
-        DiscoverHeaderAction.Download,
-        DiscoverHeaderAction.Share,
-    )
-    DiscoverCollectionKind.Ranking,
-    DiscoverCollectionKind.NewSongs,
-    -> listOf(DiscoverHeaderAction.PlayAll)
-}
+fun discoverHeaderActions(kind: DiscoverCollectionKind): List<DiscoverHeaderAction> =
+    when (kind) {
+        DiscoverCollectionKind.Daily,
+        DiscoverCollectionKind.Ranking,
+        DiscoverCollectionKind.NewSongs,
+        -> listOf(DiscoverHeaderAction.PlayAll)
+    }
 
 data class DiscoverReadOnlyCollection(
     val id: String,

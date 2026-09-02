@@ -3,6 +3,7 @@ package com.kugouconcept.pad.feature.search
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import java.util.Locale
 internal fun SearchResultsAlbums(
     submittedQuery: String,
     results: SearchAlbumResults,
+    onAlbumClick: (SearchAlbumResult) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (results.albums.isEmpty()) {
@@ -70,7 +72,7 @@ internal fun SearchResultsAlbums(
                 items = results.albums,
                 key = SearchAlbumResult::id,
             ) { album ->
-                SearchAlbumItem(album = album)
+                SearchAlbumItem(album = album, onClick = { onAlbumClick(album) })
             }
         }
     }
@@ -96,28 +98,13 @@ private fun AlbumResultsHeader(totalCount: Int) {
             style = MaterialTheme.typography.bodyMedium,
             color = KcpTheme.colors.textSecondary.copy(alpha = 0.72f),
         )
-        Spacer(modifier = Modifier.weight(1f))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-        ) {
-            Text(
-                text = "按相关度",
-                style = MaterialTheme.typography.bodyMedium,
-                color = KcpTheme.colors.textSecondary,
-            )
-            AlbumSortChevron(
-                tint = KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(16.dp),
-            )
-        }
     }
 }
 
 @Composable
-private fun SearchAlbumItem(album: SearchAlbumResult) {
+private fun SearchAlbumItem(album: SearchAlbumResult, onClick: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
         SearchAlbumArtwork(
@@ -365,30 +352,6 @@ private fun SearchAlbumArtwork(
             letterSpacing = 1.8.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun AlbumSortChevron(
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier) {
-        val strokeWidth = 1.7.dp.toPx()
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.28f, size.height * 0.40f),
-            end = Offset(size.width * 0.50f, size.height * 0.62f),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = tint,
-            start = Offset(size.width * 0.50f, size.height * 0.62f),
-            end = Offset(size.width * 0.72f, size.height * 0.40f),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round,
         )
     }
 }

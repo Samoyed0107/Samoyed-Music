@@ -33,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -48,8 +47,6 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
-import com.kugouconcept.pad.core.sharing.launchSystemShare
-import com.kugouconcept.pad.core.sharing.textSharePayload
 import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
@@ -185,7 +182,6 @@ private fun DiscoverReadOnlyCollectionScreen(
     rankingSourceSelection: RankingSourceSelection? = null,
     onRankingSourceSelected: (RankingSource) -> Unit = {},
 ) {
-    val context = LocalContext.current
     var selection by remember(collection.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
     val songs = collection.songs
@@ -219,16 +215,6 @@ private fun DiscoverReadOnlyCollectionScreen(
                 collection = collection,
                 onBack = onBack,
                 onPlayAll = onPlayAll,
-                onDownload = { pendingDownloadPlan = downloadLibrary.planDownloads(songs) },
-                onShare = {
-                    context.launchSystemShare(
-                        textSharePayload(
-                            title = collection.title,
-                            creator = "酷狗音乐",
-                            chooserTitle = "分享${collection.title}",
-                        ),
-                    )
-                },
             )
             if (rankingSourceSelection != null) {
                 Column(
@@ -361,8 +347,6 @@ private fun DiscoverCollectionHeader(
     collection: DiscoverReadOnlyCollection,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
-    onDownload: () -> Unit,
-    onShare: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = KcpSpacing.sm)) {
         val compact = maxWidth < 760.dp
@@ -402,18 +386,6 @@ private fun DiscoverCollectionHeader(
                                 graphic = LibraryIconGraphic.Play,
                                 emphasized = true,
                                 onClick = onPlayAll,
-                            )
-                            DiscoverHeaderAction.Download -> DiscoverHeaderAction(
-                                label = action.label,
-                                graphic = LibraryIconGraphic.Download,
-                                emphasized = false,
-                                onClick = onDownload,
-                            )
-                            DiscoverHeaderAction.Share -> DiscoverHeaderAction(
-                                label = action.label,
-                                graphic = LibraryIconGraphic.Share,
-                                emphasized = false,
-                                onClick = onShare,
                             )
                         }
                     }

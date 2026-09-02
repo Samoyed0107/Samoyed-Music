@@ -1,5 +1,8 @@
 package com.kugouconcept.pad.feature.search
 
+import com.kugouconcept.pad.core.navigation.AppDestination
+import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,5 +57,30 @@ class FakeSearchAlbumsDataTest {
         assertTrue(albums.all { it.artist.isNotBlank() })
         assertTrue(albums.all { it.releaseLabel.isNotBlank() })
         assertTrue(albums.all { it.badgeLabel == null || it.badgeLabel.isNotBlank() })
+    }
+
+    @Test
+    fun albumResultsKeepDataSourceOrderAndRouteToCanonicalAlbumDetailWithoutSortUi() {
+        val albums = FakeSearchAlbumsData.resolve("where i stand").albums
+        val resultIds = albums.map(SearchAlbumResult::id)
+
+        assertEquals(
+            (1..15).map { index -> "search-album-where-i-stand-${index.toString().padStart(2, '0')}" },
+            resultIds,
+        )
+        albums.forEach { album ->
+            val route = AppDestination.AlbumDetail.routeFor(album.id)
+            assertEquals(album.id, AppDestination.AlbumDetail.albumIdFromRoute(route))
+            assertEquals(album.id, FakeEntityDetailCatalog.album(album.id)?.id)
+        }
+
+        val resultsSource = File("src/main/java/com/kugouconcept/pad/feature/search/SearchResultsAlbums.kt").readText()
+        val searchSource = File("src/main/java/com/kugouconcept/pad/feature/search/SearchScreen.kt").readText()
+        assertFalse(resultsSource.contains("按相关度"))
+        assertFalse(resultsSource.contains("AlbumSortChevron"))
+        assertFalse(resultsSource.contains("CollectionSortSpec"))
+        assertTrue(resultsSource.contains("items = results.albums"))
+        assertTrue(resultsSource.contains("onAlbumClick(album)"))
+        assertTrue(searchSource.contains("onAlbumClick = onAlbumClick"))
     }
 }

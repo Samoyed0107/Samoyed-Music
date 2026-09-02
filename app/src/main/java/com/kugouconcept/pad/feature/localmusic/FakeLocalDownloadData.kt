@@ -1,6 +1,7 @@
 package com.kugouconcept.pad.feature.localmusic
 
 import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 
@@ -30,6 +31,7 @@ object FakeLocalDownloadData {
                 album = "十一月的萧邦",
                 durationMs = 275_000L,
                 quality = AudioQuality.SuperQuality,
+                artistRef = ArtistRef("favorite-artist-jay-chou", "周杰伦"),
             ),
         ),
         LocalExternalTrack(
@@ -98,6 +100,7 @@ object FakeLocalDownloadData {
             artworkStyle = LocalArtworkStyle.Coast,
             sizeBytes = 9_400_000L,
             time = "今天 08:16",
+            artistRef = ArtistRef("artist-lin-yu", "林屿"),
         ),
         downloadedTrack(
             id = "downloaded-kugou-002",
@@ -153,6 +156,7 @@ object FakeLocalDownloadData {
         artworkStyle: LocalArtworkStyle,
         sizeBytes: Long,
         time: String,
+        artistRef: ArtistRef? = null,
     ) = DownloadedKugouTrack(
         id = id,
         song = fakeMappedSong(
@@ -163,6 +167,7 @@ object FakeLocalDownloadData {
             album = album,
             durationMs = durationMs,
             quality = quality,
+            artistRef = artistRef,
         ),
         artworkStyle = artworkStyle,
         downloadedQualityLabel = qualityLabel(quality),
@@ -184,6 +189,7 @@ object FakeLocalDownloadData {
         album: String,
         durationMs: Long,
         quality: AudioQuality,
+        artistRef: ArtistRef? = null,
     ) = Song(
         id = id,
         hash = hash,
@@ -194,6 +200,7 @@ object FakeLocalDownloadData {
         durationMs = durationMs,
         quality = quality,
         playbackAccess = PlaybackAccess.Free,
+        artistRef = artistRef,
     )
 }
 

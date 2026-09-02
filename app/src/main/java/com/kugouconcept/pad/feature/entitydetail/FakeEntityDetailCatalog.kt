@@ -23,6 +23,8 @@ import com.kugouconcept.pad.feature.favorite.FavoriteArtist
 import com.kugouconcept.pad.feature.favorite.FavoriteVideo
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentAlbumEntry
+import com.kugouconcept.pad.feature.search.FakeSearchAlbumsData
+import com.kugouconcept.pad.feature.search.SearchAlbumResult
 
 typealias VideoDetail = com.kugouconcept.pad.core.model.VideoEntity
 typealias VideoQuality = com.kugouconcept.pad.core.model.VideoQuality
@@ -71,12 +73,15 @@ fun VideoDetail.asFavoriteVideo(): FavoriteVideo = this
 
 object FakeEntityDetailCatalog {
     const val ARTIST_LIN_LAN = "artist-lin-lan"
+    const val ARTIST_LIN_YU = "artist-lin-yu"
     const val ARTIST_YAN_HE = "artist-yan-he"
     const val ARTIST_LUO_TIAN_YI = "artist-luo-tianyi"
     const val ALBUM_TIDES = "album-tides"
     const val VIDEO_NIGHT_TRAVEL = "video-night-travel"
     const val LOCAL_ARTIST_JAY = "local-artist-jay"
     const val LOCAL_ALBUM_NOVEMBER_CHOPIN = "local-album-november-chopin"
+
+    private val jayArtistRef = ArtistRef("favorite-artist-jay-chou", "周杰伦")
 
     val nightTravel = VideoDetail(
         id = VIDEO_NIGHT_TRAVEL,
@@ -112,6 +117,18 @@ object FakeEntityDetailCatalog {
             ),
             videos = listOf(nightTravel),
             introduction = "林岚以清澈的人声与克制的电子氛围描绘城市、海岸与清晨。她的作品常以细腻的旋律记录人与城市之间的距离，也在电子音色与原声乐器之间保留温暖的呼吸感。近年来，她持续通过专辑与现场影像探索夜色、潮汐和清晨等主题。",
+            introductionDisclosure = "演示内容",
+        ),
+        ArtistDetail(
+            id = ARTIST_LIN_YU,
+            name = "林屿",
+            followerLabel = null,
+            descriptor = "演示音乐人",
+            songs = listOf(song("kugou-download-001", "风经过的地方", "林屿", "蓝色时刻", 238_000L)),
+            albums = emptyList(),
+            videos = emptyList(),
+            introduction = "当前展示的是演示歌手介绍。正式版本将在接入可验证的歌手资料后展示完整简介；在此之前，这段演示文本仅用于呈现统一歌手详情入口，不代表真实人物经历、履历或官方资料。",
+            artworkIdentity = ARTIST_LIN_YU,
             introductionDisclosure = "演示内容",
         ),
         ArtistDetail(
@@ -217,21 +234,21 @@ object FakeEntityDetailCatalog {
 
     private val jayTracks = listOf(
         FakeLocalDownloadData.localTracks.filterIsInstance<LocalExternalTrack>().first { it.id == "local-external-001" },
-        localTrack("local-jay-002", "反方向的钟", "周杰伦", "Jay", 258_000L, LocalArtworkStyle.BlueHour, true),
-        localTrack("local-jay-003", "七里香", "周杰伦", "七里香", 298_000L, LocalArtworkStyle.Coast, true),
+        localTrack("local-jay-002", "反方向的钟", "周杰伦", "Jay", 258_000L, LocalArtworkStyle.BlueHour, jayArtistRef),
+        localTrack("local-jay-003", "七里香", "周杰伦", "七里香", 298_000L, LocalArtworkStyle.Coast, jayArtistRef),
         localTrack("local-jay-004", "稻香", "周杰伦", "魔杰座", 223_000L, LocalArtworkStyle.Autumn),
-        localTrack("local-jay-005", "夜曲", "周杰伦", "十一月的萧邦", 226_000L, LocalArtworkStyle.Concert, true),
+        localTrack("local-jay-005", "夜曲", "周杰伦", "十一月的萧邦", 226_000L, LocalArtworkStyle.Concert, jayArtistRef),
         localTrack("local-jay-006", "晴天", "周杰伦", "叶惠美", 269_000L, LocalArtworkStyle.Coast),
-        localTrack("local-jay-007", "青花瓷", "周杰伦", "我很忙", 239_000L, LocalArtworkStyle.BlueHour, true),
+        localTrack("local-jay-007", "青花瓷", "周杰伦", "我很忙", 239_000L, LocalArtworkStyle.BlueHour, jayArtistRef),
     )
 
     private val novemberTracks = listOf(
-        localTrack("local-november-001", "夜曲", "周杰伦", "十一月的萧邦", 226_000L, LocalArtworkStyle.Concert, true),
-        localTrack("local-november-002", "蓝色风暴", "周杰伦", "十一月的萧邦", 259_000L, LocalArtworkStyle.BlueHour, true),
-        localTrack("local-november-003", "发如雪", "周杰伦", "十一月的萧邦", 287_000L, LocalArtworkStyle.Coast, true),
-        localTrack("local-november-004", "黑色毛衣", "周杰伦", "十一月的萧邦", 251_000L, LocalArtworkStyle.Missing, true),
+        localTrack("local-november-001", "夜曲", "周杰伦", "十一月的萧邦", 226_000L, LocalArtworkStyle.Concert, jayArtistRef),
+        localTrack("local-november-002", "蓝色风暴", "周杰伦", "十一月的萧邦", 259_000L, LocalArtworkStyle.BlueHour, jayArtistRef),
+        localTrack("local-november-003", "发如雪", "周杰伦", "十一月的萧邦", 287_000L, LocalArtworkStyle.Coast, jayArtistRef),
+        localTrack("local-november-004", "黑色毛衣", "周杰伦", "十一月的萧邦", 251_000L, LocalArtworkStyle.Missing, jayArtistRef),
         jayTracks.first(),
-        localTrack("local-november-006", "麦芽糖", "周杰伦", "十一月的萧邦", 243_000L, LocalArtworkStyle.Autumn, true),
+        localTrack("local-november-006", "麦芽糖", "周杰伦", "十一月的萧邦", 243_000L, LocalArtworkStyle.Autumn, jayArtistRef),
     )
 
     private val localTrackVideosBySongId: Map<String, VideoDetail> = (jayTracks + novemberTracks)
@@ -247,10 +264,28 @@ object FakeEntityDetailCatalog {
                 durationMs = track.durationMs,
                 artworkIdentity = "local-mv-${track.id}",
                 availableQualities = listOf(VideoQuality.P720, VideoQuality.P1080, VideoQuality.P2K),
+                artistRefs = listOfNotNull(song.artistRef),
             )
         }
 
-    private val canonicalSongVideos = songVideos + localTrackVideosBySongId
+    private val downloadedTrackVideosBySongId: Map<String, VideoDetail> =
+        FakeLocalDownloadData.downloadedTracks
+            .filter { it.song.artistRef != null }
+            .associate { track ->
+                val song = track.song
+                song.id to VideoDetail(
+                    id = "video-${song.id}",
+                    title = track.title,
+                    artist = track.artist,
+                    album = track.album,
+                    durationMs = track.durationMs,
+                    artworkIdentity = "download-mv-${track.id}",
+                    availableQualities = listOf(VideoQuality.P720, VideoQuality.P1080),
+                    artistRefs = listOfNotNull(song.artistRef),
+                )
+            }
+
+    private val canonicalSongVideos = songVideos + localTrackVideosBySongId + downloadedTrackVideosBySongId
 
     private val videoDetails = (
         listOf(nightTravel) +
@@ -272,6 +307,7 @@ object FakeEntityDetailCatalog {
     fun album(id: String?): AlbumDetail? = albumDetails[id]
         ?: FakeFavoritesData.albums.firstOrNull { it.id == id }?.let(::favoriteAlbumDetail)
         ?: FakeRecentPlaybackData.albumEntries.firstOrNull { it.id == id }?.let(::recentAlbumDetail)
+        ?: id?.let(FakeSearchAlbumsData::findById)?.let(::searchAlbumDetail)
 
     fun video(id: String?): VideoDetail? = videoDetails[id]
     fun videoForSong(songId: String): VideoDetail? = canonicalSongVideos[songId]
@@ -399,6 +435,23 @@ object FakeEntityDetailCatalog {
         songs = songsForAlbum(album.id, album.title, album.artist),
     )
 
+    private fun searchAlbumDetail(album: SearchAlbumResult): AlbumDetail = AlbumDetail(
+        id = album.id,
+        title = album.title,
+        artist = album.artist,
+        year = album.releaseLabel,
+        genre = "搜索专辑 · 演示内容",
+        songs = (1..3).map { number ->
+            song(
+                id = "${album.id}-song-$number",
+                title = "${album.title} · 曲目$number",
+                artist = album.artist,
+                album = album.title,
+                durationMs = 210_000L + number * 15_000L,
+            )
+        },
+    )
+
     private fun songsForAlbum(id: String, title: String, artist: String): List<Song> =
         FakeFavoritesData.songs.filter { it.album == title && it.artist == artist }
             .ifEmpty {
@@ -424,7 +477,7 @@ object FakeEntityDetailCatalog {
         album: String,
         durationMs: Long,
         artworkStyle: LocalArtworkStyle,
-        mapped: Boolean = false,
+        artistRef: ArtistRef? = null,
     ) = LocalExternalTrack(
         id = id,
         title = title,
@@ -437,7 +490,9 @@ object FakeEntityDetailCatalog {
         fileSizeLabel = "28.4 MB",
         addedTimeLabel = "本地音乐库",
         localLocation = "Music/Concept Pad/$title.flac",
-        kugouSongMapping = if (mapped) song("mapped-$id", title, artist, album, durationMs) else null,
+        kugouSongMapping = artistRef?.let {
+            song("mapped-$id", title, artist, album, durationMs).copy(artistRef = it)
+        },
     )
 }
 

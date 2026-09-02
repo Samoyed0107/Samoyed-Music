@@ -59,15 +59,8 @@ class DiscoverStage1ContractTest {
 
     @Test
     fun productionHeaderPolicyMatchesDailyRankingAndNewSongAcceptance() {
-        assertEquals(
-            listOf(
-                DiscoverHeaderAction.PlayAll,
-                DiscoverHeaderAction.Download,
-                DiscoverHeaderAction.Share,
-            ),
-            discoverHeaderActions(DiscoverCollectionKind.Daily),
-        )
         val playAllOnly = listOf(DiscoverHeaderAction.PlayAll)
+        assertEquals(playAllOnly, discoverHeaderActions(DiscoverCollectionKind.Daily))
         assertEquals(playAllOnly, discoverHeaderActions(DiscoverCollectionKind.Ranking))
         assertEquals(playAllOnly, discoverHeaderActions(DiscoverCollectionKind.NewSongs))
         DiscoverCollectionKind.entries.forEach { kind ->
@@ -90,6 +83,9 @@ class DiscoverStage1ContractTest {
         assertEquals(2, Regex("onPlayAll = onPlayAll").findAll(screen).count())
         assertTrue(screen.contains("label = \"多选\""))
         assertTrue(screen.contains("onClick = { selection = selection.enter() }"))
+        assertFalse(screen.contains("DiscoverHeaderAction.Download"))
+        assertFalse(screen.contains("DiscoverHeaderAction.Share"))
+        assertTrue(screen.contains("CollectionSelectionActionId.Download"))
     }
 
     @Test

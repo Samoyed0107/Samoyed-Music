@@ -60,6 +60,7 @@ fun SearchScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
+    onAlbumClick: (SearchAlbumResult) -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -140,6 +141,7 @@ fun SearchScreen(
                 SearchResultCategory.Albums -> SearchResultsAlbums(
                     submittedQuery = state.submittedQuery.orEmpty(),
                     results = FakeSearchAlbumsData.resolve(state.submittedQuery.orEmpty()),
+                    onAlbumClick = onAlbumClick,
                     modifier = Modifier.weight(1f),
                 )
 

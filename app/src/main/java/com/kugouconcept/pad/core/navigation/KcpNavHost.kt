@@ -248,6 +248,9 @@ fun KcpNavHost(
                 onArtistClick = { artistRef ->
                     navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                 },
+                onAlbumClick = { album ->
+                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                },
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },

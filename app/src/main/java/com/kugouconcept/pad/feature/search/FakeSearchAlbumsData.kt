@@ -132,6 +132,8 @@ object FakeSearchAlbumsData {
         else -> SearchAlbumResults.Empty
     }
 
+    fun findById(id: String): SearchAlbumResult? = whereIStandResults.albums.firstOrNull { it.id == id }
+
     private fun normalize(query: String): String = query
         .trim()
         .lowercase(Locale.ROOT)
