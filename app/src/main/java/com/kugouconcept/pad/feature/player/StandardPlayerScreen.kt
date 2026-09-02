@@ -14,10 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,6 +30,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -39,19 +46,25 @@ import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.settings.PageLyricsTypographyPreference
+import com.kugouconcept.pad.feature.songaction.SongOverflowAnchor
 import com.kugouconcept.pad.playback.PlayerUiState
+import kotlin.math.roundToInt
 
 @Composable
 fun StandardPlayerScreen(
     playerState: PlayerUiState,
     favoriteState: FakeFavoriteUiState,
+    lyricTypography: PageLyricsTypographyPreference,
     onBack: () -> Unit,
-    onMore: () -> Unit,
+    onDismissPlayer: () -> Unit,
+    onMore: (SongOverflowAnchor) -> Unit,
     onLyrics: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onRepeat: () -> Unit,
+    onSeek: (Long) -> Unit,
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -74,7 +87,9 @@ fun StandardPlayerScreen(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val availableWidth = maxWidth
                 val availableHeight = maxHeight
-                val isNarrow = availableWidth < KcpDimensions.mediumWindowWidth
+                val layoutMode = playerLayoutMode(availableWidth.value)
+                val isNarrow = layoutMode == PlayerLayoutMode.Stacked
+                val isCompactHeight = availableHeight < 720.dp
                 val verticalPadding = if (availableHeight < 640.dp) KcpSpacing.md else KcpSpacing.xl
 
                 Column(
@@ -84,6 +99,7 @@ fun StandardPlayerScreen(
                 ) {
                     PlayerHeader(
                         onBack = onBack,
+                        onDismissPlayer = onDismissPlayer,
                         onMore = onMore,
                     )
 
@@ -104,8 +120,14 @@ fun StandardPlayerScreen(
                         PlayerMainContent(
                             song = song,
                             artworkSize = artworkSize,
-                            lyrics = FakeLyricsData.forSong(song.id)
-                                .selectionAt(playerState.currentPositionMs),
+                            lyrics = PlayerLyricsCatalog.forSong(song.id).standardPreview(
+                                positionMs = playerState.currentPositionMs,
+                                maximumVisibleLines = standardLyricPreviewLineCount(
+                                    layoutMode = layoutMode,
+                                    heightDp = availableHeight.value,
+                                ),
+                            ),
+                            lyricTypography = lyricTypography,
                             isNarrow = isNarrow,
                             onLyrics = onLyrics,
                             paneGap = paneGap,
@@ -116,6 +138,7 @@ fun StandardPlayerScreen(
 
                         StandardPlayerProgress(
                             state = playerState,
+                            onSeek = onSeek,
                             modifier = Modifier.padding(top = KcpSpacing.sm),
                         )
                         Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.xs else KcpSpacing.md))
@@ -140,8 +163,10 @@ fun StandardPlayerScreen(
 @Composable
 private fun PlayerHeader(
     onBack: () -> Unit,
-    onMore: () -> Unit,
+    onDismissPlayer: () -> Unit,
+    onMore: (SongOverflowAnchor) -> Unit,
 ) {
+    var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -152,10 +177,25 @@ private fun PlayerHeader(
             contentDescription = "返回",
             onClick = onBack,
         )
+        SafePlayerDismissHandle(
+            onDismiss = onDismissPlayer,
+            modifier = Modifier
+                .weight(1f)
+                .widthIn(max = 320.dp),
+        )
         PlayerTopAction(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",
-            onClick = onMore,
+            onClick = { moreAnchor?.let(onMore) },
+            modifier = Modifier.onGloballyPositioned { coordinates ->
+                val bounds = coordinates.boundsInWindow()
+                moreAnchor = SongOverflowAnchor(
+                    left = bounds.left.roundToInt(),
+                    top = bounds.top.roundToInt(),
+                    right = bounds.right.roundToInt(),
+                    bottom = bounds.bottom.roundToInt(),
+                )
+            },
         )
     }
 }
@@ -164,35 +204,60 @@ private fun PlayerHeader(
 private fun PlayerMainContent(
     song: Song,
     artworkSize: Dp,
-    lyrics: LyricPreview,
+    lyrics: LyricPresentation,
+    lyricTypography: PageLyricsTypographyPreference,
     isNarrow: Boolean,
     onLyrics: () -> Unit,
     paneGap: Dp,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(paneGap),
-    ) {
-        PlayerIdentity(
-            song = song,
-            artworkSize = artworkSize,
-            isNarrow = isNarrow,
-            modifier = Modifier.weight(if (isNarrow) 0.46f else 0.48f),
-        )
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .fillMaxHeight(if (isNarrow) 0.62f else 0.72f)
-                .background(KcpTheme.colors.divider),
-        )
-        LyricPreviewPane(
-            preview = lyrics,
-            isNarrow = isNarrow,
-            onClick = onLyrics,
-            modifier = Modifier.weight(if (isNarrow) 0.54f else 0.52f),
-        )
+    if (isNarrow) {
+        Column(
+            modifier = modifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            PlayerIdentity(
+                song = song,
+                artworkSize = artworkSize,
+                isNarrow = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(KcpSpacing.md))
+            LyricPreviewPane(
+                preview = lyrics,
+                lyricTypography = lyricTypography,
+                isNarrow = true,
+                onClick = onLyrics,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } else {
+        Row(
+            modifier = modifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(paneGap),
+        ) {
+            PlayerIdentity(
+                song = song,
+                artworkSize = artworkSize,
+                isNarrow = false,
+                modifier = Modifier.weight(0.48f),
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight(0.72f)
+                    .background(KcpTheme.colors.divider),
+            )
+            LyricPreviewPane(
+                preview = lyrics,
+                lyricTypography = lyricTypography,
+                isNarrow = false,
+                onClick = onLyrics,
+                modifier = Modifier.weight(0.52f),
+            )
+        }
     }
 }
 
@@ -285,7 +350,8 @@ internal fun PlayerBadge(
 
 @Composable
 private fun LyricPreviewPane(
-    preview: LyricPreview,
+    preview: LyricPresentation,
+    lyricTypography: PageLyricsTypographyPreference,
     isNarrow: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -311,35 +377,49 @@ private fun LyricPreviewPane(
             fontWeight = FontWeight.Medium,
         )
         Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.md else KcpSpacing.xxl))
-        preview.lines.forEachIndexed { index, line ->
-            val distance = kotlin.math.abs(index - preview.currentLineIndex)
-            val isCurrent = distance == 0
+        if (preview.lines.isEmpty()) {
             Text(
-                text = line.text,
-                style = if (isCurrent) {
-                    KcpTheme.lyricTypography.currentLine.copy(
-                        fontSize = if (isNarrow) 20.sp else 24.sp,
-                        lineHeight = if (isNarrow) 28.sp else 34.sp,
-                    )
-                } else {
-                    KcpTheme.lyricTypography.surroundingLine.copy(
-                        fontSize = if (isNarrow) 14.sp else 17.sp,
-                        lineHeight = if (isNarrow) 21.sp else 25.sp,
-                    )
-                },
-                color = if (isCurrent) {
-                    KcpTheme.colors.textPrimary
-                } else {
-                    KcpTheme.colors.textSecondary.copy(alpha = when (distance) {
-                        1 -> 0.70f
-                        else -> 0.42f
-                    })
-                },
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(vertical = if (isNarrow) KcpSpacing.xxs else KcpSpacing.xs),
+                text = "暂无歌词",
+                style = KcpTheme.lyricTypography.surroundingLine
+                    .copy(fontSize = if (isNarrow) 16.sp else 18.sp)
+                    .withPageLyricsTypography(lyricTypography),
+                color = KcpTheme.colors.textSecondary,
             )
+        } else {
+            preview.lines.forEachIndexed { index, line ->
+                val currentIndex = preview.currentLineIndex
+                val distance = currentIndex?.let { kotlin.math.abs(index - it) }
+                val isCurrent = distance == 0
+                Text(
+                    text = line.text,
+                    style = (if (isCurrent) {
+                        KcpTheme.lyricTypography.currentLine.copy(
+                            fontSize = if (isNarrow) 20.sp else 24.sp,
+                            lineHeight = if (isNarrow) 28.sp else 34.sp,
+                        )
+                    } else {
+                        KcpTheme.lyricTypography.surroundingLine.copy(
+                            fontSize = if (isNarrow) 14.sp else 17.sp,
+                            lineHeight = if (isNarrow) 21.sp else 25.sp,
+                        )
+                    }).withPageLyricsTypography(lyricTypography),
+                    color = if (isCurrent) {
+                        KcpTheme.colors.textPrimary
+                    } else {
+                        KcpTheme.colors.textSecondary.copy(
+                            alpha = when (distance) {
+                                1 -> 0.70f
+                                null -> 0.72f
+                                else -> 0.42f
+                            },
+                        )
+                    },
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(vertical = if (isNarrow) KcpSpacing.xxs else KcpSpacing.xs),
+                )
+            }
         }
     }
 }
@@ -360,8 +440,13 @@ private fun calculateArtworkSize(
     height: Dp,
     isNarrow: Boolean,
 ): Dp {
-    val widthFraction = if (isNarrow) 0.31f else 0.34f
-    val heightFraction = if (height < 640.dp) 0.44f else 0.50f
+    val widthFraction = if (isNarrow) 0.48f else 0.34f
+    val heightFraction = when {
+        isNarrow && height < 720.dp -> 0.27f
+        isNarrow -> 0.38f
+        height < 640.dp -> 0.44f
+        else -> 0.50f
+    }
     return minOf(
         width * widthFraction,
         height * heightFraction,

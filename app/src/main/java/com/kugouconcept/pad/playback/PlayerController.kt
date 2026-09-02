@@ -4,11 +4,47 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.kugouconcept.pad.core.model.AudioQuality
+import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 
 enum class RepeatMode {
     ListRepeat,
     SingleRepeat,
+}
+
+enum class PlaybackQualityAvailability {
+    Current,
+    Unknown,
+}
+
+data class PlaybackQualityCapability(
+    val quality: AudioQuality,
+    val availability: PlaybackQualityAvailability,
+)
+
+data class PlaybackQualityInfo(
+    val currentQuality: AudioQuality,
+    val capabilities: List<PlaybackQualityCapability>,
+    val playbackAccess: PlaybackAccess,
+    val manualSwitchSupported: Boolean = false,
+) {
+    companion object {
+        fun forSong(song: Song): PlaybackQualityInfo = PlaybackQualityInfo(
+            currentQuality = song.quality,
+            capabilities = AudioQuality.entries.map { quality ->
+                PlaybackQualityCapability(
+                    quality = quality,
+                    availability = if (quality == song.quality) {
+                        PlaybackQualityAvailability.Current
+                    } else {
+                        PlaybackQualityAvailability.Unknown
+                    },
+                )
+            },
+            playbackAccess = song.playbackAccess,
+        )
+    }
 }
 
 data class PlayerUiState(
@@ -19,6 +55,7 @@ data class PlayerUiState(
     val repeatMode: RepeatMode,
     val queue: List<Song>,
     val currentQueueIndex: Int,
+    val qualityInfo: PlaybackQualityInfo?,
 ) {
     val progress: Float
         get() = if (durationMs > 0L) {
@@ -46,6 +83,7 @@ interface PlayerController {
     fun clearQueue()
     fun moveQueueItem(fromIndex: Int, toIndex: Int)
     fun togglePlayPause()
+    fun seekTo(positionMs: Long)
     fun playPrevious()
     fun playNext()
     fun cycleRepeatMode()
@@ -192,6 +230,11 @@ class FakePlayerController(
         state = state.copy(isPlaying = !state.isPlaying)
     }
 
+    override fun seekTo(positionMs: Long) {
+        if (state.currentSong == null) return
+        state = state.copy(currentPositionMs = positionMs.coerceIn(0L, state.durationMs))
+    }
+
     override fun playPrevious() {
         if (!state.hasPrevious) return
         state = playerStateFor(
@@ -241,6 +284,7 @@ class FakePlayerController(
                 repeatMode = repeatMode,
                 queue = queue,
                 currentQueueIndex = queueIndex,
+                qualityInfo = song?.let(PlaybackQualityInfo::forSong),
             )
         }
     }

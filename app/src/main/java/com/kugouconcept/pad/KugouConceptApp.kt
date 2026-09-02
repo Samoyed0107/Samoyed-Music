@@ -39,11 +39,14 @@ import com.kugouconcept.pad.feature.discover.DiscoverTarget
 import com.kugouconcept.pad.feature.account.session.AccountSessionController
 import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.player.CanonicalMiniPlayer
+import com.kugouconcept.pad.feature.player.PlayerQualityInformationSurface
 import com.kugouconcept.pad.feature.entitydetail.FakeVideoPlaybackController
 import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
 import com.kugouconcept.pad.feature.player.queue.PlaybackQueueOverlay
 import com.kugouconcept.pad.feature.player.rememberFakeFavoriteUiState
 import com.kugouconcept.pad.feature.songaction.SongAction
+import com.kugouconcept.pad.feature.songaction.SongActionContext
+import com.kugouconcept.pad.feature.songaction.SongActionId
 import com.kugouconcept.pad.feature.songaction.SongActionConfirmationSurface
 import com.kugouconcept.pad.feature.songaction.SongActionHandlers
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
@@ -51,6 +54,8 @@ import com.kugouconcept.pad.feature.songaction.SongInformation
 import com.kugouconcept.pad.feature.songaction.SongInformationSurface
 import com.kugouconcept.pad.feature.songaction.SongOverflowSurface
 import com.kugouconcept.pad.feature.songaction.dispatchSongAction
+import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
+import com.kugouconcept.pad.feature.songaction.playerMoreActionsFor
 import com.kugouconcept.pad.feature.songaction.songActionsFor
 import com.kugouconcept.pad.feature.playlist.NewPlaylistSurface
 import com.kugouconcept.pad.feature.playlist.PlaylistAddCoordinator
@@ -58,7 +63,10 @@ import com.kugouconcept.pad.feature.playlist.PlaylistAddToSurface
 import com.kugouconcept.pad.feature.playlist.defaultStage1PlaylistLibraryState
 import com.kugouconcept.pad.feature.localmusic.defaultStage1DownloadLibraryState
 import com.kugouconcept.pad.feature.localmusic.defaultStage1ExternalLocalLibraryState
+import com.kugouconcept.pad.feature.localmusic.isStage1DownloadCapable
+import com.kugouconcept.pad.feature.localmusic.localTrackSongActionRequest
 import com.kugouconcept.pad.playback.FakePlayerController
+import com.kugouconcept.pad.playback.PlaybackQualityInfo
 
 @Composable
 fun KugouConceptApp(
@@ -91,7 +99,9 @@ fun KugouConceptApp(
         initialFavoriteVideos = FakeFavoritesData.videos,
     )
     var activeSongActionRequest by remember { mutableStateOf<SongActionRequest?>(null) }
+    var activePlayerMoreRequest by remember { mutableStateOf<SongActionRequest?>(null) }
     var activeSongInformation by remember { mutableStateOf<SongInformation?>(null) }
+    var activeQualityInformation by remember { mutableStateOf<PlaybackQualityInfo?>(null) }
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
     val playlistLibrary = remember { defaultStage1PlaylistLibraryState() }
     val playlistAddCoordinator = remember { PlaylistAddCoordinator(playlistLibrary) }
@@ -107,7 +117,9 @@ fun KugouConceptApp(
     LaunchedEffect(currentRoute) {
         collectionSearchPresentation.onRouteChanged(currentRoute)
         activeSongActionRequest = null
+        activePlayerMoreRequest = null
         activeSongInformation = null
+        activeQualityInformation = null
         pendingSongConfirmation = null
     }
     val showTopLevelNavigation = currentRoute == null || currentDestination?.isTopLevel == true
@@ -178,8 +190,37 @@ fun KugouConceptApp(
                     onPlayerPrevious = playerController::playPrevious,
                     onPlayerNext = playerController::playNext,
                     onPlayerRepeat = playerController::cycleRepeatMode,
+                    onPlayerSeek = playerController::seekTo,
                     onPlayerQueue = openQueue,
-                    onPlayerMore = onPlayerMoreRequested,
+                    onPlayerMore = { anchor ->
+                        val song = playerController.state.currentSong ?: return@KcpNavHost
+                        val managedDownload = downloadLibrary.downloadedTracks
+                            .firstOrNull { track -> track.song.id == song.id }
+                        val externalLocal = externalLocalLibrary.externalTracks
+                            .firstOrNull { track ->
+                                song.id.startsWith("local-playback:") && track.asPlaybackSong().id == song.id
+                            }
+                        val baseRequest = when {
+                            managedDownload != null -> localTrackSongActionRequest(
+                                track = managedDownload,
+                                context = SongActionContext.DownloadCollection,
+                                anchor = anchor,
+                            )
+                            externalLocal != null -> localTrackSongActionRequest(
+                                track = externalLocal,
+                                context = SongActionContext.LocalLibrary,
+                                anchor = anchor,
+                            )
+                            else -> remoteSongActionRequest(
+                                song = song,
+                                context = SongActionContext.RemoteCatalog,
+                                anchor = anchor,
+                                canDownload = isStage1DownloadCapable(song),
+                            )
+                        }
+                        activePlayerMoreRequest = downloadLibrary.resolve(baseRequest)
+                        onPlayerMoreRequested()
+                    },
                     onSongActionRequest = { request -> activeSongActionRequest = request },
                     onAddToPlaylist = playlistAddCoordinator::open,
                     onCreatePlaylist = {
@@ -217,6 +258,48 @@ fun KugouConceptApp(
                 onClearQueue = playerController::clearQueue,
                 onCycleRepeatMode = playerController::cycleRepeatMode,
             )
+
+            activePlayerMoreRequest?.let { request ->
+                SongOverflowSurface(
+                    request = request,
+                    actions = playerMoreActionsFor(request),
+                    onAction = { action ->
+                        activePlayerMoreRequest = null
+                        if (action.id == SongActionId.Quality) {
+                            activeQualityInformation = playerController.state.qualityInfo
+                        } else {
+                            dispatchSongAction(
+                                action = action,
+                                request = request,
+                                handlers = SongActionHandlers(
+                                    onPlayNext = { playerController.enqueueNext(listOf(it)) },
+                                    onToggleFavorite = favoriteState::toggle,
+                                    onAddToPlaylist = playlistAddCoordinator::open,
+                                    onDownload = { song -> downloadLibrary.completeDownload(song) },
+                                    onShare = { song ->
+                                        context.launchSystemShare(
+                                            textSharePayload(
+                                                title = song.title,
+                                                creator = song.artist,
+                                                chooserTitle = "分享歌曲",
+                                            ),
+                                        )
+                                    },
+                                    onShowInformation = { activeSongInformation = it },
+                                    onConfirmationRequired = { destructiveAction, onConfirmed ->
+                                        pendingSongConfirmation = PendingSongConfirmation(
+                                            action = destructiveAction,
+                                            songTitle = request.song.title,
+                                            onConfirmed = onConfirmed,
+                                        )
+                                    },
+                                ),
+                            )
+                        }
+                    },
+                    onDismiss = { activePlayerMoreRequest = null },
+                )
+            }
 
             activeSongActionRequest?.let { request ->
                 val favoriteTarget = request.capabilities.favoriteSong
@@ -264,6 +347,13 @@ fun KugouConceptApp(
                 SongInformationSurface(
                     information = information,
                     onDismiss = { activeSongInformation = null },
+                )
+            }
+
+            activeQualityInformation?.let { qualityInfo ->
+                PlayerQualityInformationSurface(
+                    qualityInfo = qualityInfo,
+                    onDismiss = { activeQualityInformation = null },
                 )
             }
 

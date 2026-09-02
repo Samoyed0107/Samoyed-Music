@@ -2,6 +2,7 @@ package com.kugouconcept.pad.feature.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -206,6 +209,7 @@ internal fun StandardPlayerArtwork(
 @Composable
 internal fun StandardPlayerProgress(
     state: PlayerUiState,
+    onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -218,14 +222,15 @@ internal fun StandardPlayerProgress(
             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
             color = KcpTheme.colors.textSecondary,
         )
-        LinearProgressIndicator(
-            progress = { state.progress },
+        Slider(
+            value = state.progress,
+            onValueChange = { progress ->
+                onSeek((state.durationMs * progress.coerceIn(0f, 1f)).toLong())
+            },
+            enabled = state.durationMs > 0L,
             modifier = Modifier
                 .weight(1f)
-                .height(2.dp),
-            color = KcpTheme.colors.accent,
-            trackColor = KcpTheme.colors.divider,
-            strokeCap = StrokeCap.Round,
+                .height(32.dp),
         )
         Text(
             text = formatPlayerTime(state.durationMs),
@@ -375,6 +380,48 @@ internal fun PlayerTopAction(
                 modifier = Modifier.size(23.dp),
             )
         }
+    }
+}
+
+@Composable
+internal fun SafePlayerDismissHandle(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .height(PlayerDismissGestureContract.safeHandleHeightDp.dp)
+            .pointerInput(onDismiss) {
+                var totalDrag = Offset.Zero
+                detectDragGestures(
+                    onDragStart = { totalDrag = Offset.Zero },
+                    onDragCancel = { totalDrag = Offset.Zero },
+                    onDragEnd = {
+                        if (isSafePlayerDismissDrag(
+                                horizontalDp = totalDrag.x / density,
+                                verticalDp = totalDrag.y / density,
+                            )
+                        ) {
+                            onDismiss()
+                        }
+                        totalDrag = Offset.Zero
+                    },
+                ) { change, dragAmount ->
+                    change.consume()
+                    totalDrag += dragAmount
+                }
+            }
+            .semantics {
+                contentDescription = "播放器下滑退出安全区域"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 44.dp, height = 4.dp)
+                .clip(RoundedCornerShape(KcpRadii.pill))
+                .background(KcpTheme.colors.textSecondary.copy(alpha = 0.18f)),
+        )
     }
 }
 

@@ -269,11 +269,6 @@ private fun QueueRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
     ) {
-        ReorderHint(
-            tint = KcpTheme.colors.textSecondary.copy(alpha = 0.50f),
-            modifier = Modifier.size(width = 18.dp, height = 36.dp),
-        )
-
         Box(
             modifier = Modifier.width(24.dp),
             contentAlignment = Alignment.Center,
@@ -445,21 +440,6 @@ private fun QueueArtwork(song: Song, modifier: Modifier = Modifier) {
             },
             color = Color.White.copy(alpha = 0.30f),
         )
-    }
-}
-
-@Composable
-private fun ReorderHint(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        listOf(0.32f, 0.68f).forEach { x ->
-            listOf(0.28f, 0.50f, 0.72f).forEach { y ->
-                drawCircle(
-                    color = tint,
-                    radius = size.minDimension * 0.08f,
-                    center = Offset(size.width * x, size.height * y),
-                )
-            }
-        }
     }
 }
 

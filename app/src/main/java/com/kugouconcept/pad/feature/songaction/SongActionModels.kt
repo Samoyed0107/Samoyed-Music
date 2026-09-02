@@ -13,6 +13,7 @@ enum class SongActionId {
     DeleteDownload,
     Share,
     SongInfo,
+    Quality,
     RemoveFromPlaylist,
     RemoveRecent,
     RemoveLocal,
@@ -217,6 +218,33 @@ fun songActionsFor(
     }
 }
 
+fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> = buildList {
+    when (request.capabilities.downloadState) {
+        SongDownloadState.Available -> add(
+            SongAction(SongActionId.Download, "下载", group = SongActionGroup.PersonalLibrary),
+        )
+        is SongDownloadState.CompletedManaged -> add(
+            SongAction(
+                SongActionId.DeleteDownload,
+                "删除下载",
+                destructive = true,
+                group = SongActionGroup.PersonalLibrary,
+            ),
+        )
+        SongDownloadState.Unsupported -> Unit
+    }
+    if (request.capabilities.canAddToPlaylist && request.capabilities.playlistSong != null) {
+        add(SongAction(SongActionId.AddToPlaylist, "添加到歌单", group = SongActionGroup.PersonalLibrary))
+    }
+    if (request.capabilities.canShare) {
+        add(SongAction(SongActionId.Share, "分享", group = SongActionGroup.ExternalInformation))
+    }
+    if (request.capabilities.canShowInformation) {
+        add(SongAction(SongActionId.SongInfo, "歌曲信息", group = SongActionGroup.ExternalInformation))
+    }
+    add(SongAction(SongActionId.Quality, "音质", group = SongActionGroup.ExternalInformation))
+}
+
 private fun sourceRemovalAction(request: SongActionRequest): SongAction? {
     val removal = request.sourceRemoval ?: return null
     return when {
@@ -379,6 +407,7 @@ fun dispatchSongAction(
         SongActionId.DownloadToLocal -> Unit
         SongActionId.Share -> handlers.onShare(request.song)
         SongActionId.SongInfo -> handlers.onShowInformation(request.information)
+        SongActionId.Quality -> Unit
         SongActionId.DeleteDownload -> {
             val completed = request.capabilities.downloadState as? SongDownloadState.CompletedManaged
             if (completed != null) handlers.onConfirmationRequired(action, completed.onDeleteConfirmed)

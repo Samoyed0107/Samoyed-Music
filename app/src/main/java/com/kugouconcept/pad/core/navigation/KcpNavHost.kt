@@ -56,6 +56,7 @@ import com.kugouconcept.pad.feature.recent.RecentPlaybackScreen
 import com.kugouconcept.pad.feature.search.SearchScreen
 import com.kugouconcept.pad.feature.settings.*
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
+import com.kugouconcept.pad.feature.songaction.SongOverflowAnchor
 import com.kugouconcept.pad.playback.PlayerUiState
 
 @Composable
@@ -75,8 +76,9 @@ fun KcpNavHost(
     onPlayerPrevious: () -> Unit,
     onPlayerNext: () -> Unit,
     onPlayerRepeat: () -> Unit,
+    onPlayerSeek: (Long) -> Unit,
     onPlayerQueue: () -> Unit,
-    onPlayerMore: () -> Unit,
+    onPlayerMore: (SongOverflowAnchor) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     onCreatePlaylist: () -> Unit,
@@ -260,13 +262,16 @@ fun KcpNavHost(
             StandardPlayerScreen(
                 playerState = playerState,
                 favoriteState = favoriteState,
+                lyricTypography = settingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
+                onDismissPlayer = navController::navigateUp,
                 onMore = onPlayerMore,
                 onLyrics = navController::navigateToImmersiveLyrics,
                 onPlayPause = onPlayerPlayPause,
                 onPrevious = onPlayerPrevious,
                 onNext = onPlayerNext,
                 onRepeat = onPlayerRepeat,
+                onSeek = onPlayerSeek,
                 onQueue = onPlayerQueue,
             )
         }
@@ -274,12 +279,17 @@ fun KcpNavHost(
             ImmersiveLyricsScreen(
                 playerState = playerState,
                 favoriteState = favoriteState,
+                lyricTypography = settingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
+                onDismissPlayer = {
+                    navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
+                },
                 onMore = onPlayerMore,
                 onPlayPause = onPlayerPlayPause,
                 onPrevious = onPlayerPrevious,
                 onNext = onPlayerNext,
                 onRepeat = onPlayerRepeat,
+                onSeek = onPlayerSeek,
                 onQueue = onPlayerQueue,
             )
         }
