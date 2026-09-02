@@ -52,6 +52,14 @@ class AccountLoginIntegrationTest {
     }
 
     @Test
+    fun profileGate_restoresProfileAfterLogin() {
+        assertEquals(
+            AppDestination.Profile,
+            destinationAfterLogin(LoginRequest(LoginOrigin.My, AccountCapability.Profile)),
+        )
+    }
+
+    @Test
     fun syncedPlaylistsGate_returnsToLoggedInMyAfterLogin() {
         assertEquals(
             AppDestination.Library,

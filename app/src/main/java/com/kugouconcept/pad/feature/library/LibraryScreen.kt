@@ -117,6 +117,7 @@ internal object MyDensity {
 fun LibraryScreen(
     sessionState: AccountSessionState,
     modifier: Modifier = Modifier,
+    onProfileClick: () -> Unit = {},
     onMusicEntryClick: (AppDestination) -> Unit = {},
     onListeningRankClick: () -> Unit = {},
     onPlaylistClick: (PlaylistSummary) -> Unit = {},
@@ -147,7 +148,10 @@ fun LibraryScreen(
             ) {
                 if (sessionState == AccountSessionState.LoggedIn) {
                     item(key = "my-identity") {
-                        MyIdentityHeader(identity = FakeMyData.identity)
+                        MyIdentityHeader(
+                            identity = FakeMyData.identity,
+                            onClick = onProfileClick,
+                        )
                     }
                     item(key = "my-music-heading") {
                         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
@@ -272,16 +276,25 @@ private fun MyAmbientBackground() {
 }
 
 @Composable
-private fun MyIdentityHeader(identity: MyIdentity) {
+private fun MyIdentityHeader(
+    identity: MyIdentity,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = MyDensity.LoggedInIdentityHeight)
+            .clip(RoundedCornerShape(KcpRadii.lg))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "打开个人主页"
+            }
             .padding(horizontal = KcpSpacing.xxs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
     ) {
-        LocalAvatar()
+        MyIdentityAvatar()
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
@@ -313,13 +326,18 @@ private fun MyIdentityHeader(identity: MyIdentity) {
                 color = KcpTheme.colors.textSecondary,
             )
         }
+        KcpIcon(
+            graphic = KcpIconGraphic.ChevronRight,
+            tint = KcpTheme.colors.textSecondary,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
 @Composable
-private fun LocalAvatar() {
+internal fun MyIdentityAvatar(modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(MyDensity.IdentityAvatarSize)
             .clip(CircleShape)
             .background(

@@ -1,0 +1,436 @@
+package com.kugouconcept.pad.feature.profile
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.kugouconcept.pad.core.common.KcpPage
+import com.kugouconcept.pad.core.design.GlassLevel
+import com.kugouconcept.pad.core.design.KcpContentLane
+import com.kugouconcept.pad.core.design.KcpGlassSurface
+import com.kugouconcept.pad.core.design.KcpIcon
+import com.kugouconcept.pad.core.design.KcpIconGraphic
+import com.kugouconcept.pad.core.design.KcpRadii
+import com.kugouconcept.pad.core.design.KcpSpacing
+import com.kugouconcept.pad.core.design.KcpTheme
+import com.kugouconcept.pad.core.model.PlaylistSummary
+import com.kugouconcept.pad.feature.account.session.AccountCapabilityGate
+import com.kugouconcept.pad.feature.account.session.AccountSessionState
+import com.kugouconcept.pad.feature.account.session.LoginRequest
+import com.kugouconcept.pad.feature.library.MyIdentityAvatar
+import com.kugouconcept.pad.feature.library.components.LibraryCategoryTabs
+import com.kugouconcept.pad.feature.library.components.LibraryCircleAction
+import com.kugouconcept.pad.feature.library.components.LibraryIconGraphic
+import com.kugouconcept.pad.feature.listeningrank.ListeningRankEntry
+import com.kugouconcept.pad.feature.listeningrank.ListeningRankPeriod
+import com.kugouconcept.pad.feature.listeningrank.Stage1ListeningRankState
+
+@Composable
+fun ProfileScreen(
+    sessionState: AccountSessionState,
+    listeningRankState: Stage1ListeningRankState,
+    onBack: () -> Unit,
+    onLoginRequested: (LoginRequest) -> Unit,
+    onListeningRankClick: () -> Unit,
+    onPlaylistClick: (PlaylistSummary) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(ProfileTab.Music) }
+    KcpPage(modifier = modifier, contentLane = KcpContentLane.Editorial) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = KcpSpacing.md),
+        ) {
+            ProfilePageHeader(onBack = onBack)
+            Spacer(modifier = Modifier.height(KcpSpacing.md))
+            when (val access = resolveProfileAccess(sessionState)) {
+                ProfileAccess.Available -> {
+                    ProfileIdentityHeader()
+                    Spacer(modifier = Modifier.height(KcpSpacing.md))
+                    LibraryCategoryTabs(
+                        items = ProfileTab.entries,
+                        selectedItem = selectedTab,
+                        label = ProfileTab::label,
+                        onItemSelected = { selectedTab = it },
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(320.dp),
+                    )
+                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
+                    when (selectedTab) {
+                        ProfileTab.Music -> ProfileMusicContent(
+                            rankPreview = listeningRankState.entriesForProfilePreview(),
+                            onListeningRankClick = onListeningRankClick,
+                            onPlaylistClick = onPlaylistClick,
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        ProfileTab.Information -> ProfileInformationContent(
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                is ProfileAccess.LoginRequired -> Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AccountCapabilityGate(
+                        title = "登录后查看个人主页",
+                        message = "个人主页使用账号身份与音乐资料；本地最近播放仍可在“我的”中使用。",
+                        onLogin = { onLoginRequested(access.request) },
+                        modifier = Modifier.widthIn(max = 620.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilePageHeader(onBack: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+    ) {
+        LibraryCircleAction(
+            graphic = LibraryIconGraphic.Back,
+            contentDescription = "返回我的",
+            onClick = onBack,
+        )
+        Text(
+            text = "个人主页",
+            style = MaterialTheme.typography.headlineSmall,
+            color = KcpTheme.colors.textPrimary,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun ProfileIdentityHeader() {
+    val identity = Stage1ProfileData.identity
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = RoundedCornerShape(KcpRadii.xl),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
+        ) {
+            MyIdentityAvatar(modifier = Modifier.size(72.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                ) {
+                    Text(
+                        text = identity.nickname,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = KcpTheme.colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    ProfileBadge(identity.vipLabel)
+                    ProfileBadge(identity.levelLabel)
+                }
+                Text(
+                    text = "音乐向个人主页",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = KcpTheme.colors.textSecondary,
+                )
+            }
+            ProfileBadge(Stage1ProfileData.demoDisclosure)
+        }
+    }
+}
+
+@Composable
+private fun ProfileBadge(label: String) {
+    Text(
+        text = label,
+        modifier = Modifier
+            .background(KcpTheme.colors.accentSoft, RoundedCornerShape(KcpRadii.pill))
+            .padding(horizontal = KcpSpacing.sm, vertical = 4.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = KcpTheme.colors.accent,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
+@Composable
+private fun ProfileMusicContent(
+    rankPreview: List<ListeningRankEntry>,
+    onListeningRankClick: () -> Unit,
+    onPlaylistClick: (PlaylistSummary) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = KcpSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+    ) {
+        item(key = "profile-rank") {
+            ListeningRankPreviewCard(rankPreview, onListeningRankClick)
+        }
+        item(key = "profile-playlist-heading") {
+            Text(
+                text = "我的公开歌单",
+                style = MaterialTheme.typography.titleLarge,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        items(Stage1ProfileData.publicPlaylists, key = PlaylistSummary::id) { playlist ->
+            ProfilePlaylistRow(playlist = playlist, onClick = { onPlaylistClick(playlist) })
+        }
+    }
+}
+
+@Composable
+private fun ListeningRankPreviewCard(
+    entries: List<ListeningRankEntry>,
+    onClick: () -> Unit,
+) {
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = RoundedCornerShape(KcpRadii.xl),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "打开我的听歌排行"
+            },
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "我的听歌排行",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = KcpTheme.colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "查看近7天与全部时间统计",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
+                KcpIcon(
+                    graphic = KcpIconGraphic.ChevronRight,
+                    tint = KcpTheme.colors.textSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            ) {
+                entries.forEach { entry ->
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${entry.rank}  ${entry.song.title}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = KcpTheme.colors.textPrimary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${entry.song.artist} · ${entry.listenCount}次",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = KcpTheme.colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfilePlaylistRow(
+    playlist: PlaylistSummary,
+    onClick: () -> Unit,
+) {
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = RoundedCornerShape(KcpRadii.lg),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 76.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "打开歌单${playlist.title}"
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        ) {
+            ProfilePlaylistArtwork(playlist.id)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = playlist.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = listOfNotNull(
+                        playlist.songCount?.let { "${it}首" },
+                        playlist.description,
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KcpTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            KcpIcon(
+                graphic = KcpIconGraphic.ChevronRight,
+                tint = KcpTheme.colors.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfilePlaylistArtwork(identity: String) {
+    val palettes = listOf(
+        listOf(Color(0xFF799DBA), Color(0xFFD6E7EC)),
+        listOf(Color(0xFFA78078), Color(0xFFF0D7BE)),
+        listOf(Color(0xFF77928A), Color(0xFFDCE2BD)),
+        listOf(Color(0xFF8F86AA), Color(0xFFE6DDF0)),
+    )
+    val colors = palettes[(identity.hashCode() and Int.MAX_VALUE) % palettes.size]
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .background(Brush.linearGradient(colors), RoundedCornerShape(KcpRadii.md)),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                color = Color.White.copy(alpha = .44f),
+                radius = size.minDimension * .28f,
+                center = Offset(size.width * .72f, size.height * .28f),
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = .28f),
+                radius = size.minDimension * .34f,
+                center = Offset(size.width * .22f, size.height * .84f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileInformationContent(modifier: Modifier = Modifier) {
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = KcpSpacing.sm),
+    ) {
+        item(key = "profile-info-disclosure") {
+            KcpGlassSurface(
+                level = GlassLevel.Level1,
+                shape = RoundedCornerShape(KcpRadii.xl),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(KcpSpacing.xl)) {
+                    ProfileBadge(Stage1ProfileData.demoDisclosure)
+                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
+                    Text(
+                        text = "以下资料仅用于当前版本的确定性界面展示。",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(KcpSpacing.sm))
+        }
+        items(Stage1ProfileData.information, key = ProfileInformationField::label) { field ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .padding(horizontal = KcpSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = field.label,
+                    modifier = Modifier.width(120.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KcpTheme.colors.textSecondary,
+                )
+                Text(
+                    text = field.value,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            HorizontalDivider(color = KcpTheme.colors.divider.copy(alpha = .5f))
+        }
+    }
+}
+
+private fun Stage1ListeningRankState.entriesForProfilePreview(): List<ListeningRankEntry> =
+    entries(ListeningRankPeriod.Recent7Days)
+        .take(3)

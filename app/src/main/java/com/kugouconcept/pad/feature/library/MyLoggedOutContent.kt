@@ -71,7 +71,7 @@ internal fun LazyListScope.loggedOutLibraryItems(
         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
         ListeningRankEntry(
             summary = ListeningRankSummary(
-                title = "听歌排行",
+                title = "我的听歌排行",
                 summary = "登录后查看你的听歌记录",
             ),
             onClick = onListeningRankClick,

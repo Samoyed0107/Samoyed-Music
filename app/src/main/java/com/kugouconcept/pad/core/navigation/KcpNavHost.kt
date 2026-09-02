@@ -33,6 +33,8 @@ import com.kugouconcept.pad.feature.account.session.LoginRequest
 import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
+import com.kugouconcept.pad.feature.listeningrank.ListeningRankScreen
+import com.kugouconcept.pad.feature.listeningrank.Stage1ListeningRankState
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadScreen
 import com.kugouconcept.pad.feature.localmusic.Stage1ExternalLocalLibraryState
 import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
@@ -44,6 +46,7 @@ import com.kugouconcept.pad.feature.playlist.FakePlaylistDetailData
 import com.kugouconcept.pad.feature.playlist.PlaylistDetailScreen
 import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 import com.kugouconcept.pad.feature.playlist.Stage1PlaylistLibraryState
+import com.kugouconcept.pad.feature.profile.ProfileScreen
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentPlaybackScreen
 import com.kugouconcept.pad.feature.search.SearchScreen
@@ -89,6 +92,7 @@ fun KcpNavHost(
         mutableStateOf(SettingsUiState())
     }
     val messageCenterState = remember { Stage1MessageCenterState() }
+    val listeningRankState = remember { Stage1ListeningRankState() }
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
         onSongActionRequest(downloadLibrary.resolve(request))
     }
@@ -212,6 +216,7 @@ fun KcpNavHost(
         composable(AppDestination.Library.route) {
             LibraryScreen(
                 sessionState = accountSessionState,
+                onProfileClick = { navController.navigate(AppDestination.Profile.route) },
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
                 onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
                 onPlaylistClick = { playlist ->
@@ -414,9 +419,34 @@ fun KcpNavHost(
                 )
             }
         }
+        composable(AppDestination.Profile.route) {
+            ProfileScreen(
+                sessionState = accountSessionState,
+                listeningRankState = listeningRankState,
+                onBack = navController::navigateUp,
+                onLoginRequested = onLoginRequested,
+                onListeningRankClick = {
+                    navController.navigate(AppDestination.ListeningRank.route)
+                },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
+        }
+        composable(AppDestination.ListeningRank.route) {
+            ListeningRankScreen(
+                sessionState = accountSessionState,
+                state = listeningRankState,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onLoginRequested = onLoginRequested,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+            )
+        }
         listOf(
             AppDestination.PrivateMusicCloud to "账号私人音乐云盘内容会在这里展示。",
-            AppDestination.ListeningRank to "账号最近7天与全部时间的听歌统计会在这里展示。",
         ).forEach { (destination, message) ->
             composable(destination.route) {
                 MySecondaryPlaceholderScreen(

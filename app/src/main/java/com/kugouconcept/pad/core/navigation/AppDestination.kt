@@ -107,6 +107,12 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object Profile : AppDestination {
+        override val route = "profile"
+        override val label = "个人主页"
+        override val isTopLevel = false
+    }
+
     data object Login : AppDestination {
         override val route = "login"
         override val label = "登录"
@@ -274,6 +280,7 @@ sealed interface AppDestination {
             LocalDownload,
             PrivateMusicCloud,
             ListeningRank,
+            Profile,
             Login,
             Settings,
             SettingsAccount,

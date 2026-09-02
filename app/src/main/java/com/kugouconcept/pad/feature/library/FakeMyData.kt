@@ -76,8 +76,8 @@ object FakeMyData {
     )
 
     val listeningRank = ListeningRankSummary(
-        title = "听歌排行",
-        summary = "最近7天听了 36 首 · 查看全部时间统计",
+        title = "我的听歌排行",
+        summary = "最近7天统计 · 查看全部时间",
     )
 
     private val playlistArtworkStyles = mapOf(

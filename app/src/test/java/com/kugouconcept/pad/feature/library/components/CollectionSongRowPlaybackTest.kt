@@ -7,6 +7,9 @@ import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
 import com.kugouconcept.pad.feature.localmusic.FakeLocalDownloadData
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadSection
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
+import com.kugouconcept.pad.feature.listeningrank.ListeningRankPeriod
+import com.kugouconcept.pad.feature.listeningrank.Stage1ListeningRankData
+import com.kugouconcept.pad.feature.listeningrank.listeningRankQueue
 import com.kugouconcept.pad.feature.playlist.FakePlaylistDetailData
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentSongEntry
@@ -136,6 +139,10 @@ class CollectionSongRowPlaybackTest {
                 FakeLocalDownloadData.tracks(LocalDownloadSection.Downloaded).map(LocalDownloadTrack::asPlaybackSong),
             ),
             Scenario("Playlist Detail", FakePlaylistDetailData.allDetails.first().tracks),
+            Scenario(
+                "Listening Rank",
+                listeningRankQueue(Stage1ListeningRankData.entries(ListeningRankPeriod.Recent7Days)),
+            ),
             Scenario(
                 "Search Results / Songs",
                 FakeSearchResultsData.resolve("where i stand").songs.map(SearchSongResult::song),

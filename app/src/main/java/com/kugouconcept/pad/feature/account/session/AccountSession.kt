@@ -49,6 +49,7 @@ enum class AccountCapability {
     Favorites,
     PrivateMusicCloud,
     ListeningRank,
+    Profile,
     SyncedPlaylists,
     MessageCenter,
     AccountSettings,
