@@ -13,6 +13,8 @@ import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
 import com.kugouconcept.pad.feature.localmusic.Stage1ExternalLocalLibraryState
 import com.kugouconcept.pad.feature.localmusic.derivedLocalTracks
 import com.kugouconcept.pad.feature.localmusic.sourceAwareAssetId
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -89,6 +91,9 @@ class CloudUploadStateTest {
         val result = state.confirmUpload()
 
         assertEquals(1, result.uploadedCount)
+        assertEquals(0, result.ignoredCount)
+        assertEquals(1, result.totalMembershipCount)
+        assertEquals(result, state.lastUploadResult)
         assertEquals(listOf(eligible.sourceAwareAssetId()), state.uploadedMembership.map(CloudSongMembership::sourceAssetId))
         assertEquals(112_000_000L, state.capacity.usedBytes)
         assertNull(state.pickerState)
@@ -98,6 +103,48 @@ class CloudUploadStateTest {
         assertFalse(state.pickerState!!.confirmEnabled)
         assertEquals(0, state.confirmUpload().uploadedCount)
         assertEquals(1, state.uploadedMembership.size)
+    }
+
+    @Test
+    fun blockedCandidatesCannotEnterMembershipAndResultSeparatesDeltaFromTotal() {
+        val existing = external("existing", "Existing", LocalBackingFileAvailability.Available, 4_000_000L)
+        val eligible = external("eligible", "Eligible", LocalBackingFileAvailability.Available, 5_000_000L)
+        val vip = external(
+            "vip",
+            "VIP",
+            LocalBackingFileAvailability.Available,
+            6_000_000L,
+            LocalCloudUploadRestriction.VipRestricted,
+        )
+        val missing = external("missing", "Missing", LocalBackingFileAvailability.Missing, null)
+        val state = Stage1CloudLibraryState(
+            listOf(CloudSongMembership(existing.sourceAwareAssetId(), existing.asPlaybackSong(), 4_000_000L)),
+        )
+
+        state.openUploadPicker(listOf(existing, eligible, vip, missing), preselectAllEligible = false)
+        state.toggleUploadCandidate(vip.sourceAwareAssetId())
+        state.toggleUploadCandidate(missing.sourceAwareAssetId())
+        state.toggleUploadCandidate(eligible.sourceAwareAssetId())
+        val result = state.confirmUpload()
+
+        assertEquals(1, result.uploadedCount)
+        assertEquals(0, result.ignoredCount)
+        assertEquals(2, result.totalMembershipCount)
+        assertEquals(
+            setOf(existing.sourceAwareAssetId(), eligible.sourceAwareAssetId()),
+            state.uploadedAssetIds,
+        )
+        assertFalse(vip.sourceAwareAssetId() in state.uploadedAssetIds)
+        assertFalse(missing.sourceAwareAssetId() in state.uploadedAssetIds)
+    }
+
+    @Test
+    fun cloudBulkSelectionExposesOnlyStage1SafeRootOwnedActions() {
+        assertEquals(
+            listOf(CollectionSelectionActionId.PlayNext, CollectionSelectionActionId.AddTo),
+            CollectionSelectionPolicies.cloud.actions.map { it.id },
+        )
+        assertTrue(CollectionSelectionPolicies.cloud.actions.all { it.available })
     }
 
     @Test

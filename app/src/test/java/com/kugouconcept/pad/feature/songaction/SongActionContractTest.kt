@@ -264,7 +264,7 @@ class SongActionContractTest {
         favorites: FakeFavoriteUiState,
         onAdd: (PlaylistAddRequest) -> Unit = {},
     ): SongActionHandlers = SongActionHandlers(
-        onPlayNext = { player.enqueueNext(listOf(it)) },
+        onPlayNext = { player.enqueueNext(listOf(it.song)) },
         onToggleFavorite = favorites::toggle,
         onAddToPlaylist = onAdd,
         onDownload = {},

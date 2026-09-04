@@ -1,5 +1,6 @@
 package com.kugouconcept.pad.feature.entitydetail
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -96,7 +97,8 @@ fun AlbumDetailScreen(
                     }
                 }
             }
-                item("album-toolbar") {
+                stickyHeader("album-toolbar") {
+                    Column(Modifier.background(KcpTheme.colors.background)) {
                     if (selectionState.isActive) {
                         LibrarySelectionHeader(
                             selectedCount = selectionState.selectedCount,
@@ -121,8 +123,9 @@ fun AlbumDetailScreen(
                             ),
                         )
                     }
+                    DetailSongTableHeader()
+                    }
                 }
-                item("album-columns") { DetailSongTableHeader(showAlbum = false) }
                 itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
                     val current = playerState.currentSong?.id == song.id
                     LibrarySongRow(
@@ -141,7 +144,7 @@ fun AlbumDetailScreen(
                                 ),
                             )
                         },
-                        artwork = {},
+                        artwork = { EntityArtwork(song.id, song.title, LibraryDensity.songArtworkSize) },
                         onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
                         selection = if (selectionState.isActive) {
                             LibrarySongRowSelection(
@@ -152,8 +155,9 @@ fun AlbumDetailScreen(
                             null
                         },
                         metadata = {
-                            LibraryMetadataCell(song.artist, Modifier.weight(1.2f))
-                            LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(.72f))
+                            LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                            LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                            LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                         },
                     )
                 }

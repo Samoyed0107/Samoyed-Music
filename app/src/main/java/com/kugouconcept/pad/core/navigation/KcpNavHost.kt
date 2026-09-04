@@ -1,5 +1,7 @@
 package com.kugouconcept.pad.core.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,7 @@ import com.kugouconcept.pad.feature.cloud.PrivateMusicCloudScreen
 import com.kugouconcept.pad.feature.cloud.defaultStage1CloudLibraryState
 import com.kugouconcept.pad.feature.favorite.FavoritesScreen
 import com.kugouconcept.pad.feature.library.LibraryScreen
+import com.kugouconcept.pad.feature.library.MyMusicSummaryProjection
 import com.kugouconcept.pad.feature.library.MySecondaryPlaceholderScreen
 import com.kugouconcept.pad.feature.listeningrank.ListeningRankScreen
 import com.kugouconcept.pad.feature.listeningrank.Stage1ListeningRankState
@@ -51,8 +54,10 @@ import com.kugouconcept.pad.feature.playlist.PlaylistDetailScreen
 import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 import com.kugouconcept.pad.feature.playlist.Stage1PlaylistLibraryState
 import com.kugouconcept.pad.feature.profile.ProfileScreen
+import com.kugouconcept.pad.feature.profile.profilePublicPlaylists
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
 import com.kugouconcept.pad.feature.recent.RecentPlaybackScreen
+import com.kugouconcept.pad.feature.recent.defaultStage1RecentPlaybackHistoryState
 import com.kugouconcept.pad.feature.search.SearchScreen
 import com.kugouconcept.pad.feature.settings.*
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
@@ -71,6 +76,8 @@ fun KcpNavHost(
     videoController: FakeVideoPlaybackController,
     onVideoShare: (VideoDetail) -> Unit,
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
+    onCloudPlayQueue: (List<Song>, Int) -> Unit,
+    onCloudQueueNext: (List<Song>) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
     onPlayerPlayPause: () -> Unit,
     onPlayerPrevious: () -> Unit,
@@ -99,8 +106,15 @@ fun KcpNavHost(
     }
     val messageCenterState = remember { Stage1MessageCenterState() }
     val listeningRankState = remember { Stage1ListeningRankState() }
+    val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
+    val myMusicSummary = MyMusicSummaryProjection(
+        favoriteSongCount = favoriteState.favoriteSongs.size,
+        recentSongCount = recentHistory.entries.size,
+        localTrackCount = localTracks.size,
+        cloudUploadedCount = cloudLibrary.uploadedMembership.size,
+    )
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
         onSongActionRequest(downloadLibrary.resolve(request))
     }
@@ -224,6 +238,7 @@ fun KcpNavHost(
         composable(AppDestination.Library.route) {
             LibraryScreen(
                 sessionState = accountSessionState,
+                musicSummary = myMusicSummary,
                 onProfileClick = { navController.navigate(AppDestination.Profile.route) },
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
                 onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
@@ -258,7 +273,13 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.FullPlayer.route) {
+        composable(
+            route = AppDestination.FullPlayer.route,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
+        ) {
             StandardPlayerScreen(
                 playerState = playerState,
                 favoriteState = favoriteState,
@@ -275,7 +296,13 @@ fun KcpNavHost(
                 onQueue = onPlayerQueue,
             )
         }
-        composable(AppDestination.ImmersiveLyrics.route) {
+        composable(
+            route = AppDestination.ImmersiveLyrics.route,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
+        ) {
             ImmersiveLyricsScreen(
                 playerState = playerState,
                 favoriteState = favoriteState,
@@ -313,7 +340,8 @@ fun KcpNavHost(
                 },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
-                entries = FakeRecentPlaybackData.songEntries,
+                entries = recentHistory.entries,
+                onRemoveHistoryEntries = recentHistory::removeHistoryEntries,
             )
         }
         composable(AppDestination.Favorites.route) {
@@ -354,12 +382,6 @@ fun KcpNavHost(
                 },
                 onLocalAlbumSongs = { album ->
                     navController.navigate(AppDestination.LocalAlbumSongs.routeFor(album.id))
-                },
-                onDownloadArtistSongs = { artist ->
-                    navController.navigate(AppDestination.DownloadArtistSongs.routeFor(artist.id))
-                },
-                onDownloadAlbumSongs = { album ->
-                    navController.navigate(AppDestination.DownloadAlbumSongs.routeFor(album.id))
                 },
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
@@ -442,6 +464,7 @@ fun KcpNavHost(
             ProfileScreen(
                 sessionState = accountSessionState,
                 listeningRankState = listeningRankState,
+                publicPlaylists = profilePublicPlaylists(playlistLibrary),
                 onBack = navController::navigateUp,
                 onLoginRequested = onLoginRequested,
                 onListeningRankClick = {
@@ -462,6 +485,7 @@ fun KcpNavHost(
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
             )
         }
         composable(AppDestination.PrivateMusicCloud.route) {
@@ -483,9 +507,13 @@ fun KcpNavHost(
                     cloudLibrary.openUploadPicker(localTracks, preselectAllEligible = true)
                     navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
                 },
-                onPlayQueue = onPlayerPlayQueue,
+                onPlayQueue = onCloudPlayQueue,
+                onQueueNext = onCloudQueueNext,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                videoIdForSong = { FakeEntityDetailCatalog.videoForSong(it)?.id },
             )
         }
         composable(AppDestination.PrivateMusicCloudSearch.route) {
@@ -498,7 +526,7 @@ fun KcpNavHost(
                     onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                 },
                 onBack = navController::navigateUp,
-                onPlayQueue = onPlayerPlayQueue,
+                onPlayQueue = onCloudPlayQueue,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
             )

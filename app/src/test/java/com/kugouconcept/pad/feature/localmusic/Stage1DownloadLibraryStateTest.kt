@@ -29,6 +29,28 @@ class Stage1DownloadLibraryStateTest {
             state.downloadedTracks.map { it.song.id },
         )
         assertEquals(state.managedSongIds, state.downloadedTracks.mapTo(linkedSetOf()) { it.song.id })
+        assertEquals(FakeLocalDownloadData.downloadedVideos, state.downloadedVideos)
+    }
+
+    @Test
+    fun downloadedVideoMembershipIsExplicitAndIndependentFromSongMvAvailability() {
+        val mvBackedTrack = FakeLocalDownloadData.downloadedTracks.first { track ->
+            FakeEntityDetailCatalog.videoForSong(track.song.id) != null
+        }
+        val songOnlyState = Stage1DownloadLibraryState(initialDownloads = listOf(mvBackedTrack))
+
+        assertTrue(songOnlyState.downloadedVideos.isEmpty())
+
+        val explicitVideo = FakeLocalDownloadData.downloadedVideos.single()
+        val state = Stage1DownloadLibraryState(
+            initialDownloads = listOf(mvBackedTrack),
+            initialVideos = listOf(explicitVideo, explicitVideo),
+        )
+        assertEquals(listOf(explicitVideo.id), state.downloadedVideos.map { it.id })
+        assertFalse(FakeEntityDetailCatalog.videoForSong(mvBackedTrack.song.id)?.id == explicitVideo.id)
+
+        state.removeSongs(listOf(mvBackedTrack.song.id))
+        assertEquals(listOf(explicitVideo.id), state.downloadedVideos.map { it.id })
     }
 
     @Test

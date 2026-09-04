@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -57,6 +59,7 @@ fun SingleVideoPlaybackScreen(
                 onOpenQualityPicker = controller::openQualityPicker,
                 onDismissQualityPicker = controller::dismissQualityPicker,
                 onQualitySelected = controller::selectQuality,
+                onSeek = controller::seekTo,
                 onFullscreen = { onFullscreen(video.id) },
                 modifier = Modifier.fillMaxWidth().weight(1f).heightIn(min = 300.dp),
             )
@@ -178,7 +181,13 @@ fun FullscreenVideoPlaybackScreen(
             Box(Modifier.align(Alignment.Center).size(104.dp).clip(CircleShape).background(Color.Black.copy(alpha = .24f)), contentAlignment = Alignment.Center) {
                 LibraryIcon(if (state.isPlaying) LibraryIconGraphic.Pause else LibraryIconGraphic.Play, Color.White, Modifier.size(44.dp))
             }
-            VideoProgress(video, state, Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = KcpSpacing.xxl, vertical = KcpSpacing.lg), Color.White)
+            VideoProgress(
+                state = state,
+                onSeek = controller::seekTo,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = KcpSpacing.xxl, vertical = KcpSpacing.lg),
+                tint = Color.White,
+            )
         }
     }
 }
@@ -191,6 +200,7 @@ private fun VideoFrame(
     onOpenQualityPicker: () -> Unit,
     onDismissQualityPicker: () -> Unit,
     onQualitySelected: (VideoQuality) -> Unit,
+    onSeek: (Long) -> Unit,
     onFullscreen: () -> Unit,
     modifier: Modifier,
 ) {
@@ -200,7 +210,7 @@ private fun VideoFrame(
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md), verticalAlignment = Alignment.CenterVertically) {
             LibraryIcon(if (state.isPlaying) LibraryIconGraphic.Pause else LibraryIconGraphic.Play, Color.White, Modifier.size(28.dp))
             Spacer(Modifier.width(KcpSpacing.lg))
-            VideoProgress(video, state, Modifier.weight(1f), Color.White)
+            VideoProgress(state, onSeek, Modifier.weight(1f), Color.White)
             Spacer(Modifier.width(KcpSpacing.lg))
             VideoQualityControl(
                 qualities = state.availableQualities,
@@ -285,19 +295,33 @@ private fun CinematicVideoArtwork(video: VideoDetail, modifier: Modifier) {
 }
 
 @Composable
-private fun VideoProgress(video: VideoDetail, state: VideoPlaybackUiState, modifier: Modifier, tint: Color) {
-    val progress = if (video.durationMs > 0) state.positionMs.toFloat() / video.durationMs else 0f
+private fun VideoProgress(
+    state: VideoPlaybackUiState,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier,
+    tint: Color,
+) {
+    val duration = state.durationMs.coerceAtLeast(0L)
+    val sliderMaximum = duration.coerceAtLeast(1L).toFloat()
     val accent = KcpTheme.colors.accent
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(formatLibraryDuration(state.positionMs), color = tint, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.width(KcpSpacing.sm))
-        Canvas(Modifier.weight(1f).height(14.dp)) {
-            val y = size.height / 2f
-            drawLine(tint.copy(alpha = .35f), Offset(0f, y), Offset(size.width, y), 3.dp.toPx())
-            drawLine(accent, Offset(0f, y), Offset(size.width * progress.coerceIn(0f, 1f), y), 4.dp.toPx())
-            drawCircle(Color.White, 7.dp.toPx(), Offset(size.width * progress.coerceIn(0f, 1f), y))
-        }
+        Slider(
+            value = state.positionMs.coerceIn(0L, duration).toFloat(),
+            onValueChange = { onSeek(it.toLong()) },
+            valueRange = 0f..sliderMaximum,
+            enabled = duration > 0L,
+            modifier = Modifier
+                .weight(1f)
+                .semantics { contentDescription = "视频播放进度" },
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = accent,
+                inactiveTrackColor = tint.copy(alpha = .35f),
+            ),
+        )
         Spacer(Modifier.width(KcpSpacing.sm))
-        Text(formatLibraryDuration(video.durationMs), color = tint, style = MaterialTheme.typography.bodyMedium)
+        Text(formatLibraryDuration(duration), color = tint, style = MaterialTheme.typography.bodyMedium)
     }
 }

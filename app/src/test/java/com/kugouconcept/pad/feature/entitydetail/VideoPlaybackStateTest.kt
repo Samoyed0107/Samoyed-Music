@@ -18,12 +18,35 @@ class VideoPlaybackStateTest {
         val controller = FakeVideoPlaybackController()
         controller.prepare(video)
         controller.togglePlayPause()
+        controller.seekTo(41_000L)
         val singleState = controller.state
 
         controller.prepare(video)
 
         assertEquals(video.id, controller.state.videoId)
+        assertEquals(video.durationMs, controller.state.durationMs)
+        assertEquals(41_000L, controller.state.positionMs)
         assertEquals(singleState, controller.state)
+    }
+
+    @Test
+    fun manualSeek_updatesImmediatelyAndClampsToPreparedVideoDuration() {
+        val video = requireNotNull(FakeEntityDetailCatalog.video(FakeEntityDetailCatalog.VIDEO_NIGHT_TRAVEL))
+        val controller = FakeVideoPlaybackController()
+        controller.prepare(video)
+
+        controller.seekTo(17_500L)
+        assertEquals(17_500L, controller.state.positionMs)
+        controller.seekTo(-1L)
+        assertEquals(0L, controller.state.positionMs)
+        controller.seekTo(video.durationMs + 1L)
+        assertEquals(video.durationMs, controller.state.positionMs)
+
+        val screens = java.io.File(
+            "src/main/java/com/kugouconcept/pad/feature/entitydetail/VideoPlaybackScreens.kt",
+        ).readText()
+        assertTrue(screens.contains("Slider("))
+        assertEquals(2, Regex("onSeek = controller::seekTo").findAll(screens).count())
     }
 
     @Test

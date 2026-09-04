@@ -4,8 +4,16 @@ import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.feature.discover.FakeDiscoverData
-import com.kugouconcept.pad.feature.library.FakeMyData
+import com.kugouconcept.pad.feature.library.MyMusicSummaryProjection
 import com.kugouconcept.pad.feature.library.MyMusicSource
+import com.kugouconcept.pad.feature.cloud.defaultStage1CloudLibraryState
+import com.kugouconcept.pad.feature.favorite.FakeFavoritesData
+import com.kugouconcept.pad.feature.localmusic.defaultStage1DownloadLibraryState
+import com.kugouconcept.pad.feature.localmusic.defaultStage1ExternalLocalLibraryState
+import com.kugouconcept.pad.feature.localmusic.derivedLocalTracks
+import com.kugouconcept.pad.feature.player.FakeFavoriteUiState
+import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
+import com.kugouconcept.pad.feature.recent.defaultStage1RecentPlaybackHistoryState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -74,20 +82,59 @@ class FoundationTest {
     }
 
     @Test
-    fun fakeMyData_keepsFourMusicSourcesDistinct() {
-        val entries = FakeMyData.musicEntries
+    fun myMusicSummary_projectsEachAuthoritativeSongMembershipCount() {
+        val favorites = FakeFavoriteUiState(initialFavoriteSongs = FakeFavoritesData.songs)
+        val external = defaultStage1ExternalLocalLibraryState()
+        val downloads = defaultStage1DownloadLibraryState()
+        val localTracks = derivedLocalTracks(external.externalTracks, downloads.downloadedTracks)
+        val cloud = defaultStage1CloudLibraryState(localTracks)
+        val recentHistory = defaultStage1RecentPlaybackHistoryState()
+        val projection = MyMusicSummaryProjection(
+            favoriteSongCount = favorites.favoriteSongs.size,
+            recentSongCount = recentHistory.entries.size,
+            localTrackCount = localTracks.size,
+            cloudUploadedCount = cloud.uploadedMembership.size,
+        )
+        val entries = projection.entries
 
         assertEquals(4, entries.size)
         assertEquals(entries.size, entries.map { it.id }.distinct().size)
         assertEquals(MyMusicSource.entries.toSet(), entries.map { it.source }.toSet())
         assertEquals(
-            "本设备 · 246首",
+            "${favorites.favoriteSongs.size}首",
+            entries.single { it.source == MyMusicSource.AccountCollection }.countLabel,
+        )
+        assertEquals(
+            "本设备 · ${recentHistory.entries.size}首",
             entries.single { it.source == MyMusicSource.DevicePlaybackHistory }.countLabel,
         )
         assertEquals(
-            "本设备 · 86首",
+            "本设备 · ${localTracks.size}首",
             entries.single { it.source == MyMusicSource.DeviceLocalMedia }.countLabel,
         )
+        assertEquals(
+            "${cloud.uploadedMembership.size}首",
+            entries.single { it.source == MyMusicSource.AccountPrivateCloud }.countLabel,
+        )
+    }
+
+    @Test
+    fun myMusicSummary_reprojectsAfterMutableFavoriteMembershipChanges() {
+        val favorites = FakeFavoriteUiState(initialFavoriteSongs = FakeFavoritesData.songs)
+        val candidate = FakeDiscoverData.todaySongs.first { !favorites.isFavorite(it.id) }
+        fun projection() = MyMusicSummaryProjection(
+            favoriteSongCount = favorites.favoriteSongs.size,
+            recentSongCount = FakeRecentPlaybackData.songEntries.size,
+            localTrackCount = 0,
+            cloudUploadedCount = 0,
+        )
+        val before = projection()
+
+        favorites.toggle(candidate)
+        val after = projection()
+
+        assertEquals(before.favoriteSongCount + 1, after.favoriteSongCount)
+        assertEquals("${after.favoriteSongCount}首", after.entries.first().countLabel)
     }
 
     @Test

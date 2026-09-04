@@ -92,6 +92,14 @@ object CollectionSelectionPolicies {
         ),
     )
 
+    val cloud = CollectionSelectionActionPolicy(
+        id = "private_music_cloud",
+        actions = listOf(
+            action(CollectionSelectionActionId.PlayNext, "下一首播放"),
+            action(CollectionSelectionActionId.AddTo, "添加到歌单"),
+        ),
+    )
+
     private fun action(
         id: CollectionSelectionActionId,
         label: String,

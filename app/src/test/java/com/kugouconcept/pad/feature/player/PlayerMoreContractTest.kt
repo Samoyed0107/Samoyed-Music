@@ -1,15 +1,25 @@
 package com.kugouconcept.pad.feature.player
 
+import com.kugouconcept.pad.resolvePlayerMoreRequest
+import com.kugouconcept.pad.enqueueSongActionNext
 import com.kugouconcept.pad.core.model.FakeMusicData
+import com.kugouconcept.pad.feature.cloud.Stage1CloudDemoData
+import com.kugouconcept.pad.feature.cloud.cloudDownloadToLocalUnavailableReason
+import com.kugouconcept.pad.feature.cloud.cloudSongActionRequest
 import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
 import com.kugouconcept.pad.feature.localmusic.isStage1DownloadCapable
 import com.kugouconcept.pad.feature.songaction.SongAction
 import com.kugouconcept.pad.feature.songaction.SongActionContext
 import com.kugouconcept.pad.feature.songaction.SongActionId
+import com.kugouconcept.pad.feature.songaction.SongActionHandlers
+import com.kugouconcept.pad.feature.songaction.dispatchSongAction
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
 import com.kugouconcept.pad.feature.songaction.playerMoreActionsFor
+import com.kugouconcept.pad.feature.songaction.songActionsFor
 import com.kugouconcept.pad.playback.FakePlayerController
 import com.kugouconcept.pad.playback.PlaybackQualityAvailability
+import com.kugouconcept.pad.playback.PlaybackMode
+import com.kugouconcept.pad.playback.PlaybackQueueSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -59,6 +69,105 @@ class PlayerMoreContractTest {
     }
 
     @Test
+    fun cloudPlayerMoreRetainsCloudActionsWithoutGenericDownloadOrDelete() {
+        val player = FakePlayerController(emptyList())
+        player.playQueueFromSource(
+            Stage1CloudDemoData.remoteMembership.map { it.song },
+            startIndex = 0,
+            source = PlaybackQueueSource.PrivateMusicCloud,
+        )
+        val request = requireNotNull(
+            resolvePlayerMoreRequest(
+                playerState = player.state,
+                downloadLibrary = Stage1DownloadLibraryState(emptyList()),
+                externalLocalTracks = emptyList(),
+                anchor = com.kugouconcept.pad.feature.songaction.SongOverflowAnchor(0, 0, 1, 1),
+            ),
+        )
+        val actions = playerMoreActionsFor(request)
+
+        assertEquals(SongActionContext.CloudLibrary, request.context)
+        assertEquals(
+            listOf(
+                SongActionId.DownloadToLocal,
+                SongActionId.AddToPlaylist,
+                SongActionId.Share,
+                SongActionId.SongInfo,
+                SongActionId.Quality,
+            ),
+            actions.map(SongAction::id),
+        )
+        assertFalse(actions.any { it.id == SongActionId.Download || it.id == SongActionId.DeleteDownload || it.id == SongActionId.Favorite })
+        assertFalse(actions.first().enabled)
+        assertEquals(cloudDownloadToLocalUnavailableReason, actions.first().supportingText)
+    }
+
+    @Test
+    fun remoteQueueEnqueueCloudThenAdvanceUsesCloudPlayerMore() {
+        val player = FakePlayerController(listOf(song))
+        val cloudSong = Stage1CloudDemoData.remoteMembership.first().song
+        val request = cloudSongActionRequest(cloudSong)
+
+        dispatchSongAction(
+            songActionsFor(request, false).single { it.id == SongActionId.PlayNext },
+            request,
+            playNextHandlers(player),
+        )
+        player.playNext()
+
+        assertEquals(PlaybackQueueSource.PrivateMusicCloud, player.state.currentQueueSource)
+        val moreRequest = requireNotNull(
+            resolvePlayerMoreRequest(
+                player.state,
+                Stage1DownloadLibraryState(emptyList()),
+                emptyList(),
+                com.kugouconcept.pad.feature.songaction.SongOverflowAnchor(0, 0, 1, 1),
+            ),
+        )
+        val actions = playerMoreActionsFor(moreRequest)
+        assertEquals(SongActionContext.CloudLibrary, moreRequest.context)
+        assertFalse(actions.any { it.id == SongActionId.Download })
+        assertTrue(actions.any { it.id == SongActionId.DownloadToLocal && !it.enabled })
+    }
+
+    @Test
+    fun cloudQueueEnqueueRemoteThenAdvanceUsesRemotePlayerMore() {
+        val cloudSong = Stage1CloudDemoData.remoteMembership.first().song
+        val player = FakePlayerController(emptyList())
+        player.playQueueFromSource(
+            listOf(cloudSong),
+            0,
+            PlaybackQueueSource.PrivateMusicCloud,
+        )
+        val request = remoteSongActionRequest(
+            song,
+            SongActionContext.RemoteCatalog,
+            canDownload = isStage1DownloadCapable(song),
+        )
+
+        dispatchSongAction(
+            songActionsFor(request, false).single { it.id == SongActionId.PlayNext },
+            request,
+            playNextHandlers(player),
+        )
+        player.playNext()
+
+        assertEquals(PlaybackQueueSource.RemoteCatalog, player.state.currentQueueSource)
+        val moreRequest = requireNotNull(
+            resolvePlayerMoreRequest(
+                player.state,
+                Stage1DownloadLibraryState(emptyList()),
+                emptyList(),
+                com.kugouconcept.pad.feature.songaction.SongOverflowAnchor(0, 0, 1, 1),
+            ),
+        )
+        val actions = playerMoreActionsFor(moreRequest)
+        assertEquals(SongActionContext.RemoteCatalog, moreRequest.context)
+        assertFalse(actions.any { it.id == SongActionId.DownloadToLocal })
+        assertTrue(actions.any { it.id == SongActionId.Download })
+    }
+
+    @Test
     fun qualityIsRootCapabilityInformationAndCannotPretendToSwitchSource() {
         val player = FakePlayerController(listOf(song), initialPositionMs = 42_000L, initiallyPlaying = true)
         val before = player.state
@@ -86,7 +195,13 @@ class PlayerMoreContractTest {
         assertTrue(source.contains("从队列移除"))
         assertTrue(source.contains("清空队列"))
         assertTrue(source.contains("currentQueueIndex"))
-        assertTrue(source.contains("onCycleRepeatMode"))
+        assertTrue(source.contains("onPlaybackModeSelected"))
+        assertTrue(source.contains("itemsIndexed(state.queue) { index, song ->"))
+        assertFalse(source.contains("itemsIndexed(state.queue, key ="))
+        assertEquals(1, Regex("Text\\(\"清空队列\"\\)").findAll(source).count())
+        listOf("顺序播放", "列表随机", "单曲循环").forEach { label ->
+            assertTrue(PlaybackMode.entries.any { it.displayLabel == label })
+        }
     }
 
     @Test
@@ -104,4 +219,14 @@ class PlayerMoreContractTest {
         assertTrue(sharedSurface.contains("dismissOnClickOutside = true"))
         assertTrue(sharedSurface.contains("windowWidthPx.toDp() < 600.dp"))
     }
+
+    private fun playNextHandlers(player: FakePlayerController) = SongActionHandlers(
+        onPlayNext = { enqueueSongActionNext(player, it) },
+        onToggleFavorite = {},
+        onAddToPlaylist = {},
+        onDownload = {},
+        onShare = {},
+        onShowInformation = {},
+        onConfirmationRequired = { _, confirmed -> confirmed() },
+    )
 }

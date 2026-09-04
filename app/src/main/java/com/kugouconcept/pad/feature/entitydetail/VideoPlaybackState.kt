@@ -8,7 +8,8 @@ import androidx.compose.runtime.setValue
 data class VideoPlaybackUiState(
     val videoId: String? = null,
     val isPlaying: Boolean = true,
-    val positionMs: Long = 83_000L,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
     val controlsVisible: Boolean = true,
     val availableQualities: List<VideoQuality> = emptyList(),
     val selectedQuality: VideoQuality? = null,
@@ -55,6 +56,7 @@ class FakeVideoPlaybackController {
             state = VideoPlaybackUiState(
                 videoId = video.id,
                 positionMs = minOf(83_000L, video.durationMs),
+                durationMs = video.durationMs.coerceAtLeast(0L),
                 availableQualities = video.availableQualities.distinct(),
                 selectedQuality = selectedQualityByVideo[video.id]
                     ?.takeIf { it in video.availableQualities }
@@ -67,6 +69,15 @@ class FakeVideoPlaybackController {
 
     fun togglePlayPause() {
         if (state.videoId != null) state = state.copy(isPlaying = !state.isPlaying, controlsVisible = true)
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (state.videoId != null) {
+            state = state.copy(
+                positionMs = positionMs.coerceIn(0L, state.durationMs),
+                controlsVisible = true,
+            )
+        }
     }
 
     fun showControls() { if (state.videoId != null) state = state.copy(controlsVisible = true) }

@@ -20,8 +20,20 @@ class FakePlaylistDetailDataTest {
             val detail = FakePlaylistDetailData.detail(playlist.id)
             assertNotNull(detail)
             assertEquals(playlist, detail?.playlist)
+            playlist.songCount?.let { summaryCount -> assertEquals(summaryCount, detail?.tracks?.size) }
         }
         assertNull(FakePlaylistDetailData.detail("missing-playlist"))
+    }
+
+
+    @Test
+    fun indexProjectionMapsEveryTrackOnceWithoutPerRowLinearSearch() {
+        val tracks = requireNotNull(FakePlaylistDetailData.detail("night-cycle")).tracks
+        val indexById = playlistTrackIndexById(tracks)
+
+        assertEquals(tracks.size, indexById.size)
+        tracks.forEachIndexed { index, song -> assertEquals(index, indexById[song.id]) }
+        assertNull(indexById["missing-track"])
     }
 
     @Test

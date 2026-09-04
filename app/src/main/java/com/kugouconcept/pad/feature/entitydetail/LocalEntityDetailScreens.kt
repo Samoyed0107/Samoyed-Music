@@ -1,5 +1,6 @@
 package com.kugouconcept.pad.feature.entitydetail
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -193,71 +194,82 @@ private fun LocalGroupedSongsScreen(
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
         Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = if (model.heroArtwork) 184.dp else 112.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(bottom = KcpSpacing.xs),
             ) {
-                LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
-                Spacer(Modifier.width(KcpSpacing.xl))
-                if (model.heroArtwork) {
-                    EntityArtwork(model.title, model.title, 148.dp)
-                    Spacer(Modifier.width(KcpSpacing.xxl))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(model.title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
-                    Text(model.subtitle, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
-                }
-            }
-            when {
-                search.isActive -> LibraryScopedSearchBar(search, { search = search.updateQuery(it) }, { search = search.cancel() })
-                selection.isActive -> LibrarySelectionHeader(
-                    selectedCount = selection.selectedCount,
-                    allSelected = visibleTracks.isNotEmpty() && selection.isAllSelected(visibleTracks.map(LocalDownloadTrack::id)),
-                    onToggleAll = {
-                        selection = if (selection.isAllSelected(visibleTracks.map(LocalDownloadTrack::id))) {
-                            selection.deselectAll()
-                        } else {
-                            selection.selectAll(visibleTracks.map(LocalDownloadTrack::id))
+                item("local-grouped-hero") {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = if (model.heroArtwork) 184.dp else 112.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
+                        Spacer(Modifier.width(KcpSpacing.xl))
+                        if (model.heroArtwork) {
+                            EntityArtwork(model.title, model.title, 148.dp)
+                            Spacer(Modifier.width(KcpSpacing.xxl))
                         }
-                    },
-                    onDone = { selection = selection.exit() },
-                )
-                else -> LibraryListToolbar(
-                    songCount = visibleTracks.size,
-                    onPlayAll = { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
-                    actions = listOf(
-                        LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
-                            sortExpanded = false
-                            search = search.activate()
-                        }),
-                        LibraryToolbarAction(
-                            "排序", LibraryIconGraphic.Sort, onClick = { sortExpanded = !sortExpanded },
-                            triggerAnchoredContent = {
-                                LibrarySortPicker(
-                                    expanded = sortExpanded && !search.isActive && !selection.isActive,
-                                    presentation = sortPresentation,
-                                    state = sortState,
-                                    options = sortOptions,
-                                    onOptionSelected = { option ->
-                                        sortState = sortState.select(option.id, sortOptions)
+                        Column(Modifier.weight(1f)) {
+                            Text(model.title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
+                            Text(model.subtitle, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
+                        }
+                    }
+                }
+                stickyHeader("local-grouped-toolbar") {
+                    Column(Modifier.background(KcpTheme.colors.background)) {
+                        when {
+                            search.isActive -> LibraryScopedSearchBar(search, { search = search.updateQuery(it) }, { search = search.cancel() })
+                            selection.isActive -> LibrarySelectionHeader(
+                                selectedCount = selection.selectedCount,
+                                allSelected = visibleTracks.isNotEmpty() && selection.isAllSelected(visibleTracks.map(LocalDownloadTrack::id)),
+                                onToggleAll = {
+                                    selection = if (selection.isAllSelected(visibleTracks.map(LocalDownloadTrack::id))) {
+                                        selection.deselectAll()
+                                    } else {
+                                        selection.selectAll(visibleTracks.map(LocalDownloadTrack::id))
+                                    }
+                                },
+                                onDone = { selection = selection.exit() },
+                            )
+                            else -> LibraryListToolbar(
+                                songCount = visibleTracks.size,
+                                onPlayAll = { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
+                                actions = listOf(
+                                    LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
                                         sortExpanded = false
-                                    },
-                                    onDismissRequest = { sortExpanded = false },
-                                )
-                            },
-                        ),
-                        LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onClick = {
-                            sortExpanded = false
-                            selection = selection.enter()
-                        }),
-                    ),
-                )
-            }
-            DetailSongTableHeader()
-            if (collection.isExplicitNoResult) {
-                LibrarySearchNoResults(search.query, Modifier.fillMaxWidth().weight(1f))
-            } else {
-                LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
+                                        search = search.activate()
+                                    }),
+                                    LibraryToolbarAction(
+                                        "排序", LibraryIconGraphic.Sort, onClick = { sortExpanded = !sortExpanded },
+                                        triggerAnchoredContent = {
+                                            LibrarySortPicker(
+                                                expanded = sortExpanded && !search.isActive && !selection.isActive,
+                                                presentation = sortPresentation,
+                                                state = sortState,
+                                                options = sortOptions,
+                                                onOptionSelected = { option ->
+                                                    sortState = sortState.select(option.id, sortOptions)
+                                                    sortExpanded = false
+                                                },
+                                                onDismissRequest = { sortExpanded = false },
+                                            )
+                                        },
+                                    ),
+                                    LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onClick = {
+                                        sortExpanded = false
+                                        selection = selection.enter()
+                                    }),
+                                ),
+                            )
+                        }
+                        DetailSongTableHeader()
+                    }
+                }
+                if (collection.isExplicitNoResult) {
+                    item("local-grouped-no-results") {
+                        LibrarySearchNoResults(search.query, Modifier.fillMaxWidth())
+                    }
+                } else {
                     itemsIndexed(visibleTracks, key = { _, track -> track.id }) { index, track ->
                         val song = track.asPlaybackSong()
                         val current = playerState.currentSong?.id == song.id
@@ -285,9 +297,9 @@ private fun LocalGroupedSongsScreen(
                                 LibrarySongRowSelection(track.id in it.selectedIds) { selection = selection.toggle(track.id) }
                             },
                             metadata = {
-                                LibraryMetadataCell(track.artist, Modifier.weight(1.2f))
-                                LibraryMetadataCell(track.album, Modifier.weight(1.5f))
-                                LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(.72f))
+                                LibraryMetadataCell(track.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                                LibraryQualityCell(track.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                                LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                             },
                         )
                     }

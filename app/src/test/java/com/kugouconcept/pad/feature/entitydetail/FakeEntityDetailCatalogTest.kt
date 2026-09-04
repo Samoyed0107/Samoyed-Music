@@ -20,6 +20,7 @@ import com.kugouconcept.pad.feature.localmusic.derivedLocalTracks
 import com.kugouconcept.pad.feature.localmusic.localUnionSelectionPolicy
 import com.kugouconcept.pad.feature.localmusic.localSelectionPlan
 import com.kugouconcept.pad.feature.recent.FakeRecentPlaybackData
+import com.kugouconcept.pad.feature.search.FakeSearchAlbumsData
 import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.*
 import org.junit.Test
@@ -98,6 +99,7 @@ class FakeEntityDetailCatalogTest {
         assertTrue(FakeFavoritesData.videos.all { FakeEntityDetailCatalog.video(it.id)?.id == it.id })
         assertTrue(FakeRecentPlaybackData.albumEntries.all { FakeEntityDetailCatalog.album(it.id)?.id == it.id })
         assertTrue(FakeRecentPlaybackData.videoEntries.all { FakeEntityDetailCatalog.video(it.id)?.id == it.id })
+        assertTrue(FakeLocalDownloadData.downloadedVideos.all { FakeEntityDetailCatalog.video(it.id) === it })
         assertTrue(
             groupLocalArtists(FakeLocalDownloadData.localTracks)
                 .all { FakeEntityDetailCatalog.localArtist(it.id)?.id == it.id },
@@ -106,6 +108,21 @@ class FakeEntityDetailCatalogTest {
             groupLocalAlbums(FakeLocalDownloadData.localTracks)
                 .all { FakeEntityDetailCatalog.localAlbum(it.id)?.id == it.id },
         )
+    }
+
+    @Test
+    fun everyAlbumSummaryCountMatchesCanonicalDetailMembership() {
+        FakeFavoritesData.albums.forEach { album ->
+            album.songCount?.let { count ->
+                assertEquals(count, requireNotNull(FakeEntityDetailCatalog.album(album.id)).songs.size)
+            }
+        }
+        FakeRecentPlaybackData.albumEntries.forEach { album ->
+            assertEquals(album.songCount, requireNotNull(FakeEntityDetailCatalog.album(album.id)).songs.size)
+        }
+        FakeSearchAlbumsData.resolve("where i stand").albums.forEach { album ->
+            assertEquals(album.songCount, requireNotNull(FakeEntityDetailCatalog.album(album.id)).songs.size)
+        }
     }
 
     @Test

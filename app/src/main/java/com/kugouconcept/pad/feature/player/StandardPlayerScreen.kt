@@ -74,6 +74,7 @@ fun StandardPlayerScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .broadPlayerDismissGesture(onDismissPlayer)
             .background(KcpTheme.colors.background),
     ) {
         if (palette != null) {
@@ -120,16 +121,13 @@ fun StandardPlayerScreen(
                         PlayerMainContent(
                             song = song,
                             artworkSize = artworkSize,
-                            lyrics = PlayerLyricsCatalog.forSong(song.id).standardPreview(
-                                positionMs = playerState.currentPositionMs,
-                                maximumVisibleLines = standardLyricPreviewLineCount(
-                                    layoutMode = layoutMode,
-                                    heightDp = availableHeight.value,
-                                ),
-                            ),
+                            lyrics = PlayerLyricsCatalog.forSong(song.id),
+                            playbackPositionMs = playerState.currentPositionMs,
+                            previewLineCount = standardLyricPreviewLineCount(layoutMode, availableHeight.value),
                             lyricTypography = lyricTypography,
                             isNarrow = isNarrow,
                             onLyrics = onLyrics,
+                            onSeek = onSeek,
                             paneGap = paneGap,
                             modifier = Modifier
                                 .weight(1f)
@@ -204,10 +202,13 @@ private fun PlayerHeader(
 private fun PlayerMainContent(
     song: Song,
     artworkSize: Dp,
-    lyrics: LyricPresentation,
+    lyrics: LyricsContent,
+    playbackPositionMs: Long,
+    previewLineCount: Int,
     lyricTypography: PageLyricsTypographyPreference,
     isNarrow: Boolean,
     onLyrics: () -> Unit,
+    onSeek: (Long) -> Unit,
     paneGap: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -225,7 +226,7 @@ private fun PlayerMainContent(
             )
             Spacer(modifier = Modifier.height(KcpSpacing.md))
             LyricPreviewPane(
-                preview = lyrics,
+                preview = lyrics.standardPreview(playbackPositionMs, previewLineCount),
                 lyricTypography = lyricTypography,
                 isNarrow = true,
                 onClick = onLyrics,
@@ -250,11 +251,15 @@ private fun PlayerMainContent(
                     .fillMaxHeight(0.72f)
                     .background(KcpTheme.colors.divider),
             )
-            LyricPreviewPane(
-                preview = lyrics,
-                lyricTypography = lyricTypography,
+            ImmersiveLyricBody(
+                content = lyrics,
+                playbackPositionMs = playbackPositionMs,
+                visibleLineCount = 5,
                 isNarrow = false,
-                onClick = onLyrics,
+                lyricTypography = lyricTypography,
+                onSeek = onSeek,
+                isStandardPlayer = true,
+                onOrdinaryTap = onLyrics,
                 modifier = Modifier.weight(0.52f),
             )
         }

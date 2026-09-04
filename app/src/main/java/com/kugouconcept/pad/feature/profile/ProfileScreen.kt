@@ -66,6 +66,7 @@ import com.kugouconcept.pad.feature.listeningrank.Stage1ListeningRankState
 fun ProfileScreen(
     sessionState: AccountSessionState,
     listeningRankState: Stage1ListeningRankState,
+    publicPlaylists: List<PlaylistSummary>,
     onBack: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
     onListeningRankClick: () -> Unit,
@@ -98,6 +99,7 @@ fun ProfileScreen(
                     when (selectedTab) {
                         ProfileTab.Music -> ProfileMusicContent(
                             rankPreview = listeningRankState.entriesForProfilePreview(),
+                            publicPlaylists = publicPlaylists,
                             onListeningRankClick = onListeningRankClick,
                             onPlaylistClick = onPlaylistClick,
                             modifier = Modifier.weight(1f),
@@ -206,6 +208,7 @@ private fun ProfileBadge(label: String) {
 @Composable
 private fun ProfileMusicContent(
     rankPreview: List<ListeningRankEntry>,
+    publicPlaylists: List<PlaylistSummary>,
     onListeningRankClick: () -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
@@ -226,7 +229,7 @@ private fun ProfileMusicContent(
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        items(Stage1ProfileData.publicPlaylists, key = PlaylistSummary::id) { playlist ->
+        items(publicPlaylists, key = PlaylistSummary::id) { playlist ->
             ProfilePlaylistRow(playlist = playlist, onClick = { onPlaylistClick(playlist) })
         }
     }

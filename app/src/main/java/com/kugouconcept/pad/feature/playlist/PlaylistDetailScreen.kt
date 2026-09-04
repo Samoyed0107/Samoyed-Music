@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,8 @@ import com.kugouconcept.pad.feature.library.components.CollectionSearchState
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
 import com.kugouconcept.pad.feature.library.components.CollectionSortState
+import com.kugouconcept.pad.feature.library.components.CanonicalCollectionSongTableHeader
+import com.kugouconcept.pad.feature.library.components.CanonicalSongColumnMetrics
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionBackHandler
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionSearchActivity
 import com.kugouconcept.pad.feature.library.components.LibraryDensity
@@ -50,9 +53,7 @@ import com.kugouconcept.pad.feature.library.components.LibrarySelectionActionBar
 import com.kugouconcept.pad.feature.library.components.LibrarySelectionHeader
 import com.kugouconcept.pad.feature.library.components.LibrarySongRow
 import com.kugouconcept.pad.feature.library.components.LibrarySongRowSelection
-import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
 import com.kugouconcept.pad.feature.library.components.LibrarySortPicker
-import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
 import com.kugouconcept.pad.feature.library.components.LibraryToolbarAction
 import com.kugouconcept.pad.feature.library.components.collectionPickerPresentation
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
@@ -67,6 +68,10 @@ import com.kugouconcept.pad.feature.songaction.SongDownloadState
 import com.kugouconcept.pad.feature.songaction.SongSourceRemoval
 import com.kugouconcept.pad.feature.songaction.SongSourceRemovalKind
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
+
+internal fun playlistTrackIndexById(tracks: List<Song>): Map<String, Int> = buildMap {
+    tracks.forEachIndexed { index, song -> putIfAbsent(song.id, index) }
+}
 
 @Composable
 fun PlaylistDetailScreen(
@@ -103,10 +108,18 @@ fun PlaylistDetailScreen(
         selectionState = selectionState.reconcile(detail.tracks.map(Song::id))
     }
 
-    val sortedTracks = sortCollectionItems(displayedTracks, sortState, sortOptions)
-    val searchResults = filterCollectionSearchItems(playlistSearchItems(sortedTracks), searchState)
+    val displayedTrackIds = remember(displayedTracks) { displayedTracks.map(Song::id) }
+    val sortedTracks = remember(displayedTracks, sortState, sortOptions) {
+        sortCollectionItems(displayedTracks, sortState, sortOptions)
+    }
+    val searchResults = remember(sortedTracks, searchState) {
+        filterCollectionSearchItems(playlistSearchItems(sortedTracks), searchState)
+    }
     val visibleResults = searchResults.items
-    val selectedTracks = selectedPlaylistTracks(displayedTracks, selectionState.selectedIds)
+    val selectedTracks = remember(displayedTracks, selectionState.selectedIds) {
+        selectedPlaylistTracks(displayedTracks, selectionState.selectedIds)
+    }
+    val trackIndexById = remember(sortedTracks) { playlistTrackIndexById(sortedTracks) }
 
     LibraryCollectionSearchActivity(
         isActive = capabilities.canSearch && searchState.isActive,
@@ -130,6 +143,11 @@ fun PlaylistDetailScreen(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val windowWidthDp = maxWidth.value.toInt()
             Column(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+                ) {
+                item("playlist-hero") {
                 PlaylistHeader(
                     detail = detail,
                     onBack = onBack,
@@ -142,23 +160,28 @@ fun PlaylistDetailScreen(
                     isSaved = isSaved,
                     onToggleSaved = onToggleSaved,
                 )
+                }
                 interactionState.feedback?.let { message ->
+                    item("playlist-feedback") {
                     PlaylistFeedbackBanner(
                         message = message,
                         onDismiss = { interactionState = interactionState.clearFeedback() },
                         modifier = Modifier.padding(bottom = KcpSpacing.xxs),
                     )
+                    }
                 }
-                Box(Modifier.fillMaxWidth()) {
+                stickyHeader("playlist-toolbar") {
+                    Column(Modifier.background(KcpTheme.colors.background)) {
+                    Box(Modifier.fillMaxWidth()) {
                     when {
                         selectionState.isActive -> LibrarySelectionHeader(
                             selectedCount = selectionState.selectedCount,
-                            allSelected = selectionState.isAllSelected(displayedTracks.map(Song::id)),
+                            allSelected = selectionState.isAllSelected(displayedTrackIds),
                             onToggleAll = {
-                                selectionState = if (selectionState.isAllSelected(displayedTracks.map(Song::id))) {
+                                selectionState = if (selectionState.isAllSelected(displayedTrackIds)) {
                                     selectionState.deselectAll()
                                 } else {
-                                    selectionState.selectAll(displayedTracks.map(Song::id))
+                                    selectionState.selectAll(displayedTrackIds)
                                 }
                             },
                             onDone = { selectionState = selectionState.exit() },
@@ -208,20 +231,20 @@ fun PlaylistDetailScreen(
                             },
                         )
                     }
+                    }
+                    CanonicalCollectionSongTableHeader()
+                    }
                 }
-                PlaylistTableHeader()
                 if (searchResults.isExplicitNoResult) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                    item("playlist-no-results") {
+                    Box(Modifier.fillMaxWidth()) {
                         LibrarySearchNoResults(searchResults.query, Modifier.fillMaxWidth())
                     }
+                    }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = KcpSpacing.xs),
-                    ) {
                         itemsIndexed(visibleResults, key = { _, result -> result.item.id }) { _, result ->
                             val track = result.item.value
-                            val collectionIndex = sortedTracks.indexOfFirst { candidate -> candidate.id == track.id }
+                            val collectionIndex = requireNotNull(trackIndexById[track.id])
                             val current = playerState.currentSong?.id == track.id
                             LibrarySongRow(
                                 rowNumber = collectionIndex + 1,
@@ -296,17 +319,16 @@ fun PlaylistDetailScreen(
                                     LibraryHighlightedMatchText(
                                         text = track.artist,
                                         matchRanges = result.artistMatchRanges,
-                                        modifier = Modifier.weight(1.2f).padding(horizontal = KcpSpacing.xs),
+                                        modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                         color = KcpTheme.colors.textSecondary,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
-                                    LibraryMetadataCell(track.album ?: "单曲", Modifier.weight(1.5f))
-                                    LibraryQualityCell(track.quality, Modifier.weight(.72f))
-                                    LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(.72f))
+                                    LibraryQualityCell(track.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                                    LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                                 },
                             )
                         }
-                    }
+                }
                 }
                 if (selectionState.isActive) {
                     LibrarySelectionActionBar(
@@ -405,19 +427,6 @@ fun PlaylistDetailScreen(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PlaylistTableHeader() {
-    LibrarySongTableHeader {
-        LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
-        LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-        LibraryTableHeaderCell("歌手", Modifier.weight(1.2f))
-        LibraryTableHeaderCell("专辑", Modifier.weight(1.5f))
-        LibraryTableHeaderCell("音质", Modifier.weight(.72f))
-        LibraryTableHeaderCell("时长", Modifier.weight(.72f))
-        LibraryTableHeaderCell("操作", Modifier.width(LibraryDensity.actionsColumnWidth))
     }
 }
 

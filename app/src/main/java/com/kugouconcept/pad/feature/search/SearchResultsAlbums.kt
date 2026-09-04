@@ -134,13 +134,13 @@ private fun SearchAlbumItem(album: SearchAlbumResult, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = album.releaseLabel,
+                text = "${album.releaseLabel} · ${album.songCount}首",
                 style = MaterialTheme.typography.bodySmall,
                 color = KcpTheme.colors.textSecondary.copy(alpha = 0.76f),
                 maxLines = 1,
             )
             Spacer(modifier = Modifier.weight(1f))
-            album.badgeLabel?.let { badge ->
+            album.typeLabel?.let { badge ->
                 AlbumMetadataBadge(label = badge)
                 Spacer(modifier = Modifier.size(KcpSpacing.xs))
             }
@@ -155,11 +155,7 @@ private fun SearchAlbumItem(album: SearchAlbumResult, onClick: () -> Unit) {
 
 @Composable
 private fun AlbumMetadataBadge(label: String) {
-    val badgeColor = when (label) {
-        "HQ" -> Color(0xFF4E9A7B)
-        "单曲专辑" -> KcpTheme.colors.accent
-        else -> Color(0xFFB08248)
-    }
+    val badgeColor = KcpTheme.colors.accent
     Box(
         modifier = Modifier
             .border(1.dp, badgeColor.copy(alpha = 0.62f), RoundedCornerShape(4.dp))

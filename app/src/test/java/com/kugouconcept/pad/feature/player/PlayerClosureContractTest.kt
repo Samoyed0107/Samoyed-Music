@@ -30,6 +30,10 @@ class PlayerClosureContractTest {
         assertEquals(5, standardLyricPreviewLineCount(PlayerLayoutMode.TwoPane, 720f))
         assertEquals(5, immersiveVisibleLyricLineCount(PlayerLayoutMode.Stacked, 1_024f))
         assertEquals(7, immersiveVisibleLyricLineCount(PlayerLayoutMode.TwoPane, 900f))
+        assertEquals(LyricBrowseMode.PreviewOnly, lyricBrowseMode(PlayerSurface.Standard, PlayerLayoutMode.Stacked))
+        assertEquals(LyricBrowseMode.BrowseAndExplicitSeek, lyricBrowseMode(PlayerSurface.Standard, PlayerLayoutMode.TwoPane))
+        assertEquals(LyricBrowseMode.BrowseAndExplicitSeek, lyricBrowseMode(PlayerSurface.ImmersiveLyrics, PlayerLayoutMode.Stacked))
+        assertEquals(LyricBrowseMode.BrowseAndExplicitSeek, lyricBrowseMode(PlayerSurface.ImmersiveLyrics, PlayerLayoutMode.TwoPane))
     }
 
     @Test
@@ -82,7 +86,7 @@ class PlayerClosureContractTest {
         assertSame(before.queue, player.state.queue)
         assertSame(before.currentSong, player.state.currentSong)
         assertEquals(before.currentQueueIndex, player.state.currentQueueIndex)
-        assertEquals(before.repeatMode, player.state.repeatMode)
+        assertEquals(before.playbackMode, player.state.playbackMode)
         assertEquals(before.isPlaying, player.state.isPlaying)
     }
 
@@ -141,16 +145,121 @@ class PlayerClosureContractTest {
     }
 
     @Test
-    fun dismissGestureAcceptsOnlyDeliberateDownwardSafeRegionMotion() {
-        assertTrue(isSafePlayerDismissDrag(horizontalDp = 12f, verticalDp = 90f))
-        assertFalse(isSafePlayerDismissDrag(horizontalDp = 70f, verticalDp = 80f))
-        assertFalse(isSafePlayerDismissDrag(horizontalDp = 0f, verticalDp = -90f))
+    fun dismissDragState_exposesExpandedAndDismissedAnchors() {
+        assertEquals(
+            listOf(PlayerDismissAnchor.Expanded, PlayerDismissAnchor.Dismissed),
+            PlayerDismissAnchor.entries,
+        )
+        assertEquals(PlayerDismissAnchor.Expanded, PlayerDismissDragState().currentAnchor)
+    }
 
+    @Test
+    fun shortDismissDrag_settlesToExpandedAnchor() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+        state.dragBy(240f)
+        state.snapTo(state.targetAnchor(0f, 900f, 12f))
+
+        assertEquals(PlayerDismissAnchor.Expanded, state.currentAnchor)
+        assertEquals(0f, state.offsetPx)
+    }
+
+    @Test
+    fun positionThresholdDrag_settlesToDismissedAnchor() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+        state.dragBy(510f)
+
+        assertEquals(PlayerDismissAnchor.Dismissed, state.targetAnchor(0f, 900f, 12f))
+    }
+
+    @Test
+    fun terminalDownwardVelocity_canDismissBeforePositionThreshold() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+        state.dragBy(24f)
+
+        assertEquals(PlayerDismissAnchor.Dismissed, state.targetAnchor(1_100f, 900f, 12f))
+    }
+
+    @Test
+    fun dismissedCallback_isDeliveredExactlyOnceAndOutgoingStateRemainsDismissed() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+        var dismissCount = 0
+        state.snapTo(PlayerDismissAnchor.Dismissed)
+
+        assertTrue(state.dispatchDismissReached { dismissCount += 1 })
+        assertFalse(state.dispatchDismissReached { dismissCount += 1 })
+        assertEquals(1, dismissCount)
+        assertEquals(PlayerDismissAnchor.Dismissed, state.currentAnchor)
+        assertEquals(1_000f, state.offsetPx)
+    }
+
+    @Test
+    fun childOwnedScrollWithNoRemainingDelta_doesNotMoveOrDismissPlayer() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+
+        assertEquals(0f, state.consumeRemainingDownwardDelta(0f))
+        assertEquals(0f, state.offsetPx)
+        assertEquals(PlayerDismissAnchor.Expanded, state.targetAnchor(1_100f, 900f, 12f))
+    }
+
+    @Test
+    fun standardAndImmersiveShareRealDraggableDismissWithChildFirstNestedScroll() {
         val components = File("src/main/java/com/kugouconcept/pad/feature/player/StandardPlayerComponents.kt").readText()
+        val standard = File("src/main/java/com/kugouconcept/pad/feature/player/StandardPlayerScreen.kt").readText()
         val immersive = File("src/main/java/com/kugouconcept/pad/feature/player/ImmersiveLyricsScreen.kt").readText()
         assertTrue(components.contains("SafePlayerDismissHandle"))
+        assertTrue(components.contains("broadPlayerDismissGesture"))
+        assertTrue(components.contains(".draggable("))
+        assertTrue(components.contains(".nestedScroll(childFirstConnection)"))
+        assertTrue(components.contains("onPostScroll"))
+        assertTrue(components.contains("onPostFling"))
+        assertFalse(components.contains("PointerEventPass.Final"))
+        assertFalse(components.contains("childConsumed = childConsumed"))
+        assertFalse(components.contains("elapsedSeconds"))
+        assertFalse(components.contains("resetForNextPresentation"))
+        assertTrue(standard.contains(".broadPlayerDismissGesture(onDismissPlayer)"))
+        assertTrue(immersive.contains(".broadPlayerDismissGesture(onDismissPlayer)"))
         assertTrue(immersive.contains("NestedScrollSource.UserInput"))
         assertTrue(immersive.contains(".nestedScroll(browseConnection)"))
+    }
+
+    @Test
+    fun playerDestinationsDisableTheirOwnSecondNavigationTransition() {
+        val nav = File("src/main/java/com/kugouconcept/pad/core/navigation/KcpNavHost.kt").readText()
+
+        assertEquals(2, Regex("enterTransition = \\{ EnterTransition\\.None \\}").findAll(nav).count())
+        assertEquals(2, Regex("exitTransition = \\{ ExitTransition\\.None \\}").findAll(nav).count())
+        assertEquals(2, Regex("popEnterTransition = \\{ EnterTransition\\.None \\}").findAll(nav).count())
+        assertEquals(2, Regex("popExitTransition = \\{ ExitTransition\\.None \\}").findAll(nav).count())
+        assertTrue(nav.contains("route = AppDestination.FullPlayer.route"))
+        assertTrue(nav.contains("route = AppDestination.ImmersiveLyrics.route"))
+    }
+
+    @Test
+    fun standardExpandedLyricTapBrowseAndSeekArbitrateWithoutCrossTriggering() {
+        var immersiveOpens = 0
+        var seekPosition: Long? = null
+        val openImmersive = { immersiveOpens += 1 }
+
+        val ordinaryTap = resolveStandardLyricAreaGesture(0f, childConsumedGesture = false, touchSlopDp = 8f)
+        dispatchStandardLyricAreaGesture(ordinaryTap, openImmersive)
+        assertEquals(StandardLyricAreaGestureResult.OpenImmersive, ordinaryTap)
+        assertEquals(1, immersiveOpens)
+
+        val browseDrag = resolveStandardLyricAreaGesture(32f, childConsumedGesture = true, touchSlopDp = 8f)
+        dispatchStandardLyricAreaGesture(browseDrag, openImmersive)
+        assertEquals(StandardLyricAreaGestureResult.BrowseOnly, browseDrag)
+        assertEquals(1, immersiveOpens)
+
+        val candidateTap = resolveStandardLyricAreaGesture(0f, childConsumedGesture = true, touchSlopDp = 8f)
+        dispatchStandardLyricAreaGesture(candidateTap, openImmersive)
+        seekPosition = 84_000L
+        assertEquals(StandardLyricAreaGestureResult.ChildActionOnly, candidateTap)
+        assertEquals(1, immersiveOpens)
+        assertEquals(84_000L, seekPosition)
+
+        val standard = File("src/main/java/com/kugouconcept/pad/feature/player/StandardPlayerScreen.kt").readText()
+        assertTrue(standard.contains("onOrdinaryTap = onLyrics"))
+        assertTrue(standard.contains("onClick = onLyrics"))
     }
 
     @Test

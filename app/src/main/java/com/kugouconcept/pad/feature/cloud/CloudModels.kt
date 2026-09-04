@@ -100,6 +100,7 @@ data class CloudCapacityProjection(
 data class CloudUploadResult(
     val uploadedCount: Int,
     val ignoredCount: Int,
+    val totalMembershipCount: Int,
 )
 
 @Stable
@@ -118,6 +119,9 @@ class Stage1CloudLibraryState(
         private set
 
     var pickerState by mutableStateOf<CloudUploadPickerState?>(null)
+        private set
+
+    var lastUploadResult by mutableStateOf<CloudUploadResult?>(null)
         private set
 
     val uploadedMembership: List<CloudSongMembership>
@@ -186,7 +190,7 @@ class Stage1CloudLibraryState(
     }
 
     fun confirmUpload(): CloudUploadResult {
-        val current = pickerState ?: return CloudUploadResult(0, 0)
+        val current = pickerState ?: return CloudUploadResult(0, 0, membershipByAssetId.size)
         val selected = current.selectedCandidates
         val before = membershipByAssetId.size
         val updated = LinkedHashMap(membershipByAssetId)
@@ -203,7 +207,16 @@ class Stage1CloudLibraryState(
         pickerState = null
         presentation = CloudContentPresentation.Content
         val uploaded = updated.size - before
-        return CloudUploadResult(uploadedCount = uploaded, ignoredCount = selected.size - uploaded)
+        return CloudUploadResult(
+            uploadedCount = uploaded,
+            ignoredCount = selected.size - uploaded,
+            totalMembershipCount = updated.size,
+        ).also { lastUploadResult = it }
+    }
+
+
+    fun clearUploadResult() {
+        lastUploadResult = null
     }
 }
 

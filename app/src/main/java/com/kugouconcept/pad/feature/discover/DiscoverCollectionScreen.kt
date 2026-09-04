@@ -50,6 +50,8 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
+import com.kugouconcept.pad.feature.library.components.CanonicalCollectionSongTableHeader
+import com.kugouconcept.pad.feature.library.components.CanonicalSongColumnMetrics
 import com.kugouconcept.pad.feature.library.components.LibraryCircleAction
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionBackHandler
 import com.kugouconcept.pad.feature.library.components.LibraryDensity
@@ -63,8 +65,6 @@ import com.kugouconcept.pad.feature.library.components.LibrarySelectionActionBar
 import com.kugouconcept.pad.feature.library.components.LibrarySelectionHeader
 import com.kugouconcept.pad.feature.library.components.LibrarySongRow
 import com.kugouconcept.pad.feature.library.components.LibrarySongRowSelection
-import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
-import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
 import com.kugouconcept.pad.feature.library.components.LibraryToolbarAction
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
 import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
@@ -105,7 +105,6 @@ fun DailyRecommendationScreen(
         modifier = modifier,
     )
 }
-
 @Composable
 fun RankingScreen(
     playerState: PlayerUiState,
@@ -211,62 +210,70 @@ private fun DiscoverReadOnlyCollectionScreen(
 
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
         Column(Modifier.fillMaxSize()) {
-            DiscoverCollectionHeader(
-                collection = collection,
-                onBack = onBack,
-                onPlayAll = onPlayAll,
-            )
-            if (rankingSourceSelection != null) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = KcpSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-                ) {
-                    Text(
-                        text = "榜单筛选器",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                    LibrarySegmentedControl(
-                        items = RankingSource.entries,
-                        selectedItem = rankingSourceSelection.selected,
-                        label = RankingSource::label,
-                        onItemSelected = onRankingSourceSelected,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            if (selection.isActive) {
-                LibrarySelectionHeader(
-                    selectedCount = selection.selectedCount,
-                    allSelected = selection.isAllSelected(songs.map(Song::id)),
-                    onToggleAll = {
-                        selection = if (selection.isAllSelected(songs.map(Song::id))) {
-                            selection.deselectAll()
-                        } else {
-                            selection.selectAll(songs.map(Song::id))
-                        }
-                    },
-                    onDone = { selection = selection.exit() },
-                )
-            } else {
-                LibraryListToolbar(
-                    songCount = songs.size,
-                    onPlayAll = onPlayAll,
-                    actions = listOf(
-                        LibraryToolbarAction(
-                            label = "多选",
-                            graphic = LibraryIconGraphic.Manage,
-                            onClick = { selection = selection.enter() },
-                        ),
-                    ),
-                    playAllContentDescription = "播放全部${collection.title}歌曲",
-                )
-            }
-            DiscoverSongTableHeader()
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(bottom = KcpSpacing.xs),
             ) {
+                item("collection-hero") {
+                    DiscoverCollectionHeader(
+                        collection = collection,
+                        onBack = onBack,
+                        onPlayAll = onPlayAll,
+                    )
+                }
+                if (rankingSourceSelection != null) {
+                    item("ranking-source") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = KcpSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+                        ) {
+                            Text(
+                                text = "榜单筛选器",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                            LibrarySegmentedControl(
+                                items = RankingSource.entries,
+                                selectedItem = rankingSourceSelection.selected,
+                                label = RankingSource::label,
+                                onItemSelected = onRankingSourceSelected,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                stickyHeader("collection-toolbar") {
+                    Column(Modifier.background(KcpTheme.colors.background)) {
+                        if (selection.isActive) {
+                            LibrarySelectionHeader(
+                                selectedCount = selection.selectedCount,
+                                allSelected = selection.isAllSelected(songs.map(Song::id)),
+                                onToggleAll = {
+                                    selection = if (selection.isAllSelected(songs.map(Song::id))) {
+                                        selection.deselectAll()
+                                    } else {
+                                        selection.selectAll(songs.map(Song::id))
+                                    }
+                                },
+                                onDone = { selection = selection.exit() },
+                            )
+                        } else {
+                            LibraryListToolbar(
+                                songCount = songs.size,
+                                onPlayAll = onPlayAll,
+                                actions = listOf(
+                                    LibraryToolbarAction(
+                                        label = "多选",
+                                        graphic = LibraryIconGraphic.Manage,
+                                        onClick = { selection = selection.enter() },
+                                    ),
+                                ),
+                                playAllContentDescription = "播放全部${collection.title}歌曲",
+                            )
+                        }
+                        CanonicalCollectionSongTableHeader()
+                    }
+                }
                 itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
                     val isCurrent = playerState.currentSong?.id == song.id
                     LibrarySongRow(
@@ -308,10 +315,9 @@ private fun DiscoverReadOnlyCollectionScreen(
                             DiscoverSongArtwork(song.id, Modifier.size(LibraryDensity.songArtworkSize))
                         },
                         metadata = {
-                            LibraryMetadataCell(song.artist, Modifier.weight(1.2f))
-                            LibraryMetadataCell(song.album ?: "单曲", Modifier.weight(1.5f))
-                            LibraryQualityCell(song.quality, Modifier.weight(.72f))
-                            LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(.72f))
+                            LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                            LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                            LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                         },
                     )
                 }
@@ -472,18 +478,5 @@ private fun DiscoverSongArtwork(identity: String, modifier: Modifier = Modifier)
             radius = size.minDimension * .28f,
             center = Offset(size.width * .68f, size.height * .3f),
         )
-    }
-}
-
-@Composable
-private fun DiscoverSongTableHeader() {
-    LibrarySongTableHeader {
-        LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
-        LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-        LibraryTableHeaderCell("歌手", Modifier.weight(1.2f))
-        LibraryTableHeaderCell("专辑", Modifier.weight(1.5f))
-        LibraryTableHeaderCell("音质", Modifier.weight(.72f))
-        LibraryTableHeaderCell("时长", Modifier.weight(.72f))
-        Spacer(Modifier.width(LibraryDensity.actionsColumnWidth))
     }
 }

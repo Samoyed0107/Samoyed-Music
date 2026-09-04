@@ -1,6 +1,8 @@
 package com.kugouconcept.pad.feature.favorite
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.kugouconcept.pad.core.design.KcpSpacing
+import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.feature.library.components.LibraryAlbumBrowseRow
 import com.kugouconcept.pad.feature.library.components.LibraryArtistBrowseRow
 import com.kugouconcept.pad.feature.library.components.LibraryBrowseCount
@@ -25,12 +28,20 @@ internal fun FavoriteBrowseContent(
     onArtistSelected: ((FavoriteArtist) -> Unit)?,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)?,
     onVideoSelected: ((FavoriteVideo) -> Unit)?,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
+        item("favorites-header") { header() }
+        stickyHeader("favorites-categories") {
+            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
+                categoryTabs()
+            }
+        }
         when (category) {
             FavoriteContentCategory.Artists -> {
                 item { LibraryBrowseCount("${artists.size}位歌手") }

@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,9 @@ import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.feature.library.components.CanonicalCollectionSongTableHeader
+import com.kugouconcept.pad.feature.library.components.CanonicalSongColumnMetrics
+import com.kugouconcept.pad.feature.account.session.AccountCapabilityGate
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.library.components.LibraryCircleAction
 import com.kugouconcept.pad.feature.library.components.LibraryEmptyState
@@ -70,8 +74,16 @@ import com.kugouconcept.pad.feature.library.components.LibrarySongRow
 import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
 import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
 import com.kugouconcept.pad.feature.library.components.LibraryToolbarAction
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
+import com.kugouconcept.pad.feature.library.components.CollectionSelectionState
+import com.kugouconcept.pad.feature.library.components.LibrarySelectionActionBar
+import com.kugouconcept.pad.feature.library.components.LibrarySelectionHeader
+import com.kugouconcept.pad.feature.library.components.LibrarySongRowSelection
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
+import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 import com.kugouconcept.pad.feature.localmusic.LocalDownloadTrack
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.playback.PlayerUiState
 
@@ -87,11 +99,40 @@ fun PrivateMusicCloudScreen(
     onUpload: () -> Unit,
     onUploadAll: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    onVideoClick: (String) -> Unit = {},
+    videoIdForSong: (String) -> String? = { null },
     modifier: Modifier = Modifier,
 ) {
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
+        val candidates = cloudUploadCandidates(localTracks, state.uploadedAssetIds)
+        if (
+            sessionState == AccountSessionState.LoggedIn &&
+            state.presentation == CloudContentPresentation.Content &&
+            state.uploadedMembership.isNotEmpty()
+        ) {
+            CloudUploadedContent(
+                state = state,
+                candidates = candidates,
+                playerState = playerState,
+                onBack = onBack,
+                onSearch = onSearch,
+                onUpload = onUpload,
+                onUploadAll = onUploadAll,
+                onPlayQueue = onPlayQueue,
+                onQueueNext = onQueueNext,
+                onPlayPause = onPlayPause,
+                onSongActionRequest = onSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = onVideoClick,
+                videoIdForSong = videoIdForSong,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return@KcpPage
+        }
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
             CloudHeader(
                 title = "私人音乐云盘",
@@ -103,6 +144,10 @@ fun PrivateMusicCloudScreen(
                 onBack = onBack,
                 onSearch = if (sessionState == AccountSessionState.LoggedIn) onSearch else null,
             )
+            state.lastUploadResult?.let { result ->
+                CloudUploadResultBanner(result, state::clearUploadResult)
+                Spacer(Modifier.height(KcpSpacing.sm))
+            }
             Spacer(Modifier.height(KcpSpacing.md))
             if (sessionState == AccountSessionState.LoggedOut) {
                 CloudLoggedOutGate(onLogin = onLogin, modifier = Modifier.weight(1f))
@@ -110,7 +155,6 @@ fun PrivateMusicCloudScreen(
             }
             CloudCapacityCard(state.capacity)
             Spacer(Modifier.height(KcpSpacing.sm))
-            val candidates = cloudUploadCandidates(localTracks, state.uploadedAssetIds)
             CloudBackupRelationshipCard(
                 candidateCount = candidates.size,
                 eligibleCount = candidates.count { it.status.selectable },
@@ -121,19 +165,7 @@ fun PrivateMusicCloudScreen(
                 CloudContentPresentation.Loading -> CloudLoading(Modifier.weight(1f))
                 CloudContentPresentation.Empty -> CloudEmpty(onUpload, Modifier.weight(1f))
                 CloudContentPresentation.Error -> CloudError(state::showContent, Modifier.weight(1f))
-                CloudContentPresentation.Content -> if (state.uploadedMembership.isEmpty()) {
-                    CloudEmpty(onUpload, Modifier.weight(1f))
-                } else {
-                    CloudUploadedContent(
-                        membership = state.uploadedMembership,
-                        playerState = playerState,
-                        onUpload = onUpload,
-                        onPlayQueue = onPlayQueue,
-                        onPlayPause = onPlayPause,
-                        onSongActionRequest = onSongActionRequest,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                CloudContentPresentation.Content -> CloudEmpty(onUpload, Modifier.weight(1f))
             }
         }
     }
@@ -159,7 +191,7 @@ fun CloudSearchScreen(
 
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
-            CloudHeader("云盘搜索", "独立云盘搜索", onBack, onSearch = null)
+            CloudHeader("云盘搜索", "独立云盘搜索", onBack, onSearch = null, backContentDescription = "返回云盘")
             Spacer(Modifier.height(KcpSpacing.md))
             if (sessionState == AccountSessionState.LoggedOut) {
                 CloudLoggedOutGate(onLogin, Modifier.weight(1f))
@@ -218,7 +250,7 @@ fun CloudUploadPickerScreen(
             CloudHeader("选择歌曲上传", cloudDemoDisclosure, onBack = {
                 state.cancelUploadPicker()
                 onCancel()
-            }, onSearch = null)
+            }, onSearch = null, backContentDescription = "返回云盘")
             Spacer(Modifier.height(KcpSpacing.md))
             if (sessionState == AccountSessionState.LoggedOut) {
                 CloudLoggedOutGate(onLogin, Modifier.weight(1f))
@@ -263,13 +295,14 @@ private fun CloudHeader(
     subtitle: String,
     onBack: () -> Unit,
     onSearch: (() -> Unit)?,
+    backContentDescription: String = "返回我的",
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().height(72.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
     ) {
-        LibraryCircleAction(LibraryIconGraphic.Back, "返回我的", onBack)
+        LibraryCircleAction(LibraryIconGraphic.Back, backContentDescription, onBack)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.headlineMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
@@ -324,50 +357,131 @@ private fun CloudBackupRelationshipCard(candidateCount: Int, eligibleCount: Int,
 
 @Composable
 private fun CloudUploadedContent(
-    membership: List<CloudSongMembership>,
+    state: Stage1CloudLibraryState,
+    candidates: List<CloudUploadCandidate>,
     playerState: PlayerUiState,
+    onBack: () -> Unit,
+    onSearch: () -> Unit,
     onUpload: () -> Unit,
+    onUploadAll: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
+    videoIdForSong: (String) -> String?,
     modifier: Modifier,
 ) {
+    val membership = state.uploadedMembership
     val queue = membership.map(CloudSongMembership::song)
-    Column(modifier) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("已上传云盘", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            Text(cloudDemoDisclosure, style = MaterialTheme.typography.labelLarge, color = KcpTheme.colors.accent)
-        }
-        LibraryListToolbar(
-            songCount = membership.size,
-            onPlayAll = { onPlayQueue(queue, 0) },
-            actions = listOf(LibraryToolbarAction("上传", LibraryIconGraphic.Download, onUpload)),
-            playAllContentDescription = "播放全部云盘歌曲",
-        )
-        KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xl), Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = KcpSpacing.sm)) {
-                item { CloudSongTableHeader() }
+    val membershipIds = membership.map(CloudSongMembership::sourceAssetId)
+    var selection by remember { mutableStateOf(CollectionSelectionState<String>()) }
+    LaunchedEffect(membershipIds) {
+        selection = selection.reconcile(membershipIds)
+    }
+    if (selection.isActive) BackHandler { selection = selection.exit() }
+    val selectedSongs = membership
+        .filter { it.sourceAssetId in selection.selectedIds }
+        .map(CloudSongMembership::song)
+    Column(modifier.padding(vertical = KcpSpacing.xs)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            item("cloud-header") {
+                CloudHeader(
+                    title = "私人音乐云盘",
+                    subtitle = "${formatCloudBytes(state.capacity.usedBytes)} / ${formatCloudBytes(state.capacity.totalBytes)} · $cloudCapacityDisclosure",
+                    onBack = onBack,
+                    onSearch = onSearch,
+                )
+                Spacer(Modifier.height(KcpSpacing.md))
+            }
+            state.lastUploadResult?.let { result ->
+                item("upload-result") {
+                    CloudUploadResultBanner(result, state::clearUploadResult)
+                    Spacer(Modifier.height(KcpSpacing.sm))
+                }
+            }
+            item("cloud-capacity") {
+                CloudCapacityCard(state.capacity)
+                Spacer(Modifier.height(KcpSpacing.sm))
+                CloudBackupRelationshipCard(
+                    candidateCount = candidates.size,
+                    eligibleCount = candidates.count { it.status.selectable },
+                    onUploadAll = onUploadAll,
+                )
+                Spacer(Modifier.height(KcpSpacing.sm))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("已上传云盘", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    Text(cloudDemoDisclosure, style = MaterialTheme.typography.labelLarge, color = KcpTheme.colors.accent)
+                }
+            }
+            stickyHeader("cloud-toolbar") {
+                Column(Modifier.background(KcpTheme.colors.background)) {
+                    if (selection.isActive) {
+                        LibrarySelectionHeader(
+                            selectedCount = selection.selectedCount,
+                            allSelected = selection.isAllSelected(membershipIds),
+                            onToggleAll = {
+                                selection = if (selection.isAllSelected(membershipIds)) selection.deselectAll()
+                                else selection.selectAll(membershipIds)
+                            },
+                            onDone = { selection = selection.exit() },
+                        )
+                    } else {
+                        LibraryListToolbar(
+                            songCount = membership.size,
+                            onPlayAll = { onPlayQueue(queue, 0) },
+                            actions = listOf(
+                                LibraryToolbarAction("上传", LibraryIconGraphic.Download, onUpload),
+                                LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = { selection = selection.enter() }),
+                            ),
+                            playAllContentDescription = "播放全部云盘歌曲",
+                        )
+                    }
+                    CanonicalCollectionSongTableHeader()
+                }
+            }
                 itemsIndexed(membership, key = { _, item -> item.sourceAssetId }) { index, item ->
                     val song = item.song
                     LibrarySongRow(
                         rowNumber = index + 1,
                         title = song.title,
                         isCurrentSong = playerState.currentSong?.id == song.id,
-                        isPlaying = playerState.isPlaying,
+                        isPlaying = playerState.currentSong?.id == song.id && playerState.isPlaying,
                         onRowPlayback = {
                             dispatchCollectionSongRowPlayback(queue, index, playerState, onPlayQueue, onPlayPause)
                         },
                         onOverflow = { onSongActionRequest(cloudSongActionRequest(song, it)) },
+                        selection = selection.takeIf { it.isActive }?.let {
+                            LibrarySongRowSelection(
+                                selected = item.sourceAssetId in it.selectedIds,
+                                onToggle = { selection = selection.toggle(item.sourceAssetId) },
+                            )
+                        },
                         artwork = { CloudArtwork(song.title) },
+                        onMv = videoIdForSong(song.id)?.let { videoId -> ({ onVideoClick(videoId) }) },
                         metadata = {
-                            LibraryMetadataCell(song.artist, Modifier.weight(1.15f))
-                            LibraryQualityCell(song.quality, Modifier.weight(.62f))
-                            LibraryMetadataCell("已上传", Modifier.weight(.8f))
+                            LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                            LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                            LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                         },
                     )
                 }
-            }
+        }
+        if (selection.isActive) {
+            LibrarySelectionActionBar(
+                policy = CollectionSelectionPolicies.cloud,
+                selectedCount = selection.selectedCount,
+                onAction = { action ->
+                    when (action) {
+                        CollectionSelectionActionId.PlayNext -> onQueueNext(selectedSongs)
+                        CollectionSelectionActionId.AddTo -> PlaylistAddRequest.of(selectedSongs)?.let(onAddToPlaylist)
+                        else -> Unit
+                    }
+                    selection = selection.exit()
+                },
+            )
         }
     }
 }
@@ -396,9 +510,9 @@ private fun CloudUploadedSearchResults(
                     onOverflow = { onSongActionRequest(cloudSongActionRequest(song, it)) },
                     artwork = { CloudArtwork(song.title) },
                     metadata = {
-                        LibraryMetadataCell(song.artist, Modifier.weight(1.15f))
-                        LibraryQualityCell(song.quality, Modifier.weight(.62f))
-                        LibraryMetadataCell("已上传", Modifier.weight(.8f))
+                        LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                        LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                        LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                     },
                 )
             }
@@ -408,13 +522,24 @@ private fun CloudUploadedSearchResults(
 
 @Composable
 private fun CloudSongTableHeader() {
-    LibrarySongTableHeader {
-        LibraryTableHeaderCell("#", Modifier.width(52.dp))
-        LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-        LibraryTableHeaderCell("歌手", Modifier.weight(1.15f))
-        LibraryTableHeaderCell("音质", Modifier.weight(.62f))
-        LibraryTableHeaderCell("状态", Modifier.weight(.8f))
-        Spacer(Modifier.width(96.dp))
+    CanonicalCollectionSongTableHeader()
+}
+
+@Composable
+private fun CloudUploadResultBanner(result: CloudUploadResult, onDismiss: () -> Unit) {
+    KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.lg), Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "演示模式 · 本次新增 ${result.uploadedCount} 首 · 云盘当前共 ${result.totalMembershipCount} 首",
+                modifier = Modifier.weight(1f),
+                color = KcpTheme.colors.textPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(onClick = onDismiss) { Text("知道了") }
+        }
     }
 }
 
@@ -518,13 +643,12 @@ private fun CloudArtwork(title: String) {
 @Composable
 private fun CloudLoggedOutGate(onLogin: () -> Unit, modifier: Modifier) {
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xxl), Modifier.widthIn(max = 680.dp).fillMaxWidth()) {
-            Column(Modifier.padding(KcpSpacing.xl), verticalArrangement = Arrangement.spacedBy(KcpSpacing.md), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("登录后使用私人音乐云盘", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                Text("云盘是账号能力。登录前不会将未登录状态视为加载错误。", color = KcpTheme.colors.textSecondary)
-                Button(onClick = onLogin) { Text("登录") }
-            }
-        }
+        AccountCapabilityGate(
+            title = "登录后使用私人音乐云盘",
+            message = "云盘是账号能力。登录前不会将未登录状态视为加载错误。",
+            onLogin = onLogin,
+            modifier = Modifier.widthIn(max = 620.dp),
+        )
     }
 }
 

@@ -116,6 +116,7 @@ internal object MyDensity {
 @Composable
 fun LibraryScreen(
     sessionState: AccountSessionState,
+    musicSummary: MyMusicSummaryProjection,
     modifier: Modifier = Modifier,
     onProfileClick: () -> Unit = {},
     onMusicEntryClick: (AppDestination) -> Unit = {},
@@ -160,7 +161,7 @@ fun LibraryScreen(
                     }
                     item(key = "my-music-entries") {
                         MyMusicEntries(
-                            entries = FakeMyData.musicEntries,
+                            entries = musicSummary.entries,
                             onEntryClick = { entry -> onMusicEntryClick(entry.destination()) },
                         )
                     }
@@ -226,6 +227,7 @@ fun LibraryScreen(
                     }
                 } else {
                     loggedOutLibraryItems(
+                        musicEntries = musicSummary.entries,
                         onMusicEntryClick = { entry ->
                             when (val access = resolveMyCapability(sessionState, entry.capability())) {
                                 MyCapabilityAccess.Available -> onMusicEntryClick(entry.destination())

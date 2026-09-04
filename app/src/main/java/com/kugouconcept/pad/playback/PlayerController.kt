@@ -8,15 +8,45 @@ import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
 
-enum class RepeatMode {
-    ListRepeat,
-    SingleRepeat,
+enum class PlaybackMode(val displayLabel: String) {
+    Sequential("顺序播放"),
+    Shuffle("列表随机"),
+    SingleRepeat("单曲循环"),
+}
+
+fun playbackTraversalIndices(mode: PlaybackMode, queueSize: Int): List<Int> = when {
+    queueSize <= 0 -> emptyList()
+    mode != PlaybackMode.Shuffle || queueSize == 1 -> (0 until queueSize).toList()
+    else -> (0 until queueSize step 2).toList() + (1 until queueSize step 2).toList()
+}
+
+fun nextPlaybackQueueIndex(mode: PlaybackMode, currentIndex: Int, queueSize: Int): Int? {
+    val traversal = playbackTraversalIndices(mode, queueSize)
+    val cursor = traversal.indexOf(currentIndex)
+    return traversal.getOrNull(cursor + 1)
+}
+
+fun previousPlaybackQueueIndex(mode: PlaybackMode, currentIndex: Int, queueSize: Int): Int? {
+    val traversal = playbackTraversalIndices(mode, queueSize)
+    val cursor = traversal.indexOf(currentIndex)
+    return traversal.getOrNull(cursor - 1)
 }
 
 enum class PlaybackQualityAvailability {
     Current,
     Unknown,
 }
+
+/** Explicit provenance retained with each entry in the root playback queue. */
+enum class PlaybackQueueSource {
+    RemoteCatalog,
+    PrivateMusicCloud,
+}
+
+data class PlaybackQueueEntry(
+    val song: Song,
+    val source: PlaybackQueueSource,
+)
 
 data class PlaybackQualityCapability(
     val quality: AudioQuality,
@@ -52,11 +82,21 @@ data class PlayerUiState(
     val isPlaying: Boolean,
     val currentPositionMs: Long,
     val durationMs: Long,
-    val repeatMode: RepeatMode,
+    val playbackMode: PlaybackMode,
     val queue: List<Song>,
+    val queueEntries: List<PlaybackQueueEntry>,
     val currentQueueIndex: Int,
     val qualityInfo: PlaybackQualityInfo?,
 ) {
+    init {
+        require(queue.size == queueEntries.size && queue.indices.all { queue[it] == queueEntries[it].song }) {
+            "Playback queue songs and provenance entries must stay index-aligned"
+        }
+    }
+
+    val currentQueueSource: PlaybackQueueSource
+        get() = queueEntries.getOrNull(currentQueueIndex)?.source ?: PlaybackQueueSource.RemoteCatalog
+
     val progress: Float
         get() = if (durationMs > 0L) {
             (currentPositionMs.toDouble() / durationMs.toDouble())
@@ -67,17 +107,23 @@ data class PlayerUiState(
         }
 
     val hasPrevious: Boolean
-        get() = currentQueueIndex > 0
+        get() = previousPlaybackQueueIndex(playbackMode, currentQueueIndex, queueEntries.size) != null
 
     val hasNext: Boolean
-        get() = currentQueueIndex >= 0 && currentQueueIndex < queue.lastIndex
+        get() = nextPlaybackQueueIndex(playbackMode, currentQueueIndex, queueEntries.size) != null
 }
 
 interface PlayerController {
     val state: PlayerUiState
 
     fun playQueue(songs: List<Song>, startIndex: Int)
+    fun playQueueFromSource(
+        songs: List<Song>,
+        startIndex: Int,
+        source: PlaybackQueueSource,
+    )
     fun enqueueNext(songs: List<Song>)
+    fun enqueueNextFromSource(songs: List<Song>, source: PlaybackQueueSource)
     fun playQueueIndex(index: Int)
     fun removeQueueItem(index: Int)
     fun clearQueue()
@@ -86,7 +132,8 @@ interface PlayerController {
     fun seekTo(positionMs: Long)
     fun playPrevious()
     fun playNext()
-    fun cycleRepeatMode()
+    fun setPlaybackMode(mode: PlaybackMode)
+    fun cyclePlaybackMode()
 }
 
 @Stable
@@ -104,44 +151,62 @@ class FakePlayerController(
     override var state by mutableStateOf(
         playerStateFor(
             queue = queue,
+            queueEntries = queue.map { song -> PlaybackQueueEntry(song, PlaybackQueueSource.RemoteCatalog) },
             queueIndex = initialIndex,
             positionMs = initialPositionMs,
             isPlaying = initiallyPlaying && initialIndex >= 0,
-            repeatMode = RepeatMode.ListRepeat,
+            playbackMode = PlaybackMode.Sequential,
         ),
     )
         private set
 
     override fun playQueue(songs: List<Song>, startIndex: Int) {
+        playQueueFromSource(songs, startIndex, PlaybackQueueSource.RemoteCatalog)
+    }
+
+    override fun playQueueFromSource(
+        songs: List<Song>,
+        startIndex: Int,
+        source: PlaybackQueueSource,
+    ) {
         if (songs.isEmpty()) return
 
         val queue = songs.toList()
+        val queueEntries = queue.map { song -> PlaybackQueueEntry(song, source) }
         state = playerStateFor(
             queue = queue,
-            queueIndex = startIndex.coerceIn(queue.indices),
+            queueEntries = queueEntries,
+            queueIndex = startIndex.coerceIn(queueEntries.indices),
             positionMs = 0L,
             isPlaying = true,
-            repeatMode = state.repeatMode,
+            playbackMode = state.playbackMode,
         )
     }
 
     override fun enqueueNext(songs: List<Song>) {
-        val additions = songs.toList()
+        enqueueNextFromSource(songs, PlaybackQueueSource.RemoteCatalog)
+    }
+
+    override fun enqueueNextFromSource(songs: List<Song>, source: PlaybackQueueSource) {
+        val additions = songs.map { song -> PlaybackQueueEntry(song, source) }
         if (additions.isEmpty()) return
         if (state.currentSong == null) {
-            playQueue(additions, startIndex = 0)
+            playQueueFromSource(songs, startIndex = 0, source = source)
             return
         }
 
-        val insertIndex = (state.currentQueueIndex + 1).coerceAtMost(state.queue.size)
-        val updatedQueue = state.queue.toMutableList().apply {
+        val insertIndex = (state.currentQueueIndex + 1).coerceAtMost(state.queueEntries.size)
+        val updatedQueue = state.queueEntries.toMutableList().apply {
             addAll(insertIndex, additions)
         }
-        state = state.copy(queue = updatedQueue)
+        state = state.copy(
+            queue = updatedQueue.map(PlaybackQueueEntry::song),
+            queueEntries = updatedQueue,
+        )
     }
 
     override fun playQueueIndex(index: Int) {
-        if (index !in state.queue.indices) return
+        if (index !in state.queueEntries.indices) return
 
         if (index == state.currentQueueIndex) {
             state = state.copy(isPlaying = true)
@@ -150,24 +215,26 @@ class FakePlayerController(
 
         state = playerStateFor(
             queue = state.queue,
+            queueEntries = state.queueEntries,
             queueIndex = index,
             positionMs = 0L,
             isPlaying = true,
-            repeatMode = state.repeatMode,
+            playbackMode = state.playbackMode,
         )
     }
 
     override fun removeQueueItem(index: Int) {
-        if (index !in state.queue.indices) return
+        if (index !in state.queueEntries.indices) return
 
-        val updatedQueue = state.queue.toMutableList().apply { removeAt(index) }
+        val updatedQueue = state.queueEntries.toMutableList().apply { removeAt(index) }
         if (updatedQueue.isEmpty()) {
             state = playerStateFor(
                 queue = emptyList(),
+                queueEntries = emptyList(),
                 queueIndex = -1,
                 positionMs = 0L,
                 isPlaying = false,
-                repeatMode = state.repeatMode,
+                playbackMode = state.playbackMode,
             )
             return
         }
@@ -179,31 +246,33 @@ class FakePlayerController(
             else -> state.currentQueueIndex
         }
         state = playerStateFor(
-            queue = updatedQueue,
+            queue = updatedQueue.map(PlaybackQueueEntry::song),
+            queueEntries = updatedQueue,
             queueIndex = updatedCurrentIndex,
             positionMs = if (removedCurrentItem) 0L else state.currentPositionMs,
             isPlaying = state.isPlaying,
-            repeatMode = state.repeatMode,
+            playbackMode = state.playbackMode,
         )
     }
 
     override fun clearQueue() {
-        if (state.queue.isEmpty()) return
+        if (state.queueEntries.isEmpty()) return
 
         state = playerStateFor(
             queue = emptyList(),
+            queueEntries = emptyList(),
             queueIndex = -1,
             positionMs = 0L,
             isPlaying = false,
-            repeatMode = state.repeatMode,
+            playbackMode = state.playbackMode,
         )
     }
 
     override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        if (fromIndex !in state.queue.indices || toIndex !in state.queue.indices) return
+        if (fromIndex !in state.queueEntries.indices || toIndex !in state.queueEntries.indices) return
         if (fromIndex == toIndex) return
 
-        val updatedQueue = state.queue.toMutableList().apply {
+        val updatedQueue = state.queueEntries.toMutableList().apply {
             add(toIndex, removeAt(fromIndex))
         }
         val updatedCurrentIndex = when {
@@ -217,11 +286,12 @@ class FakePlayerController(
             else -> state.currentQueueIndex
         }
         state = playerStateFor(
-            queue = updatedQueue,
+            queue = updatedQueue.map(PlaybackQueueEntry::song),
+            queueEntries = updatedQueue,
             queueIndex = updatedCurrentIndex,
             positionMs = state.currentPositionMs,
             isPlaying = state.isPlaying,
-            repeatMode = state.repeatMode,
+            playbackMode = state.playbackMode,
         )
     }
 
@@ -236,32 +306,47 @@ class FakePlayerController(
     }
 
     override fun playPrevious() {
-        if (!state.hasPrevious) return
+        val previousIndex = previousPlaybackQueueIndex(
+            mode = state.playbackMode,
+            currentIndex = state.currentQueueIndex,
+            queueSize = state.queueEntries.size,
+        ) ?: return
         state = playerStateFor(
             queue = state.queue,
-            queueIndex = state.currentQueueIndex - 1,
+            queueEntries = state.queueEntries,
+            queueIndex = previousIndex,
             positionMs = 0L,
             isPlaying = state.isPlaying,
-            repeatMode = state.repeatMode,
+            playbackMode = state.playbackMode,
         )
     }
 
     override fun playNext() {
-        if (!state.hasNext) return
+        val nextIndex = nextPlaybackQueueIndex(
+            mode = state.playbackMode,
+            currentIndex = state.currentQueueIndex,
+            queueSize = state.queueEntries.size,
+        ) ?: return
         state = playerStateFor(
             queue = state.queue,
-            queueIndex = state.currentQueueIndex + 1,
+            queueEntries = state.queueEntries,
+            queueIndex = nextIndex,
             positionMs = 0L,
             isPlaying = state.isPlaying,
-            repeatMode = state.repeatMode,
+            playbackMode = state.playbackMode,
         )
     }
 
-    override fun cycleRepeatMode() {
+    override fun setPlaybackMode(mode: PlaybackMode) {
+        state = state.copy(playbackMode = mode)
+    }
+
+    override fun cyclePlaybackMode() {
         state = state.copy(
-            repeatMode = when (state.repeatMode) {
-                RepeatMode.ListRepeat -> RepeatMode.SingleRepeat
-                RepeatMode.SingleRepeat -> RepeatMode.ListRepeat
+            playbackMode = when (state.playbackMode) {
+                PlaybackMode.Sequential -> PlaybackMode.Shuffle
+                PlaybackMode.Shuffle -> PlaybackMode.SingleRepeat
+                PlaybackMode.SingleRepeat -> PlaybackMode.Sequential
             },
         )
     }
@@ -269,20 +354,22 @@ class FakePlayerController(
     private companion object {
         fun playerStateFor(
             queue: List<Song>,
+            queueEntries: List<PlaybackQueueEntry>,
             queueIndex: Int,
             positionMs: Long,
             isPlaying: Boolean,
-            repeatMode: RepeatMode,
+            playbackMode: PlaybackMode,
         ): PlayerUiState {
-            val song = queue.getOrNull(queueIndex)
+            val song = queueEntries.getOrNull(queueIndex)?.song
             val durationMs = song?.durationMs?.coerceAtLeast(0L) ?: 0L
             return PlayerUiState(
                 currentSong = song,
                 isPlaying = isPlaying,
                 currentPositionMs = positionMs.coerceIn(0L, durationMs),
                 durationMs = durationMs,
-                repeatMode = repeatMode,
+                playbackMode = playbackMode,
                 queue = queue,
+                queueEntries = queueEntries,
                 currentQueueIndex = queueIndex,
                 qualityInfo = song?.let(PlaybackQualityInfo::forSong),
             )

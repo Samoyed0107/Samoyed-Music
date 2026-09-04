@@ -1,10 +1,13 @@
 package com.kugouconcept.pad.feature.profile
 
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
+import com.kugouconcept.pad.core.model.FakeMusicData
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.feature.account.session.AccountCapability
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.library.FakeMyData
+import com.kugouconcept.pad.feature.playlist.PlaylistAddRequest
+import com.kugouconcept.pad.feature.playlist.defaultStage1PlaylistLibraryState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -44,13 +47,20 @@ class ProfileClosureTest {
     }
 
     @Test
-    fun publicPlaylistsAreOnlyAProjectionOfCanonicalPlaylistIds() {
-        assertEquals(Stage1ProfileData.publicPlaylistIds.size, Stage1ProfileData.publicPlaylists.size)
-        Stage1ProfileData.publicPlaylists.forEach { playlist ->
-            assertSame(FakePlaylistCatalog.playlist(playlist.id), playlist)
+    fun publicPlaylistsProjectCanonicalIdsAndCurrentRootMembershipCounts() {
+        Stage1ProfileData.publicPlaylistIds.forEach { playlistId ->
+            val playlist = requireNotNull(FakePlaylistCatalog.playlist(playlistId))
             assertEquals("playlist/${playlist.id}", profilePlaylistRoute(playlist))
             assertFalse(profilePlaylistRoute(playlist).startsWith("profile/playlist/"))
         }
+
+        val library = defaultStage1PlaylistLibraryState()
+        assertEquals(Stage1ProfileData.publicPlaylistIds, profilePublicPlaylists(library).map { it.id })
+        val playlistId = Stage1ProfileData.publicPlaylistIds.first()
+        val beforeCount = requireNotNull(profilePublicPlaylists(library).first { it.id == playlistId }.songCount)
+        library.addToPlaylists(PlaylistAddRequest.single(FakeMusicData.songs.first()), listOf(playlistId))
+        val after = profilePublicPlaylists(library).first { it.id == playlistId }
+        assertEquals(beforeCount + 1, after.songCount)
     }
 
     @Test

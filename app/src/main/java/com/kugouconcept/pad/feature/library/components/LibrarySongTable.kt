@@ -51,6 +51,66 @@ data class LibrarySongRowSelection(
     val onToggle: () -> Unit,
 )
 
+enum class CanonicalCollectionSongField {
+    IndexOrPlayState,
+    SongIdentity,
+    Artist,
+    Quality,
+    Duration,
+    Mv,
+    Overflow,
+}
+
+object CanonicalSongColumnMetrics {
+    val indexWidth = LibraryDensity.indexColumnWidth
+    const val titleWeight = 2.2f
+    const val artistWeight = 1.2f
+    const val qualityWeight = .72f
+    const val durationWeight = .72f
+    val actionWidth = LibraryDensity.actionsColumnWidth
+}
+
+enum class CanonicalSongColumnMode { Narrow, Expanded }
+
+data class CanonicalSongColumnPolicy(
+    val mode: CanonicalSongColumnMode,
+    val showArtistColumn: Boolean,
+    val showQualityColumn: Boolean,
+    val showDurationColumn: Boolean,
+) {
+    val showQualityInTitle: Boolean get() = !showQualityColumn
+}
+
+val canonicalExpandedSongColumnPolicy = CanonicalSongColumnPolicy(
+    mode = CanonicalSongColumnMode.Expanded,
+    showArtistColumn = true,
+    showQualityColumn = true,
+    showDurationColumn = true,
+)
+
+fun canonicalResponsiveSongColumnPolicy(widthDp: Float): CanonicalSongColumnPolicy =
+    if (widthDp >= 720f) {
+        canonicalExpandedSongColumnPolicy
+    } else {
+        CanonicalSongColumnPolicy(
+            mode = CanonicalSongColumnMode.Narrow,
+            showArtistColumn = true,
+            showQualityColumn = false,
+            showDurationColumn = true,
+        )
+    }
+
+/** Semantic field policy shared by ordinary collection-song surfaces. */
+fun canonicalCollectionSongFields(hasMv: Boolean): List<CanonicalCollectionSongField> = buildList {
+    add(CanonicalCollectionSongField.IndexOrPlayState)
+    add(CanonicalCollectionSongField.SongIdentity)
+    add(CanonicalCollectionSongField.Artist)
+    add(CanonicalCollectionSongField.Quality)
+    add(CanonicalCollectionSongField.Duration)
+    if (hasMv) add(CanonicalCollectionSongField.Mv)
+    add(CanonicalCollectionSongField.Overflow)
+}
+
 enum class LibrarySongRowTarget {
     Body,
     Mv,
@@ -100,6 +160,32 @@ fun LibrarySongTableHeader(
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
+}
+
+@Composable
+fun CanonicalCollectionSongTableHeader(modifier: Modifier = Modifier) {
+    ResponsiveCanonicalCollectionSongTableHeader(canonicalExpandedSongColumnPolicy, modifier)
+}
+
+@Composable
+fun ResponsiveCanonicalCollectionSongTableHeader(
+    policy: CanonicalSongColumnPolicy,
+    modifier: Modifier = Modifier,
+) {
+    LibrarySongTableHeader(modifier) {
+        LibraryTableHeaderCell("#", Modifier.width(CanonicalSongColumnMetrics.indexWidth))
+        LibraryTableHeaderCell("歌曲", Modifier.weight(CanonicalSongColumnMetrics.titleWeight))
+        if (policy.showArtistColumn) {
+            LibraryTableHeaderCell("歌手", Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+        }
+        if (policy.showQualityColumn) {
+            LibraryTableHeaderCell("音质", Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+        }
+        if (policy.showDurationColumn) {
+            LibraryTableHeaderCell("时长", Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
+        }
+        LibraryTableHeaderCell("操作", Modifier.width(CanonicalSongColumnMetrics.actionWidth))
+    }
 }
 
 @Composable

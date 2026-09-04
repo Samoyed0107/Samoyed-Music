@@ -1,14 +1,18 @@
 package com.kugouconcept.pad.feature.recent
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.kugouconcept.pad.core.design.KcpSpacing
+import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.PlaylistSummary
 import com.kugouconcept.pad.feature.library.components.LibraryAlbumBrowseRow
 import com.kugouconcept.pad.feature.library.components.LibraryBrowseCount
@@ -21,15 +25,21 @@ internal fun RecentBrowseContent(
     onPlaylistSelected: (PlaylistSummary) -> Unit,
     onAlbumSelected: ((RecentAlbumEntry) -> Unit)?,
     onVideoSelected: ((RecentVideoEntry) -> Unit)?,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
+        item("recent-header") { header() }
+        stickyHeader("recent-categories") {
+            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
+        }
         when (category) {
             RecentPlaybackCategory.Playlists -> {
-                item { LibraryBrowseCount("${FakeRecentPlaybackData.approvedPlaylistCount}个歌单") }
+                item { LibraryBrowseCount("${FakeRecentPlaybackData.playlistCount}个歌单") }
                 items(
                     FakeRecentPlaybackData.playlistEntries,
                     key = RecentPlaylistEntry::historyEntryId,
@@ -45,7 +55,7 @@ internal fun RecentBrowseContent(
             }
 
             RecentPlaybackCategory.Albums -> {
-                item { LibraryBrowseCount("${FakeRecentPlaybackData.approvedAlbumCount}张专辑") }
+                item { LibraryBrowseCount("${FakeRecentPlaybackData.albumCount}张专辑") }
                 items(FakeRecentPlaybackData.albumEntries, key = RecentAlbumEntry::id) { album ->
                     LibraryAlbumBrowseRow(
                         title = album.title,
@@ -58,7 +68,7 @@ internal fun RecentBrowseContent(
             }
 
             RecentPlaybackCategory.Videos -> {
-                item { LibraryBrowseCount("${FakeRecentPlaybackData.approvedVideoCount}个视频") }
+                item { LibraryBrowseCount("${FakeRecentPlaybackData.videoCount}个视频") }
                 items(FakeRecentPlaybackData.videoEntries, key = RecentVideoEntry::id) { video ->
                     LibraryVideoBrowseRow(
                         title = video.title,

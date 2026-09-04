@@ -46,6 +46,7 @@ import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.account.session.LoginRequest
 
 internal fun LazyListScope.loggedOutLibraryItems(
+    musicEntries: List<MyMusicEntry>,
     onMusicEntryClick: (MyMusicEntry) -> Unit,
     onListeningRankClick: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
@@ -62,7 +63,7 @@ internal fun LazyListScope.loggedOutLibraryItems(
     }
     item(key = "my-logged-out-music-entries") {
         MyMusicEntries(
-            entries = FakeMyData.musicEntries,
+            entries = musicEntries,
             onEntryClick = onMusicEntryClick,
             loggedOut = true,
         )

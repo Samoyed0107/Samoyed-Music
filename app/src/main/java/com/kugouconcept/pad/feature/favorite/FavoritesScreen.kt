@@ -1,5 +1,6 @@
 package com.kugouconcept.pad.feature.favorite
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,6 +33,8 @@ import com.kugouconcept.pad.feature.localmusic.Stage1BatchDownloadConfirmation
 import com.kugouconcept.pad.feature.localmusic.Stage1DownloadPlan
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
+import com.kugouconcept.pad.feature.library.components.CanonicalSongColumnMetrics
+import com.kugouconcept.pad.feature.library.components.CanonicalSongColumnPolicy
 import com.kugouconcept.pad.feature.library.components.LibraryCategoryTabs
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionBackHandler
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionSearchActivity
@@ -42,16 +46,17 @@ import com.kugouconcept.pad.feature.library.components.LibraryIconGraphic
 import com.kugouconcept.pad.feature.library.components.LibraryListToolbar
 import com.kugouconcept.pad.feature.library.components.LibraryMetadataCell
 import com.kugouconcept.pad.feature.library.components.LibraryQualityBadge
+import com.kugouconcept.pad.feature.library.components.LibraryQualityCell
 import com.kugouconcept.pad.feature.library.components.LibraryScopedSearchBar
 import com.kugouconcept.pad.feature.library.components.LibrarySelectionActionBar
 import com.kugouconcept.pad.feature.library.components.LibrarySelectionHeader
 import com.kugouconcept.pad.feature.library.components.LibrarySongRow
 import com.kugouconcept.pad.feature.library.components.LibrarySongRowSelection
-import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
+import com.kugouconcept.pad.feature.library.components.ResponsiveCanonicalCollectionSongTableHeader
 import com.kugouconcept.pad.feature.library.components.LibrarySortPicker
-import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
 import com.kugouconcept.pad.feature.library.components.LibraryToolbarAction
 import com.kugouconcept.pad.feature.library.components.collectionPickerPresentation
+import com.kugouconcept.pad.feature.library.components.canonicalResponsiveSongColumnPolicy
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
 import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 import com.kugouconcept.pad.playback.PlayerUiState
@@ -128,7 +133,7 @@ fun FavoritesScreen(
     Box(modifier = modifier.fillMaxSize()) {
         FavoritesBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
-            Column(Modifier.fillMaxSize().padding(top = KcpSpacing.xs)) {
+            val header: @Composable () -> Unit = {
                 FavoritesHeader(
                     selectedCollection = state.selectedCollection,
                     onCollectionSelected = { collection ->
@@ -138,6 +143,8 @@ fun FavoritesScreen(
                     },
                     onBack = onBack,
                 )
+            }
+            val categoryTabs: @Composable () -> Unit = {
                 LibraryCategoryTabs(
                     items = FavoriteContentCategory.entries,
                     selectedItem = state.selectedCategory,
@@ -149,16 +156,19 @@ fun FavoritesScreen(
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),
                 )
-                when {
-                    state.selectedCollection == FavoriteCollectionSegment.Purchased -> {
-                        PurchasedCollectionEmptyState(
-                            category = state.selectedCategory,
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                        )
-                    }
+            }
+            when {
+                state.selectedCollection == FavoriteCollectionSegment.Purchased -> {
+                    FavoritePurchasedContent(
+                        category = state.selectedCategory,
+                        header = header,
+                        categoryTabs = categoryTabs,
+                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
+                    )
+                }
 
-                    state.selectedCategory == FavoriteContentCategory.Songs -> {
-                        FavoriteSongsContent(
+                state.selectedCategory == FavoriteContentCategory.Songs -> {
+                    FavoriteSongsContent(
                             state = songsState,
                             songs = favoriteState.favoriteSongs,
                             playerState = playerState,
@@ -174,21 +184,24 @@ fun FavoritesScreen(
                                 FakeEntityDetailCatalog.video(videoId)?.let { onVideoSelected?.invoke(it.asFavoriteVideo()) }
                             },
                             onAddToPlaylist = onAddToPlaylist,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    else -> FavoriteBrowseContent(
-                        category = state.selectedCategory,
-                        artists = favoriteState.favoriteArtists,
-                        albums = favoriteState.favoriteAlbums,
-                        videos = favoriteState.favoriteVideos,
-                        onArtistSelected = onArtistSelected,
-                        onAlbumSelected = onAlbumSelected,
-                        onVideoSelected = onVideoSelected,
-                        modifier = Modifier.weight(1f),
+                        header = header,
+                        categoryTabs = categoryTabs,
+                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
                     )
                 }
+
+                else -> FavoriteBrowseContent(
+                    category = state.selectedCategory,
+                    artists = favoriteState.favoriteArtists,
+                    albums = favoriteState.favoriteAlbums,
+                    videos = favoriteState.favoriteVideos,
+                    onArtistSelected = onArtistSelected,
+                    onAlbumSelected = onAlbumSelected,
+                    onVideoSelected = onVideoSelected,
+                    header = header,
+                    categoryTabs = categoryTabs,
+                    modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
+                )
             }
         }
     }
@@ -209,6 +222,8 @@ private fun FavoriteSongsContent(
     downloadLibrary: Stage1DownloadLibraryState,
     onVideoClick: (String) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
@@ -233,22 +248,28 @@ private fun FavoriteSongsContent(
             )
         }
 
+        val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
         Column(Modifier.fillMaxSize()) {
-            when {
-                state.search.isActive -> LibraryScopedSearchBar(
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                item("favorites-header") { header() }
+                stickyHeader("favorites-song-controls") {
+                    Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
+                        categoryTabs()
+                        when {
+                            state.search.isActive -> LibraryScopedSearchBar(
                     state = state.search,
                     onQueryChange = { onStateChange(state.updateSearchQuery(it)) },
                     onCancel = { onStateChange(state.cancelSearch()) },
                 )
 
-                state.selection.isActive -> LibrarySelectionHeader(
+                            state.selection.isActive -> LibrarySelectionHeader(
                     selectedCount = state.selection.selectedCount,
                     allSelected = state.selection.isAllSelected(sortedSongs.map(Song::id)),
                     onToggleAll = { onStateChange(state.toggleSelectAll(songs)) },
                     onDone = { onStateChange(state.exitSelection()) },
                 )
 
-                else -> LibraryListToolbar(
+                            else -> LibraryListToolbar(
                     songCount = songs.size,
                     onPlayAll = {
                         displayedSongs.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
@@ -279,33 +300,40 @@ private fun FavoriteSongsContent(
                         }),
                     ),
                     playAllContentDescription = "播放全部收藏歌曲",
-                )
-            }
+                            )
+                        }
+                        ResponsiveCanonicalCollectionSongTableHeader(columnPolicy)
+                    }
+                }
+                when {
+                    songs.isEmpty() -> item("favorites-empty") {
+                        LibraryEmptyState(
+                            title = "暂无收藏的歌曲",
+                            message = "收藏歌曲后会显示在这里",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
-            when {
-                songs.isEmpty() -> LibraryEmptyState(
-                    title = "暂无收藏的歌曲",
-                    message = "收藏歌曲后会显示在这里",
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
+                    results.isExplicitNoResult -> item("favorites-no-results") {
+                        com.kugouconcept.pad.feature.library.components.LibrarySearchNoResults(
+                            query = results.query,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
-                results.isExplicitNoResult -> com.kugouconcept.pad.feature.library.components.LibrarySearchNoResults(
-                    query = results.query,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
-
-                else -> FavoriteSongRows(
-                    state = state,
-                    searchResults = results,
-                    displayedSongs = displayedSongs,
-                    playerState = playerState,
-                    onStateChange = onStateChange,
-                    onPlayQueue = onPlayQueue,
-                    onPlayPause = onPlayPause,
-                    onSongActionRequest = onSongActionRequest,
-                    onVideoClick = onVideoClick,
-                    modifier = Modifier.weight(1f),
-                )
+                    else -> favoriteSongRows(
+                        state = state,
+                        searchResults = results,
+                        displayedSongs = displayedSongs,
+                        playerState = playerState,
+                        columnPolicy = columnPolicy,
+                        onStateChange = onStateChange,
+                        onPlayQueue = onPlayQueue,
+                        onPlayPause = onPlayPause,
+                        onSongActionRequest = onSongActionRequest,
+                        onVideoClick = onVideoClick,
+                    )
+                }
             }
 
             if (state.selection.isActive) {
@@ -338,31 +366,36 @@ private fun FavoriteSongsContent(
 }
 
 @Composable
-private fun FavoriteSongRows(
+private fun FavoritePurchasedContent(
+    category: FavoriteContentCategory,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(modifier) {
+        item("favorites-header") { header() }
+        stickyHeader("favorites-categories") {
+            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
+        }
+        item("favorites-purchased-empty") {
+            PurchasedCollectionEmptyState(category = category, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+private fun LazyListScope.favoriteSongRows(
     state: FavoriteSongsCollectionState,
     searchResults: com.kugouconcept.pad.feature.library.components.CollectionSearchResults<Song>,
     displayedSongs: List<Song>,
     playerState: PlayerUiState,
+    columnPolicy: CanonicalSongColumnPolicy,
     onStateChange: (FavoriteSongsCollectionState) -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val showArtist = maxWidth >= 760.dp
-        val showDuration = maxWidth >= 620.dp
-        Column(Modifier.fillMaxSize()) {
-            LibrarySongTableHeader {
-                LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
-                LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-                if (showArtist) LibraryTableHeaderCell("歌手", Modifier.weight(1.35f))
-                if (showDuration) LibraryTableHeaderCell("时长", Modifier.width(92.dp))
-                LibraryTableHeaderCell("操作", Modifier.width(LibraryDensity.actionsColumnWidth))
-            }
-            LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(displayedSongs, key = { _, song -> song.id }) { index, song ->
+    itemsIndexed(displayedSongs, key = { _, song -> song.id }) { index, song ->
                     val playback = favoriteSongPlaybackState(song, playerState)
                     val result = searchResults.items.first { it.item.id == song.id }
                     LibrarySongRow(
@@ -399,25 +432,30 @@ private fun FavoriteSongRows(
                             )
                         },
                         artwork = { FavoriteArtwork(song) },
-                        titleTrailing = { LibraryQualityBadge(song.quality) },
+                        titleTrailing = {
+                            if (columnPolicy.showQualityInTitle) LibraryQualityBadge(song.quality)
+                        },
                         metadata = {
-                            if (showArtist) {
+                            if (columnPolicy.showArtistColumn) {
                                 LibraryHighlightedMatchText(
                                     text = song.artist,
                                     matchRanges = result.artistMatchRanges,
-                                    modifier = Modifier.weight(1.35f).padding(horizontal = KcpSpacing.xs),
+                                    modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                     color = KcpTheme.colors.textSecondary,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
-                            if (showDuration) {
-                                LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.width(92.dp))
+                            if (columnPolicy.showQualityColumn) {
+                                LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                            }
+                            if (columnPolicy.showDurationColumn) {
+                                LibraryMetadataCell(
+                                    formatLibraryDuration(song.durationMs),
+                                    Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
+                                )
                             }
                         },
                     )
-                }
-            }
-        }
     }
 }
 

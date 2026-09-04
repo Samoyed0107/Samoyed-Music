@@ -209,19 +209,6 @@ private fun SearchResultsActionRow(
             }
         }
         val rightContent: @Composable () -> Unit = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-            ) {
-                PassiveResultControl(
-                    label = "默认排序",
-                    glyph = SearchResultGlyph.Sort,
-                )
-                PassiveResultControl(
-                    label = "音质筛选",
-                    glyph = SearchResultGlyph.Filter,
-                )
-            }
         }
 
         if (compact) {

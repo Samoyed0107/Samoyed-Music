@@ -1,6 +1,10 @@
 package com.kugouconcept.pad.feature.recent
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.FakePlaylistCatalog
@@ -55,14 +59,32 @@ data class RecentAlbumEntry(
 
 typealias RecentVideoEntry = VideoEntity
 
+@Stable
+class Stage1RecentPlaybackHistoryState(
+    initialEntries: List<RecentSongEntry>,
+) {
+    var entries by mutableStateOf(
+        initialEntries.distinctBy(RecentSongEntry::historyEntryId),
+    )
+        private set
+
+    fun removeHistoryEntries(historyEntryIds: Collection<String>): Int {
+        val removedIds = historyEntryIds.toSet()
+        if (removedIds.isEmpty()) return 0
+        val remaining = entries.filterNot { it.historyEntryId in removedIds }
+        val removedCount = entries.size - remaining.size
+        if (removedCount > 0) entries = remaining
+        return removedCount
+    }
+}
+
+fun defaultStage1RecentPlaybackHistoryState(): Stage1RecentPlaybackHistoryState =
+    Stage1RecentPlaybackHistoryState(FakeRecentPlaybackData.songEntries)
+
 object FakeRecentPlaybackData {
     const val pageTitle = "最近播放"
     const val emptySongsTitle = "暂无最近播放"
     const val emptySongsMessage = "播放过的歌曲会出现在这里"
-    const val approvedPlaylistCount = 35
-    const val approvedAlbumCount = 4
-    const val approvedVideoCount = 24
-
     val source = RecentPlaybackSource.CurrentDevicePlaybackHistory
     val categories = RecentPlaybackCategory.entries
 
@@ -161,6 +183,10 @@ object FakeRecentPlaybackData {
         recentVideo("recent-video-fairy-tale", "童话镇 (Live)", "陈一发儿", "recent-video-artwork-07", emptyList(), VideoQuality.P720),
         recentVideo("recent-video-love-heaven", "假如爱有天意", "李健", "recent-video-artwork-08", emptyList(), VideoQuality.P720, VideoQuality.P1080),
     )
+
+    val playlistCount: Int get() = playlistEntries.size
+    val albumCount: Int get() = albumEntries.size
+    val videoCount: Int get() = videoEntries.size
 
     init {
         check(playlistEntries.map(RecentPlaylistEntry::historyEntryId).distinct().size == playlistEntries.size)

@@ -37,6 +37,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -86,6 +90,7 @@ fun ImmersiveLyricsScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .broadPlayerDismissGesture(onDismissPlayer)
             .background(KcpTheme.colors.background),
     ) {
         if (palette != null) {
@@ -223,15 +228,22 @@ private fun ImmersiveLyricsHeader(
 }
 
 @Composable
-private fun ImmersiveLyricBody(
+internal fun ImmersiveLyricBody(
     content: LyricsContent,
     playbackPositionMs: Long,
     visibleLineCount: Int,
     isNarrow: Boolean,
     lyricTypography: PageLyricsTypographyPreference,
     onSeek: (Long) -> Unit,
+    isStandardPlayer: Boolean = false,
+    onOrdinaryTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val interactiveModifier = if (onOrdinaryTap == null) {
+        modifier
+    } else {
+        modifier.standardLyricAreaTapGesture(onOrdinaryTap)
+    }
     when (content) {
         is LyricsContent.Timed -> TimedImmersiveLyrics(
             content,
@@ -240,10 +252,35 @@ private fun ImmersiveLyricBody(
             isNarrow,
             lyricTypography,
             onSeek,
-            modifier,
+            isStandardPlayer,
+            interactiveModifier,
         )
-        is LyricsContent.PlainText -> PlainTextImmersiveLyrics(content, isNarrow, lyricTypography, modifier)
-        LyricsContent.None -> EmptyImmersiveLyrics("暂无歌词", modifier)
+        is LyricsContent.PlainText -> PlainTextImmersiveLyrics(content, isNarrow, lyricTypography, interactiveModifier)
+        LyricsContent.None -> EmptyImmersiveLyrics("暂无歌词", interactiveModifier)
+    }
+}
+
+private fun Modifier.standardLyricAreaTapGesture(onOrdinaryTap: () -> Unit): Modifier = pointerInput(onOrdinaryTap) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var maximumMovementPx = 0f
+        var childConsumed = down.isConsumed
+        var pressed = true
+        while (pressed) {
+            val event = awaitPointerEvent(PointerEventPass.Final)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            maximumMovementPx = maxOf(maximumMovementPx, (change.position - down.position).getDistance())
+            childConsumed = childConsumed || change.isConsumed
+            pressed = change.pressed
+        }
+        dispatchStandardLyricAreaGesture(
+            result = resolveStandardLyricAreaGesture(
+                movementDp = maximumMovementPx / density,
+                childConsumedGesture = childConsumed,
+                touchSlopDp = viewConfiguration.touchSlop / density,
+            ),
+            onOpenImmersive = onOrdinaryTap,
+        )
     }
 }
 
@@ -255,6 +292,7 @@ private fun TimedImmersiveLyrics(
     isNarrow: Boolean,
     lyricTypography: PageLyricsTypographyPreference,
     onSeek: (Long) -> Unit,
+    isStandardPlayer: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -298,7 +336,7 @@ private fun TimedImmersiveLyrics(
     }
 
     BoxWithConstraints(modifier) {
-        val lineSlotHeight = (maxHeight / visibleLineCount).coerceAtLeast(56.dp)
+        val lineSlotHeight = (maxHeight / visibleLineCount).coerceAtLeast(if (isStandardPlayer) 48.dp else 56.dp)
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -322,6 +360,7 @@ private fun TimedImmersiveLyrics(
                     isNarrow = isNarrow,
                     lyricTypography = lyricTypography,
                     minimumHeight = lineSlotHeight,
+                    isStandardPlayer = isStandardPlayer,
                     onCandidateActivated = {
                         val request = browseSession.activateCandidate(lyrics) ?: return@TimedLyricRow
                         onSeek(request.positionMs)
@@ -357,6 +396,7 @@ private fun TimedLyricRow(
     isNarrow: Boolean,
     lyricTypography: PageLyricsTypographyPreference,
     minimumHeight: Dp,
+    isStandardPlayer: Boolean,
     onCandidateActivated: () -> Unit,
 ) {
     val lineColor = when {
@@ -385,13 +425,13 @@ private fun TimedLyricRow(
                 text = line.text,
                 style = (if (isCurrent || isCandidate) {
                     KcpTheme.lyricTypography.currentLine.copy(
-                        fontSize = if (isNarrow) 30.sp else 40.sp,
-                        lineHeight = if (isNarrow) 38.sp else 50.sp,
+                        fontSize = if (isStandardPlayer) 26.sp else if (isNarrow) 30.sp else 40.sp,
+                        lineHeight = if (isStandardPlayer) 34.sp else if (isNarrow) 38.sp else 50.sp,
                     )
                 } else {
                     KcpTheme.lyricTypography.surroundingLine.copy(
-                        fontSize = if (isNarrow) 17.sp else 21.sp,
-                        lineHeight = if (isNarrow) 23.sp else 29.sp,
+                        fontSize = if (isStandardPlayer) 16.sp else if (isNarrow) 17.sp else 21.sp,
+                        lineHeight = if (isStandardPlayer) 22.sp else if (isNarrow) 23.sp else 29.sp,
                     )
                 }).withPageLyricsTypography(lyricTypography),
                 color = lineColor,

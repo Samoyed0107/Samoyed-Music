@@ -1,11 +1,20 @@
 package com.kugouconcept.pad.feature.search
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchUiStateTest {
+    @Test
+    fun stage1SongResultsDoNotExposeUnimplementedSortOrQualityFilters() {
+        val source = File("src/main/java/com/kugouconcept/pad/feature/search/SearchResultsSongs.kt").readText()
+
+        assertFalse(source.contains("默认排序"))
+        assertFalse(source.contains("音质筛选"))
+    }
+
     @Test
     fun blankAndWhitespaceQueries_useInitialState() {
         assertEquals(SearchContentState.Initial, searchContentStateFor(""))

@@ -32,6 +32,51 @@ data class MyMusicEntry(
     val artworkStyle: MyArtworkStyle,
 )
 
+data class MyMusicSummaryProjection(
+    val favoriteSongCount: Int,
+    val recentSongCount: Int,
+    val localTrackCount: Int,
+    val cloudUploadedCount: Int,
+) {
+    init {
+        require(favoriteSongCount >= 0)
+        require(recentSongCount >= 0)
+        require(localTrackCount >= 0)
+        require(cloudUploadedCount >= 0)
+    }
+
+    val entries: List<MyMusicEntry> = listOf(
+        MyMusicEntry(
+            id = "favorites",
+            title = "收藏",
+            countLabel = "${favoriteSongCount}首",
+            source = MyMusicSource.AccountCollection,
+            artworkStyle = MyArtworkStyle.CloudDay,
+        ),
+        MyMusicEntry(
+            id = "recent",
+            title = "最近",
+            countLabel = "本设备 · ${recentSongCount}首",
+            source = MyMusicSource.DevicePlaybackHistory,
+            artworkStyle = MyArtworkStyle.Sunset,
+        ),
+        MyMusicEntry(
+            id = "local",
+            title = "本地",
+            countLabel = "本设备 · ${localTrackCount}首",
+            source = MyMusicSource.DeviceLocalMedia,
+            artworkStyle = MyArtworkStyle.Glacier,
+        ),
+        MyMusicEntry(
+            id = "cloud",
+            title = "云盘",
+            countLabel = "${cloudUploadedCount}首",
+            source = MyMusicSource.AccountPrivateCloud,
+            artworkStyle = MyArtworkStyle.Sky,
+        ),
+    )
+}
+
 data class ListeningRankSummary(
     val title: String,
     val summary: String,
@@ -42,37 +87,6 @@ object FakeMyData {
         nickname = "夜雨听风",
         levelLabel = "Lv.6",
         vipLabel = "VIP",
-    )
-
-    val musicEntries = listOf(
-        MyMusicEntry(
-            id = "favorites",
-            title = "收藏",
-            countLabel = "128首",
-            source = MyMusicSource.AccountCollection,
-            artworkStyle = MyArtworkStyle.CloudDay,
-        ),
-        MyMusicEntry(
-            id = "recent",
-            title = "最近",
-            countLabel = "本设备 · 246首",
-            source = MyMusicSource.DevicePlaybackHistory,
-            artworkStyle = MyArtworkStyle.Sunset,
-        ),
-        MyMusicEntry(
-            id = "local",
-            title = "本地",
-            countLabel = "本设备 · 86首",
-            source = MyMusicSource.DeviceLocalMedia,
-            artworkStyle = MyArtworkStyle.Glacier,
-        ),
-        MyMusicEntry(
-            id = "cloud",
-            title = "云盘",
-            countLabel = "42首",
-            source = MyMusicSource.AccountPrivateCloud,
-            artworkStyle = MyArtworkStyle.Sky,
-        ),
     )
 
     val listeningRank = ListeningRankSummary(

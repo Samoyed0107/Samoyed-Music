@@ -91,13 +91,4 @@ internal fun DetailNotice(text: String?) {
 }
 
 @Composable
-internal fun DetailSongTableHeader(showAlbum: Boolean = true) {
-    LibrarySongTableHeader {
-        LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
-        LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-        LibraryTableHeaderCell("歌手", Modifier.weight(1.2f))
-        if (showAlbum) LibraryTableHeaderCell("专辑", Modifier.weight(1.5f))
-        LibraryTableHeaderCell("时长", Modifier.weight(.72f))
-        LibraryTableHeaderCell("操作", Modifier.width(LibraryDensity.actionsColumnWidth))
-    }
-}
+internal fun DetailSongTableHeader() = CanonicalCollectionSongTableHeader()

@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +33,10 @@ import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
 import com.kugouconcept.pad.feature.localmusic.Stage1BatchDownloadConfirmation
 import com.kugouconcept.pad.feature.localmusic.Stage1DownloadPlan
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.library.components.CollectionSearchResults
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionPolicies
+import com.kugouconcept.pad.feature.library.components.CanonicalSongColumnMetrics
+import com.kugouconcept.pad.feature.library.components.CanonicalSongColumnPolicy
 import com.kugouconcept.pad.feature.library.components.LibraryCategoryTabs
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionBackHandler
 import com.kugouconcept.pad.feature.library.components.LibraryCollectionSearchActivity
@@ -43,17 +48,18 @@ import com.kugouconcept.pad.feature.library.components.LibraryIconGraphic
 import com.kugouconcept.pad.feature.library.components.LibraryListToolbar
 import com.kugouconcept.pad.feature.library.components.LibraryMetadataCell
 import com.kugouconcept.pad.feature.library.components.LibraryQualityBadge
+import com.kugouconcept.pad.feature.library.components.LibraryQualityCell
 import com.kugouconcept.pad.feature.library.components.LibraryScopedSearchBar
 import com.kugouconcept.pad.feature.library.components.LibrarySearchNoResults
 import com.kugouconcept.pad.feature.library.components.LibrarySelectionActionBar
 import com.kugouconcept.pad.feature.library.components.LibrarySelectionHeader
 import com.kugouconcept.pad.feature.library.components.LibrarySongRow
 import com.kugouconcept.pad.feature.library.components.LibrarySongRowSelection
-import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
+import com.kugouconcept.pad.feature.library.components.ResponsiveCanonicalCollectionSongTableHeader
 import com.kugouconcept.pad.feature.library.components.LibrarySortPicker
-import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
 import com.kugouconcept.pad.feature.library.components.LibraryToolbarAction
 import com.kugouconcept.pad.feature.library.components.collectionPickerPresentation
+import com.kugouconcept.pad.feature.library.components.canonicalResponsiveSongColumnPolicy
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
 import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
 import com.kugouconcept.pad.playback.PlayerUiState
@@ -84,17 +90,23 @@ fun RecentPlaybackScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     downloadLibrary: Stage1DownloadLibraryState,
     onPlaylistSelected: (PlaylistSummary) -> Unit,
+    entries: List<RecentSongEntry>,
+    onRemoveHistoryEntries: (Collection<String>) -> Unit,
     modifier: Modifier = Modifier,
-    entries: List<RecentSongEntry> = FakeRecentPlaybackData.songEntries,
     onAlbumSelected: ((RecentAlbumEntry) -> Unit)? = null,
     onVideoSelected: ((RecentVideoEntry) -> Unit)? = null,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     var selectedCategory by rememberSaveable { mutableStateOf(RecentPlaybackCategory.Songs) }
-    var songsState by remember(entries) { mutableStateOf(RecentSongsCollectionState(entries = entries)) }
+    var songsState by remember { mutableStateOf(RecentSongsCollectionState()) }
     var sortExpanded by remember { mutableStateOf(false) }
     val songsVisible = selectedCategory == RecentPlaybackCategory.Songs
+    val entryIds = entries.map(RecentSongEntry::historyEntryId)
+
+    LaunchedEffect(entryIds) {
+        songsState = songsState.reconcileEntries(entries)
+    }
 
     LibraryCollectionSearchActivity(
         isActive = songsVisible && songsState.search.isActive,
@@ -113,7 +125,10 @@ fun RecentPlaybackScreen(
             title = "从最近播放移除",
             message = "确定移除已选择的 ${songsState.pendingRemovalIds.size} 条当前设备播放历史吗？不会删除媒体文件，也不会清空其他播放记录。",
             confirmLabel = "移除记录",
-            onConfirm = { songsState = songsState.confirmRemoval() },
+            onConfirm = {
+                onRemoveHistoryEntries(songsState.pendingRemovalIds)
+                songsState = songsState.completeRemoval()
+            },
             onDismiss = { songsState = songsState.cancelRemoval() },
         )
     }
@@ -121,8 +136,8 @@ fun RecentPlaybackScreen(
     Box(modifier.fillMaxSize().background(KcpTheme.colors.background)) {
         RecentBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
-            Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
-                RecentHeader(onBack)
+            val header: @Composable () -> Unit = { RecentHeader(onBack) }
+            val categoryTabs: @Composable () -> Unit = {
                 LibraryCategoryTabs(
                     items = FakeRecentPlaybackData.categories,
                     selectedItem = selectedCategory,
@@ -134,9 +149,11 @@ fun RecentPlaybackScreen(
                     },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),
                 )
-                if (selectedCategory == RecentPlaybackCategory.Songs) {
-                    RecentSongsContent(
+            }
+            if (selectedCategory == RecentPlaybackCategory.Songs) {
+                RecentSongsContent(
                         state = songsState,
+                        entries = entries,
                         playerState = playerState,
                         sortExpanded = sortExpanded,
                         onStateChange = { songsState = it },
@@ -152,20 +169,23 @@ fun RecentPlaybackScreen(
                             }
                         },
                         onRemoveHistoryEntry = { historyEntryId ->
-                            songsState = songsState.removeHistoryEntries(listOf(historyEntryId))
+                            onRemoveHistoryEntries(listOf(historyEntryId))
                         },
                         onAddToPlaylist = onAddToPlaylist,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    RecentBrowseContent(
-                        category = selectedCategory,
-                        onPlaylistSelected = onPlaylistSelected,
-                        onAlbumSelected = onAlbumSelected,
-                        onVideoSelected = onVideoSelected,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                    header = header,
+                    categoryTabs = categoryTabs,
+                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                )
+            } else {
+                RecentBrowseContent(
+                    category = selectedCategory,
+                    onPlaylistSelected = onPlaylistSelected,
+                    onAlbumSelected = onAlbumSelected,
+                    onVideoSelected = onVideoSelected,
+                    header = header,
+                    categoryTabs = categoryTabs,
+                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                )
             }
         }
     }
@@ -174,6 +194,7 @@ fun RecentPlaybackScreen(
 @Composable
 private fun RecentSongsContent(
     state: RecentSongsCollectionState,
+    entries: List<RecentSongEntry>,
     playerState: PlayerUiState,
     sortExpanded: Boolean,
     onStateChange: (RecentSongsCollectionState) -> Unit,
@@ -186,16 +207,18 @@ private fun RecentSongsContent(
     onVideoClick: (String) -> Unit,
     onRemoveHistoryEntry: (String) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
-        val results = state.searchResults
-        val displayedEntries = state.displayedEntries
+        val results = state.searchResults(entries)
+        val displayedEntries = state.displayedEntries(entries)
         val displayedQueue = displayedEntries.map(RecentSongEntry::song)
         val selectedIds = state.selection.selectedIds.toSet()
-        val selectedSongs = state.sortedEntries
+        val selectedSongs = state.sortedEntries(entries)
             .filter { it.historyEntryId in selectedIds }
             .map(RecentSongEntry::song)
         val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
@@ -212,25 +235,31 @@ private fun RecentSongsContent(
             )
         }
 
+        val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
         Column(Modifier.fillMaxSize()) {
-            when {
-                state.search.isActive -> LibraryScopedSearchBar(
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                item("recent-header") { header() }
+                stickyHeader("recent-song-controls") {
+                    Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
+                        categoryTabs()
+                        when {
+                            state.search.isActive -> LibraryScopedSearchBar(
                     state = state.search,
                     onQueryChange = { onStateChange(state.updateSearchQuery(it)) },
                     onCancel = { onStateChange(state.cancelSearch()) },
                 )
 
-                state.selection.isActive -> LibrarySelectionHeader(
+                            state.selection.isActive -> LibrarySelectionHeader(
                     selectedCount = state.selection.selectedCount,
                     allSelected = state.selection.isAllSelected(
-                        state.sortedEntries.map(RecentSongEntry::historyEntryId),
+                        state.sortedEntries(entries).map(RecentSongEntry::historyEntryId),
                     ),
-                    onToggleAll = { onStateChange(state.toggleSelectAll()) },
+                    onToggleAll = { onStateChange(state.toggleSelectAll(entries)) },
                     onDone = { onStateChange(state.exitSelection()) },
                 )
 
-                else -> LibraryListToolbar(
-                    songCount = state.entries.size,
+                            else -> LibraryListToolbar(
+                    songCount = entries.size,
                     onPlayAll = {
                         displayedQueue.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
                     },
@@ -260,34 +289,39 @@ private fun RecentSongsContent(
                         }),
                     ),
                     playAllContentDescription = "播放全部最近播放歌曲",
-                )
-            }
+                            )
+                        }
+                        ResponsiveCanonicalCollectionSongTableHeader(columnPolicy)
+                    }
+                }
+                when {
+                    entries.isEmpty() -> item("recent-empty") {
+                        LibraryEmptyState(
+                            title = FakeRecentPlaybackData.emptySongsTitle,
+                            message = FakeRecentPlaybackData.emptySongsMessage,
+                            modifier = Modifier.fillMaxWidth(),
+                            graphic = LibraryIconGraphic.HistoryMusic,
+                        )
+                    }
 
-            when {
-                state.entries.isEmpty() -> LibraryEmptyState(
-                    title = FakeRecentPlaybackData.emptySongsTitle,
-                    message = FakeRecentPlaybackData.emptySongsMessage,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    graphic = LibraryIconGraphic.HistoryMusic,
-                )
+                    results.isExplicitNoResult -> item("recent-no-results") {
+                        LibrarySearchNoResults(query = results.query, modifier = Modifier.fillMaxWidth())
+                    }
 
-                results.isExplicitNoResult -> LibrarySearchNoResults(
-                    query = results.query,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
-
-                else -> RecentSongRows(
-                    state = state,
-                    entries = displayedEntries,
-                    playerState = playerState,
-                    onStateChange = onStateChange,
-                    onPlayQueue = onPlayQueue,
-                    onPlayPause = onPlayPause,
-                    onSongActionRequest = onSongActionRequest,
-                    onVideoClick = onVideoClick,
-                    onRemoveHistoryEntry = onRemoveHistoryEntry,
-                    modifier = Modifier.weight(1f),
-                )
+                    else -> recentSongRows(
+                        state = state,
+                        entries = displayedEntries,
+                        searchResults = results,
+                        playerState = playerState,
+                        columnPolicy = columnPolicy,
+                        onStateChange = onStateChange,
+                        onPlayQueue = onPlayQueue,
+                        onPlayPause = onPlayPause,
+                        onSongActionRequest = onSongActionRequest,
+                        onVideoClick = onVideoClick,
+                        onRemoveHistoryEntry = onRemoveHistoryEntry,
+                    )
+                }
             }
 
             if (state.selection.isActive) {
@@ -297,7 +331,7 @@ private fun RecentSongsContent(
                     onAction = { action ->
                         when (action) {
                             CollectionSelectionActionId.PlayNext -> {
-                                val selected = state.sortedEntries
+                                val selected = state.sortedEntries(entries)
                                     .filter { it.historyEntryId in selectedIds }
                                     .map(RecentSongEntry::song)
                                 onQueueNext(selected)
@@ -321,34 +355,23 @@ private fun RecentSongsContent(
     }
 }
 
-@Composable
-private fun RecentSongRows(
+private fun LazyListScope.recentSongRows(
     state: RecentSongsCollectionState,
     entries: List<RecentSongEntry>,
+    searchResults: CollectionSearchResults<RecentSongEntry>,
     playerState: PlayerUiState,
+    columnPolicy: CanonicalSongColumnPolicy,
     onStateChange: (RecentSongsCollectionState) -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
     onRemoveHistoryEntry: (String) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val showArtist = maxWidth >= 720.dp
-        val queue = entries.map(RecentSongEntry::song)
-        Column(Modifier.fillMaxSize()) {
-            LibrarySongTableHeader {
-                LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
-                LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-                if (showArtist) LibraryTableHeaderCell("歌手", Modifier.weight(1.2f))
-                LibraryTableHeaderCell("时长", Modifier.weight(.72f))
-                LibraryTableHeaderCell("操作", Modifier.width(LibraryDensity.actionsColumnWidth))
-            }
-            LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(entries, key = { _, entry -> entry.historyEntryId }) { index, entry ->
+    val queue = entries.map(RecentSongEntry::song)
+    itemsIndexed(entries, key = { _, entry -> entry.historyEntryId }) { index, entry ->
                     val current = playerState.currentSong?.id == entry.song.id
-                    val result = state.searchResults.items.first { it.item.id == entry.historyEntryId }
+                    val result = searchResults.items.first { it.item.id == entry.historyEntryId }
                     LibrarySongRow(
                         rowNumber = index + 1,
                         title = entry.song.title,
@@ -387,26 +410,33 @@ private fun RecentSongRows(
                             )
                         },
                         artwork = { RecentArtwork(entry.artworkIdentity) },
-                        titleTrailing = { LibraryQualityBadge(entry.song.quality, showStandard = false) },
+                        titleTrailing = {
+                            if (columnPolicy.showQualityInTitle) {
+                                LibraryQualityBadge(entry.song.quality, showStandard = false)
+                            }
+                        },
                         metadata = {
-                            if (showArtist) {
+                            if (columnPolicy.showArtistColumn) {
                                 LibraryHighlightedMatchText(
                                     text = entry.song.artist,
                                     matchRanges = result.artistMatchRanges,
-                                    modifier = Modifier.weight(1.2f).padding(horizontal = KcpSpacing.xs),
+                                    modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                     color = KcpTheme.colors.textSecondary,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
+                            if (columnPolicy.showQualityColumn) {
+                                LibraryQualityCell(
+                                    entry.song.quality,
+                                    Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                )
+                            }
                             LibraryMetadataCell(
                                 formatLibraryDuration(entry.song.durationMs),
-                                Modifier.weight(.72f),
+                                Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
                             )
                         },
                     )
-                }
-            }
-        }
     }
 }
 

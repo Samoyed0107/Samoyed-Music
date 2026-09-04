@@ -12,7 +12,6 @@ object FakeSearchAlbumsData {
                 artist = "Alec Benjamin",
                 releaseLabel = "2020",
                 artworkIdentity = SearchAlbumArtworkIdentity.SkyPeak,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 2,
@@ -20,7 +19,6 @@ object FakeSearchAlbumsData {
                 artist = "NF",
                 releaseLabel = "2017",
                 artworkIdentity = SearchAlbumArtworkIdentity.SilverVault,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 3,
@@ -28,7 +26,6 @@ object FakeSearchAlbumsData {
                 artist = "NF",
                 releaseLabel = "2017-03-31",
                 artworkIdentity = SearchAlbumArtworkIdentity.GoldVault,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 4,
@@ -36,7 +33,8 @@ object FakeSearchAlbumsData {
                 artist = "Maverick City Music",
                 releaseLabel = "2021",
                 artworkIdentity = SearchAlbumArtworkIdentity.Desert,
-                badgeLabel = "单曲专辑",
+                songCount = 1,
+                typeLabel = "单曲专辑",
             ),
             album(
                 index = 5,
@@ -44,7 +42,6 @@ object FakeSearchAlbumsData {
                 artist = "Hillsong UNITED",
                 releaseLabel = "2019",
                 artworkIdentity = SearchAlbumArtworkIdentity.MistyMountains,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 6,
@@ -52,7 +49,6 @@ object FakeSearchAlbumsData {
                 artist = "Kirk Franklin",
                 releaseLabel = "2011",
                 artworkIdentity = SearchAlbumArtworkIdentity.SunsetRidge,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 7,
@@ -60,7 +56,6 @@ object FakeSearchAlbumsData {
                 artist = "NF",
                 releaseLabel = "2018",
                 artworkIdentity = SearchAlbumArtworkIdentity.LiveStage,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 8,
@@ -68,7 +63,6 @@ object FakeSearchAlbumsData {
                 artist = "Kyle Lee",
                 releaseLabel = "2016",
                 artworkIdentity = SearchAlbumArtworkIdentity.Meadow,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 9,
@@ -76,7 +70,6 @@ object FakeSearchAlbumsData {
                 artist = "BETHEL MUSIC",
                 releaseLabel = "2021",
                 artworkIdentity = SearchAlbumArtworkIdentity.Ocean,
-                badgeLabel = "HQ",
             ),
             album(
                 index = 10,
@@ -84,7 +77,6 @@ object FakeSearchAlbumsData {
                 artist = "NF",
                 releaseLabel = "2017",
                 artworkIdentity = SearchAlbumArtworkIdentity.InstrumentalFrame,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 11,
@@ -92,7 +84,6 @@ object FakeSearchAlbumsData {
                 artist = "The Williams Brothers",
                 releaseLabel = "2007",
                 artworkIdentity = SearchAlbumArtworkIdentity.PaleSky,
-                badgeLabel = "HQ",
             ),
             album(
                 index = 12,
@@ -107,7 +98,6 @@ object FakeSearchAlbumsData {
                 artist = "Bryan & Katie Torwalt",
                 releaseLabel = "2015",
                 artworkIdentity = SearchAlbumArtworkIdentity.BlueHorizon,
-                badgeLabel = "HQ",
             ),
             album(
                 index = 14,
@@ -115,7 +105,6 @@ object FakeSearchAlbumsData {
                 artist = "Jo Dee Messina",
                 releaseLabel = "2014",
                 artworkIdentity = SearchAlbumArtworkIdentity.CityLights,
-                badgeLabel = "SQ",
             ),
             album(
                 index = 15,
@@ -145,13 +134,15 @@ object FakeSearchAlbumsData {
         artist: String,
         releaseLabel: String,
         artworkIdentity: SearchAlbumArtworkIdentity,
-        badgeLabel: String? = null,
+        songCount: Int = 8 + index,
+        typeLabel: String? = null,
     ) = SearchAlbumResult(
         id = "search-album-where-i-stand-${"%02d".format(Locale.ROOT, index)}",
         title = title,
         artist = artist,
         releaseLabel = releaseLabel,
         artworkIdentity = artworkIdentity,
-        badgeLabel = badgeLabel,
+        songCount = songCount,
+        typeLabel = typeLabel,
     )
 }

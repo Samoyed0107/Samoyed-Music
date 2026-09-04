@@ -2,12 +2,14 @@ package com.kugouconcept.pad.feature.recent
 
 import com.kugouconcept.pad.core.navigation.AppDestination
 import com.kugouconcept.pad.feature.library.components.CollectionSelectionActionId
+import com.kugouconcept.pad.feature.library.MyMusicSummaryProjection
 import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
 import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class RecentClosureTest {
     @Test
@@ -32,14 +34,18 @@ class RecentClosureTest {
         val searched = RecentSongsCollectionState()
             .activateSearch()
             .updateSearchQuery("ariana")
-        assertEquals(listOf("One Last Time"), searched.displayedEntries.map { it.song.title })
+        assertEquals(
+            listOf("One Last Time"),
+            searched.displayedEntries(FakeRecentPlaybackData.songEntries).map { it.song.title },
+        )
         assertTrue(searched.search.isActive)
 
         assertEquals(
             listOf("source_order", "song_name", "artist_name"),
             recentSongSortOptions.map { it.id },
         )
-        val sorted = RecentSongsCollectionState().selectSort("artist_name").sortedEntries
+        val sorted = RecentSongsCollectionState().selectSort("artist_name")
+            .sortedEntries(FakeRecentPlaybackData.songEntries)
         assertEquals(
             sorted.map { it.song.artist }.sortedWith(String.CASE_INSENSITIVE_ORDER),
             sorted.map { it.song.artist },
@@ -52,26 +58,67 @@ class RecentClosureTest {
     }
 
     @Test
-    fun confirmedRemovalDeletesOnlySelectedFakeHistoryEntries() {
+    fun confirmedRemovalMutatesOnlyTheRootHistoryOwner() {
         val original = FakeRecentPlaybackData.songEntries
+        val history = Stage1RecentPlaybackHistoryState(original)
         val targetId = original[2].historyEntryId
         val pending = RecentSongsCollectionState()
             .enterSelection()
             .toggleSelection(targetId)
             .requestRemoval()
 
-        assertEquals(original, pending.entries)
-        val confirmed = pending.confirmRemoval()
-        assertEquals(original.filterNot { it.historyEntryId == targetId }, confirmed.entries)
+        assertEquals(1, history.removeHistoryEntries(pending.pendingRemovalIds))
+        val confirmed = pending.completeRemoval()
+        assertEquals(original.filterNot { it.historyEntryId == targetId }, history.entries)
         assertTrue(confirmed.selection.selectedIds.isEmpty())
         assertEquals(original, FakeRecentPlaybackData.songEntries)
     }
 
     @Test
+    fun rootRecentRemovalImmediatelyReprojectsMyCountAndRetainsAuthoritativeDataset() {
+        val history = defaultStage1RecentPlaybackHistoryState()
+        fun myProjection() = MyMusicSummaryProjection(
+            favoriteSongCount = 0,
+            recentSongCount = history.entries.size,
+            localTrackCount = 0,
+            cloudUploadedCount = 0,
+        )
+        val initialProjection = myProjection()
+        val removed = history.entries.first()
+
+        assertEquals(history.entries.size, initialProjection.recentSongCount)
+        assertEquals(1, history.removeHistoryEntries(listOf(removed.historyEntryId)))
+        val updatedProjection = myProjection()
+
+        assertEquals(initialProjection.recentSongCount - 1, history.entries.size)
+        assertEquals(history.entries.size, updatedProjection.recentSongCount)
+        assertFalse(history.entries.any { it.historyEntryId == removed.historyEntryId })
+        assertEquals(
+            "本设备 · ${history.entries.size}首",
+            updatedProjection.entries.single { it.source.name == "DevicePlaybackHistory" }.countLabel,
+        )
+    }
+
+    @Test
+    fun navigationOwnsExactlyOneRecentHistoryMembershipSource() {
+        val nav = File("src/main/java/com/kugouconcept/pad/core/navigation/KcpNavHost.kt").readText()
+
+        assertFalse(nav.contains("recentSongCount = FakeRecentPlaybackData.songEntries.size"))
+        assertEquals(
+            1,
+            Regex("val recentHistory = remember \\{ defaultStage1RecentPlaybackHistoryState\\(\\) }")
+                .findAll(nav).count(),
+        )
+        assertTrue(nav.contains("recentSongCount = recentHistory.entries.size"))
+        assertTrue(nav.contains("entries = recentHistory.entries"))
+        assertTrue(nav.contains("onRemoveHistoryEntries = recentHistory::removeHistoryEntries"))
+    }
+
+    @Test
     fun browseCollectionsUseStableEntityIdsAndNoSecondPlaylistRoute() {
-        assertEquals(35, FakeRecentPlaybackData.approvedPlaylistCount)
-        assertEquals(4, FakeRecentPlaybackData.approvedAlbumCount)
-        assertEquals(24, FakeRecentPlaybackData.approvedVideoCount)
+        assertEquals(FakeRecentPlaybackData.playlistEntries.size, FakeRecentPlaybackData.playlistCount)
+        assertEquals(FakeRecentPlaybackData.albumEntries.size, FakeRecentPlaybackData.albumCount)
+        assertEquals(FakeRecentPlaybackData.videoEntries.size, FakeRecentPlaybackData.videoCount)
         val playlistIds = FakeRecentPlaybackData.playlistEntries.map { it.playlist.id }
         val albumIds = FakeRecentPlaybackData.albumEntries.map(RecentAlbumEntry::id)
         val videoIds = FakeRecentPlaybackData.videoEntries.map(RecentVideoEntry::id)

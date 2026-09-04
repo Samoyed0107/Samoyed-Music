@@ -22,8 +22,12 @@ class CloudArchitectureContractTest {
         assertEquals(1, Regex("class Stage1CloudLibraryState\\(").findAll(all).count())
         assertEquals(1, Regex("remember \\{ defaultStage1CloudLibraryState\\(localTracks\\) }").findAll(nav).count())
         assertTrue(nav.contains("derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)"))
-        assertTrue(nav.contains("onPlayQueue = onPlayerPlayQueue"))
+        assertTrue(nav.contains("onPlayQueue = onCloudPlayQueue"))
+        assertTrue(nav.contains("onQueueNext = onCloudQueueNext"))
+        assertTrue(nav.contains("onAddToPlaylist = onAddToPlaylist"))
         assertTrue(nav.contains("onSongActionRequest = resolvedSongActionRequest"))
+        assertTrue(screens.contains("LibraryToolbarAction(\"多选\""))
+        assertTrue(screens.contains("CollectionSelectionPolicies.cloud"))
         assertFalse(screens.contains("FakePlayerController"))
         assertFalse(source("CloudModels.kt").contains("Stage1DownloadLibraryState"))
         assertFalse(source("CloudModels.kt").contains("Stage1ExternalLocalLibraryState"))
@@ -49,6 +53,8 @@ class CloudArchitectureContractTest {
 
         assertTrue(screens.contains("演示数据"))
         assertTrue(screens.contains("cloudDemoDisclosure"))
+        assertTrue(screens.contains("本次新增"))
+        assertTrue(screens.contains("云盘当前共"))
         assertTrue(models.contains("演示模式"))
         assertFalse(screens.contains("Fake"))
         assertFalse(screens.contains("Mock"))
@@ -68,6 +74,7 @@ class CloudArchitectureContractTest {
         assertTrue(screens.contains("CloudContentPresentation.Empty"))
         assertTrue(screens.contains("CloudContentPresentation.Error"))
         assertTrue(screens.contains("CloudLoggedOutGate"))
+        assertTrue(screens.contains("AccountCapabilityGate"))
     }
 
     private fun source(fileName: String): String = productionSources

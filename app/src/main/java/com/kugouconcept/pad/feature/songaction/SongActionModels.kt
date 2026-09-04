@@ -233,6 +233,17 @@ fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> = buildLi
         )
         SongDownloadState.Unsupported -> Unit
     }
+    request.capabilities.cloudDownloadToLocalUnavailableReason?.let { reason ->
+        add(
+            SongAction(
+                id = SongActionId.DownloadToLocal,
+                label = "下载到本地",
+                group = SongActionGroup.PersonalLibrary,
+                enabled = false,
+                supportingText = reason,
+            ),
+        )
+    }
     if (request.capabilities.canAddToPlaylist && request.capabilities.playlistSong != null) {
         add(SongAction(SongActionId.AddToPlaylist, "添加到歌单", group = SongActionGroup.PersonalLibrary))
     }
@@ -371,7 +382,7 @@ private fun AudioQuality.informationLabel(): String = when (this) {
 }
 
 data class SongActionHandlers(
-    val onPlayNext: (Song) -> Unit,
+    val onPlayNext: (SongActionRequest) -> Unit,
     val onToggleFavorite: (Song) -> Unit,
     val onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     val onDownload: (Song) -> Unit,
@@ -396,7 +407,7 @@ fun dispatchSongAction(
     handlers: SongActionHandlers,
 ) {
     when (action.id) {
-        SongActionId.PlayNext -> handlers.onPlayNext(request.song)
+        SongActionId.PlayNext -> handlers.onPlayNext(request)
         SongActionId.Favorite -> request.capabilities.favoriteSong?.let(handlers.onToggleFavorite)
         SongActionId.AddToPlaylist -> request.capabilities.playlistSong?.let { song ->
             handlers.onAddToPlaylist(PlaylistAddRequest.single(song))

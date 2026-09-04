@@ -38,8 +38,9 @@ internal fun MyMusicEntry.capability(): MyCapability = when (source) {
 
 internal fun MyMusicEntry.loggedOutDetailLabel(): String = when (source) {
     MyMusicSource.AccountCollection -> "登录后同步"
-    MyMusicSource.DevicePlaybackHistory -> "最近播放"
-    MyMusicSource.DeviceLocalMedia -> "本地歌曲"
+    MyMusicSource.DevicePlaybackHistory,
+    MyMusicSource.DeviceLocalMedia,
+    -> countLabel
     MyMusicSource.AccountPrivateCloud -> "登录后查看"
 }
 

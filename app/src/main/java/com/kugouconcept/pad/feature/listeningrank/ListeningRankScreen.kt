@@ -41,16 +41,19 @@ import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.feature.account.session.AccountCapabilityGate
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.account.session.LoginRequest
+import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
+import com.kugouconcept.pad.feature.library.components.CanonicalCollectionSongTableHeader
+import com.kugouconcept.pad.feature.library.components.CanonicalSongColumnMetrics
 import com.kugouconcept.pad.feature.library.components.LibraryCircleAction
 import com.kugouconcept.pad.feature.library.components.LibraryDensity
 import com.kugouconcept.pad.feature.library.components.LibraryIconGraphic
 import com.kugouconcept.pad.feature.library.components.LibraryMetadataCell
-import com.kugouconcept.pad.feature.library.components.LibraryQualityBadge
+import com.kugouconcept.pad.feature.library.components.LibraryQualityCell
 import com.kugouconcept.pad.feature.library.components.LibrarySegmentedControl
 import com.kugouconcept.pad.feature.library.components.LibrarySongRow
-import com.kugouconcept.pad.feature.library.components.LibrarySongTableHeader
-import com.kugouconcept.pad.feature.library.components.LibraryTableHeaderCell
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
+import com.kugouconcept.pad.feature.library.components.formatLibraryDuration
+import com.kugouconcept.pad.feature.localmusic.isStage1DownloadCapable
 import com.kugouconcept.pad.feature.songaction.SongActionContext
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.feature.songaction.remoteSongActionRequest
@@ -66,6 +69,7 @@ fun ListeningRankScreen(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onVideoClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
@@ -87,6 +91,7 @@ fun ListeningRankScreen(
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
+                    onVideoClick = onVideoClick,
                     modifier = Modifier.weight(1f),
                 )
 
@@ -140,36 +145,33 @@ private fun ListeningRankContent(
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val entries = state.visibleEntries
     val queue = listeningRankQueue(entries)
-    Column(modifier = modifier.fillMaxWidth()) {
-        LibrarySegmentedControl(
-            items = ListeningRankPeriod.entries,
-            selectedItem = state.selectedPeriod,
-            label = ListeningRankPeriod::label,
-            onItemSelected = state::selectPeriod,
-            modifier = Modifier.width(320.dp),
-        )
-        Spacer(modifier = Modifier.height(KcpSpacing.md))
-        ListeningRankSummaryCard(state.selectedPeriod, entries)
-        Spacer(modifier = Modifier.height(KcpSpacing.md))
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val showArtist = maxWidth >= 720.dp
-            Column(modifier = Modifier.fillMaxSize()) {
-                LibrarySongTableHeader {
-                    LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
-                    LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-                    if (showArtist) LibraryTableHeaderCell("歌手", Modifier.weight(1.2f))
-                    LibraryTableHeaderCell("播放次数", Modifier.weight(.8f))
-                    LibraryTableHeaderCell("操作", Modifier.width(LibraryDensity.actionsColumnWidth))
-                }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = KcpSpacing.xs),
-                ) {
-                    itemsIndexed(entries, key = { _, entry -> entry.song.id }) { index, entry ->
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+    ) {
+        item("listening-rank-summary") {
+            LibrarySegmentedControl(
+                items = ListeningRankPeriod.entries,
+                selectedItem = state.selectedPeriod,
+                label = ListeningRankPeriod::label,
+                onItemSelected = state::selectPeriod,
+                modifier = Modifier.width(320.dp),
+            )
+            Spacer(modifier = Modifier.height(KcpSpacing.md))
+            ListeningRankSummaryCard(state.selectedPeriod, entries)
+            Spacer(modifier = Modifier.height(KcpSpacing.md))
+        }
+        stickyHeader("listening-rank-columns") {
+            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
+                CanonicalCollectionSongTableHeader()
+            }
+        }
+        itemsIndexed(entries, key = { _, entry -> entry.song.id }) { index, entry ->
                         val current = playerState.currentSong?.id == entry.song.id
                         LibrarySongRow(
                             rowNumber = entry.rank,
@@ -186,32 +188,37 @@ private fun ListeningRankContent(
                                 )
                             },
                             onOverflow = { anchor ->
-                                onSongActionRequest(
-                                    remoteSongActionRequest(
-                                        song = entry.song,
-                                        context = SongActionContext.RemoteCatalog,
-                                        anchor = anchor,
-                                        canDownload = true,
-                                    ),
-                                )
+                                onSongActionRequest(listeningRankSongActionRequest(entry.song, anchor))
                             },
                             artwork = { ListeningRankArtwork(entry.song.id) },
                             titleTrailing = {
-                                LibraryQualityBadge(entry.song.quality, showStandard = false)
+                                Text(
+                                    text = "${entry.listenCount}次",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = KcpTheme.colors.textSecondary,
+                                )
                             },
+                            onMv = FakeEntityDetailCatalog.videoForSong(entry.song.id)
+                                ?.let { video -> ({ onVideoClick(video.id) }) },
                             metadata = {
-                                if (showArtist) {
-                                    LibraryMetadataCell(entry.song.artist, Modifier.weight(1.2f))
-                                }
-                                LibraryMetadataCell("${entry.listenCount}次", Modifier.weight(.8f))
+                                LibraryMetadataCell(entry.song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                                LibraryQualityCell(entry.song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                                LibraryMetadataCell(formatLibraryDuration(entry.song.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                             },
                         )
-                    }
-                }
-            }
         }
     }
 }
+
+internal fun listeningRankSongActionRequest(
+    song: Song,
+    anchor: com.kugouconcept.pad.feature.songaction.SongOverflowAnchor? = null,
+): SongActionRequest = remoteSongActionRequest(
+    song = song,
+    context = SongActionContext.RemoteCatalog,
+    anchor = anchor,
+    canDownload = isStage1DownloadCapable(song),
+)
 
 @Composable
 private fun ListeningRankSummaryCard(

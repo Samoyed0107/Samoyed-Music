@@ -7,19 +7,27 @@ import androidx.compose.runtime.setValue
 import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.core.model.VideoEntity
 import com.kugouconcept.pad.feature.songaction.SongActionRequest
 import com.kugouconcept.pad.feature.songaction.SongDownloadState
 
 @Stable
 class Stage1DownloadLibraryState(
     initialDownloads: List<DownloadedKugouTrack>,
+    initialVideos: List<VideoEntity> = emptyList(),
 ) {
     private var downloadsBySongId by mutableStateOf(
         initialDownloads.distinctBy { it.song.id }.associateByTo(linkedMapOf()) { it.song.id },
     )
+    private var videosById by mutableStateOf(
+        initialVideos.distinctBy(VideoEntity::id).associateByTo(linkedMapOf(), VideoEntity::id),
+    )
 
     val downloadedTracks: List<DownloadedKugouTrack>
         get() = downloadsBySongId.values.toList()
+
+    val downloadedVideos: List<VideoEntity>
+        get() = videosById.values.toList()
 
     val managedSongIds: Set<String>
         get() = downloadsBySongId.keys
@@ -111,6 +119,21 @@ class Stage1DownloadLibraryState(
             downloadsBySongId.values.filter { it.id in ids }.map { it.song.id },
         )
     }
+
+    fun completeVideoDownload(video: VideoEntity): VideoEntity {
+        videosById[video.id]?.let { return it }
+        videosById = LinkedHashMap(videosById).apply { put(video.id, video) }
+        return video
+    }
+
+    fun removeVideos(videoIds: Collection<String>): Int {
+        val ids = videoIds.toSet()
+        if (ids.isEmpty()) return 0
+        val remaining = videosById.filterKeys { it !in ids }
+        val removed = videosById.size - remaining.size
+        if (removed > 0) videosById = LinkedHashMap(remaining)
+        return removed
+    }
 }
 
 data class Stage1DownloadPlan(
@@ -130,7 +153,10 @@ data class Stage1DownloadPlan(
 fun isStage1DownloadCapable(song: Song): Boolean =
     song.id.isNotBlank() &&
         !song.hash.isNullOrBlank() &&
-        song.playbackAccess !is PlaybackAccess.Unavailable
+        song.playbackAccess is PlaybackAccess.Free
 
 fun defaultStage1DownloadLibraryState(): Stage1DownloadLibraryState =
-    Stage1DownloadLibraryState(FakeLocalDownloadData.downloadedTracks)
+    Stage1DownloadLibraryState(
+        initialDownloads = FakeLocalDownloadData.downloadedTracks,
+        initialVideos = FakeLocalDownloadData.downloadedVideos,
+    )

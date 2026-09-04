@@ -60,16 +60,68 @@ class FakePlayerControllerTest {
     }
 
     @Test
-    fun repeatMode_cyclesBetweenListAndSingleRepeat() {
+    fun playbackMode_cyclesThroughExactlyThreeUserFacingModes() {
         val controller = FakePlayerController(queue = FakeMusicData.songs)
 
-        assertEquals(RepeatMode.ListRepeat, controller.state.repeatMode)
+        assertEquals(
+            listOf("顺序播放", "列表随机", "单曲循环"),
+            PlaybackMode.entries.map(PlaybackMode::displayLabel),
+        )
+        assertEquals(PlaybackMode.Sequential, controller.state.playbackMode)
 
-        controller.cycleRepeatMode()
-        assertEquals(RepeatMode.SingleRepeat, controller.state.repeatMode)
+        controller.cyclePlaybackMode()
+        assertEquals(PlaybackMode.Shuffle, controller.state.playbackMode)
 
-        controller.cycleRepeatMode()
-        assertEquals(RepeatMode.ListRepeat, controller.state.repeatMode)
+        controller.cyclePlaybackMode()
+        assertEquals(PlaybackMode.SingleRepeat, controller.state.playbackMode)
+
+        controller.cyclePlaybackMode()
+        assertEquals(PlaybackMode.Sequential, controller.state.playbackMode)
+    }
+
+    @Test
+    fun shuffleNextUsesDeterministicNonSequentialTraversalAndPreservesEntryProvenance() {
+        val remoteSongs = FakeMusicData.songs.take(3)
+        val cloudSong = FakeDiscoverData.todaySongs.first()
+        val controller = FakePlayerController(queue = remoteSongs)
+        controller.enqueueNextFromSource(listOf(cloudSong), PlaybackQueueSource.PrivateMusicCloud)
+        val beforeEntries = controller.state.queueEntries
+
+        controller.setPlaybackMode(PlaybackMode.Shuffle)
+        controller.playNext()
+
+        assertEquals(2, controller.state.currentQueueIndex)
+        assertEquals(beforeEntries, controller.state.queueEntries)
+        assertEquals(beforeEntries[2].source, controller.state.currentQueueSource)
+        controller.playNext()
+        assertEquals(1, controller.state.currentQueueIndex)
+        assertEquals(PlaybackQueueSource.PrivateMusicCloud, controller.state.currentQueueSource)
+        controller.playNext()
+        assertEquals(3, controller.state.currentQueueIndex)
+        assertEquals(PlaybackQueueSource.RemoteCatalog, controller.state.currentQueueSource)
+        assertFalse(controller.state.hasNext)
+    }
+
+    @Test
+    fun enqueueNext_keepsDuplicateCanonicalSongsAsDistinctProvenancedQueueEntries() {
+        val songA = FakeMusicData.songs.first()
+        val controller = FakePlayerController(queue = listOf(songA))
+
+        controller.enqueueNextFromSource(
+            songs = listOf(songA),
+            source = PlaybackQueueSource.PrivateMusicCloud,
+        )
+
+        assertEquals(listOf(songA, songA), controller.state.queue)
+        assertEquals(2, controller.state.queue.count { it.id == songA.id })
+        assertEquals(
+            listOf(
+                PlaybackQueueSource.RemoteCatalog,
+                PlaybackQueueSource.PrivateMusicCloud,
+            ),
+            controller.state.queueEntries.map(PlaybackQueueEntry::source),
+        )
+        assertEquals(listOf(songA, songA), controller.state.queueEntries.map(PlaybackQueueEntry::song))
     }
 
     @Test
@@ -93,6 +145,82 @@ class FakePlayerControllerTest {
         assertEquals(replacementQueue[1], controller.state.currentSong)
         controller.playNext()
         assertEquals(replacementQueue[2], controller.state.currentSong)
+    }
+
+    @Test
+    fun pureCloudSourcePersistsAcrossNavigationAndNormalQueueReplacementClearsIt() {
+        val controller = FakePlayerController(queue = FakeMusicData.songs)
+        val cloudQueue = FakeDiscoverData.todaySongs.take(2)
+
+        controller.playQueueFromSource(cloudQueue, 0, PlaybackQueueSource.PrivateMusicCloud)
+        controller.playNext()
+        controller.playPrevious()
+
+        assertEquals(PlaybackQueueSource.PrivateMusicCloud, controller.state.currentQueueSource)
+
+        controller.playQueue(FakeMusicData.songs.take(2), 0)
+
+        assertEquals(PlaybackQueueSource.RemoteCatalog, controller.state.currentQueueSource)
+    }
+
+    @Test
+    fun mixedReorderMovesProvenanceWithEachSong() {
+        val remoteSongs = FakeMusicData.songs.take(2)
+        val cloudSong = FakeDiscoverData.todaySongs.first()
+        val controller = FakePlayerController(queue = remoteSongs)
+        controller.enqueueNextFromSource(listOf(cloudSong), PlaybackQueueSource.PrivateMusicCloud)
+
+        controller.moveQueueItem(fromIndex = 1, toIndex = 2)
+
+        assertEquals(listOf(remoteSongs[0], remoteSongs[1], cloudSong), controller.state.queue)
+        assertEquals(
+            listOf(
+                PlaybackQueueSource.RemoteCatalog,
+                PlaybackQueueSource.RemoteCatalog,
+                PlaybackQueueSource.PrivateMusicCloud,
+            ),
+            controller.state.queueEntries.map(PlaybackQueueEntry::source),
+        )
+    }
+
+    @Test
+    fun mixedRemovalKeepsSurvivingProvenanceAlignedAndUsesNewCurrentEntry() {
+        val remoteSongs = FakeMusicData.songs.take(2)
+        val cloudSong = FakeDiscoverData.todaySongs.first()
+        val controller = FakePlayerController(queue = remoteSongs)
+        controller.enqueueNextFromSource(listOf(cloudSong), PlaybackQueueSource.PrivateMusicCloud)
+
+        controller.removeQueueItem(2)
+        assertEquals(listOf(remoteSongs[0], cloudSong), controller.state.queue)
+        assertEquals(
+            listOf(PlaybackQueueSource.RemoteCatalog, PlaybackQueueSource.PrivateMusicCloud),
+            controller.state.queueEntries.map(PlaybackQueueEntry::source),
+        )
+
+        controller.playNext()
+        assertEquals(PlaybackQueueSource.PrivateMusicCloud, controller.state.currentQueueSource)
+        controller.removeQueueItem(controller.state.currentQueueIndex)
+
+        assertEquals(listOf(remoteSongs[0]), controller.state.queue)
+        assertEquals(PlaybackQueueSource.RemoteCatalog, controller.state.currentQueueSource)
+    }
+
+    @Test
+    fun clearThenNormalReplacementCannotRetainStaleCloudProvenance() {
+        val controller = FakePlayerController(emptyList())
+        controller.playQueueFromSource(
+            FakeDiscoverData.todaySongs.take(2),
+            0,
+            PlaybackQueueSource.PrivateMusicCloud,
+        )
+
+        controller.clearQueue()
+        assertTrue(controller.state.queueEntries.isEmpty())
+        assertEquals(PlaybackQueueSource.RemoteCatalog, controller.state.currentQueueSource)
+
+        controller.playQueue(FakeMusicData.songs.take(2), 0)
+        assertTrue(controller.state.queueEntries.all { it.source == PlaybackQueueSource.RemoteCatalog })
+        assertEquals(PlaybackQueueSource.RemoteCatalog, controller.state.currentQueueSource)
     }
 
     @Test

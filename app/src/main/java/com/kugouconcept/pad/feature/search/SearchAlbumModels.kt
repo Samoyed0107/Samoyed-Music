@@ -28,7 +28,8 @@ data class SearchAlbumResult(
     val artist: String,
     val releaseLabel: String,
     val artworkIdentity: SearchAlbumArtworkIdentity,
-    val badgeLabel: String? = null,
+    val songCount: Int,
+    val typeLabel: String? = null,
 )
 
 @Immutable

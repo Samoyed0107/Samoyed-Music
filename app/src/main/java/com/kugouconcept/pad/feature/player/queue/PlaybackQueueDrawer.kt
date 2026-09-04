@@ -64,7 +64,7 @@ import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.playback.PlayerUiState
-import com.kugouconcept.pad.playback.RepeatMode
+import com.kugouconcept.pad.playback.PlaybackMode
 
 @Composable
 fun PlaybackQueueOverlay(
@@ -74,7 +74,7 @@ fun PlaybackQueueOverlay(
     onPlayIndex: (Int) -> Unit,
     onRemoveIndex: (Int) -> Unit,
     onClearQueue: () -> Unit,
-    onCycleRepeatMode: () -> Unit,
+    onPlaybackModeSelected: (PlaybackMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(enabled = isOpen, onBack = onDismiss)
@@ -116,7 +116,7 @@ fun PlaybackQueueOverlay(
                 onPlayIndex = onPlayIndex,
                 onRemoveIndex = onRemoveIndex,
                 onClearQueue = onClearQueue,
-                onCycleRepeatMode = onCycleRepeatMode,
+                onPlaybackModeSelected = onPlaybackModeSelected,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .width(drawerWidth)
@@ -135,7 +135,7 @@ private fun PlaybackQueueDrawer(
     onPlayIndex: (Int) -> Unit,
     onRemoveIndex: (Int) -> Unit,
     onClearQueue: () -> Unit,
-    onCycleRepeatMode: () -> Unit,
+    onPlaybackModeSelected: (PlaybackMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     KcpGlassSurface(
@@ -151,8 +151,6 @@ private fun PlaybackQueueDrawer(
         Column(modifier = Modifier.fillMaxSize()) {
             QueueHeader(
                 songCount = state.queue.size,
-                canClear = state.queue.isNotEmpty(),
-                onClearQueue = onClearQueue,
                 onDismiss = onDismiss,
             )
             QueueDivider()
@@ -185,9 +183,9 @@ private fun PlaybackQueueDrawer(
 
             QueueDivider()
             QueueFooter(
-                repeatMode = state.repeatMode,
+                playbackMode = state.playbackMode,
                 canClear = state.queue.isNotEmpty(),
-                onCycleRepeatMode = onCycleRepeatMode,
+                onPlaybackModeSelected = onPlaybackModeSelected,
                 onClearQueue = onClearQueue,
             )
         }
@@ -197,8 +195,6 @@ private fun PlaybackQueueDrawer(
 @Composable
 private fun QueueHeader(
     songCount: Int,
-    canClear: Boolean,
-    onClearQueue: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     Column(
@@ -229,13 +225,6 @@ private fun QueueHeader(
                     modifier = Modifier.size(22.dp),
                 )
             }
-        }
-        TextButton(
-            onClick = onClearQueue,
-            enabled = canClear,
-            modifier = Modifier.align(Alignment.End),
-        ) {
-            Text("清空")
         }
     }
 }
@@ -345,28 +334,48 @@ private fun QueueRow(
 
 @Composable
 private fun QueueFooter(
-    repeatMode: RepeatMode,
+    playbackMode: PlaybackMode,
     canClear: Boolean,
-    onCycleRepeatMode: () -> Unit,
+    onPlaybackModeSelected: (PlaybackMode) -> Unit,
     onClearQueue: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
     ) {
-        TextButton(onClick = onCycleRepeatMode) {
-            Text(
-                text = when (repeatMode) {
-                    RepeatMode.ListRepeat -> "播放模式  顺序播放"
-                    RepeatMode.SingleRepeat -> "播放模式  单曲循环"
-                },
-                color = KcpTheme.colors.textSecondary,
-            )
+        Text(
+            text = "播放模式",
+            style = MaterialTheme.typography.labelMedium,
+            color = KcpTheme.colors.textSecondary,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlaybackMode.entries.forEach { mode ->
+                TextButton(
+                    onClick = { onPlaybackModeSelected(mode) },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(KcpRadii.pill))
+                        .background(
+                            if (mode == playbackMode) KcpTheme.colors.accentSoft else Color.Transparent,
+                        ),
+                ) {
+                    Text(
+                        text = mode.displayLabel,
+                        color = if (mode == playbackMode) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
+                        fontWeight = if (mode == playbackMode) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
         }
-        Spacer(modifier = Modifier.weight(1f))
-        TextButton(onClick = onClearQueue, enabled = canClear) {
+        TextButton(
+            onClick = onClearQueue,
+            enabled = canClear,
+            modifier = Modifier.align(Alignment.End),
+        ) {
             DeleteGraphic(
                 tint = KcpTheme.colors.textSecondary,
                 modifier = Modifier.size(18.dp),

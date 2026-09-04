@@ -28,7 +28,26 @@ enum class LocalMediaCategory(val label: String) {
     Songs("歌曲"),
     Artists("歌手"),
     Albums("专辑"),
+    Videos("视频"),
 }
+
+fun localMediaCategories(section: LocalDownloadSection): List<LocalMediaCategory> = when (section) {
+    LocalDownloadSection.Local -> listOf(
+        LocalMediaCategory.Songs,
+        LocalMediaCategory.Artists,
+        LocalMediaCategory.Albums,
+    )
+    LocalDownloadSection.Downloaded -> listOf(
+        LocalMediaCategory.Songs,
+        LocalMediaCategory.Videos,
+    )
+}
+
+fun normalizeLocalMediaCategory(
+    section: LocalDownloadSection,
+    category: LocalMediaCategory,
+): LocalMediaCategory = category.takeIf { it in localMediaCategories(section) }
+    ?: LocalMediaCategory.Songs
 
 enum class LocalArtworkStyle {
     Autumn,
@@ -188,6 +207,10 @@ data class LocalBrowseCollectionPolicy(
     val manage: Boolean = false,
     val multiSelect: Boolean = false,
 )
+
+fun localTrackIndexById(tracks: List<LocalDownloadTrack>): Map<String, Int> = buildMap {
+    tracks.forEachIndexed { index, track -> putIfAbsent(track.id, index) }
+}
 
 val localArtistsBrowsePolicy = LocalBrowseCollectionPolicy()
 val localAlbumsBrowsePolicy = LocalBrowseCollectionPolicy()

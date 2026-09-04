@@ -81,16 +81,20 @@ class Task22xArchitectureTest {
     }
 
     @Test
-    fun downloadGroupingAndSelectionDownloadReachTheRootOwner() {
+    fun sectionSpecificDownloadCategoriesAndSelectionDownloadsReachTheRootOwner() {
         val local = source("LocalDownloadScreen.kt")
         val navigation = source("KcpNavHost.kt")
         val favorites = source("FavoritesScreen.kt")
         val recent = source("RecentPlaybackScreen.kt")
 
-        assertTrue(local.contains("groupDownloadedArtists(downloadLibrary.downloadedTracks)"))
-        assertTrue(local.contains("groupDownloadedAlbums(downloadLibrary.downloadedTracks)"))
-        assertTrue(local.contains("onDownloadArtistSongs"))
-        assertTrue(local.contains("onDownloadAlbumSongs"))
+        assertFalse(local.contains("LocalMediaCategory.entries"))
+        assertTrue(local.contains("localMediaCategories(selectedSection)"))
+        assertTrue(local.contains("normalizeLocalMediaCategory(section, selectedCategory)"))
+        assertFalse(local.contains("groupDownloadedArtists(downloadLibrary.downloadedTracks)"))
+        assertFalse(local.contains("groupDownloadedAlbums(downloadLibrary.downloadedTracks)"))
+        assertFalse(local.contains("onDownloadArtistSongs"))
+        assertFalse(local.contains("onDownloadAlbumSongs"))
+        assertTrue(local.contains("videos = downloadLibrary.downloadedVideos"))
         assertTrue(navigation.contains("FakeEntityDetailCatalog.downloadArtist"))
         assertTrue(navigation.contains("FakeEntityDetailCatalog.downloadAlbum"))
         assertTrue(favorites.contains("downloadLibrary.planDownloads(selectedSongs)"))

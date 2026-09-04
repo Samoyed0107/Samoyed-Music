@@ -79,6 +79,59 @@ class LocalDownloadInteractionTest {
     }
 
     @Test
+    fun localAndDownloadedUseSectionSpecificCategoriesWithDeterministicNormalization() {
+        assertEquals(
+            listOf(LocalMediaCategory.Songs, LocalMediaCategory.Artists, LocalMediaCategory.Albums),
+            localMediaCategories(LocalDownloadSection.Local),
+        )
+        assertEquals(
+            listOf(LocalMediaCategory.Songs, LocalMediaCategory.Videos),
+            localMediaCategories(LocalDownloadSection.Downloaded),
+        )
+        assertEquals(
+            LocalMediaCategory.Songs,
+            normalizeLocalMediaCategory(LocalDownloadSection.Downloaded, LocalMediaCategory.Artists),
+        )
+        assertEquals(
+            LocalMediaCategory.Songs,
+            normalizeLocalMediaCategory(LocalDownloadSection.Local, LocalMediaCategory.Videos),
+        )
+        assertEquals(
+            LocalMediaCategory.Songs,
+            normalizeLocalMediaCategory(LocalDownloadSection.Downloaded, LocalMediaCategory.Songs),
+        )
+        assertEquals("视频", LocalMediaCategory.Videos.label)
+    }
+
+    @Test
+    fun downloadVideoSurfaceUsesExplicitRootMembershipAndCanonicalVideoRouting() {
+        val screen = File("src/main/java/com/kugouconcept/pad/feature/localmusic/LocalDownloadScreen.kt").readText()
+        val navigation = File("src/main/java/com/kugouconcept/pad/core/navigation/KcpNavHost.kt").readText()
+
+        assertFalse(screen.contains("LocalMediaCategory.entries"))
+        assertFalse(screen.contains("groupDownloadedArtists(downloadLibrary.downloadedTracks)"))
+        assertFalse(screen.contains("groupDownloadedAlbums(downloadLibrary.downloadedTracks)"))
+        assertFalse(screen.contains("onDownloadArtistSongs"))
+        assertFalse(screen.contains("onDownloadAlbumSongs"))
+        assertTrue(screen.contains("videos = downloadLibrary.downloadedVideos"))
+        assertTrue(screen.contains("items(videos, key = VideoEntity::id)"))
+        assertTrue(screen.contains("onClick = { onVideoClick(video.id) }"))
+        assertTrue(navigation.contains("onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) }"))
+    }
+
+    @Test
+    fun downloadedAudioRemainsPartOfTheDerivedLocalAudioProjection() {
+        val downloads = defaultStage1DownloadLibraryState()
+        val local = derivedLocalTracks(FakeLocalDownloadData.localTracks, downloads.downloadedTracks)
+
+        assertTrue(downloads.downloadedTracks.all { it in local })
+        assertEquals(
+            FakeLocalDownloadData.localTracks.size + downloads.downloadedTracks.size,
+            local.size,
+        )
+    }
+
+    @Test
     fun artistAndAlbumCollections_areDeterministicBrowseOnlyGroups() {
         val duplicated = FakeLocalDownloadData.localTracks + FakeLocalDownloadData.localTracks.first().copy(
             id = "local-external-copy",
@@ -90,6 +143,8 @@ class LocalDownloadInteractionTest {
         assertEquals(2, albums.single { it.album == "十一月的萧邦" }.songCount)
         assertEquals(artists, groupLocalArtists(duplicated))
         assertEquals(albums, groupLocalAlbums(duplicated))
+        val indexById = localTrackIndexById(duplicated)
+        duplicated.forEachIndexed { index, track -> assertEquals(index, indexById[track.id]) }
         listOf(localArtistsBrowsePolicy, localAlbumsBrowsePolicy).forEach { policy ->
             assertFalse(policy.search)
             assertFalse(policy.sort)

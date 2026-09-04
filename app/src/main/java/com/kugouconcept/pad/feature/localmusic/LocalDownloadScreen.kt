@@ -1,8 +1,11 @@
 package com.kugouconcept.pad.feature.localmusic
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +21,7 @@ import com.kugouconcept.pad.core.design.KcpContentLane
 import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.core.model.VideoEntity
 import com.kugouconcept.pad.feature.entitydetail.FakeEntityDetailCatalog
 import com.kugouconcept.pad.feature.library.components.*
 import com.kugouconcept.pad.playback.PlayerUiState
@@ -40,8 +44,6 @@ fun LocalDownloadScreen(
     modifier: Modifier = Modifier,
     onLocalArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
     onLocalAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
-    onDownloadArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
-    onDownloadAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
     onVideoClick: (String) -> Unit = {},
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
@@ -57,6 +59,9 @@ fun LocalDownloadScreen(
     var pageMoreExpanded by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<LocalConfirmationRequest?>(null) }
     var operationNotice by remember { mutableStateOf<String?>(null) }
+
+    val availableCategories = localMediaCategories(selectedSection)
+    val activeCategory = normalizeLocalMediaCategory(selectedSection, selectedCategory)
 
     val localTracks = derivedLocalTracks(externalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val sourceTracks: List<LocalDownloadTrack> = when (selectedSection) {
@@ -74,7 +79,7 @@ fun LocalDownloadScreen(
     }
 
     LibraryCollectionSearchActivity(
-        isActive = selectedCategory == LocalMediaCategory.Songs && searchState.isActive,
+        isActive = activeCategory == LocalMediaCategory.Songs && searchState.isActive,
         onActiveChange = onCollectionSearchActiveChange,
     )
 
@@ -107,14 +112,15 @@ fun LocalDownloadScreen(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val presentation = collectionAdaptiveSurfacePresentation(maxWidth.value.toInt())
         val sortPresentation = collectionPickerPresentation(maxWidth.value.toInt())
+        val songColumnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
         LocalBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
-            Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
+            val header: @Composable () -> Unit = {
                 LocalHeader(
                     selectedSection = selectedSection,
                     onSectionSelected = { section ->
                         selectedSection = section
-                        selectedCategory = LocalMediaCategory.Songs
+                        selectedCategory = normalizeLocalMediaCategory(section, selectedCategory)
                         resetSongModes()
                         sortState = CollectionSortState.create(localTrackSortOptions(section))
                     },
@@ -124,9 +130,11 @@ fun LocalDownloadScreen(
                     } else null,
                 )
                 Spacer(Modifier.height(KcpSpacing.sm))
+            }
+            val categoryTabs: @Composable () -> Unit = {
                 LibraryCategoryTabs(
-                    items = LocalMediaCategory.entries,
-                    selectedItem = selectedCategory,
+                    items = availableCategories,
+                    selectedItem = activeCategory,
                     label = LocalMediaCategory::label,
                     onItemSelected = { category ->
                         selectedCategory = category
@@ -135,8 +143,17 @@ fun LocalDownloadScreen(
                     modifier = Modifier.width(320.dp),
                 )
                 Spacer(Modifier.height(KcpSpacing.xs))
-                when (selectedCategory) {
-                    LocalMediaCategory.Songs -> LocalSongsContent(
+            }
+            val footer: (@Composable () -> Unit)? = if (selectedSection == LocalDownloadSection.Local) {
+                {
+                    Spacer(Modifier.height(KcpSpacing.xs))
+                    LocalScanStatus(externalLibrary.scanState, ::startScan)
+                }
+            } else {
+                null
+            }
+            when (activeCategory) {
+                LocalMediaCategory.Songs -> LocalSongsContent(
                         tracks = visibleTracks,
                         collection = collection,
                         playerState = playerState,
@@ -197,36 +214,36 @@ fun LocalDownloadScreen(
                                 else -> Unit
                             }
                         },
-                        onVideoClick = onVideoClick,
-                        modifier = Modifier.weight(1f),
-                    )
-                    LocalMediaCategory.Artists -> LocalArtistsBrowse(
-                        artists = when (selectedSection) {
-                            LocalDownloadSection.Local -> groupLocalArtists(localTracks)
-                            LocalDownloadSection.Downloaded -> groupDownloadedArtists(downloadLibrary.downloadedTracks)
-                        },
-                        onArtistSelected = when (selectedSection) {
-                            LocalDownloadSection.Local -> onLocalArtistSongs
-                            LocalDownloadSection.Downloaded -> onDownloadArtistSongs
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    LocalMediaCategory.Albums -> LocalAlbumsBrowse(
-                        albums = when (selectedSection) {
-                            LocalDownloadSection.Local -> groupLocalAlbums(localTracks)
-                            LocalDownloadSection.Downloaded -> groupDownloadedAlbums(downloadLibrary.downloadedTracks)
-                        },
-                        onAlbumSelected = when (selectedSection) {
-                            LocalDownloadSection.Local -> onLocalAlbumSongs
-                            LocalDownloadSection.Downloaded -> onDownloadAlbumSongs
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (selectedSection == LocalDownloadSection.Local) {
-                    Spacer(Modifier.height(KcpSpacing.xs))
-                    LocalScanStatus(externalLibrary.scanState, ::startScan)
-                }
+                    onVideoClick = onVideoClick,
+                    header = header,
+                    categoryTabs = categoryTabs,
+                    footer = footer,
+                    columnPolicy = songColumnPolicy,
+                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                )
+                LocalMediaCategory.Artists -> LocalArtistsBrowse(
+                    artists = groupLocalArtists(localTracks),
+                    onArtistSelected = onLocalArtistSongs,
+                    header = header,
+                    categoryTabs = categoryTabs,
+                    footer = footer,
+                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                )
+                LocalMediaCategory.Albums -> LocalAlbumsBrowse(
+                    albums = groupLocalAlbums(localTracks),
+                    onAlbumSelected = onLocalAlbumSongs,
+                    header = header,
+                    categoryTabs = categoryTabs,
+                    footer = footer,
+                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                )
+                LocalMediaCategory.Videos -> DownloadedVideosContent(
+                    videos = downloadLibrary.downloadedVideos,
+                    onVideoClick = onVideoClick,
+                    header = header,
+                    categoryTabs = categoryTabs,
+                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                )
             }
         }
         LocalPageMoreSurface(
@@ -289,31 +306,43 @@ private fun LocalSongsContent(
     onRowMore: (LocalDownloadTrack, SongOverflowAnchor?) -> Unit,
     onSelectionAction: (CollectionSelectionActionId) -> Unit,
     onVideoClick: (String) -> Unit,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
+    footer: (@Composable () -> Unit)?,
+    columnPolicy: CanonicalSongColumnPolicy,
     modifier: Modifier = Modifier,
 ) {
+    val trackIds = remember(tracks) { tracks.map(LocalDownloadTrack::id) }
+    val playbackQueue = remember(tracks) { tracks.map(LocalDownloadTrack::asPlaybackSong) }
+    val trackIndexById = remember(tracks) { localTrackIndexById(tracks) }
     Column(modifier.fillMaxWidth()) {
-        when {
-            searchState.isActive -> LibraryScopedSearchBar(
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            item("local-header") { header() }
+            stickyHeader("local-song-controls") {
+                Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
+                    categoryTabs()
+                    when {
+                        searchState.isActive -> LibraryScopedSearchBar(
                 state = searchState,
                 onQueryChange = { onSearchStateChange(searchState.updateQuery(it)) },
                 onCancel = { onSearchStateChange(searchState.cancel()) },
             )
 
-            selectionState.isActive -> LibrarySelectionHeader(
+                        selectionState.isActive -> LibrarySelectionHeader(
                 selectedCount = selectionState.selectedCount,
-                allSelected = selectionState.isAllSelected(tracks.map { it.id }),
+                allSelected = selectionState.isAllSelected(trackIds),
                 onToggleAll = {
                     onSelectionStateChange(
-                        if (selectionState.isAllSelected(tracks.map { it.id })) selectionState.deselectAll()
-                        else selectionState.selectAll(tracks.map { it.id }),
+                        if (selectionState.isAllSelected(trackIds)) selectionState.deselectAll()
+                        else selectionState.selectAll(trackIds),
                     )
                 },
                 onDone = { onSelectionStateChange(selectionState.exit()) },
             )
 
-            else -> LibraryListToolbar(
+                        else -> LibraryListToolbar(
                 songCount = tracks.size,
-                onPlayAll = { if (tracks.isNotEmpty()) onPlayQueue(tracks.map(LocalDownloadTrack::asPlaybackSong), 0) },
+                onPlayAll = { if (playbackQueue.isNotEmpty()) onPlayQueue(playbackQueue, 0) },
                 actions = listOf(
                     LibraryToolbarAction("搜索", LibraryIconGraphic.Search, { onSearchStateChange(searchState.activate()) }),
                     LibraryToolbarAction(
@@ -334,20 +363,26 @@ private fun LocalSongsContent(
                     LibraryToolbarAction("管理", LibraryIconGraphic.Manage, { onSelectionStateChange(selectionState.enter()) }),
                 ),
                 playAllContentDescription = "播放当前本地或下载歌曲",
-            )
-        }
-        if (collection.isExplicitNoResult) {
-            LibrarySearchNoResults(searchState.query, Modifier.fillMaxWidth().weight(1f))
-        } else {
-            LocalTrackTable(
+                        )
+                    }
+                    ResponsiveCanonicalCollectionSongTableHeader(columnPolicy)
+                }
+            }
+            if (collection.isExplicitNoResult) {
+                item("local-no-results") {
+                    LibrarySearchNoResults(searchState.query, Modifier.fillMaxWidth())
+                }
+            } else {
+                localTrackRows(
                 tracks = tracks,
                 collection = collection,
                 playerState = playerState,
+                columnPolicy = columnPolicy,
                 selectionState = selectionState,
                 onPlayTrack = { track ->
                     dispatchCollectionSongRowPlayback(
-                        collectionQueue = tracks.map(LocalDownloadTrack::asPlaybackSong),
-                        selectedIndex = tracks.indexOfFirst { it.id == track.id },
+                        collectionQueue = playbackQueue,
+                        selectedIndex = requireNotNull(trackIndexById[track.id]),
                         playerState = playerState,
                         onPlayQueue = onPlayQueue,
                         onToggleCurrentSong = onPlayPause,
@@ -356,8 +391,9 @@ private fun LocalSongsContent(
                 onToggleSelection = { onSelectionStateChange(selectionState.toggle(it.id)) },
                 onTrackOverflow = onRowMore,
                 onVideoClick = onVideoClick,
-                modifier = Modifier.weight(1f),
-            )
+                )
+            }
+            footer?.let { footerContent -> item("local-footer") { footerContent() } }
         }
         if (selectionState.isActive) {
             LibrarySelectionActionBar(
@@ -369,33 +405,18 @@ private fun LocalSongsContent(
     }
 }
 
-@Composable
-private fun LocalTrackTable(
+private fun LazyListScope.localTrackRows(
     tracks: List<LocalDownloadTrack>,
     collection: LocalTrackCollectionResult,
     playerState: PlayerUiState,
+    columnPolicy: CanonicalSongColumnPolicy,
     selectionState: CollectionSelectionState<String>,
     onPlayTrack: (LocalDownloadTrack) -> Unit,
     onToggleSelection: (LocalDownloadTrack) -> Unit,
     onTrackOverflow: (LocalDownloadTrack, SongOverflowAnchor?) -> Unit,
     onVideoClick: (String) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val compact = maxWidth < 780.dp
-        val medium = maxWidth < 1_040.dp
-        Column(Modifier.fillMaxSize()) {
-            LibrarySongTableHeader {
-                LibraryTableHeaderCell("#", Modifier.width(LibraryDensity.indexColumnWidth))
-                LibraryTableHeaderCell("歌曲", Modifier.weight(2.2f))
-                if (!compact) LibraryTableHeaderCell("歌手", Modifier.weight(1.2f))
-                if (!medium) LibraryTableHeaderCell("专辑", Modifier.weight(1.5f))
-                if (!compact) LibraryTableHeaderCell("音质", Modifier.weight(.7f))
-                LibraryTableHeaderCell("时长", Modifier.weight(.7f))
-                LibraryTableHeaderCell("操作", Modifier.width(LibraryDensity.actionsColumnWidth))
-            }
-            LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+    itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
                     val song = track.asPlaybackSong()
                     val current = playerState.currentSong?.id == song.id
                     LibrarySongRow(
@@ -407,6 +428,9 @@ private fun LocalTrackTable(
                         onRowPlayback = { onPlayTrack(track) },
                         onOverflow = { anchor -> onTrackOverflow(track, anchor) },
                         artwork = { LocalArtwork(track) },
+                        titleTrailing = {
+                            if (columnPolicy.showQualityInTitle) LibraryQualityBadge(track.quality)
+                        },
                         onMv = FakeEntityDetailCatalog.videoForSong(song.id)
                             ?.let { video -> ({ onVideoClick(video.id) }) },
                         selection = if (selectionState.isActive) LibrarySongRowSelection(
@@ -414,20 +438,51 @@ private fun LocalTrackTable(
                             onToggle = { onToggleSelection(track) },
                         ) else null,
                         metadata = {
-                            if (!compact) LibraryHighlightedMatchText(
+                            if (columnPolicy.showArtistColumn) LibraryHighlightedMatchText(
                                 track.artist,
                                 collection.artistMatches[track.id].orEmpty(),
-                                Modifier.weight(1.2f).padding(horizontal = KcpSpacing.xs),
+                                Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                 color = KcpTheme.colors.textSecondary,
                             )
-                            if (!medium) LibraryMetadataCell(track.album, Modifier.weight(1.5f))
-                            if (!compact) LibraryQualityCell(track.quality, Modifier.weight(.7f))
-                            LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(.7f))
+                            if (columnPolicy.showQualityColumn) {
+                                LibraryQualityCell(track.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                            }
+                            LibraryMetadataCell(
+                                formatLibraryDuration(track.durationMs),
+                                Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
+                            )
                         },
                     )
-                }
-            }
+    }
+}
+
+@Composable
+private fun DownloadedVideosContent(
+    videos: List<VideoEntity>,
+    onVideoClick: (String) -> Unit,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+    ) {
+        item("local-header") { header() }
+        stickyHeader("download-video-categories") {
+            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
         }
+        item { LibraryBrowseCount("${videos.size}个视频") }
+        items(videos, key = VideoEntity::id) { video ->
+            LibraryVideoBrowseRow(
+                title = video.title,
+                artist = video.artist,
+                durationLabel = video.durationMs.takeIf { it > 0L }?.let(::formatLibraryDuration),
+                artworkIdentity = video.artworkIdentity,
+                onClick = { onVideoClick(video.id) },
+            )
+        }
+        item { Spacer(Modifier.height(KcpSpacing.sm)) }
     }
 }
 
@@ -435,8 +490,11 @@ private fun LocalTrackTable(
 private fun LocalArtistsBrowse(
     artists: List<LocalArtistCollection>,
     onArtistSelected: ((LocalArtistCollection) -> Unit)?,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
+    footer: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
-) = LocalBrowseList(artists.size, modifier) { index ->
+) = LocalBrowseList(artists.size, header, categoryTabs, footer, modifier) { index ->
     val artist = artists[index]
     LocalBrowseRow(
         title = artist.artist,
@@ -450,8 +508,11 @@ private fun LocalArtistsBrowse(
 private fun LocalAlbumsBrowse(
     albums: List<LocalAlbumCollection>,
     onAlbumSelected: ((LocalAlbumCollection) -> Unit)?,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
+    footer: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
-) = LocalBrowseList(albums.size, modifier) { index ->
+) = LocalBrowseList(albums.size, header, categoryTabs, footer, modifier) { index ->
     val album = albums[index]
     LocalBrowseRow(
         title = album.album,
@@ -462,9 +523,21 @@ private fun LocalAlbumsBrowse(
 }
 
 @Composable
-private fun LocalBrowseList(itemCount: Int, modifier: Modifier, item: @Composable (Int) -> Unit) {
+private fun LocalBrowseList(
+    itemCount: Int,
+    header: @Composable () -> Unit,
+    categoryTabs: @Composable () -> Unit,
+    footer: (@Composable () -> Unit)?,
+    modifier: Modifier,
+    item: @Composable (Int) -> Unit,
+) {
     LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        item("local-header") { header() }
+        stickyHeader("local-categories") {
+            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
+        }
         items(itemCount) { index -> item(index) }
+        footer?.let { footerContent -> item("local-footer") { footerContent() } }
     }
 }
 

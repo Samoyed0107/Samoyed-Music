@@ -56,7 +56,9 @@ class FakeSearchAlbumsDataTest {
         assertTrue(albums.all { it.title.isNotBlank() })
         assertTrue(albums.all { it.artist.isNotBlank() })
         assertTrue(albums.all { it.releaseLabel.isNotBlank() })
-        assertTrue(albums.all { it.badgeLabel == null || it.badgeLabel.isNotBlank() })
+        assertTrue(albums.all { it.songCount > 0 })
+        assertTrue(albums.all { it.typeLabel == null || it.typeLabel.isNotBlank() })
+        assertTrue(albums.none { it.typeLabel in setOf("SQ", "HQ", "Hi-Res") })
     }
 
     @Test
@@ -72,6 +74,7 @@ class FakeSearchAlbumsDataTest {
             val route = AppDestination.AlbumDetail.routeFor(album.id)
             assertEquals(album.id, AppDestination.AlbumDetail.albumIdFromRoute(route))
             assertEquals(album.id, FakeEntityDetailCatalog.album(album.id)?.id)
+            assertEquals(album.songCount, FakeEntityDetailCatalog.album(album.id)?.songs?.size)
         }
 
         val resultsSource = File("src/main/java/com/kugouconcept/pad/feature/search/SearchResultsAlbums.kt").readText()
@@ -82,5 +85,8 @@ class FakeSearchAlbumsDataTest {
         assertTrue(resultsSource.contains("items = results.albums"))
         assertTrue(resultsSource.contains("onAlbumClick(album)"))
         assertTrue(searchSource.contains("onAlbumClick = onAlbumClick"))
+        assertFalse(resultsSource.contains("\"SQ\""))
+        assertFalse(resultsSource.contains("\"HQ\""))
+        assertFalse(resultsSource.contains("\"Hi-Res\""))
     }
 }

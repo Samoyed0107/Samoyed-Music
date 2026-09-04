@@ -49,7 +49,7 @@ import com.kugouconcept.pad.core.design.KcpSpacing
 import com.kugouconcept.pad.core.design.KcpTheme
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.playback.PlayerUiState
-import com.kugouconcept.pad.playback.RepeatMode
+import com.kugouconcept.pad.playback.PlaybackMode
 
 internal data class MiniPlayerControlAvailability(
     val previous: Boolean,
@@ -394,12 +394,9 @@ private fun PlayerControls(
         )
         PlayerControlButton(
             icon = PlayerIcon.Repeat,
-            contentDescription = "切换循环模式",
-            stateDescription = when (state.repeatMode) {
-                RepeatMode.ListRepeat -> "列表循环"
-                RepeatMode.SingleRepeat -> "单曲循环"
-            },
-            repeatMode = state.repeatMode,
+            contentDescription = "切换播放模式",
+            stateDescription = state.playbackMode.displayLabel,
+            playbackMode = state.playbackMode,
             enabled = controls.repeat,
             onClick = onRepeat,
         )
@@ -421,7 +418,7 @@ private fun PlayerControlButton(
     enabled: Boolean = true,
     prominent: Boolean = false,
     stateDescription: String? = null,
-    repeatMode: RepeatMode = RepeatMode.ListRepeat,
+    playbackMode: PlaybackMode = PlaybackMode.Sequential,
 ) {
     IconButton(
         onClick = onClick,
@@ -442,11 +439,11 @@ private fun PlayerControlButton(
                 shadowElevation = 2.dp,
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    PlayerIconGraphic(icon = icon, repeatMode = repeatMode)
+                    PlayerIconGraphic(icon = icon, playbackMode = playbackMode)
                 }
             }
         } else {
-            PlayerIconGraphic(icon = icon, repeatMode = repeatMode)
+            PlayerIconGraphic(icon = icon, playbackMode = playbackMode)
         }
     }
 }
@@ -500,7 +497,7 @@ private enum class PlayerIcon {
 @Composable
 private fun PlayerIconGraphic(
     icon: PlayerIcon,
-    repeatMode: RepeatMode,
+    playbackMode: PlaybackMode,
 ) {
     val iconColor = KcpTheme.colors.textPrimary
     val accentColor = KcpTheme.colors.accent
@@ -555,7 +552,14 @@ private fun PlayerIconGraphic(
                     drawLine(iconColor, Offset(w * 0.77f, h * 0.24f), Offset(w * 0.77f, h * 0.76f), strokeWidth = 2.2.dp.toPx(), cap = StrokeCap.Round)
                 }
 
-                PlayerIcon.Repeat -> {
+                PlayerIcon.Repeat -> if (playbackMode == PlaybackMode.Shuffle) {
+                    drawLine(iconColor, Offset(w * 0.24f, h * 0.30f), Offset(w * 0.74f, h * 0.70f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.24f, h * 0.70f), Offset(w * 0.74f, h * 0.30f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.74f, h * 0.30f), Offset(w * 0.63f, h * 0.23f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.74f, h * 0.30f), Offset(w * 0.67f, h * 0.41f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.74f, h * 0.70f), Offset(w * 0.63f, h * 0.77f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.74f, h * 0.70f), Offset(w * 0.67f, h * 0.59f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                } else {
                     drawLine(iconColor, Offset(w * 0.24f, h * 0.34f), Offset(w * 0.73f, h * 0.34f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
                     drawLine(iconColor, Offset(w * 0.73f, h * 0.34f), Offset(w * 0.62f, h * 0.24f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
                     drawLine(iconColor, Offset(w * 0.73f, h * 0.34f), Offset(w * 0.62f, h * 0.44f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
@@ -573,7 +577,7 @@ private fun PlayerIconGraphic(
             }
         }
 
-        if (icon == PlayerIcon.Repeat && repeatMode == RepeatMode.SingleRepeat) {
+        if (icon == PlayerIcon.Repeat && playbackMode == PlaybackMode.SingleRepeat) {
             Text(
                 text = "1",
                 style = MaterialTheme.typography.labelLarge,

@@ -4,6 +4,8 @@ import com.kugouconcept.pad.core.model.AudioQuality
 import com.kugouconcept.pad.core.model.ArtistRef
 import com.kugouconcept.pad.core.model.PlaybackAccess
 import com.kugouconcept.pad.core.model.Song
+import com.kugouconcept.pad.core.model.VideoEntity
+import com.kugouconcept.pad.core.model.VideoQuality
 
 object FakeLocalDownloadData {
     val localTracks: List<LocalExternalTrack> = listOf(
@@ -137,6 +139,20 @@ object FakeLocalDownloadData {
             artworkStyle = LocalArtworkStyle.Autumn,
             sizeBytes = 9_700_000L,
             time = "8月24日",
+        ),
+    )
+
+    /** Explicit video-download membership; it is intentionally independent of downloadedTracks. */
+    val downloadedVideos: List<VideoEntity> = listOf(
+        VideoEntity(
+            id = "downloaded-video-blue-hour-live",
+            title = "蓝色时刻 (Live)",
+            artist = "林屿",
+            album = "蓝色时刻",
+            durationMs = 246_000L,
+            artworkIdentity = "downloaded-video-blue-hour-live-artwork",
+            availableQualities = listOf(VideoQuality.P720, VideoQuality.P1080),
+            artistRefs = listOf(ArtistRef("artist-lin-yu", "林屿")),
         ),
     )
 

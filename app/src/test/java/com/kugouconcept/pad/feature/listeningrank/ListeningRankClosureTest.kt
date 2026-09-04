@@ -6,7 +6,10 @@ import com.kugouconcept.pad.feature.account.session.AccountCapability
 import com.kugouconcept.pad.feature.account.session.AccountSessionState
 import com.kugouconcept.pad.feature.library.components.CollectionSongRowPlaybackResult
 import com.kugouconcept.pad.feature.library.components.dispatchCollectionSongRowPlayback
+import com.kugouconcept.pad.feature.localmusic.Stage1DownloadLibraryState
 import com.kugouconcept.pad.feature.recent.RecentPlaybackSource
+import com.kugouconcept.pad.feature.songaction.SongActionId
+import com.kugouconcept.pad.feature.songaction.songActionsFor
 import com.kugouconcept.pad.playback.FakePlayerController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,5 +90,19 @@ class ListeningRankClosureTest {
         listOf("Fake", "Mock", "Stage1 Fake State").forEach { forbidden ->
             assertFalse(Stage1ListeningRankData.demoDisclosure.contains(forbidden, ignoreCase = true))
         }
+    }
+
+    @Test
+    fun rankOverflowUsesCanonicalDownloadCapabilityForFreeAndVipSongs() {
+        val downloads = Stage1DownloadLibraryState(emptyList())
+        val allTime = Stage1ListeningRankData.entries(ListeningRankPeriod.AllTime)
+        val freeSong = allTime.first { it.song.playbackAccess is com.kugouconcept.pad.core.model.PlaybackAccess.Free }.song
+        val vipSong = allTime.first { it.song.playbackAccess is com.kugouconcept.pad.core.model.PlaybackAccess.VipRequired }.song
+
+        val freeActions = songActionsFor(downloads.resolve(listeningRankSongActionRequest(freeSong)), false)
+        val vipActions = songActionsFor(downloads.resolve(listeningRankSongActionRequest(vipSong)), false)
+
+        assertTrue(freeActions.any { it.id == SongActionId.Download && it.enabled })
+        assertFalse(vipActions.any { it.id == SongActionId.Download && it.enabled })
     }
 }

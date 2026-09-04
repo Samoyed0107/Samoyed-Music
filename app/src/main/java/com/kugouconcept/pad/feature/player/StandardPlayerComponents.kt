@@ -1,14 +1,20 @@
 package com.kugouconcept.pad.feature.player
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -19,6 +25,12 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -32,7 +44,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -40,6 +55,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import com.kugouconcept.pad.core.design.KcpDimensions
 import com.kugouconcept.pad.core.design.KcpRadii
 import com.kugouconcept.pad.core.design.KcpSpacing
@@ -48,7 +66,10 @@ import com.kugouconcept.pad.core.design.KcpIcon
 import com.kugouconcept.pad.core.design.KcpIconGraphic
 import com.kugouconcept.pad.core.model.Song
 import com.kugouconcept.pad.playback.PlayerUiState
-import com.kugouconcept.pad.playback.RepeatMode
+import com.kugouconcept.pad.playback.PlaybackMode
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 internal data class PlayerPalette(
     val sky: Color,
@@ -261,12 +282,9 @@ internal fun StandardPlayerControls(
     ) {
         StandardPlayerControlButton(
             icon = StandardPlayerIcon.Repeat,
-            contentDescription = "切换循环模式",
-            stateDescription = when (state.repeatMode) {
-                RepeatMode.ListRepeat -> "列表循环"
-                RepeatMode.SingleRepeat -> "单曲循环"
-            },
-            repeatMode = state.repeatMode,
+            contentDescription = "切换播放模式",
+            stateDescription = state.playbackMode.displayLabel,
+            playbackMode = state.playbackMode,
             onClick = onRepeat,
         )
         StandardPlayerControlButton(
@@ -313,7 +331,7 @@ private fun StandardPlayerControlButton(
     prominent: Boolean = false,
     selectedState: Boolean? = null,
     stateDescription: String? = null,
-    repeatMode: RepeatMode = RepeatMode.ListRepeat,
+    playbackMode: PlaybackMode = PlaybackMode.Sequential,
 ) {
     IconButton(
         onClick = onClick,
@@ -338,7 +356,7 @@ private fun StandardPlayerControlButton(
                 Box(contentAlignment = Alignment.Center) {
                     StandardPlayerIconGraphic(
                         icon = icon,
-                        repeatMode = repeatMode,
+                        playbackMode = playbackMode,
                         selected = selectedState == true,
                         modifier = Modifier.size(30.dp),
                     )
@@ -347,7 +365,7 @@ private fun StandardPlayerControlButton(
         } else {
             StandardPlayerIconGraphic(
                 icon = icon,
-                repeatMode = repeatMode,
+                playbackMode = playbackMode,
                 selected = selectedState == true,
                 modifier = Modifier.size(27.dp),
             )
@@ -385,32 +403,12 @@ internal fun PlayerTopAction(
 
 @Composable
 internal fun SafePlayerDismissHandle(
-    onDismiss: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
             .height(PlayerDismissGestureContract.safeHandleHeightDp.dp)
-            .pointerInput(onDismiss) {
-                var totalDrag = Offset.Zero
-                detectDragGestures(
-                    onDragStart = { totalDrag = Offset.Zero },
-                    onDragCancel = { totalDrag = Offset.Zero },
-                    onDragEnd = {
-                        if (isSafePlayerDismissDrag(
-                                horizontalDp = totalDrag.x / density,
-                                verticalDp = totalDrag.y / density,
-                            )
-                        ) {
-                            onDismiss()
-                        }
-                        totalDrag = Offset.Zero
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    totalDrag += dragAmount
-                }
-            }
             .semantics {
                 contentDescription = "播放器下滑退出安全区域"
             },
@@ -423,6 +421,84 @@ internal fun SafePlayerDismissHandle(
                 .background(KcpTheme.colors.textSecondary.copy(alpha = 0.18f)),
         )
     }
+}
+
+/** Two-anchor Player drag. Scroll children consume first; only their remaining downward delta reaches this state. */
+@Composable
+internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier {
+    val currentDismiss by rememberUpdatedState(onDismiss)
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val dismissState = remember { PlayerDismissDragState() }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+    val minimumVelocityPx = with(density) {
+        PlayerDismissGestureContract.minimumDownwardVelocityDpPerSecond.dp.toPx()
+    }
+    val minimumFlingTravelPx = with(density) {
+        PlayerDismissGestureContract.minimumFlingDistanceDp.dp.toPx()
+    }
+
+    fun settle(velocityYPxPerSecond: Float) {
+        settleJob?.cancel()
+        val target = dismissState.targetAnchor(
+            velocityYPxPerSecond = velocityYPxPerSecond,
+            minimumVelocityPxPerSecond = minimumVelocityPx,
+            minimumFlingTravelPx = minimumFlingTravelPx,
+        )
+        val targetOffset = when (target) {
+            PlayerDismissAnchor.Expanded -> 0f
+            PlayerDismissAnchor.Dismissed -> dismissState.dismissedOffsetPx
+        }
+        settleJob = scope.launch {
+            animate(
+                initialValue = dismissState.offsetPx,
+                targetValue = targetOffset,
+                animationSpec = if (target == PlayerDismissAnchor.Dismissed) {
+                    tween(durationMillis = 170)
+                } else {
+                    spring(dampingRatio = 0.82f, stiffness = 560f)
+                },
+            ) { value, _ -> dismissState.updateAnimatedOffset(value) }
+            dismissState.snapTo(target)
+            dismissState.dispatchDismissReached(currentDismiss)
+        }
+    }
+
+    val directDragState = rememberDraggableState { deltaPx ->
+        settleJob?.cancel()
+        dismissState.dragBy(deltaPx)
+    }
+    val childFirstConnection = remember(dismissState, minimumVelocityPx, minimumFlingTravelPx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                settleJob?.cancel()
+                val consumedY = dismissState.consumeRemainingDownwardDelta(available.y)
+                return Offset(x = 0f, y = consumedY)
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (dismissState.offsetPx <= 0f) return Velocity.Zero
+                settle(available.y)
+                return if (available.y > 0f) Velocity(0f, available.y) else Velocity.Zero
+            }
+        }
+    }
+
+    return this
+        .onSizeChanged { dismissState.updateDismissedOffset(it.height) }
+        .offset { IntOffset(0, dismissState.offsetPx.roundToInt()) }
+        .nestedScroll(childFirstConnection)
+        .draggable(
+            state = directDragState,
+            orientation = Orientation.Vertical,
+            onDragStarted = { settleJob?.cancel() },
+            onDragStopped = { velocityYPxPerSecond -> settle(velocityYPxPerSecond) },
+        )
 }
 
 private enum class StandardPlayerIcon {
@@ -438,7 +514,7 @@ private enum class StandardPlayerIcon {
 @Composable
 private fun StandardPlayerIconGraphic(
     icon: StandardPlayerIcon,
-    repeatMode: RepeatMode,
+    playbackMode: PlaybackMode,
     selected: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -451,7 +527,14 @@ private fun StandardPlayerIconGraphic(
             val strokeWidth = 2.2.dp.toPx()
 
             when (icon) {
-                StandardPlayerIcon.Repeat -> {
+                StandardPlayerIcon.Repeat -> if (playbackMode == PlaybackMode.Shuffle) {
+                    drawLine(iconColor, Offset(w * .22f, h * .28f), Offset(w * .78f, h * .72f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * .22f, h * .72f), Offset(w * .78f, h * .28f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * .78f, h * .28f), Offset(w * .66f, h * .20f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * .78f, h * .28f), Offset(w * .70f, h * .40f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .66f, h * .80f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .70f, h * .60f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                } else {
                     drawLine(iconColor, Offset(w * 0.22f, h * 0.34f), Offset(w * 0.75f, h * 0.34f), strokeWidth, StrokeCap.Round)
                     drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.23f), strokeWidth, StrokeCap.Round)
                     drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.45f), strokeWidth, StrokeCap.Round)
@@ -541,7 +624,7 @@ private fun StandardPlayerIconGraphic(
             }
         }
 
-        if (icon == StandardPlayerIcon.Repeat && repeatMode == RepeatMode.SingleRepeat) {
+        if (icon == StandardPlayerIcon.Repeat && playbackMode == PlaybackMode.SingleRepeat) {
             Text(
                 text = "1",
                 color = iconColor,

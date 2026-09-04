@@ -290,6 +290,7 @@ object FakeEntityDetailCatalog {
     private val videoDetails = (
         listOf(nightTravel) +
             canonicalSongVideos.values +
+            FakeLocalDownloadData.downloadedVideos +
             FakeFavoritesData.videos +
             FakeRecentPlaybackData.videoEntries
         )
@@ -415,7 +416,14 @@ object FakeEntityDetailCatalog {
         artist = album.artist,
         year = "年份未知",
         genre = "收藏专辑",
-        songs = songsForAlbum(album.id, album.title, album.artist),
+        songs = songsForAlbum(
+            id = album.id,
+            title = album.title,
+            artist = album.artist,
+            expectedCount = album.songCount ?: FakeFavoritesData.songs.count {
+                it.album == album.title && it.artist == album.artist
+            },
+        ),
         artistRef = when (album.id) {
             "favorite-album-fantasy",
             "favorite-album-jay",
@@ -432,7 +440,7 @@ object FakeEntityDetailCatalog {
         artist = album.artist,
         year = "最近播放",
         genre = "当前设备历史",
-        songs = songsForAlbum(album.id, album.title, album.artist),
+        songs = songsForAlbum(album.id, album.title, album.artist, album.songCount),
     )
 
     private fun searchAlbumDetail(album: SearchAlbumResult): AlbumDetail = AlbumDetail(
@@ -441,24 +449,29 @@ object FakeEntityDetailCatalog {
         artist = album.artist,
         year = album.releaseLabel,
         genre = "搜索专辑 · 演示内容",
-        songs = (1..3).map { number ->
-            song(
-                id = "${album.id}-song-$number",
-                title = "${album.title} · 曲目$number",
-                artist = album.artist,
-                album = album.title,
-                durationMs = 210_000L + number * 15_000L,
-            )
-        },
+        songs = songsForAlbum(album.id, album.title, album.artist, album.songCount),
     )
 
-    private fun songsForAlbum(id: String, title: String, artist: String): List<Song> =
-        FakeFavoritesData.songs.filter { it.album == title && it.artist == artist }
-            .ifEmpty {
-                (1..3).map { number ->
-                    song("$id-song-$number", "$title · 曲目$number", artist, title, 210_000L + number * 15_000L)
-                }
-            }
+    private fun songsForAlbum(
+        id: String,
+        title: String,
+        artist: String,
+        expectedCount: Int,
+    ): List<Song> {
+        val knownSongs = FakeFavoritesData.songs
+            .filter { it.album == title && it.artist == artist }
+            .take(expectedCount)
+        val generatedSongs = ((knownSongs.size + 1)..expectedCount).map { number ->
+            song(
+                "$id-song-$number",
+                "$title · 曲目$number",
+                artist,
+                title,
+                210_000L + number * 15_000L,
+            )
+        }
+        return knownSongs + generatedSongs
+    }
 
     private fun song(
         id: String,

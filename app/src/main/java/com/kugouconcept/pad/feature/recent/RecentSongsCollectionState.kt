@@ -26,7 +26,6 @@ internal val recentSongSortSpec = collectionSongSortSpec(
 internal val recentSongSortOptions: List<CollectionSortOption<RecentSongEntry>> = recentSongSortSpec.options
 
 data class RecentSongsCollectionState(
-    val entries: List<RecentSongEntry> = FakeRecentPlaybackData.songEntries,
     val search: CollectionSearchState = CollectionSearchState(),
     val selectedSortOptionId: String = recentSongSortOptions.first().id,
     val selection: CollectionSelectionState<String> = CollectionSelectionState(),
@@ -35,12 +34,12 @@ data class RecentSongsCollectionState(
     val sortState: CollectionSortState
         get() = CollectionSortState.create(recentSongSortOptions, selectedSortOptionId)
 
-    val sortedEntries: List<RecentSongEntry>
-        get() = sortCollectionItems(entries, sortState, recentSongSortOptions)
+    fun sortedEntries(entries: List<RecentSongEntry>): List<RecentSongEntry> =
+        sortCollectionItems(entries, sortState, recentSongSortOptions)
 
-    val searchResults: CollectionSearchResults<RecentSongEntry>
-        get() = filterCollectionSearchItems(
-            sortedEntries.map { entry ->
+    fun searchResults(entries: List<RecentSongEntry>): CollectionSearchResults<RecentSongEntry> =
+        filterCollectionSearchItems(
+            sortedEntries(entries).map { entry ->
                 CollectionSearchItem(
                     id = entry.historyEntryId,
                     title = entry.song.title,
@@ -51,8 +50,8 @@ data class RecentSongsCollectionState(
             search,
         )
 
-    val displayedEntries: List<RecentSongEntry>
-        get() = searchResults.items.map { it.item.value }
+    fun displayedEntries(entries: List<RecentSongEntry>): List<RecentSongEntry> =
+        searchResults(entries).items.map { it.item.value }
 
     fun activateSearch(): RecentSongsCollectionState = copy(
         search = search.activate(),
@@ -79,8 +78,8 @@ data class RecentSongsCollectionState(
     fun toggleSelection(historyEntryId: String): RecentSongsCollectionState =
         copy(selection = selection.toggle(historyEntryId))
 
-    fun toggleSelectAll(): RecentSongsCollectionState {
-        val ids = sortedEntries.map(RecentSongEntry::historyEntryId)
+    fun toggleSelectAll(entries: List<RecentSongEntry>): RecentSongsCollectionState {
+        val ids = sortedEntries(entries).map(RecentSongEntry::historyEntryId)
         return copy(
             selection = if (selection.isAllSelected(ids)) {
                 selection.deselectAll()
@@ -98,25 +97,15 @@ data class RecentSongsCollectionState(
 
     fun cancelRemoval(): RecentSongsCollectionState = copy(pendingRemovalIds = emptyList())
 
-    fun confirmRemoval(): RecentSongsCollectionState {
-        if (pendingRemovalIds.isEmpty()) return this
-        val removed = pendingRemovalIds.toSet()
-        val remaining = entries.filterNot { it.historyEntryId in removed }
-        return copy(
-            entries = remaining,
-            selection = selection.reconcile(remaining.map(RecentSongEntry::historyEntryId)),
-            pendingRemovalIds = emptyList(),
-        )
-    }
+    fun completeRemoval(): RecentSongsCollectionState = copy(
+        selection = selection.deselectAll(),
+        pendingRemovalIds = emptyList(),
+    )
 
-    fun removeHistoryEntries(historyEntryIds: Collection<String>): RecentSongsCollectionState {
-        val removed = historyEntryIds.toSet()
-        if (removed.isEmpty()) return this
-        val remaining = entries.filterNot { it.historyEntryId in removed }
-        return copy(
-            entries = remaining,
-            selection = selection.reconcile(remaining.map(RecentSongEntry::historyEntryId)),
-            pendingRemovalIds = emptyList(),
-        )
-    }
+    fun reconcileEntries(entries: List<RecentSongEntry>): RecentSongsCollectionState = copy(
+        selection = selection.reconcile(entries.map(RecentSongEntry::historyEntryId)),
+        pendingRemovalIds = pendingRemovalIds.filter { pendingId ->
+            entries.any { it.historyEntryId == pendingId }
+        },
+    )
 }
