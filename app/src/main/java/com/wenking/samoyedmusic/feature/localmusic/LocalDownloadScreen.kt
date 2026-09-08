@@ -25,6 +25,7 @@ import com.wenking.samoyedmusic.core.model.VideoEntity
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -41,6 +42,12 @@ fun LocalDownloadScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     externalLibrary: Stage1ExternalLocalLibraryState,
     downloadLibrary: Stage1DownloadLibraryState,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
+        onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
+    },
+    onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit = { entries ->
+        onQueueNext(entries.map(PlaybackQueueEntry::song))
+    },
     modifier: Modifier = Modifier,
     onLocalArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
     onLocalAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
@@ -165,6 +172,7 @@ fun LocalDownloadScreen(
                         sortState = sortState,
                         sortExpanded = sortExpanded,
                         onPlayQueue = onPlayQueue,
+                        onPlayQueueEntries = onPlayQueueEntries,
                         onPlayPause = onPlayPause,
                         onSearchStateChange = {
                             searchState = it
@@ -200,10 +208,10 @@ fun LocalDownloadScreen(
                             val selected = selectedTracks
                             val plan = localSelectionPlan(selected)
                             when (action) {
-                                CollectionSelectionActionId.Play -> plan.playbackSongs.takeIf { it.isNotEmpty() }
-                                    ?.let { onPlayQueue(it, 0) }
-                                CollectionSelectionActionId.PlayNext -> plan.playbackSongs.takeIf { it.isNotEmpty() }
-                                    ?.let(onQueueNext)
+                                CollectionSelectionActionId.Play -> plan.playbackEntries.takeIf { it.isNotEmpty() }
+                                    ?.let { onPlayQueueEntries(it, 0) }
+                                CollectionSelectionActionId.PlayNext -> plan.playbackEntries.takeIf { it.isNotEmpty() }
+                                    ?.let(onQueueNextEntries)
                                 CollectionSelectionActionId.AddTo -> {
                                     PlaylistAddRequest.of(plan.playlistSongs.takeIf { plan.allPlaylistEligible }.orEmpty())
                                         ?.let(onAddToPlaylist)
@@ -298,6 +306,7 @@ private fun LocalSongsContent(
     sortState: CollectionSortState,
     sortExpanded: Boolean,
     onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSearchStateChange: (CollectionSearchState) -> Unit,
     onSortExpandedChange: (Boolean) -> Unit,
@@ -314,6 +323,7 @@ private fun LocalSongsContent(
 ) {
     val trackIds = remember(tracks) { tracks.map(LocalDownloadTrack::id) }
     val playbackQueue = remember(tracks) { tracks.map(LocalDownloadTrack::asPlaybackSong) }
+    val playbackEntries = remember(tracks) { tracks.map(LocalDownloadTrack::asPlaybackQueueEntry) }
     val trackIndexById = remember(tracks) { localTrackIndexById(tracks) }
     Column(modifier.fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
@@ -342,7 +352,7 @@ private fun LocalSongsContent(
 
                         else -> LibraryListToolbar(
                 songCount = tracks.size,
-                onPlayAll = { if (playbackQueue.isNotEmpty()) onPlayQueue(playbackQueue, 0) },
+                onPlayAll = { if (playbackEntries.isNotEmpty()) onPlayQueueEntries(playbackEntries, 0) },
                 actions = listOf(
                     LibraryToolbarAction("搜索", LibraryIconGraphic.Search, { onSearchStateChange(searchState.activate()) }),
                     LibraryToolbarAction(
@@ -380,13 +390,12 @@ private fun LocalSongsContent(
                 columnPolicy = columnPolicy,
                 selectionState = selectionState,
                 onPlayTrack = { track ->
-                    dispatchCollectionSongRowPlayback(
-                        collectionQueue = playbackQueue,
-                        selectedIndex = requireNotNull(trackIndexById[track.id]),
-                        playerState = playerState,
-                        onPlayQueue = onPlayQueue,
-                        onToggleCurrentSong = onPlayPause,
-                    )
+                    val selectedIndex = requireNotNull(trackIndexById[track.id])
+                    if (playerState.currentSong?.id == playbackQueue[selectedIndex].id) {
+                        onPlayPause()
+                    } else {
+                        onPlayQueueEntries(playbackEntries, selectedIndex)
+                    }
                 },
                 onToggleSelection = { onSelectionStateChange(selectionState.toggle(it.id)) },
                 onTrackOverflow = onRowMore,

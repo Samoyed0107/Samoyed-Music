@@ -21,6 +21,7 @@ import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 
 internal val canonicalGroupedDetailToolbarLabels = listOf("搜索", "排序", "管理")
 
@@ -108,6 +109,12 @@ fun LocalArtistSongsScreen(
     onVideoClick: (String) -> Unit,
     onRemoveExternalTracks: (List<String>) -> Int,
     onDeleteDownloadTracks: (List<String>) -> Int,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
+        onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
+    },
+    onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit = { entries ->
+        onQueueNext(entries.map(PlaybackQueueEntry::song))
+    },
     modifier: Modifier = Modifier,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
@@ -116,6 +123,7 @@ fun LocalArtistSongsScreen(
     playerState = playerState, onBack = onBack, onPlayQueue = onPlayQueue, onQueueNext = onQueueNext,
     onPlayPause = onPlayPause, onSongActionRequest = onSongActionRequest, onVideoClick = onVideoClick,
     onRemoveExternalTracks = onRemoveExternalTracks, onDeleteDownloadTracks = onDeleteDownloadTracks,
+    onPlayQueueEntries = onPlayQueueEntries, onQueueNextEntries = onQueueNextEntries,
     onCollectionSearchActiveChange = onCollectionSearchActiveChange, onAddToPlaylist = onAddToPlaylist,
     modifier = modifier,
 )
@@ -132,6 +140,12 @@ fun LocalAlbumSongsScreen(
     onVideoClick: (String) -> Unit,
     onRemoveExternalTracks: (List<String>) -> Int,
     onDeleteDownloadTracks: (List<String>) -> Int,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
+        onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
+    },
+    onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit = { entries ->
+        onQueueNext(entries.map(PlaybackQueueEntry::song))
+    },
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -140,6 +154,7 @@ fun LocalAlbumSongsScreen(
     playerState = playerState, onBack = onBack, onPlayQueue = onPlayQueue, onQueueNext = onQueueNext,
     onPlayPause = onPlayPause, onSongActionRequest = onSongActionRequest, onVideoClick = onVideoClick,
     onRemoveExternalTracks = onRemoveExternalTracks, onDeleteDownloadTracks = onDeleteDownloadTracks,
+    onPlayQueueEntries = onPlayQueueEntries, onQueueNextEntries = onQueueNextEntries,
     onCollectionSearchActiveChange = onCollectionSearchActiveChange, onAddToPlaylist = onAddToPlaylist,
     modifier = modifier,
 )
@@ -158,6 +173,8 @@ private fun LocalGroupedSongsScreen(
     onVideoClick: (String) -> Unit,
     onRemoveExternalTracks: (List<String>) -> Int,
     onDeleteDownloadTracks: (List<String>) -> Int,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit,
     onCollectionSearchActiveChange: (Boolean) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier,
@@ -176,6 +193,7 @@ private fun LocalGroupedSongsScreen(
     val selectedPlan = localSelectionPlan(selectedTracks)
     val selectionPolicy = groupedDetailSelectionPolicy(section, selectedTracks)
     val queue = visibleTracks.map(LocalDownloadTrack::asPlaybackSong)
+    val queueEntries = visibleTracks.map(LocalDownloadTrack::asPlaybackQueueEntry)
     val widthDp = LocalConfiguration.current.screenWidthDp
     val sortPresentation = collectionPickerPresentation(widthDp)
     val confirmationPresentation = collectionAdaptiveSurfacePresentation(widthDp)
@@ -233,7 +251,7 @@ private fun LocalGroupedSongsScreen(
                             )
                             else -> LibraryListToolbar(
                                 songCount = visibleTracks.size,
-                                onPlayAll = { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
+                                onPlayAll = { if (queueEntries.isNotEmpty()) onPlayQueueEntries(queueEntries, 0) },
                                 actions = listOf(
                                     LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
                                         sortExpanded = false
@@ -279,7 +297,9 @@ private fun LocalGroupedSongsScreen(
                             titleMatchRanges = collection.titleMatches[track.id].orEmpty(),
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
-                            onRowPlayback = { dispatchCollectionSongRowPlayback(queue, index, playerState, onPlayQueue, onPlayPause) },
+                            onRowPlayback = {
+                                if (current) onPlayPause() else onPlayQueueEntries(queueEntries, index)
+                            },
                             onOverflow = { anchor ->
                                 requestLocalTrackSongActions(
                                     track = track,
@@ -311,10 +331,10 @@ private fun LocalGroupedSongsScreen(
                     selectedCount = selection.selectedCount,
                     onAction = { action ->
                         when (action) {
-                            CollectionSelectionActionId.Play -> selectedPlan.playbackSongs.takeIf { it.isNotEmpty() }
-                                ?.let { onPlayQueue(it, 0) }
-                            CollectionSelectionActionId.PlayNext -> selectedPlan.playbackSongs.takeIf { it.isNotEmpty() }
-                                ?.let(onQueueNext)
+                            CollectionSelectionActionId.Play -> selectedPlan.playbackEntries.takeIf { it.isNotEmpty() }
+                                ?.let { onPlayQueueEntries(it, 0) }
+                            CollectionSelectionActionId.PlayNext -> selectedPlan.playbackEntries.takeIf { it.isNotEmpty() }
+                                ?.let(onQueueNextEntries)
                             CollectionSelectionActionId.AddTo -> PlaylistAddRequest.of(
                                 selectedPlan.playlistSongs.takeIf { selectedPlan.allPlaylistEligible }.orEmpty(),
                             )?.let {

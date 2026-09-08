@@ -260,6 +260,8 @@ fun SamoyedMusicApp(
                         )
                     },
                     onPlayerQueueNext = playerController::enqueueNext,
+                    onLocalPlayQueue = playerController::playQueueEntries,
+                    onLocalQueueNext = playerController::enqueueNextEntries,
                     onPlayerPlayPause = playerController::togglePlayPause,
                     onPlayerPrevious = playerController::playPrevious,
                     onPlayerNext = playerController::playNext,

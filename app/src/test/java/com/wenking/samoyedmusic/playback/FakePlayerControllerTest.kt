@@ -80,24 +80,27 @@ class FakePlayerControllerTest {
     }
 
     @Test
-    fun shuffleNextUsesDeterministicNonSequentialTraversalAndPreservesEntryProvenance() {
+    fun shuffleEnqueueNextUsesStableTraversalAndPreservesEntryProvenance() {
         val remoteSongs = FakeMusicData.songs.take(3)
         val cloudSong = FakeDiscoverData.todaySongs.first()
-        val controller = FakePlayerController(queue = remoteSongs)
+        val controller = FakePlayerController(
+            queue = remoteSongs,
+            shuffleOrderGenerator = ShuffleOrderGenerator { ids -> ids.take(1) + ids.drop(1).reversed() },
+        )
         controller.enqueueNextFromSource(listOf(cloudSong), PlaybackQueueSource.PrivateMusicCloud)
         val beforeEntries = controller.state.queueEntries
 
         controller.setPlaybackMode(PlaybackMode.Shuffle)
         controller.playNext()
 
-        assertEquals(2, controller.state.currentQueueIndex)
-        assertEquals(beforeEntries, controller.state.queueEntries)
-        assertEquals(beforeEntries[2].source, controller.state.currentQueueSource)
-        controller.playNext()
         assertEquals(1, controller.state.currentQueueIndex)
+        assertEquals(beforeEntries, controller.state.queueEntries)
         assertEquals(PlaybackQueueSource.PrivateMusicCloud, controller.state.currentQueueSource)
         controller.playNext()
         assertEquals(3, controller.state.currentQueueIndex)
+        assertEquals(PlaybackQueueSource.RemoteCatalog, controller.state.currentQueueSource)
+        controller.playNext()
+        assertEquals(2, controller.state.currentQueueIndex)
         assertEquals(PlaybackQueueSource.RemoteCatalog, controller.state.currentQueueSource)
         assertFalse(controller.state.hasNext)
     }

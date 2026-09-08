@@ -1,0 +1,171 @@
+package com.wenking.samoyedmusic.playback
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.Song
+import java.util.UUID
+
+enum class PlaybackMode(val displayLabel: String) {
+    Sequential("顺序播放"),
+    Shuffle("列表随机"),
+    SingleRepeat("单曲循环"),
+}
+
+@JvmInline
+value class PlaybackQueueEntryId(val value: String) {
+    init {
+        require(value.isNotBlank()) { "Playback queue occurrence ID must not be blank" }
+    }
+
+    companion object {
+        fun unique(): PlaybackQueueEntryId = PlaybackQueueEntryId(UUID.randomUUID().toString())
+    }
+}
+
+enum class PlaybackQueueSource {
+    RemoteCatalog,
+    PrivateMusicCloud,
+    LocalLibrary,
+    ManagedDownload,
+}
+
+sealed interface PlaybackSourceContext {
+    data object RemoteResolution : PlaybackSourceContext
+
+    data class LocalMediaLocation(val location: String) : PlaybackSourceContext {
+        init {
+            require(location.isNotBlank()) { "Local media location must not be blank" }
+        }
+    }
+
+    data class DeterministicDemo(val assetKey: String) : PlaybackSourceContext {
+        init {
+            require(assetKey.isNotBlank()) { "Demo asset key must not be blank" }
+        }
+    }
+}
+
+data class PlaybackQueueEntry(
+    val occurrenceId: PlaybackQueueEntryId = PlaybackQueueEntryId.unique(),
+    val song: Song,
+    val source: PlaybackQueueSource,
+    val sourceContext: PlaybackSourceContext = PlaybackSourceContext.RemoteResolution,
+) {
+    fun asNewOccurrence(): PlaybackQueueEntry = copy(occurrenceId = PlaybackQueueEntryId.unique())
+}
+
+sealed interface ResolvedPlaybackSource {
+    data class LocalMedia(val location: String) : ResolvedPlaybackSource
+    data class DeterministicDemo(val assetKey: String) : ResolvedPlaybackSource
+}
+
+sealed interface PlaybackSourceResolution {
+    data class Resolved(val source: ResolvedPlaybackSource) : PlaybackSourceResolution
+    data class Unavailable(val error: PlaybackError) : PlaybackSourceResolution
+}
+
+fun interface PlaybackSourceResolver {
+    fun resolve(entry: PlaybackQueueEntry): PlaybackSourceResolution
+}
+
+object ContextPlaybackSourceResolver : PlaybackSourceResolver {
+    override fun resolve(entry: PlaybackQueueEntry): PlaybackSourceResolution = when (val context = entry.sourceContext) {
+        is PlaybackSourceContext.LocalMediaLocation -> PlaybackSourceResolution.Resolved(
+            ResolvedPlaybackSource.LocalMedia(context.location),
+        )
+        is PlaybackSourceContext.DeterministicDemo -> PlaybackSourceResolution.Resolved(
+            ResolvedPlaybackSource.DeterministicDemo(context.assetKey),
+        )
+        PlaybackSourceContext.RemoteResolution -> PlaybackSourceResolution.Unavailable(
+            PlaybackError.SourceUnavailable("Remote source resolution is not implemented in P1-A"),
+        )
+    }
+}
+
+enum class PlaybackPhase {
+    Idle,
+    Preparing,
+    Ready,
+    Buffering,
+    Ended,
+    Error,
+}
+
+sealed interface PlaybackError {
+    val detail: String?
+
+    data class SourceUnavailable(override val detail: String? = null) : PlaybackError
+    data class UnsupportedSource(override val detail: String? = null) : PlaybackError
+    data class EngineFailure(override val detail: String? = null) : PlaybackError
+}
+
+enum class PlaybackQualityAvailability {
+    Current,
+    Unknown,
+}
+
+data class PlaybackQualityCapability(
+    val quality: AudioQuality,
+    val availability: PlaybackQualityAvailability,
+)
+
+data class PlaybackQualityInfo(
+    val currentQuality: AudioQuality,
+    val capabilities: List<PlaybackQualityCapability>,
+    val playbackAccess: PlaybackAccess,
+    val manualSwitchSupported: Boolean = false,
+) {
+    companion object {
+        fun forSong(song: Song): PlaybackQualityInfo = PlaybackQualityInfo(
+            currentQuality = song.quality,
+            capabilities = AudioQuality.entries.map { quality ->
+                PlaybackQualityCapability(
+                    quality = quality,
+                    availability = if (quality == song.quality) {
+                        PlaybackQualityAvailability.Current
+                    } else {
+                        PlaybackQualityAvailability.Unknown
+                    },
+                )
+            },
+            playbackAccess = song.playbackAccess,
+        )
+    }
+}
+
+data class PlayerUiState(
+    val queueEntries: List<PlaybackQueueEntry>,
+    val currentQueueIndex: Int,
+    val isPlaying: Boolean,
+    val positionMs: Long,
+    val durationMs: Long,
+    val bufferedPositionMs: Long,
+    val playbackMode: PlaybackMode,
+    val playbackPhase: PlaybackPhase,
+    val playbackError: PlaybackError?,
+    val hasPrevious: Boolean,
+    val hasNext: Boolean,
+    val qualityInfo: PlaybackQualityInfo?,
+    private val queueProjection: List<Song> = queueEntries.map(PlaybackQueueEntry::song),
+) {
+    init {
+        require(currentQueueIndex == -1 || currentQueueIndex in queueEntries.indices)
+        require(positionMs >= 0L && durationMs >= 0L && bufferedPositionMs >= 0L)
+        require(playbackPhase == PlaybackPhase.Error || playbackError == null)
+        require(queueProjection.size == queueEntries.size && queueProjection.indices.all { index ->
+            queueProjection[index] == queueEntries[index].song
+        })
+    }
+
+    /** Compatibility projection only; queueEntries is the sole authoritative queue. */
+    val queue: List<Song> get() = queueProjection
+    val currentOccurrence: PlaybackQueueEntry? get() = queueEntries.getOrNull(currentQueueIndex)
+    val currentSong: Song? get() = currentOccurrence?.song
+    val currentPositionMs: Long get() = positionMs
+    val currentQueueSource: PlaybackQueueSource
+        get() = currentOccurrence?.source ?: PlaybackQueueSource.RemoteCatalog
+    val progress: Float
+        get() = if (durationMs > 0L) {
+            (positionMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0).toFloat()
+        } else 0f
+}

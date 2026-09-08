@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.localmusic
 
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,6 +67,15 @@ class FakeLocalDownloadDataTest {
                 assertEquals(visibleTracks.map { it.asPlaybackSong() }, request.queue)
                 assertEquals(expectedIndex, request.startIndex)
                 assertEquals(selectedTrack.asPlaybackSong(), request.queue[request.startIndex])
+                val entry = request.entries[request.startIndex]
+                assertEquals(selectedTrack.asPlaybackSong(), entry.song)
+                if (selectedTrack is LocalExternalTrack) {
+                    assertEquals(PlaybackQueueSource.LocalLibrary, entry.source)
+                    assertEquals(
+                        PlaybackSourceContext.LocalMediaLocation(selectedTrack.localLocation),
+                        entry.sourceContext,
+                    )
+                }
             }
         }
 

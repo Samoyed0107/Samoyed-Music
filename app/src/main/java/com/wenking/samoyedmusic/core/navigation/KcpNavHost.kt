@@ -63,6 +63,7 @@ import com.wenking.samoyedmusic.feature.settings.*
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 
 @Composable
 fun KcpNavHost(
@@ -79,6 +80,8 @@ fun KcpNavHost(
     onCloudPlayQueue: (List<Song>, Int) -> Unit,
     onCloudQueueNext: (List<Song>) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
+    onLocalPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onLocalQueueNext: (List<PlaybackQueueEntry>) -> Unit,
     onPlayerPlayPause: () -> Unit,
     onPlayerPrevious: () -> Unit,
     onPlayerNext: () -> Unit,
@@ -377,6 +380,8 @@ fun KcpNavHost(
                 onSongActionRequest = resolvedSongActionRequest,
                 externalLibrary = externalLocalLibrary,
                 downloadLibrary = downloadLibrary,
+                onPlayQueueEntries = onLocalPlayQueue,
+                onQueueNextEntries = onLocalQueueNext,
                 onLocalArtistSongs = { artist ->
                     navController.navigate(AppDestination.LocalArtistSongs.routeFor(artist.id))
                 },
@@ -647,6 +652,8 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onQueueNext = onPlayerQueueNext,
+                onPlayQueueEntries = onLocalPlayQueue,
+                onQueueNextEntries = onLocalQueueNext,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
@@ -667,6 +674,8 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onQueueNext = onPlayerQueueNext,
+                onPlayQueueEntries = onLocalPlayQueue,
+                onQueueNextEntries = onLocalQueueNext,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
@@ -687,6 +696,8 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onQueueNext = onPlayerQueueNext,
+                onPlayQueueEntries = onLocalPlayQueue,
+                onQueueNextEntries = onLocalQueueNext,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
@@ -707,6 +718,8 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onPlayQueue = onPlayerPlayQueue,
                 onQueueNext = onPlayerQueueNext,
+                onPlayQueueEntries = onLocalPlayQueue,
+                onQueueNextEntries = onLocalQueueNext,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },

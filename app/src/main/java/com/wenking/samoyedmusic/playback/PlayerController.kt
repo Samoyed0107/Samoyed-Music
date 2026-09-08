@@ -4,134 +4,29 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.wenking.samoyedmusic.core.model.AudioQuality
-import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
-
-enum class PlaybackMode(val displayLabel: String) {
-    Sequential("顺序播放"),
-    Shuffle("列表随机"),
-    SingleRepeat("单曲循环"),
-}
-
-fun playbackTraversalIndices(mode: PlaybackMode, queueSize: Int): List<Int> = when {
-    queueSize <= 0 -> emptyList()
-    mode != PlaybackMode.Shuffle || queueSize == 1 -> (0 until queueSize).toList()
-    else -> (0 until queueSize step 2).toList() + (1 until queueSize step 2).toList()
-}
-
-fun nextPlaybackQueueIndex(mode: PlaybackMode, currentIndex: Int, queueSize: Int): Int? {
-    val traversal = playbackTraversalIndices(mode, queueSize)
-    val cursor = traversal.indexOf(currentIndex)
-    return traversal.getOrNull(cursor + 1)
-}
-
-fun previousPlaybackQueueIndex(mode: PlaybackMode, currentIndex: Int, queueSize: Int): Int? {
-    val traversal = playbackTraversalIndices(mode, queueSize)
-    val cursor = traversal.indexOf(currentIndex)
-    return traversal.getOrNull(cursor - 1)
-}
-
-enum class PlaybackQualityAvailability {
-    Current,
-    Unknown,
-}
-
-/** Explicit provenance retained with each entry in the root playback queue. */
-enum class PlaybackQueueSource {
-    RemoteCatalog,
-    PrivateMusicCloud,
-}
-
-data class PlaybackQueueEntry(
-    val song: Song,
-    val source: PlaybackQueueSource,
-)
-
-data class PlaybackQualityCapability(
-    val quality: AudioQuality,
-    val availability: PlaybackQualityAvailability,
-)
-
-data class PlaybackQualityInfo(
-    val currentQuality: AudioQuality,
-    val capabilities: List<PlaybackQualityCapability>,
-    val playbackAccess: PlaybackAccess,
-    val manualSwitchSupported: Boolean = false,
-) {
-    companion object {
-        fun forSong(song: Song): PlaybackQualityInfo = PlaybackQualityInfo(
-            currentQuality = song.quality,
-            capabilities = AudioQuality.entries.map { quality ->
-                PlaybackQualityCapability(
-                    quality = quality,
-                    availability = if (quality == song.quality) {
-                        PlaybackQualityAvailability.Current
-                    } else {
-                        PlaybackQualityAvailability.Unknown
-                    },
-                )
-            },
-            playbackAccess = song.playbackAccess,
-        )
-    }
-}
-
-data class PlayerUiState(
-    val currentSong: Song?,
-    val isPlaying: Boolean,
-    val currentPositionMs: Long,
-    val durationMs: Long,
-    val playbackMode: PlaybackMode,
-    val queue: List<Song>,
-    val queueEntries: List<PlaybackQueueEntry>,
-    val currentQueueIndex: Int,
-    val qualityInfo: PlaybackQualityInfo?,
-) {
-    init {
-        require(queue.size == queueEntries.size && queue.indices.all { queue[it] == queueEntries[it].song }) {
-            "Playback queue songs and provenance entries must stay index-aligned"
-        }
-    }
-
-    val currentQueueSource: PlaybackQueueSource
-        get() = queueEntries.getOrNull(currentQueueIndex)?.source ?: PlaybackQueueSource.RemoteCatalog
-
-    val progress: Float
-        get() = if (durationMs > 0L) {
-            (currentPositionMs.toDouble() / durationMs.toDouble())
-                .coerceIn(0.0, 1.0)
-                .toFloat()
-        } else {
-            0f
-        }
-
-    val hasPrevious: Boolean
-        get() = previousPlaybackQueueIndex(playbackMode, currentQueueIndex, queueEntries.size) != null
-
-    val hasNext: Boolean
-        get() = nextPlaybackQueueIndex(playbackMode, currentQueueIndex, queueEntries.size) != null
-}
 
 interface PlayerController {
     val state: PlayerUiState
 
+    fun play()
+    fun pause()
+    fun togglePlayPause()
     fun playQueue(songs: List<Song>, startIndex: Int)
-    fun playQueueFromSource(
-        songs: List<Song>,
-        startIndex: Int,
-        source: PlaybackQueueSource,
-    )
+    fun playQueueFromSource(songs: List<Song>, startIndex: Int, source: PlaybackQueueSource)
+    fun playQueueEntries(entries: List<PlaybackQueueEntry>, startIndex: Int)
     fun enqueueNext(songs: List<Song>)
     fun enqueueNextFromSource(songs: List<Song>, source: PlaybackQueueSource)
+    fun enqueueNextEntries(entries: List<PlaybackQueueEntry>)
     fun playQueueIndex(index: Int)
+    fun playQueueOccurrence(occurrenceId: PlaybackQueueEntryId)
     fun removeQueueItem(index: Int)
     fun clearQueue()
     fun moveQueueItem(fromIndex: Int, toIndex: Int)
-    fun togglePlayPause()
     fun seekTo(positionMs: Long)
     fun playPrevious()
     fun playNext()
+    fun onCurrentItemEnded()
     fun setPlaybackMode(mode: PlaybackMode)
     fun cyclePlaybackMode()
 }
@@ -142,208 +37,193 @@ class FakePlayerController(
     initialQueueIndex: Int = 0,
     initialPositionMs: Long = 0L,
     initiallyPlaying: Boolean = false,
+    private val shuffleOrderGenerator: ShuffleOrderGenerator = RandomShuffleOrderGenerator,
 ) : PlayerController {
-    private val initialIndex = when {
-        queue.isEmpty() -> -1
-        else -> initialQueueIndex.coerceIn(queue.indices)
+    private var traversalSession = PlaybackTraversalSession.Empty
+    private val initialEntries = queue.map { song ->
+        PlaybackQueueEntry(song = song, source = PlaybackQueueSource.RemoteCatalog)
+    }
+    private val initialIndex = if (initialEntries.isEmpty()) -1 else initialQueueIndex.coerceIn(initialEntries.indices)
+
+    init {
+        traversalSession = newTraversalSession(initialEntries, initialIndex)
     }
 
     override var state by mutableStateOf(
-        playerStateFor(
-            queue = queue,
-            queueEntries = queue.map { song -> PlaybackQueueEntry(song, PlaybackQueueSource.RemoteCatalog) },
+        buildState(
+            entries = initialEntries,
             queueIndex = initialIndex,
             positionMs = initialPositionMs,
+            bufferedPositionMs = initialPositionMs,
             isPlaying = initiallyPlaying && initialIndex >= 0,
             playbackMode = PlaybackMode.Sequential,
+            phase = if (initialIndex >= 0) PlaybackPhase.Ready else PlaybackPhase.Idle,
+            queueProjection = queue,
         ),
     )
         private set
 
-    override fun playQueue(songs: List<Song>, startIndex: Int) {
-        playQueueFromSource(songs, startIndex, PlaybackQueueSource.RemoteCatalog)
+    override fun play() {
+        if (state.currentOccurrence == null) return
+        state = state.copy(isPlaying = true, playbackPhase = PlaybackPhase.Ready, playbackError = null)
     }
 
-    override fun playQueueFromSource(
-        songs: List<Song>,
-        startIndex: Int,
-        source: PlaybackQueueSource,
-    ) {
-        if (songs.isEmpty()) return
+    override fun pause() {
+        if (state.currentOccurrence == null) return
+        state = state.copy(isPlaying = false, playbackPhase = PlaybackPhase.Ready, playbackError = null)
+    }
 
-        val queue = songs.toList()
-        val queueEntries = queue.map { song -> PlaybackQueueEntry(song, source) }
-        state = playerStateFor(
-            queue = queue,
-            queueEntries = queueEntries,
-            queueIndex = startIndex.coerceIn(queueEntries.indices),
-            positionMs = 0L,
-            isPlaying = true,
-            playbackMode = state.playbackMode,
+    override fun togglePlayPause() {
+        if (state.isPlaying) pause() else play()
+    }
+
+    override fun playQueue(songs: List<Song>, startIndex: Int) =
+        playQueueFromSource(songs, startIndex, PlaybackQueueSource.RemoteCatalog)
+
+    override fun playQueueFromSource(songs: List<Song>, startIndex: Int, source: PlaybackQueueSource) {
+        playQueueEntries(
+            entries = songs.map { song -> PlaybackQueueEntry(song = song, source = source) },
+            startIndex = startIndex,
         )
     }
 
-    override fun enqueueNext(songs: List<Song>) {
-        enqueueNextFromSource(songs, PlaybackQueueSource.RemoteCatalog)
+    override fun playQueueEntries(entries: List<PlaybackQueueEntry>, startIndex: Int) {
+        if (entries.isEmpty()) return
+        val replacements = entries.map(PlaybackQueueEntry::asNewOccurrence)
+        val replacementIndex = startIndex.coerceIn(replacements.indices)
+        traversalSession = newTraversalSession(replacements, replacementIndex)
+        state = buildState(
+            entries = replacements,
+            queueIndex = replacementIndex,
+            positionMs = 0L,
+            bufferedPositionMs = 0L,
+            isPlaying = true,
+            playbackMode = state.playbackMode,
+            phase = PlaybackPhase.Ready,
+        )
     }
 
+    override fun enqueueNext(songs: List<Song>) =
+        enqueueNextFromSource(songs, PlaybackQueueSource.RemoteCatalog)
+
     override fun enqueueNextFromSource(songs: List<Song>, source: PlaybackQueueSource) {
-        val additions = songs.map { song -> PlaybackQueueEntry(song, source) }
+        enqueueNextEntries(songs.map { song -> PlaybackQueueEntry(song = song, source = source) })
+    }
+
+    override fun enqueueNextEntries(entries: List<PlaybackQueueEntry>) {
+        val additions = entries.map(PlaybackQueueEntry::asNewOccurrence)
         if (additions.isEmpty()) return
-        if (state.currentSong == null) {
-            playQueueFromSource(songs, startIndex = 0, source = source)
+        if (state.currentOccurrence == null) {
+            playQueueEntries(additions, 0)
             return
         }
-
         val insertIndex = (state.currentQueueIndex + 1).coerceAtMost(state.queueEntries.size)
-        val updatedQueue = state.queueEntries.toMutableList().apply {
-            addAll(insertIndex, additions)
-        }
-        state = state.copy(
-            queue = updatedQueue.map(PlaybackQueueEntry::song),
-            queueEntries = updatedQueue,
+        val updatedEntries = state.queueEntries.toMutableList().apply { addAll(insertIndex, additions) }
+        traversalSession = traversalSession.enqueueNext(
+            currentOccurrenceId = state.currentOccurrence?.occurrenceId,
+            additions = additions.map(PlaybackQueueEntry::occurrenceId),
+        )
+        state = buildState(
+            entries = updatedEntries,
+            queueIndex = state.currentQueueIndex,
+            positionMs = state.positionMs,
+            bufferedPositionMs = state.bufferedPositionMs,
+            isPlaying = state.isPlaying,
+            playbackMode = state.playbackMode,
+            phase = state.playbackPhase,
+            error = state.playbackError,
         )
     }
 
     override fun playQueueIndex(index: Int) {
-        if (index !in state.queueEntries.indices) return
+        state.queueEntries.getOrNull(index)?.let { playQueueOccurrence(it.occurrenceId) }
+    }
 
-        if (index == state.currentQueueIndex) {
-            state = state.copy(isPlaying = true)
-            return
-        }
-
-        state = playerStateFor(
-            queue = state.queue,
-            queueEntries = state.queueEntries,
-            queueIndex = index,
-            positionMs = 0L,
-            isPlaying = true,
-            playbackMode = state.playbackMode,
-        )
+    override fun playQueueOccurrence(occurrenceId: PlaybackQueueEntryId) {
+        val index = state.queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
+        if (index < 0) return
+        if (index == state.currentQueueIndex) play() else selectIndex(index, true)
     }
 
     override fun removeQueueItem(index: Int) {
-        if (index !in state.queueEntries.indices) return
-
-        val updatedQueue = state.queueEntries.toMutableList().apply { removeAt(index) }
-        if (updatedQueue.isEmpty()) {
-            state = playerStateFor(
-                queue = emptyList(),
-                queueEntries = emptyList(),
-                queueIndex = -1,
-                positionMs = 0L,
-                isPlaying = false,
-                playbackMode = state.playbackMode,
-            )
+        val removed = state.queueEntries.getOrNull(index) ?: return
+        val wasCurrent = removed.occurrenceId == state.currentOccurrence?.occurrenceId
+        val nextWhenCurrent = if (wasCurrent) decisionFor(PlaybackTraversalCommand.ExplicitNext) else null
+        val previousWhenCurrent = if (wasCurrent && nextWhenCurrent == null) {
+            decisionFor(PlaybackTraversalCommand.ExplicitPrevious)
+        } else null
+        val updatedEntries = state.queueEntries.toMutableList().apply { removeAt(index) }
+        traversalSession = traversalSession.remove(removed.occurrenceId)
+        if (updatedEntries.isEmpty()) {
+            traversalSession = PlaybackTraversalSession.Empty
+            state = emptyState(state.playbackMode)
             return
         }
-
-        val removedCurrentItem = index == state.currentQueueIndex
-        val updatedCurrentIndex = when {
-            index < state.currentQueueIndex -> state.currentQueueIndex - 1
-            removedCurrentItem -> index.coerceAtMost(updatedQueue.lastIndex)
-            else -> state.currentQueueIndex
+        val currentId = when {
+            !wasCurrent -> state.currentOccurrence?.occurrenceId
+            nextWhenCurrent != null -> nextWhenCurrent.occurrenceId
+            else -> previousWhenCurrent?.occurrenceId
         }
-        state = playerStateFor(
-            queue = updatedQueue.map(PlaybackQueueEntry::song),
-            queueEntries = updatedQueue,
-            queueIndex = updatedCurrentIndex,
-            positionMs = if (removedCurrentItem) 0L else state.currentPositionMs,
+        val updatedIndex = updatedEntries.indexOfFirst { it.occurrenceId == currentId }
+            .takeIf { it >= 0 } ?: index.coerceAtMost(updatedEntries.lastIndex)
+        state = buildState(
+            entries = updatedEntries,
+            queueIndex = updatedIndex,
+            positionMs = if (wasCurrent) 0L else state.positionMs,
+            bufferedPositionMs = if (wasCurrent) 0L else state.bufferedPositionMs,
             isPlaying = state.isPlaying,
             playbackMode = state.playbackMode,
+            phase = PlaybackPhase.Ready,
         )
     }
 
     override fun clearQueue() {
         if (state.queueEntries.isEmpty()) return
-
-        state = playerStateFor(
-            queue = emptyList(),
-            queueEntries = emptyList(),
-            queueIndex = -1,
-            positionMs = 0L,
-            isPlaying = false,
-            playbackMode = state.playbackMode,
-        )
+        traversalSession = PlaybackTraversalSession.Empty
+        state = emptyState(state.playbackMode)
     }
 
     override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        if (fromIndex !in state.queueEntries.indices || toIndex !in state.queueEntries.indices) return
-        if (fromIndex == toIndex) return
-
-        val updatedQueue = state.queueEntries.toMutableList().apply {
-            add(toIndex, removeAt(fromIndex))
-        }
-        val updatedCurrentIndex = when {
-            state.currentQueueIndex == fromIndex -> toIndex
-            fromIndex < state.currentQueueIndex && toIndex >= state.currentQueueIndex -> {
-                state.currentQueueIndex - 1
-            }
-            fromIndex > state.currentQueueIndex && toIndex <= state.currentQueueIndex -> {
-                state.currentQueueIndex + 1
-            }
-            else -> state.currentQueueIndex
-        }
-        state = playerStateFor(
-            queue = updatedQueue.map(PlaybackQueueEntry::song),
-            queueEntries = updatedQueue,
-            queueIndex = updatedCurrentIndex,
-            positionMs = state.currentPositionMs,
+        if (fromIndex !in state.queueEntries.indices || toIndex !in state.queueEntries.indices || fromIndex == toIndex) return
+        val currentId = state.currentOccurrence?.occurrenceId
+        val updatedEntries = state.queueEntries.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
+        state = buildState(
+            entries = updatedEntries,
+            queueIndex = updatedEntries.indexOfFirst { it.occurrenceId == currentId },
+            positionMs = state.positionMs,
+            bufferedPositionMs = state.bufferedPositionMs,
             isPlaying = state.isPlaying,
             playbackMode = state.playbackMode,
+            phase = state.playbackPhase,
+            error = state.playbackError,
         )
-    }
-
-    override fun togglePlayPause() {
-        if (state.currentSong == null) return
-        state = state.copy(isPlaying = !state.isPlaying)
     }
 
     override fun seekTo(positionMs: Long) {
-        if (state.currentSong == null) return
-        state = state.copy(currentPositionMs = positionMs.coerceIn(0L, state.durationMs))
+        if (state.currentOccurrence == null) return
+        state = state.copy(positionMs = positionMs.coerceIn(0L, state.durationMs))
     }
 
-    override fun playPrevious() {
-        val previousIndex = previousPlaybackQueueIndex(
-            mode = state.playbackMode,
-            currentIndex = state.currentQueueIndex,
-            queueSize = state.queueEntries.size,
-        ) ?: return
-        state = playerStateFor(
-            queue = state.queue,
-            queueEntries = state.queueEntries,
-            queueIndex = previousIndex,
-            positionMs = 0L,
-            isPlaying = state.isPlaying,
-            playbackMode = state.playbackMode,
-        )
-    }
-
-    override fun playNext() {
-        val nextIndex = nextPlaybackQueueIndex(
-            mode = state.playbackMode,
-            currentIndex = state.currentQueueIndex,
-            queueSize = state.queueEntries.size,
-        ) ?: return
-        state = playerStateFor(
-            queue = state.queue,
-            queueEntries = state.queueEntries,
-            queueIndex = nextIndex,
-            positionMs = 0L,
-            isPlaying = state.isPlaying,
-            playbackMode = state.playbackMode,
-        )
-    }
+    override fun playPrevious() = traverse(PlaybackTraversalCommand.ExplicitPrevious)
+    override fun playNext() = traverse(PlaybackTraversalCommand.ExplicitNext)
+    override fun onCurrentItemEnded() = traverse(PlaybackTraversalCommand.AutomaticCompletion)
 
     override fun setPlaybackMode(mode: PlaybackMode) {
-        state = state.copy(playbackMode = mode)
+        state = buildState(
+            entries = state.queueEntries,
+            queueIndex = state.currentQueueIndex,
+            positionMs = state.positionMs,
+            bufferedPositionMs = state.bufferedPositionMs,
+            isPlaying = state.isPlaying,
+            playbackMode = mode,
+            phase = state.playbackPhase,
+            error = state.playbackError,
+        )
     }
 
     override fun cyclePlaybackMode() {
-        state = state.copy(
-            playbackMode = when (state.playbackMode) {
+        setPlaybackMode(
+            when (state.playbackMode) {
                 PlaybackMode.Sequential -> PlaybackMode.Shuffle
                 PlaybackMode.Shuffle -> PlaybackMode.SingleRepeat
                 PlaybackMode.SingleRepeat -> PlaybackMode.Sequential
@@ -351,28 +231,86 @@ class FakePlayerController(
         )
     }
 
-    private companion object {
-        fun playerStateFor(
-            queue: List<Song>,
-            queueEntries: List<PlaybackQueueEntry>,
-            queueIndex: Int,
-            positionMs: Long,
-            isPlaying: Boolean,
-            playbackMode: PlaybackMode,
-        ): PlayerUiState {
-            val song = queueEntries.getOrNull(queueIndex)?.song
-            val durationMs = song?.durationMs?.coerceAtLeast(0L) ?: 0L
-            return PlayerUiState(
-                currentSong = song,
-                isPlaying = isPlaying,
-                currentPositionMs = positionMs.coerceIn(0L, durationMs),
-                durationMs = durationMs,
-                playbackMode = playbackMode,
-                queue = queue,
-                queueEntries = queueEntries,
-                currentQueueIndex = queueIndex,
-                qualityInfo = song?.let(PlaybackQualityInfo::forSong),
+    private fun decisionFor(command: PlaybackTraversalCommand): PlaybackTraversalDecision.Play? =
+        traversalSession.decide(command, state.playbackMode, state.queueEntries, state.currentOccurrence?.occurrenceId)
+            as? PlaybackTraversalDecision.Play
+
+    private fun traverse(command: PlaybackTraversalCommand) {
+        val decision = traversalSession.decide(
+            command,
+            state.playbackMode,
+            state.queueEntries,
+            state.currentOccurrence?.occurrenceId,
+        )
+        when (decision) {
+            is PlaybackTraversalDecision.Play -> selectIndex(
+                state.queueEntries.indexOfFirst { it.occurrenceId == decision.occurrenceId },
+                state.isPlaying,
             )
+            PlaybackTraversalDecision.End -> if (command == PlaybackTraversalCommand.AutomaticCompletion) {
+                state = state.copy(isPlaying = false, playbackPhase = PlaybackPhase.Ended, playbackError = null)
+            }
         }
     }
+
+    private fun selectIndex(index: Int, isPlaying: Boolean) {
+        if (index !in state.queueEntries.indices) return
+        state = buildState(state.queueEntries, index, 0L, 0L, isPlaying, state.playbackMode, PlaybackPhase.Ready)
+    }
+
+    private fun newTraversalSession(entries: List<PlaybackQueueEntry>, startIndex: Int) =
+        PlaybackTraversalSession.create(entries, entries.getOrNull(startIndex)?.occurrenceId, shuffleOrderGenerator)
+
+    private fun buildState(
+        entries: List<PlaybackQueueEntry>,
+        queueIndex: Int,
+        positionMs: Long,
+        bufferedPositionMs: Long,
+        isPlaying: Boolean,
+        playbackMode: PlaybackMode,
+        phase: PlaybackPhase,
+        error: PlaybackError? = null,
+        queueProjection: List<Song> = entries.map(PlaybackQueueEntry::song),
+    ): PlayerUiState {
+        val song = entries.getOrNull(queueIndex)?.song
+        val durationMs = song?.durationMs?.coerceAtLeast(0L) ?: 0L
+        val base = PlayerUiState(
+            queueEntries = entries,
+            currentQueueIndex = queueIndex,
+            isPlaying = isPlaying && song != null,
+            positionMs = positionMs.coerceIn(0L, durationMs),
+            durationMs = durationMs,
+            bufferedPositionMs = bufferedPositionMs.coerceIn(0L, durationMs),
+            playbackMode = playbackMode,
+            playbackPhase = phase,
+            playbackError = error,
+            hasPrevious = false,
+            hasNext = false,
+            qualityInfo = song?.let(PlaybackQualityInfo::forSong),
+            queueProjection = queueProjection,
+        )
+        return base.copy(
+            hasPrevious = canTraverse(base, PlaybackTraversalCommand.ExplicitPrevious),
+            hasNext = canTraverse(base, PlaybackTraversalCommand.ExplicitNext),
+        )
+    }
+
+    private fun canTraverse(state: PlayerUiState, command: PlaybackTraversalCommand): Boolean =
+        traversalSession.decide(command, state.playbackMode, state.queueEntries, state.currentOccurrence?.occurrenceId) is
+            PlaybackTraversalDecision.Play
+
+    private fun emptyState(mode: PlaybackMode) = PlayerUiState(
+        queueEntries = emptyList(),
+        currentQueueIndex = -1,
+        isPlaying = false,
+        positionMs = 0L,
+        durationMs = 0L,
+        bufferedPositionMs = 0L,
+        playbackMode = mode,
+        playbackPhase = PlaybackPhase.Idle,
+        playbackError = null,
+        hasPrevious = false,
+        hasNext = false,
+        qualityInfo = null,
+    )
 }

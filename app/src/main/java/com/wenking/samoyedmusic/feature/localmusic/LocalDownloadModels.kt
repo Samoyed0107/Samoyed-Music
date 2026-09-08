@@ -3,6 +3,9 @@ package com.wenking.samoyedmusic.feature.localmusic
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchItem
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSongSortProjection
@@ -166,10 +169,27 @@ object LocalPageActionPolicy {
     )
 }
 
-data class LocalPlaybackRequest(
-    val queue: List<Song>,
-    val startIndex: Int,
+fun LocalDownloadTrack.asPlaybackQueueEntry(): PlaybackQueueEntry = PlaybackQueueEntry(
+    song = asPlaybackSong(),
+    source = when (this) {
+        is LocalExternalTrack -> PlaybackQueueSource.LocalLibrary
+        is DownloadedKugouTrack -> PlaybackQueueSource.ManagedDownload
+    },
+    sourceContext = localLocationOrNull()?.let(PlaybackSourceContext::LocalMediaLocation)
+        ?: PlaybackSourceContext.RemoteResolution,
 )
+
+private fun LocalDownloadTrack.localLocationOrNull(): String? = when (this) {
+    is LocalExternalTrack -> localLocation
+    is DownloadedKugouTrack -> localLocation
+}
+
+data class LocalPlaybackRequest(
+    val entries: List<PlaybackQueueEntry>,
+    val startIndex: Int,
+) {
+    val queue: List<Song> get() = entries.map(PlaybackQueueEntry::song)
+}
 
 fun localPlaybackRequest(
     visibleTracks: List<LocalDownloadTrack>,
@@ -179,7 +199,7 @@ fun localPlaybackRequest(
     if (selectedIndex < 0 || visibleTracks.isEmpty()) return null
 
     return LocalPlaybackRequest(
-        queue = visibleTracks.map(LocalDownloadTrack::asPlaybackSong),
+        entries = visibleTracks.map(LocalDownloadTrack::asPlaybackQueueEntry),
         startIndex = selectedIndex,
     )
 }
@@ -369,6 +389,7 @@ enum class LocalSelectionDestructiveKind { RemoveExternalLocal, DeleteManagedDow
 data class LocalSelectionPlan(
     val selectedTracks: List<LocalDownloadTrack>,
     val playbackSongs: List<Song>,
+    val playbackEntries: List<PlaybackQueueEntry>,
     val playlistSongs: List<Song>,
     val externalTrackIds: List<String>,
     val managedTrackIds: List<String>,
@@ -391,6 +412,7 @@ fun localSelectionPlan(tracks: Collection<LocalDownloadTrack>): LocalSelectionPl
     return LocalSelectionPlan(
         selectedTracks = selected,
         playbackSongs = selected.map(LocalDownloadTrack::asPlaybackSong),
+        playbackEntries = selected.map(LocalDownloadTrack::asPlaybackQueueEntry),
         playlistSongs = selected.mapNotNull { track ->
             when (track) {
                 is LocalExternalTrack -> track.kugouSongMapping
