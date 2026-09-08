@@ -1,0 +1,412 @@
+package com.wenking.samoyedmusic.playback
+
+import android.os.Bundle
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
+import com.wenking.samoyedmusic.core.model.ArtistRef
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.Song
+
+internal object PlaybackSessionContract {
+    const val SCHEMA_VERSION = 1
+    private const val PREFIX = "com.wenking.samoyedmusic.playback.v1."
+
+    const val PLAY_QUEUE = PREFIX + "PLAY_QUEUE"
+    const val ENQUEUE_NEXT = PREFIX + "ENQUEUE_NEXT"
+    const val PLAY_OCCURRENCE = PREFIX + "PLAY_OCCURRENCE"
+    const val REMOVE_OCCURRENCE = PREFIX + "REMOVE_OCCURRENCE"
+    const val CLEAR_QUEUE = PREFIX + "CLEAR_QUEUE"
+    const val SET_PLAYBACK_MODE = PREFIX + "SET_PLAYBACK_MODE"
+
+    val domainActions: Set<String> = setOf(
+        PLAY_QUEUE,
+        ENQUEUE_NEXT,
+        PLAY_OCCURRENCE,
+        REMOVE_OCCURRENCE,
+        CLEAR_QUEUE,
+        SET_PLAYBACK_MODE,
+    )
+}
+
+@UnstableApi
+internal object PlaybackSessionCommandPolicy {
+    val safePlayerCommandIds: Set<Int> = setOf(
+            Player.COMMAND_PLAY_PAUSE,
+            Player.COMMAND_PREPARE,
+            Player.COMMAND_STOP,
+            Player.COMMAND_SEEK_TO_DEFAULT_POSITION,
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_BACK,
+            Player.COMMAND_SEEK_FORWARD,
+            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            Player.COMMAND_SET_SPEED_AND_PITCH,
+            Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_GET_TIMELINE,
+            Player.COMMAND_GET_METADATA,
+            Player.COMMAND_GET_AUDIO_ATTRIBUTES,
+            Player.COMMAND_GET_VOLUME,
+            Player.COMMAND_GET_DEVICE_VOLUME,
+            Player.COMMAND_SET_VOLUME,
+            Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS,
+            Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS,
+            Player.COMMAND_GET_TEXT,
+            Player.COMMAND_GET_TRACKS,
+        )
+
+    fun safePlayerCommands(): Player.Commands = Player.Commands.Builder()
+        .addAll(*safePlayerCommandIds.toIntArray())
+        .build()
+
+    fun isOwnAppController(
+        controllerPackageName: String,
+        controllerUid: Int,
+        packageNameVerified: Boolean,
+        ownPackageName: String,
+        ownUid: Int,
+    ): Boolean =
+        controllerPackageName == ownPackageName && packageNameVerified && controllerUid == ownUid
+
+    fun domainActionsFor(
+        controllerPackageName: String,
+        controllerUid: Int,
+        packageNameVerified: Boolean,
+        ownPackageName: String,
+        ownUid: Int,
+    ): Set<String> =
+        if (
+            isOwnAppController(
+                controllerPackageName = controllerPackageName,
+                controllerUid = controllerUid,
+                packageNameVerified = packageNameVerified,
+                ownPackageName = ownPackageName,
+                ownUid = ownUid,
+            )
+        ) {
+            PlaybackSessionContract.domainActions
+        } else {
+            emptySet()
+        }
+
+    fun sessionCommandsFor(
+        controllerPackageName: String,
+        controllerUid: Int,
+        packageNameVerified: Boolean,
+        ownPackageName: String,
+        ownUid: Int,
+    ): SessionCommands {
+        val builder = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+        domainActionsFor(
+            controllerPackageName = controllerPackageName,
+            controllerUid = controllerUid,
+            packageNameVerified = packageNameVerified,
+            ownPackageName = ownPackageName,
+            ownUid = ownUid,
+        ).forEach { action ->
+            builder.add(SessionCommand(action, Bundle.EMPTY))
+        }
+        return builder.build()
+    }
+}
+
+internal data class PlaybackQueueSeed(
+    val song: Song,
+    val source: PlaybackQueueSource,
+    val sourceContext: PlaybackSourceContext,
+) {
+    fun newOccurrence(): PlaybackQueueEntry = PlaybackQueueEntry(
+        song = song,
+        source = source,
+        sourceContext = sourceContext,
+    )
+
+    companion object {
+        fun from(entry: PlaybackQueueEntry): PlaybackQueueSeed = PlaybackQueueSeed(
+            song = entry.song,
+            source = entry.source,
+            sourceContext = entry.sourceContext,
+        )
+    }
+}
+
+internal sealed interface PlaybackDomainCommandPayload {
+    data class PlayQueue(val entries: List<PlaybackQueueSeed>, val startIndex: Int) : PlaybackDomainCommandPayload
+    data class EnqueueNext(val entries: List<PlaybackQueueSeed>) : PlaybackDomainCommandPayload
+    data class Occurrence(val occurrenceId: PlaybackQueueEntryId) : PlaybackDomainCommandPayload
+    data class Mode(val playbackMode: PlaybackMode) : PlaybackDomainCommandPayload
+    data object None : PlaybackDomainCommandPayload
+}
+
+internal class PlaybackDomainCommandDispatcher(private val coordinator: ServicePlaybackCoordinator) {
+    fun dispatch(action: String, payload: PlaybackDomainCommandPayload?): Boolean = when (action) {
+        PlaybackSessionContract.PLAY_QUEUE -> {
+            val request = payload as? PlaybackDomainCommandPayload.PlayQueue ?: return false
+            request.entries.isNotEmpty() && request.startIndex in request.entries.indices &&
+                coordinator.replaceQueue(request.entries.map(PlaybackQueueSeed::newOccurrence), request.startIndex, true)
+        }
+        PlaybackSessionContract.ENQUEUE_NEXT -> {
+            val request = payload as? PlaybackDomainCommandPayload.EnqueueNext ?: return false
+            request.entries.isNotEmpty() && coordinator.enqueueNext(request.entries.map(PlaybackQueueSeed::newOccurrence))
+        }
+        PlaybackSessionContract.PLAY_OCCURRENCE -> {
+            val request = payload as? PlaybackDomainCommandPayload.Occurrence ?: return false
+            coordinator.playOccurrence(request.occurrenceId)
+        }
+        PlaybackSessionContract.REMOVE_OCCURRENCE -> {
+            val request = payload as? PlaybackDomainCommandPayload.Occurrence ?: return false
+            coordinator.removeOccurrence(request.occurrenceId)
+        }
+        PlaybackSessionContract.CLEAR_QUEUE ->
+            if (payload == PlaybackDomainCommandPayload.None) {
+                coordinator.clearQueue()
+            } else false
+        PlaybackSessionContract.SET_PLAYBACK_MODE -> {
+            val request = payload as? PlaybackDomainCommandPayload.Mode ?: return false
+            coordinator.setPlaybackMode(request.playbackMode)
+        }
+        else -> false
+    }
+}
+
+internal data class PlaybackStructuralSnapshot(
+    val queueEntries: List<PlaybackQueueEntry>,
+    val currentQueueIndex: Int,
+    val currentOccurrenceId: PlaybackQueueEntryId?,
+    val playbackMode: PlaybackMode,
+    val phase: PlaybackPhase,
+    val error: PlaybackError?,
+)
+
+/** Central Bundle codec for the versioned MediaSession wire boundary. */
+internal object PlaybackSessionBundleCodec {
+    private const val KEY_VERSION = "schema_version"
+    private const val KEY_ENTRIES = "entries"
+    private const val KEY_START_INDEX = "start_index"
+    private const val KEY_OCCURRENCE_ID = "occurrence_id"
+    private const val KEY_MODE = "mode"
+    private const val KEY_CURRENT_INDEX = "current_index"
+    private const val KEY_PHASE = "phase"
+    private const val KEY_ERROR_TYPE = "error_type"
+    private const val KEY_ERROR_DETAIL = "error_detail"
+
+    private const val KEY_SONG_ID = "song_id"
+    private const val KEY_HASH = "hash"
+    private const val KEY_TITLE = "title"
+    private const val KEY_ARTIST = "artist"
+    private const val KEY_ALBUM = "album"
+    private const val KEY_ARTWORK_URL = "artwork_url"
+    private const val KEY_DURATION_MS = "duration_ms"
+    private const val KEY_QUALITY = "quality"
+    private const val KEY_ACCESS_TYPE = "access_type"
+    private const val KEY_ACCESS_REASON = "access_reason"
+    private const val KEY_ARTIST_REF_ID = "artist_ref_id"
+    private const val KEY_ARTIST_REF_NAME = "artist_ref_name"
+    private const val KEY_SOURCE = "source"
+    private const val KEY_CONTEXT_TYPE = "context_type"
+    private const val KEY_CONTEXT_VALUE = "context_value"
+
+    private const val ACCESS_FREE = "free"
+    private const val ACCESS_VIP = "vip"
+    private const val ACCESS_UNAVAILABLE = "unavailable"
+    private const val CONTEXT_REMOTE = "remote"
+    private const val CONTEXT_LOCAL = "local"
+    private const val CONTEXT_DEMO = "demo"
+
+    fun encodePlayQueue(entries: List<PlaybackQueueSeed>, startIndex: Int): Bundle = versionedBundle().apply {
+        putParcelableArrayList(KEY_ENTRIES, ArrayList(entries.map(::encodeSeed)))
+        putInt(KEY_START_INDEX, startIndex)
+    }
+
+    fun encodeEnqueueNext(entries: List<PlaybackQueueSeed>): Bundle = versionedBundle().apply {
+        putParcelableArrayList(KEY_ENTRIES, ArrayList(entries.map(::encodeSeed)))
+    }
+
+    fun encodeOccurrence(occurrenceId: PlaybackQueueEntryId): Bundle = versionedBundle().apply {
+        putString(KEY_OCCURRENCE_ID, occurrenceId.value)
+    }
+
+    fun encodeMode(mode: PlaybackMode): Bundle = versionedBundle().apply {
+        putString(KEY_MODE, mode.name)
+    }
+
+    fun encodeNoPayload(): Bundle = versionedBundle()
+
+    fun decodeCommand(action: String, args: Bundle): PlaybackDomainCommandPayload? = runCatching {
+        if (args.getInt(KEY_VERSION, -1) != PlaybackSessionContract.SCHEMA_VERSION) return null
+        when (action) {
+            PlaybackSessionContract.PLAY_QUEUE -> {
+                val entries = decodeSeeds(args) ?: return null
+                val startIndex = args.getInt(KEY_START_INDEX, -1)
+                if (entries.isEmpty() || startIndex !in entries.indices) null
+                else PlaybackDomainCommandPayload.PlayQueue(entries, startIndex)
+            }
+            PlaybackSessionContract.ENQUEUE_NEXT -> {
+                val entries = decodeSeeds(args) ?: return null
+                if (entries.isEmpty()) null else PlaybackDomainCommandPayload.EnqueueNext(entries)
+            }
+            PlaybackSessionContract.PLAY_OCCURRENCE,
+            PlaybackSessionContract.REMOVE_OCCURRENCE,
+            -> args.getString(KEY_OCCURRENCE_ID)?.takeIf(String::isNotBlank)?.let {
+                PlaybackDomainCommandPayload.Occurrence(PlaybackQueueEntryId(it))
+            }
+            PlaybackSessionContract.CLEAR_QUEUE -> PlaybackDomainCommandPayload.None
+            PlaybackSessionContract.SET_PLAYBACK_MODE -> args.getString(KEY_MODE)
+                ?.let { name -> PlaybackMode.entries.firstOrNull { it.name == name } }
+                ?.let(PlaybackDomainCommandPayload::Mode)
+            else -> null
+        }
+    }.getOrNull()
+
+    fun encodeSnapshot(snapshot: PlaybackEngineSnapshot): Bundle = versionedBundle().apply {
+        putParcelableArrayList(KEY_ENTRIES, ArrayList(snapshot.queueEntries.map(::encodeEntry)))
+        putInt(KEY_CURRENT_INDEX, snapshot.currentQueueIndex)
+        putString(KEY_OCCURRENCE_ID, snapshot.currentOccurrence?.occurrenceId?.value)
+        putString(KEY_MODE, snapshot.playbackMode.name)
+        putString(KEY_PHASE, snapshot.phase.name)
+        snapshot.error?.let { error ->
+            putString(KEY_ERROR_TYPE, error::class.simpleName)
+            putString(KEY_ERROR_DETAIL, error.detail)
+        }
+    }
+
+    fun decodeSnapshot(bundle: Bundle): PlaybackStructuralSnapshot? = runCatching {
+        if (bundle.getInt(KEY_VERSION, -1) != PlaybackSessionContract.SCHEMA_VERSION) return null
+        val encoded = bundle.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java) ?: return null
+        val entries = encoded.map { decodeEntry(it) ?: return null }
+        val currentIndex = bundle.getInt(KEY_CURRENT_INDEX, -2)
+        if (currentIndex != -1 && currentIndex !in entries.indices) return null
+        val occurrence = bundle.getString(KEY_OCCURRENCE_ID)?.let(::PlaybackQueueEntryId)
+        if (occurrence != entries.getOrNull(currentIndex)?.occurrenceId) return null
+        val mode = bundle.getString(KEY_MODE)?.let { name -> PlaybackMode.entries.firstOrNull { it.name == name } }
+            ?: return null
+        val phase = bundle.getString(KEY_PHASE)?.let { name -> PlaybackPhase.entries.firstOrNull { it.name == name } }
+            ?: return null
+        PlaybackStructuralSnapshot(
+            queueEntries = entries,
+            currentQueueIndex = currentIndex,
+            currentOccurrenceId = occurrence,
+            playbackMode = mode,
+            phase = phase,
+            error = decodeError(bundle),
+        )
+    }.getOrNull()
+
+    private fun versionedBundle() = Bundle().apply {
+        putInt(KEY_VERSION, PlaybackSessionContract.SCHEMA_VERSION)
+    }
+
+    private fun decodeSeeds(args: Bundle): List<PlaybackQueueSeed>? =
+        args.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)?.map { decodeSeed(it) ?: return null }
+
+    private fun encodeEntry(entry: PlaybackQueueEntry): Bundle = encodeSeed(PlaybackQueueSeed.from(entry)).apply {
+        putString(KEY_OCCURRENCE_ID, entry.occurrenceId.value)
+    }
+
+    private fun encodeSeed(seed: PlaybackQueueSeed): Bundle = Bundle().apply {
+        val song = seed.song
+        putString(KEY_SONG_ID, song.id)
+        putString(KEY_HASH, song.hash)
+        putString(KEY_TITLE, song.title)
+        putString(KEY_ARTIST, song.artist)
+        putString(KEY_ALBUM, song.album)
+        putString(KEY_ARTWORK_URL, song.artworkUrl)
+        song.durationMs?.let { putLong(KEY_DURATION_MS, it) }
+        putString(KEY_QUALITY, song.quality.name)
+        when (val access = song.playbackAccess) {
+            PlaybackAccess.Free -> putString(KEY_ACCESS_TYPE, ACCESS_FREE)
+            PlaybackAccess.VipRequired -> putString(KEY_ACCESS_TYPE, ACCESS_VIP)
+            is PlaybackAccess.Unavailable -> {
+                putString(KEY_ACCESS_TYPE, ACCESS_UNAVAILABLE)
+                putString(KEY_ACCESS_REASON, access.reason)
+            }
+        }
+        song.artistRef?.let { artistRef ->
+            putString(KEY_ARTIST_REF_ID, artistRef.id)
+            putString(KEY_ARTIST_REF_NAME, artistRef.name)
+        }
+        putString(KEY_SOURCE, seed.source.name)
+        when (val context = seed.sourceContext) {
+            PlaybackSourceContext.RemoteResolution -> putString(KEY_CONTEXT_TYPE, CONTEXT_REMOTE)
+            is PlaybackSourceContext.LocalMediaLocation -> {
+                putString(KEY_CONTEXT_TYPE, CONTEXT_LOCAL)
+                putString(KEY_CONTEXT_VALUE, context.location)
+            }
+            is PlaybackSourceContext.DeterministicDemo -> {
+                putString(KEY_CONTEXT_TYPE, CONTEXT_DEMO)
+                putString(KEY_CONTEXT_VALUE, context.assetKey)
+            }
+        }
+    }
+
+    private fun decodeEntry(bundle: Bundle): PlaybackQueueEntry? {
+        val seed = decodeSeed(bundle) ?: return null
+        val occurrenceId = bundle.getString(KEY_OCCURRENCE_ID)?.takeIf(String::isNotBlank) ?: return null
+        return PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId(occurrenceId),
+            song = seed.song,
+            source = seed.source,
+            sourceContext = seed.sourceContext,
+        )
+    }
+
+    private fun decodeSeed(bundle: Bundle): PlaybackQueueSeed? {
+        val songId = bundle.getString(KEY_SONG_ID)?.takeIf(String::isNotBlank) ?: return null
+        val title = bundle.getString(KEY_TITLE)?.takeIf(String::isNotBlank) ?: return null
+        val artist = bundle.getString(KEY_ARTIST)?.takeIf(String::isNotBlank) ?: return null
+        val quality = bundle.getString(KEY_QUALITY)?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
+            ?: return null
+        val access = when (bundle.getString(KEY_ACCESS_TYPE)) {
+            ACCESS_FREE -> PlaybackAccess.Free
+            ACCESS_VIP -> PlaybackAccess.VipRequired
+            ACCESS_UNAVAILABLE -> PlaybackAccess.Unavailable(bundle.getString(KEY_ACCESS_REASON))
+            else -> return null
+        }
+        val artistRefId = bundle.getString(KEY_ARTIST_REF_ID)
+        val artistRefName = bundle.getString(KEY_ARTIST_REF_NAME)
+        if ((artistRefId == null) != (artistRefName == null)) return null
+        val artistRef = if (artistRefId != null && artistRefName != null) {
+            ArtistRef(artistRefId, artistRefName)
+        } else null
+        val durationMs = if (bundle.containsKey(KEY_DURATION_MS)) bundle.getLong(KEY_DURATION_MS) else null
+        if (durationMs != null && durationMs < 0L) return null
+        val source = bundle.getString(KEY_SOURCE)
+            ?.let { name -> PlaybackQueueSource.entries.firstOrNull { it.name == name } } ?: return null
+        val sourceContext = when (bundle.getString(KEY_CONTEXT_TYPE)) {
+            CONTEXT_REMOTE -> PlaybackSourceContext.RemoteResolution
+            CONTEXT_LOCAL -> bundle.getString(KEY_CONTEXT_VALUE)?.takeIf(String::isNotBlank)
+                ?.let(PlaybackSourceContext::LocalMediaLocation) ?: return null
+            CONTEXT_DEMO -> bundle.getString(KEY_CONTEXT_VALUE)?.takeIf(String::isNotBlank)
+                ?.let(PlaybackSourceContext::DeterministicDemo) ?: return null
+            else -> return null
+        }
+        return PlaybackQueueSeed(
+            song = Song(
+                id = songId,
+                hash = bundle.getString(KEY_HASH),
+                title = title,
+                artist = artist,
+                album = bundle.getString(KEY_ALBUM),
+                artworkUrl = bundle.getString(KEY_ARTWORK_URL),
+                durationMs = durationMs,
+                quality = quality,
+                playbackAccess = access,
+                artistRef = artistRef,
+            ),
+            source = source,
+            sourceContext = sourceContext,
+        )
+    }
+
+    private fun decodeError(bundle: Bundle): PlaybackError? {
+        return when (bundle.getString(KEY_ERROR_TYPE)) {
+            PlaybackError.SourceUnavailable::class.simpleName -> PlaybackError.SourceUnavailable(bundle.getString(KEY_ERROR_DETAIL))
+            PlaybackError.UnsupportedSource::class.simpleName -> PlaybackError.UnsupportedSource(bundle.getString(KEY_ERROR_DETAIL))
+            PlaybackError.EngineFailure::class.simpleName -> PlaybackError.EngineFailure(bundle.getString(KEY_ERROR_DETAIL))
+            else -> null
+        }
+    }
+}

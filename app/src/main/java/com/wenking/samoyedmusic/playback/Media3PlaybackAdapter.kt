@@ -1,0 +1,638 @@
+package com.wenking.samoyedmusic.playback
+
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
+import java.io.File
+import java.net.URI
+
+internal data class MediaItemDescriptor(
+    val occurrenceId: PlaybackQueueEntryId,
+    val uri: String,
+    val title: String,
+    val artist: String,
+    val album: String?,
+    val durationMs: Long?,
+)
+
+internal sealed interface MediaItemAdaptation {
+    data class Available(val descriptor: MediaItemDescriptor) : MediaItemAdaptation
+    data class Unavailable(val error: PlaybackError) : MediaItemAdaptation
+}
+
+internal class Media3PlaybackSourceAdapter(
+    private val sourceResolver: PlaybackSourceResolver = ContextPlaybackSourceResolver,
+) {
+    fun describe(entry: PlaybackQueueEntry): MediaItemAdaptation = when (val resolution = sourceResolver.resolve(entry)) {
+        is PlaybackSourceResolution.Unavailable -> MediaItemAdaptation.Unavailable(resolution.error)
+        is PlaybackSourceResolution.Resolved -> when (val source = resolution.source) {
+            is ResolvedPlaybackSource.LocalMedia -> if (source.location.isSupportedLocalLocation()) {
+                MediaItemAdaptation.Available(entry.descriptor(source.location))
+            } else {
+                MediaItemAdaptation.Unavailable(
+                    PlaybackError.UnsupportedSource(
+                        "Local source must be a content URI, file URI, or absolute filesystem path",
+                    ),
+                )
+            }
+            is ResolvedPlaybackSource.DeterministicDemo -> MediaItemAdaptation.Available(
+                entry.descriptor("asset:///${source.assetKey}"),
+            )
+        }
+    }
+
+    private fun PlaybackQueueEntry.descriptor(uri: String) = MediaItemDescriptor(
+        occurrenceId = occurrenceId,
+        uri = uri,
+        title = song.title,
+        artist = song.artist,
+        album = song.album,
+        durationMs = song.durationMs,
+    )
+}
+
+private fun String.isSupportedLocalLocation(): Boolean {
+    if (startsWith('/')) return true
+    val parsed = runCatching { URI(this) }.getOrNull() ?: return false
+    return when (parsed.scheme?.lowercase()) {
+        "content" -> !parsed.authority.isNullOrBlank()
+        "file" -> parsed.isAbsolute && !parsed.path.isNullOrBlank()
+        null -> parsed.path?.startsWith('/') == true || File(this).isAbsolute
+        else -> false
+    }
+}
+
+internal fun MediaItemDescriptor.toMediaItem(): MediaItem {
+    val metadata = MediaMetadata.Builder()
+        .setTitle(title)
+        .setArtist(artist)
+        .setAlbumTitle(album)
+        .setDurationMs(durationMs)
+        .build()
+    return MediaItem.Builder()
+        .setMediaId(occurrenceId.value)
+        .setUri(uri)
+        .setMediaMetadata(metadata)
+        .build()
+}
+
+internal data class PlaybackEngineSnapshot(
+    val queueEntries: List<PlaybackQueueEntry> = emptyList(),
+    val currentQueueIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val playbackMode: PlaybackMode = PlaybackMode.Sequential,
+    val phase: PlaybackPhase = PlaybackPhase.Idle,
+    val error: PlaybackError? = null,
+    val hasPrevious: Boolean = false,
+    val hasNext: Boolean = false,
+) {
+    val currentOccurrence: PlaybackQueueEntry? get() = queueEntries.getOrNull(currentQueueIndex)
+}
+
+internal sealed interface EngineOccurrenceResolution {
+    data class Known(
+        val occurrenceId: PlaybackQueueEntryId,
+        val queueIndex: Int,
+    ) : EngineOccurrenceResolution
+
+    data class Invalid(val detail: String) : EngineOccurrenceResolution
+}
+
+internal fun resolveEngineOccurrence(
+    mediaId: String?,
+    queueEntries: List<PlaybackQueueEntry>,
+): EngineOccurrenceResolution {
+    val occurrenceId = mediaId
+        ?.takeIf(String::isNotBlank)
+        ?.let { value -> runCatching { PlaybackQueueEntryId(value) }.getOrNull() }
+        ?: return EngineOccurrenceResolution.Invalid("Engine current mediaId is missing or invalid")
+    val queueIndex = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
+    return if (queueIndex >= 0) {
+        EngineOccurrenceResolution.Known(occurrenceId, queueIndex)
+    } else {
+        EngineOccurrenceResolution.Invalid("Engine current mediaId does not map to an authoritative queue occurrence: ${occurrenceId.value}")
+    }
+}
+
+internal object Media3PlaybackStateMapper {
+    fun phase(playbackState: Int, error: PlaybackException?): PlaybackPhase = when {
+        error != null -> PlaybackPhase.Error
+        playbackState == Player.STATE_IDLE -> PlaybackPhase.Idle
+        playbackState == Player.STATE_BUFFERING -> PlaybackPhase.Buffering
+        playbackState == Player.STATE_READY -> PlaybackPhase.Ready
+        playbackState == Player.STATE_ENDED -> PlaybackPhase.Ended
+        else -> PlaybackPhase.Error
+    }
+
+    fun engineError(error: PlaybackException): PlaybackError.EngineFailure =
+        PlaybackError.EngineFailure("${error.errorCodeName}: ${error.message.orEmpty()}".trim())
+}
+
+internal data class Media3TimelinePolicy(
+    val repeatMode: Int,
+    val shuffleEnabled: Boolean,
+    val shuffleIndices: List<Int>,
+)
+
+internal fun media3TimelinePolicy(
+    mode: PlaybackMode,
+    queueEntries: List<PlaybackQueueEntry>,
+    traversalSession: PlaybackTraversalSession,
+): Media3TimelinePolicy = Media3TimelinePolicy(
+    repeatMode = if (mode == PlaybackMode.SingleRepeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF,
+    shuffleEnabled = mode == PlaybackMode.Shuffle,
+    shuffleIndices = traversalSession.shuffleOrder.map { occurrenceId ->
+        queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
+    },
+)
+
+internal interface PlaybackEngine {
+    val currentMediaItemIndex: Int
+    val currentMediaId: String?
+    val isPlaying: Boolean
+    val positionMs: Long
+    val durationMs: Long
+    val bufferedPositionMs: Long
+    val phase: PlaybackPhase
+    val error: PlaybackError.EngineFailure?
+
+    fun setObserver(observer: (() -> Unit)?)
+    fun preflightItems(items: List<MediaItemDescriptor>)
+    fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int)
+    fun addItems(index: Int, items: List<MediaItemDescriptor>)
+    fun removeItem(index: Int)
+    fun clearItems()
+    fun applyTimelinePolicy(policy: Media3TimelinePolicy)
+    fun prepare(playWhenReady: Boolean)
+    fun seekToItem(index: Int, playWhenReady: Boolean)
+}
+
+@UnstableApi
+internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEngine, Player.Listener {
+    private var observer: (() -> Unit)? = null
+
+    override val currentMediaItemIndex: Int get() = player.currentMediaItemIndex
+    override val currentMediaId: String? get() = player.currentMediaItem?.mediaId
+    override val isPlaying: Boolean get() = player.isPlaying
+    override val positionMs: Long get() = player.currentPosition
+    override val durationMs: Long get() = player.duration
+    override val bufferedPositionMs: Long get() = player.bufferedPosition
+    override val phase: PlaybackPhase get() = Media3PlaybackStateMapper.phase(player.playbackState, player.playerError)
+    override val error: PlaybackError.EngineFailure?
+        get() = player.playerError?.let(Media3PlaybackStateMapper::engineError)
+
+    override fun setObserver(observer: (() -> Unit)?) {
+        if (this.observer == null && observer != null) player.addListener(this)
+        if (this.observer != null && observer == null) player.removeListener(this)
+        this.observer = observer
+    }
+
+    override fun preflightItems(items: List<MediaItemDescriptor>) {
+        items.forEach { it.toMediaItem() }
+    }
+
+    override fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int) {
+        player.setMediaItems(items.map(MediaItemDescriptor::toMediaItem), startIndex, 0L)
+    }
+
+    override fun addItems(index: Int, items: List<MediaItemDescriptor>) {
+        player.addMediaItems(index, items.map(MediaItemDescriptor::toMediaItem))
+    }
+
+    override fun removeItem(index: Int) = player.removeMediaItem(index)
+
+    override fun clearItems() = player.clearMediaItems()
+
+    override fun applyTimelinePolicy(policy: Media3TimelinePolicy) {
+        player.repeatMode = policy.repeatMode
+        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(policy.shuffleIndices.toIntArray(), 0L))
+        player.shuffleModeEnabled = policy.shuffleEnabled
+    }
+
+    override fun prepare(playWhenReady: Boolean) {
+        player.prepare()
+        player.playWhenReady = playWhenReady
+    }
+
+    override fun seekToItem(index: Int, playWhenReady: Boolean) {
+        player.seekTo(index, C.TIME_UNSET)
+        player.playWhenReady = playWhenReady
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) {
+        observer?.invoke()
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        observer?.invoke()
+    }
+}
+
+/** Owns the domain queue and projects it one-to-one into the single service ExoPlayer timeline. */
+internal class ServicePlaybackCoordinator(
+    private val engine: PlaybackEngine,
+    private val sourceAdapter: Media3PlaybackSourceAdapter = Media3PlaybackSourceAdapter(),
+    private val shuffleOrderGenerator: ShuffleOrderGenerator = RandomShuffleOrderGenerator,
+) {
+    private sealed interface DescriptorPreparation {
+        data class Ready(val items: List<MediaItemDescriptor>) : DescriptorPreparation
+        data class Failed(val error: PlaybackError) : DescriptorPreparation
+    }
+
+    private data class ReplacementPreparation(
+        val entries: List<PlaybackQueueEntry>,
+        val items: List<MediaItemDescriptor>,
+        val startIndex: Int,
+        val traversalSession: PlaybackTraversalSession,
+        val timelinePolicy: Media3TimelinePolicy,
+    )
+
+    private data class CoordinatorRestorePoint(
+        val entries: List<PlaybackQueueEntry>,
+        val items: List<MediaItemDescriptor>,
+        val currentOccurrenceId: PlaybackQueueEntryId?,
+        val traversalSession: PlaybackTraversalSession,
+        val playbackMode: PlaybackMode,
+        val timelinePolicy: Media3TimelinePolicy,
+        val playWhenReady: Boolean,
+    )
+
+    private var traversalSession = PlaybackTraversalSession.Empty
+    private var queueEntries: List<PlaybackQueueEntry> = emptyList()
+    private var currentOccurrenceId: PlaybackQueueEntryId? = null
+    private var playbackMode: PlaybackMode = PlaybackMode.Sequential
+    private var stableError: PlaybackError? = null
+    private var snapshotObserver: ((PlaybackEngineSnapshot) -> Unit)? = null
+    private var coordinatorMutationInProgress = false
+
+    var snapshot: PlaybackEngineSnapshot = PlaybackEngineSnapshot()
+        private set
+
+    init {
+        engine.setObserver(::onEngineChanged)
+        publishSnapshot()
+    }
+
+    fun setSnapshotObserver(observer: ((PlaybackEngineSnapshot) -> Unit)?) {
+        snapshotObserver = observer
+        observer?.invoke(snapshot)
+    }
+
+    fun replaceQueue(entries: List<PlaybackQueueEntry>, startIndex: Int, playWhenReady: Boolean): Boolean {
+        if (entries.isEmpty()) {
+            return clearQueue()
+        }
+        if (startIndex !in entries.indices) return false
+
+        val prepared = prepareReplacement(entries, startIndex) ?: return false
+        val restorePoint = prepareRestorePoint() ?: return false
+        return executeCoherentMutation("replace queue", restorePoint) {
+            engine.setQueue(prepared.items, prepared.startIndex)
+            engine.applyTimelinePolicy(prepared.timelinePolicy)
+            engine.prepare(playWhenReady)
+            val engineOccurrence = requireKnownEngineOccurrence(prepared.entries)
+            val expectedOccurrence = prepared.entries[prepared.startIndex].occurrenceId
+            check(engineOccurrence.occurrenceId == expectedOccurrence) {
+                "Engine selected ${engineOccurrence.occurrenceId.value} instead of replacement start ${expectedOccurrence.value}"
+            }
+
+            queueEntries = prepared.entries
+            traversalSession = prepared.traversalSession
+            currentOccurrenceId = engineOccurrence.occurrenceId
+            stableError = null
+        }
+    }
+
+    fun enqueueNext(entries: List<PlaybackQueueEntry>): Boolean {
+        if (entries.isEmpty()) return true
+        if (queueEntries.isEmpty()) return replaceQueue(entries, 0, playWhenReady = true)
+        val additions = entries.map(PlaybackQueueEntry::asNewOccurrence)
+        val resolvedItems = when (val preparation = prepareDescriptors(additions)) {
+            is DescriptorPreparation.Ready -> preparation.items
+            is DescriptorPreparation.Failed -> {
+                stableError = preparation.error
+                publishSnapshot()
+                return false
+            }
+        }
+        val insertAt = (currentQueueIndex() + 1).coerceIn(0, queueEntries.size)
+        val previousOccurrenceId = currentOccurrenceId
+        val candidateEntries = queueEntries.toMutableList().apply { addAll(insertAt, additions) }
+        val candidateTraversal = traversalSession.enqueueNext(
+            currentOccurrenceId = previousOccurrenceId,
+            additions = additions.map(PlaybackQueueEntry::occurrenceId),
+        )
+        val candidatePolicy = media3TimelinePolicy(playbackMode, candidateEntries, candidateTraversal)
+        val restorePoint = prepareRestorePoint() ?: return false
+        return executeCoherentMutation("enqueue next", restorePoint) {
+            engine.addItems(insertAt, resolvedItems)
+            engine.applyTimelinePolicy(candidatePolicy)
+            val engineOccurrence = requireKnownEngineOccurrence(candidateEntries)
+            check(engineOccurrence.occurrenceId == previousOccurrenceId) {
+                "Enqueue changed the current occurrence from ${previousOccurrenceId?.value} to ${engineOccurrence.occurrenceId.value}"
+            }
+
+            queueEntries = candidateEntries
+            traversalSession = candidateTraversal
+            currentOccurrenceId = engineOccurrence.occurrenceId
+            stableError = null
+        }
+    }
+
+    fun playOccurrence(occurrenceId: PlaybackQueueEntryId): Boolean {
+        val index = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
+        if (index < 0) return false
+        val restorePoint = prepareRestorePoint() ?: return false
+        return executeCoherentMutation("play occurrence", restorePoint) {
+            engine.seekToItem(index, playWhenReady = true)
+            val engineOccurrence = requireKnownEngineOccurrence(queueEntries)
+            check(engineOccurrence.occurrenceId == occurrenceId) {
+                "Engine seek resolved to ${engineOccurrence.occurrenceId.value} instead of ${occurrenceId.value}"
+            }
+            currentOccurrenceId = engineOccurrence.occurrenceId
+            stableError = null
+        }
+    }
+
+    fun removeOccurrence(occurrenceId: PlaybackQueueEntryId): Boolean {
+        val removeIndex = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
+        if (removeIndex < 0) return false
+        val previousOccurrenceId = currentOccurrenceId
+        val wasCurrent = previousOccurrenceId == occurrenceId
+        val wasPlaying = snapshot.isPlaying
+        val nextId = if (wasCurrent) traversalTarget(PlaybackTraversalCommand.ExplicitNext) else null
+        val previousId = if (wasCurrent && nextId == null) {
+            traversalTarget(PlaybackTraversalCommand.ExplicitPrevious)
+        } else null
+        val targetId = nextId ?: previousId
+        val candidateEntries = queueEntries.toMutableList().apply { removeAt(removeIndex) }
+        val candidateTraversal = traversalSession.remove(occurrenceId)
+        val candidatePolicy = media3TimelinePolicy(playbackMode, candidateEntries, candidateTraversal)
+        val restorePoint = prepareRestorePoint() ?: return false
+
+        return executeCoherentMutation("remove occurrence", restorePoint) {
+            engine.removeItem(removeIndex)
+            if (candidateEntries.isEmpty()) {
+                check(engine.currentMediaId == null) { "Engine retained a current mediaId after removing the final occurrence" }
+                queueEntries = emptyList()
+                traversalSession = PlaybackTraversalSession.Empty
+                currentOccurrenceId = null
+                stableError = null
+                return@executeCoherentMutation
+            }
+
+            engine.applyTimelinePolicy(candidatePolicy)
+            if (wasCurrent && targetId != null && engine.currentMediaId != targetId.value) {
+                val targetIndex = candidateEntries.indexOfFirst { it.occurrenceId == targetId }
+                check(targetIndex >= 0) { "Traversal target ${targetId.value} disappeared during removal" }
+                engine.seekToItem(targetIndex, wasPlaying)
+            }
+            val engineOccurrence = requireKnownEngineOccurrence(candidateEntries)
+            val expectedOccurrence = if (wasCurrent) targetId else previousOccurrenceId
+            check(engineOccurrence.occurrenceId == expectedOccurrence) {
+                "Remove resolved current occurrence to ${engineOccurrence.occurrenceId.value} instead of ${expectedOccurrence?.value}"
+            }
+
+            queueEntries = candidateEntries
+            traversalSession = candidateTraversal
+            currentOccurrenceId = engineOccurrence.occurrenceId
+            stableError = null
+        }
+    }
+
+    fun setPlaybackMode(mode: PlaybackMode): Boolean {
+        val candidatePolicy = media3TimelinePolicy(mode, queueEntries, traversalSession)
+        val restorePoint = prepareRestorePoint() ?: return false
+        return executeCoherentMutation("set playback mode", restorePoint) {
+            engine.applyTimelinePolicy(candidatePolicy)
+            if (queueEntries.isNotEmpty()) {
+                val engineOccurrence = requireKnownEngineOccurrence(queueEntries)
+                check(engineOccurrence.occurrenceId == currentOccurrenceId) {
+                    "Mode change moved current occurrence from ${currentOccurrenceId?.value} to ${engineOccurrence.occurrenceId.value}"
+                }
+            }
+            playbackMode = mode
+            stableError = null
+        }
+    }
+
+    fun clearQueue(): Boolean {
+        if (queueEntries.isEmpty() && engine.currentMediaId == null) {
+            stableError = null
+            publishSnapshot()
+            return true
+        }
+        val restorePoint = prepareRestorePoint() ?: return false
+        return executeCoherentMutation("clear queue", restorePoint) {
+            engine.clearItems()
+            check(engine.currentMediaId == null) { "Engine retained a current mediaId after clear" }
+            queueEntries = emptyList()
+            traversalSession = PlaybackTraversalSession.Empty
+            currentOccurrenceId = null
+            stableError = null
+        }
+    }
+
+    fun release() {
+        snapshotObserver = null
+        engine.setObserver(null)
+    }
+
+    private fun prepareDescriptors(entries: List<PlaybackQueueEntry>): DescriptorPreparation {
+        val items = ArrayList<MediaItemDescriptor>(entries.size)
+        for (entry in entries) {
+            when (val result = sourceAdapter.describe(entry)) {
+                is MediaItemAdaptation.Available -> items += result.descriptor
+                is MediaItemAdaptation.Unavailable -> return DescriptorPreparation.Failed(result.error)
+            }
+        }
+        val mediaItemFailure = runCatching { engine.preflightItems(items) }.exceptionOrNull()
+        if (mediaItemFailure != null) {
+            return DescriptorPreparation.Failed(
+                PlaybackError.EngineFailure("MediaItem preparation failed: ${mediaItemFailure.message.orEmpty()}"),
+            )
+        }
+        return DescriptorPreparation.Ready(items)
+    }
+
+    private fun prepareReplacement(entries: List<PlaybackQueueEntry>, startIndex: Int): ReplacementPreparation? {
+        val replacements = entries.map(PlaybackQueueEntry::asNewOccurrence)
+        val items = when (val preparation = prepareDescriptors(replacements)) {
+            is DescriptorPreparation.Ready -> preparation.items
+            is DescriptorPreparation.Failed -> {
+                stableError = preparation.error
+                publishSnapshot()
+                return null
+            }
+        }
+        val candidateTraversal = runCatching {
+            PlaybackTraversalSession.create(
+                entries = replacements,
+                startOccurrenceId = replacements[startIndex].occurrenceId,
+                generator = shuffleOrderGenerator,
+            )
+        }.getOrElse { failure ->
+            stableError = PlaybackError.EngineFailure("Traversal preparation failed: ${failure.message.orEmpty()}")
+            publishSnapshot()
+            return null
+        }
+        return ReplacementPreparation(
+            entries = replacements,
+            items = items,
+            startIndex = startIndex,
+            traversalSession = candidateTraversal,
+            timelinePolicy = media3TimelinePolicy(playbackMode, replacements, candidateTraversal),
+        )
+    }
+
+    private fun traversalTarget(command: PlaybackTraversalCommand): PlaybackQueueEntryId? =
+        (traversalSession.decide(
+            command = command,
+            mode = playbackMode,
+            entries = queueEntries,
+            currentOccurrenceId = currentOccurrenceId,
+        ) as? PlaybackTraversalDecision.Play)?.occurrenceId
+
+    private fun prepareRestorePoint(): CoordinatorRestorePoint? {
+        val items = when (val preparation = prepareDescriptors(queueEntries)) {
+            is DescriptorPreparation.Ready -> preparation.items
+            is DescriptorPreparation.Failed -> {
+                stableError = PlaybackError.EngineFailure(
+                    "Cannot prepare rollback for authoritative queue: ${preparation.error.detail.orEmpty()}",
+                )
+                publishSnapshot()
+                return null
+            }
+        }
+        return CoordinatorRestorePoint(
+            entries = queueEntries,
+            items = items,
+            currentOccurrenceId = currentOccurrenceId,
+            traversalSession = traversalSession,
+            playbackMode = playbackMode,
+            timelinePolicy = media3TimelinePolicy(playbackMode, queueEntries, traversalSession),
+            playWhenReady = engine.isPlaying,
+        )
+    }
+
+    private inline fun executeCoherentMutation(
+        operation: String,
+        restorePoint: CoordinatorRestorePoint,
+        mutation: () -> Unit,
+    ): Boolean {
+        check(!coordinatorMutationInProgress) { "Nested coordinator mutation is not supported" }
+        coordinatorMutationInProgress = true
+        var failure: Exception? = null
+        var rollbackFailure: Exception? = null
+        try {
+            mutation()
+        } catch (caught: Exception) {
+            failure = caught
+            try {
+                restoreEngine(restorePoint)
+            } catch (rollback: Exception) {
+                rollbackFailure = rollback
+            }
+            queueEntries = restorePoint.entries
+            currentOccurrenceId = restorePoint.currentOccurrenceId
+            traversalSession = restorePoint.traversalSession
+            playbackMode = restorePoint.playbackMode
+        } finally {
+            coordinatorMutationInProgress = false
+        }
+
+        if (failure != null) {
+            val rollbackDetail = rollbackFailure?.let { "; rollback failed: ${it.message.orEmpty()}" }.orEmpty()
+            stableError = PlaybackError.EngineFailure(
+                "$operation failed: ${failure.message.orEmpty()}$rollbackDetail",
+            )
+            publishSnapshot()
+            return false
+        }
+
+        publishSnapshot()
+        return true
+    }
+
+    private fun restoreEngine(restorePoint: CoordinatorRestorePoint) {
+        if (restorePoint.items.isEmpty()) {
+            engine.clearItems()
+            return
+        }
+        val restoreIndex = restorePoint.currentOccurrenceId
+            ?.let { occurrenceId -> restorePoint.entries.indexOfFirst { it.occurrenceId == occurrenceId } }
+            ?.takeIf { it >= 0 }
+            ?: 0
+        engine.setQueue(restorePoint.items, restoreIndex)
+        engine.applyTimelinePolicy(restorePoint.timelinePolicy)
+        engine.prepare(restorePoint.playWhenReady)
+    }
+
+    private fun requireKnownEngineOccurrence(entries: List<PlaybackQueueEntry>): EngineOccurrenceResolution.Known =
+        when (val resolution = resolveEngineOccurrence(engine.currentMediaId, entries)) {
+            is EngineOccurrenceResolution.Known -> resolution
+            is EngineOccurrenceResolution.Invalid -> error(resolution.detail)
+        }
+
+    private fun onEngineChanged() {
+        if (coordinatorMutationInProgress) return
+
+        if (queueEntries.isEmpty()) {
+            if (engine.currentMediaId != null) {
+                stableError = PlaybackError.EngineFailure(
+                    "Engine reports mediaId ${engine.currentMediaId} while authoritative queue is empty",
+                )
+            } else {
+                currentOccurrenceId = null
+            }
+        } else {
+            when (val resolution = resolveEngineOccurrence(engine.currentMediaId, queueEntries)) {
+                is EngineOccurrenceResolution.Known -> currentOccurrenceId = resolution.occurrenceId
+                is EngineOccurrenceResolution.Invalid -> stableError = PlaybackError.EngineFailure(resolution.detail)
+            }
+        }
+        publishSnapshot()
+    }
+
+    private fun currentQueueIndex(): Int = currentOccurrenceId
+        ?.let { occurrenceId -> queueEntries.indexOfFirst { it.occurrenceId == occurrenceId } }
+        ?.takeIf { it >= 0 }
+        ?: -1
+
+    private fun publishSnapshot() {
+        val index = currentQueueIndex()
+        val currentId = currentOccurrenceId?.takeIf { index >= 0 }
+        val phase = when {
+            stableError != null -> PlaybackPhase.Error
+            queueEntries.isNotEmpty() && engine.phase == PlaybackPhase.Idle -> PlaybackPhase.Preparing
+            else -> engine.phase
+        }
+        snapshot = PlaybackEngineSnapshot(
+            queueEntries = queueEntries,
+            currentQueueIndex = index,
+            isPlaying = engine.isPlaying,
+            positionMs = engine.positionMs.nonNegativeTime(),
+            durationMs = engine.durationMs.nonNegativeTime(),
+            bufferedPositionMs = engine.bufferedPositionMs.nonNegativeTime(),
+            playbackMode = playbackMode,
+            phase = phase,
+            error = stableError ?: engine.error,
+            hasPrevious = hasTraversalTarget(PlaybackTraversalCommand.ExplicitPrevious, currentId),
+            hasNext = hasTraversalTarget(PlaybackTraversalCommand.ExplicitNext, currentId),
+        )
+        snapshotObserver?.invoke(snapshot)
+    }
+
+    private fun hasTraversalTarget(command: PlaybackTraversalCommand, currentId: PlaybackQueueEntryId?): Boolean =
+        traversalSession.decide(command, playbackMode, queueEntries, currentId) is PlaybackTraversalDecision.Play
+
+    private fun Long.nonNegativeTime(): Long = takeUnless { it == C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L
+}

@@ -1,0 +1,156 @@
+package com.wenking.samoyedmusic.playback
+
+import android.os.Bundle
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+
+internal data class PlaybackAudioPolicy(val playWithOtherApps: Boolean) {
+    val handleAudioFocus: Boolean get() = !playWithOtherApps
+
+    companion object {
+        val Default = PlaybackAudioPolicy(playWithOtherApps = true)
+    }
+}
+
+@UnstableApi
+internal class PlaybackMediaSessionCallback(
+    private val ownPackageName: String,
+    private val ownUid: Int,
+    private val dispatcher: PlaybackDomainCommandDispatcher,
+    private val snapshotProvider: () -> PlaybackEngineSnapshot,
+) : MediaSession.Callback {
+    private val ownControllers = mutableSetOf<MediaSession.ControllerInfo>()
+
+    private fun isOwnAppController(controller: MediaSession.ControllerInfo): Boolean =
+        PlaybackSessionCommandPolicy.isOwnAppController(
+            controllerPackageName = controller.packageName,
+            controllerUid = controller.uid,
+            packageNameVerified = controller.isPackageNameVerified(),
+            ownPackageName = ownPackageName,
+            ownUid = ownUid,
+        )
+
+    override fun onConnect(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): MediaSession.ConnectionResult =
+        MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            .setAvailablePlayerCommands(PlaybackSessionCommandPolicy.safePlayerCommands())
+            .setAvailableSessionCommands(
+                PlaybackSessionCommandPolicy.sessionCommandsFor(
+                    controllerPackageName = controller.packageName,
+                    controllerUid = controller.uid,
+                    packageNameVerified = controller.isPackageNameVerified(),
+                    ownPackageName = ownPackageName,
+                    ownUid = ownUid,
+                ),
+            )
+            .build()
+
+    override fun onPostConnect(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        if (isOwnAppController(controller)) {
+            ownControllers += controller
+            session.setSessionExtras(controller, PlaybackSessionBundleCodec.encodeSnapshot(snapshotProvider()))
+        }
+    }
+
+    override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+        ownControllers -= controller
+    }
+
+    override fun onCustomCommand(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        customCommand: SessionCommand,
+        args: Bundle,
+    ): ListenableFuture<SessionResult> {
+        val action = customCommand.customAction
+        val resultCode = when {
+            !isOwnAppController(controller) -> SessionResult.RESULT_ERROR_PERMISSION_DENIED
+            action !in PlaybackSessionContract.domainActions -> SessionResult.RESULT_ERROR_NOT_SUPPORTED
+            else -> {
+                val payload = PlaybackSessionBundleCodec.decodeCommand(action, args)
+                if (payload != null && dispatcher.dispatch(action, payload)) {
+                    SessionResult.RESULT_SUCCESS
+                } else {
+                    SessionResult.RESULT_ERROR_BAD_VALUE
+                }
+            }
+        }
+        return Futures.immediateFuture(SessionResult(resultCode))
+    }
+
+    fun publishSnapshot(session: MediaSession, snapshot: PlaybackEngineSnapshot) {
+        val extras = PlaybackSessionBundleCodec.encodeSnapshot(snapshot)
+        ownControllers.toList().forEach { controller -> session.setSessionExtras(controller, extras) }
+    }
+
+    fun release() {
+        ownControllers.clear()
+    }
+}
+
+@UnstableApi
+class PlaybackService : MediaSessionService() {
+    private var player: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
+    private var coordinator: ServicePlaybackCoordinator? = null
+    private var sessionCallback: PlaybackMediaSessionCallback? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        check(player == null && mediaSession == null) { "PlaybackService already initialized" }
+
+        val audioPolicy = PlaybackAudioPolicy.Default
+        val servicePlayer = ExoPlayer.Builder(this).build().also { exoPlayer ->
+            exoPlayer.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                audioPolicy.handleAudioFocus,
+            )
+            exoPlayer.setHandleAudioBecomingNoisy(true)
+        }
+        val serviceCoordinator = ServicePlaybackCoordinator(Media3PlaybackEngine(servicePlayer))
+        val sessionCallback = PlaybackMediaSessionCallback(
+            ownPackageName = packageName,
+            ownUid = applicationInfo.uid,
+            dispatcher = PlaybackDomainCommandDispatcher(serviceCoordinator),
+            snapshotProvider = { serviceCoordinator.snapshot },
+        )
+        val serviceSession = MediaSession.Builder(this, servicePlayer)
+            .setCallback(sessionCallback)
+            .build()
+        serviceCoordinator.setSnapshotObserver { snapshot ->
+            sessionCallback.publishSnapshot(serviceSession, snapshot)
+        }
+
+        player = servicePlayer
+        coordinator = serviceCoordinator
+        mediaSession = serviceSession
+        this.sessionCallback = sessionCallback
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onDestroy() {
+        coordinator?.release()
+        coordinator = null
+        sessionCallback?.release()
+        sessionCallback = null
+        mediaSession?.release()
+        mediaSession = null
+        player?.release()
+        player = null
+        super.onDestroy()
+    }
+}
