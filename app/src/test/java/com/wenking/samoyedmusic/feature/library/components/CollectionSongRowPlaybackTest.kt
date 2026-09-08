@@ -1,0 +1,165 @@
+package com.wenking.samoyedmusic.feature.library.components
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.favorite.FakeFavoritesData
+import com.wenking.samoyedmusic.feature.localmusic.FakeLocalDownloadData
+import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadSection
+import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadTrack
+import com.wenking.samoyedmusic.feature.listeningrank.ListeningRankPeriod
+import com.wenking.samoyedmusic.feature.listeningrank.Stage1ListeningRankData
+import com.wenking.samoyedmusic.feature.listeningrank.listeningRankQueue
+import com.wenking.samoyedmusic.feature.playlist.FakePlaylistDetailData
+import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
+import com.wenking.samoyedmusic.feature.recent.RecentSongEntry
+import com.wenking.samoyedmusic.feature.search.FakeSearchResultsData
+import com.wenking.samoyedmusic.feature.search.SearchSongResult
+import com.wenking.samoyedmusic.playback.FakePlayerController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CollectionSongRowPlaybackTest {
+    @Test
+    fun nonCurrentRowStartsSelectedSongForEveryMigratedProductionCaller() {
+        scenarios.forEach { scenario ->
+            val controller = FakePlayerController(
+                queue = scenario.queue,
+                initialQueueIndex = 0,
+                initialPositionMs = 31_000L,
+                initiallyPlaying = false,
+            )
+
+            val result = dispatch(
+                scenario = scenario,
+                controller = controller,
+                selectedIndex = 1,
+            )
+
+            assertEquals(scenario.name, CollectionSongRowPlaybackResult.StartedSelectedSong, result)
+            assertEquals(scenario.name, scenario.queue, controller.state.queue)
+            assertEquals(scenario.name, 1, controller.state.currentQueueIndex)
+            assertEquals(scenario.name, scenario.queue[1], controller.state.currentSong)
+            assertEquals(scenario.name, 0L, controller.state.currentPositionMs)
+            assertTrue(scenario.name, controller.state.isPlaying)
+        }
+    }
+
+    @Test
+    fun currentPlayingRowPausesWithoutReplacingItsExistingQueue() {
+        scenarios.forEach { scenario ->
+            val selectedSong = scenario.queue[1]
+            val sourceQueue = listOf(selectedSong, unrelatedSong("${scenario.name}-other"))
+            val controller = FakePlayerController(
+                queue = sourceQueue,
+                initialQueueIndex = 0,
+                initialPositionMs = 41_000L,
+                initiallyPlaying = true,
+            )
+
+            val result = dispatch(
+                scenario = scenario,
+                controller = controller,
+                selectedIndex = 1,
+            )
+
+            assertEquals(scenario.name, CollectionSongRowPlaybackResult.ToggledCurrentSong, result)
+            assertFalse(scenario.name, controller.state.isPlaying)
+            assertSame(scenario.name, sourceQueue, controller.state.queue)
+            assertEquals(scenario.name, 0, controller.state.currentQueueIndex)
+            assertEquals(scenario.name, 41_000L, controller.state.currentPositionMs)
+        }
+    }
+
+    @Test
+    fun currentPausedRowResumesWithoutReplacingItsExistingQueue() {
+        scenarios.forEach { scenario ->
+            val selectedSong = scenario.queue[1]
+            val sourceQueue = listOf(selectedSong, unrelatedSong("${scenario.name}-other"))
+            val controller = FakePlayerController(
+                queue = sourceQueue,
+                initialQueueIndex = 0,
+                initialPositionMs = 41_000L,
+                initiallyPlaying = false,
+            )
+
+            val result = dispatch(
+                scenario = scenario,
+                controller = controller,
+                selectedIndex = 1,
+            )
+
+            assertEquals(scenario.name, CollectionSongRowPlaybackResult.ToggledCurrentSong, result)
+            assertTrue(scenario.name, controller.state.isPlaying)
+            assertSame(scenario.name, sourceQueue, controller.state.queue)
+            assertEquals(scenario.name, 0, controller.state.currentQueueIndex)
+            assertEquals(scenario.name, 41_000L, controller.state.currentPositionMs)
+        }
+    }
+
+    @Test
+    fun invalidRowDoesNotTouchTheRootController() {
+        val scenario = scenarios.first()
+        val controller = FakePlayerController(queue = scenario.queue, initiallyPlaying = true)
+        val before = controller.state
+
+        val result = dispatch(scenario, controller, selectedIndex = -1)
+
+        assertEquals(CollectionSongRowPlaybackResult.IgnoredInvalidSelection, result)
+        assertSame(before, controller.state)
+    }
+
+    private fun dispatch(
+        scenario: Scenario,
+        controller: FakePlayerController,
+        selectedIndex: Int,
+    ): CollectionSongRowPlaybackResult = dispatchCollectionSongRowPlayback(
+        collectionQueue = scenario.queue,
+        selectedIndex = selectedIndex,
+        playerState = controller.state,
+        onPlayQueue = controller::playQueue,
+        onToggleCurrentSong = controller::togglePlayPause,
+    )
+
+    private data class Scenario(val name: String, val queue: List<Song>)
+
+    private val scenarios: List<Scenario>
+        get() = listOf(
+            Scenario("Favorites", FakeFavoritesData.songs),
+            Scenario("Recent", FakeRecentPlaybackData.songEntries.map(RecentSongEntry::song)),
+            Scenario(
+                "Local",
+                FakeLocalDownloadData.tracks(LocalDownloadSection.Local).map(LocalDownloadTrack::asPlaybackSong),
+            ),
+            Scenario(
+                "Download",
+                FakeLocalDownloadData.tracks(LocalDownloadSection.Downloaded).map(LocalDownloadTrack::asPlaybackSong),
+            ),
+            Scenario("Playlist Detail", FakePlaylistDetailData.allDetails.first().tracks),
+            Scenario(
+                "Listening Rank",
+                listeningRankQueue(Stage1ListeningRankData.entries(ListeningRankPeriod.Recent7Days)),
+            ),
+            Scenario(
+                "Search Results / Songs",
+                FakeSearchResultsData.resolve("where i stand").songs.map(SearchSongResult::song),
+            ),
+        ).also { values ->
+            check(values.all { it.queue.size >= 2 })
+        }
+
+    private fun unrelatedSong(id: String) = Song(
+        id = id,
+        hash = null,
+        title = "Other",
+        artist = "Other",
+        album = null,
+        artworkUrl = null,
+        durationMs = 180_000L,
+        quality = AudioQuality.Standard,
+        playbackAccess = PlaybackAccess.Free,
+    )
+}

@@ -1,0 +1,86 @@
+package com.wenking.samoyedmusic.feature.listeningrank
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.account.session.AccountCapability
+import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
+import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
+import com.wenking.samoyedmusic.feature.account.session.LoginRequest
+
+enum class ListeningRankPeriod(val label: String) {
+    Recent7Days("近7天"),
+    AllTime("全部时间"),
+}
+
+enum class ListeningRankOwnership {
+    AccountLinkedStatistics,
+}
+
+data class ListeningRankEntry(
+    val rank: Int,
+    val song: Song,
+    val listenCount: Int,
+)
+
+sealed interface ListeningRankAccess {
+    data object Available : ListeningRankAccess
+
+    data class LoginRequired(val request: LoginRequest) : ListeningRankAccess
+}
+
+fun resolveListeningRankAccess(sessionState: AccountSessionState): ListeningRankAccess =
+    if (sessionState == AccountSessionState.LoggedIn) {
+        ListeningRankAccess.Available
+    } else {
+        ListeningRankAccess.LoginRequired(
+            LoginRequest(LoginOrigin.My, AccountCapability.ListeningRank),
+        )
+    }
+
+object Stage1ListeningRankData {
+    const val demoDisclosure = "演示数据"
+    val ownership = ListeningRankOwnership.AccountLinkedStatistics
+
+    private val recentCounts = listOf(45, 16, 11, 9, 7, 5)
+    private val allTimeCounts = listOf(328, 286, 241, 198, 176, 143, 119, 96)
+
+    private val entriesByPeriod = mapOf(
+        ListeningRankPeriod.Recent7Days to buildEntries(recentCounts),
+        ListeningRankPeriod.AllTime to buildEntries(allTimeCounts),
+    )
+
+    fun entries(period: ListeningRankPeriod): List<ListeningRankEntry> =
+        entriesByPeriod.getValue(period)
+
+    private fun buildEntries(counts: List<Int>): List<ListeningRankEntry> =
+        counts.mapIndexed { index, count ->
+            ListeningRankEntry(
+                rank = index + 1,
+                song = FakeMusicData.songs[index],
+                listenCount = count,
+            )
+        }
+}
+
+class Stage1ListeningRankState(
+    initialPeriod: ListeningRankPeriod = ListeningRankPeriod.Recent7Days,
+) {
+    var selectedPeriod: ListeningRankPeriod by mutableStateOf(initialPeriod)
+        private set
+
+    val visibleEntries: List<ListeningRankEntry>
+        get() = Stage1ListeningRankData.entries(selectedPeriod)
+
+    fun entries(period: ListeningRankPeriod): List<ListeningRankEntry> =
+        Stage1ListeningRankData.entries(period)
+
+    fun selectPeriod(period: ListeningRankPeriod) {
+        selectedPeriod = period
+    }
+}
+
+fun listeningRankQueue(entries: List<ListeningRankEntry>): List<Song> =
+    entries.map(ListeningRankEntry::song)

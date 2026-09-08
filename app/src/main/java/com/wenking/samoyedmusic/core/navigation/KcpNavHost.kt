@@ -1,0 +1,773 @@
+package com.wenking.samoyedmusic.core.navigation
+
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.account.login.LoginScreen
+import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
+import com.wenking.samoyedmusic.feature.discover.DiscoverScreen
+import com.wenking.samoyedmusic.feature.discover.DailyRecommendationScreen
+import com.wenking.samoyedmusic.feature.discover.FakeDiscoverData
+import com.wenking.samoyedmusic.feature.discover.MoreRecommendationsScreen
+import com.wenking.samoyedmusic.feature.discover.RankingScreen
+import com.wenking.samoyedmusic.feature.discover.RecognitionScreen
+import com.wenking.samoyedmusic.feature.discover.PlaylistRecommendationScreen
+import com.wenking.samoyedmusic.feature.discover.AlbumRecommendationScreen
+import com.wenking.samoyedmusic.feature.discover.NewSongRecommendationScreen
+import com.wenking.samoyedmusic.feature.entitydetail.*
+import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
+import com.wenking.samoyedmusic.feature.account.session.AccountCapability
+import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
+import com.wenking.samoyedmusic.feature.account.session.LoginRequest
+import com.wenking.samoyedmusic.feature.cloud.CloudSearchScreen
+import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerScreen
+import com.wenking.samoyedmusic.feature.cloud.PrivateMusicCloudScreen
+import com.wenking.samoyedmusic.feature.cloud.defaultStage1CloudLibraryState
+import com.wenking.samoyedmusic.feature.favorite.FavoritesScreen
+import com.wenking.samoyedmusic.feature.library.LibraryScreen
+import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
+import com.wenking.samoyedmusic.feature.library.MySecondaryPlaceholderScreen
+import com.wenking.samoyedmusic.feature.listeningrank.ListeningRankScreen
+import com.wenking.samoyedmusic.feature.listeningrank.Stage1ListeningRankState
+import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadScreen
+import com.wenking.samoyedmusic.feature.localmusic.Stage1ExternalLocalLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.derivedLocalTracks
+import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
+import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
+import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
+import com.wenking.samoyedmusic.feature.playlist.FakePlaylistDetailData
+import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailScreen
+import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
+import com.wenking.samoyedmusic.feature.playlist.Stage1PlaylistLibraryState
+import com.wenking.samoyedmusic.feature.profile.ProfileScreen
+import com.wenking.samoyedmusic.feature.profile.profilePublicPlaylists
+import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
+import com.wenking.samoyedmusic.feature.recent.RecentPlaybackScreen
+import com.wenking.samoyedmusic.feature.recent.defaultStage1RecentPlaybackHistoryState
+import com.wenking.samoyedmusic.feature.search.SearchScreen
+import com.wenking.samoyedmusic.feature.settings.*
+import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
+import com.wenking.samoyedmusic.playback.PlayerUiState
+
+@Composable
+fun KcpNavHost(
+    navController: NavHostController,
+    accountSessionState: AccountSessionState,
+    playerState: PlayerUiState,
+    favoriteState: FakeFavoriteUiState,
+    playlistLibrary: Stage1PlaylistLibraryState,
+    externalLocalLibrary: Stage1ExternalLocalLibraryState,
+    downloadLibrary: Stage1DownloadLibraryState,
+    videoController: FakeVideoPlaybackController,
+    onVideoShare: (VideoDetail) -> Unit,
+    onPlayerPlayQueue: (List<Song>, Int) -> Unit,
+    onCloudPlayQueue: (List<Song>, Int) -> Unit,
+    onCloudQueueNext: (List<Song>) -> Unit,
+    onPlayerQueueNext: (List<Song>) -> Unit,
+    onPlayerPlayPause: () -> Unit,
+    onPlayerPrevious: () -> Unit,
+    onPlayerNext: () -> Unit,
+    onPlayerRepeat: () -> Unit,
+    onPlayerSeek: (Long) -> Unit,
+    onPlayerQueue: () -> Unit,
+    onPlayerMore: (SongOverflowAnchor) -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
+    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    onCreatePlaylist: () -> Unit,
+    onCollectionSearchActiveChange: (Boolean) -> Unit,
+    onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
+    onLoginRequested: (LoginRequest) -> Unit,
+    onLoginCancelled: () -> Unit,
+    onLoginSuccess: () -> Unit,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val versionName = remember(context) {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "未知"
+    }
+    var settingsUiState by rememberSaveable(stateSaver = SettingsUiStateSaver) {
+        mutableStateOf(SettingsUiState())
+    }
+    val messageCenterState = remember { Stage1MessageCenterState() }
+    val listeningRankState = remember { Stage1ListeningRankState() }
+    val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
+    val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
+    val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
+    val myMusicSummary = MyMusicSummaryProjection(
+        favoriteSongCount = favoriteState.favoriteSongs.size,
+        recentSongCount = recentHistory.entries.size,
+        localTrackCount = localTracks.size,
+        cloudUploadedCount = cloudLibrary.uploadedMembership.size,
+    )
+    val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
+        onSongActionRequest(downloadLibrary.resolve(request))
+    }
+    NavHost(
+        navController = navController,
+        startDestination = AppDestination.Discover.route,
+        modifier = modifier,
+    ) {
+        composable(AppDestination.Discover.route) {
+            DiscoverScreen(
+                onHeroClick = { target ->
+                    onDiscoverHeroTarget(target)
+                    when (target) {
+                        DiscoverTarget.PlaylistRecommendations -> navController.navigate(
+                            AppDestination.DiscoverPlaylistRecommendations.route,
+                        )
+                        DiscoverTarget.AlbumRecommendations -> navController.navigate(
+                            AppDestination.DiscoverAlbumRecommendations.route,
+                        )
+                        DiscoverTarget.NewSongRecommendations -> navController.navigate(
+                            AppDestination.DiscoverNewSongRecommendations.route,
+                        )
+                        is DiscoverTarget.Playlist -> navController.navigate(
+                            AppDestination.PlaylistDetail.routeFor(target.playlistId),
+                        )
+                        is DiscoverTarget.Song -> FakeMusicData.songs
+                            .indexOfFirst { it.id == target.songId }
+                            .takeIf { it >= 0 }
+                            ?.let { onPlayerPlayQueue(FakeMusicData.songs, it) }
+                        DiscoverTarget.None -> Unit
+                    }
+                },
+                onRecommendedSongClick = { startIndex ->
+                    onPlayerPlayQueue(FakeDiscoverData.todaySongs, startIndex)
+                },
+                onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+                onSeeMore = { navController.navigate(AppDestination.DiscoverMore.route) },
+            )
+        }
+        composable(AppDestination.DiscoverMore.route) {
+            MoreRecommendationsScreen(
+                onBack = navController::navigateUp,
+                onDailyClick = { navController.navigate(AppDestination.DailyRecommendation.route) },
+                onRankingClick = { navController.navigate(AppDestination.DiscoverRanking.route) },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
+        }
+        composable(AppDestination.DailyRecommendation.route) {
+            DailyRecommendationScreen(
+                playerState = playerState,
+                downloadLibrary = downloadLibrary,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.DiscoverRanking.route) {
+            RankingScreen(
+                playerState = playerState,
+                downloadLibrary = downloadLibrary,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.DiscoverPlaylistRecommendations.route) {
+            PlaylistRecommendationScreen(
+                onBack = navController::navigateUp,
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
+        }
+        composable(AppDestination.DiscoverAlbumRecommendations.route) {
+            AlbumRecommendationScreen(
+                onBack = navController::navigateUp,
+                onAlbumClick = { album ->
+                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                },
+            )
+        }
+        composable(AppDestination.DiscoverNewSongRecommendations.route) {
+            NewSongRecommendationScreen(
+                playerState = playerState,
+                downloadLibrary = downloadLibrary,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.Recognition.route) {
+            RecognitionScreen(
+                onBack = navController::navigateUp,
+                onMatchedSong = { match ->
+                    onPlayerPlayQueue(listOf(match.song), 0)
+                    navController.navigateToFullPlayer()
+                },
+                onMatchedArtist = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+            )
+        }
+        composable(AppDestination.Library.route) {
+            LibraryScreen(
+                sessionState = accountSessionState,
+                musicSummary = myMusicSummary,
+                onProfileClick = { navController.navigate(AppDestination.Profile.route) },
+                onMusicEntryClick = { destination -> navController.navigate(destination.route) },
+                onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+                ownedPlaylists = playlistLibrary.ownedPlaylistSummaries,
+                savedPlaylists = favoriteState.savedPlaylists,
+                ownedPlaylistSort = playlistLibrary.selectedSort,
+                onOwnedPlaylistSortSelected = playlistLibrary::selectSort,
+                onCreatePlaylist = onCreatePlaylist,
+                onLoginRequested = onLoginRequested,
+            )
+        }
+        composable(AppDestination.Search.route) {
+            SearchScreen(
+                onBack = navController::navigateUp,
+                onCancel = navController::navigateUp,
+                playerState = playerState,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+                onAlbumClick = { album ->
+                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
+        }
+        composable(
+            route = AppDestination.FullPlayer.route,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
+        ) {
+            StandardPlayerScreen(
+                playerState = playerState,
+                favoriteState = favoriteState,
+                lyricTypography = settingsUiState.pageLyricsTypography,
+                onBack = navController::navigateUp,
+                onDismissPlayer = navController::navigateUp,
+                onMore = onPlayerMore,
+                onLyrics = navController::navigateToImmersiveLyrics,
+                onPlayPause = onPlayerPlayPause,
+                onPrevious = onPlayerPrevious,
+                onNext = onPlayerNext,
+                onRepeat = onPlayerRepeat,
+                onSeek = onPlayerSeek,
+                onQueue = onPlayerQueue,
+            )
+        }
+        composable(
+            route = AppDestination.ImmersiveLyrics.route,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
+        ) {
+            ImmersiveLyricsScreen(
+                playerState = playerState,
+                favoriteState = favoriteState,
+                lyricTypography = settingsUiState.pageLyricsTypography,
+                onBack = navController::navigateUp,
+                onDismissPlayer = {
+                    navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
+                },
+                onMore = onPlayerMore,
+                onPlayPause = onPlayerPlayPause,
+                onPrevious = onPlayerPrevious,
+                onNext = onPlayerNext,
+                onRepeat = onPlayerRepeat,
+                onSeek = onPlayerSeek,
+                onQueue = onPlayerQueue,
+            )
+        }
+        composable(AppDestination.RecentPlayback.route) {
+            RecentPlaybackScreen(
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                downloadLibrary = downloadLibrary,
+                onPlaylistSelected = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+                onAlbumSelected = { album ->
+                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                },
+                onVideoSelected = { video ->
+                    navController.navigate(AppDestination.VideoPlayback.routeFor(video.id))
+                },
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
+                entries = recentHistory.entries,
+                onRemoveHistoryEntries = recentHistory::removeHistoryEntries,
+            )
+        }
+        composable(AppDestination.Favorites.route) {
+            FavoritesScreen(
+                playerState = playerState,
+                favoriteState = favoriteState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                downloadLibrary = downloadLibrary,
+                onArtistSelected = { artist ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artist.id))
+                },
+                onAlbumSelected = { album ->
+                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                },
+                onVideoSelected = { video ->
+                    navController.navigate(AppDestination.VideoPlayback.routeFor(video.id))
+                },
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
+            )
+        }
+        composable(AppDestination.LocalDownload.route) {
+            LocalDownloadScreen(
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                externalLibrary = externalLocalLibrary,
+                downloadLibrary = downloadLibrary,
+                onLocalArtistSongs = { artist ->
+                    navController.navigate(AppDestination.LocalArtistSongs.routeFor(artist.id))
+                },
+                onLocalAlbumSongs = { album ->
+                    navController.navigate(AppDestination.LocalAlbumSongs.routeFor(album.id))
+                },
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
+            )
+        }
+        composable(AppDestination.Login.route) {
+            LoginScreen(
+                onBack = {
+                    onLoginCancelled()
+                    navController.navigateUp()
+                },
+                onLoginSuccess = onLoginSuccess,
+            )
+        }
+        composable(AppDestination.Settings.route) {
+            SettingsScreen(
+                state = settingsUiState,
+                onAction = { action -> settingsUiState = updateSettingsState(settingsUiState, action) },
+                onNavigate = { control ->
+                    when (control) {
+                        SettingsControl.AccountBinding -> navController.navigate(AppDestination.SettingsAccount.route)
+                        SettingsControl.MessageCenter -> navController.navigate(AppDestination.MessageCenter.route)
+                        else -> control.documentIdOrNull()?.let { documentId ->
+                            navController.navigate(AppDestination.SettingsDocument.routeFor(documentId.routeId))
+                        }
+                    }
+                },
+                onBack = navController::navigateUp,
+            )
+        }
+        composable(AppDestination.SettingsAccount.route) {
+            AccountBindingScreen(
+                sessionState = accountSessionState,
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.Settings, AccountCapability.AccountSettings))
+                },
+                onLogout = onLogout,
+                onBack = navController::navigateUp,
+            )
+        }
+        composable(AppDestination.MessageCenter.route) {
+            MessageCenterScreen(
+                sessionState = accountSessionState,
+                state = messageCenterState,
+                onMessageClick = { messageId ->
+                    messageCenterState.markRead(messageId)
+                    navController.navigate(AppDestination.MessageDetail.routeFor(messageId))
+                },
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.Settings, AccountCapability.MessageCenter))
+                },
+                onBack = navController::navigateUp,
+            )
+        }
+        composable(AppDestination.MessageDetail.route) { entry ->
+            val messageId = entry.arguments?.getString(AppDestination.MessageDetail.messageIdArgument)
+            MessageDetailScreen(
+                message = messageCenterState.message(messageId),
+                onBack = navController::navigateUp,
+            )
+        }
+        composable(AppDestination.SettingsDocument.route) { entry ->
+            val documentId = SettingsDocumentId.fromRouteId(
+                entry.arguments?.getString(AppDestination.SettingsDocument.documentIdArgument),
+            )
+            if (documentId == null) {
+                SettingsDocumentScreen(
+                    document = SettingsDocument("设置说明", listOf("该内容不存在或暂时无法访问。")),
+                    onBack = navController::navigateUp,
+                )
+            } else {
+                SettingsDocumentScreen(
+                    document = settingsDocument(documentId, versionName),
+                    onBack = navController::navigateUp,
+                )
+            }
+        }
+        composable(AppDestination.Profile.route) {
+            ProfileScreen(
+                sessionState = accountSessionState,
+                listeningRankState = listeningRankState,
+                publicPlaylists = profilePublicPlaylists(playlistLibrary),
+                onBack = navController::navigateUp,
+                onLoginRequested = onLoginRequested,
+                onListeningRankClick = {
+                    navController.navigate(AppDestination.ListeningRank.route)
+                },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                },
+            )
+        }
+        composable(AppDestination.ListeningRank.route) {
+            ListeningRankScreen(
+                sessionState = accountSessionState,
+                state = listeningRankState,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onLoginRequested = onLoginRequested,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+            )
+        }
+        composable(AppDestination.PrivateMusicCloud.route) {
+            PrivateMusicCloudScreen(
+                sessionState = accountSessionState,
+                state = cloudLibrary,
+                localTracks = localTracks,
+                playerState = playerState,
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                },
+                onBack = navController::navigateUp,
+                onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
+                onUpload = {
+                    cloudLibrary.openUploadPicker(localTracks, preselectAllEligible = false)
+                    navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
+                },
+                onUploadAll = {
+                    cloudLibrary.openUploadPicker(localTracks, preselectAllEligible = true)
+                    navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
+                },
+                onPlayQueue = onCloudPlayQueue,
+                onQueueNext = onCloudQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onAddToPlaylist = onAddToPlaylist,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                videoIdForSong = { FakeEntityDetailCatalog.videoForSong(it)?.id },
+            )
+        }
+        composable(AppDestination.PrivateMusicCloudSearch.route) {
+            CloudSearchScreen(
+                sessionState = accountSessionState,
+                state = cloudLibrary,
+                localTracks = localTracks,
+                playerState = playerState,
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                },
+                onBack = navController::navigateUp,
+                onPlayQueue = onCloudPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+            )
+        }
+        composable(AppDestination.PrivateMusicCloudUpload.route) {
+            CloudUploadPickerScreen(
+                sessionState = accountSessionState,
+                state = cloudLibrary,
+                onLogin = {
+                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                },
+                onCancel = navController::navigateUp,
+                onConfirmed = { navController.navigateUp() },
+            )
+        }
+        composable(AppDestination.PlaylistDetail.route) { entry ->
+            val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
+            val ownedSummary = playlistId?.let(playlistLibrary::summary)
+            val detail = if (ownedSummary != null) {
+                FakePlaylistDetailData.ownedDetail(ownedSummary, playlistLibrary.songs(ownedSummary.id))
+            } else {
+                FakePlaylistDetailData.detail(playlistId)
+            }
+            if (detail != null) {
+                PlaylistDetailScreen(
+                    detail = detail,
+                    playerState = playerState,
+                    onBack = navController::navigateUp,
+                    onPlayQueue = onPlayerPlayQueue,
+                    onEnqueueNext = onPlayerQueueNext,
+                    onPlayPause = onPlayerPlayPause,
+                    onSongActionRequest = resolvedSongActionRequest,
+                    onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                    onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onRemoveFromPlaylist = { trackIds ->
+                        playlistLibrary.removeFromPlaylist(detail.id, trackIds)
+                    },
+                    onDownloadCompleted = downloadLibrary::completeDownloads,
+                    isSaved = favoriteState.isPlaylistSaved(detail.id),
+                    onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
+                )
+            } else {
+                MySecondaryPlaceholderScreen(
+                    title = AppDestination.PlaylistDetail.label,
+                    message = "歌单不存在或暂时无法访问。",
+                    onBack = navController::navigateUp,
+                )
+            }
+        }
+        composable(AppDestination.ArtistDetail.route) { entry ->
+            val detail = FakeEntityDetailCatalog.artist(entry.arguments?.getString(AppDestination.ArtistDetail.artistIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.ArtistDetail.label, navController::navigateUp) else ArtistDetailScreen(
+                detail = detail,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                isFavorite = favoriteState.isArtistFavorite(detail.id),
+                onFavoriteToggle = { favoriteState.toggleArtist(detail.asFavoriteArtist()) },
+            )
+        }
+        composable(AppDestination.AlbumDetail.route) { entry ->
+            val detail = FakeEntityDetailCatalog.album(entry.arguments?.getString(AppDestination.AlbumDetail.albumIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.AlbumDetail.label, navController::navigateUp) else AlbumDetailScreen(
+                detail = detail,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onEnqueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                isFavorite = favoriteState.isAlbumFavorite(detail.id),
+                onFavoriteToggle = { favoriteState.toggleAlbum(detail.asFavoriteAlbum()) },
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+                onAddToPlaylist = onAddToPlaylist,
+            )
+        }
+        composable(AppDestination.VideoPlayback.route) { entry ->
+            val detail = FakeEntityDetailCatalog.video(entry.arguments?.getString(AppDestination.VideoPlayback.videoIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.VideoPlayback.label, navController::navigateUp) else SingleVideoPlaybackScreen(
+                video = detail,
+                controller = videoController,
+                onBack = navController::navigateUp,
+                onFullscreen = { navController.navigate(AppDestination.FullscreenVideoPlayback.routeFor(it)) },
+                isFavorite = favoriteState.isVideoFavorite(detail.id),
+                onFavoriteToggle = { favoriteState.toggleVideo(detail.asFavoriteVideo()) },
+                onShare = { onVideoShare(detail) },
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+            )
+        }
+        composable(AppDestination.FullscreenVideoPlayback.route) { entry ->
+            val detail = FakeEntityDetailCatalog.video(entry.arguments?.getString(AppDestination.FullscreenVideoPlayback.videoIdArgument))
+            if (detail == null) EntityNotFound(AppDestination.FullscreenVideoPlayback.label, navController::navigateUp) else FullscreenVideoPlaybackScreen(
+                video = detail,
+                controller = videoController,
+                onBack = navController::navigateUp,
+                isFavorite = favoriteState.isVideoFavorite(detail.id),
+                onFavoriteToggle = { favoriteState.toggleVideo(detail.asFavoriteVideo()) },
+            )
+        }
+        composable(AppDestination.LocalArtistSongs.route) { entry ->
+            val detail = FakeEntityDetailCatalog.localArtist(
+                entry.arguments?.getString(AppDestination.LocalArtistSongs.artistIdArgument),
+                derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks),
+            )
+            if (detail == null) EntityNotFound(AppDestination.LocalArtistSongs.label, navController::navigateUp) else LocalArtistSongsScreen(
+                detail = detail,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onRemoveExternalTracks = externalLocalLibrary::removeTracks,
+                onDeleteDownloadTracks = downloadLibrary::removeTracks,
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
+            )
+        }
+        composable(AppDestination.LocalAlbumSongs.route) { entry ->
+            val detail = FakeEntityDetailCatalog.localAlbum(
+                entry.arguments?.getString(AppDestination.LocalAlbumSongs.albumIdArgument),
+                derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks),
+            )
+            if (detail == null) EntityNotFound(AppDestination.LocalAlbumSongs.label, navController::navigateUp) else LocalAlbumSongsScreen(
+                detail = detail,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onRemoveExternalTracks = externalLocalLibrary::removeTracks,
+                onDeleteDownloadTracks = downloadLibrary::removeTracks,
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
+            )
+        }
+        composable(AppDestination.DownloadArtistSongs.route) { entry ->
+            val detail = FakeEntityDetailCatalog.downloadArtist(
+                entry.arguments?.getString(AppDestination.DownloadArtistSongs.artistIdArgument),
+                downloadLibrary.downloadedTracks,
+            )
+            if (detail == null) EntityNotFound(AppDestination.DownloadArtistSongs.label, navController::navigateUp) else LocalArtistSongsScreen(
+                detail = detail,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onRemoveExternalTracks = externalLocalLibrary::removeTracks,
+                onDeleteDownloadTracks = downloadLibrary::removeTracks,
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
+            )
+        }
+        composable(AppDestination.DownloadAlbumSongs.route) { entry ->
+            val detail = FakeEntityDetailCatalog.downloadAlbum(
+                entry.arguments?.getString(AppDestination.DownloadAlbumSongs.albumIdArgument),
+                downloadLibrary.downloadedTracks,
+            )
+            if (detail == null) EntityNotFound(AppDestination.DownloadAlbumSongs.label, navController::navigateUp) else LocalAlbumSongsScreen(
+                detail = detail,
+                playerState = playerState,
+                onBack = navController::navigateUp,
+                onPlayQueue = onPlayerPlayQueue,
+                onQueueNext = onPlayerQueueNext,
+                onPlayPause = onPlayerPlayPause,
+                onSongActionRequest = resolvedSongActionRequest,
+                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onRemoveExternalTracks = externalLocalLibrary::removeTracks,
+                onDeleteDownloadTracks = downloadLibrary::removeTracks,
+                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                onAddToPlaylist = onAddToPlaylist,
+            )
+        }
+    }
+}
+
+@Composable
+private fun EntityNotFound(title: String, onBack: () -> Unit) {
+    MySecondaryPlaceholderScreen(title = title, message = "该条目不存在或暂时无法访问。", onBack = onBack)
+}
+
+fun NavHostController.navigateToFullPlayer() {
+    navigate(AppDestination.FullPlayer.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToImmersiveLyrics() {
+    navigate(AppDestination.ImmersiveLyrics.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToSearch() {
+    navigate(AppDestination.Search.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToRecognition() {
+    navigate(AppDestination.Recognition.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToLogin() {
+    navigate(AppDestination.Login.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToSettings() {
+    navigate(AppDestination.Settings.route) {
+        launchSingleTop = true
+    }
+}
+
+fun NavHostController.navigateToTopLevel(destination: AppDestination) {
+    require(destination.isTopLevel) { "Destination must be top-level: ${destination.route}" }
+
+    navigate(destination.route) {
+        popUpTo(graph.findStartDestination().id) {
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
+    }
+}

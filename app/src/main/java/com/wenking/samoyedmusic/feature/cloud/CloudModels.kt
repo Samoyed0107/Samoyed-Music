@@ -1,0 +1,329 @@
+package com.wenking.samoyedmusic.feature.cloud
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
+import com.wenking.samoyedmusic.feature.localmusic.LocalBackingFileAvailability
+import com.wenking.samoyedmusic.feature.localmusic.LocalCloudUploadRestriction
+import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadTrack
+import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
+import com.wenking.samoyedmusic.feature.localmusic.sourceAwareAssetId
+
+const val cloudDemoDisclosure = "演示模式"
+const val cloudCapacityDisclosure = "演示数据"
+const val cloudDownloadToLocalUnavailableReason = "当前版本暂不支持"
+
+enum class CloudContentPresentation {
+    Loading,
+    Content,
+    Empty,
+    Error,
+}
+
+data class CloudSongMembership(
+    val sourceAssetId: String,
+    val song: Song,
+    val sizeBytes: Long?,
+) {
+    init {
+        require(sourceAssetId.isNotBlank())
+        require(sizeBytes == null || sizeBytes >= 0L)
+    }
+}
+
+enum class CloudUploadCandidateStatus(
+    val label: String,
+    val selectable: Boolean,
+) {
+    Eligible("可选择", true),
+    VipRestricted("VIP歌曲", false),
+    MissingFile("文件不存在", false),
+    FileUnavailable("文件不可用", false),
+    AlreadyUploaded("已上传", false),
+}
+
+data class CloudUploadCandidate(
+    val sourceAssetId: String,
+    val track: LocalDownloadTrack,
+    val status: CloudUploadCandidateStatus,
+) {
+    val song: Song get() = track.asPlaybackSong()
+    val sizeBytes: Long? get() = track.audioAssetCapability.sizeBytes
+    val sourceLabel: String get() = when (track) {
+        is LocalExternalTrack -> "外部本地"
+        is DownloadedKugouTrack -> "酷狗下载"
+    }
+}
+
+data class CloudUploadPickerState(
+    val candidates: List<CloudUploadCandidate>,
+    val selectedAssetIds: Set<String> = emptySet(),
+) {
+    val eligibleAssetIds: Set<String>
+        get() = candidates.filter { it.status.selectable }.mapTo(linkedSetOf()) { it.sourceAssetId }
+
+    val selectedCandidates: List<CloudUploadCandidate>
+        get() = candidates.filter { it.sourceAssetId in selectedAssetIds && it.status.selectable }
+
+    val selectedCount: Int get() = selectedCandidates.size
+    val confirmEnabled: Boolean get() = selectedCount > 0
+    val allEligibleSelected: Boolean
+        get() = eligibleAssetIds.isNotEmpty() && selectedAssetIds.containsAll(eligibleAssetIds)
+
+    val selectedKnownSizeBytes: Long?
+        get() = selectedCandidates.mapNotNull(CloudUploadCandidate::sizeBytes)
+            .takeIf(List<Long>::isNotEmpty)
+            ?.sum()
+
+    val selectedUnknownSizeCount: Int
+        get() = selectedCandidates.count { it.sizeBytes == null }
+}
+
+data class CloudCapacityProjection(
+    val usedBytes: Long,
+    val totalBytes: Long,
+    val containsUnknownSizeMembership: Boolean,
+) {
+    init {
+        require(totalBytes > 0L)
+        require(usedBytes in 0L..totalBytes)
+    }
+
+    val usedFraction: Float get() = (usedBytes.toDouble() / totalBytes.toDouble()).toFloat()
+}
+
+data class CloudUploadResult(
+    val uploadedCount: Int,
+    val ignoredCount: Int,
+    val totalMembershipCount: Int,
+)
+
+@Stable
+class Stage1CloudLibraryState(
+    initialMembership: List<CloudSongMembership>,
+    private val baseUsedBytes: Long = 164_000_000L,
+    private val totalCapacityBytes: Long = 60_000_000_000L,
+    initialPresentation: CloudContentPresentation = CloudContentPresentation.Content,
+) {
+    private var membershipByAssetId by mutableStateOf(
+        initialMembership.distinctBy(CloudSongMembership::sourceAssetId)
+            .associateByTo(linkedMapOf(), CloudSongMembership::sourceAssetId),
+    )
+
+    var presentation by mutableStateOf(initialPresentation)
+        private set
+
+    var pickerState by mutableStateOf<CloudUploadPickerState?>(null)
+        private set
+
+    var lastUploadResult by mutableStateOf<CloudUploadResult?>(null)
+        private set
+
+    val uploadedMembership: List<CloudSongMembership>
+        get() = membershipByAssetId.values.toList()
+
+    val uploadedAssetIds: Set<String>
+        get() = membershipByAssetId.keys
+
+    val capacity: CloudCapacityProjection
+        get() {
+            val knownMembershipBytes = uploadedMembership.mapNotNull(CloudSongMembership::sizeBytes).sum()
+            return CloudCapacityProjection(
+                usedBytes = (baseUsedBytes + knownMembershipBytes).coerceIn(0L, totalCapacityBytes),
+                totalBytes = totalCapacityBytes,
+                containsUnknownSizeMembership = uploadedMembership.any { it.sizeBytes == null },
+            )
+        }
+
+    fun showLoading() {
+        presentation = CloudContentPresentation.Loading
+    }
+
+    fun showContent() {
+        presentation = CloudContentPresentation.Content
+    }
+
+    fun showEmpty() {
+        presentation = CloudContentPresentation.Empty
+    }
+
+    fun showError() {
+        presentation = CloudContentPresentation.Error
+    }
+
+    fun openUploadPicker(localTracks: List<LocalDownloadTrack>, preselectAllEligible: Boolean) {
+        val candidates = cloudUploadCandidates(localTracks, uploadedAssetIds)
+        pickerState = CloudUploadPickerState(
+            candidates = candidates,
+            selectedAssetIds = if (preselectAllEligible) {
+                candidates.filter { it.status.selectable }.mapTo(linkedSetOf()) { it.sourceAssetId }
+            } else {
+                emptySet()
+            },
+        )
+    }
+
+    fun toggleUploadCandidate(sourceAssetId: String) {
+        val current = pickerState ?: return
+        if (current.candidates.none { it.sourceAssetId == sourceAssetId && it.status.selectable }) return
+        pickerState = current.copy(
+            selectedAssetIds = current.selectedAssetIds.toMutableSet().apply {
+                if (!add(sourceAssetId)) remove(sourceAssetId)
+            },
+        )
+    }
+
+    fun toggleSelectAllEligible() {
+        val current = pickerState ?: return
+        pickerState = current.copy(
+            selectedAssetIds = if (current.allEligibleSelected) emptySet() else current.eligibleAssetIds,
+        )
+    }
+
+    fun cancelUploadPicker() {
+        pickerState = null
+    }
+
+    fun confirmUpload(): CloudUploadResult {
+        val current = pickerState ?: return CloudUploadResult(0, 0, membershipByAssetId.size)
+        val selected = current.selectedCandidates
+        val before = membershipByAssetId.size
+        val updated = LinkedHashMap(membershipByAssetId)
+        selected.forEach { candidate ->
+            if (candidate.sourceAssetId !in updated) {
+                updated[candidate.sourceAssetId] = CloudSongMembership(
+                    sourceAssetId = candidate.sourceAssetId,
+                    song = candidate.song,
+                    sizeBytes = candidate.sizeBytes,
+                )
+            }
+        }
+        membershipByAssetId = updated
+        pickerState = null
+        presentation = CloudContentPresentation.Content
+        val uploaded = updated.size - before
+        return CloudUploadResult(
+            uploadedCount = uploaded,
+            ignoredCount = selected.size - uploaded,
+            totalMembershipCount = updated.size,
+        ).also { lastUploadResult = it }
+    }
+
+
+    fun clearUploadResult() {
+        lastUploadResult = null
+    }
+}
+
+fun cloudUploadCandidates(
+    localTracks: List<LocalDownloadTrack>,
+    uploadedAssetIds: Set<String>,
+): List<CloudUploadCandidate> = localTracks
+    .distinctBy(LocalDownloadTrack::sourceAwareAssetId)
+    .map { track ->
+        val sourceAssetId = track.sourceAwareAssetId()
+        val status = when {
+            sourceAssetId in uploadedAssetIds -> CloudUploadCandidateStatus.AlreadyUploaded
+            track.audioAssetCapability.cloudUploadRestriction == LocalCloudUploadRestriction.VipRestricted -> {
+                CloudUploadCandidateStatus.VipRestricted
+            }
+            track.audioAssetCapability.backingFileAvailability == LocalBackingFileAvailability.Missing -> {
+                CloudUploadCandidateStatus.MissingFile
+            }
+            track.audioAssetCapability.backingFileAvailability == LocalBackingFileAvailability.Unavailable -> {
+                CloudUploadCandidateStatus.FileUnavailable
+            }
+            else -> CloudUploadCandidateStatus.Eligible
+        }
+        CloudUploadCandidate(sourceAssetId, track, status)
+    }
+
+enum class CloudSearchScope(val label: String) {
+    UploadedCloud("已上传云盘"),
+    LocalBackupCandidates("本地可备份"),
+}
+
+data class CloudSearchResult(
+    val sourceAssetId: String,
+    val song: Song,
+    val candidateStatus: CloudUploadCandidateStatus?,
+) {
+    val isUploadedCloudResult: Boolean get() = candidateStatus == null
+}
+
+fun cloudSearchResults(
+    query: String,
+    scope: CloudSearchScope,
+    state: Stage1CloudLibraryState,
+    localTracks: List<LocalDownloadTrack>,
+): List<CloudSearchResult> {
+    val normalized = query.trim()
+    if (normalized.isEmpty()) return emptyList()
+    return when (scope) {
+        CloudSearchScope.UploadedCloud -> state.uploadedMembership.map { membership ->
+            CloudSearchResult(membership.sourceAssetId, membership.song, candidateStatus = null)
+        }
+        CloudSearchScope.LocalBackupCandidates -> cloudUploadCandidates(localTracks, state.uploadedAssetIds)
+            .map { candidate ->
+                CloudSearchResult(candidate.sourceAssetId, candidate.song, candidate.status)
+            }
+    }.filter { result ->
+        result.song.title.contains(normalized, ignoreCase = true) ||
+            result.song.artist.contains(normalized, ignoreCase = true)
+    }
+}
+
+fun defaultStage1CloudLibraryState(localTracks: List<LocalDownloadTrack>): Stage1CloudLibraryState {
+    val firstEligible = cloudUploadCandidates(localTracks, emptySet()).firstOrNull { it.status.selectable }
+    val membership = buildList {
+        addAll(Stage1CloudDemoData.remoteMembership)
+        firstEligible?.let { candidate ->
+            add(CloudSongMembership(candidate.sourceAssetId, candidate.song, candidate.sizeBytes))
+        }
+    }
+    return Stage1CloudLibraryState(membership)
+}
+
+object Stage1CloudDemoData {
+    val remoteMembership: List<CloudSongMembership> = listOf(
+        membership("cloud-seed:night-flight", "cloud-night-flight", "夜航", "周末信号", "微光电台", 271_000L, 28_600_000L),
+        membership("cloud-seed:sunny-day", "cloud-sunny-day", "晴天 日语版", "三浦祐太朗", "Sunny Days", 246_000L, 9_200_000L),
+        membership("cloud-seed:keyword", "cloud-keyword", "关键词", "林俊杰", "关键词", 235_000L, null),
+    )
+
+    private fun membership(
+        sourceAssetId: String,
+        songId: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        sizeBytes: Long?,
+    ) = CloudSongMembership(
+        sourceAssetId = sourceAssetId,
+        song = Song(
+            id = songId,
+            hash = "demo-$songId-hash",
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUrl = null,
+            durationMs = durationMs,
+            quality = AudioQuality.HighQuality,
+            playbackAccess = PlaybackAccess.Free,
+        ),
+        sizeBytes = sizeBytes,
+    )
+}
+
+fun formatCloudBytes(bytes: Long): String = when {
+    bytes >= 1_000_000_000L -> "%.1f GB".format(bytes / 1_000_000_000.0)
+    bytes >= 1_000_000L -> "%.1f MB".format(bytes / 1_000_000.0)
+    bytes >= 1_000L -> "%.1f KB".format(bytes / 1_000.0)
+    else -> "$bytes B"
+}

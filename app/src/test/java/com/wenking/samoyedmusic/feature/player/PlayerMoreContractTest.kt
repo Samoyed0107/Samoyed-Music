@@ -1,0 +1,232 @@
+package com.wenking.samoyedmusic.feature.player
+
+import com.wenking.samoyedmusic.resolvePlayerMoreRequest
+import com.wenking.samoyedmusic.enqueueSongActionNext
+import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.feature.cloud.Stage1CloudDemoData
+import com.wenking.samoyedmusic.feature.cloud.cloudDownloadToLocalUnavailableReason
+import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
+import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.isStage1DownloadCapable
+import com.wenking.samoyedmusic.feature.songaction.SongAction
+import com.wenking.samoyedmusic.feature.songaction.SongActionContext
+import com.wenking.samoyedmusic.feature.songaction.SongActionId
+import com.wenking.samoyedmusic.feature.songaction.SongActionHandlers
+import com.wenking.samoyedmusic.feature.songaction.dispatchSongAction
+import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.playerMoreActionsFor
+import com.wenking.samoyedmusic.feature.songaction.songActionsFor
+import com.wenking.samoyedmusic.playback.FakePlayerController
+import com.wenking.samoyedmusic.playback.PlaybackQualityAvailability
+import com.wenking.samoyedmusic.playback.PlaybackMode
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class PlayerMoreContractTest {
+    private val song = FakeMusicData.songs.first()
+
+    @Test
+    fun playerMoreUsesExactFrozenEntriesAndNeverDuplicatesFavorite() {
+        val downloads = Stage1DownloadLibraryState(emptyList())
+        val request = downloads.resolve(
+            remoteSongActionRequest(
+                song = song,
+                context = SongActionContext.RemoteCatalog,
+                canDownload = isStage1DownloadCapable(song),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                SongActionId.Download,
+                SongActionId.AddToPlaylist,
+                SongActionId.Share,
+                SongActionId.SongInfo,
+                SongActionId.Quality,
+            ),
+            playerMoreActionsFor(request).map(SongAction::id),
+        )
+        assertFalse(playerMoreActionsFor(request).any { it.id == SongActionId.Favorite })
+    }
+
+    @Test
+    fun managedDownloadChangesOnlyFirstEntryToDeleteDownload() {
+        val downloads = Stage1DownloadLibraryState(emptyList())
+        downloads.completeDownload(song)
+        val request = downloads.resolve(
+            remoteSongActionRequest(song, SongActionContext.RemoteCatalog, canDownload = true),
+        )
+
+        val actions = playerMoreActionsFor(request)
+        assertEquals(SongActionId.DeleteDownload, actions.first().id)
+        assertEquals("删除下载", actions.first().label)
+        assertFalse(actions.any { it.id == SongActionId.Download })
+    }
+
+    @Test
+    fun cloudPlayerMoreRetainsCloudActionsWithoutGenericDownloadOrDelete() {
+        val player = FakePlayerController(emptyList())
+        player.playQueueFromSource(
+            Stage1CloudDemoData.remoteMembership.map { it.song },
+            startIndex = 0,
+            source = PlaybackQueueSource.PrivateMusicCloud,
+        )
+        val request = requireNotNull(
+            resolvePlayerMoreRequest(
+                playerState = player.state,
+                downloadLibrary = Stage1DownloadLibraryState(emptyList()),
+                externalLocalTracks = emptyList(),
+                anchor = com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor(0, 0, 1, 1),
+            ),
+        )
+        val actions = playerMoreActionsFor(request)
+
+        assertEquals(SongActionContext.CloudLibrary, request.context)
+        assertEquals(
+            listOf(
+                SongActionId.DownloadToLocal,
+                SongActionId.AddToPlaylist,
+                SongActionId.Share,
+                SongActionId.SongInfo,
+                SongActionId.Quality,
+            ),
+            actions.map(SongAction::id),
+        )
+        assertFalse(actions.any { it.id == SongActionId.Download || it.id == SongActionId.DeleteDownload || it.id == SongActionId.Favorite })
+        assertFalse(actions.first().enabled)
+        assertEquals(cloudDownloadToLocalUnavailableReason, actions.first().supportingText)
+    }
+
+    @Test
+    fun remoteQueueEnqueueCloudThenAdvanceUsesCloudPlayerMore() {
+        val player = FakePlayerController(listOf(song))
+        val cloudSong = Stage1CloudDemoData.remoteMembership.first().song
+        val request = cloudSongActionRequest(cloudSong)
+
+        dispatchSongAction(
+            songActionsFor(request, false).single { it.id == SongActionId.PlayNext },
+            request,
+            playNextHandlers(player),
+        )
+        player.playNext()
+
+        assertEquals(PlaybackQueueSource.PrivateMusicCloud, player.state.currentQueueSource)
+        val moreRequest = requireNotNull(
+            resolvePlayerMoreRequest(
+                player.state,
+                Stage1DownloadLibraryState(emptyList()),
+                emptyList(),
+                com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor(0, 0, 1, 1),
+            ),
+        )
+        val actions = playerMoreActionsFor(moreRequest)
+        assertEquals(SongActionContext.CloudLibrary, moreRequest.context)
+        assertFalse(actions.any { it.id == SongActionId.Download })
+        assertTrue(actions.any { it.id == SongActionId.DownloadToLocal && !it.enabled })
+    }
+
+    @Test
+    fun cloudQueueEnqueueRemoteThenAdvanceUsesRemotePlayerMore() {
+        val cloudSong = Stage1CloudDemoData.remoteMembership.first().song
+        val player = FakePlayerController(emptyList())
+        player.playQueueFromSource(
+            listOf(cloudSong),
+            0,
+            PlaybackQueueSource.PrivateMusicCloud,
+        )
+        val request = remoteSongActionRequest(
+            song,
+            SongActionContext.RemoteCatalog,
+            canDownload = isStage1DownloadCapable(song),
+        )
+
+        dispatchSongAction(
+            songActionsFor(request, false).single { it.id == SongActionId.PlayNext },
+            request,
+            playNextHandlers(player),
+        )
+        player.playNext()
+
+        assertEquals(PlaybackQueueSource.RemoteCatalog, player.state.currentQueueSource)
+        val moreRequest = requireNotNull(
+            resolvePlayerMoreRequest(
+                player.state,
+                Stage1DownloadLibraryState(emptyList()),
+                emptyList(),
+                com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor(0, 0, 1, 1),
+            ),
+        )
+        val actions = playerMoreActionsFor(moreRequest)
+        assertEquals(SongActionContext.RemoteCatalog, moreRequest.context)
+        assertFalse(actions.any { it.id == SongActionId.DownloadToLocal })
+        assertTrue(actions.any { it.id == SongActionId.Download })
+    }
+
+    @Test
+    fun qualityIsRootCapabilityInformationAndCannotPretendToSwitchSource() {
+        val player = FakePlayerController(listOf(song), initialPositionMs = 42_000L, initiallyPlaying = true)
+        val before = player.state
+        val quality = requireNotNull(player.state.qualityInfo)
+
+        assertEquals(song.quality, quality.currentQuality)
+        assertFalse(quality.manualSwitchSupported)
+        assertEquals(
+            PlaybackQualityAvailability.Current,
+            quality.capabilities.single { it.quality == song.quality }.availability,
+        )
+        assertTrue(
+            quality.capabilities.filterNot { it.quality == song.quality }
+                .all { it.availability == PlaybackQualityAvailability.Unknown },
+        )
+        assertEquals(before, player.state)
+        assertSame(before.currentSong, player.state.currentSong)
+    }
+
+    @Test
+    fun queueDoesNotAdvertiseUnavailableDragReorder() {
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/player/queue/PlaybackQueueDrawer.kt").readText()
+        assertFalse(source.contains("ReorderHint"))
+        assertFalse(source.contains("detectDragGestures"))
+        assertTrue(source.contains("从队列移除"))
+        assertTrue(source.contains("清空队列"))
+        assertTrue(source.contains("currentQueueIndex"))
+        assertTrue(source.contains("onPlaybackModeSelected"))
+        assertTrue(source.contains("itemsIndexed(state.queue) { index, song ->"))
+        assertFalse(source.contains("itemsIndexed(state.queue, key ="))
+        assertEquals(1, Regex("Text\\(\"清空队列\"\\)").findAll(source).count())
+        listOf("顺序播放", "列表随机", "单曲循环").forEach { label ->
+            assertTrue(PlaybackMode.entries.any { it.displayLabel == label })
+        }
+    }
+
+    @Test
+    fun bothPlayerSurfacesCaptureTriggerLocalAnchorAndUseAdaptiveSharedSurface() {
+        val standard = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt").readText()
+        val immersive = File("src/main/java/com/wenking/samoyedmusic/feature/player/ImmersiveLyricsScreen.kt").readText()
+        val sharedSurface = File("src/main/java/com/wenking/samoyedmusic/feature/songaction/SongActionSurfaces.kt").readText()
+
+        listOf(standard, immersive).forEach { source ->
+            assertTrue(source.contains("boundsInWindow()"))
+            assertTrue(source.contains("SongOverflowAnchor("))
+        }
+        assertTrue(sharedSurface.contains("PopupProperties(focusable = true"))
+        assertTrue(sharedSurface.contains("dismissOnBackPress = true"))
+        assertTrue(sharedSurface.contains("dismissOnClickOutside = true"))
+        assertTrue(sharedSurface.contains("windowWidthPx.toDp() < 600.dp"))
+    }
+
+    private fun playNextHandlers(player: FakePlayerController) = SongActionHandlers(
+        onPlayNext = { enqueueSongActionNext(player, it) },
+        onToggleFavorite = {},
+        onAddToPlaylist = {},
+        onDownload = {},
+        onShare = {},
+        onShowInformation = {},
+        onConfirmationRequired = { _, confirmed -> confirmed() },
+    )
+}

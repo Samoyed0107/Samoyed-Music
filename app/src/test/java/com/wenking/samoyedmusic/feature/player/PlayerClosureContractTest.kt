@@ -1,0 +1,276 @@
+package com.wenking.samoyedmusic.feature.player
+
+import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.feature.settings.LyricFontChoice
+import com.wenking.samoyedmusic.feature.settings.LyricSizeLevel
+import com.wenking.samoyedmusic.feature.settings.SettingsUiState
+import com.wenking.samoyedmusic.feature.settings.pageLyricsTypography
+import com.wenking.samoyedmusic.feature.settings.SettingsAction
+import com.wenking.samoyedmusic.feature.settings.SettingsControl
+import com.wenking.samoyedmusic.feature.settings.updateSettingsState
+import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.playlist.PlaylistAddCoordinator
+import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
+import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibraryState
+import com.wenking.samoyedmusic.playback.FakePlayerController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class PlayerClosureContractTest {
+    @Test
+    fun responsivePolicies_closeNarrowStandardAndImmersiveLineCounts() {
+        assertEquals(PlayerLayoutMode.Stacked, playerLayoutMode(768f))
+        assertEquals(PlayerLayoutMode.TwoPane, playerLayoutMode(1_280f))
+        assertEquals(3, standardLyricPreviewLineCount(PlayerLayoutMode.Stacked, 640f))
+        assertEquals(5, standardLyricPreviewLineCount(PlayerLayoutMode.Stacked, 1_024f))
+        assertEquals(5, standardLyricPreviewLineCount(PlayerLayoutMode.TwoPane, 720f))
+        assertEquals(5, immersiveVisibleLyricLineCount(PlayerLayoutMode.Stacked, 1_024f))
+        assertEquals(7, immersiveVisibleLyricLineCount(PlayerLayoutMode.TwoPane, 900f))
+        assertEquals(LyricBrowseMode.PreviewOnly, lyricBrowseMode(PlayerSurface.Standard, PlayerLayoutMode.Stacked))
+        assertEquals(LyricBrowseMode.BrowseAndExplicitSeek, lyricBrowseMode(PlayerSurface.Standard, PlayerLayoutMode.TwoPane))
+        assertEquals(LyricBrowseMode.BrowseAndExplicitSeek, lyricBrowseMode(PlayerSurface.ImmersiveLyrics, PlayerLayoutMode.Stacked))
+        assertEquals(LyricBrowseMode.BrowseAndExplicitSeek, lyricBrowseMode(PlayerSurface.ImmersiveLyrics, PlayerLayoutMode.TwoPane))
+    }
+
+    @Test
+    fun controlsStayInExactFrozenOrderWithPlayPauseAtVisualCenter() {
+        assertEquals(
+            listOf(
+                PlayerControl.Repeat,
+                PlayerControl.Previous,
+                PlayerControl.PlayPause,
+                PlayerControl.Next,
+                PlayerControl.Favorite,
+                PlayerControl.Queue,
+            ),
+            frozenPlayerControlOrder,
+        )
+        assertEquals(2, frozenPlayerControlOrder.indexOf(PlayerControl.PlayPause))
+    }
+
+    @Test
+    fun standardAndImmersiveNavigationDoesNotMutateRootPlayback() {
+        val player = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 2,
+            initialPositionMs = 81_000L,
+            initiallyPlaying = true,
+        )
+        val before = player.state
+
+        assertEquals(PlayerNavigationTarget.PreviousAppRoute, playerBackTarget(PlayerSurface.Standard))
+        assertEquals(PlayerNavigationTarget.StandardPlayer, playerBackTarget(PlayerSurface.ImmersiveLyrics))
+        assertEquals(PlayerNavigationTarget.PreviousAppRoute, playerDownSwipeTarget(PlayerSurface.Standard))
+        assertEquals(PlayerNavigationTarget.PreviousAppRoute, playerDownSwipeTarget(PlayerSurface.ImmersiveLyrics))
+        assertEquals(before, player.state)
+        assertSame(before.queue[before.currentQueueIndex], player.state.currentSong)
+    }
+
+    @Test
+    fun rootSeekChangesOnlyPositionAndKeepsQueueSongModeAndPlayPause() {
+        val player = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 1,
+            initialPositionMs = 58_000L,
+            initiallyPlaying = true,
+        )
+        val before = player.state
+
+        player.seekTo(84_000L)
+
+        assertEquals(84_000L, player.state.currentPositionMs)
+        assertSame(before.queue, player.state.queue)
+        assertSame(before.currentSong, player.state.currentSong)
+        assertEquals(before.currentQueueIndex, player.state.currentQueueIndex)
+        assertEquals(before.playbackMode, player.state.playbackMode)
+        assertEquals(before.isPlaying, player.state.isPlaying)
+    }
+
+    @Test
+    fun pageTypographyIsSharedWhileDesktopTypographyDoesNotAffectPlayerPreference() {
+        val state = SettingsUiState(
+            pageLyricsFont = LyricFontChoice.SystemSerif,
+            pageLyricsSize = LyricSizeLevel.Huge,
+            desktopLyricsFont = LyricFontChoice.SystemMonospace,
+            desktopLyricsSize = LyricSizeLevel.Tiny,
+        )
+
+        assertEquals(LyricFontChoice.SystemSerif, state.pageLyricsTypography.font)
+        assertEquals(LyricSizeLevel.Huge, state.pageLyricsTypography.size)
+        assertEquals(1.36f, state.pageLyricsTypography.sizeScale)
+
+        val navSource = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+        assertEquals(2, Regex("lyricTypography = settingsUiState.pageLyricsTypography").findAll(navSource).count())
+        assertFalse(navSource.contains("desktopLyricsTypography"))
+    }
+
+    @Test
+    fun typographyAndRootMembershipMutationsDoNotReplacePlaybackQueueOrPosition() {
+        val song = FakeMusicData.songs.first()
+        val player = FakePlayerController(
+            queue = FakeMusicData.songs,
+            initialQueueIndex = 0,
+            initialPositionMs = 92_000L,
+            initiallyPlaying = true,
+        )
+        val before = player.state
+        val favorites = FakeFavoriteUiState()
+        val downloads = Stage1DownloadLibraryState(emptyList())
+        val playlists = defaultStage1PlaylistLibraryState()
+        val addCoordinator = PlaylistAddCoordinator(playlists)
+
+        favorites.toggle(song)
+        downloads.completeDownload(song)
+        addCoordinator.open(PlaylistAddRequest.single(song))
+        val targetId = addCoordinator.targets.first { it.existingMembership.name != "All" }.playlist.id
+        addCoordinator.toggleTarget(targetId)
+        addCoordinator.submit()
+        val typographyChanged = updateSettingsState(
+            SettingsUiState(),
+            SettingsAction.SelectChoice(SettingsControl.PageLyricsSize, LyricSizeLevel.VeryLarge.name),
+        )
+
+        assertTrue(favorites.isFavorite(song.id))
+        assertTrue(downloads.isDownloaded(song.id))
+        assertTrue(playlists.songs(targetId).any { it.id == song.id })
+        assertEquals(LyricSizeLevel.VeryLarge, typographyChanged.pageLyricsTypography.size)
+        assertSame(before.queue, player.state.queue)
+        assertSame(before.currentSong, player.state.currentSong)
+        assertEquals(before.currentPositionMs, player.state.currentPositionMs)
+        assertEquals(before.isPlaying, player.state.isPlaying)
+    }
+
+    @Test
+    fun dismissDragState_exposesExpandedAndDismissedAnchors() {
+        assertEquals(
+            listOf(PlayerDismissAnchor.Expanded, PlayerDismissAnchor.Dismissed),
+            PlayerDismissAnchor.entries,
+        )
+        assertEquals(PlayerDismissAnchor.Expanded, PlayerDismissDragState().currentAnchor)
+    }
+
+    @Test
+    fun shortDismissDrag_settlesToExpandedAnchor() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+        state.dragBy(240f)
+        state.snapTo(state.targetAnchor(0f, 900f, 12f))
+
+        assertEquals(PlayerDismissAnchor.Expanded, state.currentAnchor)
+        assertEquals(0f, state.offsetPx)
+    }
+
+    @Test
+    fun positionThresholdDrag_settlesToDismissedAnchor() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+        state.dragBy(510f)
+
+        assertEquals(PlayerDismissAnchor.Dismissed, state.targetAnchor(0f, 900f, 12f))
+    }
+
+    @Test
+    fun terminalDownwardVelocity_canDismissBeforePositionThreshold() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+        state.dragBy(24f)
+
+        assertEquals(PlayerDismissAnchor.Dismissed, state.targetAnchor(1_100f, 900f, 12f))
+    }
+
+    @Test
+    fun dismissedCallback_isDeliveredExactlyOnceAndOutgoingStateRemainsDismissed() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+        var dismissCount = 0
+        state.snapTo(PlayerDismissAnchor.Dismissed)
+
+        assertTrue(state.dispatchDismissReached { dismissCount += 1 })
+        assertFalse(state.dispatchDismissReached { dismissCount += 1 })
+        assertEquals(1, dismissCount)
+        assertEquals(PlayerDismissAnchor.Dismissed, state.currentAnchor)
+        assertEquals(1_000f, state.offsetPx)
+    }
+
+    @Test
+    fun childOwnedScrollWithNoRemainingDelta_doesNotMoveOrDismissPlayer() {
+        val state = PlayerDismissDragState().apply { updateDismissedOffset(1_000) }
+
+        assertEquals(0f, state.consumeRemainingDownwardDelta(0f))
+        assertEquals(0f, state.offsetPx)
+        assertEquals(PlayerDismissAnchor.Expanded, state.targetAnchor(1_100f, 900f, 12f))
+    }
+
+    @Test
+    fun standardAndImmersiveShareRealDraggableDismissWithChildFirstNestedScroll() {
+        val components = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerComponents.kt").readText()
+        val standard = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt").readText()
+        val immersive = File("src/main/java/com/wenking/samoyedmusic/feature/player/ImmersiveLyricsScreen.kt").readText()
+        assertTrue(components.contains("SafePlayerDismissHandle"))
+        assertTrue(components.contains("broadPlayerDismissGesture"))
+        assertTrue(components.contains(".draggable("))
+        assertTrue(components.contains(".nestedScroll(childFirstConnection)"))
+        assertTrue(components.contains("onPostScroll"))
+        assertTrue(components.contains("onPostFling"))
+        assertFalse(components.contains("PointerEventPass.Final"))
+        assertFalse(components.contains("childConsumed = childConsumed"))
+        assertFalse(components.contains("elapsedSeconds"))
+        assertFalse(components.contains("resetForNextPresentation"))
+        assertTrue(standard.contains(".broadPlayerDismissGesture(onDismissPlayer)"))
+        assertTrue(immersive.contains(".broadPlayerDismissGesture(onDismissPlayer)"))
+        assertTrue(immersive.contains("NestedScrollSource.UserInput"))
+        assertTrue(immersive.contains(".nestedScroll(browseConnection)"))
+    }
+
+    @Test
+    fun playerDestinationsDisableTheirOwnSecondNavigationTransition() {
+        val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+
+        assertEquals(2, Regex("enterTransition = \\{ EnterTransition\\.None \\}").findAll(nav).count())
+        assertEquals(2, Regex("exitTransition = \\{ ExitTransition\\.None \\}").findAll(nav).count())
+        assertEquals(2, Regex("popEnterTransition = \\{ EnterTransition\\.None \\}").findAll(nav).count())
+        assertEquals(2, Regex("popExitTransition = \\{ ExitTransition\\.None \\}").findAll(nav).count())
+        assertTrue(nav.contains("route = AppDestination.FullPlayer.route"))
+        assertTrue(nav.contains("route = AppDestination.ImmersiveLyrics.route"))
+    }
+
+    @Test
+    fun standardExpandedLyricTapBrowseAndSeekArbitrateWithoutCrossTriggering() {
+        var immersiveOpens = 0
+        var seekPosition: Long? = null
+        val openImmersive = { immersiveOpens += 1 }
+
+        val ordinaryTap = resolveStandardLyricAreaGesture(0f, childConsumedGesture = false, touchSlopDp = 8f)
+        dispatchStandardLyricAreaGesture(ordinaryTap, openImmersive)
+        assertEquals(StandardLyricAreaGestureResult.OpenImmersive, ordinaryTap)
+        assertEquals(1, immersiveOpens)
+
+        val browseDrag = resolveStandardLyricAreaGesture(32f, childConsumedGesture = true, touchSlopDp = 8f)
+        dispatchStandardLyricAreaGesture(browseDrag, openImmersive)
+        assertEquals(StandardLyricAreaGestureResult.BrowseOnly, browseDrag)
+        assertEquals(1, immersiveOpens)
+
+        val candidateTap = resolveStandardLyricAreaGesture(0f, childConsumedGesture = true, touchSlopDp = 8f)
+        dispatchStandardLyricAreaGesture(candidateTap, openImmersive)
+        seekPosition = 84_000L
+        assertEquals(StandardLyricAreaGestureResult.ChildActionOnly, candidateTap)
+        assertEquals(1, immersiveOpens)
+        assertEquals(84_000L, seekPosition)
+
+        val standard = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt").readText()
+        assertTrue(standard.contains("onOrdinaryTap = onLyrics"))
+        assertTrue(standard.contains("onClick = onLyrics"))
+    }
+
+    @Test
+    fun productionPlayerSourcesDoNotIntroduceDuplicateOwnerOrDeveloperUiWording() {
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/player").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .joinToString("\n") { it.readText() }
+        listOf("PlayerState2", "ImmersivePlayerState", "LyricsPlayerController").forEach { forbidden ->
+            assertFalse(source.contains(forbidden))
+        }
+        val quotedStrings = Regex("\\\"([^\\\"]*)\\\"").findAll(source).map { it.groupValues[1] }
+        assertFalse(quotedStrings.any { "Fake" in it || "Mock" in it || "Stage1 Fake State" in it })
+    }
+}

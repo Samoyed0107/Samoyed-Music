@@ -1,0 +1,27 @@
+package com.wenking.samoyedmusic.core.model
+
+data class Song(
+    val id: String,
+    val hash: String?,
+    val title: String,
+    val artist: String,
+    val album: String?,
+    val artworkUrl: String?,
+    val durationMs: Long?,
+    val quality: AudioQuality,
+    val playbackAccess: PlaybackAccess,
+    val artistRef: ArtistRef? = null,
+)
+
+enum class AudioQuality {
+    Standard,
+    HighQuality,
+    SuperQuality,
+    HiRes,
+}
+
+sealed interface PlaybackAccess {
+    data object Free : PlaybackAccess
+    data object VipRequired : PlaybackAccess
+    data class Unavailable(val reason: String? = null) : PlaybackAccess
+}

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Kugou Concept Pad"
+rootProject.name = "Samoyed Music"
 include(":app")
  
