@@ -20,21 +20,38 @@ import okhttp3.Request
 import okhttp3.Response
 
 internal const val KUGOU_SEARCH_PAGE_SIZE = 30
+internal const val KUGOU_APP_ID = "1005"
+internal const val KUGOU_CLIENT_VERSION = "20489"
+internal const val KUGOU_SOURCE_CLIENT_VERSION = "11430"
+
+private const val KUGOU_USER_AGENT = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
+private const val KUGOU_KG_RF = "B9EDA08A64250DEFFBCADDEE00F8F25F"
+
+internal data class KugouAnonymousContext(
+    val mid: String = createAnonymousMid(),
+    val uuid: String = "-",
+    val dfid: String = "-",
+    val userId: String = "0",
+) {
+    init {
+        require(mid.isNotBlank()) { "Anonymous Kugou mid must be nonblank." }
+    }
+}
 
 internal object KugouRequestSigner {
     private const val ANDROID_SIGNATURE_SALT = "OIlwieks28dk2k092lksi2UIkp"
 
-    fun sign(parameters: Map<String, String>): String {
+    fun sign(parameters: Map<String, String>, body: String = ""): String {
         require("signature" !in parameters) { "Signature input must not already contain signature." }
         val canonical = parameters.entries
             .sortedBy(Map.Entry<String, String>::key)
             .joinToString(separator = "") { (key, value) -> "$key=$value" }
-        return md5Hex("$ANDROID_SIGNATURE_SALT$canonical$ANDROID_SIGNATURE_SALT")
+        return md5Hex("$ANDROID_SIGNATURE_SALT$canonical$body$ANDROID_SIGNATURE_SALT")
     }
 }
 
 internal class KugouSearchRequestFactory(
-    private val mid: String = createAnonymousMid(),
+    private val context: KugouAnonymousContext = KugouAnonymousContext(),
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
 ) {
     fun create(query: String, pageSize: Int = KUGOU_SEARCH_PAGE_SIZE): Request {
@@ -44,19 +61,19 @@ internal class KugouSearchRequestFactory(
         val clientTime = clockSeconds().toString()
         val parameters = linkedMapOf(
             "albumhide" to "0",
-            "appid" to "1005",
+            "appid" to KUGOU_APP_ID,
             "clienttime" to clientTime,
-            "clientver" to "20489",
-            "dfid" to "-",
+            "clientver" to KUGOU_CLIENT_VERSION,
+            "dfid" to context.dfid,
             "iscorrection" to "1",
             "keyword" to query,
-            "mid" to mid,
+            "mid" to context.mid,
             "nocollect" to "0",
             "page" to "1",
             "pagesize" to pageSize.toString(),
             "platform" to "AndroidFilter",
-            "userid" to "0",
-            "uuid" to "-",
+            "userid" to context.userId,
+            "uuid" to context.uuid,
         )
         parameters["signature"] = KugouRequestSigner.sign(parameters)
 
@@ -71,18 +88,29 @@ internal class KugouSearchRequestFactory(
         return Request.Builder()
             .url(url)
             .get()
-            .header("x-router", "complexsearch.kugou.com")
-            .header("User-Agent", "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi")
-            .header("dfid", "-")
-            .header("clienttime", clientTime)
-            .header("mid", mid)
-            .header("kg-rc", "1")
-            .header("kg-thash", "5d816a0")
-            .header("kg-rec", "1")
-            .header("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
+            .kugouAndroidHeaders(
+                router = "complexsearch.kugou.com",
+                context = context,
+                clientTime = clientTime,
+            )
             .build()
     }
 }
+
+internal fun Request.Builder.kugouAndroidHeaders(
+    router: String,
+    context: KugouAnonymousContext,
+    clientTime: String,
+): Request.Builder = this
+    .header("x-router", router)
+    .header("User-Agent", KUGOU_USER_AGENT)
+    .header("dfid", context.dfid)
+    .header("clienttime", clientTime)
+    .header("mid", context.mid)
+    .header("kg-rc", "1")
+    .header("kg-thash", "5d816a0")
+    .header("kg-rec", "1")
+    .header("kg-rf", KUGOU_KG_RF)
 
 internal data class KugouHttpResponse(
     val statusCode: Int,
@@ -147,10 +175,10 @@ private fun IOException.toRemoteDataError(): RemoteDataError = when {
     else -> RemoteDataError.Network
 }
 
-private fun md5Bytes(value: String): ByteArray = MessageDigest.getInstance("MD5")
+internal fun md5Bytes(value: String): ByteArray = MessageDigest.getInstance("MD5")
     .digest(value.toByteArray(StandardCharsets.UTF_8))
 
-private fun md5Hex(value: String): String = md5Bytes(value)
+internal fun md5Hex(value: String): String = md5Bytes(value)
     .joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
 
-private fun createAnonymousMid(): String = BigInteger(1, md5Bytes(UUID.randomUUID().toString())).toString(10)
+internal fun createAnonymousMid(): String = BigInteger(1, md5Bytes(UUID.randomUUID().toString())).toString(10)

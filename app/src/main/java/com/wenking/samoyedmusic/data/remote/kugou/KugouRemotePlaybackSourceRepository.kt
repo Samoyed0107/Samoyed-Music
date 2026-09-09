@@ -1,0 +1,168 @@
+package com.wenking.samoyedmusic.data.remote.kugou
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import java.net.URI
+import java.net.URISyntaxException
+
+internal class KugouRemotePlaybackSourceRepository(
+    private val context: KugouAnonymousContext = KugouAnonymousContext(),
+    private val httpClient: KugouHttpClient = KugouHttpClient(),
+    private val privilegeDataSource: KugouPrivilegeDataSource = KugouPrivilegeRemoteDataSource(
+        httpClient = httpClient,
+        requestFactory = KugouPrivilegeRequestFactory(context),
+    ),
+    private val sourceDataSource: KugouSourceDataSource = KugouSourceRemoteDataSource(
+        httpClient = httpClient,
+        requestFactory = KugouSourceRequestFactory(context),
+    ),
+) : RemotePlaybackSourceRepository {
+    override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
+        if (request.catalogRef.provider != RemoteCatalogProvider.Kugou ||
+            request.catalogRef.entityKind != RemoteCatalogEntityKind.Song
+        ) {
+            return failure(RemotePlaybackSourceFailure.InvalidSource("Unsupported remote catalog identity."))
+        }
+        val fileHash = request.fileHash?.trim()?.takeIf(String::isNotEmpty)
+            ?: return failure(RemotePlaybackSourceFailure.SourceMissing)
+        when (val knownAccess = request.playbackAccess) {
+            PlaybackAccess.VipRequired -> return failure(RemotePlaybackSourceFailure.VipRequired)
+            is PlaybackAccess.Unavailable -> return failure(RemotePlaybackSourceFailure.Unavailable(knownAccess.reason))
+            PlaybackAccess.Free, PlaybackAccess.Unresolved -> Unit
+        }
+
+        val privilege = when (val result = privilegeDataSource.fetch(fileHash)) {
+            is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
+            is RemoteDataResult.Success -> result.value
+        }
+        if (privilege.playbackAccess is PlaybackAccess.VipRequired) {
+            return failure(RemotePlaybackSourceFailure.VipRequired)
+        }
+
+        val source = when (val result = sourceDataSource.fetch(fileHash, request.requestedQuality)) {
+            is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
+            is RemoteDataResult.Success -> result.value
+        }
+        mapProviderFailure(source, privilege.playbackAccess)?.let { return failure(it) }
+
+        if (source.status != 1) {
+            return failure(RemotePlaybackSourceFailure.Unknown(source.error ?: "Kugou source status ${source.status}"))
+        }
+        val candidateResult = selectKugouPlayableUri(source.urls + source.backupUrls)
+        val uri = when (candidateResult) {
+            is KugouUriSelection.Selected -> candidateResult.uri
+            KugouUriSelection.Missing -> return failure(RemotePlaybackSourceFailure.SourceMissing)
+            is KugouUriSelection.Invalid -> return failure(RemotePlaybackSourceFailure.InvalidSource(candidateResult.detail))
+        }
+        val resolvedQuality = resolveKugouQuality(source, privilege)
+        return RemotePlaybackSourceResult.Success(RemotePlayableSource(uri, resolvedQuality))
+    }
+}
+
+internal fun resolveKugouQuality(
+    source: KugouSourceEvidence,
+    privilege: KugouPrivilegeEvidence,
+): AudioQuality? {
+    val sourceHash = source.hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+    if (sourceHash != null) {
+        privilege.qualityHashes.entries.firstOrNull { (_, hash) -> hash == sourceHash }?.let { return it.key }
+    }
+    val extension = source.extName?.trim()?.lowercase()
+    return when {
+        extension == "mp3" && source.bitRate in 120_000..136_000 -> AudioQuality.Standard
+        extension == "mp3" && source.bitRate in 300_000..340_000 -> AudioQuality.HighQuality
+        else -> null
+    }
+}
+
+internal sealed interface KugouUriSelection {
+    data class Selected(val uri: String) : KugouUriSelection
+    data object Missing : KugouUriSelection
+    data class Invalid(val detail: String? = null) : KugouUriSelection
+}
+
+internal fun selectKugouPlayableUri(candidates: List<String>): KugouUriSelection {
+    var sawNonblank = false
+    candidates.forEach { raw ->
+        val candidate = raw.trim()
+        if (candidate.isEmpty()) return@forEach
+        sawNonblank = true
+        normalizeKugouPlayableUri(candidate)?.let { return KugouUriSelection.Selected(it) }
+    }
+    return if (sawNonblank) {
+        KugouUriSelection.Invalid("No safe playable URI in provider candidates.")
+    } else {
+        KugouUriSelection.Missing
+    }
+}
+
+private val HTTPS_VERIFIED_KUGOU_CDN_HOSTS = setOf(
+    "fsandroid.kugou.com",
+    "fsmobile.tx.kugou.com",
+)
+
+private fun normalizeKugouPlayableUri(raw: String): String? {
+    val parsed = try {
+        URI(raw)
+    } catch (_: URISyntaxException) {
+        return null
+    }
+    val host = parsed.host?.lowercase()?.takeIf(String::isNotBlank) ?: return null
+    return when (parsed.scheme?.lowercase()) {
+        "https" -> raw
+        "http" -> if (host in HTTPS_VERIFIED_KUGOU_CDN_HOSTS) {
+            URI(
+                "https",
+                parsed.userInfo,
+                parsed.host,
+                parsed.port,
+                parsed.path,
+                parsed.query,
+                parsed.fragment,
+            ).toASCIIString()
+        } else {
+            null
+        }
+        else -> null
+    }
+}
+
+private fun mapProviderFailure(
+    source: KugouSourceEvidence,
+    privilegeAccess: PlaybackAccess,
+): RemotePlaybackSourceFailure? {
+    if (source.status == 2 && source.errcode == 20028) {
+        return RemotePlaybackSourceFailure.DeviceValidationRequired
+    }
+    if (source.errorCode == 35104) return RemotePlaybackSourceFailure.SourceMissing
+    if (source.error?.contains("illegal key", ignoreCase = true) == true || source.errcode == 20006) {
+        return RemotePlaybackSourceFailure.ProtocolFailure(source.error ?: "Invalid source request signature/key.")
+    }
+    if (source.status == 2 && source.failProcess.any { it == "pkg" || it == "buy" }) {
+        return if (privilegeAccess is PlaybackAccess.VipRequired) {
+            RemotePlaybackSourceFailure.VipRequired
+        } else {
+            RemotePlaybackSourceFailure.AccessDenied
+        }
+    }
+    return null
+}
+
+private fun RemoteDataError.toSourceFailure(): RemotePlaybackSourceFailure = when (this) {
+    RemoteDataError.AuthRequired -> RemotePlaybackSourceFailure.AuthRequired
+    RemoteDataError.AccessDenied -> RemotePlaybackSourceFailure.AccessDenied
+    RemoteDataError.InvalidResponse -> RemotePlaybackSourceFailure.InvalidResponse
+    RemoteDataError.NotFound -> RemotePlaybackSourceFailure.SourceMissing
+    else -> RemotePlaybackSourceFailure.Transport(this)
+}
+
+private fun failure(failure: RemotePlaybackSourceFailure) = RemotePlaybackSourceResult.Failure(failure)

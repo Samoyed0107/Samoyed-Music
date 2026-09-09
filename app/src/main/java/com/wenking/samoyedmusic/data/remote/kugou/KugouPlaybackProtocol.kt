@@ -1,0 +1,205 @@
+package com.wenking.samoyedmusic.data.remote.kugou
+
+import com.google.gson.Gson
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
+internal object KugouSourceKeySigner {
+    private const val SOURCE_KEY_SALT = "57ae12eb6890223e355ccfcb74edf70d"
+
+    fun sign(
+        fileHash: String,
+        mid: String,
+        appId: String = KUGOU_APP_ID,
+        userId: String = "0",
+    ): String {
+        val normalizedHash = fileHash.trim().lowercase()
+        require(normalizedHash.isNotBlank()) { "Source FileHash must be nonblank." }
+        return md5Hex("$normalizedHash$SOURCE_KEY_SALT$appId$mid$userId")
+    }
+}
+
+internal fun AudioQuality.toKugouQuality(): String = when (this) {
+    AudioQuality.Standard -> "128"
+    AudioQuality.HighQuality -> "320"
+    AudioQuality.SuperQuality -> "flac"
+    AudioQuality.HiRes -> "high"
+}
+
+internal fun kugouAudioQuality(value: String?): AudioQuality? = when (value?.lowercase()) {
+    "128" -> AudioQuality.Standard
+    "320" -> AudioQuality.HighQuality
+    "flac" -> AudioQuality.SuperQuality
+    "high" -> AudioQuality.HiRes
+    else -> null
+}
+
+internal class KugouPrivilegeRequestFactory(
+    private val context: KugouAnonymousContext,
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+    private val gson: Gson = Gson(),
+) {
+    fun create(fileHash: String): Request {
+        val hash = fileHash.trim().takeIf(String::isNotEmpty)
+            ?: throw IllegalArgumentException("Privilege FileHash must be nonblank.")
+        val clientTime = clockSeconds().toString()
+        val body = gson.toJson(
+            KugouPrivilegeRequestBody(
+                appid = KUGOU_APP_ID.toInt(),
+                areaCode = 1,
+                behavior = "play",
+                clientver = KUGOU_CLIENT_VERSION.toInt(),
+                needHashOffset = 1,
+                relate = 1,
+                supportVerify = 1,
+                resource = listOf(
+                    KugouPrivilegeRequestResource(
+                        type = "audio",
+                        pageId = 0,
+                        hash = hash,
+                        albumId = 0,
+                    ),
+                ),
+                qualities = listOf("128", "320", "flac", "high"),
+            ),
+        )
+        val parameters = commonParameters(
+            context = context,
+            clientVersion = KUGOU_CLIENT_VERSION,
+            clientTime = clientTime,
+        )
+        parameters["signature"] = KugouRequestSigner.sign(parameters, body)
+        val url = "https://gateway.kugou.com/v2/get_res_privilege/lite"
+            .toHttpUrl()
+            .newBuilder()
+            .apply { parameters.forEach { (key, value) -> addQueryParameter(key, value) } }
+            .build()
+
+        return Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .header("Content-Type", "application/json")
+            .kugouAndroidHeaders("media.store.kugou.com", context, clientTime)
+            .build()
+    }
+}
+
+internal class KugouSourceRequestFactory(
+    private val context: KugouAnonymousContext,
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+) {
+    fun create(fileHash: String, requestedQuality: AudioQuality?): Request {
+        val normalizedHash = fileHash.trim().lowercase().takeIf(String::isNotEmpty)
+            ?: throw IllegalArgumentException("Source FileHash must be nonblank.")
+        val clientTime = clockSeconds().toString()
+        val parameters = commonParameters(
+            context = context,
+            clientVersion = KUGOU_SOURCE_CLIENT_VERSION,
+            clientTime = clientTime,
+        ).apply {
+            put("album_id", "0")
+            put("area_code", "1")
+            put("hash", normalizedHash)
+            put("ssa_flag", "is_fromtrack")
+            put("version", KUGOU_SOURCE_CLIENT_VERSION)
+            put("page_id", "151369488")
+            put("quality", (requestedQuality ?: AudioQuality.Standard).toKugouQuality())
+            put("album_audio_id", "0")
+            put("behavior", "play")
+            put("pid", "2")
+            put("cmd", "26")
+            put("pidversion", "3001")
+            put("IsFreePart", "0")
+            put("ppage_id", "463467626,350369493,788954147")
+            put("cdnBackup", "1")
+            put("module", "")
+        }
+        parameters["key"] = KugouSourceKeySigner.sign(
+            fileHash = normalizedHash,
+            mid = context.mid,
+            appId = KUGOU_APP_ID,
+            userId = context.userId,
+        )
+        parameters["signature"] = KugouRequestSigner.sign(parameters)
+        val url = "https://gateway.kugou.com/v5/url"
+            .toHttpUrl()
+            .newBuilder()
+            .apply { parameters.forEach { (key, value) -> addQueryParameter(key, value) } }
+            .build()
+
+        return Request.Builder()
+            .url(url)
+            .get()
+            .kugouAndroidHeaders("trackercdn.kugou.com", context, clientTime)
+            .build()
+    }
+}
+
+internal fun interface KugouPrivilegeDataSource {
+    suspend fun fetch(fileHash: String): RemoteDataResult<KugouPrivilegeEvidence>
+}
+
+internal fun interface KugouSourceDataSource {
+    suspend fun fetch(fileHash: String, requestedQuality: AudioQuality?): RemoteDataResult<KugouSourceEvidence>
+}
+
+internal class KugouPrivilegeRemoteDataSource(
+    private val httpClient: KugouHttpClient,
+    private val requestFactory: KugouPrivilegeRequestFactory,
+    private val parser: KugouPrivilegeResponseParser = KugouPrivilegeResponseParser(),
+) : KugouPrivilegeDataSource {
+    override suspend fun fetch(fileHash: String): RemoteDataResult<KugouPrivilegeEvidence> =
+        when (val transport = httpClient.execute(requestFactory.create(fileHash))) {
+            is RemoteDataResult.Failure -> transport
+            is RemoteDataResult.Success -> parseHttp(transport.value, parser::parse)
+        }
+}
+
+internal class KugouSourceRemoteDataSource(
+    private val httpClient: KugouHttpClient,
+    private val requestFactory: KugouSourceRequestFactory,
+    private val parser: KugouSourceResponseParser = KugouSourceResponseParser(),
+) : KugouSourceDataSource {
+    override suspend fun fetch(
+        fileHash: String,
+        requestedQuality: AudioQuality?,
+    ): RemoteDataResult<KugouSourceEvidence> = when (
+        val transport = httpClient.execute(requestFactory.create(fileHash, requestedQuality))
+    ) {
+        is RemoteDataResult.Failure -> transport
+        is RemoteDataResult.Success -> parseHttp(transport.value, parser::parse)
+    }
+}
+
+private fun <T> parseHttp(
+    response: KugouHttpResponse,
+    parser: (String) -> RemoteDataResult<T>,
+): RemoteDataResult<T> = when (response.statusCode) {
+    in 200..299 -> parser(response.body)
+    401 -> RemoteDataResult.Failure(RemoteDataError.AuthRequired)
+    403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)
+    404 -> RemoteDataResult.Failure(RemoteDataError.NotFound)
+    429 -> RemoteDataResult.Failure(RemoteDataError.RateLimited)
+    else -> RemoteDataResult.Failure(RemoteDataError.Unknown("HTTP ${response.statusCode}"))
+}
+
+private fun commonParameters(
+    context: KugouAnonymousContext,
+    clientVersion: String,
+    clientTime: String,
+): LinkedHashMap<String, String> = linkedMapOf(
+    "appid" to KUGOU_APP_ID,
+    "clientver" to clientVersion,
+    "clienttime" to clientTime,
+    "mid" to context.mid,
+    "dfid" to context.dfid,
+    "uuid" to context.uuid,
+    "userid" to context.userId,
+)
+
+private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

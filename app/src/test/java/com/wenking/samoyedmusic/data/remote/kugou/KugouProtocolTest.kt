@@ -99,7 +99,7 @@ class KugouProtocolTest {
     }
 
     private fun fixtureFactory() = KugouSearchRequestFactory(
-        mid = "123456789",
+        context = KugouAnonymousContext(mid = "123456789"),
         clockSeconds = { 1_760_000_000L },
     )
 

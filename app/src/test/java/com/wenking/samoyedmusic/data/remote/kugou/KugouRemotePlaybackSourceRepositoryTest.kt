@@ -1,0 +1,228 @@
+package com.wenking.samoyedmusic.data.remote.kugou
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KugouRemotePlaybackSourceRepositoryTest {
+    @Test
+    fun requestedHq_butReturnedBaseHash_resolvesStandardTruthfully() = runBlocking {
+        val repository = repository(
+            privilege = freePrivilege(
+                mapOf(
+                    AudioQuality.Standard to BASE_HASH,
+                    AudioQuality.HighQuality to HQ_HASH,
+                ),
+            ),
+            source = source(hash = BASE_HASH.uppercase(), bitRate = 128_000, extName = "mp3"),
+        )
+
+        val result = repository.resolve(request(AudioQuality.HighQuality)) as RemotePlaybackSourceResult.Success
+
+        assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
+    }
+
+    @Test
+    fun requestedSqOrHiResFallbackTo128_doesNotEchoRequestedQuality() = runBlocking {
+        listOf(AudioQuality.SuperQuality, AudioQuality.HiRes).forEach { requested ->
+            val result = repository(
+                privilege = freePrivilege(mapOf(AudioQuality.Standard to BASE_HASH)),
+                source = source(hash = BASE_HASH, bitRate = 128_000, extName = "mp3"),
+            ).resolve(request(requested)) as RemotePlaybackSourceResult.Success
+
+            assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
+        }
+    }
+
+    @Test
+    fun unprovableFlacResult_keepsResolvedQualityUnknown() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(hash = null, bitRate = 800_000, extName = "flac"),
+        ).resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
+
+        assertNull(result.source.resolvedQuality)
+    }
+
+    @Test
+    fun uriSelection_skipsInvalidPrimaryThenNormalizesKnownHttpCdnToHttps() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(
+                urls = listOf("not a uri", "http://fsandroid.kugou.com/path/song.mp3?x=1"),
+                backupUrls = listOf("https://backup.example/song.mp3"),
+            ),
+        ).resolve(request()) as RemotePlaybackSourceResult.Success
+
+        assertEquals("https://fsandroid.kugou.com/path/song.mp3?x=1", result.source.uri)
+    }
+
+    @Test
+    fun uriSelection_fallsBackToBackupAndPreservesHttps() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(urls = emptyList(), backupUrls = listOf("https://cdn.example/song.mp3")),
+        ).resolve(request()) as RemotePlaybackSourceResult.Success
+
+        assertEquals("https://cdn.example/song.mp3", result.source.uri)
+    }
+
+    @Test
+    fun unknownHttpHost_isRejectedRatherThanGloballyUpgraded() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(urls = listOf("http://unknown.example/song.mp3")),
+        ).resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertTrue(result.failure is RemotePlaybackSourceFailure.InvalidSource)
+    }
+
+    @Test
+    fun noSourceCandidates_mapsSourceMissing() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(urls = emptyList(), backupUrls = emptyList()),
+        ).resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertEquals(RemotePlaybackSourceFailure.SourceMissing, result.failure)
+    }
+
+    @Test
+    fun deviceValidation20028_isNotAuthOrPlaybackAccess() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(status = 2, errcode = 20028, error = "本次请求需要验证", urls = emptyList()),
+        ).resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertEquals(RemotePlaybackSourceFailure.DeviceValidationRequired, result.failure)
+        assertTrue(result.failure !is RemotePlaybackSourceFailure.AuthRequired)
+    }
+
+    @Test
+    fun badHash35104_mapsSourceMissing() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(status = 0, errorCode = 35104, error = "Hash not found", urls = emptyList()),
+        ).resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertEquals(RemotePlaybackSourceFailure.SourceMissing, result.failure)
+    }
+
+    @Test
+    fun illegalKey_mapsProtocolFailureNotEntitlement() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(status = 0, error = "illegal key", urls = emptyList()),
+        ).resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertTrue(result.failure is RemotePlaybackSourceFailure.ProtocolFailure)
+    }
+
+    @Test
+    fun vipPrivilege_mapsVipRequiredWithoutInventingUnavailable() = runBlocking {
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(KugouPrivilegeEvidence(PlaybackAccess.VipRequired, emptyMap()))
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                error("Source data source must not be requested after positive VIP evidence.")
+            },
+        )
+
+        val result = repository.resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertEquals(RemotePlaybackSourceFailure.VipRequired, result.failure)
+    }
+
+    @Test
+    fun privilegeTransportFailure_remainsStructuredTransportFailure() = runBlocking {
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Failure(RemoteDataError.Timeout) },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                error("Source data source must not run after transport failure.")
+            },
+        )
+
+        val result = repository.resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertEquals(RemotePlaybackSourceFailure.Transport(RemoteDataError.Timeout), result.failure)
+    }
+
+    @Test
+    fun missingFileHash_isRejectedBelowPlaybackLayer() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(),
+        ).resolve(request().copy(fileHash = null)) as RemotePlaybackSourceResult.Failure
+
+        assertEquals(RemotePlaybackSourceFailure.SourceMissing, result.failure)
+    }
+
+    private fun repository(
+        privilege: KugouPrivilegeEvidence,
+        source: KugouSourceEvidence,
+    ) = KugouRemotePlaybackSourceRepository(
+        privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(privilege) },
+        sourceDataSource = KugouSourceDataSource { _, _ -> RemoteDataResult.Success(source) },
+    )
+
+    private fun freePrivilege(hashes: Map<AudioQuality, String>) = KugouPrivilegeEvidence(
+        playbackAccess = PlaybackAccess.Free,
+        qualityHashes = hashes.mapValues { (_, hash) -> hash.lowercase() },
+    )
+
+    private fun request(quality: AudioQuality? = AudioQuality.Standard) = RemotePlaybackSourceRequest(
+        catalogRef = RemoteCatalogRef(
+            provider = RemoteCatalogProvider.Kugou,
+            entityKind = RemoteCatalogEntityKind.Song,
+            nativeId = "12345",
+        ),
+        fileHash = BASE_HASH,
+        playbackAccess = PlaybackAccess.Unresolved,
+        requestedQuality = quality,
+    )
+
+    private fun source(
+        status: Int = 1,
+        errcode: Int? = null,
+        errorCode: Int? = null,
+        error: String? = null,
+        urls: List<String> = listOf("https://cdn.example/song.mp3"),
+        backupUrls: List<String> = emptyList(),
+        extName: String? = "mp3",
+        bitRate: Int? = 128_000,
+        hash: String? = BASE_HASH,
+    ) = KugouSourceEvidence(
+        status = status,
+        errcode = errcode,
+        errorCode = errorCode,
+        error = error,
+        urls = urls,
+        backupUrls = backupUrls,
+        extName = extName,
+        timeLength = 60,
+        bitRate = bitRate,
+        fileSize = 1_000_000,
+        hash = hash,
+        privilegeStatus = null,
+        qualityMarker = null,
+        failProcess = emptyList(),
+    )
+
+    private companion object {
+        const val BASE_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        const val HQ_HASH = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+}

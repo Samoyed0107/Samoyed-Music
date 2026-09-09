@@ -1,0 +1,177 @@
+package com.wenking.samoyedmusic.data.remote.kugou
+
+import com.google.gson.Gson
+import com.google.gson.JsonParseException
+import com.google.gson.annotations.SerializedName
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+
+internal data class KugouPrivilegeRequestBody(
+    val appid: Int,
+    @SerializedName("area_code") val areaCode: Int,
+    val behavior: String,
+    val clientver: Int,
+    @SerializedName("need_hash_offset") val needHashOffset: Int,
+    val relate: Int,
+    @SerializedName("support_verify") val supportVerify: Int,
+    val resource: List<KugouPrivilegeRequestResource>,
+    val qualities: List<String>,
+)
+
+internal data class KugouPrivilegeRequestResource(
+    val type: String,
+    @SerializedName("page_id") val pageId: Int,
+    val hash: String,
+    @SerializedName("album_id") val albumId: Int,
+)
+
+internal data class KugouPrivilegeEnvelopeDto(
+    val status: Int?,
+    @SerializedName("error_code") val errorCode: Int?,
+    @SerializedName("error_msg") val errorMessage: String?,
+    val data: List<KugouPrivilegeResourceDto>?,
+)
+
+internal data class KugouPrivilegeResourceDto(
+    val hash: String?,
+    val quality: String?,
+    val status: Int?,
+    val privilege: Int?,
+    @SerializedName("fail_process") val failProcess: Int?,
+    @SerializedName("pay_type") val payType: Int?,
+    @SerializedName("relate_goods") val relateGoods: List<KugouPrivilegeGoodDto>?,
+)
+
+internal data class KugouPrivilegeGoodDto(
+    val quality: String?,
+    val hash: String?,
+    val status: Int?,
+    val privilege: Int?,
+    @SerializedName("fail_process") val failProcess: Int?,
+    @SerializedName("pay_type") val payType: Int?,
+)
+
+internal data class KugouPrivilegeEvidence(
+    val playbackAccess: PlaybackAccess,
+    val qualityHashes: Map<AudioQuality, String>,
+)
+
+internal class KugouPrivilegeResponseParser(
+    private val gson: Gson = Gson(),
+) {
+    fun parse(body: String): RemoteDataResult<KugouPrivilegeEvidence> {
+        val envelope = parseJson(gson, body, KugouPrivilegeEnvelopeDto::class.java)
+            ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val errorCode = envelope.errorCode
+            ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        if (errorCode != 0) {
+            return RemoteDataResult.Failure(
+                RemoteDataError.ProviderFailure(errorCode, envelope.errorMessage?.takeIf(String::isNotBlank)),
+            )
+        }
+        if (envelope.status != 1) return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val resource = envelope.data?.singleOrNull()
+            ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val access = mapPlaybackAccess(resource.status, resource.privilege, resource.failProcess, resource.payType)
+        val qualityHashes = linkedMapOf<AudioQuality, String>()
+        addQualityHash(qualityHashes, resource.quality, resource.hash)
+        resource.relateGoods.orEmpty().forEach { good ->
+            addQualityHash(qualityHashes, good.quality, good.hash)
+        }
+        return RemoteDataResult.Success(KugouPrivilegeEvidence(access, qualityHashes))
+    }
+}
+
+internal fun mapPlaybackAccess(
+    status: Int?,
+    privilege: Int?,
+    failProcess: Int?,
+    payType: Int?,
+): PlaybackAccess = when {
+    status == 1 && privilege == 0 && failProcess == 0 && payType == 0 -> PlaybackAccess.Free
+    status == 0 && privilege == 10 && failProcess == 12 && payType == 3 -> PlaybackAccess.VipRequired
+    else -> PlaybackAccess.Unresolved
+}
+
+internal data class KugouSourceEnvelopeDto(
+    val status: Int?,
+    val errcode: Int?,
+    @SerializedName("error_code") val errorCode: Int?,
+    val error: String?,
+    val url: List<String>?,
+    val backupUrl: List<String>?,
+    @SerializedName("backup_url") val backupUrlSnake: List<String>?,
+    val extName: String?,
+    val timeLength: Long?,
+    val bitRate: Int?,
+    val fileSize: Long?,
+    val hash: String?,
+    @SerializedName("priv_status") val privilegeStatus: Int?,
+    val q: String?,
+    @SerializedName("fail_process") val failProcess: List<String>?,
+)
+
+internal data class KugouSourceEvidence(
+    val status: Int,
+    val errcode: Int?,
+    val errorCode: Int?,
+    val error: String?,
+    val urls: List<String>,
+    val backupUrls: List<String>,
+    val extName: String?,
+    val timeLength: Long?,
+    val bitRate: Int?,
+    val fileSize: Long?,
+    val hash: String?,
+    val privilegeStatus: Int?,
+    val qualityMarker: String?,
+    val failProcess: List<String>,
+)
+
+internal class KugouSourceResponseParser(
+    private val gson: Gson = Gson(),
+) {
+    fun parse(body: String): RemoteDataResult<KugouSourceEvidence> {
+        val dto = parseJson(gson, body, KugouSourceEnvelopeDto::class.java)
+            ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val status = dto.status ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        return RemoteDataResult.Success(
+            KugouSourceEvidence(
+                status = status,
+                errcode = dto.errcode,
+                errorCode = dto.errorCode,
+                error = dto.error?.takeIf(String::isNotBlank),
+                urls = dto.url.orEmpty(),
+                backupUrls = dto.backupUrl.orEmpty() + dto.backupUrlSnake.orEmpty(),
+                extName = dto.extName,
+                timeLength = dto.timeLength,
+                bitRate = dto.bitRate,
+                fileSize = dto.fileSize,
+                hash = dto.hash,
+                privilegeStatus = dto.privilegeStatus,
+                qualityMarker = dto.q,
+                failProcess = dto.failProcess.orEmpty(),
+            ),
+        )
+    }
+}
+
+private fun addQualityHash(
+    destination: MutableMap<AudioQuality, String>,
+    providerQuality: String?,
+    hash: String?,
+) {
+    val quality = kugouAudioQuality(providerQuality) ?: return
+    val normalizedHash = hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty) ?: return
+    destination[quality] = normalizedHash
+}
+
+private fun <T> parseJson(gson: Gson, body: String, type: Class<T>): T? = try {
+    gson.fromJson(body, type)
+} catch (_: JsonParseException) {
+    null
+} catch (_: RuntimeException) {
+    null
+}

@@ -1,0 +1,94 @@
+package com.wenking.samoyedmusic.data.remote.kugou
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KugouPlaybackResponseParserTest {
+    private val privilegeParser = KugouPrivilegeResponseParser()
+    private val sourceParser = KugouSourceResponseParser()
+
+    @Test
+    fun privilege_freeTupleMapsFreeAndCarriesQualityHashes() {
+        val result = privilegeParser.parse(
+            privilegeFixture(
+                status = 1,
+                privilege = 0,
+                failProcess = 0,
+                payType = 0,
+                related = """[{"quality":"320","hash":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","status":1,"privilege":0,"fail_process":0,"pay_type":0}]""",
+            ),
+        ) as RemoteDataResult.Success<KugouPrivilegeEvidence>
+
+        assertTrue(result.value.playbackAccess is PlaybackAccess.Free)
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", result.value.qualityHashes[AudioQuality.Standard])
+        assertEquals("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", result.value.qualityHashes[AudioQuality.HighQuality])
+    }
+
+    @Test
+    fun privilege_vipTupleMapsVipRequired() {
+        val result = privilegeParser.parse(
+            privilegeFixture(status = 0, privilege = 10, failProcess = 12, payType = 3),
+        ) as RemoteDataResult.Success<KugouPrivilegeEvidence>
+
+        assertTrue(result.value.playbackAccess is PlaybackAccess.VipRequired)
+    }
+
+    @Test
+    fun privilege_unknownAndContradictoryTuplesRemainUnresolved() {
+        val unknown = privilegeParser.parse(
+            privilegeFixture(status = 7, privilege = 7, failProcess = 7, payType = 7),
+        ) as RemoteDataResult.Success<KugouPrivilegeEvidence>
+        val contradictory = privilegeParser.parse(
+            privilegeFixture(status = 1, privilege = 10, failProcess = 0, payType = 3),
+        ) as RemoteDataResult.Success<KugouPrivilegeEvidence>
+
+        assertTrue(unknown.value.playbackAccess is PlaybackAccess.Unresolved)
+        assertTrue(contradictory.value.playbackAccess is PlaybackAccess.Unresolved)
+    }
+
+    @Test
+    fun privilege_providerFailureAndMalformedEnvelopeStayRemoteDataFailures() {
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.ProviderFailure(123, "bad")),
+            privilegeParser.parse("""{"status":1,"error_code":123,"error_msg":"bad"}"""),
+        )
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            privilegeParser.parse("{not-json"),
+        )
+    }
+
+    @Test
+    fun sourceParser_preservesProviderFailureEvidenceWithoutInventingEntitlement() {
+        val result = sourceParser.parse(
+            """{"status":2,"errcode":20028,"error":"本次请求需要验证","url":[],"backupUrl":[]}""",
+        ) as RemoteDataResult.Success<KugouSourceEvidence>
+
+        assertEquals(2, result.value.status)
+        assertEquals(20028, result.value.errcode)
+        assertEquals("本次请求需要验证", result.value.error)
+        assertTrue(result.value.urls.isEmpty())
+    }
+
+    @Test
+    fun sourceParser_acceptsCamelAndSnakeBackupArraysDeterministically() {
+        val result = sourceParser.parse(
+            """{"status":1,"url":["https://a.example/a"],"backupUrl":["https://b.example/b"],"backup_url":["https://c.example/c"]}""",
+        ) as RemoteDataResult.Success<KugouSourceEvidence>
+
+        assertEquals(listOf("https://b.example/b", "https://c.example/c"), result.value.backupUrls)
+    }
+
+    private fun privilegeFixture(
+        status: Int,
+        privilege: Int,
+        failProcess: Int,
+        payType: Int,
+        related: String = "[]",
+    ): String = """{"status":1,"error_code":0,"data":[{"hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","quality":"128","status":$status,"privilege":$privilege,"fail_process":$failProcess,"pay_type":$payType,"relate_goods":$related}]}"""
+}
