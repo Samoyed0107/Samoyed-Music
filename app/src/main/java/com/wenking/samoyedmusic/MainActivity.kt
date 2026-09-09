@@ -4,15 +4,19 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import com.wenking.samoyedmusic.core.design.KugouConceptTheme
+import com.wenking.samoyedmusic.playback.PlaybackConnectionViewModel
 
 class MainActivity : ComponentActivity() {
+    private val playbackConnectionViewModel: PlaybackConnectionViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             KugouConceptTheme {
-                SamoyedMusicApp()
+                SamoyedMusicApp(playerController = playbackConnectionViewModel.playerController)
             }
         }
     }

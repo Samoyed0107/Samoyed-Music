@@ -32,7 +32,6 @@ import com.wenking.samoyedmusic.core.navigation.navigateToSettings
 import com.wenking.samoyedmusic.core.navigation.navigateToLogin
 import com.wenking.samoyedmusic.core.navigation.navigateToTopLevel
 import com.wenking.samoyedmusic.core.navigation.restoreAfterLogin
-import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
@@ -69,7 +68,6 @@ import com.wenking.samoyedmusic.feature.localmusic.isStage1DownloadCapable
 import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
 import com.wenking.samoyedmusic.feature.localmusic.localTrackSongActionRequest
-import com.wenking.samoyedmusic.playback.FakePlayerController
 import com.wenking.samoyedmusic.playback.PlaybackQualityInfo
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlayerController
@@ -129,6 +127,7 @@ internal fun resolvePlayerMoreRequest(
 
 @Composable
 fun SamoyedMusicApp(
+    playerController: PlayerController,
     onLoginRequested: (LoginRequest) -> Unit = {},
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
@@ -139,13 +138,6 @@ fun SamoyedMusicApp(
     val navController = rememberNavController()
     val accountSessionController = rememberSaveable(saver = AccountSessionControllerSaver) {
         AccountSessionController()
-    }
-    val playerController = remember {
-        FakePlayerController(
-            queue = FakeMusicData.songs,
-            initialPositionMs = 92_000L,
-            initiallyPlaying = true,
-        )
     }
     val playerState = playerController.state
     var isQueueOpen by rememberSaveable { mutableStateOf(false) }

@@ -69,6 +69,8 @@ class Wave2SemanticIntegrationTest {
     @Test
     fun integratedFeaturesConsumeSharedGatesAndRootOwners() {
         val app = source("SamoyedMusicApp.kt")
+        val activity = source("MainActivity.kt")
+        val playbackOwner = source("playback/PlaybackConnectionViewModel.kt")
         val localDownload = source("feature/localmusic/LocalDownloadScreen.kt")
         val featureSources = listOf(
             source("feature/profile/ProfileScreen.kt"),
@@ -78,7 +80,12 @@ class Wave2SemanticIntegrationTest {
 
         featureSources.forEach { source -> assertTrue(source.contains("AccountCapabilityGate")) }
         assertEquals(1, Regex("AccountSessionController\\(\\)").findAll(app).count())
-        assertEquals(1, Regex("FakePlayerController\\(").findAll(app).count())
+        assertFalse(app.contains("FakePlayerController("))
+        assertTrue(Regex("fun SamoyedMusicApp\\(\\s*playerController: PlayerController").containsMatchIn(app))
+        assertTrue(activity.contains("PlaybackConnectionViewModel"))
+        assertTrue(activity.contains("playbackConnectionViewModel.playerController"))
+        assertTrue(playbackOwner.contains("class PlaybackConnectionViewModel"))
+        assertTrue(playbackOwner.contains("Media3PlaybackController(application)"))
         assertEquals(1, Regex("PlaylistAddCoordinator\\(playlistLibrary\\)").findAll(app).count())
         assertEquals(1, Regex("defaultStage1PlaylistLibraryState\\(\\)").findAll(app).count())
         assertEquals(1, Regex("defaultStage1DownloadLibraryState\\(\\)").findAll(app).count())
