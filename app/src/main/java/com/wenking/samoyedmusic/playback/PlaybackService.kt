@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.playback
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -11,6 +12,12 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 
 internal data class PlaybackAudioPolicy(val playWithOtherApps: Boolean) {
     val handleAudioFocus: Boolean get() = !playWithOtherApps
@@ -26,6 +33,7 @@ internal class PlaybackMediaSessionCallback(
     private val ownUid: Int,
     private val dispatcher: PlaybackDomainCommandDispatcher,
     private val snapshotProvider: () -> PlaybackEngineSnapshot,
+    private val playRequestHandler: () -> Unit = {},
 ) : MediaSession.Callback {
     private val ownControllers = mutableSetOf<MediaSession.ControllerInfo>()
 
@@ -88,6 +96,30 @@ internal class PlaybackMediaSessionCallback(
         return Futures.immediateFuture(SessionResult(resultCode))
     }
 
+    override fun onPlayerInteractionFinished(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        playerCommands: Player.Commands,
+    ) {
+        onPlayerInteractionFinished(
+            playerCommandIds = if (playerCommands.contains(Player.COMMAND_PLAY_PAUSE)) {
+                setOf(Player.COMMAND_PLAY_PAUSE)
+            } else {
+                emptySet()
+            },
+            finalPlayWhenReady = session.player.playWhenReady,
+        )
+    }
+
+    internal fun onPlayerInteractionFinished(
+        playerCommandIds: Set<Int>,
+        finalPlayWhenReady: Boolean,
+    ) {
+        if (Player.COMMAND_PLAY_PAUSE in playerCommandIds && finalPlayWhenReady) {
+            playRequestHandler()
+        }
+    }
+
     fun publishSnapshot(session: MediaSession, snapshot: PlaybackEngineSnapshot) {
         val extras = PlaybackSessionBundleCodec.encodeSnapshot(snapshot)
         ownControllers.toList().forEach { controller -> session.setSessionExtras(controller, extras) }
@@ -104,6 +136,8 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var coordinator: ServicePlaybackCoordinator? = null
     private var sessionCallback: PlaybackMediaSessionCallback? = null
+    private var serviceJob: Job? = null
+    private var remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -120,12 +154,22 @@ class PlaybackService : MediaSessionService() {
             )
             exoPlayer.setHandleAudioBecomingNoisy(true)
         }
-        val serviceCoordinator = ServicePlaybackCoordinator(Media3PlaybackEngine(servicePlayer))
+        val serviceJob = SupervisorJob()
+        val serviceScope = CoroutineScope(serviceJob + Dispatchers.Main.immediate)
+        val remoteSourceStateMachine = RemotePlaybackSourceStateMachine(
+            scope = serviceScope,
+            repository = KugouRemotePlaybackSourceRepository(),
+        )
+        val serviceCoordinator = ServicePlaybackCoordinator(
+            engine = Media3PlaybackEngine(servicePlayer),
+            remoteSourceStateMachine = remoteSourceStateMachine,
+        )
         val sessionCallback = PlaybackMediaSessionCallback(
             ownPackageName = packageName,
             ownUid = applicationInfo.uid,
             dispatcher = PlaybackDomainCommandDispatcher(serviceCoordinator),
             snapshotProvider = { serviceCoordinator.snapshot },
+            playRequestHandler = serviceCoordinator::onPlayRequested,
         )
         val serviceSession = MediaSession.Builder(this, servicePlayer)
             .setCallback(sessionCallback)
@@ -138,11 +182,17 @@ class PlaybackService : MediaSessionService() {
         coordinator = serviceCoordinator
         mediaSession = serviceSession
         this.sessionCallback = sessionCallback
+        this.serviceJob = serviceJob
+        this.remoteSourceStateMachine = remoteSourceStateMachine
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        remoteSourceStateMachine?.release()
+        remoteSourceStateMachine = null
+        serviceJob?.cancel()
+        serviceJob = null
         coordinator?.release()
         coordinator = null
         sessionCallback?.release()

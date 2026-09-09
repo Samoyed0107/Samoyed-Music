@@ -241,6 +241,7 @@ internal class ServicePlaybackCoordinator(
     private val engine: PlaybackEngine,
     private val sourceAdapter: Media3PlaybackSourceAdapter = Media3PlaybackSourceAdapter(),
     private val shuffleOrderGenerator: ShuffleOrderGenerator = RandomShuffleOrderGenerator,
+    private val remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null,
 ) {
     private sealed interface DescriptorPreparation {
         data class Ready(val items: List<MediaItemDescriptor>) : DescriptorPreparation
@@ -278,6 +279,9 @@ internal class ServicePlaybackCoordinator(
 
     init {
         engine.setObserver(::onEngineChanged)
+        remoteSourceStateMachine?.setStateObserver {
+            if (!coordinatorMutationInProgress) publishSnapshot()
+        }
         publishSnapshot()
     }
 
@@ -308,6 +312,7 @@ internal class ServicePlaybackCoordinator(
             traversalSession = prepared.traversalSession
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
+            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         }
     }
 
@@ -344,6 +349,7 @@ internal class ServicePlaybackCoordinator(
             traversalSession = candidateTraversal
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
+            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         }
     }
 
@@ -359,6 +365,8 @@ internal class ServicePlaybackCoordinator(
             }
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
+            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+            remoteSourceStateMachine?.onReselected(occurrenceId)
         }
     }
 
@@ -386,6 +394,7 @@ internal class ServicePlaybackCoordinator(
                 traversalSession = PlaybackTraversalSession.Empty
                 currentOccurrenceId = null
                 stableError = null
+                remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
                 return@executeCoherentMutation
             }
 
@@ -405,6 +414,7 @@ internal class ServicePlaybackCoordinator(
             traversalSession = candidateTraversal
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
+            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         }
     }
 
@@ -427,6 +437,7 @@ internal class ServicePlaybackCoordinator(
     fun clearQueue(): Boolean {
         if (queueEntries.isEmpty() && engine.currentMediaId == null) {
             stableError = null
+            remoteSourceStateMachine?.reconcile(emptyList(), null)
             publishSnapshot()
             return true
         }
@@ -438,11 +449,17 @@ internal class ServicePlaybackCoordinator(
             traversalSession = PlaybackTraversalSession.Empty
             currentOccurrenceId = null
             stableError = null
+            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         }
+    }
+
+    fun onPlayRequested() {
+        if (remoteSourceStateMachine?.onPlayRequested() == true) publishSnapshot()
     }
 
     fun release() {
         snapshotObserver = null
+        remoteSourceStateMachine?.setStateObserver(null)
         engine.setObserver(null)
     }
 
@@ -599,6 +616,7 @@ internal class ServicePlaybackCoordinator(
                 is EngineOccurrenceResolution.Invalid -> stableError = PlaybackError.EngineFailure(resolution.detail)
             }
         }
+        remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         publishSnapshot()
     }
 
@@ -610,21 +628,25 @@ internal class ServicePlaybackCoordinator(
     private fun publishSnapshot() {
         val index = currentQueueIndex()
         val currentId = currentOccurrenceId?.takeIf { index >= 0 }
+        val remoteSourceState = currentId?.let { remoteSourceStateMachine?.stateFor(it) }
+        val remoteSourceError = remoteSourceState.remotePlaybackErrorOrNull()
+        val effectiveError = stableError ?: remoteSourceError ?: engine.error
         val phase = when {
-            stableError != null -> PlaybackPhase.Error
+            effectiveError != null -> PlaybackPhase.Error
+            remoteSourceState.isRemoteSourcePreparing() -> PlaybackPhase.Preparing
             queueEntries.isNotEmpty() && engine.phase == PlaybackPhase.Idle -> PlaybackPhase.Preparing
             else -> engine.phase
         }
         snapshot = PlaybackEngineSnapshot(
             queueEntries = queueEntries,
             currentQueueIndex = index,
-            isPlaying = engine.isPlaying,
+            isPlaying = if (remoteSourceState.isRemoteSourcePreparing() || remoteSourceError != null) false else engine.isPlaying,
             positionMs = engine.positionMs.nonNegativeTime(),
             durationMs = engine.durationMs.nonNegativeTime(),
             bufferedPositionMs = engine.bufferedPositionMs.nonNegativeTime(),
             playbackMode = playbackMode,
             phase = phase,
-            error = stableError ?: engine.error,
+            error = effectiveError,
             hasPrevious = hasTraversalTarget(PlaybackTraversalCommand.ExplicitPrevious, currentId),
             hasNext = hasTraversalTarget(PlaybackTraversalCommand.ExplicitNext, currentId),
         )
