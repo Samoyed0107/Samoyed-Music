@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.playback
 
 import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -29,6 +30,24 @@ class PlaybackDomainCoreTest {
             listOf(PlaybackQueueSource.RemoteCatalog, PlaybackQueueSource.PrivateMusicCloud),
             controller.state.queueEntries.map(PlaybackQueueEntry::source),
         )
+    }
+
+    @Test
+    fun unresolvedRemoteSongsCanEnterAndExtendTheAuthoritativeQueue() {
+        val unresolved = songs[0].copy(playbackAccess = PlaybackAccess.Unresolved)
+        val next = songs[1].copy(playbackAccess = PlaybackAccess.Unresolved)
+        val controller = FakePlayerController(emptyList())
+
+        controller.playQueue(listOf(unresolved), 0)
+
+        assertEquals(listOf(unresolved), controller.state.queue)
+        assertTrue(controller.state.currentOccurrence?.song?.playbackAccess is PlaybackAccess.Unresolved)
+        assertNotNull(controller.state.currentOccurrence?.occurrenceId)
+
+        controller.enqueueNext(listOf(next))
+
+        assertEquals(listOf(unresolved, next), controller.state.queue)
+        assertEquals(2, controller.state.queueEntries.map(PlaybackQueueEntry::occurrenceId).distinct().size)
     }
 
     @Test

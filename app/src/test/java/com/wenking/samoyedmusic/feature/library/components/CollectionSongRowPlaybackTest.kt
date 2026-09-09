@@ -112,6 +112,28 @@ class CollectionSongRowPlaybackTest {
         assertSame(before, controller.state)
     }
 
+    @Test
+    fun unresolvedCatalogRowStillStartsTheExistingPlaybackAttemptPath() {
+        val base = FakeSearchResultsData.resolve("where i stand").songs.take(2).map(SearchSongResult::song)
+        val queue = listOf(
+            base[0],
+            base[1].copy(playbackAccess = PlaybackAccess.Unresolved),
+        )
+        val controller = FakePlayerController(listOf(unrelatedSong("currently-playing")), initiallyPlaying = true)
+
+        val result = dispatchCollectionSongRowPlayback(
+            collectionQueue = queue,
+            selectedIndex = 1,
+            playerState = controller.state,
+            onPlayQueue = controller::playQueue,
+            onToggleCurrentSong = controller::togglePlayPause,
+        )
+
+        assertEquals(CollectionSongRowPlaybackResult.StartedSelectedSong, result)
+        assertEquals(queue, controller.state.queue)
+        assertTrue(controller.state.currentSong?.playbackAccess is PlaybackAccess.Unresolved)
+    }
+
     private fun dispatch(
         scenario: Scenario,
         controller: FakePlayerController,

@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.songaction
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 
@@ -309,7 +310,7 @@ fun remoteSongActionRequest(
         favoriteSong = song,
         playlistSong = song,
         canAddToPlaylist = true,
-        canDownload = canDownload,
+        canDownload = canDownload && song.playbackAccess !is PlaybackAccess.Unresolved,
     ),
     information = remoteSongInformation(song),
     anchor = anchor,

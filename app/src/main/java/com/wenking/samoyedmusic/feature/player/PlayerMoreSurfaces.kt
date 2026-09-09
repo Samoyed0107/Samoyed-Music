@@ -123,4 +123,5 @@ private fun PlaybackAccess.qualityAccessDescription(): String = when (this) {
     PlaybackAccess.Free -> "当前歌曲可播放；其他音质是否可用需由实际能力数据确认。"
     PlaybackAccess.VipRequired -> "当前歌曲播放受账号权限约束；不据此推断 SQ 或 Hi-Res 权限。"
     is PlaybackAccess.Unavailable -> reason?.takeIf(String::isNotBlank) ?: "当前歌曲暂不可播放。"
+    PlaybackAccess.Unresolved -> "当前歌曲可尝试播放；实际播放能力将在需要时解析。"
 }

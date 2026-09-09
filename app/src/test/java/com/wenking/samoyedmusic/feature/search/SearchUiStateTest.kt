@@ -16,6 +16,18 @@ class SearchUiStateTest {
     }
 
     @Test
+    fun unresolvedDownloadProjectionKeepsAcceptedSearchPlaybackControlsAndAddsNoAccessBadge() {
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchResultsSongs.kt").readText()
+
+        assertTrue(source.contains("SearchPlayAllButton(onClick = onPlayAll)"))
+        assertTrue(source.contains("onPlayPause = { onPlayResult(index) }"))
+        assertTrue(source.contains("canDownload = result.song.playbackAccess !is PlaybackAccess.Unresolved"))
+        assertFalse(source.contains("VIP"))
+        assertFalse(source.contains("无版权"))
+        assertFalse(source.contains("不可播放"))
+    }
+
+    @Test
     fun blankAndWhitespaceQueries_useInitialState() {
         assertEquals(SearchContentState.Initial, searchContentStateFor(""))
         assertEquals(SearchContentState.Initial, searchContentStateFor("   \t"))

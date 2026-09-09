@@ -212,6 +212,7 @@ internal object PlaybackSessionBundleCodec {
     private const val ACCESS_FREE = "free"
     private const val ACCESS_VIP = "vip"
     private const val ACCESS_UNAVAILABLE = "unavailable"
+    private const val ACCESS_UNRESOLVED = "unresolved"
     private const val CONTEXT_REMOTE = "remote"
     private const val CONTEXT_LOCAL = "local"
     private const val CONTEXT_DEMO = "demo"
@@ -323,6 +324,7 @@ internal object PlaybackSessionBundleCodec {
                 putString(KEY_ACCESS_TYPE, ACCESS_UNAVAILABLE)
                 putString(KEY_ACCESS_REASON, access.reason)
             }
+            PlaybackAccess.Unresolved -> putString(KEY_ACCESS_TYPE, ACCESS_UNRESOLVED)
         }
         song.artistRef?.let { artistRef ->
             putString(KEY_ARTIST_REF_ID, artistRef.id)
@@ -363,6 +365,7 @@ internal object PlaybackSessionBundleCodec {
             ACCESS_FREE -> PlaybackAccess.Free
             ACCESS_VIP -> PlaybackAccess.VipRequired
             ACCESS_UNAVAILABLE -> PlaybackAccess.Unavailable(bundle.getString(KEY_ACCESS_REASON))
+            ACCESS_UNRESOLVED -> PlaybackAccess.Unresolved
             else -> return null
         }
         val artistRefId = bundle.getString(KEY_ARTIST_REF_ID)

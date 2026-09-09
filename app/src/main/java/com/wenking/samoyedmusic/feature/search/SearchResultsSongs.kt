@@ -40,6 +40,7 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
@@ -176,7 +177,7 @@ internal fun SearchResultsSongs(
                                 song = result.song,
                                 context = SongActionContext.Search,
                                 anchor = anchor,
-                                canDownload = true,
+                                canDownload = result.song.playbackAccess !is PlaybackAccess.Unresolved,
                             ),
                         )
                     },

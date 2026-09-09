@@ -224,6 +224,35 @@ class SongActionContractTest {
     }
 
     @Test
+    fun unresolvedKeepsPlayNextButCannotClaimDownloadCapability() {
+        val unresolved = song.copy(playbackAccess = PlaybackAccess.Unresolved)
+        val projected = remoteSongActionRequest(
+            unresolved,
+            SongActionContext.Search,
+            canDownload = true,
+        )
+        val resolved = Stage1DownloadLibraryState(emptyList()).resolve(projected)
+        val actionIds = songActionsFor(resolved, false).map(SongAction::id)
+
+        assertFalse(projected.capabilities.canDownload)
+        assertTrue(SongActionId.PlayNext in actionIds)
+        assertFalse(SongActionId.Download in actionIds)
+
+        listOf(
+            PlaybackAccess.Free,
+            PlaybackAccess.VipRequired,
+            PlaybackAccess.Unavailable("known unavailable"),
+        ).forEach { knownAccess ->
+            val known = remoteSongActionRequest(
+                song.copy(playbackAccess = knownAccess),
+                SongActionContext.Search,
+                canDownload = true,
+            )
+            assertTrue(known.capabilities.canDownload)
+        }
+    }
+
+    @Test
     fun addToPlaylist_usesCanonicalRootCoordinatorAndPlaylistSongIndependentlyOfFavoriteSong() {
         val request = remoteSongActionRequest(song, SongActionContext.Search).let { remote ->
             remote.copy(

@@ -31,7 +31,11 @@ class Media3PlaybackAdapterInstrumentedTest {
 
     @Test
     fun queueCommandBundleRoundTripsWithoutTransportingOccurrenceIdentity() {
-        val seed = PlaybackQueueSeed.from(entry("incoming-id"))
+        val seed = PlaybackQueueSeed.from(
+            entry("incoming-id").copy(
+                song = entry("incoming-id").song.copy(playbackAccess = PlaybackAccess.Unresolved),
+            ),
+        )
         val encoded = PlaybackSessionBundleCodec.encodePlayQueue(listOf(seed, seed), startIndex = 1)
 
         val decoded = PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, encoded)
@@ -39,6 +43,7 @@ class Media3PlaybackAdapterInstrumentedTest {
 
         assertEquals(1, decoded.startIndex)
         assertEquals(listOf("same-song", "same-song"), decoded.entries.map { it.song.id })
+        assertTrue(decoded.entries.all { it.song.playbackAccess is PlaybackAccess.Unresolved })
         val generated = decoded.entries.map(PlaybackQueueSeed::newOccurrence)
         assertNotEquals(generated[0].occurrenceId, generated[1].occurrenceId)
         assertNotEquals("incoming-id", generated[0].occurrenceId.value)

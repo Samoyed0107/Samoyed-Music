@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.search
 
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -62,5 +63,19 @@ class FakeSearchResultsDataTest {
 
         assertEquals(0, request?.startIndex)
         assertEquals(results.first().song, request?.queue?.first())
+    }
+
+    @Test
+    fun playAllRequest_keepsUnresolvedCatalogSongsInThePlaybackAttemptQueue() {
+        val original = FakeSearchResultsData.resolve("where i stand").songs
+        val unresolved = original[1].copy(
+            song = original[1].song.copy(playbackAccess = PlaybackAccess.Unresolved),
+        )
+        val mixed = original.toMutableList().apply { set(1, unresolved) }
+
+        val request = searchPlaybackRequest(mixed, startIndex = 0)
+
+        assertEquals(mixed.map(SearchSongResult::song), request?.queue)
+        assertTrue(request?.queue?.get(1)?.playbackAccess is PlaybackAccess.Unresolved)
     }
 }

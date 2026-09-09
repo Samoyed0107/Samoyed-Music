@@ -24,4 +24,5 @@ sealed interface PlaybackAccess {
     data object Free : PlaybackAccess
     data object VipRequired : PlaybackAccess
     data class Unavailable(val reason: String? = null) : PlaybackAccess
+    data object Unresolved : PlaybackAccess
 }

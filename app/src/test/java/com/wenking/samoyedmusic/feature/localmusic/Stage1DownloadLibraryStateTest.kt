@@ -151,6 +151,15 @@ class Stage1DownloadLibraryStateTest {
     }
 
     @Test
+    fun unresolvedIsNotStage1DownloadCapableWhileKnownFreeBehaviorRemains() {
+        val free = song("free")
+        val unresolved = free.copy(playbackAccess = PlaybackAccess.Unresolved)
+
+        assertTrue(isStage1DownloadCapable(free))
+        assertFalse(isStage1DownloadCapable(unresolved))
+    }
+
+    @Test
     fun planningAndDismissDoNotWriteAndAllDownloadedConfirmationCannotDuplicate() {
         val first = song("first")
         val second = song("second")

@@ -205,6 +205,21 @@ class PlayerMoreContractTest {
     }
 
     @Test
+    fun unresolvedAccessUsesNeutralDescriptionAndNeverReusesVipBadgePresentation() {
+        val standard = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt").readText()
+        val more = File("src/main/java/com/wenking/samoyedmusic/feature/player/PlayerMoreSurfaces.kt").readText()
+        val unresolvedLine = more.lineSequence().single { "PlaybackAccess.Unresolved ->" in it }
+
+        assertTrue(standard.contains("song.playbackAccess is PlaybackAccess.VipRequired"))
+        assertFalse(standard.contains("song.playbackAccess is PlaybackAccess.Unresolved"))
+        assertTrue(unresolvedLine.contains("可尝试播放"))
+        assertFalse(unresolvedLine.contains("VIP"))
+        assertFalse(unresolvedLine.contains("不可播放"))
+        assertFalse(unresolvedLine.contains("无版权"))
+        assertFalse(unresolvedLine.contains("免费"))
+    }
+
+    @Test
     fun bothPlayerSurfacesCaptureTriggerLocalAnchorAndUseAdaptiveSharedSurface() {
         val standard = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt").readText()
         val immersive = File("src/main/java/com/wenking/samoyedmusic/feature/player/ImmersiveLyricsScreen.kt").readText()
