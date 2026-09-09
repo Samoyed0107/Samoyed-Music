@@ -134,13 +134,13 @@ class SearchUiStateTest {
     }
 
     @Test
-    fun unknownSubmittedText_entersResultsWithEmptySongs() {
+    fun unknownSubmittedText_entersResultsAndLeavesRemoteResolutionToSeparateOwner() {
         val state = SearchUiState()
 
         state.submitQuery("日落前告别")
 
         assertEquals(SearchContentState.Results, state.contentState)
-        assertTrue(state.songResults.songs.isEmpty())
+        assertEquals("日落前告别", state.submittedQuery)
     }
 
     @Test

@@ -57,9 +57,6 @@ class SearchUiState(
     val suggestions: List<SearchSuggestion>
         get() = FakeSearchData.suggestionsFor(query)
 
-    val songResults: SearchSongResults
-        get() = FakeSearchResultsData.resolve(submittedQuery.orEmpty())
-
     fun updateQuery(value: String) {
         if (value != query) {
             submittedQuery = null

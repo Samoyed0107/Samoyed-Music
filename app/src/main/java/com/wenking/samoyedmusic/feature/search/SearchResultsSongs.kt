@@ -42,7 +42,6 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
@@ -137,7 +136,6 @@ internal fun SearchResultsSongs(
     onPlayAll: () -> Unit,
     onPlayResult: (Int) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
-    onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (results.songs.isEmpty()) {
@@ -181,8 +179,7 @@ internal fun SearchResultsSongs(
                             ),
                         )
                     },
-                    onMv = FakeEntityDetailCatalog.videoForSong(result.song.id)
-                        ?.let { video -> ({ onVideoClick(video.id) }) },
+                    onMv = null,
                 )
             }
         }
@@ -340,14 +337,14 @@ private fun SearchSongRow(
         },
         metadata = {
             LibraryMetadataCell(result.song.artist, Modifier.weight(1.2f))
-            LibraryMetadataCell(result.albumTitle, Modifier.weight(1.5f))
+            LibraryMetadataCell(result.albumTitle.orEmpty(), Modifier.weight(1.5f))
             Box(
                 modifier = Modifier
                     .weight(0.72f)
                     .padding(horizontal = KcpSpacing.xs),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                SearchQualityBadge(result.qualityLabel)
+                result.qualityLabel?.let { label -> SearchQualityBadge(label) }
             }
             LibraryMetadataCell(formatSearchDuration(result.song.durationMs), Modifier.weight(0.72f))
         },

@@ -7,8 +7,8 @@ import com.wenking.samoyedmusic.core.model.Song
 data class SearchSongResult(
     val id: String,
     val song: Song,
-    val albumTitle: String,
-    val qualityLabel: String,
+    val albumTitle: String?,
+    val qualityLabel: String?,
     val artworkIdentity: String,
 )
 
