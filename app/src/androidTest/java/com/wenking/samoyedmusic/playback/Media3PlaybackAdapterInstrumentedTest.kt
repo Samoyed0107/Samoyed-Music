@@ -85,6 +85,36 @@ class Media3PlaybackAdapterInstrumentedTest {
         assertTrue(decoded?.error is PlaybackError.SourceUnavailable)
     }
 
+    @Test
+    fun malformedStructuralSnapshotIsRejectedAtomically() {
+        val original = PlaybackEngineSnapshot(
+            queueEntries = listOf(entry("occurrence-1")),
+            currentQueueIndex = 0,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+        )
+        val malformed = PlaybackSessionBundleCodec.encodeSnapshot(original).apply {
+            remove("mode")
+        }
+
+        assertNull(PlaybackSessionBundleCodec.decodeSnapshot(malformed))
+    }
+
+    @Test
+    fun structuralSnapshotVersionMismatchIsRejected() {
+        val original = PlaybackEngineSnapshot(
+            queueEntries = listOf(entry("occurrence-1")),
+            currentQueueIndex = 0,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+        )
+        val wrongVersion = PlaybackSessionBundleCodec.encodeSnapshot(original).apply {
+            putInt("schema_version", PlaybackSessionContract.SCHEMA_VERSION + 1)
+        }
+
+        assertNull(PlaybackSessionBundleCodec.decodeSnapshot(wrongVersion))
+    }
+
     private fun entry(occurrenceId: String): PlaybackQueueEntry = PlaybackQueueEntry(
         occurrenceId = PlaybackQueueEntryId(occurrenceId),
         song = Song(
