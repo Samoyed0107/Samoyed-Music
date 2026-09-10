@@ -1,0 +1,342 @@
+package com.wenking.samoyedmusic.playback
+
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.source.BaseMediaSource
+import androidx.media3.exoplayer.source.CompositeMediaSource
+import androidx.media3.exoplayer.source.ForwardingMediaSourceFactory
+import androidx.media3.exoplayer.source.MaskingMediaSource
+import androidx.media3.exoplayer.source.MediaPeriod
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.TimelineWithUpdatedMediaItem
+import androidx.media3.exoplayer.source.WrappingMediaSource
+import androidx.media3.exoplayer.upstream.Allocator
+import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import java.io.IOException
+import java.util.Collections
+import java.util.IdentityHashMap
+
+private const val DEFERRED_REMOTE_MARKER =
+    "com.wenking.samoyedmusic.playback.DEFERRED_REMOTE_SOURCE"
+
+internal fun MediaItem.Builder.markAsDeferredRemote(): MediaItem.Builder =
+    setRequestMetadata(
+        MediaItem.RequestMetadata.Builder()
+            .setExtras(Bundle().apply { putBoolean(DEFERRED_REMOTE_MARKER, true) })
+            .build(),
+    )
+
+internal fun MediaItem.isDeferredRemote(): Boolean =
+    requestMetadata.extras?.getBoolean(DEFERRED_REMOTE_MARKER, false) == true
+
+internal interface DeferredRemoteMediaSourceHandle {
+    val occurrenceId: PlaybackQueueEntryId
+
+    fun materialize(source: RemotePlayableSource): Boolean
+
+    fun invalidate()
+}
+
+/**
+ * Occurrence-keyed delivery plumbing only. Queue ordering, membership and traversal remain owned by
+ * [ServicePlaybackCoordinator].
+ */
+internal class DeferredRemoteMediaSourceRegistry {
+    private val lock = Any()
+    private val activeOccurrences = mutableSetOf<PlaybackQueueEntryId>()
+    private val handles = mutableMapOf<PlaybackQueueEntryId, DeferredRemoteMediaSourceHandle>()
+    private val acceptedDeliveries = mutableMapOf<PlaybackQueueEntryId, RemotePlayableSource>()
+    private var released = false
+
+    fun reconcile(entries: List<PlaybackQueueEntry>) {
+        val nextActive = entries
+            .asSequence()
+            .filter(PlaybackQueueEntry::requiresRemoteSourceResolution)
+            .map(PlaybackQueueEntry::occurrenceId)
+            .toSet()
+        val invalidatedHandles = mutableListOf<DeferredRemoteMediaSourceHandle>()
+        val deliveries = mutableListOf<Pair<DeferredRemoteMediaSourceHandle, RemotePlayableSource>>()
+        synchronized(lock) {
+            if (released) return
+            activeOccurrences.clear()
+            activeOccurrences += nextActive
+            acceptedDeliveries.keys.retainAll(nextActive)
+            handles.forEach { (occurrenceId, handle) ->
+                if (occurrenceId !in nextActive) invalidatedHandles += handle
+            }
+            handles.keys.retainAll(nextActive)
+            nextActive.forEach { occurrenceId ->
+                val handle = handles[occurrenceId]
+                val accepted = acceptedDeliveries[occurrenceId]
+                if (handle != null && accepted != null) deliveries += handle to accepted
+            }
+        }
+        invalidatedHandles.forEach(DeferredRemoteMediaSourceHandle::invalidate)
+        deliveries.forEach { (handle, source) -> handle.materialize(source) }
+    }
+
+    fun register(handle: DeferredRemoteMediaSourceHandle) {
+        var replaced: DeferredRemoteMediaSourceHandle? = null
+        var accepted: RemotePlayableSource? = null
+        synchronized(lock) {
+            if (released) {
+                replaced = handle
+                return@synchronized
+            }
+            replaced = handles.put(handle.occurrenceId, handle)?.takeUnless { it === handle }
+            if (handle.occurrenceId in activeOccurrences) {
+                accepted = acceptedDeliveries[handle.occurrenceId]
+            }
+        }
+        replaced?.invalidate()
+        accepted?.let(handle::materialize)
+    }
+
+    fun unregister(handle: DeferredRemoteMediaSourceHandle) {
+        synchronized(lock) {
+            if (handles[handle.occurrenceId] === handle) {
+                handles.remove(handle.occurrenceId)
+            }
+        }
+    }
+
+    fun materialize(occurrenceId: PlaybackQueueEntryId, source: RemotePlayableSource): Boolean {
+        val handle: DeferredRemoteMediaSourceHandle?
+        synchronized(lock) {
+            if (released || occurrenceId !in activeOccurrences) return false
+            val existing = acceptedDeliveries[occurrenceId]
+            if (existing != null && existing != source) return false
+            if (existing == null) acceptedDeliveries[occurrenceId] = source
+            handle = handles[occurrenceId]
+        }
+        handle?.materialize(source)
+        return true
+    }
+
+    fun release() {
+        val invalidatedHandles: List<DeferredRemoteMediaSourceHandle>
+        synchronized(lock) {
+            if (released) return
+            released = true
+            invalidatedHandles = handles.values.toList()
+            handles.clear()
+            acceptedDeliveries.clear()
+            activeOccurrences.clear()
+        }
+        invalidatedHandles.forEach(DeferredRemoteMediaSourceHandle::invalidate)
+    }
+
+    internal fun activeHandleCount(): Int = synchronized(lock) { handles.size }
+
+    internal fun acceptedDeliveryCount(): Int = synchronized(lock) { acceptedDeliveries.size }
+}
+
+@UnstableApi
+internal class DeferredRemoteMediaSourceFactory(
+    private val delegate: MediaSource.Factory,
+    private val registry: DeferredRemoteMediaSourceRegistry,
+) : ForwardingMediaSourceFactory(delegate) {
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        if (!mediaItem.isDeferredRemote()) {
+            require(mediaItem.localConfiguration != null) {
+                "URI-less MediaItem is not a deferred remote occurrence: ${mediaItem.mediaId}"
+            }
+            return super.createMediaSource(mediaItem)
+        }
+        require(mediaItem.localConfiguration == null) {
+            "Deferred remote MediaItem must not carry a playable URI"
+        }
+        val occurrenceId = PlaybackQueueEntryId(mediaItem.mediaId)
+        return DeferredRemoteMediaSource(
+            occurrenceId = occurrenceId,
+            originalMediaItem = mediaItem,
+            childFactory = delegate,
+            registry = registry,
+        )
+    }
+}
+
+/**
+ * Stable one-window/one-period parent. Media3's MaskingMediaSource owns the placeholder UID and
+ * pending MaskingMediaPeriod; the inner source attaches the real child without touching Player.
+ */
+@UnstableApi
+internal class DeferredRemoteMediaSource private constructor(
+    override val occurrenceId: PlaybackQueueEntryId,
+    private val registry: DeferredRemoteMediaSourceRegistry,
+    private val deferredChild: DeferredChildMediaSource,
+    private val maskingSource: MaskingMediaSource = MaskingMediaSource(deferredChild, false),
+) : WrappingMediaSource(maskingSource), DeferredRemoteMediaSourceHandle {
+    private val unresolvedPeriods = Collections.newSetFromMap(IdentityHashMap<MediaPeriod, Boolean>())
+
+    constructor(
+        occurrenceId: PlaybackQueueEntryId,
+        originalMediaItem: MediaItem,
+        childFactory: MediaSource.Factory,
+        registry: DeferredRemoteMediaSourceRegistry,
+    ) : this(
+        occurrenceId = occurrenceId,
+        registry = registry,
+        deferredChild = DeferredChildMediaSource(originalMediaItem, childFactory),
+    )
+
+    override fun getInitialTimeline(): Timeline = maskingSource.timeline
+
+    override fun prepareSourceInternal() {
+        registry.register(this)
+        super.prepareSourceInternal()
+    }
+
+    override fun createPeriod(
+        id: MediaSource.MediaPeriodId,
+        allocator: Allocator,
+        startPositionUs: Long,
+    ): MediaPeriod {
+        check(deferredChild.hasPublishedTimeline || unresolvedPeriods.isEmpty()) {
+            "A single-period unknown-duration placeholder cannot own multiple pending periods"
+        }
+        return super.createPeriod(id, allocator, startPositionUs).also { period ->
+            if (!deferredChild.hasPublishedTimeline) unresolvedPeriods += period
+        }
+    }
+
+    override fun releasePeriod(mediaPeriod: MediaPeriod) {
+        unresolvedPeriods -= mediaPeriod
+        super.releasePeriod(mediaPeriod)
+    }
+
+    override fun releaseSourceInternal() {
+        deferredChild.invalidate()
+        registry.unregister(this)
+        unresolvedPeriods.clear()
+        super.releaseSourceInternal()
+    }
+
+    override fun materialize(source: RemotePlayableSource): Boolean =
+        deferredChild.requestMaterialization(source)
+
+    override fun invalidate() {
+        deferredChild.invalidate()
+    }
+}
+
+@UnstableApi
+private class DeferredChildMediaSource(
+    private val originalMediaItem: MediaItem,
+    private val childFactory: MediaSource.Factory,
+) : CompositeMediaSource<Unit>() {
+    private val stateLock = Any()
+    private var playbackHandler: Handler? = null
+    private var requestedSource: RemotePlayableSource? = null
+    private var childSource: MediaSource? = null
+    private var attachmentStarted = false
+    private var invalidated = false
+    private var sourceInfoError: IOException? = null
+
+    @Volatile
+    var hasPublishedTimeline: Boolean = false
+        private set
+
+    override fun getMediaItem(): MediaItem = originalMediaItem
+
+    override fun getInitialTimeline(): Timeline? = null
+
+    override fun isSingleWindow(): Boolean = true
+
+    override fun prepareSourceInternal(mediaTransferListener: TransferListener?) {
+        super.prepareSourceInternal(mediaTransferListener)
+        val looper = checkNotNull(Looper.myLooper()) { "MediaSource preparation requires a playback Looper" }
+        val sourceToAttach: RemotePlayableSource?
+        synchronized(stateLock) {
+            if (invalidated) return
+            playbackHandler = Handler(looper)
+            sourceToAttach = requestedSource
+        }
+        if (sourceToAttach != null) attachOnPlaybackLooper(sourceToAttach)
+    }
+
+    fun requestMaterialization(source: RemotePlayableSource): Boolean {
+        val handler: Handler?
+        synchronized(stateLock) {
+            if (invalidated || requestedSource != null || attachmentStarted || childSource != null) return false
+            requestedSource = source
+            handler = playbackHandler
+        }
+        if (handler == null) return true
+        if (Looper.myLooper() == handler.looper) {
+            attachOnPlaybackLooper(source)
+        } else {
+            handler.post { attachOnPlaybackLooper(source) }
+        }
+        return true
+    }
+
+    fun invalidate() {
+        synchronized(stateLock) {
+            invalidated = true
+            requestedSource = null
+        }
+    }
+
+    private fun attachOnPlaybackLooper(source: RemotePlayableSource) {
+        synchronized(stateLock) {
+            if (invalidated || attachmentStarted || requestedSource != source) return
+            attachmentStarted = true
+        }
+        val resolvedItem = originalMediaItem.buildUpon().setUri(source.uri).build()
+        val createdChild = childFactory.createMediaSource(resolvedItem)
+        synchronized(stateLock) {
+            if (invalidated) return
+            childSource = createdChild
+        }
+        prepareChildSource(Unit, createdChild)
+    }
+
+    override fun onChildSourceInfoRefreshed(
+        id: Unit,
+        mediaSource: MediaSource,
+        timeline: Timeline,
+    ) {
+        if (mediaSource !== childSource) return
+        if (timeline.windowCount != 1 || timeline.periodCount != 1) {
+            synchronized(stateLock) {
+                if (!invalidated && sourceInfoError == null) {
+                    sourceInfoError = IOException(
+                        "Deferred remote child timeline must contain exactly one window and one period; " +
+                            "was ${timeline.windowCount} window(s) and ${timeline.periodCount} period(s)",
+                    )
+                }
+            }
+            return
+        }
+        hasPublishedTimeline = true
+        refreshSourceInfo(TimelineWithUpdatedMediaItem.create(timeline, originalMediaItem))
+    }
+
+    override fun maybeThrowSourceInfoRefreshError() {
+        synchronized(stateLock) { sourceInfoError }?.let { throw it }
+        super.maybeThrowSourceInfoRefreshError()
+    }
+
+    override fun createPeriod(
+        id: MediaSource.MediaPeriodId,
+        allocator: Allocator,
+        startPositionUs: Long,
+    ): MediaPeriod = checkNotNull(childSource) { "Resolved child is not attached" }
+        .createPeriod(id, allocator, startPositionUs)
+
+    override fun releasePeriod(mediaPeriod: MediaPeriod) {
+        childSource?.releasePeriod(mediaPeriod)
+    }
+
+    override fun releaseSourceInternal() {
+        invalidate()
+        playbackHandler = null
+        super.releaseSourceInternal()
+    }
+}

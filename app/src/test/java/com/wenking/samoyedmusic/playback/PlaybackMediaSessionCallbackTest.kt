@@ -103,6 +103,10 @@ internal class TestPlaybackEngine : PlaybackEngine {
     private var currentIndex = -1
     private var playing = false
     private var observer: (() -> Unit)? = null
+    var playlistMutationCount = 0
+        private set
+    var timelinePolicyApplicationCount = 0
+        private set
 
     override val currentMediaItemIndex: Int get() = currentIndex
     override val currentMediaId: String? get() = items.getOrNull(currentIndex)?.occurrenceId?.value
@@ -120,6 +124,7 @@ internal class TestPlaybackEngine : PlaybackEngine {
     override fun preflightItems(items: List<MediaItemDescriptor>) = Unit
 
     override fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int) {
+        playlistMutationCount += 1
         this.items.clear()
         this.items.addAll(items)
         currentIndex = startIndex
@@ -127,12 +132,14 @@ internal class TestPlaybackEngine : PlaybackEngine {
     }
 
     override fun addItems(index: Int, items: List<MediaItemDescriptor>) {
+        playlistMutationCount += 1
         this.items.addAll(index, items)
         if (index <= currentIndex) currentIndex += items.size
         observer?.invoke()
     }
 
     override fun removeItem(index: Int) {
+        playlistMutationCount += 1
         items.removeAt(index)
         currentIndex = when {
             items.isEmpty() -> -1
@@ -144,13 +151,16 @@ internal class TestPlaybackEngine : PlaybackEngine {
     }
 
     override fun clearItems() {
+        playlistMutationCount += 1
         items.clear()
         currentIndex = -1
         playing = false
         observer?.invoke()
     }
 
-    override fun applyTimelinePolicy(policy: Media3TimelinePolicy) = Unit
+    override fun applyTimelinePolicy(policy: Media3TimelinePolicy) {
+        timelinePolicyApplicationCount += 1
+    }
 
     override fun prepare(playWhenReady: Boolean) {
         playing = playWhenReady

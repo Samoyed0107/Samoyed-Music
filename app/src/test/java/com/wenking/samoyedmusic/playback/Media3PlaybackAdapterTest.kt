@@ -52,11 +52,14 @@ class Media3PlaybackAdapterTest {
     }
 
     @Test
-    fun `remote resolution remains unavailable`() {
-        val unavailable = adapter.describe(entry("remote", PlaybackSourceContext.RemoteResolution))
+    fun `valid remote occurrence is admitted as an explicit deferred descriptor`() {
+        val available = adapter.describe(entry("remote", PlaybackSourceContext.RemoteResolution))
 
-        assertTrue(unavailable is MediaItemAdaptation.Unavailable)
-        assertTrue((unavailable as MediaItemAdaptation.Unavailable).error is PlaybackError.SourceUnavailable)
+        assertTrue(available is MediaItemAdaptation.Available)
+        val descriptor = (available as MediaItemAdaptation.Available).descriptor
+        assertEquals("remote", descriptor.occurrenceId.value)
+        assertEquals(null, descriptor.uri)
+        assertEquals(MediaItemDescriptorSource.DeferredRemote, descriptor.source)
     }
 
     @Test

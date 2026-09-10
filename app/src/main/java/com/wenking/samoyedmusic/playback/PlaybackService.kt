@@ -6,6 +6,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -144,7 +145,16 @@ class PlaybackService : MediaSessionService() {
         check(player == null && mediaSession == null) { "PlaybackService already initialized" }
 
         val audioPolicy = PlaybackAudioPolicy.Default
-        val servicePlayer = ExoPlayer.Builder(this).build().also { exoPlayer ->
+        val remoteMaterializationRegistry = DeferredRemoteMediaSourceRegistry()
+        val defaultMediaSourceFactory = DefaultMediaSourceFactory(this)
+        val mediaSourceFactory = DeferredRemoteMediaSourceFactory(
+            delegate = defaultMediaSourceFactory,
+            registry = remoteMaterializationRegistry,
+        )
+        val servicePlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+            .also { exoPlayer ->
             exoPlayer.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -163,6 +173,7 @@ class PlaybackService : MediaSessionService() {
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),
             remoteSourceStateMachine = remoteSourceStateMachine,
+            remoteMaterializationRegistry = remoteMaterializationRegistry,
         )
         val sessionCallback = PlaybackMediaSessionCallback(
             ownPackageName = packageName,

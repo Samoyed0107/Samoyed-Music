@@ -11,14 +11,22 @@ import androidx.media3.exoplayer.source.ShuffleOrder
 import java.io.File
 import java.net.URI
 
+internal sealed interface MediaItemDescriptorSource {
+    data class Uri(val value: String) : MediaItemDescriptorSource
+    data object DeferredRemote : MediaItemDescriptorSource
+}
+
 internal data class MediaItemDescriptor(
     val occurrenceId: PlaybackQueueEntryId,
-    val uri: String,
+    val source: MediaItemDescriptorSource,
     val title: String,
     val artist: String,
     val album: String?,
     val durationMs: Long?,
-)
+) {
+    val uri: String?
+        get() = (source as? MediaItemDescriptorSource.Uri)?.value
+}
 
 internal sealed interface MediaItemAdaptation {
     data class Available(val descriptor: MediaItemDescriptor) : MediaItemAdaptation
@@ -28,27 +36,32 @@ internal sealed interface MediaItemAdaptation {
 internal class Media3PlaybackSourceAdapter(
     private val sourceResolver: PlaybackSourceResolver = ContextPlaybackSourceResolver,
 ) {
-    fun describe(entry: PlaybackQueueEntry): MediaItemAdaptation = when (val resolution = sourceResolver.resolve(entry)) {
-        is PlaybackSourceResolution.Unavailable -> MediaItemAdaptation.Unavailable(resolution.error)
-        is PlaybackSourceResolution.Resolved -> when (val source = resolution.source) {
-            is ResolvedPlaybackSource.LocalMedia -> if (source.location.isSupportedLocalLocation()) {
-                MediaItemAdaptation.Available(entry.descriptor(source.location))
-            } else {
-                MediaItemAdaptation.Unavailable(
-                    PlaybackError.UnsupportedSource(
-                        "Local source must be a content URI, file URI, or absolute filesystem path",
-                    ),
+    fun describe(entry: PlaybackQueueEntry): MediaItemAdaptation {
+        if (entry.requiresRemoteSourceResolution()) {
+            return MediaItemAdaptation.Available(entry.descriptor(MediaItemDescriptorSource.DeferredRemote))
+        }
+        return when (val resolution = sourceResolver.resolve(entry)) {
+            is PlaybackSourceResolution.Unavailable -> MediaItemAdaptation.Unavailable(resolution.error)
+            is PlaybackSourceResolution.Resolved -> when (val source = resolution.source) {
+                is ResolvedPlaybackSource.LocalMedia -> if (source.location.isSupportedLocalLocation()) {
+                    MediaItemAdaptation.Available(entry.descriptor(MediaItemDescriptorSource.Uri(source.location)))
+                } else {
+                    MediaItemAdaptation.Unavailable(
+                        PlaybackError.UnsupportedSource(
+                            "Local source must be a content URI, file URI, or absolute filesystem path",
+                        ),
+                    )
+                }
+                is ResolvedPlaybackSource.DeterministicDemo -> MediaItemAdaptation.Available(
+                    entry.descriptor(MediaItemDescriptorSource.Uri("asset:///${source.assetKey}")),
                 )
             }
-            is ResolvedPlaybackSource.DeterministicDemo -> MediaItemAdaptation.Available(
-                entry.descriptor("asset:///${source.assetKey}"),
-            )
         }
     }
 
-    private fun PlaybackQueueEntry.descriptor(uri: String) = MediaItemDescriptor(
+    private fun PlaybackQueueEntry.descriptor(source: MediaItemDescriptorSource) = MediaItemDescriptor(
         occurrenceId = occurrenceId,
-        uri = uri,
+        source = source,
         title = song.title,
         artist = song.artist,
         album = song.album,
@@ -74,11 +87,14 @@ internal fun MediaItemDescriptor.toMediaItem(): MediaItem {
         .setAlbumTitle(album)
         .setDurationMs(durationMs)
         .build()
-    return MediaItem.Builder()
+    val builder = MediaItem.Builder()
         .setMediaId(occurrenceId.value)
-        .setUri(uri)
         .setMediaMetadata(metadata)
-        .build()
+    when (val descriptorSource = source) {
+        is MediaItemDescriptorSource.Uri -> builder.setUri(descriptorSource.value)
+        MediaItemDescriptorSource.DeferredRemote -> builder.markAsDeferredRemote()
+    }
+    return builder.build()
 }
 
 internal data class PlaybackEngineSnapshot(
@@ -242,6 +258,7 @@ internal class ServicePlaybackCoordinator(
     private val sourceAdapter: Media3PlaybackSourceAdapter = Media3PlaybackSourceAdapter(),
     private val shuffleOrderGenerator: ShuffleOrderGenerator = RandomShuffleOrderGenerator,
     private val remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null,
+    private val remoteMaterializationRegistry: DeferredRemoteMediaSourceRegistry? = null,
 ) {
     private sealed interface DescriptorPreparation {
         data class Ready(val items: List<MediaItemDescriptor>) : DescriptorPreparation
@@ -280,6 +297,7 @@ internal class ServicePlaybackCoordinator(
     init {
         engine.setObserver(::onEngineChanged)
         remoteSourceStateMachine?.setStateObserver {
+            deliverAcceptedRemoteSource()
             if (!coordinatorMutationInProgress) publishSnapshot()
         }
         publishSnapshot()
@@ -312,7 +330,7 @@ internal class ServicePlaybackCoordinator(
             traversalSession = prepared.traversalSession
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
-            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+            reconcileRemoteSources()
         }
     }
 
@@ -349,7 +367,7 @@ internal class ServicePlaybackCoordinator(
             traversalSession = candidateTraversal
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
-            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+            reconcileRemoteSources()
         }
     }
 
@@ -365,7 +383,7 @@ internal class ServicePlaybackCoordinator(
             }
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
-            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+            reconcileRemoteSources()
             remoteSourceStateMachine?.onReselected(occurrenceId)
         }
     }
@@ -394,7 +412,7 @@ internal class ServicePlaybackCoordinator(
                 traversalSession = PlaybackTraversalSession.Empty
                 currentOccurrenceId = null
                 stableError = null
-                remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+                reconcileRemoteSources()
                 return@executeCoherentMutation
             }
 
@@ -414,7 +432,7 @@ internal class ServicePlaybackCoordinator(
             traversalSession = candidateTraversal
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
-            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+            reconcileRemoteSources()
         }
     }
 
@@ -437,7 +455,7 @@ internal class ServicePlaybackCoordinator(
     fun clearQueue(): Boolean {
         if (queueEntries.isEmpty() && engine.currentMediaId == null) {
             stableError = null
-            remoteSourceStateMachine?.reconcile(emptyList(), null)
+            reconcileRemoteSources()
             publishSnapshot()
             return true
         }
@@ -449,7 +467,7 @@ internal class ServicePlaybackCoordinator(
             traversalSession = PlaybackTraversalSession.Empty
             currentOccurrenceId = null
             stableError = null
-            remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+            reconcileRemoteSources()
         }
     }
 
@@ -460,6 +478,7 @@ internal class ServicePlaybackCoordinator(
     fun release() {
         snapshotObserver = null
         remoteSourceStateMachine?.setStateObserver(null)
+        remoteMaterializationRegistry?.release()
         engine.setObserver(null)
     }
 
@@ -616,8 +635,20 @@ internal class ServicePlaybackCoordinator(
                 is EngineOccurrenceResolution.Invalid -> stableError = PlaybackError.EngineFailure(resolution.detail)
             }
         }
-        remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+        reconcileRemoteSources()
         publishSnapshot()
+    }
+
+    private fun reconcileRemoteSources() {
+        remoteMaterializationRegistry?.reconcile(queueEntries)
+        remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+        deliverAcceptedRemoteSource()
+    }
+
+    private fun deliverAcceptedRemoteSource() {
+        val occurrenceId = currentOccurrenceId ?: return
+        val resolved = remoteSourceStateMachine?.stateFor(occurrenceId) as? RemotePlaybackSourceState.Resolved ?: return
+        remoteMaterializationRegistry?.materialize(occurrenceId, resolved.source)
     }
 
     private fun currentQueueIndex(): Int = currentOccurrenceId
