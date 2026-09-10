@@ -6,7 +6,7 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -15,61 +15,174 @@ import org.junit.Test
 
 class SearchSongStateOwnerTest {
     @Test
-    fun loadingToContent() = runBlocking {
+    fun firstEnsure_startsExactlyOneRequest_andCompletesWithoutUiCollector() = runBlocking {
         val pending = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
-        val owner = SearchSongStateOwner(SearchRepository { pending.await() })
+        val repository = CountingRepository { pending.await() }
+        val owner = owner(repository)
 
-        val job = launch { owner.search("new") }
+        owner.ensureSubmittedQuery(" Q ")
         yield()
-        assertEquals(SearchSongRemoteState.Loading, owner.state)
 
-        pending.complete(RemoteDataResult.Success(results("new")))
-        job.join()
+        assertEquals(1, repository.count)
+        assertEquals(SearchSongRemoteState.Loading("Q"), owner.state)
+
+        pending.complete(RemoteDataResult.Success(results("Q")))
+        yield()
+
+        val content = owner.state as SearchSongRemoteState.Content
+        assertEquals("Q", content.query)
+        assertEquals("Q", content.results.songs.single().song.title)
+    }
+
+    @Test
+    fun ensureSameQueryWhileInFlight_doesNotDuplicateRequest() = runBlocking {
+        val pending = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
+        val repository = CountingRepository { pending.await() }
+        val owner = owner(repository)
+
+        owner.ensureSubmittedQuery("Q")
+        yield()
+        owner.ensureSubmittedQuery("Q")
+        yield()
+
+        assertEquals(1, repository.count)
+        pending.complete(RemoteDataResult.Success(results("Q")))
+        yield()
+    }
+
+    @Test
+    fun ensureSameQueryAfterContent_doesNotDuplicateRequest() = runBlocking {
+        val repository = CountingRepository { RemoteDataResult.Success(results(it)) }
+        val owner = owner(repository)
+
+        owner.ensureSubmittedQuery("Q")
+        yield()
+        owner.ensureSubmittedQuery("Q")
+        yield()
+
+        assertEquals(1, repository.count)
         assertTrue(owner.state is SearchSongRemoteState.Content)
     }
 
     @Test
-    fun loadingToEmpty() = runBlocking {
-        val owner = SearchSongStateOwner(
-            SearchRepository { RemoteDataResult.Success(SearchSongResults.Empty) },
-        )
+    fun ensureSameQueryAfterEmpty_doesNotDuplicateRequest() = runBlocking {
+        val repository = CountingRepository { RemoteDataResult.Success(SearchSongResults.Empty) }
+        val owner = owner(repository)
 
-        owner.search("none")
+        owner.ensureSubmittedQuery("Q")
+        yield()
+        owner.ensureSubmittedQuery("Q")
+        yield()
 
-        assertEquals(SearchSongRemoteState.Empty, owner.state)
+        assertEquals(1, repository.count)
+        assertEquals(SearchSongRemoteState.Empty("Q"), owner.state)
     }
 
     @Test
-    fun loadingToError() = runBlocking {
-        val owner = SearchSongStateOwner(
-            SearchRepository { RemoteDataResult.Failure(RemoteDataError.Network) },
-        )
+    fun ensureSameQueryAfterError_doesNotRetryAutomatically() = runBlocking {
+        val repository = CountingRepository { RemoteDataResult.Failure(RemoteDataError.Network) }
+        val owner = owner(repository)
 
-        owner.search("offline")
+        owner.ensureSubmittedQuery("Q")
+        yield()
+        owner.ensureSubmittedQuery("Q")
+        yield()
 
-        assertEquals(SearchSongRemoteState.Error(RemoteDataError.Network), owner.state)
+        assertEquals(1, repository.count)
+        assertEquals(SearchSongRemoteState.Error("Q", RemoteDataError.Network), owner.state)
+    }
+
+    @Test
+    fun explicitRetryAfterError_startsExactlyOneNewAttempt() = runBlocking {
+        val repository = CountingRepository { query ->
+            if (count == 1) {
+                RemoteDataResult.Failure(RemoteDataError.Network)
+            } else {
+                RemoteDataResult.Success(results(query))
+            }
+        }
+        val owner = owner(repository)
+
+        owner.ensureSubmittedQuery("Q")
+        yield()
+        owner.retrySubmittedQuery("Q")
+        yield()
+
+        assertEquals(2, repository.count)
+        assertTrue(owner.state is SearchSongRemoteState.Content)
+    }
+
+    @Test
+    fun genuinelyNewQuery_startsOnce() = runBlocking {
+        val repository = CountingRepository { RemoteDataResult.Success(results(it)) }
+        val owner = owner(repository)
+
+        owner.ensureSubmittedQuery("Q")
+        yield()
+        owner.ensureSubmittedQuery("R")
+        yield()
+        owner.ensureSubmittedQuery("R")
+        yield()
+
+        assertEquals(listOf("Q", "R"), repository.queries)
+        val content = owner.state as SearchSongRemoteState.Content
+        assertEquals("R", content.query)
     }
 
     @Test
     fun staleOlderResultCannotOverwriteNewerQuery() = runBlocking {
         val first = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
         val second = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
-        val owner = SearchSongStateOwner(
-            SearchRepository { query -> if (query == "A") first.await() else second.await() },
-        )
+        val repository = CountingRepository { query -> if (query == "A") first.await() else second.await() }
+        val owner = owner(repository)
 
-        val jobA = launch { owner.search("A") }
+        owner.ensureSubmittedQuery("A")
         yield()
-        val jobB = launch { owner.search("B") }
+        owner.ensureSubmittedQuery("B")
         yield()
 
         second.complete(RemoteDataResult.Success(results("B")))
-        jobB.join()
+        yield()
         first.complete(RemoteDataResult.Success(results("A")))
-        jobA.join()
+        yield()
 
         val content = owner.state as SearchSongRemoteState.Content
+        assertEquals("B", content.query)
         assertEquals("B", content.results.songs.single().song.title)
+    }
+
+    @Test
+    fun editingUiAfterCompletedQuery_doesNotDestroyRetainedRemoteState() = runBlocking {
+        val repository = CountingRepository { RemoteDataResult.Success(results(it)) }
+        val owner = owner(repository)
+        val uiState = SearchUiState(initialQuery = "A")
+        uiState.submitQuery()
+
+        owner.ensureSubmittedQuery("A")
+        yield()
+        uiState.updateQuery("AB")
+
+        assertEquals(SearchContentState.Suggestions, uiState.contentState)
+        assertEquals(null, uiState.submittedQuery)
+        val content = owner.state as SearchSongRemoteState.Content
+        assertEquals("A", content.query)
+        assertEquals(1, repository.count)
+    }
+
+    private fun CoroutineScope.owner(repository: SearchRepository): SearchSongStateOwner =
+        SearchSongStateOwner(repository = repository, requestScope = this)
+
+    private class CountingRepository(
+        private val result: suspend CountingRepository.(String) -> RemoteDataResult<SearchSongResults>,
+    ) : SearchRepository {
+        val queries = mutableListOf<String>()
+        val count: Int
+            get() = queries.size
+
+        override suspend fun searchSongs(query: String): RemoteDataResult<SearchSongResults> {
+            queries += query
+            return result(query)
+        }
     }
 
     private fun results(title: String): SearchSongResults {

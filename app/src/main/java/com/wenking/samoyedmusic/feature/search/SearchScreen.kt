@@ -23,7 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,15 +67,12 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val state = rememberSearchUiState()
-    val searchRepository = remember { defaultSearchRepository() }
-    val songStateOwner = remember(searchRepository) { SearchSongStateOwner(searchRepository) }
+    val songStateOwner: SearchSongStateOwner = viewModel()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
     LaunchedEffect(state.submittedQuery) {
-        state.submittedQuery?.let { query ->
-            songStateOwner.search(query)
-        } ?: songStateOwner.reset()
+        state.submittedQuery?.let(songStateOwner::ensureSubmittedQuery)
     }
     val submitSelectedText: (String) -> Unit = { selectedText ->
         if (state.submitQuery(selectedText)) {
@@ -124,48 +121,63 @@ fun SearchScreen(
             )
 
             SearchContentState.Results -> when (state.selectedResultCategory) {
-                SearchResultCategory.Songs -> when (val remoteState = songStateOwner.state) {
-                    SearchSongRemoteState.Loading -> SearchRemoteSongStatus(
-                        message = "正在搜索…",
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    SearchSongRemoteState.Empty -> SearchResultsSongs(
-                        submittedQuery = state.submittedQuery.orEmpty(),
-                        results = SearchSongResults.Empty,
-                        playerState = playerState,
-                        onPlayAll = {},
-                        onPlayResult = {},
-                        onSongActionRequest = onSongActionRequest,
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    is SearchSongRemoteState.Error -> SearchRemoteSongStatus(
-                        message = "搜索失败，请稍后重试",
-                        modifier = Modifier.weight(1f),
-                    )
-
-                    is SearchSongRemoteState.Content -> SearchResultsSongs(
-                        submittedQuery = state.submittedQuery.orEmpty(),
-                        results = remoteState.results,
-                        playerState = playerState,
-                        onPlayAll = {
-                            searchPlaybackRequest(remoteState.results.songs, startIndex = 0)?.let { request ->
-                                onPlayQueue(request.queue, request.startIndex)
-                            }
-                        },
-                        onPlayResult = { index ->
-                            dispatchCollectionSongRowPlayback(
-                                collectionQueue = remoteState.results.songs.map(SearchSongResult::song),
-                                selectedIndex = index,
-                                playerState = playerState,
-                                onPlayQueue = onPlayQueue,
-                                onToggleCurrentSong = onPlayPause,
+                SearchResultCategory.Songs -> {
+                    val remoteState = songStateOwner.state
+                    if (remoteState.query != state.submittedQuery) {
+                        SearchRemoteSongStatus(
+                            message = "正在搜索…",
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        when (remoteState) {
+                            SearchSongRemoteState.Idle -> SearchRemoteSongStatus(
+                                message = "正在搜索…",
+                                modifier = Modifier.weight(1f),
                             )
-                        },
-                        onSongActionRequest = onSongActionRequest,
-                        modifier = Modifier.weight(1f),
-                    )
+
+                            is SearchSongRemoteState.Loading -> SearchRemoteSongStatus(
+                                message = "正在搜索…",
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchSongRemoteState.Empty -> SearchResultsSongs(
+                                submittedQuery = state.submittedQuery.orEmpty(),
+                                results = SearchSongResults.Empty,
+                                playerState = playerState,
+                                onPlayAll = {},
+                                onPlayResult = {},
+                                onSongActionRequest = onSongActionRequest,
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchSongRemoteState.Error -> SearchRemoteSongStatus(
+                                message = "搜索失败，请稍后重试",
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchSongRemoteState.Content -> SearchResultsSongs(
+                                submittedQuery = state.submittedQuery.orEmpty(),
+                                results = remoteState.results,
+                                playerState = playerState,
+                                onPlayAll = {
+                                    searchPlaybackRequest(remoteState.results.songs, startIndex = 0)?.let { request ->
+                                        onPlayQueue(request.queue, request.startIndex)
+                                    }
+                                },
+                                onPlayResult = { index ->
+                                    dispatchCollectionSongRowPlayback(
+                                        collectionQueue = remoteState.results.songs.map(SearchSongResult::song),
+                                        selectedIndex = index,
+                                        playerState = playerState,
+                                        onPlayQueue = onPlayQueue,
+                                        onToggleCurrentSong = onPlayPause,
+                                    )
+                                },
+                                onSongActionRequest = onSongActionRequest,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
                 }
 
                 SearchResultCategory.Albums -> SearchResultsAlbums(

@@ -31,9 +31,13 @@ class SearchRemoteActionAndUiContractTest {
     @Test
     fun onlySongsUseRemoteRepository_otherSearchCategoriesRemainExplicitFake() {
         val screen = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
+        val owner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchSongStateOwner.kt").readText()
         val uiState = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchUiState.kt").readText()
 
-        assertTrue(screen.contains("defaultSearchRepository()"))
+        assertTrue(owner.contains("defaultSearchRepository()"))
+        assertTrue(screen.contains("viewModel()"))
+        assertTrue(screen.contains("ensureSubmittedQuery"))
+        assertFalse(screen.contains("songStateOwner.reset"))
         assertTrue(screen.contains("FakeSearchAlbumsData.resolve"))
         assertTrue(screen.contains("FakeSearchPlaylistsData.resolve"))
         assertTrue(screen.contains("FakeSearchVideosData.resolve"))
