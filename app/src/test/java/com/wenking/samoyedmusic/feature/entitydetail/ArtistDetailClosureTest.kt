@@ -7,7 +7,6 @@ import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.favorite.FakeFavoritesData
 import com.wenking.samoyedmusic.feature.localmusic.FakeLocalDownloadData
 import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
-import com.wenking.samoyedmusic.feature.search.FakeSearchData
 import com.wenking.samoyedmusic.feature.search.FakeSearchVideosData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,16 +80,13 @@ class ArtistDetailClosureTest {
     }
 
     @Test
-    fun videoAlbumAndSearchArtistLinksUseOnlyCanonicalArtistIdsAndOneSharedRoute() {
+    fun videoAndAlbumArtistLinksUseOnlyCanonicalArtistIdsAndOneSharedRoute() {
         val video = requireNotNull(FakeEntityDetailCatalog.video(FakeEntityDetailCatalog.VIDEO_NIGHT_TRAVEL))
         val videoArtist = requireNotNull(video.artistRef)
         val album = requireNotNull(FakeEntityDetailCatalog.album("album-mist-whisper"))
         val albumArtist = requireNotNull(album.artistRef)
-        val searchArtist = requireNotNull(
-            FakeSearchData.suggestions.first { it.id == "suggestion-artist-jay-chou" }.artistRef,
-        )
 
-        listOf(videoArtist, albumArtist, searchArtist).forEach { artistRef ->
+        listOf(videoArtist, albumArtist).forEach { artistRef ->
             val route = AppDestination.ArtistDetail.routeFor(artistRef.id)
             assertEquals(artistRef.id, AppDestination.ArtistDetail.artistIdFromRoute(route))
             assertEquals(artistRef.id, FakeEntityDetailCatalog.artist(artistRef.id)?.id)

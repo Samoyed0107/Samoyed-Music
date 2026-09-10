@@ -149,7 +149,10 @@ class SearchUiStateTest {
     @Test
     fun suggestionText_submitsDirectlyIntoResults() {
         val state = SearchUiState(initialQuery = "where")
-        val suggestionText = FakeSearchData.suggestionsFor("where").first().text
+        val suggestionText = SearchSuggestion(
+            id = "kugou-tip-0-local",
+            text = "Where I Stand",
+        ).text
 
         state.submitQuery(suggestionText)
 

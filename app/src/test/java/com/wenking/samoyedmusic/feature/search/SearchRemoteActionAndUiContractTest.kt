@@ -29,15 +29,24 @@ class SearchRemoteActionAndUiContractTest {
     }
 
     @Test
-    fun onlySongsUseRemoteRepository_otherSearchCategoriesRemainExplicitFake() {
+    fun songsAndSuggestionsUseSeparateRemoteOwners_otherResultCategoriesRemainExplicitFake() {
         val screen = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
         val owner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchSongStateOwner.kt").readText()
+        val suggestionOwner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchSuggestionStateOwner.kt").readText()
         val uiState = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchUiState.kt").readText()
 
         assertTrue(owner.contains("defaultSearchRepository()"))
-        assertTrue(screen.contains("viewModel()"))
+        assertTrue(suggestionOwner.contains("defaultSearchSuggestionRepository()"))
+        assertTrue(screen.contains("val songStateOwner: SearchSongStateOwner = viewModel()"))
+        assertTrue(screen.contains("val suggestionStateOwner: SearchSuggestionStateOwner = viewModel()"))
         assertTrue(screen.contains("ensureSubmittedQuery"))
+        assertTrue(screen.contains("suggestionStateOwner.updateInput(state.query, state.submittedQuery)"))
+        assertTrue(screen.contains("onSuggestionClick = { suggestion -> submitSelectedText(suggestion.text) }"))
+        assertFalse(screen.contains("suggestion.artistRef"))
         assertFalse(screen.contains("songStateOwner.reset"))
+        assertFalse(screen.contains("FakeSearchData"))
+        assertFalse(uiState.contains("FakeSearchData"))
+        assertFalse(uiState.contains("val suggestions:"))
         assertTrue(screen.contains("FakeSearchAlbumsData.resolve"))
         assertTrue(screen.contains("FakeSearchPlaylistsData.resolve"))
         assertTrue(screen.contains("FakeSearchVideosData.resolve"))

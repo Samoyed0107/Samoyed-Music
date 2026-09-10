@@ -68,11 +68,15 @@ fun SearchScreen(
 ) {
     val state = rememberSearchUiState()
     val songStateOwner: SearchSongStateOwner = viewModel()
+    val suggestionStateOwner: SearchSuggestionStateOwner = viewModel()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
     LaunchedEffect(state.submittedQuery) {
         state.submittedQuery?.let(songStateOwner::ensureSubmittedQuery)
+    }
+    LaunchedEffect(state.query, state.submittedQuery) {
+        suggestionStateOwner.updateInput(state.query, state.submittedQuery)
     }
     val submitSelectedText: (String) -> Unit = { selectedText ->
         if (state.submitQuery(selectedText)) {
@@ -111,14 +115,21 @@ fun SearchScreen(
                 modifier = Modifier.weight(1f),
             )
 
-            SearchContentState.Suggestions -> SearchSuggestionsContent(
-                query = state.query,
-                suggestions = state.suggestions,
-                onSuggestionClick = { suggestion ->
-                    suggestion.artistRef?.let(onArtistClick) ?: submitSelectedText(suggestion.text)
-                },
-                modifier = Modifier.weight(1f),
-            )
+            SearchContentState.Suggestions -> {
+                val remoteState = suggestionStateOwner.state.takeIf { suggestionState ->
+                    suggestionState.query == state.query.trim()
+                }
+                SearchSuggestionsContent(
+                    query = state.query.trim(),
+                    suggestions = (remoteState as? SearchSuggestionRemoteState.Content)
+                        ?.suggestions
+                        .orEmpty(),
+                    showEmptyState = remoteState is SearchSuggestionRemoteState.Empty ||
+                        remoteState is SearchSuggestionRemoteState.Failure,
+                    onSuggestionClick = { suggestion -> submitSelectedText(suggestion.text) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
             SearchContentState.Results -> when (state.selectedResultCategory) {
                 SearchResultCategory.Songs -> {
@@ -340,21 +351,26 @@ private fun RecentSearchRow(
 private fun SearchSuggestionsContent(
     query: String,
     suggestions: List<SearchSuggestion>,
+    showEmptyState: Boolean,
     onSuggestionClick: (SearchSuggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (suggestions.isEmpty()) {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(top = KcpSpacing.giant),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            Text(
-                text = "暂无相关搜索建议",
-                style = MaterialTheme.typography.bodyLarge,
-                color = KcpTheme.colors.textSecondary,
-            )
+        if (showEmptyState) {
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(top = KcpSpacing.giant),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Text(
+                    text = "暂无相关搜索建议",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = KcpTheme.colors.textSecondary,
+                )
+            }
+        } else {
+            Spacer(modifier = modifier.fillMaxWidth())
         }
     } else {
         LazyColumn(
