@@ -57,16 +57,23 @@ class KugouRemotePlaybackSourceRepositoryTest {
     }
 
     @Test
-    fun uriSelection_skipsInvalidPrimaryThenNormalizesKnownHttpCdnToHttps() = runBlocking {
-        val result = repository(
-            privilege = freePrivilege(emptyMap()),
-            source = source(
-                urls = listOf("not a uri", "http://fsandroid.kugou.com/path/song.mp3?x=1"),
-                backupUrls = listOf("https://backup.example/song.mp3"),
-            ),
-        ).resolve(request()) as RemotePlaybackSourceResult.Success
+    fun uriSelection_skipsInvalidPrimaryThenNormalizesAllVerifiedHttpCdnsToHttps() = runBlocking {
+        listOf(
+            "fsandroid.kugou.com",
+            "fsmobile.tx.kugou.com",
+            "fsandroid.tx.kugou.com",
+            "fsmobile.kugou.com",
+        ).forEach { host ->
+            val result = repository(
+                privilege = freePrivilege(emptyMap()),
+                source = source(
+                    urls = listOf("not a uri", "http://$host/path/song.mp3?x=1&quality=standard"),
+                    backupUrls = listOf("https://backup.example/song.mp3"),
+                ),
+            ).resolve(request()) as RemotePlaybackSourceResult.Success
 
-        assertEquals("https://fsandroid.kugou.com/path/song.mp3?x=1", result.source.uri)
+            assertEquals("https://$host/path/song.mp3?x=1&quality=standard", result.source.uri)
+        }
     }
 
     @Test
@@ -87,6 +94,34 @@ class KugouRemotePlaybackSourceRepositoryTest {
         ).resolve(request()) as RemotePlaybackSourceResult.Failure
 
         assertTrue(result.failure is RemotePlaybackSourceFailure.InvalidSource)
+    }
+
+    @Test
+    fun httpHostAllowlist_remainsExactAndRejectsLookalikesAndIpLiteral() = runBlocking {
+        listOf(
+            "unknown.kugou.com",
+            "fsandroid.tx.kugou.com.evil.example",
+            "fsmobile.kugou.com.evil.example",
+            "evil-fsandroid.tx.kugou.com",
+            "127.0.0.1",
+        ).forEach { host ->
+            val result = repository(
+                privilege = freePrivilege(emptyMap()),
+                source = source(urls = listOf("http://$host/path/song.mp3?x=1")),
+            ).resolve(request()) as RemotePlaybackSourceResult.Failure
+
+            assertTrue("Expected InvalidSource for HTTP host $host", result.failure is RemotePlaybackSourceFailure.InvalidSource)
+        }
+    }
+
+    @Test
+    fun httpHostAllowlist_matchingRemainsCaseInsensitive() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(emptyMap()),
+            source = source(urls = listOf("http://FSANDROID.TX.KUGOU.COM/path/song.mp3?x=1")),
+        ).resolve(request()) as RemotePlaybackSourceResult.Success
+
+        assertEquals("https://FSANDROID.TX.KUGOU.COM/path/song.mp3?x=1", result.source.uri)
     }
 
     @Test

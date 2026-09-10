@@ -237,6 +237,9 @@ internal class PlaybackPositionSampler(
     private val sample: () -> Unit,
 ) {
     private var pending: PlaybackSamplingHandle? = null
+    private var executing = false
+    private var active = false
+    private var generation = 0L
 
     init {
         require(intervalMs > 0L)
@@ -247,20 +250,35 @@ internal class PlaybackPositionSampler(
             stop()
             return
         }
-        if (pending == null) scheduleNext()
+        active = true
+        // The executing callback owns the next tick, including reentrant sample -> sync calls.
+        if (pending == null && !executing) scheduleNext()
     }
 
     fun stop() {
+        active = false
+        generation += 1
         pending?.cancel()
         pending = null
     }
 
     private fun scheduleNext() {
+        val scheduledGeneration = generation
         pending = scheduler.schedule(intervalMs) {
+            // A cancelled callback must not sample or clear a newer lifecycle's pending handle.
+            if (scheduledGeneration != generation || !active) return@schedule
             pending = null
-            if (!shouldSample()) return@schedule
-            sample()
-            if (shouldSample()) scheduleNext()
+            if (!shouldSample()) {
+                stop()
+                return@schedule
+            }
+            executing = true
+            try {
+                sample()
+            } finally {
+                executing = false
+            }
+            if (active) sync()
         }
     }
 }

@@ -343,6 +343,152 @@ class PlaybackConnectionCoreTest {
         assertEquals(0, scheduler.activeCount())
     }
 
+
+    @Test
+    fun `production sample sync reentrancy keeps one future tick for 1000 ticks`() {
+        val scheduler = RecordingSamplingScheduler()
+        var samples = 0
+        lateinit var sampler: PlaybackPositionSampler
+        sampler = PlaybackPositionSampler(350L, scheduler, { true }) {
+            samples += 1
+            repeat(3) { sampler.sync() }
+            assertEquals(0, scheduler.activeCount())
+        }
+
+        sampler.sync()
+        assertEquals(1, scheduler.activeCount())
+        repeat(1_000) { tick ->
+            repeat(3) { sampler.sync() }
+            assertEquals(1, scheduler.activeCount())
+            scheduler.runNext()
+            assertEquals(tick + 1, samples)
+            assertEquals(1, scheduler.activeCount())
+        }
+    }
+
+    @Test
+    fun `inactive sync inside sample leaves no future ticks`() {
+        val scheduler = RecordingSamplingScheduler()
+        var active = true
+        var samples = 0
+        lateinit var sampler: PlaybackPositionSampler
+        sampler = PlaybackPositionSampler(350L, scheduler, { active }) {
+            samples += 1
+            sampler.sync()
+            active = false
+            sampler.sync()
+        }
+
+        sampler.sync()
+        scheduler.runNext()
+        assertEquals(1, samples)
+        assertEquals(0, scheduler.activeCount())
+        scheduler.runNext()
+        assertEquals(1, samples)
+    }
+
+    @Test
+    fun `explicit stop inside sample cannot be undone by callback tail`() {
+        val scheduler = RecordingSamplingScheduler()
+        var samples = 0
+        lateinit var sampler: PlaybackPositionSampler
+        sampler = PlaybackPositionSampler(350L, scheduler, { true }) {
+            samples += 1
+            sampler.sync()
+            sampler.stop()
+        }
+
+        sampler.sync()
+        scheduler.runNext()
+        assertEquals(0, scheduler.activeCount())
+        scheduler.runNext()
+        assertEquals(1, samples)
+    }
+
+    @Test
+    fun `external stop fences cancelled callbacks and restart establishes one loop`() {
+        val scheduler = RecordingSamplingScheduler()
+        var samples = 0
+        lateinit var sampler: PlaybackPositionSampler
+        sampler = PlaybackPositionSampler(350L, scheduler, { true }) {
+            samples += 1
+            sampler.sync()
+        }
+
+        sampler.sync()
+        repeat(5) { scheduler.runNext() }
+        val stale = scheduler.nextBlock()
+        sampler.stop()
+        assertEquals(0, scheduler.activeCount())
+        stale()
+        scheduler.runNext()
+        assertEquals(5, samples)
+        assertEquals(0, scheduler.activeCount())
+
+        repeat(10) { sampler.sync() }
+        assertEquals(1, scheduler.activeCount())
+        stale()
+        assertEquals(5, samples)
+        assertEquals(1, scheduler.activeCount())
+        repeat(5) {
+            scheduler.runNext()
+            assertEquals(1, scheduler.activeCount())
+        }
+        assertEquals(10, samples)
+        sampler.stop()
+        assertEquals(0, scheduler.activeCount())
+    }
+
+    @Test
+    fun `release or disconnect conditions prevent stale sampling and external resync`() {
+        val scheduler = RecordingSamplingScheduler()
+        var connected = true
+        var released = false
+        var samples = 0
+        val sampler = PlaybackPositionSampler(350L, scheduler, { connected && !released }) {
+            samples += 1
+        }
+
+        sampler.sync()
+        val disconnectedTick = scheduler.nextBlock()
+        sampler.stop()
+        connected = false
+        disconnectedTick()
+        sampler.sync()
+        assertEquals(0, scheduler.activeCount())
+
+        connected = true
+        sampler.sync()
+        val releasedTick = scheduler.nextBlock()
+        sampler.stop()
+        released = true
+        releasedTick()
+        disconnectedTick()
+        sampler.sync()
+        assertEquals(0, scheduler.activeCount())
+        assertEquals(0, samples)
+    }
+
+    @Test
+    fun `stop and restart within sample defer one new loop until sample returns`() {
+        val scheduler = RecordingSamplingScheduler()
+        var samples = 0
+        lateinit var sampler: PlaybackPositionSampler
+        sampler = PlaybackPositionSampler(350L, scheduler, { true }) {
+            samples += 1
+            sampler.stop()
+            repeat(3) { sampler.sync() }
+            assertEquals(0, scheduler.activeCount())
+        }
+
+        sampler.sync()
+        repeat(10) {
+            scheduler.runNext()
+            assertEquals(it + 1, samples)
+            assertEquals(1, scheduler.activeCount())
+        }
+    }
+
     private fun router(surface: RecordingCommandSurface) = PlaybackControllerCommandRouter(
         stateProvider = ::stateForRouter,
         surface = surface,
@@ -479,9 +625,16 @@ class PlaybackConnectionCoreTest {
 
         fun activeCount(): Int = tasks.count { !it.cancelled }
 
+        fun nextBlock(): () -> Unit = tasks.first { !it.cancelled }.block
+
         fun runNext() {
-            val task = tasks.removeFirst()
-            if (!task.cancelled) task.block()
+            while (tasks.isNotEmpty()) {
+                val task = tasks.removeFirst()
+                if (!task.cancelled) {
+                    task.block()
+                    return
+                }
+            }
         }
     }
 }

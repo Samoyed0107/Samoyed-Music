@@ -108,6 +108,8 @@ internal fun selectKugouPlayableUri(candidates: List<String>): KugouUriSelection
 private val HTTPS_VERIFIED_KUGOU_CDN_HOSTS = setOf(
     "fsandroid.kugou.com",
     "fsmobile.tx.kugou.com",
+    "fsandroid.tx.kugou.com",
+    "fsmobile.kugou.com",
 )
 
 private fun normalizeKugouPlayableUri(raw: String): String? {
