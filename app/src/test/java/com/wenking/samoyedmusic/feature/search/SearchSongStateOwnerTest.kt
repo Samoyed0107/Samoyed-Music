@@ -102,14 +102,37 @@ class SearchSongStateOwnerTest {
             }
         }
         val owner = owner(repository)
+        val uiState = SearchUiState()
+        uiState.submitQuery("Q")
 
-        owner.ensureSubmittedQuery("Q")
+        owner.ensureSubmittedQuery(requireNotNull(uiState.submittedQuery))
         yield()
-        owner.retrySubmittedQuery("Q")
+        owner.retrySubmittedQuery(requireNotNull(uiState.submittedQuery))
         yield()
 
         assertEquals(2, repository.count)
         assertTrue(owner.state is SearchSongRemoteState.Content)
+        assertEquals(listOf("Q"), uiState.recentSearches.map(RecentSearch::text))
+    }
+
+    @Test
+    fun remoteContentEmptyAndErrorTransitions_doNotMutateRecentHistory() = runBlocking {
+        val uiState = SearchUiState()
+        uiState.submitQuery("Q")
+        val expectedHistory = uiState.recentSearches
+        val results = listOf<RemoteDataResult<SearchSongResults>>(
+            RemoteDataResult.Success(results("Q")),
+            RemoteDataResult.Success(SearchSongResults.Empty),
+            RemoteDataResult.Failure(RemoteDataError.Network),
+        )
+
+        results.forEach { remoteResult ->
+            val owner = owner(CountingRepository { remoteResult })
+            owner.ensureSubmittedQuery(requireNotNull(uiState.submittedQuery))
+            yield()
+
+            assertEquals(expectedHistory, uiState.recentSearches)
+        }
     }
 
     @Test

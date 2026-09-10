@@ -6,17 +6,6 @@ import org.junit.Test
 
 class FakeSearchDataTest {
     @Test
-    fun recentSearches_haveStableUniqueIdsAndNonblankText() {
-        val recentSearches = FakeSearchData.recentSearches
-
-        assertEquals((1..10).map { index -> "recent-%02d".format(index) }, recentSearches.map { it.id })
-        assertEquals(recentSearches.size, recentSearches.map { it.id }.distinct().size)
-        assertTrue(recentSearches.all { it.text.isNotBlank() })
-        assertEquals("where i stand", recentSearches.first().text)
-        assertEquals("成都", recentSearches.last().text)
-    }
-
-    @Test
     fun suggestions_haveStableUniqueIdsAndNonblankText() {
         val suggestions = FakeSearchData.suggestions
 

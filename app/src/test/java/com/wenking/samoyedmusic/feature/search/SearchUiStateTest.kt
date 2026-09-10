@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.search
 
+import androidx.compose.runtime.saveable.SaverScope
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,6 +8,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchUiStateTest {
+    @Test
+    fun initialHistory_isTruthfullyEmpty() {
+        assertTrue(SearchUiState().recentSearches.isEmpty())
+    }
+
+    @Test
+    fun submittedQueries_areNewestFirstAndDeduplicatedByTrimmedText() {
+        val state = SearchUiState()
+
+        assertTrue(state.submitQuery("  A  "))
+        assertEquals(listOf("A"), state.recentSearches.map(RecentSearch::text))
+
+        assertTrue(state.submitQuery("B"))
+        assertEquals(listOf("B", "A"), state.recentSearches.map(RecentSearch::text))
+
+        assertTrue(state.submitQuery(" A "))
+        assertEquals(listOf("A", "B"), state.recentSearches.map(RecentSearch::text))
+        assertEquals(listOf("A", "B"), state.recentSearches.map(RecentSearch::id))
+    }
+
     @Test
     fun stage1SongResultsDoNotExposeUnimplementedSortOrQualityFilters() {
         val source = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchResultsSongs.kt").readText()
@@ -94,6 +115,7 @@ class SearchUiStateTest {
         assertEquals(false, submitted)
         assertEquals(SearchContentState.Initial, state.contentState)
         assertEquals(null, state.submittedQuery)
+        assertTrue(state.recentSearches.isEmpty())
     }
 
     @Test
@@ -112,13 +134,16 @@ class SearchUiStateTest {
     @Test
     fun recentSearchText_submitsDirectlyIntoResults() {
         val state = SearchUiState()
-        val recentText = FakeSearchData.recentSearches.first().text
+        state.submitQuery("older")
+        state.clearQuery()
+        val recentText = state.recentSearches.single().text
 
         state.submitQuery(recentText)
 
         assertEquals(recentText, state.query)
         assertEquals(recentText, state.submittedQuery)
         assertEquals(SearchContentState.Results, state.contentState)
+        assertEquals(listOf(recentText), state.recentSearches.map(RecentSearch::text))
     }
 
     @Test
@@ -131,6 +156,47 @@ class SearchUiStateTest {
         assertEquals(suggestionText, state.query)
         assertEquals(suggestionText, state.submittedQuery)
         assertEquals(SearchContentState.Results, state.contentState)
+        assertEquals(listOf(suggestionText), state.recentSearches.map(RecentSearch::text))
+    }
+
+    @Test
+    fun saver_roundTripsArbitraryRealAndUnicodeHistoryWithoutFakeLookup() {
+        val state = SearchUiState()
+        state.submitQuery("arbitrary / real ? query")
+        state.submitQuery("  周杰伦  ")
+
+        val restored = roundTrip(state)
+
+        assertEquals(listOf("周杰伦", "arbitrary / real ? query"), restored.recentSearches.map(RecentSearch::text))
+        assertEquals(restored.recentSearches.map(RecentSearch::text), restored.recentSearches.map(RecentSearch::id))
+        assertEquals("周杰伦", restored.query)
+        assertEquals("周杰伦", restored.submittedQuery)
+    }
+
+    @Test
+    fun clearHistory_survivesSaverRoundTripWithoutDemoRepopulation() {
+        val state = SearchUiState()
+        state.submitQuery("A")
+        state.submitQuery("B")
+        state.clearRecentSearches()
+
+        val restored = roundTrip(state)
+
+        assertTrue(restored.recentSearches.isEmpty())
+        assertEquals("B", restored.submittedQuery)
+    }
+
+    @Test
+    fun restoringSubmittedQuery_doesNotRecordHistoryAgain() {
+        val state = SearchUiState()
+        state.submitQuery("Q")
+
+        val restored = roundTrip(state)
+
+        assertEquals("Q", restored.submittedQuery)
+        assertEquals(listOf("Q"), restored.recentSearches.map(RecentSearch::text))
+        repeat(3) { assertEquals("Q", restored.submittedQuery) }
+        assertEquals(listOf("Q"), restored.recentSearches.map(RecentSearch::text))
     }
 
     @Test
@@ -284,12 +350,23 @@ class SearchUiStateTest {
 
     @Test
     fun clearHistory_onlyMutatesRouteLocalHistory() {
-        val state = SearchUiState(initialQuery = "你")
+        val state = SearchUiState()
+        state.submitQuery("A")
+        state.submitQuery("B")
+        state.updateQuery("你")
 
         state.clearRecentSearches()
 
         assertTrue(state.recentSearches.isEmpty())
         assertEquals("你", state.query)
         assertEquals(SearchContentState.Suggestions, state.contentState)
+    }
+
+    private fun roundTrip(state: SearchUiState): SearchUiState {
+        val scope = object : SaverScope {
+            override fun canBeSaved(value: Any): Boolean = true
+        }
+        val saved = with(SearchUiState.Saver) { with(scope) { save(state) } }
+        return requireNotNull(SearchUiState.Saver.restore(requireNotNull(saved)))
     }
 }

@@ -28,7 +28,7 @@ class SearchUiState(
     initialQuery: String = "",
     initialSubmittedQuery: String? = null,
     initialSelectedResultCategory: SearchResultCategory = SearchResultCategory.Songs,
-    initialRecentSearches: List<RecentSearch> = FakeSearchData.recentSearches,
+    initialRecentSearches: List<RecentSearch> = emptyList(),
 ) {
     var query by mutableStateOf(initialQuery)
         private set
@@ -82,6 +82,8 @@ class SearchUiState(
         query = normalizedQuery
         submittedQuery = normalizedQuery
         selectedResultCategory = SearchResultCategory.Songs
+        recentSearches = listOf(recentSearch(normalizedQuery)) +
+            recentSearches.filterNot { recentSearch -> recentSearch.text == normalizedQuery }
         return true
     }
 
@@ -105,7 +107,7 @@ class SearchUiState(
                     state.submittedQuery.orEmpty(),
                     state.selectedResultCategory.name,
                 ).apply {
-                    addAll(state.recentSearches.map(RecentSearch::id))
+                    addAll(state.recentSearches.map(RecentSearch::text))
                 }
             },
             restore = { saved ->
@@ -117,9 +119,14 @@ class SearchUiState(
                             SearchResultCategory.entries.firstOrNull { it.name == categoryName }
                         }
                         ?: SearchResultCategory.Songs,
-                    initialRecentSearches = saved.drop(3).mapNotNull(FakeSearchData::recentSearch),
+                    initialRecentSearches = saved.drop(3).map { query -> recentSearch(query) },
                 )
             },
+        )
+
+        private fun recentSearch(query: String): RecentSearch = RecentSearch(
+            id = query,
+            text = query,
         )
     }
 }

@@ -17,19 +17,6 @@ data class SearchSuggestion(
 )
 
 object FakeSearchData {
-    val recentSearches = listOf(
-        RecentSearch(id = "recent-01", text = "where i stand"),
-        RecentSearch(id = "recent-02", text = "日落前告别"),
-        RecentSearch(id = "recent-03", text = "陈奕迅"),
-        RecentSearch(id = "recent-04", text = "Take Me Hand"),
-        RecentSearch(id = "recent-05", text = "secret base ～君がくれたもの～"),
-        RecentSearch(id = "recent-06", text = "unravel"),
-        RecentSearch(id = "recent-07", text = "回忆观影券"),
-        RecentSearch(id = "recent-08", text = "夜空中最亮的星"),
-        RecentSearch(id = "recent-09", text = "周杰伦"),
-        RecentSearch(id = "recent-10", text = "成都"),
-    )
-
     val suggestions = listOf(
         SearchSuggestion(id = "suggestion-you-01", text = "你"),
         SearchSuggestion(id = "suggestion-you-02", text = "你有没有真的爱过我"),
@@ -57,8 +44,6 @@ object FakeSearchData {
             artistRef = ArtistRef("favorite-artist-jay-chou", "周杰伦"),
         ),
     )
-
-    fun recentSearch(id: String): RecentSearch? = recentSearches.firstOrNull { it.id == id }
 
     fun suggestionsFor(query: String): List<SearchSuggestion> {
         if (query.isBlank()) return emptyList()
