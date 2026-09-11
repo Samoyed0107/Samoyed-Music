@@ -28,12 +28,8 @@ class SearchUiState(
     initialQuery: String = "",
     initialSubmittedQuery: String? = null,
     initialSelectedResultCategory: SearchResultCategory = SearchResultCategory.Songs,
-    initialRecentSearches: List<RecentSearch> = emptyList(),
 ) {
     var query by mutableStateOf(initialQuery)
-        private set
-
-    var recentSearches by mutableStateOf(initialRecentSearches.toList())
         private set
 
     var submittedQuery by mutableStateOf(initialSubmittedQuery)
@@ -68,10 +64,6 @@ class SearchUiState(
         selectedResultCategory = SearchResultCategory.Songs
     }
 
-    fun clearRecentSearches() {
-        recentSearches = emptyList()
-    }
-
     fun submitQuery(value: String = query): Boolean {
         val normalizedQuery = value.trim()
         if (normalizedQuery.isEmpty()) return false
@@ -79,8 +71,6 @@ class SearchUiState(
         query = normalizedQuery
         submittedQuery = normalizedQuery
         selectedResultCategory = SearchResultCategory.Songs
-        recentSearches = listOf(recentSearch(normalizedQuery)) +
-            recentSearches.filterNot { recentSearch -> recentSearch.text == normalizedQuery }
         return true
     }
 
@@ -103,9 +93,7 @@ class SearchUiState(
                     state.query,
                     state.submittedQuery.orEmpty(),
                     state.selectedResultCategory.name,
-                ).apply {
-                    addAll(state.recentSearches.map(RecentSearch::text))
-                }
+                )
             },
             restore = { saved ->
                 SearchUiState(
@@ -116,14 +104,8 @@ class SearchUiState(
                             SearchResultCategory.entries.firstOrNull { it.name == categoryName }
                         }
                         ?: SearchResultCategory.Songs,
-                    initialRecentSearches = saved.drop(3).map { query -> recentSearch(query) },
                 )
             },
-        )
-
-        private fun recentSearch(query: String): RecentSearch = RecentSearch(
-            id = query,
-            text = query,
         )
     }
 }

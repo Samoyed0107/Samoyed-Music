@@ -6,17 +6,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.wenking.samoyedmusic.core.design.KugouConceptTheme
+import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.playback.PlaybackConnectionViewModel
 
 class MainActivity : ComponentActivity() {
     private val playbackConnectionViewModel: PlaybackConnectionViewModel by viewModels()
+    private val searchHistoryStateOwner: SearchHistoryStateOwner by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             KugouConceptTheme {
-                SamoyedMusicApp(playerController = playbackConnectionViewModel.playerController)
+                SamoyedMusicApp(
+                    playerController = playbackConnectionViewModel.playerController,
+                    searchHistoryStateOwner = searchHistoryStateOwner,
+                )
             }
         }
     }

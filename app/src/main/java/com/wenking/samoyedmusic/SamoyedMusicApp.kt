@@ -45,6 +45,7 @@ import com.wenking.samoyedmusic.feature.entitydetail.FakeVideoPlaybackController
 import com.wenking.samoyedmusic.feature.favorite.FakeFavoritesData
 import com.wenking.samoyedmusic.feature.player.queue.PlaybackQueueOverlay
 import com.wenking.samoyedmusic.feature.player.rememberFakeFavoriteUiState
+import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.feature.songaction.SongAction
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
@@ -128,6 +129,7 @@ internal fun resolvePlayerMoreRequest(
 @Composable
 fun SamoyedMusicApp(
     playerController: PlayerController,
+    searchHistoryStateOwner: SearchHistoryStateOwner,
     onLoginRequested: (LoginRequest) -> Unit = {},
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
@@ -220,6 +222,7 @@ fun SamoyedMusicApp(
             ) { contentPadding ->
                 KcpNavHost(
                     navController = navController,
+                    searchHistoryStateOwner = searchHistoryStateOwner,
                     accountSessionState = accountSessionController.state,
                     playerState = playerState,
                     favoriteState = favoriteState,

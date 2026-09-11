@@ -58,6 +58,7 @@ import com.wenking.samoyedmusic.feature.profile.profilePublicPlaylists
 import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
 import com.wenking.samoyedmusic.feature.recent.RecentPlaybackScreen
 import com.wenking.samoyedmusic.feature.recent.defaultStage1RecentPlaybackHistoryState
+import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.feature.search.SearchScreen
 import com.wenking.samoyedmusic.feature.settings.*
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -68,6 +69,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 @Composable
 fun KcpNavHost(
     navController: NavHostController,
+    searchHistoryStateOwner: SearchHistoryStateOwner,
     accountSessionState: AccountSessionState,
     playerState: PlayerUiState,
     favoriteState: FakeFavoriteUiState,
@@ -260,6 +262,7 @@ fun KcpNavHost(
             SearchScreen(
                 onBack = navController::navigateUp,
                 onCancel = navController::navigateUp,
+                searchHistoryStateOwner = searchHistoryStateOwner,
                 playerState = playerState,
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,

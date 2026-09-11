@@ -213,13 +213,14 @@ class SearchSuggestionStateOwnerTest {
     @Test
     fun suggestionFailure_isLocalAndCannotEraseRetainedSongsOrHistory() = runTest {
         val uiState = SearchUiState(initialQuery = "A")
-        uiState.submitQuery()
+        val historyOwner = SearchHistoryStateOwner()
+        submitSearchQuery(uiState, historyOwner, uiState.query)
         val songRepository = CountingSongRepository()
         val songOwner = SearchSongStateOwner(repository = songRepository, requestScope = this)
         songOwner.ensureSubmittedQuery("A")
         runCurrent()
         val retainedSongs = songOwner.state
-        val retainedHistory = uiState.recentSearches
+        val retainedHistory = historyOwner.recentSearches
 
         uiState.updateQuery("AB")
         val suggestionOwner = owner(
@@ -231,24 +232,25 @@ class SearchSuggestionStateOwnerTest {
 
         assertEquals(SearchSuggestionRemoteState.Failure("AB", RemoteDataError.Network), suggestionOwner.state)
         assertEquals(retainedSongs, songOwner.state)
-        assertEquals(retainedHistory, uiState.recentSearches)
+        assertEquals(retainedHistory, historyOwner.recentSearches)
     }
 
     @Test
     fun genericSuggestionSelection_usesSingleNormalSubmitHistoryAndSongEnsureBoundary() = runTest {
         val uiState = SearchUiState(initialQuery = "周")
+        val historyOwner = SearchHistoryStateOwner()
         val selected = SearchSuggestion(id = "kugou-tip-0-local", text = "周杰伦")
         val songRepository = CountingSongRepository()
         val songOwner = SearchSongStateOwner(repository = songRepository, requestScope = this)
 
-        assertTrue(uiState.submitQuery(selected.text))
+        assertTrue(submitSearchQuery(uiState, historyOwner, selected.text))
         songOwner.ensureSubmittedQuery(requireNotNull(uiState.submittedQuery))
         runCurrent()
         songOwner.ensureSubmittedQuery(requireNotNull(uiState.submittedQuery))
         runCurrent()
 
         assertEquals("周杰伦", uiState.submittedQuery)
-        assertEquals(listOf("周杰伦"), uiState.recentSearches.map(RecentSearch::text))
+        assertEquals(listOf("周杰伦"), historyOwner.recentSearches.map(RecentSearch::text))
         assertEquals(listOf("周杰伦"), songRepository.queries)
     }
 

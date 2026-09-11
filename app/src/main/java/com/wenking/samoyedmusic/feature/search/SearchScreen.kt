@@ -56,6 +56,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 fun SearchScreen(
     onBack: () -> Unit,
     onCancel: () -> Unit,
+    searchHistoryStateOwner: SearchHistoryStateOwner,
     playerState: PlayerUiState,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
@@ -79,7 +80,7 @@ fun SearchScreen(
         suggestionStateOwner.updateInput(state.query, state.submittedQuery)
     }
     val submitSelectedText: (String) -> Unit = { selectedText ->
-        if (state.submitQuery(selectedText)) {
+        if (submitSearchQuery(state, searchHistoryStateOwner, selectedText)) {
             focusManager.clearFocus()
             keyboardController?.hide()
         }
@@ -91,7 +92,7 @@ fun SearchScreen(
         onClearQuery = state::clearQuery,
         onBack = onBack,
         onCancel = onCancel,
-        onSubmit = state::submitQuery,
+        onSubmit = submitSelectedText,
         resultTabs = if (isShowingResults) {
             {
                 SearchResultTabs(
@@ -109,8 +110,8 @@ fun SearchScreen(
     ) {
         when (state.contentState) {
             SearchContentState.Initial -> SearchInitialContent(
-                recentSearches = state.recentSearches,
-                onClearHistory = state::clearRecentSearches,
+                recentSearches = searchHistoryStateOwner.recentSearches,
+                onClearHistory = searchHistoryStateOwner::clear,
                 onRecentSearchClick = submitSelectedText,
                 modifier = Modifier.weight(1f),
             )
