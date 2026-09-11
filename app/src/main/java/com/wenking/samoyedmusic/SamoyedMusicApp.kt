@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -21,6 +23,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventHandler
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.core.navigation.KcpNavHost
@@ -91,6 +97,46 @@ internal fun enqueueSongActionNext(
     )
 }
 
+internal class QueueModalBackHandler(
+    onDismissQueue: () -> Unit,
+) : NavigationEventHandler<NavigationEventInfo.None>(
+    initialInfo = NavigationEventInfo.None,
+    isBackEnabled = false,
+) {
+    private var onDismissQueue = onDismissQueue
+
+    fun update(enabled: Boolean, onDismissQueue: () -> Unit) {
+        this.onDismissQueue = onDismissQueue
+        isBackEnabled = enabled
+    }
+
+    override fun onBackCompleted() {
+        onDismissQueue()
+    }
+}
+
+@Composable
+private fun QueueModalBackAuthority(
+    enabled: Boolean,
+    onDismissQueue: () -> Unit,
+) {
+    val owner = checkNotNull(LocalNavigationEventDispatcherOwner.current) {
+        "SamoyedMusicApp requires a NavigationEventDispatcherOwner"
+    }
+    val handler = remember(owner) { QueueModalBackHandler(onDismissQueue) }
+
+    SideEffect {
+        handler.update(enabled = enabled, onDismissQueue = onDismissQueue)
+    }
+    DisposableEffect(owner, handler) {
+        owner.navigationEventDispatcher.addHandler(
+            handler = handler,
+            priority = NavigationEventDispatcher.PRIORITY_OVERLAY,
+        )
+        onDispose { handler.remove() }
+    }
+}
+
 internal fun resolvePlayerMoreRequest(
     playerState: PlayerUiState,
     downloadLibrary: Stage1DownloadLibraryState,
@@ -143,6 +189,10 @@ fun SamoyedMusicApp(
     }
     val playerState = playerController.state
     var isQueueOpen by rememberSaveable { mutableStateOf(false) }
+    QueueModalBackAuthority(
+        enabled = isQueueOpen,
+        onDismissQueue = { isQueueOpen = false },
+    )
     val openQueue: () -> Unit = {
         isQueueOpen = true
         onQueueRequested()

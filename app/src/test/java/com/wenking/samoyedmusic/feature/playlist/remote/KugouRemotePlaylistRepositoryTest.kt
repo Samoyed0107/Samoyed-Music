@@ -35,6 +35,7 @@ class KugouRemotePlaylistRepositoryTest {
         assertEquals(listOf("A", "B"), detail.tracks.map(Song::title))
         assertEquals(PlaylistOrigin.RemoteCatalog, detail.playlist.origin)
         assertEquals(PlaylistWriteOwnership.ReadOnly, detail.playlist.writeOwnership)
+        assertNull(detail.artworkUrl)
         assertFalse(playlistCollectionCapabilities(detail.playlist).canRemoveFromSource)
         assertEquals(detail.tracks, detail.playAllSelection.queue)
         assertEquals(1, detail.playbackSelectionForIndex(1)?.startIndex)
@@ -220,6 +221,26 @@ class KugouRemotePlaylistRepositoryTest {
         assertEquals(PlaylistWriteOwnership.ReadOnly, detail.playlist.writeOwnership)
     }
 
+    @Test
+    fun providerDetailArtworkIsRetainedWithoutChangingCanonicalPlaylistIdentity() = runBlocking {
+        val expectedArtwork = "https://imge.kugou.com/stdmusic/400/list.jpg"
+        val repository = KugouRemotePlaylistRepository(
+            detailDataSource = KugouPlaylistDetailDataSource {
+                RemoteDataResult.Success(detail(detailCount = 1, artworkUrl = expectedArtwork))
+            },
+            tracksDataSource = KugouPlaylistTracksDataSource { _, _, _ ->
+                RemoteDataResult.Success(page(0, total = 1, raw = 1, songs = listOf(song("A"))))
+            },
+        )
+
+        val loaded = (repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success).value
+
+        assertEquals(canonicalPlaylistId(), loaded.id)
+        assertEquals(expectedArtwork, loaded.artworkUrl)
+        assertEquals(PlaylistOrigin.RemoteCatalog, loaded.playlist.origin)
+        assertEquals(PlaylistWriteOwnership.ReadOnly, loaded.playlist.writeOwnership)
+    }
+
     private fun repository(
         detailCount: Int = 32,
         pages: Map<Int, KugouPlaylistTrackPage>,
@@ -236,11 +257,14 @@ class KugouRemotePlaylistRepositoryTest {
     private fun detailSource(detailCount: Int = 32): KugouPlaylistDetailDataSource =
         KugouPlaylistDetailDataSource { RemoteDataResult.Success(detail(detailCount)) }
 
-    private fun detail(detailCount: Int = 32) = KugouPlaylistDetailEvidence(
+    private fun detail(
+        detailCount: Int = 32,
+        artworkUrl: String? = null,
+    ) = KugouPlaylistDetailEvidence(
         nativeId = NATIVE_ID,
         title = "Remote playlist",
         description = null,
-        artworkUrl = null,
+        artworkUrl = artworkUrl,
         detailCount = detailCount,
         creatorName = "Provider Owner",
         creatorId = "provider-user-42",

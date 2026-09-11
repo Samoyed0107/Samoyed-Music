@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.playlist
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 internal sealed interface PlaylistDetailRouteSource {
     data class Owned(val detail: PlaylistDetail) : PlaylistDetailRouteSource
     data class Remote(val canonicalPlaylistId: String) : PlaylistDetailRouteSource
@@ -24,4 +26,15 @@ internal fun resolvePlaylistDetailRouteSource(
     return FakePlaylistDetailData.detail(playlistId)
         ?.let(PlaylistDetailRouteSource::DeferredFake)
         ?: PlaylistDetailRouteSource.Missing
+}
+
+internal fun PlaylistDetail.withTrustedArtworkHint(rawArtworkUrl: String?): PlaylistDetail {
+    if (artworkUrl != null) return this
+    val url = rawArtworkUrl
+        ?.trim()
+        ?.takeIf(String::isNotEmpty)
+        ?.toHttpUrlOrNull()
+        ?.takeIf { it.isHttps }
+        ?: return this
+    return copy(artworkUrl = url.toString())
 }

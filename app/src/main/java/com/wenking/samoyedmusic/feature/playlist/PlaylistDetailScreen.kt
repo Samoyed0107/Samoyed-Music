@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
+import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistOrigin
@@ -60,6 +61,7 @@ import com.wenking.samoyedmusic.feature.library.components.collectionPickerPrese
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.filterCollectionSearchItems
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
+import com.wenking.samoyedmusic.feature.library.components.songIndexColumnWidthForTotal
 import com.wenking.samoyedmusic.feature.library.components.sortCollectionItems
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
@@ -95,6 +97,9 @@ fun PlaylistDetailScreen(
     val sortOptions = remember(detail.id) { playlistSortOptions(detail.tracks) }
     val selectionPolicy = remember(detail.id) { playlistSelectionPolicy(detail.playlist) }
     val displayedTracks = detail.tracks
+    val playlistIndexWidth = remember(detail.sourceTrackCount, displayedTracks.size) {
+        songIndexColumnWidthForTotal(maxOf(detail.sourceTrackCount, displayedTracks.size))
+    }
     var searchState by remember(detail.id) { mutableStateOf(CollectionSearchState()) }
     var sortState by remember(detail.id) { mutableStateOf(CollectionSortState.create(sortOptions)) }
     var sortPickerOpen by remember(detail.id) { mutableStateOf(false) }
@@ -228,7 +233,7 @@ fun PlaylistDetailScreen(
                         )
                     }
                     }
-                    CanonicalCollectionSongTableHeader()
+                    CanonicalCollectionSongTableHeader(indexWidth = playlistIndexWidth)
                     }
                 }
                 if (searchResults.isExplicitNoResult) {
@@ -244,7 +249,8 @@ fun PlaylistDetailScreen(
                             val collectionIndex = row.queueIndex
                             val current = playerState.currentSong?.id == track.id
                             LibrarySongRow(
-                                rowNumber = collectionIndex + 1,
+                                rowNumber = playlistDisplayedIndex(collectionIndex),
+                                indexWidth = playlistIndexWidth,
                                 title = track.title,
                                 isCurrentSong = current,
                                 isPlaying = current && playerState.isPlaying,
@@ -301,6 +307,7 @@ fun PlaylistDetailScreen(
                                         identity = track.id,
                                         title = track.title,
                                         size = LibraryDensity.songArtworkSize,
+                                        cornerRadius = KcpRadii.sm,
                                         artworkUrl = track.artworkUrl,
                                         neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
                                     )

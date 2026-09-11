@@ -51,6 +51,11 @@ data class PlaylistTrackRow(
     val occurrenceKey: String,
 )
 
+internal fun playlistDisplayedIndex(queueIndex: Int): Int {
+    require(queueIndex >= 0) { "Playlist queue index must be non-negative" }
+    return queueIndex + 1
+}
+
 data class PlaylistInteractionState(
     val surface: PlaylistInteractionSurface = PlaylistInteractionSurface.None,
     val downloadRequest: PlaylistDownloadRequest? = null,

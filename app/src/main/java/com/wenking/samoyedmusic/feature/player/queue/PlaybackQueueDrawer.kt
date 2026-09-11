@@ -1,6 +1,5 @@
 package com.wenking.samoyedmusic.feature.player.queue
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -77,8 +76,6 @@ fun PlaybackQueueOverlay(
     onPlaybackModeSelected: (PlaybackMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler(enabled = isOpen, onBack = onDismiss)
-
     AnimatedVisibility(
         visible = isOpen,
         enter = fadeIn(),

@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import coil3.compose.AsyncImage
 import java.util.Locale
 
@@ -43,7 +42,7 @@ import java.util.Locale
 internal fun SearchResultsPlaylists(
     submittedQuery: String,
     results: List<SearchPlaylistResult>,
-    onPlaylistClick: (PlaylistSummary) -> Unit,
+    onPlaylistClick: (SearchPlaylistResult) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (results.isEmpty()) {
@@ -78,7 +77,7 @@ internal fun SearchResultsPlaylists(
             ) { result ->
                 SearchPlaylistCard(
                     result = result,
-                    onClick = { onPlaylistClick(result.playlist) },
+                    onClick = { onPlaylistClick(result) },
                 )
             }
         }

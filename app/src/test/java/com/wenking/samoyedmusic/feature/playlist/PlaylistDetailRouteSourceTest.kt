@@ -4,6 +4,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,5 +64,37 @@ class PlaylistDetailRouteSourceTest {
         val fakeId = com.wenking.samoyedmusic.core.model.FakePlaylistCatalog.discoverRecommendations.first().id
 
         assertTrue(resolvePlaylistDetailRouteSource(fakeId, library) is PlaylistDetailRouteSource.DeferredFake)
+    }
+
+    @Test
+    fun trustedArtworkHintFillsOnlyMissingArtworkAndPreservesPlaylistIdentity() {
+        val source = requireNotNull(
+            FakePlaylistDetailData.detail(
+                com.wenking.samoyedmusic.core.model.FakePlaylistCatalog.discoverRecommendations.first().id,
+            ),
+        )
+        val withoutArtwork = source.copy(artworkUrl = null)
+        val hinted = withoutArtwork.withTrustedArtworkHint("https://c1.kgimg.com/custom/150/cover.jpg")
+
+        assertEquals(withoutArtwork.id, hinted.id)
+        assertEquals("https://c1.kgimg.com/custom/150/cover.jpg", hinted.artworkUrl)
+    }
+
+    @Test
+    fun providerArtworkWinsAndUnsafeHintsFailClosed() {
+        val source = requireNotNull(
+            FakePlaylistDetailData.detail(
+                com.wenking.samoyedmusic.core.model.FakePlaylistCatalog.discoverRecommendations.first().id,
+            ),
+        )
+        val providerArtwork = source.copy(artworkUrl = "https://imge.kugou.com/stdmusic/400/provider.jpg")
+        assertEquals(
+            providerArtwork.artworkUrl,
+            providerArtwork.withTrustedArtworkHint("https://c1.kgimg.com/search.jpg").artworkUrl,
+        )
+
+        val withoutArtwork = source.copy(artworkUrl = null)
+        assertNull(withoutArtwork.withTrustedArtworkHint("http://c1.kgimg.com/cover.jpg").artworkUrl)
+        assertNull(withoutArtwork.withTrustedArtworkHint("not-a-url").artworkUrl)
     }
 }

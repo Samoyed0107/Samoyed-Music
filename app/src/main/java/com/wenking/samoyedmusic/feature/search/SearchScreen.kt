@@ -45,7 +45,6 @@ import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
@@ -64,7 +63,7 @@ fun SearchScreen(
     onVideoClick: (String) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
     onAlbumClick: (SearchAlbumResult) -> Unit,
-    onPlaylistClick: (PlaylistSummary) -> Unit,
+    onPlaylistClick: (SearchPlaylistResult) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state = rememberSearchUiState()

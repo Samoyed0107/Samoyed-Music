@@ -95,6 +95,36 @@ class LibrarySongRowGrammarTest {
     }
 
     @Test
+    fun indexWidthGrowsOnlyWhenAnotherDigitIsRequired() {
+        val width9 = songIndexColumnWidthForTotal(9)
+        val width99 = songIndexColumnWidthForTotal(99)
+        val width100 = songIndexColumnWidthForTotal(100)
+        val width154 = songIndexColumnWidthForTotal(154)
+        val width1000 = songIndexColumnWidthForTotal(1000)
+
+        assertEquals(LibraryDensity.indexColumnWidth, width9)
+        assertEquals(width9, width99)
+        assertTrue(width100 > width99)
+        assertEquals(width100, width154)
+        assertTrue(width1000 > width154)
+    }
+
+    @Test
+    fun indexCellContractIsSingleLineAndRightAligned() {
+        val table = source("library/components/LibrarySongTable.kt")
+        val indexCell = section(
+            table,
+            "text = rowNumber.toString(),",
+            "Row(\n                    modifier = Modifier",
+        )
+
+        assertTrue(indexCell.contains("maxLines = 1"))
+        assertTrue(indexCell.contains("softWrap = false"))
+        assertTrue(indexCell.contains("textAlign = TextAlign.End"))
+        assertTrue(table.contains("contentAlignment = Alignment.CenterEnd"))
+    }
+
+    @Test
     fun favoritesCategoriesEachHaveOnePrimaryVerticalScrollOwner() {
         val screen = source("favorite/FavoritesScreen.kt")
         val browse = source("favorite/FavoritesBrowseContent.kt")

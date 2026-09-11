@@ -36,7 +36,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpRadii
@@ -68,6 +70,12 @@ object CanonicalSongColumnMetrics {
     const val qualityWeight = .72f
     const val durationWeight = .72f
     val actionWidth = LibraryDensity.actionsColumnWidth
+}
+
+fun songIndexColumnWidthForTotal(totalCount: Int): Dp {
+    val digitCount = totalCount.coerceAtLeast(1).toString().length
+    val extraDigits = (digitCount - 2).coerceAtLeast(0)
+    return LibraryDensity.indexColumnWidth + (extraDigits * 10).dp
 }
 
 enum class CanonicalSongColumnMode { Narrow, Expanded }
@@ -163,17 +171,25 @@ fun LibrarySongTableHeader(
 }
 
 @Composable
-fun CanonicalCollectionSongTableHeader(modifier: Modifier = Modifier) {
-    ResponsiveCanonicalCollectionSongTableHeader(canonicalExpandedSongColumnPolicy, modifier)
+fun CanonicalCollectionSongTableHeader(
+    modifier: Modifier = Modifier,
+    indexWidth: Dp = CanonicalSongColumnMetrics.indexWidth,
+) {
+    ResponsiveCanonicalCollectionSongTableHeader(
+        policy = canonicalExpandedSongColumnPolicy,
+        modifier = modifier,
+        indexWidth = indexWidth,
+    )
 }
 
 @Composable
 fun ResponsiveCanonicalCollectionSongTableHeader(
     policy: CanonicalSongColumnPolicy,
     modifier: Modifier = Modifier,
+    indexWidth: Dp = CanonicalSongColumnMetrics.indexWidth,
 ) {
     LibrarySongTableHeader(modifier) {
-        LibraryTableHeaderCell("#", Modifier.width(CanonicalSongColumnMetrics.indexWidth))
+        LibraryTableHeaderCell("#", Modifier.width(indexWidth))
         LibraryTableHeaderCell("歌曲", Modifier.weight(CanonicalSongColumnMetrics.titleWeight))
         if (policy.showArtistColumn) {
             LibraryTableHeaderCell("歌手", Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
@@ -242,6 +258,7 @@ fun LibrarySongRow(
     titleContent: (@Composable RowScope.() -> Unit)? = null,
     titleTrailing: @Composable RowScope.() -> Unit = {},
     metadata: @Composable RowScope.() -> Unit = {},
+    indexWidth: Dp = CanonicalSongColumnMetrics.indexWidth,
 ) {
     val callbacks = LibrarySongRowCallbacks(
         onPlayback = onRowPlayback,
@@ -294,9 +311,9 @@ fun LibrarySongRow(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(LibraryDensity.indexColumnWidth)
+                        .width(indexWidth)
                         .padding(horizontal = KcpSpacing.xs),
-                    contentAlignment = Alignment.CenterStart,
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
                     if (selection != null) {
                         LibrarySelectionMark(
@@ -312,8 +329,12 @@ fun LibrarySongRow(
                     } else {
                         Text(
                             text = rowNumber.toString(),
+                            modifier = Modifier.fillMaxWidth(),
                             style = MaterialTheme.typography.bodyMedium,
                             color = KcpTheme.colors.textSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            textAlign = TextAlign.End,
                         )
                     }
                 }
@@ -370,7 +391,7 @@ fun LibrarySongRow(
             }
         }
         HorizontalDivider(
-            modifier = Modifier.padding(start = LibraryDensity.indexColumnWidth + KcpSpacing.xs),
+            modifier = Modifier.padding(start = indexWidth + KcpSpacing.xs),
             color = KcpTheme.colors.divider.copy(alpha = 0.45f),
             thickness = 0.5.dp,
         )

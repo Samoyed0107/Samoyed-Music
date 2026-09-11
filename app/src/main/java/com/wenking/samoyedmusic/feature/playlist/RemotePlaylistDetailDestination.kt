@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 internal fun RemotePlaylistDetailDestination(
     canonicalPlaylistId: String,
     onBack: () -> Unit,
+    artworkUrlHint: String? = null,
     modifier: Modifier = Modifier,
     stateOwner: RemotePlaylistStateOwner = viewModel(),
     content: @Composable (PlaylistDetail) -> Unit,
@@ -38,7 +39,7 @@ internal fun RemotePlaylistDetailDestination(
             onBack = onBack,
             modifier = modifier,
         )
-        is RemotePlaylistState.Content -> content(state.detail)
+        is RemotePlaylistState.Content -> content(state.detail.withTrustedArtworkHint(artworkUrlHint))
         is RemotePlaylistState.Empty -> RemotePlaylistStatus(
             message = "这个歌单暂时没有歌曲。",
             onBack = onBack,

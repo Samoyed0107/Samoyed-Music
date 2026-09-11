@@ -5,6 +5,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -119,6 +120,7 @@ fun KcpNavHost(
     val messageCenterState = remember { Stage1MessageCenterState() }
     val listeningRankState = remember { Stage1ListeningRankState() }
     val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
+    val remotePlaylistArtworkHints = remember { mutableStateMapOf<String, String>() }
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
     val discoverPlaylistRecommendationStateOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
@@ -289,8 +291,11 @@ fun KcpNavHost(
                 onAlbumClick = { album ->
                     navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
                 },
-                onPlaylistClick = { playlist ->
-                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                onPlaylistClick = { result ->
+                    result.artworkUrl?.let { artworkUrl ->
+                        remotePlaylistArtworkHints[result.playlist.id] = artworkUrl
+                    }
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(result.playlist.id))
                 },
             )
         }
@@ -594,6 +599,7 @@ fun KcpNavHost(
                 is PlaylistDetailRouteSource.Remote -> RemotePlaylistDetailDestination(
                     canonicalPlaylistId = source.canonicalPlaylistId,
                     onBack = navController::navigateUp,
+                    artworkUrlHint = remotePlaylistArtworkHints[source.canonicalPlaylistId],
                     content = playlistContent,
                 )
                 PlaylistDetailRouteSource.Missing -> MySecondaryPlaceholderScreen(

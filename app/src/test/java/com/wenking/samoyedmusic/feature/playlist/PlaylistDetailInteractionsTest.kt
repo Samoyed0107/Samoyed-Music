@@ -44,6 +44,32 @@ class PlaylistDetailInteractionsTest {
     }
 
     @Test
+    fun displayedPlaylistIndexIsExactOneBasedPositionWithoutClamping() {
+        assertEquals(1, playlistDisplayedIndex(0))
+        assertEquals(9, playlistDisplayedIndex(8))
+        assertEquals(10, playlistDisplayedIndex(9))
+        assertEquals(99, playlistDisplayedIndex(98))
+        assertEquals(100, playlistDisplayedIndex(99))
+        assertEquals(154, playlistDisplayedIndex(153))
+        assertEquals(1000, playlistDisplayedIndex(999))
+    }
+
+    @Test
+    fun playlistTrackArtworkUsesRoundedSquareWhileCreatorAvatarRemainsCircular() {
+        val screen = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/playlist/PlaylistDetailScreen.kt",
+        ).readText()
+        val visuals = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/playlist/PlaylistDetailVisuals.kt",
+        ).readText()
+
+        val trackArtwork = screen.substringAfter("PlaylistArtwork(\n                                        identity = track.id")
+            .substringBefore("titleContent = {")
+        assertTrue(trackArtwork.contains("cornerRadius = KcpRadii.sm"))
+        assertTrue(visuals.substringAfter("private fun CreatorArtwork(").contains(".clip(CircleShape)"))
+    }
+
+    @Test
     fun playlistSortOptionsUseCanonicalOwnedMatrixAndFutureOnlyCustomSort() {
         val options = playlistSortOptions(detail.tracks)
         assertEquals(
