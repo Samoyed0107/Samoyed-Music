@@ -70,6 +70,7 @@ fun SearchScreen(
     val state = rememberSearchUiState()
     val songStateOwner: SearchSongStateOwner = viewModel()
     val albumStateOwner: SearchAlbumStateOwner = viewModel()
+    val playlistStateOwner: SearchPlaylistStateOwner = viewModel()
     val suggestionStateOwner: SearchSuggestionStateOwner = viewModel()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -79,9 +80,15 @@ fun SearchScreen(
     }
     LaunchedEffect(state.submittedQuery, state.selectedResultCategory) {
         albumStateOwner.acceptSubmittedQuery(state.submittedQuery)
-        state.submittedQuery
-            ?.takeIf { state.selectedResultCategory == SearchResultCategory.Albums }
-            ?.let(albumStateOwner::ensureSubmittedQuery)
+        playlistStateOwner.acceptSubmittedQuery(state.submittedQuery)
+        state.submittedQuery?.let { submittedQuery ->
+            when (state.selectedResultCategory) {
+                SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedQuery(submittedQuery)
+                SearchResultCategory.Playlists -> playlistStateOwner.ensureSubmittedQuery(submittedQuery)
+                SearchResultCategory.Songs,
+                SearchResultCategory.Videos -> Unit
+            }
+        }
     }
     LaunchedEffect(state.query, state.submittedQuery) {
         suggestionStateOwner.updateInput(state.query, state.submittedQuery)
@@ -242,12 +249,48 @@ fun SearchScreen(
                     }
                 }
 
-                SearchResultCategory.Playlists -> SearchResultsPlaylists(
-                    submittedQuery = state.submittedQuery.orEmpty(),
-                    results = FakeSearchPlaylistsData.resolve(state.submittedQuery.orEmpty()),
-                    onPlaylistClick = onPlaylistClick,
-                    modifier = Modifier.weight(1f),
-                )
+                SearchResultCategory.Playlists -> {
+                    val submittedQuery = state.submittedQuery.orEmpty()
+                    val remoteState = playlistStateOwner.state
+                    if (remoteState.query != null && remoteState.query != submittedQuery) {
+                        SearchRemotePlaylistStatus(
+                            message = "正在搜索歌单…",
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        when (remoteState) {
+                            SearchPlaylistRemoteState.Idle -> SearchRemotePlaylistStatus(
+                                message = "正在搜索歌单…",
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchPlaylistRemoteState.Loading -> SearchRemotePlaylistStatus(
+                                message = "正在搜索歌单…",
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchPlaylistRemoteState.Empty -> SearchResultsPlaylists(
+                                submittedQuery = submittedQuery,
+                                results = emptyList(),
+                                onPlaylistClick = onPlaylistClick,
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchPlaylistRemoteState.Error -> SearchRemotePlaylistStatus(
+                                message = "歌单搜索失败，请稍后重试",
+                                onRetry = { playlistStateOwner.retrySubmittedQuery(submittedQuery) },
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchPlaylistRemoteState.Content -> SearchResultsPlaylists(
+                                submittedQuery = submittedQuery,
+                                results = remoteState.results.playlists,
+                                onPlaylistClick = onPlaylistClick,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
 
                 SearchResultCategory.Videos -> SearchResultsVideos(
                     submittedQuery = state.submittedQuery.orEmpty(),
@@ -279,6 +322,31 @@ private fun SearchRemoteSongStatus(
 
 @Composable
 private fun SearchRemoteAlbumStatus(
+    message: String,
+    onRetry: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textSecondary,
+            )
+            onRetry?.let { retry ->
+                TextButton(onClick = retry) {
+                    Text("重试")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchRemotePlaylistStatus(
     message: String,
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,

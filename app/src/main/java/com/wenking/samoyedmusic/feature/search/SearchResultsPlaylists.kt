@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -35,6 +36,7 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
+import coil3.compose.AsyncImage
 import java.util.Locale
 
 @Composable
@@ -89,7 +91,6 @@ private fun SearchPlaylistCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val songCount = result.playlist.songCount ?: 0
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -97,7 +98,10 @@ private fun SearchPlaylistCard(
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
-                contentDescription = "打开歌单${result.playlist.title}，$songCount 首"
+                contentDescription = buildString {
+                    append("打开歌单").append(result.playlist.title)
+                    result.playlist.songCount?.let { append("，").append(it).append(" 首") }
+                }
             },
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
@@ -106,10 +110,18 @@ private fun SearchPlaylistCard(
                 .fillMaxWidth()
                 .aspectRatio(1.22f),
         ) {
-            SearchResultArtwork(
-                identity = result.artworkIdentity,
-                modifier = Modifier.fillMaxSize(),
-            )
+            if (result.artworkUrl != null || result.artworkIdentity == null) {
+                SearchRemotePlaylistArtwork(
+                    title = result.playlist.title,
+                    artworkUrl = result.artworkUrl,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                SearchResultArtwork(
+                    identity = result.artworkIdentity,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
         Text(
             text = result.playlist.title,
@@ -120,31 +132,61 @@ private fun SearchPlaylistCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(KcpTheme.colors.accentSoft),
-            )
+        result.creator?.let { creator ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(KcpTheme.colors.accentSoft),
+                )
+                Text(
+                    text = creator,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KcpTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        val metadata = listOfNotNull(
+            result.playlist.songCount?.let { "$it 首" },
+            result.playCount?.let { "${formatPlaylistPlayCount(it)}播放" },
+        ).joinToString(" · ")
+        metadata.takeIf(String::isNotEmpty)?.let { value ->
             Text(
-                text = result.creator,
+                text = value,
                 style = MaterialTheme.typography.bodySmall,
-                color = KcpTheme.colors.textSecondary,
+                color = KcpTheme.colors.textSecondary.copy(alpha = 0.86f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
-            text = "$songCount 首 · ${formatPlaylistPlayCount(result.playCount)}播放",
-            style = MaterialTheme.typography.bodySmall,
-            color = KcpTheme.colors.textSecondary.copy(alpha = 0.86f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    }
+}
+
+@Composable
+private fun SearchRemotePlaylistArtwork(
+    title: String,
+    artworkUrl: String?,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(KcpRadii.md))
+            .background(KcpTheme.colors.accentSoft),
+    ) {
+        artworkUrl?.let { url ->
+            AsyncImage(
+                model = url,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
     }
 }
 
@@ -178,7 +220,7 @@ private fun SearchPlaylistsEmptyState(
     }
 }
 
-internal fun formatPlaylistPlayCount(playCount: Int): String = when {
-    playCount >= 10_000 -> "%.1f万".format(Locale.ROOT, playCount / 10_000f)
+internal fun formatPlaylistPlayCount(playCount: Long): String = when {
+    playCount >= 10_000L -> "%.1f万".format(Locale.ROOT, playCount / 10_000.0)
     else -> playCount.toString()
 }

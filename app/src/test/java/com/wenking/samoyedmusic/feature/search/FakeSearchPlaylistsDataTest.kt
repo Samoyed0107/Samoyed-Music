@@ -38,9 +38,9 @@ class FakeSearchPlaylistsDataTest {
         assertTrue(results.all { it.playlist.id.isNotBlank() })
         assertTrue(results.all { it.playlist.title.isNotBlank() })
         assertTrue(results.all { (it.playlist.songCount ?: 0) > 0 })
-        assertTrue(results.all { it.creator.isNotBlank() })
-        assertTrue(results.all { it.playCount > 0 })
-        assertTrue(results.all { it.artworkIdentity.isNotBlank() })
+        assertTrue(results.all { !it.creator.isNullOrBlank() })
+        assertTrue(results.all { (it.playCount ?: 0L) > 0L })
+        assertTrue(results.all { !it.artworkIdentity.isNullOrBlank() })
         assertEquals(
             results.size,
             results.map(SearchPlaylistResult::artworkIdentity).distinct().size,
@@ -61,8 +61,8 @@ class FakeSearchPlaylistsDataTest {
 
     @Test
     fun playCountsUseFinalArtworkMetricStyle() {
-        assertEquals("3.2万", formatPlaylistPlayCount(32_000))
-        assertEquals("2.0万", formatPlaylistPlayCount(20_000))
-        assertEquals("9999", formatPlaylistPlayCount(9_999))
+        assertEquals("3.2万", formatPlaylistPlayCount(32_000L))
+        assertEquals("2.0万", formatPlaylistPlayCount(20_000L))
+        assertEquals("9999", formatPlaylistPlayCount(9_999L))
     }
 }

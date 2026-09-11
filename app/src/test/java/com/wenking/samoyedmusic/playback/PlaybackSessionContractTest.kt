@@ -1,0 +1,73 @@
+package com.wenking.samoyedmusic.playback
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class PlaybackSessionContractTest {
+    @Test
+    fun artistlessValidRemoteSongDoesNotPoisonWholePlayQueueCommand() {
+        val selected = remoteSong(
+            nativeId = "28153282",
+            hash = "0842BA31937F0662CC6B4212ABD923E5",
+            title = "小さなてのひら",
+            artist = "riya",
+        )
+        val artistless = remoteSong(
+            nativeId = "221877836",
+            hash = "6E184E4ACB866979644B0C1F36F7CA35",
+            title = "演奏曲 - ［钢琴］ ［Yizzy］潮鳴 (CLANNAD)",
+            artist = "",
+        )
+        val seeds = listOf(selected, artistless).map { song ->
+            PlaybackQueueSeed(
+                song = song,
+                source = PlaybackQueueSource.RemoteCatalog,
+                sourceContext = PlaybackSourceContext.RemoteResolution,
+            )
+        }
+
+        val encoded = PlaybackSessionBundleCodec.encodePlayQueue(seeds, startIndex = 0)
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, encoded)
+            as? PlaybackDomainCommandPayload.PlayQueue
+
+        assertNotNull(decoded)
+        assertEquals(0, decoded?.startIndex)
+        assertEquals(2, decoded?.entries?.size)
+        assertEquals("", decoded?.entries?.get(1)?.song?.artist)
+        assertEquals("6E184E4ACB866979644B0C1F36F7CA35", decoded?.entries?.get(1)?.song?.hash)
+        assertEquals(PlaybackAccess.Unresolved, decoded?.entries?.get(1)?.song?.playbackAccess)
+    }
+
+    private fun remoteSong(
+        nativeId: String,
+        hash: String,
+        title: String,
+        artist: String,
+    ): Song = Song(
+        id = RemoteCatalogRef(
+            provider = RemoteCatalogProvider.Kugou,
+            entityKind = RemoteCatalogEntityKind.Song,
+            nativeId = nativeId,
+        ).canonicalId(),
+        hash = hash,
+        title = title,
+        artist = artist,
+        album = null,
+        artworkUrl = null,
+        durationMs = 227_030L,
+        quality = AudioQuality.Standard,
+        playbackAccess = PlaybackAccess.Unresolved,
+    )
+}

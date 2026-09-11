@@ -358,7 +358,7 @@ internal object PlaybackSessionBundleCodec {
     private fun decodeSeed(bundle: Bundle): PlaybackQueueSeed? {
         val songId = bundle.getString(KEY_SONG_ID)?.takeIf(String::isNotBlank) ?: return null
         val title = bundle.getString(KEY_TITLE)?.takeIf(String::isNotBlank) ?: return null
-        val artist = bundle.getString(KEY_ARTIST)?.takeIf(String::isNotBlank) ?: return null
+        val artist = bundle.getString(KEY_ARTIST) ?: return null
         val quality = bundle.getString(KEY_QUALITY)?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
             ?: return null
         val access = when (bundle.getString(KEY_ACCESS_TYPE)) {
