@@ -11,6 +11,7 @@ enum class RemoteCatalogEntityKind(val namespace: String) {
     Song("song"),
     Artist("artist"),
     Album("album"),
+    Playlist("playlist"),
 }
 
 /** Provider-native catalog identity before it is projected into an app-facing route-safe ID. */

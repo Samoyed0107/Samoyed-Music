@@ -1,5 +1,8 @@
 package com.wenking.samoyedmusic.core.navigation
 
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -56,6 +59,21 @@ class AppDestinationTest {
 
         assertEquals("playlist/playlist-healing", route)
         assertEquals("playlist-healing", AppDestination.PlaylistDetail.playlistIdFromRoute(route))
+        assertEquals(AppDestination.PlaylistDetail, AppDestination.fromRoute(route))
+    }
+
+    @Test
+    fun playlistDetail_roundTripsCanonicalRemotePlaylistIdentity() {
+        val ref = RemoteCatalogRef(
+            provider = RemoteCatalogProvider.Kugou,
+            entityKind = RemoteCatalogEntityKind.Playlist,
+            nativeId = "mix_playlist/中文_42",
+        )
+        val route = AppDestination.PlaylistDetail.routeFor(ref.canonicalId())
+        val routeId = AppDestination.PlaylistDetail.playlistIdFromRoute(route)
+
+        assertEquals(ref.canonicalId(), routeId)
+        assertEquals(ref, routeId?.let(RemoteCatalogRef::parseCanonicalId))
         assertEquals(AppDestination.PlaylistDetail, AppDestination.fromRoute(route))
     }
 
