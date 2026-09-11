@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +34,7 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import coil3.compose.AsyncImage
 
 @Composable
 fun LibraryBrowseCount(
@@ -108,6 +111,7 @@ fun LibraryPlaylistBrowseRow(
     songCount: Int?,
     sourceName: String?,
     artworkIdentity: String,
+    artworkUrl: String? = null,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -119,6 +123,7 @@ fun LibraryPlaylistBrowseRow(
             LibraryEntityArtwork(
                 identity = artworkIdentity,
                 label = title,
+                artworkUrl = artworkUrl,
                 modifier = Modifier.size(64.dp),
                 shape = RoundedCornerShape(10.dp),
             )
@@ -268,6 +273,7 @@ private fun LibraryEntityArtwork(
     identity: String,
     label: String,
     shape: androidx.compose.ui.graphics.Shape,
+    artworkUrl: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val palettes = listOf(
@@ -290,5 +296,13 @@ private fun LibraryEntityArtwork(
             color = Color.White.copy(alpha = .9f),
             fontWeight = FontWeight.SemiBold,
         )
+        artworkUrl?.let { url ->
+            AsyncImage(
+                model = url,
+                contentDescription = label,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
     }
 }

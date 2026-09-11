@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -61,6 +63,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import coil3.compose.AsyncImage
 import kotlin.math.roundToInt
 
 private val HeroExpandedBreakpoint = 1_000.dp
@@ -93,6 +96,8 @@ private object DiscoverDensity {
 @Composable
 fun DiscoverScreen(
     modifier: Modifier = Modifier,
+    playlistRecommendationState: DiscoverPlaylistRecommendationState = DiscoverPlaylistRecommendationState.Idle,
+    onPlaylistRecommendationRetry: () -> Unit = {},
     onHeroClick: (DiscoverTarget) -> Unit = {},
     onRecommendedSongClick: (Int) -> Unit = {},
     onSongActionRequest: (SongActionRequest) -> Unit = {},
@@ -148,10 +153,24 @@ fun DiscoverScreen(
                 }
                 item(key = "for-you-content") {
                     Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
-                    RecommendationRow(
-                        recommendations = FakeDiscoverData.recommendations,
-                        onPlaylistClick = onPlaylistClick,
-                    )
+                    when (val state = playlistRecommendationState) {
+                        DiscoverPlaylistRecommendationState.Idle,
+                        DiscoverPlaylistRecommendationState.Loading -> DiscoverPlaylistRecommendationStatus(
+                            message = "正在加载歌单推荐…",
+                        )
+                        DiscoverPlaylistRecommendationState.Empty -> DiscoverPlaylistRecommendationStatus(
+                            message = "暂时没有可用的歌单推荐",
+                        )
+                        is DiscoverPlaylistRecommendationState.Error -> DiscoverPlaylistRecommendationStatus(
+                            message = "歌单推荐加载失败",
+                            actionLabel = "重试",
+                            onAction = onPlaylistRecommendationRetry,
+                        )
+                        is DiscoverPlaylistRecommendationState.Content -> RecommendationRow(
+                            recommendations = landingDiscoverPlaylistRecommendations(state.items),
+                            onPlaylistClick = onPlaylistClick,
+                        )
+                    }
                 }
             }
         }
@@ -659,7 +678,7 @@ private fun SongArtwork(song: Song) {
 
 @Composable
 private fun RecommendationRow(
-    recommendations: List<DiscoverRecommendation>,
+    recommendations: List<DiscoverPlaylistRecommendation>,
     onPlaylistClick: (PlaylistSummary) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -680,7 +699,7 @@ private fun RecommendationRow(
         ) {
             items(
                 items = recommendations,
-                key = DiscoverRecommendation::id,
+                key = DiscoverPlaylistRecommendation::id,
             ) { recommendation ->
                 RecommendationCard(
                     recommendation = recommendation,
@@ -696,11 +715,14 @@ private fun RecommendationRow(
 
 @Composable
 private fun RecommendationCard(
-    recommendation: DiscoverRecommendation,
+    recommendation: DiscoverPlaylistRecommendation,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val palette = artworkPalette(recommendation.artworkStyle)
+    val artworkStyle = DiscoverArtworkStyle.entries[
+        (recommendation.id.hashCode() and Int.MAX_VALUE) % DiscoverArtworkStyle.entries.size
+    ]
+    val palette = artworkPalette(artworkStyle)
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(KcpRadii.md))
@@ -712,10 +734,18 @@ private fun RecommendationCard(
             },
     ) {
         AtmosphericArtwork(
-            style = recommendation.artworkStyle,
+            style = artworkStyle,
             palette = palette,
             modifier = Modifier.fillMaxSize(),
         )
+        recommendation.artworkUrl?.let { artworkUrl ->
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = recommendation.title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -749,20 +779,47 @@ private fun RecommendationCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.weight(1f))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-            ) {
-                KcpIcon(
-                    graphic = KcpIconGraphic.Play,
-                    tint = Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    text = recommendation.playCountLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.86f),
-                )
+            recommendation.playCountLabel?.let { playCountLabel ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+                ) {
+                    KcpIcon(
+                        graphic = KcpIconGraphic.Play,
+                        tint = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = playCountLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.86f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoverPlaylistRecommendationStatus(
+    message: String,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {},
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(DiscoverDensity.RecommendationRowHeight),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = KcpTheme.colors.textSecondary,
+            )
+            actionLabel?.let { label ->
+                TextButton(onClick = onAction) { Text(label) }
             }
         }
     }

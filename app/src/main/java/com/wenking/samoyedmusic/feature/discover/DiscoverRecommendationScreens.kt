@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +33,8 @@ import com.wenking.samoyedmusic.feature.recent.RecentAlbumEntry
 fun PlaylistRecommendationScreen(
     onBack: () -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
+    recommendationState: DiscoverPlaylistRecommendationState = DiscoverPlaylistRecommendationState.Idle,
+    onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     RecommendationPage(
@@ -38,16 +42,46 @@ fun PlaylistRecommendationScreen(
         onBack = onBack,
         modifier = modifier,
     ) {
-        item { LibraryBrowseCount("${FakeDiscoverData.playlistRecommendations.size}个歌单") }
-        items(FakeDiscoverData.playlistRecommendations, key = PlaylistSummary::id) { playlist ->
-            LibraryPlaylistBrowseRow(
-                title = playlist.title,
-                songCount = playlist.songCount,
-                sourceName = playlist.description,
-                artworkIdentity = "discover-recommend-${playlist.id}",
-                onClick = { onPlaylistClick(playlist) },
-            )
+        when (val state = recommendationState) {
+            DiscoverPlaylistRecommendationState.Idle,
+            DiscoverPlaylistRecommendationState.Loading -> item {
+                RecommendationStatusRow("正在加载歌单推荐…")
+            }
+            DiscoverPlaylistRecommendationState.Empty -> item {
+                RecommendationStatusRow("暂时没有可用的歌单推荐")
+            }
+            is DiscoverPlaylistRecommendationState.Error -> item {
+                RecommendationStatusRow("歌单推荐加载失败", "重试", onRetry)
+            }
+            is DiscoverPlaylistRecommendationState.Content -> {
+                item { LibraryBrowseCount("${state.items.size}个歌单") }
+                items(state.items, key = DiscoverPlaylistRecommendation::id) { recommendation ->
+                    LibraryPlaylistBrowseRow(
+                        title = recommendation.title,
+                        songCount = recommendation.playlist.songCount,
+                        sourceName = recommendation.creatorName ?: recommendation.playlist.description,
+                        artworkIdentity = recommendation.artworkUrl ?: recommendation.id,
+                        artworkUrl = recommendation.artworkUrl,
+                        onClick = { onPlaylistClick(recommendation.playlist) },
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun RecommendationStatusRow(
+    message: String,
+    actionLabel: String? = null,
+    onAction: () -> Unit = {},
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = KcpSpacing.lg),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
+        actionLabel?.let { label -> TextButton(onClick = onAction) { Text(label) } }
     }
 }
 

@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.core.navigation
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -14,11 +15,13 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.login.LoginScreen
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.discover.DiscoverScreen
+import com.wenking.samoyedmusic.feature.discover.DiscoverPlaylistRecommendationStateOwner
 import com.wenking.samoyedmusic.feature.discover.DailyRecommendationScreen
 import com.wenking.samoyedmusic.feature.discover.FakeDiscoverData
 import com.wenking.samoyedmusic.feature.discover.MoreRecommendationsScreen
@@ -118,6 +121,10 @@ fun KcpNavHost(
     val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
+    val discoverPlaylistRecommendationStateOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
+    LaunchedEffect(discoverPlaylistRecommendationStateOwner) {
+        discoverPlaylistRecommendationStateOwner.ensureLoaded()
+    }
     val myMusicSummary = MyMusicSummaryProjection(
         favoriteSongCount = favoriteState.favoriteSongs.size,
         recentSongCount = recentHistory.entries.size,
@@ -134,6 +141,8 @@ fun KcpNavHost(
     ) {
         composable(AppDestination.Discover.route) {
             DiscoverScreen(
+                playlistRecommendationState = discoverPlaylistRecommendationStateOwner.state,
+                onPlaylistRecommendationRetry = discoverPlaylistRecommendationStateOwner::retry,
                 onHeroClick = { target ->
                     onDiscoverHeroTarget(target)
                     when (target) {
@@ -164,7 +173,7 @@ fun KcpNavHost(
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
-                onSeeMore = { navController.navigate(AppDestination.DiscoverMore.route) },
+                onSeeMore = { navController.navigate(AppDestination.DiscoverPlaylistRecommendations.route) },
             )
         }
         composable(AppDestination.DiscoverMore.route) {
@@ -205,6 +214,8 @@ fun KcpNavHost(
         }
         composable(AppDestination.DiscoverPlaylistRecommendations.route) {
             PlaylistRecommendationScreen(
+                recommendationState = discoverPlaylistRecommendationStateOwner.state,
+                onRetry = discoverPlaylistRecommendationStateOwner::retry,
                 onBack = navController::navigateUp,
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
