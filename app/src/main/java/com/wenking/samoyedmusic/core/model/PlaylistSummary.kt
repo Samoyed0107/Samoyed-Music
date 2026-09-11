@@ -5,6 +5,7 @@ enum class PlaylistOrigin {
     DiscoverRecommendation,
     SearchResults,
     RecentPlayback,
+    RemoteCatalog,
 }
 
 enum class PlaylistWriteOwnership {

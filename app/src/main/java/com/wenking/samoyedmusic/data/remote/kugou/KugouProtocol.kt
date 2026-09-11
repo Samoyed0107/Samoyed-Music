@@ -98,19 +98,20 @@ internal class KugouSearchRequestFactory(
 }
 
 internal fun Request.Builder.kugouAndroidHeaders(
-    router: String,
+    router: String? = null,
     context: KugouAnonymousContext,
     clientTime: String,
-): Request.Builder = this
-    .header("x-router", router)
-    .header("User-Agent", KUGOU_USER_AGENT)
-    .header("dfid", context.dfid)
-    .header("clienttime", clientTime)
-    .header("mid", context.mid)
-    .header("kg-rc", "1")
-    .header("kg-thash", "5d816a0")
-    .header("kg-rec", "1")
-    .header("kg-rf", KUGOU_KG_RF)
+): Request.Builder = apply {
+    if (router != null) header("x-router", router)
+    header("User-Agent", KUGOU_USER_AGENT)
+    header("dfid", context.dfid)
+    header("clienttime", clientTime)
+    header("mid", context.mid)
+    header("kg-rc", "1")
+    header("kg-thash", "5d816a0")
+    header("kg-rec", "1")
+    header("kg-rf", KUGOU_KG_RF)
+}
 
 internal data class KugouHttpResponse(
     val statusCode: Int,

@@ -20,28 +20,28 @@ data class PlaylistTrackDownloadCapability(
 
 data class PlaylistDetail(
     val playlist: PlaylistSummary,
-    val creator: String,
-    val description: String,
+    val creator: String?,
+    val description: String?,
     val tags: List<String>,
     val tracks: List<Song>,
     val downloadCapabilities: List<PlaylistTrackDownloadCapability>,
+    val artworkUrl: String? = null,
+    val creatorArtworkUrl: String? = null,
+    val creatorId: String? = null,
+    val sourceTrackCount: Int = tracks.size,
+    val creatorVerified: Boolean = true,
 ) {
     val id: String get() = playlist.id
     val title: String get() = playlist.title
-    val songCountLabel: String get() = "${tracks.size}首歌曲"
-    val artworkIdentity: String get() = "playlist-cover-$id"
+    val songCountLabel: String get() = "${sourceTrackCount}首歌曲"
+    val artworkIdentity: String get() = artworkUrl ?: "playlist-cover-$id"
 
     val playAllSelection: PlaylistPlaybackSelection
         get() = PlaylistPlaybackSelection(queue = tracks, startIndex = 0)
 
-    fun playbackSelectionFor(trackId: String): PlaylistPlaybackSelection? {
-        val index = tracks.indexOfFirst { track -> track.id == trackId }
-        return if (index >= 0) {
-            PlaylistPlaybackSelection(queue = tracks, startIndex = index)
-        } else {
-            null
-        }
-    }
+    fun playbackSelectionForIndex(index: Int): PlaylistPlaybackSelection? =
+        index.takeIf(tracks.indices::contains)
+            ?.let { startIndex -> PlaylistPlaybackSelection(queue = tracks, startIndex = startIndex) }
 
     fun downloadCapabilityFor(trackId: String): PlaylistTrackDownloadCapability? =
         downloadCapabilities.firstOrNull { capability -> capability.trackId == trackId }

@@ -27,13 +27,19 @@ class FakePlaylistDetailDataTest {
 
 
     @Test
-    fun indexProjectionMapsEveryTrackOnceWithoutPerRowLinearSearch() {
-        val tracks = requireNotNull(FakePlaylistDetailData.detail("night-cycle")).tracks
-        val indexById = playlistTrackIndexById(tracks)
+    fun occurrenceProjectionKeepsDuplicateCanonicalSongsDistinct() {
+        val source = requireNotNull(FakePlaylistDetailData.detail("night-cycle"))
+        val x = source.tracks.first()
+        val y = source.tracks.last()
+        val tracks = listOf(x, x, y)
+        val detail = source.copy(tracks = tracks, sourceTrackCount = tracks.size)
+        val rows = playlistTrackRows(detail.id, tracks)
 
-        assertEquals(tracks.size, indexById.size)
-        tracks.forEachIndexed { index, song -> assertEquals(index, indexById[song.id]) }
-        assertNull(indexById["missing-track"])
+        assertEquals(listOf(0, 1, 2), rows.map(PlaylistTrackRow::queueIndex))
+        assertEquals(3, rows.map(PlaylistTrackRow::occurrenceKey).distinct().size)
+        assertEquals(0, detail.playbackSelectionForIndex(rows[0].queueIndex)?.startIndex)
+        assertEquals(1, detail.playbackSelectionForIndex(rows[1].queueIndex)?.startIndex)
+        assertEquals(tracks, detail.playAllSelection.queue)
     }
 
     @Test
@@ -62,19 +68,20 @@ class FakePlaylistDetailDataTest {
     }
 
     @Test
-    fun clickedTrackMapsToItsExactQueueIndex() {
+    fun clickedRowIndexMapsToItsExactQueueIndex() {
         FakePlaylistDetailData.allDetails.forEach { detail ->
             listOf(0, detail.tracks.lastIndex / 2, detail.tracks.lastIndex)
                 .distinct()
                 .forEach { expectedIndex ->
                     val track = detail.tracks[expectedIndex]
-                    val selection = detail.playbackSelectionFor(track.id)
+                    val selection = detail.playbackSelectionForIndex(expectedIndex)
 
                     assertEquals(detail.tracks, selection?.queue)
                     assertEquals(expectedIndex, selection?.startIndex)
                     assertEquals(track, selection?.queue?.get(selection.startIndex))
                 }
-            assertNull(detail.playbackSelectionFor("missing-track"))
+            assertNull(detail.playbackSelectionForIndex(-1))
+            assertNull(detail.playbackSelectionForIndex(detail.tracks.size))
         }
     }
 

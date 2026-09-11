@@ -45,6 +45,12 @@ data class PlaylistSharePayload(
     val isTemporary: Boolean,
 )
 
+data class PlaylistTrackRow(
+    val song: Song,
+    val queueIndex: Int,
+    val occurrenceKey: String,
+)
+
 data class PlaylistInteractionState(
     val surface: PlaylistInteractionSurface = PlaylistInteractionSurface.None,
     val downloadRequest: PlaylistDownloadRequest? = null,
@@ -97,12 +103,21 @@ data class PlaylistInteractionState(
     fun clearFeedback(): PlaylistInteractionState = copy(feedback = null)
 }
 
-fun playlistSearchItems(tracks: List<Song>): List<CollectionSearchItem<Song>> = tracks.map { track ->
+fun playlistTrackRows(playlistId: String, tracks: List<Song>): List<PlaylistTrackRow> =
+    tracks.mapIndexed { index, song ->
+        PlaylistTrackRow(
+            song = song,
+            queueIndex = index,
+            occurrenceKey = "$playlistId:$index:${song.id}",
+        )
+    }
+
+fun playlistSearchItems(rows: List<PlaylistTrackRow>): List<CollectionSearchItem<PlaylistTrackRow>> = rows.map { row ->
     CollectionSearchItem(
-        id = track.id,
-        title = track.title,
-        artist = track.artist,
-        value = track,
+        id = row.occurrenceKey,
+        title = row.song.title,
+        artist = row.song.artist,
+        value = row,
     )
 }
 
@@ -169,10 +184,11 @@ fun playlistDownloadOptions(
 
 fun playlistSharePayload(detail: PlaylistDetail): PlaylistSharePayload {
     val temporaryLink = "https://example.invalid/kugouconcept/playlist/${detail.id}"
+    val creatorLine = detail.creator?.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
     return PlaylistSharePayload(
         title = detail.title,
         copyLink = temporaryLink,
-        systemShareText = "${detail.title} · ${detail.creator}\n$temporaryLink",
+        systemShareText = "${detail.title}$creatorLine\n$temporaryLink",
         isTemporary = true,
     )
 }

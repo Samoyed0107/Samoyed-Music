@@ -29,17 +29,17 @@ class PlaylistDetailInteractionsTest {
     fun playlistSearchActivatesMatchesTitleAndArtistAndCancelsExplicitly() {
         val titleTrack = detail.tracks.first()
         val artistTrack = detail.tracks.last()
-        val items = playlistSearchItems(detail.tracks)
+        val items = playlistSearchItems(playlistTrackRows(detail.id, detail.tracks))
 
         val titleState = CollectionSearchState().activate().updateQuery(titleTrack.title)
         val titleResults = filterCollectionSearchItems(items, titleState)
-        assertTrue(titleResults.items.any { result -> result.item.id == titleTrack.id })
-        assertTrue(titleResults.items.first { it.item.id == titleTrack.id }.hasTitleMatch)
+        assertTrue(titleResults.items.any { result -> result.item.value.song.id == titleTrack.id })
+        assertTrue(titleResults.items.first { it.item.value.song.id == titleTrack.id }.hasTitleMatch)
 
         val artistState = titleState.updateQuery(artistTrack.artist)
         val artistResults = filterCollectionSearchItems(items, artistState)
-        assertTrue(artistResults.items.any { result -> result.item.id == artistTrack.id })
-        assertTrue(artistResults.items.first { it.item.id == artistTrack.id }.hasArtistMatch)
+        assertTrue(artistResults.items.any { result -> result.item.value.song.id == artistTrack.id })
+        assertTrue(artistResults.items.first { it.item.value.song.id == artistTrack.id }.hasArtistMatch)
         assertEquals(CollectionSearchState(), artistState.cancel())
     }
 

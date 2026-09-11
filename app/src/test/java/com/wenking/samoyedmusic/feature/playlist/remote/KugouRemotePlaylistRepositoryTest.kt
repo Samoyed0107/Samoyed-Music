@@ -1,0 +1,291 @@
+package com.wenking.samoyedmusic.feature.playlist.remote
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.PlaylistOrigin
+import com.wenking.samoyedmusic.core.model.PlaylistWriteOwnership
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_PLAYLIST_PAGE_SIZE
+import com.wenking.samoyedmusic.feature.playlist.playlistCollectionCapabilities
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KugouRemotePlaylistRepositoryTest {
+    @Test
+    fun onePage_buildsAtomicRemoteContentAndPreservesDetailVsTrackCounts() = runBlocking {
+        val repository = repository(
+            detailCount = 9,
+            pages = mapOf(0 to page(0, total = 2, raw = 2, songs = listOf(song("A"), song("B")))),
+        )
+
+        val result = repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
+        val detail = result.value
+
+        assertEquals(9, detail.playlist.songCount)
+        assertEquals(2, detail.sourceTrackCount)
+        assertEquals(listOf("A", "B"), detail.tracks.map(Song::title))
+        assertEquals(PlaylistOrigin.RemoteCatalog, detail.playlist.origin)
+        assertEquals(PlaylistWriteOwnership.ReadOnly, detail.playlist.writeOwnership)
+        assertFalse(playlistCollectionCapabilities(detail.playlist).canRemoveFromSource)
+        assertEquals(detail.tracks, detail.playAllSelection.queue)
+        assertEquals(1, detail.playbackSelectionForIndex(1)?.startIndex)
+    }
+
+    @Test
+    fun multiplePages_areSequentialAndPreserveProviderOrder() = runBlocking {
+        val begins = mutableListOf<Int>()
+        val firstSongs = (0 until 30).map { song("S$it") }
+        val secondSongs = listOf(song("S30"), song("S31"))
+        val repository = repository(
+            pages = mapOf(
+                0 to page(0, 32, 30, firstSongs),
+                30 to page(30, 32, 2, secondSongs),
+            ),
+            requestedBegins = begins,
+        )
+
+        val result = repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
+
+        assertEquals(listOf(0, 30), begins)
+        assertEquals((0 until 32).map { "S$it" }, result.value.tracks.map(Song::title))
+    }
+
+    @Test
+    fun shieldPlaceholder_advancesByRawRowsRatherThanMappedSongCount() = runBlocking {
+        val begins = mutableListOf<Int>()
+        val firstCanonical = (0 until 29).map { song("S$it") }
+        val repository = repository(
+            pages = mapOf(
+                0 to page(0, 31, raw = 30, songs = firstCanonical, fingerprint = "page-0-with-shield"),
+                30 to page(30, 31, raw = 1, songs = listOf(song("S30")), fingerprint = "page-30"),
+            ),
+            requestedBegins = begins,
+        )
+
+        val result = repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
+
+        assertEquals(listOf(0, 30), begins)
+        assertEquals(31, result.value.sourceTrackCount)
+        assertEquals(30, result.value.tracks.size)
+        assertEquals("S30", result.value.tracks.last().title)
+    }
+
+    @Test
+    fun identitylessOnlyMembership_isContentEvidenceNotFabricatedEmptySource() = runBlocking {
+        val repository = repository(
+            pages = mapOf(0 to page(0, total = 1, raw = 1, songs = emptyList(), fingerprint = "shield-only")),
+        )
+
+        val result = repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
+
+        assertEquals(1, result.value.sourceTrackCount)
+        assertTrue(result.value.tracks.isEmpty())
+        assertEquals("1首歌曲", result.value.songCountLabel)
+    }
+
+    @Test
+    fun laterEmptyPage_failsInsteadOfPublishingPartialContent() = runBlocking {
+        val repository = repository(
+            pages = mapOf(
+                0 to page(0, 31, 30, (0 until 30).map { song("S$it") }),
+                30 to page(30, 31, 0, emptyList(), fingerprint = "empty"),
+            ),
+        )
+
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            repository.loadPlaylist(canonicalPlaylistId()),
+        )
+    }
+
+    @Test
+    fun contradictoryCountAndNonAdvancingPage_failTruthfully() = runBlocking {
+        val contradictory = repository(
+            pages = mapOf(
+                0 to page(0, 31, 30, (0 until 30).map { song("S$it") }),
+                30 to page(30, 32, 2, listOf(song("X"), song("Y")), fingerprint = "second"),
+            ),
+        )
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            contradictory.loadPlaylist(canonicalPlaylistId()),
+        )
+
+        val nonAdvancing = KugouRemotePlaylistRepository(
+            detailDataSource = detailSource(),
+            tracksDataSource = KugouPlaylistTracksDataSource { _, begin, _ ->
+                RemoteDataResult.Success(
+                    if (begin == 0) {
+                        page(0, 31, 30, (0 until 30).map { song("S$it") })
+                    } else {
+                        page(0, 31, 1, listOf(song("X")), fingerprint = "wrong-begin")
+                    },
+                )
+            },
+        )
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            nonAdvancing.loadPlaylist(canonicalPlaylistId()),
+        )
+    }
+
+    @Test
+    fun wrongEntityCanonicalId_isRejectedBeforeAnyProviderRequest() = runBlocking {
+        var detailRequests = 0
+        val repository = KugouRemotePlaylistRepository(
+            detailDataSource = KugouPlaylistDetailDataSource {
+                detailRequests++
+                RemoteDataResult.Success(detail())
+            },
+            tracksDataSource = KugouPlaylistTracksDataSource { _, _, _ ->
+                error("tracks must not be requested")
+            },
+        )
+        val songId = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Song,
+            "native-1",
+        ).canonicalId()
+
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            repository.loadPlaylist(songId),
+        )
+        assertEquals(0, detailRequests)
+    }
+
+    @Test
+    fun canonicalLookingWrongProvider_isRejectedBeforeTransportWithoutFakeFallback() = runBlocking {
+        var detailRequests = 0
+        var trackRequests = 0
+        val repository = KugouRemotePlaylistRepository(
+            detailDataSource = KugouPlaylistDetailDataSource {
+                detailRequests++
+                RemoteDataResult.Success(detail())
+            },
+            tracksDataSource = KugouPlaylistTracksDataSource { _, _, _ ->
+                trackRequests++
+                RemoteDataResult.Success(page(0, 0, 0, emptyList()))
+            },
+        )
+
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            repository.loadPlaylist("remote_other_playlist_bmF0aXZlLTE"),
+        )
+        assertEquals(0, detailRequests)
+        assertEquals(0, trackRequests)
+    }
+
+    @Test
+    fun providerCreatorMetadata_neverMakesRemotePlaylistWritable() = runBlocking {
+        val repository = repository(
+            pages = mapOf(0 to page(0, 1, 1, listOf(song("A")))),
+        )
+
+        val detail = (repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success).value
+
+        assertEquals("Provider Owner", detail.creator)
+        assertEquals("provider-user-42", detail.creatorId)
+        assertEquals("https://imge.kugou.com/stdmusic/400/creator.jpg", detail.creatorArtworkUrl)
+        assertFalse(detail.creatorVerified)
+        assertEquals(PlaylistWriteOwnership.ReadOnly, detail.playlist.writeOwnership)
+    }
+
+    @Test
+    fun missingCreatorIdRemainsNullWhileOtherCreatorMetadataStaysReadOnly() = runBlocking {
+        val repository = KugouRemotePlaylistRepository(
+            detailDataSource = KugouPlaylistDetailDataSource {
+                RemoteDataResult.Success(detail().copy(creatorId = null))
+            },
+            tracksDataSource = KugouPlaylistTracksDataSource { _, _, _ ->
+                RemoteDataResult.Success(page(0, 1, 1, listOf(song("A"))))
+            },
+        )
+
+        val detail = (repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success).value
+
+        assertNull(detail.creatorId)
+        assertEquals("Provider Owner", detail.creator)
+        assertEquals("https://imge.kugou.com/stdmusic/400/creator.jpg", detail.creatorArtworkUrl)
+        assertEquals(PlaylistWriteOwnership.ReadOnly, detail.playlist.writeOwnership)
+    }
+
+    private fun repository(
+        detailCount: Int = 32,
+        pages: Map<Int, KugouPlaylistTrackPage>,
+        requestedBegins: MutableList<Int> = mutableListOf(),
+    ): KugouRemotePlaylistRepository = KugouRemotePlaylistRepository(
+        detailDataSource = detailSource(detailCount),
+        tracksDataSource = KugouPlaylistTracksDataSource { _, begin, pageSize ->
+            assertEquals(KUGOU_PLAYLIST_PAGE_SIZE, pageSize)
+            requestedBegins += begin
+            RemoteDataResult.Success(requireNotNull(pages[begin]))
+        },
+    )
+
+    private fun detailSource(detailCount: Int = 32): KugouPlaylistDetailDataSource =
+        KugouPlaylistDetailDataSource { RemoteDataResult.Success(detail(detailCount)) }
+
+    private fun detail(detailCount: Int = 32) = KugouPlaylistDetailEvidence(
+        nativeId = NATIVE_ID,
+        title = "Remote playlist",
+        description = null,
+        artworkUrl = null,
+        detailCount = detailCount,
+        creatorName = "Provider Owner",
+        creatorId = "provider-user-42",
+        creatorArtworkUrl = "https://imge.kugou.com/stdmusic/400/creator.jpg",
+        tags = emptyList(),
+    )
+
+    private fun page(
+        begin: Int,
+        total: Int,
+        raw: Int,
+        songs: List<Song>,
+        fingerprint: String = "page-$begin",
+    ) = KugouPlaylistTrackPage(
+        beginIndex = begin,
+        pageSize = KUGOU_PLAYLIST_PAGE_SIZE,
+        totalCount = total,
+        rawRowCount = raw,
+        songs = songs,
+        rawPageFingerprint = fingerprint,
+    )
+
+    private fun song(title: String) = Song(
+        id = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Song,
+            "mix-$title",
+        ).canonicalId(),
+        hash = "hash-$title",
+        title = title,
+        artist = "Artist",
+        album = null,
+        artworkUrl = null,
+        durationMs = 1_000L,
+        quality = AudioQuality.Standard,
+        playbackAccess = PlaybackAccess.Unresolved,
+    )
+
+    private fun canonicalPlaylistId() = RemoteCatalogRef(
+        RemoteCatalogProvider.Kugou,
+        RemoteCatalogEntityKind.Playlist,
+        NATIVE_ID,
+    ).canonicalId()
+
+    private companion object {
+        const val NATIVE_ID = "native-1"
+    }
+}

@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -29,9 +30,11 @@ import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.PlaylistOrigin
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIcon
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
+import coil3.compose.AsyncImage
 
 @Composable
 internal fun PlaylistHeader(
@@ -54,7 +57,13 @@ internal fun PlaylistHeader(
         ) {
             LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
             Spacer(Modifier.width(horizontalGap))
-            PlaylistArtwork(detail.artworkIdentity, detail.title, coverSize)
+            PlaylistArtwork(
+                identity = detail.artworkIdentity,
+                title = detail.title,
+                size = coverSize,
+                artworkUrl = detail.artworkUrl,
+                neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
+            )
             Spacer(Modifier.width(horizontalGap))
             Column(
                 Modifier.weight(1f).heightIn(min = coverSize),
@@ -69,22 +78,33 @@ internal fun PlaylistHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(KcpSpacing.xxs))
-                Text(
-                    detail.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = KcpTheme.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(KcpSpacing.xxs))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-                ) {
-                    PlaylistCreator(detail.creator)
-                    PlaylistTags(detail.tags.take(if (compact) 3 else 4))
+                detail.description?.takeIf(String::isNotBlank)?.let { description ->
+                    Text(
+                        description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KcpTheme.colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(KcpSpacing.xxs))
                 }
-                Spacer(Modifier.height(KcpSpacing.xxs))
+                if (!detail.creator.isNullOrBlank() || detail.tags.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                    ) {
+                        detail.creator?.takeIf(String::isNotBlank)?.let { creator ->
+                            PlaylistCreator(
+                                creator = creator,
+                                artworkUrl = detail.creatorArtworkUrl,
+                                verified = detail.creatorVerified,
+                                neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
+                            )
+                        }
+                        PlaylistTags(detail.tags.take(if (compact) 3 else 4))
+                    }
+                    Spacer(Modifier.height(KcpSpacing.xxs))
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
@@ -122,11 +142,22 @@ internal fun PlaylistSongListHeader(label: String) {
 }
 
 @Composable
-private fun PlaylistCreator(creator: String) {
+private fun PlaylistCreator(
+    creator: String,
+    artworkUrl: String?,
+    verified: Boolean,
+    neutralFallback: Boolean,
+) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
         Box(
             Modifier.size(24.dp).clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Color(0xFFB9DFF4), Color(0xFFD8CCE9)))),
+                .then(
+                    if (neutralFallback) {
+                        Modifier.background(KcpTheme.colors.surfaceElevated)
+                    } else {
+                        Modifier.background(Brush.linearGradient(listOf(Color(0xFFB9DFF4), Color(0xFFD8CCE9))))
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -135,10 +166,20 @@ private fun PlaylistCreator(creator: String) {
                 color = KcpTheme.colors.textPrimary,
                 fontWeight = FontWeight.SemiBold,
             )
+            artworkUrl?.let { url ->
+                AsyncImage(
+                    model = url,
+                    contentDescription = creator,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
         }
         Text(creator, style = MaterialTheme.typography.labelLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Medium)
-        Box(Modifier.size(14.dp).clip(CircleShape).background(KcpTheme.colors.accent), contentAlignment = Alignment.Center) {
-            Text("✓", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+        if (verified) {
+            Box(Modifier.size(14.dp).clip(CircleShape).background(KcpTheme.colors.accent), contentAlignment = Alignment.Center) {
+                Text("✓", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -194,6 +235,8 @@ internal fun PlaylistArtwork(
     title: String,
     size: Dp,
     cornerRadius: Dp = KcpRadii.lg,
+    artworkUrl: String? = null,
+    neutralFallback: Boolean = false,
 ) {
     val palettes = listOf(
         listOf(Color(0xFF254F78), Color(0xFF83B5D7), Color(0xFFF2C5D3)),
@@ -203,18 +246,34 @@ internal fun PlaylistArtwork(
     )
     val colors = palettes[(identity.hashCode() and Int.MAX_VALUE) % palettes.size]
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(cornerRadius)).background(Brush.linearGradient(colors)),
+        Modifier.size(size).clip(RoundedCornerShape(cornerRadius)).then(
+            if (neutralFallback) {
+                Modifier.background(KcpTheme.colors.surfaceElevated)
+            } else {
+                Modifier.background(Brush.linearGradient(colors))
+            },
+        ),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawCircle(Color.White.copy(alpha = .34f), this.size.minDimension * .08f, Offset(this.size.width * .76f, this.size.height * .22f))
-            drawLine(Color.White.copy(alpha = .28f), Offset(0f, this.size.height * .72f), Offset(this.size.width, this.size.height * .58f), this.size.minDimension * .015f, StrokeCap.Round)
+        if (!neutralFallback) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(Color.White.copy(alpha = .34f), this.size.minDimension * .08f, Offset(this.size.width * .76f, this.size.height * .22f))
+                drawLine(Color.White.copy(alpha = .28f), Offset(0f, this.size.height * .72f), Offset(this.size.width, this.size.height * .58f), this.size.minDimension * .015f, StrokeCap.Round)
+            }
         }
         Text(
-            title.take(1),
+            if (neutralFallback) "♪" else title.take(1),
             style = if (size >= 100.dp) MaterialTheme.typography.displaySmall else MaterialTheme.typography.titleLarge,
-            color = Color.White.copy(alpha = .84f),
+            color = if (neutralFallback) KcpTheme.colors.textSecondary else Color.White.copy(alpha = .84f),
             fontWeight = FontWeight.SemiBold,
         )
+        artworkUrl?.let { url ->
+            AsyncImage(
+                model = url,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
     }
 }

@@ -50,9 +50,13 @@ import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
 import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
 import com.wenking.samoyedmusic.feature.playlist.FakePlaylistDetailData
+import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
+import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailScreen
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
+import com.wenking.samoyedmusic.feature.playlist.RemotePlaylistDetailDestination
 import com.wenking.samoyedmusic.feature.playlist.Stage1PlaylistLibraryState
+import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.profile.ProfileScreen
 import com.wenking.samoyedmusic.feature.profile.profilePublicPlaylists
 import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
@@ -552,13 +556,8 @@ fun KcpNavHost(
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
-            val ownedSummary = playlistId?.let(playlistLibrary::summary)
-            val detail = if (ownedSummary != null) {
-                FakePlaylistDetailData.ownedDetail(ownedSummary, playlistLibrary.songs(ownedSummary.id))
-            } else {
-                FakePlaylistDetailData.detail(playlistId)
-            }
-            if (detail != null) {
+            val source = resolvePlaylistDetailRouteSource(playlistId, playlistLibrary)
+            val playlistContent: @Composable (PlaylistDetail) -> Unit = { detail ->
                 PlaylistDetailScreen(
                     detail = detail,
                     playerState = playerState,
@@ -577,8 +576,16 @@ fun KcpNavHost(
                     isSaved = favoriteState.isPlaylistSaved(detail.id),
                     onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
                 )
-            } else {
-                MySecondaryPlaceholderScreen(
+            }
+            when (source) {
+                is PlaylistDetailRouteSource.Owned -> playlistContent(source.detail)
+                is PlaylistDetailRouteSource.DeferredFake -> playlistContent(source.detail)
+                is PlaylistDetailRouteSource.Remote -> RemotePlaylistDetailDestination(
+                    canonicalPlaylistId = source.canonicalPlaylistId,
+                    onBack = navController::navigateUp,
+                    content = playlistContent,
+                )
+                PlaylistDetailRouteSource.Missing -> MySecondaryPlaceholderScreen(
                     title = AppDestination.PlaylistDetail.label,
                     message = "歌单不存在或暂时无法访问。",
                     onBack = navController::navigateUp,

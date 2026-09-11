@@ -30,6 +30,7 @@ import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.PlaylistOrigin
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.library.components.CollectionAccess
@@ -68,10 +69,6 @@ import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
-
-internal fun playlistTrackIndexById(tracks: List<Song>): Map<String, Int> = buildMap {
-    tracks.forEachIndexed { index, song -> putIfAbsent(song.id, index) }
-}
 
 @Composable
 fun PlaylistDetailScreen(
@@ -112,15 +109,14 @@ fun PlaylistDetailScreen(
     val sortedTracks = remember(displayedTracks, sortState, sortOptions) {
         sortCollectionItems(displayedTracks, sortState, sortOptions)
     }
-    val searchResults = remember(sortedTracks, searchState) {
-        filterCollectionSearchItems(playlistSearchItems(sortedTracks), searchState)
+    val trackRows = remember(detail.id, sortedTracks) { playlistTrackRows(detail.id, sortedTracks) }
+    val searchResults = remember(trackRows, searchState) {
+        filterCollectionSearchItems(playlistSearchItems(trackRows), searchState)
     }
     val visibleResults = searchResults.items
     val selectedTracks = remember(displayedTracks, selectionState.selectedIds) {
         selectedPlaylistTracks(displayedTracks, selectionState.selectedIds)
     }
-    val trackIndexById = remember(sortedTracks) { playlistTrackIndexById(sortedTracks) }
-
     LibraryCollectionSearchActivity(
         isActive = capabilities.canSearch && searchState.isActive,
         onActiveChange = onCollectionSearchActiveChange,
@@ -152,7 +148,7 @@ fun PlaylistDetailScreen(
                     detail = detail,
                     onBack = onBack,
                     onPlayAll = {
-                        if (displayedTracks.isNotEmpty()) onPlayQueue(displayedTracks, 0)
+                        if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                     },
                     onDownload = { openDownload(PlaylistDownloadScope.WholePlaylist, displayedTracks) },
                     onShare = { interactionState = interactionState.openShare() },
@@ -196,7 +192,7 @@ fun PlaylistDetailScreen(
                         else -> LibraryListToolbar(
                             songCount = displayedTracks.size,
                             onPlayAll = {
-                                if (displayedTracks.isNotEmpty()) onPlayQueue(displayedTracks, 0)
+                                if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                             },
                             actions = buildList {
                                 if (capabilities.canSearch) {
@@ -243,8 +239,9 @@ fun PlaylistDetailScreen(
                     }
                 } else {
                         itemsIndexed(visibleResults, key = { _, result -> result.item.id }) { _, result ->
-                            val track = result.item.value
-                            val collectionIndex = requireNotNull(trackIndexById[track.id])
+                            val row = result.item.value
+                            val track = row.song
+                            val collectionIndex = row.queueIndex
                             val current = playerState.currentSong?.id == track.id
                             LibrarySongRow(
                                 rowNumber = collectionIndex + 1,
@@ -304,6 +301,8 @@ fun PlaylistDetailScreen(
                                         identity = track.id,
                                         title = track.title,
                                         size = LibraryDensity.songArtworkSize,
+                                        artworkUrl = track.artworkUrl,
+                                        neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
                                     )
                                 },
                                 titleContent = {

@@ -60,6 +60,8 @@ dependencies {
     implementation(libs.androidx.media3.session)
     implementation(libs.okhttp)
     implementation(libs.gson)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.6.4")
