@@ -604,19 +604,33 @@ fun KcpNavHost(
             }
         }
         composable(AppDestination.ArtistDetail.route) { entry ->
-            val detail = FakeEntityDetailCatalog.artist(entry.arguments?.getString(AppDestination.ArtistDetail.artistIdArgument))
-            if (detail == null) EntityNotFound(AppDestination.ArtistDetail.label, navController::navigateUp) else ArtistDetailScreen(
-                detail = detail,
-                playerState = playerState,
-                onBack = navController::navigateUp,
-                onPlayQueue = onPlayerPlayQueue,
-                onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
-                onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
-                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                isFavorite = favoriteState.isArtistFavorite(detail.id),
-                onFavoriteToggle = { favoriteState.toggleArtist(detail.asFavoriteArtist()) },
-            )
+            val artistId = entry.arguments?.getString(AppDestination.ArtistDetail.artistIdArgument)
+            when (val source = resolveArtistDetailRouteSource(artistId)) {
+                is ArtistDetailRouteSource.Remote -> RemoteArtistDetailDestination(
+                    canonicalArtistId = source.canonicalArtistId,
+                    playerState = playerState,
+                    onBack = navController::navigateUp,
+                    onPlayQueue = onPlayerPlayQueue,
+                    onPlayPause = onPlayerPlayPause,
+                    onSongActionRequest = resolvedSongActionRequest,
+                    onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
+                    isFavorite = favoriteState.isArtistFavorite(source.canonicalArtistId),
+                    onFavoriteToggle = { detail -> favoriteState.toggleArtist(detail.asFavoriteArtist()) },
+                )
+                is ArtistDetailRouteSource.DeferredFake -> ArtistDetailScreen(
+                    detail = source.detail,
+                    playerState = playerState,
+                    onBack = navController::navigateUp,
+                    onPlayQueue = onPlayerPlayQueue,
+                    onPlayPause = onPlayerPlayPause,
+                    onSongActionRequest = resolvedSongActionRequest,
+                    onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
+                    onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                    isFavorite = favoriteState.isArtistFavorite(source.detail.id),
+                    onFavoriteToggle = { favoriteState.toggleArtist(source.detail.asFavoriteArtist()) },
+                )
+                ArtistDetailRouteSource.Missing -> EntityNotFound(AppDestination.ArtistDetail.label, navController::navigateUp)
+            }
         }
         composable(AppDestination.AlbumDetail.route) { entry ->
             val detail = FakeEntityDetailCatalog.album(entry.arguments?.getString(AppDestination.AlbumDetail.albumIdArgument))

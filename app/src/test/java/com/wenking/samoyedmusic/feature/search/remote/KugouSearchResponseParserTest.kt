@@ -5,6 +5,7 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.search.SearchSongResults
+import com.wenking.samoyedmusic.feature.search.remoteArtistTargetFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,6 +36,19 @@ class KugouSearchResponseParserTest {
         assertTrue(first.song.id.matches(Regex("[A-Za-z0-9_-]+")))
         assertEquals("remote_kugou_artist_MzUyMA", first.song.artistRef?.id)
         assertEquals("周杰伦", first.song.artistRef?.name)
+        assertEquals(first.song.artistRef, remoteArtistTargetFor(first))
+    }
+
+    @Test
+    fun multiSingerRow_preservesDisplayArtistButDoesNotInventSingularArtistTarget() {
+        val result = parser.parse(
+            """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"size":1,"total":1,"lists":[{"MixSongID":"32100651","SongID":690,"FileHash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","OriSongName":"合唱曲","FileName":"歌手甲、歌手乙 - 合唱曲","SingerName":"歌手甲、歌手乙","Singers":[{"id":1001,"name":"歌手甲"},{"id":1002,"name":"歌手乙"}],"AlbumID":"966847","AlbumName":"合唱专辑","AlbumImage":"","Image":"","Duration":240,"Bitrate":128000,"trans_param":{"union_cover":""}}]}}""",
+        ) as RemoteDataResult.Success<SearchSongResults>
+
+        val row = result.value.songs.single()
+        assertEquals("歌手甲、歌手乙", row.song.artist)
+        assertNull(row.song.artistRef)
+        assertNull(remoteArtistTargetFor(row))
     }
 
     @Test

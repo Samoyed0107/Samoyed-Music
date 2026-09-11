@@ -1,6 +1,10 @@
 package com.wenking.samoyedmusic.feature.search
 
 import androidx.compose.runtime.Immutable
+import com.wenking.samoyedmusic.core.model.ArtistRef
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 
 @Immutable
@@ -23,6 +27,15 @@ data class SearchSongResults(
 
     companion object {
         val Empty = SearchSongResults(totalCount = 0, songs = emptyList())
+    }
+}
+
+internal fun remoteArtistTargetFor(result: SearchSongResult): ArtistRef? {
+    val artistRef = result.song.artistRef ?: return null
+    val catalogRef = RemoteCatalogRef.parseCanonicalId(artistRef.id) ?: return null
+    return artistRef.takeIf {
+        catalogRef.provider == RemoteCatalogProvider.Kugou &&
+            catalogRef.entityKind == RemoteCatalogEntityKind.Artist
     }
 }
 

@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.feature.favorite.FakeFavoritesData
 import com.wenking.samoyedmusic.feature.localmusic.FakeLocalDownloadData
 import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
 import com.wenking.samoyedmusic.feature.search.FakeSearchVideosData
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,6 +36,21 @@ class ArtistDetailClosureTest {
         assertEquals("收起", expanded.actionLabel)
         assertEquals(collapsed, expanded.toggle(hasIntroduction = true))
         assertEquals(collapsed, collapsed.toggle(hasIntroduction = false))
+    }
+
+    @Test
+    fun detailsTabUsesTabletTwoColumnCompositionWithResponsiveStackAndTruthfulCopy() {
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/entitydetail/ArtistDetailScreen.kt").readText()
+
+        assertTrue(source.contains("val twoColumn = maxWidth >= 720.dp"))
+        assertTrue(source.contains("BoxWithConstraints(Modifier.weight(0.38f))"))
+        assertTrue(source.contains("introduction(Modifier.weight(0.62f))"))
+        assertFalse(source.contains("(maxWidth * 0.38f).coerceAtMost"))
+        assertTrue(source.contains("horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xl)"))
+        assertTrue(source.contains("verticalArrangement = Arrangement.spacedBy(KcpSpacing.lg)"))
+        assertTrue(source.contains("artworkUrl = detail.artworkUrl"))
+        assertTrue(source.contains("introduction = detail.introduction"))
+        assertTrue(source.contains("text = availableIntroduction ?: \"暂无歌手介绍\""))
     }
 
     @Test

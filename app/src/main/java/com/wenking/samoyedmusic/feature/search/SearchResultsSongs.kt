@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
@@ -40,6 +41,7 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
@@ -136,6 +138,7 @@ internal fun SearchResultsSongs(
     onPlayAll: () -> Unit,
     onPlayResult: (Int) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onArtistClick: (ArtistRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (results.songs.isEmpty()) {
@@ -163,6 +166,7 @@ internal fun SearchResultsSongs(
                 key = { _, result -> result.id },
             ) { index, result ->
                 val isCurrentSong = playerState.currentSong?.id == result.song.id
+                val artistTarget = remoteArtistTargetFor(result)
                 SearchSongRow(
                     rowNumber = index + 1,
                     result = result,
@@ -180,6 +184,8 @@ internal fun SearchResultsSongs(
                         )
                     },
                     onMv = null,
+                    artistTarget = artistTarget,
+                    onArtistClick = onArtistClick,
                 )
             }
         }
@@ -320,6 +326,8 @@ private fun SearchSongRow(
     onPlayPause: () -> Unit,
     onOverflow: (SongOverflowAnchor?) -> Unit,
     onMv: (() -> Unit)?,
+    artistTarget: ArtistRef?,
+    onArtistClick: (ArtistRef) -> Unit,
 ) {
     LibrarySongRow(
         rowNumber = rowNumber,
@@ -336,7 +344,12 @@ private fun SearchSongRow(
             )
         },
         metadata = {
-            LibraryMetadataCell(result.song.artist, Modifier.weight(1.2f))
+            SearchArtistMetadataCell(
+                artist = result.song.artist,
+                artistTarget = artistTarget,
+                onArtistClick = onArtistClick,
+                modifier = Modifier.weight(1.2f),
+            )
             LibraryMetadataCell(result.albumTitle.orEmpty(), Modifier.weight(1.5f))
             Box(
                 modifier = Modifier
@@ -348,6 +361,38 @@ private fun SearchSongRow(
             }
             LibraryMetadataCell(formatSearchDuration(result.song.durationMs), Modifier.weight(0.72f))
         },
+    )
+}
+
+@Composable
+private fun SearchArtistMetadataCell(
+    artist: String,
+    artistTarget: ArtistRef?,
+    onArtistClick: (ArtistRef) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = artistTarget?.name ?: artist,
+        modifier = modifier
+            .padding(horizontal = KcpSpacing.xs)
+            .then(
+                if (artistTarget != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(KcpRadii.sm))
+                        .clickable(role = Role.Button) { onArtistClick(artistTarget) }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "打开歌手${artistTarget.name}"
+                        }
+                        .padding(vertical = KcpSpacing.xxs)
+                } else {
+                    Modifier
+                },
+            ),
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (artistTarget != null) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 

@@ -1,6 +1,14 @@
 package com.wenking.samoyedmusic.feature.search
 
 import androidx.compose.runtime.saveable.SaverScope
+import com.wenking.samoyedmusic.core.model.ArtistRef
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.navigation.AppDestination
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +16,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchUiStateTest {
+    @Test
+    fun realSearchArtistTarget_requiresCanonicalKugouArtistIdentityAndRoutesWithoutNameSynthesis() {
+        val canonicalArtist = ArtistRef(
+            id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Artist, "3520").canonicalId(),
+            name = "周杰伦",
+        )
+        val canonicalResult = searchResult(artistRef = canonicalArtist)
+        val wrongKind = searchResult(
+            artistRef = ArtistRef(
+                RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "3520").canonicalId(),
+                "周杰伦",
+            ),
+        )
+        val displayNameOnly = searchResult(artistRef = ArtistRef("zhou-jie-lun", "周杰伦"))
+        val wrongProvider = searchResult(
+            artistRef = ArtistRef("remote_other_artist_MzUyMA", "周杰伦"),
+        )
+        val missing = searchResult(artistRef = null)
+
+        val target = requireNotNull(remoteArtistTargetFor(canonicalResult))
+        val route = AppDestination.ArtistDetail.routeFor(target.id)
+        assertEquals(canonicalArtist, target)
+        assertEquals(canonicalArtist.id, AppDestination.ArtistDetail.artistIdFromRoute(route))
+        assertEquals(null, remoteArtistTargetFor(wrongKind))
+        assertEquals(null, remoteArtistTargetFor(displayNameOnly))
+        assertEquals(null, remoteArtistTargetFor(wrongProvider))
+        assertEquals(null, remoteArtistTargetFor(missing))
+    }
+
     @Test
     fun stage1SongResultsDoNotExposeUnimplementedSortOrQualityFilters() {
         val source = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchResultsSongs.kt").readText()
@@ -312,6 +349,25 @@ class SearchUiStateTest {
         assertEquals("where i stand", state.query)
         assertEquals("where i stand", state.submittedQuery)
     }
+
+    private fun searchResult(artistRef: ArtistRef?): SearchSongResult = SearchSongResult(
+        id = "remote_kugou_song_test",
+        song = Song(
+            id = "remote_kugou_song_test",
+            hash = null,
+            title = "测试歌曲",
+            artist = "周杰伦",
+            album = null,
+            artworkUrl = null,
+            durationMs = 1L,
+            quality = AudioQuality.Standard,
+            playbackAccess = PlaybackAccess.Unresolved,
+            artistRef = artistRef,
+        ),
+        albumTitle = null,
+        qualityLabel = null,
+        artworkIdentity = "remote_kugou_song_test",
+    )
 
     private fun roundTrip(state: SearchUiState): SearchUiState {
         val scope = object : SaverScope {

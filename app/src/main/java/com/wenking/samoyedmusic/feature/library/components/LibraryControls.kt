@@ -157,6 +157,8 @@ fun LibraryListToolbar(
     actions: List<LibraryToolbarAction>,
     modifier: Modifier = Modifier,
     playAllContentDescription: String = "播放全部歌曲",
+    playAllEnabled: Boolean = true,
+    playAllLabel: String = "播放全部",
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val compact = maxWidth < 760.dp
@@ -166,10 +168,10 @@ fun LibraryListToolbar(
                 horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
             ) {
                 LibraryToolbarButton(
-                    label = "播放全部",
+                    label = playAllLabel,
                     graphic = LibraryIconGraphic.Play,
                     contentDescription = playAllContentDescription,
-                    onClick = onPlayAll,
+                    onClick = onPlayAll.takeIf { playAllEnabled },
                     emphasized = true,
                 )
                 Text(

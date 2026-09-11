@@ -14,10 +14,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
@@ -52,6 +54,19 @@ fun ArtistDetailScreen(
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    songTotal: Int = detail.songs.size,
+    songsHasMore: Boolean = false,
+    songsLoadingMore: Boolean = false,
+    songLoadMoreError: RemoteDataError? = null,
+    albumTotal: Int = detail.albums.size,
+    albumsHasMore: Boolean = false,
+    albumsLoadingMore: Boolean = false,
+    albumLoadMoreError: RemoteDataError? = null,
+    playAllStatus: ArtistPlayAllStatus = ArtistPlayAllStatus.Idle,
+    useNeutralDetailsArtworkFallback: Boolean = false,
+    onPlayAllRequest: (() -> Unit)? = null,
+    onLoadMoreSongs: (() -> Unit)? = null,
+    onLoadMoreAlbums: (() -> Unit)? = null,
 ) {
     var tab by rememberSaveable(detail.id) { mutableStateOf(ArtistDetailTab.Songs) }
     var introductionExpanded by rememberSaveable(detail.id) { mutableStateOf(false) }
@@ -65,12 +80,22 @@ fun ArtistDetailScreen(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
                         Spacer(Modifier.width(if (compact) KcpSpacing.sm else KcpSpacing.xl))
-                        EntityArtwork(detail.artworkIdentity ?: detail.id, detail.name, if (compact) 132.dp else 168.dp, circle = true)
+                        EntityArtwork(
+                            detail.artworkIdentity ?: detail.id,
+                            detail.name,
+                            if (compact) 132.dp else 168.dp,
+                            circle = true,
+                            artworkUrl = detail.artworkUrl,
+                        )
                         Spacer(Modifier.width(if (compact) KcpSpacing.md else KcpSpacing.xl))
                         Column(Modifier.weight(1f).heightIn(min = 168.dp), verticalArrangement = Arrangement.Center) {
                             Text(detail.name, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
-                            detail.followerLabel?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary) }
-                            Text(detail.descriptor, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
+                            (detail.followerLabel ?: detail.followerCount?.let { "$it 粉丝" })?.let {
+                                Text(it, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
+                            }
+                            detail.descriptor?.takeIf(String::isNotBlank)?.let {
+                                Text(it, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
+                            }
                         }
                         DetailAction(
                             if (isFavorite) "已收藏" else "收藏",
@@ -87,14 +112,43 @@ fun ArtistDetailScreen(
                 Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
                     LibraryCategoryTabs(ArtistDetailTab.entries, tab, ArtistDetailTab::label, { tab = it }, Modifier.fillMaxWidth())
                     if (tab == ArtistDetailTab.Songs) {
-                        LibraryListToolbar(detail.songs.size, { onPlayQueue(detail.songs, 0) }, emptyList())
+                        val playAllPreparing = playAllStatus is ArtistPlayAllStatus.Preparing
+                        val playAllFailed = playAllStatus is ArtistPlayAllStatus.Error
+                        LibraryListToolbar(
+                            songCount = songTotal,
+                            onPlayAll = {
+                                if (onPlayAllRequest != null) onPlayAllRequest()
+                                else if (detail.songs.isNotEmpty()) onPlayQueue(detail.songs, 0)
+                            },
+                            actions = emptyList(),
+                            playAllContentDescription = if (playAllPreparing) "正在准备完整歌曲列表" else "播放全部歌曲",
+                            playAllEnabled = songTotal > 0 && !playAllPreparing && !songsLoadingMore,
+                            playAllLabel = when {
+                                playAllPreparing -> "准备中"
+                                playAllFailed -> "重试播放全部"
+                                else -> "播放全部"
+                            },
+                        )
+                        when (playAllStatus) {
+                            ArtistPlayAllStatus.Idle -> Unit
+                            ArtistPlayAllStatus.Preparing -> Text(
+                                "正在准备完整歌曲列表，完成后开始播放。",
+                                color = KcpTheme.colors.textSecondary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            is ArtistPlayAllStatus.Error -> Text(
+                                "完整歌曲列表加载失败，未开始播放。",
+                                color = KcpTheme.colors.textSecondary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
                         DetailSongTableHeader()
                     }
                 }
             }
             when (tab) {
                 ArtistDetailTab.Songs -> {
-                    itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
+                    itemsIndexed(detail.songs, key = { index, song -> "${song.id}#$index" }) { index, song ->
                         val current = playerState.currentSong?.id == song.id
                         LibrarySongRow(
                             index + 1, song.title, current, current && playerState.isPlaying,
@@ -110,7 +164,7 @@ fun ArtistDetailScreen(
                                 )
                             },
                             { EntityArtwork(song.id, song.title, LibraryDensity.songArtworkSize) },
-                            onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
+                            onMv = if (detail.videosDeferred) null else FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
                             metadata = {
                                 LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
                                 LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
@@ -118,25 +172,63 @@ fun ArtistDetailScreen(
                             },
                         )
                     }
-                }
-                ArtistDetailTab.Albums -> itemsIndexed(detail.albums, key = { _, album -> album.id }) { _, album ->
-                    Row(Modifier.fillMaxWidth().height(76.dp).clickable { onAlbumClick(album.id) }, verticalAlignment = Alignment.CenterVertically) {
-                        EntityArtwork(album.id, album.title, 56.dp)
-                        Spacer(Modifier.width(KcpSpacing.md))
-                        Column { Text(album.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold); Text(album.year, color = KcpTheme.colors.textSecondary) }
+                    if (songsHasMore || songLoadMoreError != null) {
+                        item("artist-songs-pagination") {
+                            ArtistPaginationFooter(
+                                loading = songsLoadingMore,
+                                error = songLoadMoreError,
+                                onLoadMore = onLoadMoreSongs,
+                                noun = "歌曲",
+                            )
+                        }
                     }
                 }
-                ArtistDetailTab.Videos -> itemsIndexed(detail.videos, key = { _, video -> video.id }) { _, video ->
-                    Row(Modifier.fillMaxWidth().height(92.dp).clickable { onVideoClick(video.id) }, verticalAlignment = Alignment.CenterVertically) {
-                        EntityArtwork(video.id, video.title, 72.dp)
-                        Spacer(Modifier.width(KcpSpacing.md)); Column { Text(video.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold); Text("MV · ${video.album}", color = KcpTheme.colors.textSecondary) }
+                ArtistDetailTab.Albums -> {
+                    itemsIndexed(detail.albums, key = { _, album -> album.id }) { _, album ->
+                        Row(Modifier.fillMaxWidth().height(76.dp).clickable { onAlbumClick(album.id) }, verticalAlignment = Alignment.CenterVertically) {
+                            EntityArtwork(album.id, album.title, 56.dp, artworkUrl = album.artworkUrl)
+                            Spacer(Modifier.width(KcpSpacing.md))
+                            Column {
+                                Text(album.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                                album.year?.takeIf(String::isNotBlank)?.let { Text(it, color = KcpTheme.colors.textSecondary) }
+                            }
+                        }
+                    }
+                    if (albumsHasMore || albumLoadMoreError != null) {
+                        item("artist-albums-pagination") {
+                            ArtistPaginationFooter(
+                                loading = albumsLoadingMore,
+                                error = albumLoadMoreError,
+                                onLoadMore = onLoadMoreAlbums,
+                                noun = "专辑",
+                            )
+                        }
+                    }
+                }
+                ArtistDetailTab.Videos -> {
+                    if (detail.videosDeferred) {
+                        item("artist-videos-deferred") {
+                            Text(
+                                "歌手视频当前暂不可用。",
+                                modifier = Modifier.padding(vertical = KcpSpacing.xl),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                    } else {
+                        itemsIndexed(detail.videos, key = { _, video -> video.id }) { _, video ->
+                            Row(Modifier.fillMaxWidth().height(92.dp).clickable { onVideoClick(video.id) }, verticalAlignment = Alignment.CenterVertically) {
+                                EntityArtwork(video.id, video.title, 72.dp)
+                                Spacer(Modifier.width(KcpSpacing.md)); Column { Text(video.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold); Text("MV · ${video.album}", color = KcpTheme.colors.textSecondary) }
+                            }
+                        }
                     }
                 }
                 ArtistDetailTab.Details -> item("artist-introduction") {
-                    ArtistIntroductionContent(
-                        introduction = detail.introduction,
-                        disclosure = detail.introductionDisclosure,
+                    ArtistDetailsTabContent(
+                        detail = detail,
                         state = ArtistIntroductionState(introductionExpanded),
+                        neutralArtworkFallback = useNeutralDetailsArtworkFallback,
                         onToggle = {
                             introductionExpanded = ArtistIntroductionState(introductionExpanded)
                                 .toggle(!detail.introduction.isNullOrBlank())
@@ -150,17 +242,94 @@ fun ArtistDetailScreen(
 }
 
 @Composable
+private fun ArtistDetailsTabContent(
+    detail: ArtistDetail,
+    state: ArtistIntroductionState,
+    neutralArtworkFallback: Boolean,
+    onToggle: () -> Unit,
+) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = KcpSpacing.xl),
+    ) {
+        val twoColumn = maxWidth >= 720.dp
+        val stackedArtworkSize = minOf(maxWidth, 360.dp)
+        val artwork: @Composable (Dp) -> Unit = { size ->
+            EntityArtwork(
+                identity = detail.artworkIdentity ?: detail.id,
+                label = detail.name,
+                size = size,
+                artworkUrl = detail.artworkUrl,
+                neutralFallback = neutralArtworkFallback,
+            )
+        }
+        val introduction: @Composable (Modifier) -> Unit = { contentModifier ->
+            ArtistIntroductionContent(
+                introduction = detail.introduction,
+                disclosure = detail.introductionDisclosure,
+                state = state,
+                onToggle = onToggle,
+                modifier = contentModifier,
+            )
+        }
+
+        if (twoColumn) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xl),
+                verticalAlignment = Alignment.Top,
+            ) {
+                BoxWithConstraints(Modifier.weight(0.38f)) {
+                    artwork(maxWidth)
+                }
+                introduction(Modifier.weight(0.62f))
+            }
+        } else {
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
+            ) {
+                artwork(stackedArtworkSize)
+                introduction(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistPaginationFooter(
+    loading: Boolean,
+    error: RemoteDataError?,
+    onLoadMore: (() -> Unit)?,
+    noun: String,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = KcpSpacing.md),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (error != null) {
+            Text("更多${noun}加载失败。", color = KcpTheme.colors.textSecondary)
+            Spacer(Modifier.width(KcpSpacing.sm))
+        }
+        TextButton(onClick = { onLoadMore?.invoke() }, enabled = !loading && onLoadMore != null) {
+            Text(if (loading) "加载中…" else if (error != null) "重试" else "加载更多${noun}")
+        }
+    }
+}
+
+@Composable
 private fun ArtistIntroductionContent(
     introduction: String?,
     disclosure: String?,
     state: ArtistIntroductionState,
     onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val availableIntroduction = introduction?.takeIf(String::isNotBlank)
     Column(
-        Modifier
-            .padding(vertical = KcpSpacing.xl)
-            .widthIn(max = 760.dp),
+        modifier,
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

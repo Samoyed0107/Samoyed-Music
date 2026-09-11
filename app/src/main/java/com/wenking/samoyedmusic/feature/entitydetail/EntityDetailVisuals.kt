@@ -16,11 +16,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.feature.library.components.*
 
@@ -43,6 +45,8 @@ internal fun EntityArtwork(
     size: Dp,
     circle: Boolean = false,
     modifier: Modifier = Modifier,
+    artworkUrl: String? = null,
+    neutralFallback: Boolean = false,
 ) {
     val palettes = listOf(
         listOf(Color(0xFF152A42), Color(0xFF688FB1), Color(0xFFD2A58F)),
@@ -53,14 +57,38 @@ internal fun EntityArtwork(
     val colors = palettes[(identity.hashCode() and Int.MAX_VALUE) % palettes.size]
     val shape = if (circle) CircleShape else RoundedCornerShape(KcpRadii.lg)
     Box(
-        modifier.size(size).clip(shape).background(Brush.linearGradient(colors)),
+        modifier
+            .size(size)
+            .clip(shape)
+            .then(
+                if (neutralFallback) {
+                    Modifier.background(KcpTheme.colors.surfaceElevated)
+                } else {
+                    Modifier.background(Brush.linearGradient(colors))
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawCircle(Color.White.copy(alpha = .22f), this.size.minDimension * .28f, Offset(this.size.width * .68f, this.size.height * .28f))
-            drawCircle(Color(0xFF122237).copy(alpha = .35f), this.size.minDimension * .24f, Offset(this.size.width * .45f, this.size.height * .62f))
+        if (!neutralFallback) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(Color.White.copy(alpha = .22f), this.size.minDimension * .28f, Offset(this.size.width * .68f, this.size.height * .28f))
+                drawCircle(Color(0xFF122237).copy(alpha = .35f), this.size.minDimension * .24f, Offset(this.size.width * .45f, this.size.height * .62f))
+            }
         }
-        Text(label.take(1), style = MaterialTheme.typography.displaySmall, color = Color.White.copy(alpha = .82f), fontWeight = FontWeight.SemiBold)
+        Text(
+            if (neutralFallback) "♪" else label.take(1),
+            style = MaterialTheme.typography.displaySmall,
+            color = if (neutralFallback) KcpTheme.colors.textSecondary else Color.White.copy(alpha = .82f),
+            fontWeight = FontWeight.SemiBold,
+        )
+        artworkUrl?.let { url ->
+            AsyncImage(
+                model = url,
+                contentDescription = label,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
     }
 }
 

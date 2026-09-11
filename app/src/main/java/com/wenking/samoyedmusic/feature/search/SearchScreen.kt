@@ -173,6 +173,7 @@ fun SearchScreen(
                                 onPlayAll = {},
                                 onPlayResult = {},
                                 onSongActionRequest = onSongActionRequest,
+                                onArtistClick = onArtistClick,
                                 modifier = Modifier.weight(1f),
                             )
 
@@ -200,6 +201,7 @@ fun SearchScreen(
                                     )
                                 },
                                 onSongActionRequest = onSongActionRequest,
+                                onArtistClick = onArtistClick,
                                 modifier = Modifier.weight(1f),
                             )
                         }
