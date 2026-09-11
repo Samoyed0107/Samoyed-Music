@@ -69,12 +69,19 @@ fun SearchScreen(
 ) {
     val state = rememberSearchUiState()
     val songStateOwner: SearchSongStateOwner = viewModel()
+    val albumStateOwner: SearchAlbumStateOwner = viewModel()
     val suggestionStateOwner: SearchSuggestionStateOwner = viewModel()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
     LaunchedEffect(state.submittedQuery) {
         state.submittedQuery?.let(songStateOwner::ensureSubmittedQuery)
+    }
+    LaunchedEffect(state.submittedQuery, state.selectedResultCategory) {
+        albumStateOwner.acceptSubmittedQuery(state.submittedQuery)
+        state.submittedQuery
+            ?.takeIf { state.selectedResultCategory == SearchResultCategory.Albums }
+            ?.let(albumStateOwner::ensureSubmittedQuery)
     }
     LaunchedEffect(state.query, state.submittedQuery) {
         suggestionStateOwner.updateInput(state.query, state.submittedQuery)
@@ -192,12 +199,48 @@ fun SearchScreen(
                     }
                 }
 
-                SearchResultCategory.Albums -> SearchResultsAlbums(
-                    submittedQuery = state.submittedQuery.orEmpty(),
-                    results = FakeSearchAlbumsData.resolve(state.submittedQuery.orEmpty()),
-                    onAlbumClick = onAlbumClick,
-                    modifier = Modifier.weight(1f),
-                )
+                SearchResultCategory.Albums -> {
+                    val submittedQuery = state.submittedQuery.orEmpty()
+                    val remoteState = albumStateOwner.state
+                    if (remoteState.query != null && remoteState.query != submittedQuery) {
+                        SearchRemoteAlbumStatus(
+                            message = "正在搜索专辑…",
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        when (remoteState) {
+                            SearchAlbumRemoteState.Idle -> SearchRemoteAlbumStatus(
+                                message = "正在搜索专辑…",
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchAlbumRemoteState.Loading -> SearchRemoteAlbumStatus(
+                                message = "正在搜索专辑…",
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchAlbumRemoteState.Empty -> SearchResultsAlbums(
+                                submittedQuery = submittedQuery,
+                                results = SearchAlbumResults.Empty,
+                                onAlbumClick = onAlbumClick,
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchAlbumRemoteState.Error -> SearchRemoteAlbumStatus(
+                                message = "专辑搜索失败，请稍后重试",
+                                onRetry = { albumStateOwner.retrySubmittedQuery(submittedQuery) },
+                                modifier = Modifier.weight(1f),
+                            )
+
+                            is SearchAlbumRemoteState.Content -> SearchResultsAlbums(
+                                submittedQuery = submittedQuery,
+                                results = remoteState.results,
+                                onAlbumClick = onAlbumClick,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
 
                 SearchResultCategory.Playlists -> SearchResultsPlaylists(
                     submittedQuery = state.submittedQuery.orEmpty(),
@@ -231,6 +274,31 @@ private fun SearchRemoteSongStatus(
             style = MaterialTheme.typography.bodyLarge,
             color = KcpTheme.colors.textSecondary,
         )
+    }
+}
+
+@Composable
+private fun SearchRemoteAlbumStatus(
+    message: String,
+    onRetry: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textSecondary,
+            )
+            onRetry?.let { retry ->
+                TextButton(onClick = retry) {
+                    Text("重试")
+                }
+            }
+        }
     }
 }
 

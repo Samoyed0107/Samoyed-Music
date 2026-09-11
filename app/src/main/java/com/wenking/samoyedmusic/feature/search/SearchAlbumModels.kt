@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.search
 
 import androidx.compose.runtime.Immutable
+import com.wenking.samoyedmusic.core.model.ArtistRef
 
 @Immutable
 enum class SearchAlbumArtworkIdentity {
@@ -25,10 +26,12 @@ enum class SearchAlbumArtworkIdentity {
 data class SearchAlbumResult(
     val id: String,
     val title: String,
-    val artist: String,
-    val releaseLabel: String,
-    val artworkIdentity: SearchAlbumArtworkIdentity,
-    val songCount: Int,
+    val artist: String?,
+    val artistRef: ArtistRef? = null,
+    val artworkUrl: String? = null,
+    val releaseLabel: String? = null,
+    val songCount: Int? = null,
+    val artworkIdentity: SearchAlbumArtworkIdentity? = null,
     val typeLabel: String? = null,
 )
 

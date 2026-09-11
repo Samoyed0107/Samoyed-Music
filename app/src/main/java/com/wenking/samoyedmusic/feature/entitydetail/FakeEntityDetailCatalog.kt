@@ -443,14 +443,19 @@ object FakeEntityDetailCatalog {
         songs = songsForAlbum(album.id, album.title, album.artist, album.songCount),
     )
 
-    private fun searchAlbumDetail(album: SearchAlbumResult): AlbumDetail = AlbumDetail(
-        id = album.id,
-        title = album.title,
-        artist = album.artist,
-        year = album.releaseLabel,
-        genre = "搜索专辑 · 演示内容",
-        songs = songsForAlbum(album.id, album.title, album.artist, album.songCount),
-    )
+    private fun searchAlbumDetail(album: SearchAlbumResult): AlbumDetail {
+        val artist = requireNotNull(album.artist)
+        val releaseLabel = requireNotNull(album.releaseLabel)
+        val songCount = requireNotNull(album.songCount)
+        return AlbumDetail(
+            id = album.id,
+            title = album.title,
+            artist = artist,
+            year = releaseLabel,
+            genre = "搜索专辑 · 演示内容",
+            songs = songsForAlbum(album.id, album.title, artist, songCount),
+        )
+    }
 
     private fun songsForAlbum(
         id: String,

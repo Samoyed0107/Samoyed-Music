@@ -54,9 +54,9 @@ class FakeSearchAlbumsDataTest {
 
         assertTrue(albums.all { it.id.isNotBlank() })
         assertTrue(albums.all { it.title.isNotBlank() })
-        assertTrue(albums.all { it.artist.isNotBlank() })
-        assertTrue(albums.all { it.releaseLabel.isNotBlank() })
-        assertTrue(albums.all { it.songCount > 0 })
+        assertTrue(albums.all { !it.artist.isNullOrBlank() })
+        assertTrue(albums.all { !it.releaseLabel.isNullOrBlank() })
+        assertTrue(albums.all { (it.songCount ?: 0) > 0 })
         assertTrue(albums.all { it.typeLabel == null || it.typeLabel.isNotBlank() })
         assertTrue(albums.none { it.typeLabel in setOf("SQ", "HQ", "Hi-Res") })
     }

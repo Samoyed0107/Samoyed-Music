@@ -31,10 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
@@ -103,17 +105,28 @@ private fun AlbumResultsHeader(totalCount: Int) {
 
 @Composable
 private fun SearchAlbumItem(album: SearchAlbumResult, onClick: () -> Unit) {
+    val metadata = listOfNotNull(
+        album.releaseLabel,
+        album.songCount?.let { count -> "$count 首" },
+    ).joinToString(separator = " · ")
     Column(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
-        SearchAlbumArtwork(
-            title = album.title,
-            identity = album.artworkIdentity,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f),
-        )
+        val artworkModifier = Modifier.fillMaxWidth().aspectRatio(1f)
+        if (album.artworkUrl != null || album.artworkIdentity == null) {
+            SearchRemoteAlbumArtwork(
+                title = album.title,
+                artworkUrl = album.artworkUrl,
+                modifier = artworkModifier,
+            )
+        } else {
+            SearchAlbumArtwork(
+                title = album.title,
+                identity = album.artworkIdentity,
+                modifier = artworkModifier,
+            )
+        }
         Text(
             text = album.title,
             style = MaterialTheme.typography.bodyLarge,
@@ -122,23 +135,27 @@ private fun SearchAlbumItem(album: SearchAlbumResult, onClick: () -> Unit) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = album.artist,
-            style = MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        album.artist?.let { artist ->
+            Text(
+                text = artist,
+                style = MaterialTheme.typography.bodyMedium,
+                color = KcpTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "${album.releaseLabel} · ${album.songCount}首",
-                style = MaterialTheme.typography.bodySmall,
-                color = KcpTheme.colors.textSecondary.copy(alpha = 0.76f),
-                maxLines = 1,
-            )
+            metadata.takeIf(String::isNotEmpty)?.let { value ->
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KcpTheme.colors.textSecondary.copy(alpha = 0.76f),
+                    maxLines = 1,
+                )
+            }
             Spacer(modifier = Modifier.weight(1f))
             album.typeLabel?.let { badge ->
                 AlbumMetadataBadge(label = badge)
@@ -168,6 +185,28 @@ private fun AlbumMetadataBadge(label: String) {
             color = badgeColor,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun SearchRemoteAlbumArtwork(
+    title: String,
+    artworkUrl: String?,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(KcpRadii.sm))
+            .background(KcpTheme.colors.accentSoft),
+    ) {
+        artworkUrl?.let { url ->
+            AsyncImage(
+                model = url,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
     }
 }
 
