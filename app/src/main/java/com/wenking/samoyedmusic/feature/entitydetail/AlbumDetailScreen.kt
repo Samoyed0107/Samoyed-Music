@@ -66,7 +66,12 @@ fun AlbumDetailScreen(
                     Row(Modifier.fillMaxWidth().heightIn(min = 210.dp), verticalAlignment = Alignment.CenterVertically) {
                         LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
                         Spacer(Modifier.width(if (compact) KcpSpacing.sm else KcpSpacing.xl))
-                        EntityArtwork(detail.id, detail.title, if (compact) 148.dp else 184.dp)
+                        EntityArtwork(
+                            detail.id,
+                            detail.title,
+                            if (compact) 148.dp else 184.dp,
+                            artworkUrl = detail.artworkUrl,
+                        )
                         Spacer(Modifier.width(if (compact) KcpSpacing.md else KcpSpacing.xxl))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
                             Text(detail.title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
@@ -80,7 +85,16 @@ fun AlbumDetailScreen(
                                 color = KcpTheme.colors.textPrimary,
                                 fontWeight = FontWeight.Medium,
                             )
-                            Text("${detail.year}  |  ${detail.songs.size}首歌  |  ${detail.genre}", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
+                            val albumMetadata = buildList {
+                                detail.year?.takeIf(String::isNotBlank)?.let(::add)
+                                add("${detail.songs.size}首歌")
+                                detail.genre?.takeIf(String::isNotBlank)?.let(::add)
+                            }
+                            Text(
+                                albumMetadata.joinToString("  |  "),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = KcpTheme.colors.textSecondary,
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
                                 DetailAction("播放全部", LibraryIconGraphic.Play, { onPlayQueue(detail.songs, 0) }, true)
                                 DetailAction("下载", LibraryIconGraphic.Download, { notice = "已选择整张专辑下载" })

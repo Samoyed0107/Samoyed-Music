@@ -33,10 +33,15 @@ data class AlbumDetail(
     val id: String,
     val title: String,
     val artist: String,
-    val year: String,
-    val genre: String,
+    val year: String?,
+    val genre: String?,
     val songs: List<Song>,
     val artistRef: ArtistRef? = null,
+    val artistRefs: List<ArtistRef> = artistRef?.let(::listOf) ?: emptyList(),
+    val artworkUrl: String? = null,
+    val introduction: String? = null,
+    val language: String? = null,
+    val providerSongTotal: Int? = null,
 )
 
 data class LocalArtistDetail(
