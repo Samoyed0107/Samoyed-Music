@@ -29,7 +29,7 @@ class SearchRemoteActionAndUiContractTest {
     }
 
     @Test
-    fun songsSuggestionsAlbumsAndPlaylistsUseSeparateRemoteOwners_videoRemainsExplicitFake() {
+    fun songsSuggestionsAlbumsAndPlaylistsUseSeparateRemoteOwners_videoRemainsProviderlessAndUnavailable() {
         val screen = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
         val owner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchSongStateOwner.kt").readText()
         val albumOwner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchAlbumStateOwner.kt").readText()
@@ -74,7 +74,7 @@ class SearchRemoteActionAndUiContractTest {
         assertFalse(uiState.contains("val suggestions:"))
         assertFalse(screen.contains("FakeSearchAlbumsData.resolve"))
         assertFalse(screen.contains("FakeSearchPlaylistsData.resolve"))
-        assertTrue(screen.contains("FakeSearchVideosData.resolve"))
+        assertFalse(screen.contains("FakeSearchVideosData.resolve"))
         assertFalse(screen.contains("FakeSearchResultsData.resolve"))
         assertFalse(uiState.contains("FakeSearchResultsData.resolve"))
     }

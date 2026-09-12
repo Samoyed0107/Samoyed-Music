@@ -7,7 +7,6 @@ import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.favorite.FakeFavoritesData
 import com.wenking.samoyedmusic.feature.localmusic.FakeLocalDownloadData
 import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
-import com.wenking.samoyedmusic.feature.search.FakeSearchVideosData
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -169,13 +168,12 @@ class ArtistDetailClosureTest {
     }
 
     @Test
-    fun favoriteRecentAndSearchVideosRetainCanonicalRefsWhileUnresolvedNamesStayPassive() {
+    fun favoriteAndRecentVideosRetainCanonicalRefsWhileUnresolvedNamesStayPassive() {
         val favorite = FakeFavoritesData.videos.first { it.artistRefs.isNotEmpty() }
         val recent = FakeRecentPlaybackData.videoEntries.first { it.artistRefs.size > 1 }
-        val search = FakeSearchVideosData.resolve("where i stand").first { it.artistRefs.isNotEmpty() }
         val unresolved = FakeFavoritesData.videos.first { it.artistRefs.isEmpty() }
 
-        (favorite.artistRefs + recent.artistRefs + search.artistRefs).forEach { artistRef ->
+        (favorite.artistRefs + recent.artistRefs).forEach { artistRef ->
             assertEquals(artistRef.id, FakeEntityDetailCatalog.artist(artistRef.id)?.id)
             assertTrue(AppDestination.ArtistDetail.routeFor(artistRef.id).startsWith("artist/"))
         }

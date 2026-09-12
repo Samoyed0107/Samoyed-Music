@@ -294,9 +294,6 @@ fun SearchScreen(
                 }
 
                 SearchResultCategory.Videos -> SearchResultsVideos(
-                    submittedQuery = state.submittedQuery.orEmpty(),
-                    videos = FakeSearchVideosData.resolve(state.submittedQuery.orEmpty()),
-                    onVideoClick = onVideoClick,
                     modifier = Modifier.weight(1f),
                 )
             }

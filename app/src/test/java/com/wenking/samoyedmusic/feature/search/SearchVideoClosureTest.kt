@@ -1,31 +1,29 @@
 package com.wenking.samoyedmusic.feature.search
 
-import com.wenking.samoyedmusic.core.navigation.AppDestination
-import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import java.io.File
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchVideoClosureTest {
     @Test
-    fun searchVideosAreVisibleCanonicalEntitiesAndCardBodyInvokesRouteCallback() {
-        val videos = FakeSearchVideosData.resolve("where i stand")
-
-        assertTrue(videos.isNotEmpty())
-        videos.forEach { video ->
-            assertNotNull(FakeEntityDetailCatalog.video(video.id))
-            assertEquals(
-                AppDestination.VideoPlayback,
-                AppDestination.fromRoute(AppDestination.VideoPlayback.routeFor(video.id)),
-            )
-        }
+    fun searchVideosRemainVisibleAndSelectable_butExposeOnlyTruthfulUnavailableState() {
+        assertTrue(SearchResultCategory.Videos in visibleSearchResultCategories)
+        assertTrue(SearchResultCategory.Videos in enabledSearchResultCategories)
 
         val resultsSource = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchResultsVideos.kt").readText()
         val searchSource = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
-        assertTrue(resultsSource.contains("onClick = { onVideoClick(video.id) }"))
-        assertTrue(searchSource.contains("onVideoClick = onVideoClick"))
+
+        assertTrue(resultsSource.contains("视频搜索暂未开放"))
+        assertTrue(resultsSource.contains("当前版本尚未接入视频搜索服务"))
+        assertFalse(resultsSource.contains("未找到相关视频"))
+        assertFalse(resultsSource.contains("FakeSearchVideosData"))
+        assertFalse(resultsSource.contains("LibraryVideoBrowseRow"))
+        assertFalse(resultsSource.contains("onVideoClick"))
+
         assertTrue(searchSource.contains("SearchResultCategory.Videos -> SearchResultsVideos("))
+        assertFalse(searchSource.contains("FakeSearchVideosData.resolve"))
+        assertFalse(searchSource.contains("SearchVideoStateOwner"))
+        assertFalse(searchSource.contains("SearchVideoRepository"))
     }
 }
