@@ -201,7 +201,8 @@ class LocalDownloadInteractionTest {
             assertFalse(localSource.contains(forbidden))
         }
         listOf(
-            "MediaStore",
+            "android.provider.MediaStore",
+            "contentResolver.query(",
             "ContentResolver",
             "DocumentFile",
             "ACTION_OPEN_DOCUMENT",
