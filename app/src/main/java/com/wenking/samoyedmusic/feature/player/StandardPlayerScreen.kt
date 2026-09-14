@@ -54,6 +54,7 @@ import kotlin.math.roundToInt
 @Composable
 fun StandardPlayerScreen(
     playerState: PlayerUiState,
+    lyricsState: PlayerLyricsLoadState,
     favoriteState: FakeFavoriteUiState,
     lyricTypography: PageLyricsTypographyPreference,
     onBack: () -> Unit,
@@ -121,7 +122,7 @@ fun StandardPlayerScreen(
                         PlayerMainContent(
                             song = song,
                             artworkSize = artworkSize,
-                            lyrics = PlayerLyricsCatalog.forSong(song.id),
+                            lyricsState = lyricsState,
                             playbackPositionMs = playerState.currentPositionMs,
                             previewLineCount = standardLyricPreviewLineCount(layoutMode, availableHeight.value),
                             lyricTypography = lyricTypography,
@@ -202,7 +203,7 @@ private fun PlayerHeader(
 private fun PlayerMainContent(
     song: Song,
     artworkSize: Dp,
-    lyrics: LyricsContent,
+    lyricsState: PlayerLyricsLoadState,
     playbackPositionMs: Long,
     previewLineCount: Int,
     lyricTypography: PageLyricsTypographyPreference,
@@ -225,13 +226,23 @@ private fun PlayerMainContent(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(KcpSpacing.md))
-            LyricPreviewPane(
-                preview = lyrics.standardPreview(playbackPositionMs, previewLineCount),
-                lyricTypography = lyricTypography,
-                isNarrow = true,
-                onClick = onLyrics,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            val content = (lyricsState as? PlayerLyricsLoadState.Content)?.lyrics
+            if (content != null) {
+                LyricPreviewPane(
+                    preview = content.standardPreview(playbackPositionMs, previewLineCount),
+                    lyricTypography = lyricTypography,
+                    isNarrow = true,
+                    onClick = onLyrics,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LyricStatusPane(
+                    message = checkNotNull(standardLyricsPresentationMessage(lyricsState)),
+                    lyricTypography = lyricTypography,
+                    onClick = onLyrics,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     } else {
         Row(
@@ -251,8 +262,8 @@ private fun PlayerMainContent(
                     .fillMaxHeight(0.72f)
                     .background(KcpTheme.colors.divider),
             )
-            ImmersiveLyricBody(
-                content = lyrics,
+            PlayerLyricsBody(
+                state = lyricsState,
                 playbackPositionMs = playbackPositionMs,
                 visibleLineCount = 5,
                 isNarrow = false,
@@ -263,6 +274,31 @@ private fun PlayerMainContent(
                 modifier = Modifier.weight(0.52f),
             )
         }
+    }
+}
+
+internal fun standardLyricsPresentationMessage(state: PlayerLyricsLoadState): String? = state.presentationMessage()
+
+@Composable
+private fun LyricStatusPane(
+    message: String,
+    lyricTypography: PageLyricsTypographyPreference,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clickable(role = Role.Button, onClickLabel = "打开沉浸歌词", onClick = onClick)
+            .padding(horizontal = KcpSpacing.sm),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = message,
+            style = KcpTheme.lyricTypography.surroundingLine
+                .copy(fontSize = 16.sp)
+                .withPageLyricsTypography(lyricTypography),
+            color = KcpTheme.colors.textSecondary,
+        )
     }
 }
 

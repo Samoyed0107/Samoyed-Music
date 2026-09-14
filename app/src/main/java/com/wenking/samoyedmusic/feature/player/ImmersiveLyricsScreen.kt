@@ -71,6 +71,7 @@ import kotlin.math.roundToInt
 @Composable
 fun ImmersiveLyricsScreen(
     playerState: PlayerUiState,
+    lyricsState: PlayerLyricsLoadState,
     favoriteState: FakeFavoriteUiState,
     lyricTypography: PageLyricsTypographyPreference,
     onBack: () -> Unit,
@@ -124,8 +125,8 @@ fun ImmersiveLyricsScreen(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                     } else {
-                        ImmersiveLyricBody(
-                            content = PlayerLyricsCatalog.forSong(song.id),
+                        PlayerLyricsBody(
+                            state = lyricsState,
                             playbackPositionMs = playerState.currentPositionMs,
                             visibleLineCount = visibleLineCount,
                             isNarrow = isNarrow,
@@ -152,6 +153,38 @@ fun ImmersiveLyricsScreen(
                 }
             }
         }
+    }
+}
+
+internal fun immersiveLyricsPresentationMessage(state: PlayerLyricsLoadState): String? = state.presentationMessage()
+
+@Composable
+internal fun PlayerLyricsBody(
+    state: PlayerLyricsLoadState,
+    playbackPositionMs: Long,
+    visibleLineCount: Int,
+    isNarrow: Boolean,
+    lyricTypography: PageLyricsTypographyPreference,
+    onSeek: (Long) -> Unit,
+    isStandardPlayer: Boolean = false,
+    onOrdinaryTap: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val content = (state as? PlayerLyricsLoadState.Content)?.lyrics
+    if (content != null) {
+        ImmersiveLyricBody(
+            content = content,
+            playbackPositionMs = playbackPositionMs,
+            visibleLineCount = visibleLineCount,
+            isNarrow = isNarrow,
+            lyricTypography = lyricTypography,
+            onSeek = onSeek,
+            isStandardPlayer = isStandardPlayer,
+            onOrdinaryTap = onOrdinaryTap,
+            modifier = modifier,
+        )
+    } else {
+        EmptyImmersiveLyrics(checkNotNull(immersiveLyricsPresentationMessage(state)), modifier)
     }
 }
 

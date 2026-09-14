@@ -1,0 +1,69 @@
+package com.wenking.samoyedmusic.data.remote.kugou
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+class KugouLyricsProtocolTest {
+    private val context = KugouAnonymousContext(mid = FIXED_MID)
+    private val songRef = RemoteCatalogRef(
+        provider = RemoteCatalogProvider.Kugou,
+        entityKind = RemoteCatalogEntityKind.Song,
+        nativeId = "32054655",
+    )
+
+    @Test
+    fun search_usesCanonicalNativeSongEvidenceAndAndroidSignature() {
+        val request = KugouLyricsSearchRequestFactory(context) { FIXED_TIME }
+            .create(songRef, FIXED_HASH, durationMs = 252_000L)
+
+        assertEquals("GET", request.method)
+        assertEquals("https", request.url.scheme)
+        assertEquals("lyrics.kugou.com", request.url.host)
+        assertEquals("/v1/search", request.url.encodedPath)
+        assertEquals("32054655", request.url.queryParameter("album_audio_id"))
+        assertEquals(FIXED_HASH, request.url.queryParameter("hash"))
+        assertEquals("252000", request.url.queryParameter("duration"))
+        assertEquals("", request.url.queryParameter("keyword"))
+        assertEquals("0", request.url.queryParameter("userid"))
+        assertFalse("title" in request.url.queryParameterNames)
+        assertFalse("artist" in request.url.queryParameterNames)
+        assertSignatureIsValid(request.url.queryParameterNames.associateWith { name ->
+            requireNotNull(request.url.queryParameter(name))
+        })
+    }
+
+    @Test
+    fun download_usesProviderCandidateCredentialsAndRequiredKrcParameters() {
+        val request = KugouLyricsDownloadRequestFactory(context) { FIXED_TIME }
+            .create(lyricId = "123456", accessKey = "candidate-access-key")
+
+        assertEquals("GET", request.method)
+        assertEquals("https", request.url.scheme)
+        assertEquals("lyrics.kugou.com", request.url.host)
+        assertEquals("/download", request.url.encodedPath)
+        assertEquals("123456", request.url.queryParameter("id"))
+        assertEquals("candidate-access-key", request.url.queryParameter("accesskey"))
+        assertEquals("krc", request.url.queryParameter("fmt"))
+        assertEquals("mobi", request.url.queryParameter("client"))
+        assertEquals("1", request.url.queryParameter("ver"))
+        assertEquals("utf8", request.url.queryParameter("charset"))
+        assertSignatureIsValid(request.url.queryParameterNames.associateWith { name ->
+            requireNotNull(request.url.queryParameter(name))
+        })
+    }
+
+    private fun assertSignatureIsValid(parameters: Map<String, String>) {
+        val unsigned = parameters.filterKeys { it != "signature" }
+        assertEquals(parameters["signature"], KugouRequestSigner.sign(unsigned))
+    }
+
+    private companion object {
+        const val FIXED_MID = "0123456789abcdef0123456789abcdef"
+        const val FIXED_HASH = "766877b5ad9e46ffcb142dbbef20cf85"
+        const val FIXED_TIME = 1_789_000_000L
+    }
+}

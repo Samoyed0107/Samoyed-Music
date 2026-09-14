@@ -52,6 +52,7 @@ import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
 import com.wenking.samoyedmusic.feature.localmusic.derivedLocalTracks
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
+import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
 import com.wenking.samoyedmusic.feature.playlist.FakePlaylistDetailData
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
@@ -80,6 +81,7 @@ fun KcpNavHost(
     searchHistoryStateOwner: SearchHistoryStateOwner,
     accountSessionState: AccountSessionState,
     playerState: PlayerUiState,
+    lyricsState: PlayerLyricsLoadState,
     favoriteState: FakeFavoriteUiState,
     playlistLibrary: Stage1PlaylistLibraryState,
     externalLocalLibrary: Stage1ExternalLocalLibraryState,
@@ -308,6 +310,7 @@ fun KcpNavHost(
         ) {
             StandardPlayerScreen(
                 playerState = playerState,
+                lyricsState = lyricsState,
                 favoriteState = favoriteState,
                 lyricTypography = settingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
@@ -331,6 +334,7 @@ fun KcpNavHost(
         ) {
             ImmersiveLyricsScreen(
                 playerState = playerState,
+                lyricsState = lyricsState,
                 favoriteState = favoriteState,
                 lyricTypography = settingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,

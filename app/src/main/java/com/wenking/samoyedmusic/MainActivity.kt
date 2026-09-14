@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
             KugouConceptTheme {
                 SamoyedMusicApp(
                     playerController = playbackConnectionViewModel.playerController,
+                    playerLyrics = playbackConnectionViewModel.playerLyrics,
                     searchHistoryStateOwner = searchHistoryStateOwner,
                 )
             }

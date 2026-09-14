@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.player
 
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,6 +33,35 @@ class PlayerLyricsTest {
         assertEquals(5, preview.lines.size)
         assertNull(preview.currentLineIndex)
         assertTrue(preview.lines.all { it.startPositionMs == null })
+    }
+
+    @Test
+    fun standardAndImmersivePresentation_shareTruthfulErrorState() {
+        val error = PlayerLyricsLoadState.Error("song-error", RemoteDataError.Network)
+
+        assertEquals("歌词加载失败，请稍后重试", standardLyricsPresentationMessage(error))
+        assertEquals("歌词加载失败，请稍后重试", immersiveLyricsPresentationMessage(error))
+        assertEquals(standardLyricsPresentationMessage(error), immersiveLyricsPresentationMessage(error))
+    }
+
+    @Test
+    fun successfulNone_remainsDistinctFromErrorPresentation() {
+        val none = PlayerLyricsLoadState.Content("song-none", LyricsContent.None)
+        val error = PlayerLyricsLoadState.Error("song-none", RemoteDataError.Network)
+
+        assertEquals("暂无歌词", standardLyricsPresentationMessage(none))
+        assertEquals("歌词加载失败，请稍后重试", standardLyricsPresentationMessage(error))
+    }
+
+    @Test
+    fun presentedTimedLyrics_preserveOptionalRomanization() {
+        val presented = TimedLyricLine(
+            text = "世界",
+            startPositionMs = 1_000L,
+            romanization = "shi jie",
+        ).toPresented(sourceIndex = 2)
+
+        assertEquals("shi jie", presented.romanization)
     }
 
     @Test

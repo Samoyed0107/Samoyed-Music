@@ -1,12 +1,27 @@
 package com.wenking.samoyedmusic.feature.player
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @Immutable
 data class TimedLyricLine(
     val text: String,
     val startPositionMs: Long,
     val translation: String? = null,
+    val romanization: String? = null,
 )
 
 @Immutable
@@ -43,6 +58,7 @@ data class PresentedLyricLine(
     val text: String,
     val startPositionMs: Long? = null,
     val translation: String? = null,
+    val romanization: String? = null,
 )
 
 @Immutable
@@ -82,6 +98,7 @@ fun TimedLyricLine.toPresented(sourceIndex: Int): PresentedLyricLine = Presented
     text = text,
     startPositionMs = startPositionMs,
     translation = translation,
+    romanization = romanization,
 )
 
 @Immutable
@@ -109,6 +126,166 @@ data class LyricsSeekRequest(
     val lineIndex: Int,
     val positionMs: Long,
 )
+
+internal data class ParsedLyricWord(
+    val text: String,
+    val offsetMs: Long,
+    val durationMs: Long,
+)
+
+internal data class ParsedLyricLine(
+    val text: String,
+    val startPositionMs: Long?,
+    val lineDurationMs: Long? = null,
+    val words: List<ParsedLyricWord> = emptyList(),
+    val translation: String? = null,
+    val romanization: List<String> = emptyList(),
+    val providerOrder: Int,
+)
+
+internal data class ParsedLyricDocument(
+    val lines: List<ParsedLyricLine>,
+)
+
+internal fun ParsedLyricDocument.toPlayerLyrics(): LyricsContent {
+    val timedRows = lines
+        .filter { line -> line.startPositionMs != null && line.text.isNotBlank() }
+        .sortedWith(compareBy<ParsedLyricLine> { it.startPositionMs }.thenBy { it.providerOrder })
+
+    if (timedRows.isNotEmpty()) {
+        val projected = timedRows
+            .groupBy(ParsedLyricLine::startPositionMs)
+            .map { (startPositionMs, equalTimestampRows) ->
+                TimedLyricLine(
+                    text = equalTimestampRows.map(ParsedLyricLine::text).coalescedDisplayValue()!!,
+                    startPositionMs = checkNotNull(startPositionMs),
+                    translation = equalTimestampRows.mapNotNull(ParsedLyricLine::translation)
+                        .coalescedDisplayValue(),
+                    romanization = equalTimestampRows
+                        .mapNotNull { line -> line.romanization.coalescedRomanizationValue() }
+                        .coalescedDisplayValue(),
+                )
+            }
+        return LyricsContent.Timed(projected)
+    }
+
+    val plainLines = lines.map(ParsedLyricLine::text).map(String::trim).filter(String::isNotEmpty)
+    return if (plainLines.isNotEmpty()) LyricsContent.PlainText(plainLines) else LyricsContent.None
+}
+
+private fun List<String>.coalescedDisplayValue(): String? = asSequence()
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+    .distinct()
+    .toList()
+    .takeIf(List<String>::isNotEmpty)
+    ?.joinToString(separator = "\n")
+
+private fun List<String>.coalescedRomanizationValue(): String? = asSequence()
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+    .joinToString(separator = " ")
+    .takeIf(String::isNotEmpty)
+
+internal fun interface PlayerLyricsRepository {
+    suspend fun load(song: Song): RemoteDataResult<LyricsContent>
+}
+
+@Immutable
+sealed interface PlayerLyricsLoadState {
+    val songId: String?
+
+    data object Idle : PlayerLyricsLoadState {
+        override val songId: String? = null
+    }
+
+    data class Loading(override val songId: String) : PlayerLyricsLoadState
+    data class Content(
+        override val songId: String,
+        val lyrics: LyricsContent,
+    ) : PlayerLyricsLoadState
+    data class Error(
+        override val songId: String,
+        val error: RemoteDataError,
+    ) : PlayerLyricsLoadState
+}
+
+/**
+ * The one shared PlayerLyrics materialization authority retained by the existing player ViewModel.
+ * Playback position remains owned by PlayerUiState and seek requests remain PlayerController calls.
+ */
+@Stable
+class PlayerLyrics internal constructor(
+    private val repository: PlayerLyricsRepository,
+    private val requestScope: CoroutineScope,
+) {
+    private val generation = AtomicLong(0L)
+    private var currentSong: Song? = null
+    private var requestJob: Job? = null
+
+    var state: PlayerLyricsLoadState by mutableStateOf(PlayerLyricsLoadState.Idle)
+        private set
+
+    val content: LyricsContent?
+        get() = (state as? PlayerLyricsLoadState.Content)?.lyrics
+
+    internal fun acceptCurrentSong(song: Song?) {
+        if (currentSong?.id == song?.id) return
+        requestJob?.cancel()
+        requestJob = null
+        generation.incrementAndGet()
+        currentSong = song
+
+        if (song == null) {
+            state = PlayerLyricsLoadState.Idle
+            return
+        }
+
+        val remoteRef = RemoteCatalogRef.parseCanonicalId(song.id)
+        if (
+            remoteRef?.provider != RemoteCatalogProvider.Kugou ||
+            remoteRef.entityKind != RemoteCatalogEntityKind.Song
+        ) {
+            state = PlayerLyricsLoadState.Content(song.id, PlayerLyricsCatalog.forSong(song.id))
+            return
+        }
+
+        startRemoteRequest(song)
+    }
+
+    internal fun retryCurrentSong() {
+        val song = currentSong ?: return
+        val currentState = state
+        if (currentState !is PlayerLyricsLoadState.Error || currentState.songId != song.id) return
+        startRemoteRequest(song)
+    }
+
+    private fun startRemoteRequest(song: Song) {
+        requestJob?.cancel()
+        val requestGeneration = generation.incrementAndGet()
+        val canonicalSongId = song.id
+        state = PlayerLyricsLoadState.Loading(canonicalSongId)
+        requestJob = requestScope.launch {
+            val result = repository.load(song)
+            if (
+                generation.get() != requestGeneration ||
+                currentSong?.id != canonicalSongId
+            ) return@launch
+
+            state = when (result) {
+                is RemoteDataResult.Success -> PlayerLyricsLoadState.Content(canonicalSongId, result.value)
+                is RemoteDataResult.Failure -> PlayerLyricsLoadState.Error(canonicalSongId, result.error)
+            }
+        }
+    }
+}
+
+internal fun PlayerLyricsLoadState.presentationMessage(): String? = when (this) {
+    PlayerLyricsLoadState.Idle -> "暂无歌词"
+    is PlayerLyricsLoadState.Loading -> "歌词加载中…"
+    is PlayerLyricsLoadState.Error -> "歌词加载失败，请稍后重试"
+    is PlayerLyricsLoadState.Content -> if (lyrics == LyricsContent.None) "暂无歌词" else null
+}
 
 object PlayerLyricsCatalog {
     private val lyricsBySongId: Map<String, LyricsContent> = mapOf(

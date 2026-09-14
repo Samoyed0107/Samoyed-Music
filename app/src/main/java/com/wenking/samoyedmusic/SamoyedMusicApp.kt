@@ -46,6 +46,7 @@ import com.wenking.samoyedmusic.feature.account.session.AccountSessionController
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionControllerSaver
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.player.CanonicalMiniPlayer
+import com.wenking.samoyedmusic.feature.player.PlayerLyrics
 import com.wenking.samoyedmusic.feature.player.PlayerQualityInformationSurface
 import com.wenking.samoyedmusic.feature.entitydetail.FakeVideoPlaybackController
 import com.wenking.samoyedmusic.feature.favorite.FakeFavoritesData
@@ -175,6 +176,7 @@ internal fun resolvePlayerMoreRequest(
 @Composable
 fun SamoyedMusicApp(
     playerController: PlayerController,
+    playerLyrics: PlayerLyrics,
     searchHistoryStateOwner: SearchHistoryStateOwner,
     onLoginRequested: (LoginRequest) -> Unit = {},
     onQueueRequested: () -> Unit = {},
@@ -188,6 +190,10 @@ fun SamoyedMusicApp(
         AccountSessionController()
     }
     val playerState = playerController.state
+    LaunchedEffect(playerState.currentSong?.id) {
+        playerLyrics.acceptCurrentSong(playerState.currentSong)
+    }
+    val lyricsState = playerLyrics.state
     var isQueueOpen by rememberSaveable { mutableStateOf(false) }
     QueueModalBackAuthority(
         enabled = isQueueOpen,
@@ -275,6 +281,7 @@ fun SamoyedMusicApp(
                     searchHistoryStateOwner = searchHistoryStateOwner,
                     accountSessionState = accountSessionController.state,
                     playerState = playerState,
+                    lyricsState = lyricsState,
                     favoriteState = favoriteState,
                     playlistLibrary = playlistLibrary,
                     externalLocalLibrary = externalLocalLibrary,
