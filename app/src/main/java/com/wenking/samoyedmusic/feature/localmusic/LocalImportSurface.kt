@@ -137,13 +137,16 @@ private fun LocalImportStateContent(
             LocalImportWarning("部分位置扫描失败", state.message)
             LocalImportResults(state.snapshot, owner, Modifier.fillMaxWidth())
         }
-        is LocalImportUiState.Failure -> LocalImportMessage(
-            title = "扫描失败",
-            message = state.message,
-            actionLabel = "调整范围后重试",
-            onAction = owner::editFolderScope,
-            modifier = modifier,
-        )
+        is LocalImportUiState.Failure -> {
+            val presentation = requireNotNull(state.outcomePresentationOrNull())
+            LocalImportMessage(
+                title = presentation.title,
+                message = presentation.message,
+                actionLabel = presentation.actionLabel,
+                onAction = owner::editFolderScope,
+                modifier = modifier,
+            )
+        }
         is LocalImportUiState.NoDiscoveredAudio -> LocalImportMessage(
             title = "没有发现音频",
             message = "当前扫描范围内没有发现音频。可以调整文件夹分类后重新扫描。",
@@ -173,20 +176,19 @@ private fun LocalImportStateContent(
             message = "正在处理 ${state.selectedAssetKeys.size} 首已选择歌曲，请勿重复提交。",
             modifier = modifier,
         )
-        is LocalImportUiState.ImportSuccess -> LocalImportMessage(
-            title = "导入完成",
-            message = "已导入 ${state.importedCount} 首歌曲。",
-            actionLabel = "完成",
-            onAction = owner::close,
-            modifier = modifier,
-        )
-        is LocalImportUiState.PartialImportFailure -> LocalImportMessage(
-            title = "部分歌曲导入失败",
-            message = "已导入 ${state.importedCount} 首，失败 ${state.failedCount} 首。${state.message}",
-            actionLabel = "完成",
-            onAction = owner::close,
-            modifier = modifier,
-        )
+        is LocalImportUiState.ImportSuccess,
+        is LocalImportUiState.PartialImportFailure,
+        is LocalImportUiState.ImportStorageFailure,
+        -> {
+            val presentation = requireNotNull(state.outcomePresentationOrNull())
+            LocalImportMessage(
+                title = presentation.title,
+                message = presentation.message,
+                actionLabel = presentation.actionLabel,
+                onAction = owner::close,
+                modifier = modifier,
+            )
+        }
     }
 }
 

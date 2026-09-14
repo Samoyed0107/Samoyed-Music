@@ -188,6 +188,99 @@ class LocalImportUiStateTest {
     }
 
     @Test
+    fun importStorageFailureIsAnExplicitAtomicPersistenceTerminalState() {
+        val policy = FolderPolicy(setOf(FolderCategory.Music, FolderCategory.Podcasts))
+        val attemptedKey = MediaStoreAssetKey("external_primary", 42L)
+        val owner = LocalImportUiStateOwner(
+            LocalImportUiState.Importing(policy, setOf(attemptedKey)),
+        )
+
+        assertTrue(owner.publishImportStorageFailure())
+
+        val state: LocalImportUiState = owner.state
+        assertTrue(state is LocalImportUiState.ImportStorageFailure)
+        assertFalse(state is LocalImportUiState.Failure)
+        assertFalse(state is LocalImportUiState.PartialImportFailure)
+        assertFalse(state is LocalImportUiState.ImportSuccess)
+        assertEquals(policy, state.folderPolicy)
+
+        val presentation = requireNotNull(state.outcomePresentationOrNull())
+        assertEquals("导入失败", presentation.title)
+        assertEquals("未能保存所选歌曲，本次导入未提交。", presentation.message)
+        assertEquals("完成", presentation.actionLabel)
+        assertFalse(presentation.title.contains("扫描"))
+        assertFalse(presentation.title.contains("部分"))
+        assertFalse(presentation.message.contains("已导入"))
+        assertFalse(presentation.message.contains("失败 1 首"))
+    }
+
+    @Test
+    fun importStorageFailureCloseAndOpenStartsFreshScopeWithKnownPolicy() {
+        val policy = FolderPolicy(setOf(FolderCategory.Music, FolderCategory.Audiobooks))
+        val attemptedKey = MediaStoreAssetKey("external_primary", 43L)
+        val owner = LocalImportUiStateOwner(
+            LocalImportUiState.Importing(policy, setOf(attemptedKey)),
+        )
+        owner.publishImportStorageFailure()
+
+        owner.close()
+        owner.open()
+
+        val reopened = owner.state as LocalImportUiState.FolderScope
+        assertEquals(policy, reopened.folderPolicy)
+        assertEquals(0, owner.selectedCount)
+        assertFalse(owner.canConfirmImport)
+    }
+
+    @Test
+    fun scanAndPartialImportFailurePresentationsRemainSemanticallyDistinct() {
+        val scanOwner = LocalImportUiStateOwner(
+            LocalImportUiState.Scanning(FolderPolicy.Default),
+        )
+        assertFalse(scanOwner.publishImportStorageFailure())
+        assertTrue(scanOwner.state is LocalImportUiState.Scanning)
+
+        val scanFailure = LocalImportUiState.Failure(
+            FolderPolicy.Default,
+            "无法读取所选范围",
+        ).outcomePresentationOrNull()
+        val partialImport = LocalImportUiState.PartialImportFailure(
+            folderPolicy = FolderPolicy.Default,
+            importedCount = 2,
+            failedCount = 1,
+            message = "部分项目已失效。",
+        ).outcomePresentationOrNull()
+
+        assertEquals("扫描失败", scanFailure?.title)
+        assertEquals("调整范围后重试", scanFailure?.actionLabel)
+        assertEquals("无法读取所选范围", scanFailure?.message)
+        assertEquals("部分歌曲导入失败", partialImport?.title)
+        assertEquals("已导入 2 首，失败 1 首。部分项目已失效。", partialImport?.message)
+        assertFalse(partialImport?.message == "未能保存所选歌曲，本次导入未提交。")
+    }
+
+    @Test
+    fun importUiSourceDoesNotKnowPersistenceOrMediaStoreImplementations() {
+        val uiSource = listOf(
+            "LocalImportUiState.kt",
+            "LocalImportSurface.kt",
+            "LocalDownloadScreen.kt",
+        ).joinToString(separator = "\n") { name ->
+            File("src/main/java/com/wenking/samoyedmusic/feature/localmusic/$name").readText()
+        }
+
+        listOf(
+            "import android.util.AtomicFile",
+            "import com.google.gson",
+            "import android.content.ContentResolver",
+            "import android.provider.MediaStore",
+            "import com.wenking.samoyedmusic.feature.localmusic.data.persistence",
+        ).forEach { forbidden ->
+            assertFalse(uiSource.contains(forbidden))
+        }
+    }
+
+    @Test
     fun partialScanFailureRemainsVisibleForZeroFilteredAndEligibleSuccessfulResults() {
         val owner = LocalImportUiStateOwner(LocalImportUiState.Scanning(FolderPolicy.Default))
 

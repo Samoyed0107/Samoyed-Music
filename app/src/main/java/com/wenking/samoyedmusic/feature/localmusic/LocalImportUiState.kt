@@ -112,6 +112,51 @@ sealed interface LocalImportUiState {
         val failedCount: Int,
         val message: String,
     ) : LocalImportUiState
+
+    /** Atomic durable persistence failed; this import transaction committed no new membership. */
+    data class ImportStorageFailure(
+        override val folderPolicy: FolderPolicy,
+    ) : LocalImportUiState
+}
+
+internal data class LocalImportOutcomePresentation(
+    val title: String,
+    val message: String,
+    val actionLabel: String,
+)
+
+internal fun LocalImportUiState.outcomePresentationOrNull(): LocalImportOutcomePresentation? = when (this) {
+    is LocalImportUiState.Failure -> LocalImportOutcomePresentation(
+        title = "扫描失败",
+        message = message,
+        actionLabel = "调整范围后重试",
+    )
+    is LocalImportUiState.ImportSuccess -> LocalImportOutcomePresentation(
+        title = "导入完成",
+        message = "已导入 $importedCount 首歌曲。",
+        actionLabel = "完成",
+    )
+    is LocalImportUiState.PartialImportFailure -> LocalImportOutcomePresentation(
+        title = "部分歌曲导入失败",
+        message = "已导入 $importedCount 首，失败 $failedCount 首。$message",
+        actionLabel = "完成",
+    )
+    is LocalImportUiState.ImportStorageFailure -> LocalImportOutcomePresentation(
+        title = "导入失败",
+        message = "未能保存所选歌曲，本次导入未提交。",
+        actionLabel = "完成",
+    )
+    is LocalImportUiState.PermissionNotRequested,
+    is LocalImportUiState.PermissionDenied,
+    is LocalImportUiState.FolderScope,
+    is LocalImportUiState.Scanning,
+    is LocalImportUiState.Results,
+    is LocalImportUiState.PartialFailure,
+    is LocalImportUiState.NoDiscoveredAudio,
+    is LocalImportUiState.AllDiscoveredFiltered,
+    is LocalImportUiState.ConfirmImport,
+    is LocalImportUiState.Importing,
+    -> null
 }
 
 @Stable
@@ -138,6 +183,7 @@ class LocalImportUiStateOwner(
         state = when (val current = state) {
             is LocalImportUiState.ImportSuccess,
             is LocalImportUiState.PartialImportFailure,
+            is LocalImportUiState.ImportStorageFailure,
             -> LocalImportUiState.FolderScope(current.folderPolicy)
             else -> current
         }
@@ -265,6 +311,12 @@ class LocalImportUiStateOwner(
             failedCount = failedCount,
             message = message,
         )
+    }
+
+    fun publishImportStorageFailure(): Boolean {
+        val importing = state as? LocalImportUiState.Importing ?: return false
+        state = LocalImportUiState.ImportStorageFailure(importing.folderPolicy)
+        return true
     }
 
     private fun selectableState(): LocalImportUiState.SelectableResults? =
