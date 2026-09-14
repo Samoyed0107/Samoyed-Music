@@ -1,0 +1,526 @@
+package com.wenking.samoyedmusic.feature.localmusic.data.mediastore
+
+import android.database.MatrixCursor
+import android.database.Cursor
+import android.database.CursorWrapper
+import android.provider.MediaStore
+import com.wenking.samoyedmusic.feature.localmusic.domain.AssetAvailability
+import com.wenking.samoyedmusic.feature.localmusic.domain.DurationEligibility
+import com.wenking.samoyedmusic.feature.localmusic.domain.DurationRejection
+import com.wenking.samoyedmusic.feature.localmusic.domain.FolderCategory
+import com.wenking.samoyedmusic.feature.localmusic.domain.FolderPolicy
+import com.wenking.samoyedmusic.feature.localmusic.domain.FormatEligibility
+import com.wenking.samoyedmusic.feature.localmusic.domain.ImportedMembership
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+import com.wenking.samoyedmusic.feature.localmusic.domain.durationEligibility
+import com.wenking.samoyedmusic.feature.localmusic.domain.evaluateEligibility
+import com.wenking.samoyedmusic.feature.localmusic.domain.reconcileLocalAssets
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class MediaStoreAudioDiscoveryAdapterTest {
+    @Test
+    fun concreteVolumesProduceStructuredIdentityAndIgnoreAggregateAndInternalViews() {
+        val gateway = FakeGateway(
+            currentVolumes = setOf(
+                MediaStore.VOLUME_EXTERNAL,
+                MediaStore.VOLUME_INTERNAL,
+                "external_primary",
+                "0123-4567",
+            ),
+            rowsByVolume = mapOf(
+                "external_primary" to listOf(row(id = 7L)),
+                "0123-4567" to listOf(row(id = 7L)),
+            ),
+        )
+
+        val result = adapter(gateway).discover()
+
+        assertEquals(
+            setOf(
+                MediaStoreAssetKey("external_primary", 7L),
+                MediaStoreAssetKey("0123-4567", 7L),
+            ),
+            result.discoveredAssets.mapTo(hashSetOf()) { it.key },
+        )
+        assertEquals(2, result.discoveredAssets.map { it.key }.distinct().size)
+        assertEquals(setOf("external_primary", "0123-4567"), gateway.queriedVolumes)
+    }
+
+    @Test
+    fun contentUriUsesConcreteVolumeAndMediaStoreId() {
+        val mapped = mapper().map("0123-4567", row(id = 91L))
+
+        assertEquals(
+            "content://media/0123-4567/audio/media/91",
+            mapped.contentUri.value,
+        )
+    }
+
+    @Test
+    fun cursorMappingPreservesAvailableAndMissingMetadataTruthfully() {
+        val cursor = MatrixCursor(AUDIO_PROJECTION)
+        cursor.addRow(
+            Array<Any?>(AUDIO_PROJECTION.size) { index ->
+                val column = AUDIO_PROJECTION[index]
+                when (column) {
+                    MediaStore.Audio.Media._ID -> 12L
+                    MediaStore.Audio.Media.TITLE -> "Cursor title"
+                    MediaStore.Audio.Media.ARTIST -> MediaStore.UNKNOWN_STRING
+                    MediaStore.Audio.Media.ALBUM -> null
+                    MediaStore.Audio.Media.DISPLAY_NAME -> "cursor.flac"
+                    MediaStore.Audio.Media.DURATION -> 61_000L
+                    MediaStore.Audio.Media.MIME_TYPE -> "audio/flac"
+                    MediaStore.Audio.Media.SIZE -> 4_096L
+                    MediaStore.Audio.Media.RELATIVE_PATH -> "Music/Live/"
+                    MediaStore.Audio.Media.IS_MUSIC -> 1
+                    else -> 0
+                }
+            },
+        )
+        assertTrue(cursor.moveToFirst())
+
+        val mapped = mapper().map("external_primary", cursor.readAudioRow())
+
+        assertEquals("Cursor title", mapped.title)
+        assertNull(mapped.artist)
+        assertNull(mapped.album)
+        assertEquals("cursor.flac", mapped.fileName)
+        assertEquals("audio/flac", mapped.mimeType)
+        assertEquals(4_096L as Long?, mapped.sizeBytes)
+        assertEquals("Music/Live/", mapped.folderScope.relativePath)
+        assertEquals(FolderCategory.Music, mapped.folderScope.category)
+    }
+
+    @Test
+    fun malformedRequiredRowIsSkippedWithoutDiscardingNeighboringRows() {
+        val cursor = MatrixCursor(AUDIO_PROJECTION)
+        cursor.addRow(cursorRow(id = 1L, displayName = "first.mp3", mimeType = "audio/mpeg"))
+        cursor.addRow(cursorRow(id = "not-a-long", displayName = "broken.mp3", mimeType = "audio/mpeg"))
+        cursor.addRow(cursorRow(id = 3L, displayName = "third.mp3", mimeType = "audio/mpeg"))
+
+        val rows = readAudioRows(cursor)
+
+        assertEquals(listOf(1L, 3L), rows.rows.map(MediaStoreAudioRow::mediaStoreId))
+        assertEquals(listOf(RowDiscoveryIssue.MalformedRow(1)), rows.rowIssues)
+    }
+
+    @Test
+    fun malformedIdContentRemainsSuccessfulVolumeAndPreservesNeighboringRows() {
+        val cursor = MatrixCursor(AUDIO_PROJECTION).apply {
+            addRow(cursorRow(id = 1L, displayName = "first.mp3", mimeType = "audio/mpeg"))
+            addRow(cursorRow(id = "not-a-long", displayName = "broken.mp3", mimeType = "audio/mpeg"))
+            addRow(cursorRow(id = 3L, displayName = "third.mp3", mimeType = "audio/mpeg"))
+        }
+
+        val result = adapter(CursorGateway { cursor }).discover()
+        val volume = result.volumes.single() as VolumeDiscoveryResult.Success
+
+        assertEquals(listOf(1L, 3L), volume.assets.map { it.key.mediaStoreId })
+        assertEquals(listOf(RowDiscoveryIssue.MalformedRow(1)), volume.rowIssues)
+        assertFalse(result.volumes.any { it is VolumeDiscoveryResult.Failure })
+    }
+
+    @Test
+    fun requiredGetterSecurityExceptionEscapesRowLayerAsPermissionDenied() {
+        val cursor = ThrowingCursor(
+            delegate = singleRowCursor(),
+            failurePoint = CursorFailurePoint.RequiredIdGetter,
+            failure = SecurityException("required getter denied"),
+        )
+
+        val result = adapter(CursorGateway { cursor }).discover()
+
+        assertEquals(
+            VolumeDiscoveryResult.Failure("external_primary", VolumeFailureKind.PermissionDenied),
+            result.volumes.single(),
+        )
+    }
+
+    @Test
+    fun optionalGetterSecurityExceptionEscapesRowLayerAsPermissionDenied() {
+        val cursor = ThrowingCursor(
+            delegate = singleRowCursor(),
+            failurePoint = CursorFailurePoint.OptionalTitleGetter,
+            failure = SecurityException("optional getter denied"),
+        )
+
+        val result = adapter(CursorGateway { cursor }).discover()
+
+        assertEquals(
+            VolumeDiscoveryResult.Failure("external_primary", VolumeFailureKind.PermissionDenied),
+            result.volumes.single(),
+        )
+    }
+
+    @Test
+    fun unexpectedGetterRuntimeExceptionEscapesRowLayerAsQueryFailed() {
+        val cursor = ThrowingCursor(
+            delegate = singleRowCursor(),
+            failurePoint = CursorFailurePoint.RequiredIdGetter,
+            failure = IllegalStateException("provider getter failure"),
+        )
+
+        val result = adapter(CursorGateway { cursor }).discover()
+
+        assertEquals(
+            VolumeDiscoveryResult.Failure("external_primary", VolumeFailureKind.QueryFailed),
+            result.volumes.single(),
+        )
+    }
+
+    @Test
+    fun moveToNextRuntimeExceptionEscapesRowLayerAsQueryFailed() {
+        val cursor = ThrowingCursor(
+            delegate = singleRowCursor(),
+            failurePoint = CursorFailurePoint.MoveToNext,
+            failure = IllegalStateException("cursor iteration failure"),
+        )
+
+        val result = adapter(CursorGateway { cursor }).discover()
+
+        assertEquals(
+            VolumeDiscoveryResult.Failure("external_primary", VolumeFailureKind.QueryFailed),
+            result.volumes.single(),
+        )
+    }
+
+    @Test
+    fun categoryMappingCombinesFlagsAndRelativePathWithoutCreatingFilePaths() {
+        val cases = listOf(
+            row(relativePath = "Music/Artist/", isMusic = true) to FolderCategory.Music,
+            row(relativePath = "Download/", isMusic = true) to FolderCategory.Download,
+            row(relativePath = "Podcasts/", isMusic = true) to FolderCategory.Podcasts,
+            row(relativePath = "Any/", isRingtone = true) to FolderCategory.Ringtones,
+            row(relativePath = "Any/", isNotification = true) to FolderCategory.Notifications,
+            row(relativePath = "Any/", isAlarm = true) to FolderCategory.Alarms,
+            row(relativePath = "Any/", isRecording = true) to FolderCategory.Recordings,
+            row(relativePath = "Any/", isAudiobook = true) to FolderCategory.Audiobooks,
+            row(relativePath = "Any/", isPodcast = true) to FolderCategory.Podcasts,
+            row(relativePath = "Unclassified/Subfolder/", isMusic = false) to FolderCategory.Other,
+        )
+
+        cases.forEach { (source, expected) ->
+            assertEquals(expected, classifyFolderCategory(source))
+        }
+        val mapped = mapper().map("external_primary", cases.first().first)
+        assertEquals("Music/Artist/", mapped.folderScope.relativePath)
+        assertFalse(mapped.folderScope.relativePath!!.startsWith('/'))
+    }
+
+    @Test
+    fun nonmusicCategoriesRemainDiscoverableButDefaultDisabled() {
+        val nonmusic = listOf(
+            FolderCategory.Ringtones,
+            FolderCategory.Notifications,
+            FolderCategory.Alarms,
+            FolderCategory.Recordings,
+            FolderCategory.Audiobooks,
+            FolderCategory.Podcasts,
+            FolderCategory.Other,
+        )
+
+        nonmusic.forEachIndexed { index, category ->
+            val source = when (category) {
+                FolderCategory.Ringtones -> row(id = index.toLong(), isRingtone = true)
+                FolderCategory.Notifications -> row(id = index.toLong(), isNotification = true)
+                FolderCategory.Alarms -> row(id = index.toLong(), isAlarm = true)
+                FolderCategory.Recordings -> row(id = index.toLong(), isRecording = true)
+                FolderCategory.Audiobooks -> row(id = index.toLong(), isAudiobook = true)
+                FolderCategory.Podcasts -> row(id = index.toLong(), isPodcast = true)
+                FolderCategory.Other -> row(
+                    id = index.toLong(),
+                    relativePath = "Other/",
+                    isMusic = false,
+                )
+                else -> error("not a nonmusic test category")
+            }
+            val mapped = mapper().map("external_primary", source)
+            assertEquals(category, mapped.folderScope.category)
+            assertFalse(FolderPolicy.Default.includes(mapped.folderScope))
+        }
+    }
+
+    @Test
+    fun mediaStoreDurationHonorsExactEligibilityBoundaryWithoutFallback() {
+        var fallbackCalls = 0
+        val mapper = mapper(durationFallback = {
+            fallbackCalls++
+            70_000L
+        })
+
+        val short = mapper.map("external_primary", row(id = 1L, durationMs = 59_999L))
+        val accepted = mapper.map("external_primary", row(id = 2L, durationMs = 60_000L))
+
+        assertEquals(
+            DurationEligibility.Rejected(DurationRejection.TooShort(59_999L)),
+            durationEligibility(short.durationMs),
+        )
+        assertEquals(DurationEligibility.Eligible, durationEligibility(accepted.durationMs))
+        assertEquals(0, fallbackCalls)
+    }
+
+    @Test
+    fun invalidPrimaryDurationUsesAtMostOneReadOnlyFallback() {
+        var fallbackCalls = 0
+        val mapped = mapper(durationFallback = {
+            fallbackCalls++
+            60_000L
+        }).map("external_primary", row(durationMs = 0L))
+
+        assertEquals(60_000L, mapped.durationMs)
+        assertEquals(1, fallbackCalls)
+        assertEquals(DurationEligibility.Eligible, durationEligibility(mapped.durationMs))
+    }
+
+    @Test
+    fun unresolvedDurationRemainsUnknownAndNeverBecomesEligible() {
+        var fallbackCalls = 0
+        val mapped = mapper(durationFallback = {
+            fallbackCalls++
+            null
+        }).map("external_primary", row(durationMs = null))
+
+        assertNull(mapped.durationMs)
+        assertEquals(1, fallbackCalls)
+        assertEquals(
+            DurationEligibility.Rejected(DurationRejection.Unknown),
+            durationEligibility(mapped.durationMs),
+        )
+        assertFalse(evaluateEligibility(mapped).isEligible)
+    }
+
+    @Test
+    fun wmaAndUnrecognizedFormatsRemainUnknownWithoutPlaybackClaims() {
+        var decoderChecks = 0
+        val evidence: (String) -> DecoderEvidence = {
+            decoderChecks++
+            DecoderEvidence.Available
+        }
+
+        assertEquals(
+            FormatEligibility.Unknown,
+            classifyFormatCapability("audio/x-ms-wma", "track.wma", evidence),
+        )
+        assertEquals(
+            FormatEligibility.Unknown,
+            classifyFormatCapability("audio/x-custom", "track.custom", evidence),
+        )
+        assertEquals(0, decoderChecks)
+    }
+
+    @Test
+    fun extensionAloneNeverEstablishesSupportedPlaybackCapability() {
+        var decoderChecks = 0
+        val evidence: (String) -> DecoderEvidence = {
+            decoderChecks++
+            DecoderEvidence.Available
+        }
+
+        assertEquals(
+            FormatEligibility.Unknown,
+            classifyFormatCapability(null, "track.m4a", evidence),
+        )
+        assertEquals(
+            FormatEligibility.Unknown,
+            classifyFormatCapability("application/octet-stream", "track.mp3", evidence),
+        )
+        assertEquals(
+            FormatEligibility.Unknown,
+            classifyFormatCapability(null, "track.unknown", evidence),
+        )
+        assertEquals(0, decoderChecks)
+    }
+
+    @Test
+    fun supportedMimeStillUsesTruthfulDecoderEvidenceWhereRequired() {
+        assertEquals(
+            FormatEligibility.Supported,
+            classifyFormatCapability("audio/mpeg", "track.mp3") { DecoderEvidence.Available },
+        )
+        assertEquals(
+            FormatEligibility.Unknown,
+            classifyFormatCapability("audio/mpeg", "track.mp3") { DecoderEvidence.Unknown },
+        )
+    }
+
+    @Test
+    fun oneVolumeFailurePreservesOtherDiscoveriesAndUnavailableVolumeTruth() {
+        val gateway = FakeGateway(
+            currentVolumes = setOf("external_primary", "0123-4567"),
+            rowsByVolume = mapOf("external_primary" to listOf(row(id = 1L))),
+            failingVolumes = setOf("0123-4567"),
+        )
+
+        val result = adapter(gateway).discover(
+            previouslyKnownVolumes = setOf("external_primary", "0123-4567", "DEAD-BEEF"),
+        )
+
+        assertEquals(listOf(MediaStoreAssetKey("external_primary", 1L)), result.discoveredAssets.map { it.key })
+        assertTrue(result.isPartialSuccess)
+        assertTrue(result.volumes.any {
+            it == VolumeDiscoveryResult.Failure("0123-4567", VolumeFailureKind.QueryFailed)
+        })
+        assertTrue(result.volumes.any { it == VolumeDiscoveryResult.Unavailable("DEAD-BEEF") })
+        assertEquals(setOf("DEAD-BEEF"), result.unavailableVolumes)
+    }
+
+    @Test
+    fun discoveryProducesCandidatesButNeverImportedMembership() {
+        val discovery = adapter(
+            FakeGateway(setOf("external_primary"), mapOf("external_primary" to listOf(row()))),
+        ).discover()
+
+        val reconciled = reconcileLocalAssets(discovery.discoveredAssets, emptyList())
+
+        assertEquals(1, reconciled.candidates.size)
+        assertTrue(reconciled.importedMemberships.isEmpty())
+        assertEquals(
+            AssetAvailability.Missing,
+            reconcileLocalAssets(
+                discoveredAssets = emptyList(),
+                importedMemberships = listOf(ImportedMembership(MediaStoreAssetKey("external_primary", 1L))),
+            ).importedAssets.single().availability,
+        )
+    }
+
+    @Test
+    fun manifestRequestsModernAudioPermissionOnly() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+
+        assertTrue(manifest.contains("android.permission.READ_MEDIA_AUDIO"))
+        assertFalse(manifest.contains("android.permission.READ_EXTERNAL_STORAGE"))
+        assertFalse(manifest.contains("android.permission.MANAGE_EXTERNAL_STORAGE"))
+    }
+
+    private fun adapter(gateway: MediaStoreAudioGateway) = MediaStoreAudioDiscoveryAdapter(
+        gateway = gateway,
+        assetMapper = mapper(),
+    )
+
+    private fun mapper(
+        durationFallback: (com.wenking.samoyedmusic.feature.localmusic.domain.ContentUri) -> Long? = { null },
+        decoderEvidence: (String) -> DecoderEvidence = { DecoderEvidence.Available },
+    ) = MediaStoreAssetMapper(durationFallback, decoderEvidence)
+
+    private fun row(
+        id: Long = 1L,
+        durationMs: Long? = 180_000L,
+        relativePath: String? = "Music/",
+        isMusic: Boolean? = true,
+        isRingtone: Boolean? = false,
+        isNotification: Boolean? = false,
+        isAlarm: Boolean? = false,
+        isRecording: Boolean? = false,
+        isAudiobook: Boolean? = false,
+        isPodcast: Boolean? = false,
+    ) = MediaStoreAudioRow(
+        mediaStoreId = id,
+        title = "Title $id",
+        artist = "Artist",
+        album = "Album",
+        displayName = "track-$id.mp3",
+        durationMs = durationMs,
+        mimeType = "audio/mpeg",
+        sizeBytes = 1_024L,
+        relativePath = relativePath,
+        isMusic = isMusic,
+        isRingtone = isRingtone,
+        isNotification = isNotification,
+        isAlarm = isAlarm,
+        isRecording = isRecording,
+        isAudiobook = isAudiobook,
+        isPodcast = isPodcast,
+    )
+
+    private fun cursorRow(
+        id: Any?,
+        displayName: String?,
+        mimeType: String?,
+    ): Array<Any?> = Array(AUDIO_PROJECTION.size) { index ->
+        when (AUDIO_PROJECTION[index]) {
+            MediaStore.Audio.Media._ID -> id
+            MediaStore.Audio.Media.TITLE -> "Title"
+            MediaStore.Audio.Media.ARTIST -> "Artist"
+            MediaStore.Audio.Media.ALBUM -> "Album"
+            MediaStore.Audio.Media.DISPLAY_NAME -> displayName
+            MediaStore.Audio.Media.DURATION -> 180_000L
+            MediaStore.Audio.Media.MIME_TYPE -> mimeType
+            MediaStore.Audio.Media.SIZE -> 1_024L
+            MediaStore.Audio.Media.RELATIVE_PATH -> "Music/"
+            MediaStore.Audio.Media.IS_MUSIC -> 1
+            else -> 0
+        }
+    }
+
+    private fun singleRowCursor(): MatrixCursor = MatrixCursor(AUDIO_PROJECTION).apply {
+        addRow(cursorRow(id = 1L, displayName = "track.mp3", mimeType = "audio/mpeg"))
+    }
+
+    private enum class CursorFailurePoint {
+        RequiredIdGetter,
+        OptionalTitleGetter,
+        MoveToNext,
+    }
+
+    private class ThrowingCursor(
+        delegate: Cursor,
+        private val failurePoint: CursorFailurePoint,
+        private val failure: RuntimeException,
+    ) : CursorWrapper(delegate) {
+        private val idColumnIndex = delegate.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+        private val titleColumnIndex = delegate.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+
+        override fun getLong(columnIndex: Int): Long {
+            if (failurePoint == CursorFailurePoint.RequiredIdGetter && columnIndex == idColumnIndex) throw failure
+            return super.getLong(columnIndex)
+        }
+
+        override fun getString(columnIndex: Int): String? {
+            if (failurePoint == CursorFailurePoint.OptionalTitleGetter && columnIndex == titleColumnIndex) throw failure
+            return super.getString(columnIndex)
+        }
+
+        override fun moveToNext(): Boolean {
+            if (failurePoint == CursorFailurePoint.MoveToNext) throw failure
+            return super.moveToNext()
+        }
+    }
+
+    private class CursorGateway(
+        private val cursorFactory: () -> Cursor,
+    ) : MediaStoreAudioGateway {
+        override fun externalVolumeNames(): Set<String> = setOf("external_primary")
+
+        override fun rows(volumeName: String): MediaStoreAudioRows = cursorFactory().use(::readAudioRows)
+    }
+
+    private class FakeGateway(
+        private val currentVolumes: Set<String>,
+        private val rowsByVolume: Map<String, List<MediaStoreAudioRow>>,
+        private val failingVolumes: Set<String> = emptySet(),
+        private val rowIssuesByVolume: Map<String, List<RowDiscoveryIssue>> = emptyMap(),
+    ) : MediaStoreAudioGateway {
+        val queriedVolumes = linkedSetOf<String>()
+
+        override fun externalVolumeNames(): Set<String> = currentVolumes
+
+        override fun rows(volumeName: String): MediaStoreAudioRows {
+            queriedVolumes += volumeName
+            if (volumeName in failingVolumes) error("simulated provider failure")
+            return MediaStoreAudioRows(
+                rows = rowsByVolume[volumeName].orEmpty(),
+                rowIssues = rowIssuesByVolume[volumeName].orEmpty(),
+            )
+        }
+    }
+}

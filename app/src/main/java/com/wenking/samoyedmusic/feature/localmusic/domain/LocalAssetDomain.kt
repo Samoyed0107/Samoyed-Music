@@ -103,6 +103,8 @@ data class DiscoveredAsset(
     val folderScope: FolderScope,
     val formatEligibility: FormatEligibility,
     val declaredFormat: String? = null,
+    val mimeType: String? = null,
+    val sizeBytes: Long? = null,
     val title: String? = null,
     val artist: String? = null,
     val album: String? = null,

@@ -191,11 +191,20 @@ class LocalDownloadInteractionTest {
     }
 
     @Test
-    fun localFeature_hasNoRestoreFlowOrStorageApi() {
-        val localSource = File("src/main/java/com/wenking/samoyedmusic/feature/localmusic")
+    fun localFeature_hasNoRestoreFlowOrRawStorageApiAndDomainStaysAndroidFree() {
+        val localRoot = File("src/main/java/com/wenking/samoyedmusic/feature/localmusic")
+        val localSource = localRoot
             .walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .joinToString(separator = "\n") { it.readText() }
+        val domainSource = File(localRoot, "domain")
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .joinToString(separator = "\n") { it.readText() }
+        val storageLeaks = localRoot.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .filter { file -> localStorageApiLeak(file.relativeTo(localRoot).invariantSeparatorsPath, file.readText()) }
+            .toList()
 
         listOf("LocalRestore", "RestoreSongs", "恢复歌曲", "已恢复").forEach { forbidden ->
             assertFalse(localSource.contains(forbidden))
@@ -204,10 +213,15 @@ class LocalDownloadInteractionTest {
             "android.provider.MediaStore",
             "contentResolver.query(",
             "ContentResolver",
+            "MediaMetadataRetriever",
+            "READ_MEDIA_AUDIO",
+        ).forEach { forbidden ->
+            assertFalse(domainSource.contains(forbidden))
+        }
+        listOf(
             "DocumentFile",
             "ACTION_OPEN_DOCUMENT",
             "ACTION_OPEN_DOCUMENT_TREE",
-            "READ_MEDIA_AUDIO",
             "READ_EXTERNAL_STORAGE",
             "MANAGE_EXTERNAL_STORAGE",
             "Files.walk",
@@ -215,6 +229,24 @@ class LocalDownloadInteractionTest {
         ).forEach { forbidden ->
             assertFalse(localSource.contains(forbidden))
         }
+        assertTrue(storageLeaks.isEmpty())
+        assertTrue(localStorageApiLeak("LocalDownloadScreen.kt", "val resolver: ContentResolver"))
+        assertTrue(localStorageApiLeak("ui/Fake.kt", "MediaMetadataRetriever()"))
+        assertFalse(localStorageApiLeak("data/mediastore/Adapter.kt", "val resolver: ContentResolver"))
+        assertFalse(localStorageApiLeak("domain/LocalAssetDomain.kt", "MediaStoreAssetKey(\"external_primary\", 1L)"))
+    }
+
+    private fun localStorageApiLeak(relativePath: String, source: String): Boolean {
+        val normalizedPath = relativePath.replace('\\', '/')
+        if (normalizedPath.startsWith("data/mediastore/")) return false
+        return listOf(
+            "android.provider.MediaStore",
+            "MediaStore.",
+            "ContentResolver",
+            "contentResolver.query(",
+            "MediaMetadataRetriever",
+            "READ_MEDIA_AUDIO",
+        ).any(source::contains)
     }
 
     @Test
