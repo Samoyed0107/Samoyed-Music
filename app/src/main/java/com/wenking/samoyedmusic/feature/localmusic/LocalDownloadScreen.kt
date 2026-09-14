@@ -30,7 +30,8 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
-import kotlinx.coroutines.delay
+import com.wenking.samoyedmusic.feature.localmusic.domain.FolderPolicy
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 @Composable
 fun LocalDownloadScreen(
@@ -54,6 +55,11 @@ fun LocalDownloadScreen(
     onVideoClick: (String) -> Unit = {},
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
+    localImportStateOwner: LocalImportUiStateOwner? = null,
+    onRequestLocalAudioPermission: (((granted: Boolean, permanentlyDenied: Boolean) -> Unit) -> Unit) = {},
+    onOpenLocalAudioSettings: () -> Unit = {},
+    onLocalScanRequested: (FolderPolicy) -> Unit = {},
+    onConfirmLocalImports: (Set<MediaStoreAssetKey>) -> Unit = {},
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(LocalDownloadSection.Local) }
     var selectedCategory by rememberSaveable { mutableStateOf(LocalMediaCategory.Songs) }
@@ -66,6 +72,9 @@ fun LocalDownloadScreen(
     var pageMoreExpanded by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<LocalConfirmationRequest?>(null) }
     var operationNotice by remember { mutableStateOf<String?>(null) }
+    val localImportOwner = remember(localImportStateOwner) {
+        localImportStateOwner ?: LocalImportUiStateOwner()
+    }
 
     val availableCategories = localMediaCategories(selectedSection)
     val activeCategory = normalizeLocalMediaCategory(selectedSection, selectedCategory)
@@ -97,15 +106,9 @@ fun LocalDownloadScreen(
     }
 
     fun startScan() {
-        externalLibrary.startScan()
+        localImportOwner.open()
     }
 
-    LaunchedEffect(externalLibrary.scanState) {
-        if (externalLibrary.scanState == LocalScanState.Scanning) {
-            delay(900)
-            externalLibrary.completeScan()
-        }
-    }
     LaunchedEffect(visibleTracks.map { it.id }) {
         selectionState = selectionState.reconcile(visibleTracks.map { it.id })
     }
@@ -154,7 +157,7 @@ fun LocalDownloadScreen(
             val footer: (@Composable () -> Unit)? = if (selectedSection == LocalDownloadSection.Local) {
                 {
                     Spacer(Modifier.height(KcpSpacing.xs))
-                    LocalScanStatus(externalLibrary.scanState, ::startScan)
+                    LocalScanEntry(::startScan)
                 }
             } else {
                 null
@@ -290,6 +293,21 @@ fun LocalDownloadScreen(
         operationNotice?.let { notice ->
             LocalNoticeSurface(notice = notice, onDismiss = { operationNotice = null })
         }
+        LocalImportSurface(
+            owner = localImportOwner,
+            onRequestPermission = {
+                onRequestLocalAudioPermission { granted, permanentlyDenied ->
+                    if (granted) {
+                        localImportOwner.onPermissionGranted()
+                    } else {
+                        localImportOwner.onPermissionDenied(permanentlyDenied)
+                    }
+                }
+            },
+            onOpenSettings = onOpenLocalAudioSettings,
+            onScanRequested = onLocalScanRequested,
+            onConfirmImport = onConfirmLocalImports,
+        )
     }
 }
 

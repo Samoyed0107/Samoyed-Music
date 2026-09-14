@@ -77,7 +77,7 @@ internal fun LocalArtwork(track: LocalDownloadTrack) {
 }
 
 @Composable
-internal fun LocalScanStatus(presentation: LocalScanState, onScanSongs: () -> Unit) {
+internal fun LocalScanEntry(onScanSongs: () -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         KcpGlassSurface(
             level = GlassLevel.Level1,
@@ -92,28 +92,18 @@ internal fun LocalScanStatus(presentation: LocalScanState, onScanSongs: () -> Un
                 Text("♫", color = KcpTheme.colors.accent)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        when (presentation) {
-                            is LocalScanState.LastScanned -> "本地音乐来源扫描状态"
-                            LocalScanState.Scanning -> "正在模拟扫描本地音乐来源…"
-                            is LocalScanState.Completed -> "本地音乐来源扫描演示完成"
-                        },
+                        "扫描设备中的歌曲",
                         style = MaterialTheme.typography.bodyMedium,
                         color = KcpTheme.colors.textPrimary,
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        when (presentation) {
-                            LocalScanState.Scanning -> "当前扫描为功能预览，不读取设备存储"
-                            is LocalScanState.LastScanned -> "演示发现 ${"%,d".format(presentation.discoveredSongCount)} 首歌曲，状态更新于 ${presentation.lastUpdatedLabel}"
-                            is LocalScanState.Completed -> "演示发现 ${"%,d".format(presentation.discoveredSongCount)} 首歌曲，状态更新于 ${presentation.lastUpdatedLabel}"
-                        },
+                        LOCAL_IMPORT_DURATION_EXPLANATION,
                         style = MaterialTheme.typography.labelMedium,
                         color = KcpTheme.colors.textSecondary,
                     )
                 }
-                if (presentation != LocalScanState.Scanning) {
-                    LibraryCircleAction(LibraryIconGraphic.Refresh, "重新扫描歌曲", onScanSongs, glass = false)
-                }
+                LibraryCircleAction(LibraryIconGraphic.Refresh, "扫描歌曲", onScanSongs, glass = false)
             }
         }
     }
