@@ -12,6 +12,7 @@ class RemoteCatalogRefTest {
             RemoteCatalogEntityKind.Song to "remote_kugou_song_MTIz",
             RemoteCatalogEntityKind.Artist to "remote_kugou_artist_MTIz",
             RemoteCatalogEntityKind.Album to "remote_kugou_album_MTIz",
+            RemoteCatalogEntityKind.Playlist to "remote_kugou_playlist_MTIz",
         )
 
         expectedIds.forEach { (entityKind, expectedId) ->
@@ -38,6 +39,18 @@ class RemoteCatalogRefTest {
         )
 
         assertEquals(playlist, RemoteCatalogRef.parseCanonicalId(playlist.canonicalId()))
+    }
+
+    @Test
+    fun videoCanonicalIdRoundTripsOpaqueNativeId() {
+        val video = RemoteCatalogRef(
+            provider = RemoteCatalogProvider.Kugou,
+            entityKind = RemoteCatalogEntityKind.Video,
+            nativeId = "00177/video_中文",
+        )
+
+        assertEquals("00177/video_中文", video.nativeId)
+        assertEquals(video, RemoteCatalogRef.parseCanonicalId(video.canonicalId()))
     }
 
     @Test
