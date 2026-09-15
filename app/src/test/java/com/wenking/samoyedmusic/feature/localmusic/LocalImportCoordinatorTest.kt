@@ -24,8 +24,13 @@ import com.wenking.samoyedmusic.feature.localmusic.domain.toStoredAvailability
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -286,6 +291,432 @@ class LocalImportCoordinatorTest {
 
         assertFalse(coordinator.uiStateOwner.state is LocalImportUiState.Failure)
         assertTrue(coordinator.uiStateOwner.state is LocalImportUiState.Scanning)
+    }
+
+    @Test
+    fun singleItemRemovalUsesStructuredKeyCommitsOnceAndPublishesSuccess() = runTest {
+        val first = importedRecord(key(11L))
+        val removed = importedRecord(key(12L))
+        val last = importedRecord(key(13L))
+        val repository = FakeRepository(stateWith(first, removed, last))
+        var handoffs = 0
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success()),
+            onDurableStateChanged = {
+                handoffs++
+                projectionRefresh()
+            },
+        )
+
+        assertTrue(coordinator.removeImportedExternal(removed.key))
+        advanceUntilIdle()
+
+        assertEquals(listOf(removed.key), repository.removedKeys)
+        assertEquals(setOf(first.key, last.key), repository.state.importedAssets.keys)
+        assertEquals(LocalRemovalState.Success(removed.key), coordinator.removalState)
+        assertEquals(1, handoffs)
+
+        assertTrue(coordinator.removeImportedExternal(first.key))
+        advanceUntilIdle()
+
+        assertEquals(listOf(removed.key, first.key), repository.removedKeys)
+        assertEquals(setOf(last.key), repository.state.importedAssets.keys)
+        assertEquals(LocalRemovalState.Success(first.key), coordinator.removalState)
+        assertEquals(2, handoffs)
+    }
+
+    @Test
+    fun simultaneousRemovalCallsAdmitExactlyOneWithoutLoserSideEffects() = runTest {
+        val first = importedRecord(key(22L))
+        val second = importedRecord(key(23L))
+        val removeEntered = CountDownLatch(1)
+        val releaseRemove = CountDownLatch(1)
+        val repository = FakeRepository(
+            initialState = stateWith(first, second),
+            beforeRemove = {
+                removeEntered.countDown()
+                releaseRemove.await()
+            },
+        )
+        var handoffs = 0
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success(asset(22L), asset(23L))),
+            dispatcher = Dispatchers.IO,
+            onDurableStateChanged = {
+                handoffs++
+                projectionRefresh()
+            },
+        )
+        startScan(coordinator)
+        requireNotNull(coordinator.latestScanJob).join()
+        advanceUntilIdle()
+        assertNotNull(coordinator.activeScanSnapshot)
+        handoffs = 0
+        val initialScanGeneration = generationValue(coordinator, "scanGeneration")
+        val initialImportGeneration = generationValue(coordinator, "importGeneration")
+
+        val callersReady = CountDownLatch(2)
+        val startCallers = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val firstResult = executor.submit<Boolean> {
+                callersReady.countDown()
+                startCallers.await()
+                coordinator.removeImportedExternal(first.key)
+            }
+            val secondResult = executor.submit<Boolean> {
+                callersReady.countDown()
+                startCallers.await()
+                coordinator.removeImportedExternal(second.key)
+            }
+
+            assertTrue(callersReady.await(5, TimeUnit.SECONDS))
+            startCallers.countDown()
+            val results = linkedMapOf(
+                first.key to firstResult.get(5, TimeUnit.SECONDS),
+                second.key to secondResult.get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(1, results.values.count { it })
+            assertEquals(1, results.values.count { !it })
+            val winner = results.entries.single { it.value }.key
+            val loser = results.entries.single { !it.value }.key
+
+            assertEquals(LocalRemovalState.Removing(winner), coordinator.removalState)
+            assertNotNull(coordinator.activeScanSnapshot)
+            assertEquals(initialScanGeneration, generationValue(coordinator, "scanGeneration"))
+            assertEquals(initialImportGeneration, generationValue(coordinator, "importGeneration"))
+            assertEquals(0, repository.removeCalls)
+            assertEquals(0, handoffs)
+
+            runCurrent()
+            assertTrue(removeEntered.await(5, TimeUnit.SECONDS))
+
+            assertEquals(1, repository.removeCalls)
+            assertEquals(initialScanGeneration + 1L, generationValue(coordinator, "scanGeneration"))
+            assertEquals(initialImportGeneration + 1L, generationValue(coordinator, "importGeneration"))
+            assertNull(coordinator.activeScanSnapshot)
+            assertEquals(LocalRemovalState.Removing(winner), coordinator.removalState)
+            assertTrue(repository.removedKeys.isEmpty())
+            assertTrue(loser in repository.state.importedAssets)
+            assertEquals(0, handoffs)
+
+            releaseRemove.countDown()
+            requireNotNull(coordinator.latestRemovalJob).join()
+            advanceUntilIdle()
+
+            assertEquals(listOf(winner), repository.removedKeys)
+            assertTrue(loser in repository.state.importedAssets)
+            assertEquals(1, handoffs)
+            assertEquals(LocalRemovalState.Success(winner), coordinator.removalState)
+        } finally {
+            releaseRemove.countDown()
+            executor.shutdownNow()
+            executor.awaitTermination(5, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    fun removalOfAbsentKeyIsIdempotentSuccessAndPreservesOtherMembership() = runTest {
+        val retained = importedRecord(key(20L))
+        val absent = key(21L)
+        val repository = FakeRepository(stateWith(retained))
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success()),
+        )
+
+        assertTrue(coordinator.removeImportedExternal(absent))
+        advanceUntilIdle()
+
+        assertEquals(setOf(retained.key), repository.state.importedAssets.keys)
+        assertEquals(LocalRemovalState.Success(absent), coordinator.removalState)
+        assertEquals(1, repository.removeCalls)
+    }
+
+    @Test
+    fun removalStorageFailureKeepsMembershipAndDoesNotHandoff() = runTest {
+        val removed = importedRecord(key(14L))
+        val later = importedRecord(key(24L))
+        val repository = FakeRepository(stateWith(removed, later), failRemove = true)
+        var handoffs = 0
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success()),
+            onDurableStateChanged = {
+                handoffs++
+                projectionRefresh()
+            },
+        )
+
+        assertTrue(coordinator.removeImportedExternal(removed.key))
+        advanceUntilIdle()
+
+        assertTrue(removed.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.StorageFailure(removed.key), coordinator.removalState)
+        assertEquals(0, handoffs)
+        assertEquals(1, repository.removeCalls)
+
+        repository.failRemove = false
+        assertTrue(coordinator.removeImportedExternal(later.key))
+        advanceUntilIdle()
+
+        assertFalse(later.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.Success(later.key), coordinator.removalState)
+        assertEquals(1, handoffs)
+        assertEquals(2, repository.removeCalls)
+    }
+
+    @Test
+    fun removalRefreshFailureKeepsCommitAndIsNotStorageFailure() = runTest {
+        val removed = importedRecord(key(15L))
+        val later = importedRecord(key(25L))
+        val repository = FakeRepository(stateWith(removed, later))
+        var projectionCalls = 0
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success()),
+            onDurableStateChanged = {
+                val call = ++projectionCalls
+                projectionRefresh {
+                    if (call == 1) throw IOException("simulated removal projection failure")
+                }
+            },
+        )
+
+        assertTrue(coordinator.removeImportedExternal(removed.key))
+        advanceUntilIdle()
+
+        assertFalse(removed.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.RefreshFailure(removed.key), coordinator.removalState)
+        assertEquals(1, repository.removeCalls)
+
+        assertTrue(coordinator.removeImportedExternal(later.key))
+        advanceUntilIdle()
+
+        assertFalse(later.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.Success(later.key), coordinator.removalState)
+        assertEquals(2, repository.removeCalls)
+        assertEquals(2, projectionCalls)
+    }
+
+    @Test
+    fun removalCancellationReleasesAdmissionWithoutFabricatingTerminalState() = runTest {
+        val canceled = importedRecord(key(26L))
+        val later = importedRecord(key(27L))
+        val projectionEntered = CompletableDeferred<Unit>()
+        var projectionCalls = 0
+        val repository = FakeRepository(stateWith(canceled, later))
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success()),
+            onDurableStateChanged = {
+                val call = ++projectionCalls
+                projectionRefresh {
+                    if (call == 1) {
+                        projectionEntered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            },
+        )
+
+        assertTrue(coordinator.removeImportedExternal(canceled.key))
+        runCurrent()
+        projectionEntered.await()
+        val canceledJob = requireNotNull(coordinator.latestRemovalJob)
+        canceledJob.cancel()
+        canceledJob.join()
+
+        assertFalse(canceled.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.Removing(canceled.key), coordinator.removalState)
+        assertTrue(coordinator.removeImportedExternal(later.key))
+        advanceUntilIdle()
+
+        assertFalse(later.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.Success(later.key), coordinator.removalState)
+        assertEquals(2, projectionCalls)
+    }
+
+    @Test
+    fun alreadyCanceledOwnerScopeDoesNotLeakRemovalAdmission() = runTest {
+        val ownerJob = Job().apply { cancel() }
+        val canceledScope = CoroutineScope(ownerJob + StandardTestDispatcher(testScheduler))
+        val repository = FakeRepository(stateWith(importedRecord(key(28L)), importedRecord(key(29L))))
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success()),
+            requestScope = canceledScope,
+        )
+
+        assertTrue(coordinator.removeImportedExternal(key(28L)))
+        requireNotNull(coordinator.latestRemovalJob).join()
+        assertTrue(requireNotNull(coordinator.latestRemovalJob).isCancelled)
+        assertEquals(0, repository.removeCalls)
+
+        assertTrue(coordinator.removeImportedExternal(key(29L)))
+        requireNotNull(coordinator.latestRemovalJob).join()
+        assertEquals(0, repository.removeCalls)
+    }
+
+    @Test
+    fun scanHoldingGateCommitsBeforeRemovalAndFinalMembershipIsAbsent() = runTest {
+        val applyEntered = CompletableDeferred<Unit>()
+        val releaseApply = CountDownLatch(1)
+        val imported = importedRecord(key(16L))
+        val repository = FakeRepository(
+            initialState = stateWith(imported),
+            beforeApply = { call ->
+                if (call == 1) {
+                    applyEntered.complete(Unit)
+                    releaseApply.await()
+                }
+            },
+        )
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success(asset(16L))),
+            dispatcher = Dispatchers.IO,
+        )
+
+        startScan(coordinator)
+        runCurrent()
+        applyEntered.await()
+        assertTrue(coordinator.removeImportedExternal(imported.key))
+        runCurrent()
+
+        releaseApply.countDown()
+        requireNotNull(coordinator.latestScanJob).join()
+        requireNotNull(coordinator.latestRemovalJob).join()
+        advanceUntilIdle()
+
+        assertFalse(imported.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.Success(imported.key), coordinator.removalState)
+        assertNull(coordinator.activeScanSnapshot)
+    }
+
+    @Test
+    fun removalHoldingGateInvalidatesOlderScanBeforeItsDurableAdmission() = runTest {
+        val discoveryEntered = CompletableDeferred<Unit>()
+        val releaseDiscovery = CompletableDeferred<Unit>()
+        val discoveryReturned = CompletableDeferred<Unit>()
+        val removeEntered = CompletableDeferred<Unit>()
+        val releaseRemove = CountDownLatch(1)
+        val imported = importedRecord(key(17L))
+        val repository = FakeRepository(
+            initialState = stateWith(imported),
+            beforeRemove = {
+                removeEntered.complete(Unit)
+                releaseRemove.await()
+            },
+        )
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = LocalImportDiscoveryBoundary {
+                discoveryEntered.complete(Unit)
+                releaseDiscovery.await()
+                discoveryReturned.complete(Unit)
+                success(asset(17L))
+            },
+            dispatcher = Dispatchers.IO,
+        )
+
+        startScan(coordinator)
+        runCurrent()
+        discoveryEntered.await()
+        assertTrue(coordinator.removeImportedExternal(imported.key))
+        runCurrent()
+        removeEntered.await()
+
+        releaseDiscovery.complete(Unit)
+        discoveryReturned.await()
+        runCurrent()
+        assertFalse(requireNotNull(coordinator.latestScanJob).isCompleted)
+
+        releaseRemove.countDown()
+        requireNotNull(coordinator.latestRemovalJob).join()
+        requireNotNull(coordinator.latestScanJob).join()
+        advanceUntilIdle()
+
+        assertFalse(imported.key in repository.state.importedAssets)
+        assertTrue(repository.appliedReconciliations.isEmpty())
+        assertNull(coordinator.activeScanSnapshot)
+    }
+
+    @Test
+    fun importHoldingGateCommitsBeforeRemovalAndFinalMembershipIsAbsent() = runTest {
+        val confirmEntered = CompletableDeferred<Unit>()
+        val releaseConfirm = CountDownLatch(1)
+        val imported = asset(18L)
+        val repository = FakeRepository(
+            beforeConfirm = {
+                confirmEntered.complete(Unit)
+                releaseConfirm.await()
+            },
+        )
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success(imported)),
+            dispatcher = Dispatchers.IO,
+        )
+        startScan(coordinator)
+        requireNotNull(coordinator.latestScanJob).join()
+        advanceUntilIdle()
+        coordinator.uiStateOwner.toggleCandidate(imported.key)
+        coordinator.uiStateOwner.requestImportConfirmation()
+        coordinator.uiStateOwner.confirmRequestedImport(coordinator::confirmImports)
+        runCurrent()
+        confirmEntered.await()
+
+        assertTrue(coordinator.removeImportedExternal(imported.key))
+        runCurrent()
+        releaseConfirm.countDown()
+        requireNotNull(coordinator.latestImportJob).join()
+        requireNotNull(coordinator.latestRemovalJob).join()
+        advanceUntilIdle()
+
+        assertEquals(1, repository.confirmedBatches.size)
+        assertFalse(imported.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.Success(imported.key), coordinator.removalState)
+    }
+
+    @Test
+    fun removalHoldingGateInvalidatesQueuedOlderImportBeforeConfirmAdmission() = runTest {
+        val removeEntered = CompletableDeferred<Unit>()
+        val releaseRemove = CountDownLatch(1)
+        val imported = asset(19L)
+        val repository = FakeRepository(
+            beforeRemove = {
+                removeEntered.complete(Unit)
+                releaseRemove.await()
+            },
+        )
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success(imported)),
+            dispatcher = Dispatchers.IO,
+        )
+        startScan(coordinator)
+        requireNotNull(coordinator.latestScanJob).join()
+        advanceUntilIdle()
+        coordinator.uiStateOwner.toggleCandidate(imported.key)
+        coordinator.uiStateOwner.requestImportConfirmation()
+
+        assertTrue(coordinator.removeImportedExternal(imported.key))
+        assertTrue(coordinator.uiStateOwner.confirmRequestedImport(coordinator::confirmImports))
+        runCurrent()
+        removeEntered.await()
+        assertFalse(requireNotNull(coordinator.latestImportJob).isCompleted)
+
+        releaseRemove.countDown()
+        requireNotNull(coordinator.latestRemovalJob).join()
+        requireNotNull(coordinator.latestImportJob).join()
+        advanceUntilIdle()
+
+        assertTrue(repository.confirmedBatches.isEmpty())
+        assertFalse(imported.key in repository.state.importedAssets)
+        assertEquals(LocalRemovalState.Success(imported.key), coordinator.removalState)
     }
 
     @Test
@@ -780,6 +1211,9 @@ class LocalImportCoordinatorTest {
         val navigationSource = File(
             "src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt",
         ).readText()
+        val importSurfaceSource = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/localmusic/LocalImportSurface.kt",
+        ).readText()
 
         assertTrue(coordinatorSource.contains("class LocalImportCoordinator("))
         assertTrue(coordinatorSource.contains(") : ViewModel()"))
@@ -787,6 +1221,9 @@ class LocalImportCoordinatorTest {
         assertTrue(coordinatorSource.contains("AtomicFileLocalImportRepository(applicationContext)"))
         assertTrue(navigationSource.contains("val localImportCoordinator: LocalImportCoordinator = viewModel("))
         assertTrue(navigationSource.contains("onLocalScanRequested = localImportCoordinator::startScan"))
+        assertTrue(coordinatorSource.contains("repository.removeImport(key)"))
+        assertFalse(navigationSource.contains("removeImportedExternal"))
+        assertFalse(importSurfaceSource.contains("removeImportedExternal"))
         assertFalse(coordinatorSource.contains("Stage1ExternalLocalLibraryState"))
         assertFalse(coordinatorSource.contains("LocalExternalTrack("))
         assertFalse(coordinatorSource.contains("MediaStore.createDeleteRequest"))
@@ -799,6 +1236,7 @@ class LocalImportCoordinatorTest {
         discovery: LocalImportDiscoveryBoundary,
         permission: () -> Boolean = { true },
         dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        requestScope: CoroutineScope = this,
         onDurableStateChanged: () -> LocalProjectionRefreshHandle = { projectionRefresh() },
     ) = LocalImportCoordinator(
         uiStateOwner = LocalImportUiStateOwner(LocalImportUiState.FolderScope(FolderPolicy.Default)),
@@ -807,7 +1245,7 @@ class LocalImportCoordinatorTest {
         permissionGranted = permission,
         ioDispatcher = dispatcher,
         clockEpochMillis = { 1_000L },
-        requestScope = this,
+        requestScope = requestScope,
         onDurableStateChanged = onDurableStateChanged,
     )
 
@@ -815,6 +1253,11 @@ class LocalImportCoordinatorTest {
         awaitCompletion: suspend () -> Unit = {},
     ): LocalProjectionRefreshHandle = LocalProjectionRefreshHandle { awaitCompletion() }
 
+    private fun generationValue(coordinator: LocalImportCoordinator, fieldName: String): Long {
+        val field = LocalImportCoordinator::class.java.getDeclaredField(fieldName)
+        field.isAccessible = true
+        return (field.get(coordinator) as AtomicLong).get()
+    }
     private fun startScan(
         coordinator: LocalImportCoordinator,
         policy: FolderPolicy = FolderPolicy.Default,
@@ -893,19 +1336,23 @@ class LocalImportCoordinatorTest {
         initialState: LocalImportPersistentState = LocalImportPersistentState(),
         private val failConfirm: Boolean = false,
         var failApply: Boolean = false,
+        var failRemove: Boolean = false,
         private val events: MutableList<String>? = null,
         private val ioProbe: (() -> Unit)? = null,
         private val beforeLoad: ((Int) -> Unit)? = null,
         private val beforeConfirm: (() -> Unit)? = null,
         private val beforeApply: ((Int) -> Unit)? = null,
+        private val beforeRemove: (() -> Unit)? = null,
     ) : LocalImportRepository {
-        var state: LocalImportPersistentState = initialState
+        @Volatile var state: LocalImportPersistentState = initialState
             private set
         val confirmedBatches = mutableListOf<List<DiscoveredAsset>>()
         val appliedReconciliations = mutableListOf<ReconciliationResult>()
         val removedKeys = mutableListOf<MediaStoreAssetKey>()
         private var loadCalls = 0
         private var applyCalls = 0
+        var removeCalls = 0
+            private set
 
         override fun loadState(): LocalImportPersistentState {
             ioProbe?.invoke()
@@ -947,6 +1394,11 @@ class LocalImportCoordinatorTest {
         }
 
         override fun removeImport(key: MediaStoreAssetKey) {
+            ioProbe?.invoke()
+            events?.add("remove")
+            removeCalls++
+            beforeRemove?.invoke()
+            if (failRemove) throw IOException("simulated removal write failure")
             removedKeys += key
             state = state.copy(importedAssets = state.importedAssets - key)
         }

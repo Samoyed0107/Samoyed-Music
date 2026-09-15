@@ -403,6 +403,106 @@ class RealLocalUnionPlaybackTest {
     }
 
     @Test
+    fun removalCancellationAfterIoReturnStillHandsOffRootRefresh() = runTest {
+        val refreshEntered = CompletableDeferred<Unit>()
+        val releaseRefresh = CountDownLatch(1)
+        val imported = record(key("external_primary", 40L), title = "Removed during cancellation")
+        val repository = ProjectionRepository(
+            records = listOf(imported),
+            beforeList = { call ->
+                if (call == 2) {
+                    refreshEntered.complete(Unit)
+                    releaseRefresh.await()
+                }
+            },
+        )
+        val owner = LocalLibraryProjectionOwner(
+            repository = repository,
+            permissionGranted = { true },
+            contentLocation = ::uri,
+            ioDispatcher = Dispatchers.IO,
+            requestScope = backgroundScope,
+        )
+        requireNotNull(owner.latestReloadJob).join()
+        assertTrue(owner.externalLibrary.externalTracks.single().isPlayable)
+
+        val mutationDispatcher = StepDispatcher(Dispatchers.IO, stepCount = 1)
+        val coordinator = LocalImportCoordinator(
+            uiStateOwner = LocalImportUiStateOwner(),
+            discoveryBoundary = LocalImportDiscoveryBoundary {
+                MediaStoreDiscoveryResult(
+                    listOf(VolumeDiscoveryResult.Success("external_primary", emptyList())),
+                )
+            },
+            repository = repository,
+            permissionGranted = { true },
+            ioDispatcher = mutationDispatcher,
+            clockEpochMillis = { 1_000L },
+            requestScope = this,
+            onDurableStateChanged = owner::onDurableStateChanged,
+        )
+
+        assertTrue(coordinator.removeImportedExternal(imported.key))
+        runCurrent()
+        assertTrue(mutationDispatcher.runStep(0))
+        assertTrue(repository.records.isEmpty())
+
+        val callerJob = requireNotNull(coordinator.latestRemovalJob)
+        callerJob.cancel()
+        runCurrent()
+        refreshEntered.await()
+        callerJob.join()
+
+        val invalidated = owner.externalLibrary.externalTracks.single()
+        assertEquals(imported.key, invalidated.mediaStoreAssetKey)
+        assertFalse(invalidated.isPlayable)
+        assertNull(localPlaybackRequest(listOf(invalidated), invalidated.id))
+        assertTrue(localSelectionPlan(listOf(invalidated)).playbackEntries.isEmpty())
+
+        releaseRefresh.countDown()
+        requireNotNull(owner.latestReloadJob).join()
+        advanceUntilIdle()
+
+        assertTrue(owner.externalLibrary.externalTracks.isEmpty())
+    }
+
+    @Test
+    fun removalRefreshFailureKeepsDurableAbsenceAndCachedRowFailsClosed() = runTest {
+        val imported = record(key("external_primary", 41L), title = "Removed before failed refresh")
+        val repository = ProjectionRepository(
+            records = listOf(imported),
+            failListOnCall = 2,
+        )
+        val owner = LocalLibraryProjectionOwner(
+            repository = repository,
+            permissionGranted = { true },
+            contentLocation = ::uri,
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+            requestScope = this,
+        )
+        advanceUntilIdle()
+        assertTrue(owner.externalLibrary.externalTracks.single().isPlayable)
+        val coordinator = projectionCoordinator(
+            repository = repository,
+            owner = owner,
+            discovery = MediaStoreDiscoveryResult(
+                listOf(VolumeDiscoveryResult.Success("external_primary", emptyList())),
+            ),
+        )
+
+        assertTrue(coordinator.removeImportedExternal(imported.key))
+        advanceUntilIdle()
+
+        assertTrue(repository.records.isEmpty())
+        assertEquals(LocalRemovalState.RefreshFailure(imported.key), coordinator.removalState)
+        val cached = owner.externalLibrary.externalTracks.single()
+        assertEquals(imported.key, cached.mediaStoreAssetKey)
+        assertFalse(cached.isPlayable)
+        assertNull(localPlaybackRequest(listOf(cached), cached.id))
+        assertTrue(localSelectionPlan(listOf(cached)).playbackEntries.isEmpty())
+    }
+
+    @Test
     fun serializedReloadsConvergeToLatestRepositoryTruthAndGroupingUsesOneProjection() = runTest {
         val old = record(key("external_primary", 41L), title = "Old", artist = "Artist", album = "Album")
         val middle = record(key("external_primary", 42L), title = "Middle", artist = "Artist", album = "Album")
@@ -523,7 +623,9 @@ class RealLocalUnionPlaybackTest {
         }
         override fun listImportedByVolume(volumeName: String): List<ImportedAssetRecord> = records.filter { it.key.volumeName == volumeName }
         override fun confirmImports(assets: Collection<DiscoveredAsset>, importedAtEpochMillis: Long, reconciledAtEpochMillis: Long) = Unit
-        override fun removeImport(key: MediaStoreAssetKey) = Unit
+        override fun removeImport(key: MediaStoreAssetKey) {
+            records = records.filterNot { it.key == key }
+        }
         override fun applyReconciliation(result: ReconciliationResult, reconciledAtEpochMillis: Long) {
             val byKey = records.associateByTo(linkedMapOf(), ImportedAssetRecord::key)
             result.importedAssets.forEach { reconciled ->

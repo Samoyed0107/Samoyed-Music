@@ -1,6 +1,9 @@
 package com.wenking.samoyedmusic.feature.localmusic
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -55,6 +58,14 @@ internal data class ActiveLocalImportScan(
     val eligibleCandidatesByKey: Map<MediaStoreAssetKey, ImportCandidate>,
 )
 
+internal sealed interface LocalRemovalState {
+    data object Idle : LocalRemovalState
+    data class Removing(val key: MediaStoreAssetKey) : LocalRemovalState
+    data class Success(val key: MediaStoreAssetKey) : LocalRemovalState
+    data class StorageFailure(val key: MediaStoreAssetKey) : LocalRemovalState
+    data class RefreshFailure(val key: MediaStoreAssetKey) : LocalRemovalState
+}
+
 /** Route-scoped orchestration owner. Ephemeral scan evidence is intentionally not saved. */
 internal class LocalImportCoordinator(
     val uiStateOwner: LocalImportUiStateOwner,
@@ -71,6 +82,7 @@ internal class LocalImportCoordinator(
     private val scanGeneration = AtomicLong(0L)
     private val importGeneration = AtomicLong(0L)
     private val durableMutationGate = Mutex()
+    private val removalAdmissionInFlight = AtomicBoolean(false)
     private val scope: CoroutineScope get() = requestScope ?: viewModelScope
 
     internal var activeScanSnapshot: ActiveLocalImportScan? = null
@@ -80,6 +92,12 @@ internal class LocalImportCoordinator(
         private set
 
     internal var latestImportJob: Job? = null
+        private set
+
+    internal var removalState by mutableStateOf<LocalRemovalState>(LocalRemovalState.Idle)
+        private set
+
+    internal var latestRemovalJob: Job? = null
         private set
 
     fun onPermissionResult(granted: Boolean, permanentlyDenied: Boolean) {
@@ -123,6 +141,18 @@ internal class LocalImportCoordinator(
                 resolvedAssets = resolvedAssets,
                 rejectedCount = rejectedCount,
             )
+        }
+        return true
+    }
+
+    /** Removes one structured ImportedExternal identity; physical media is untouched. */
+    fun removeImportedExternal(key: MediaStoreAssetKey): Boolean {
+        if (!removalAdmissionInFlight.compareAndSet(false, true)) return false
+        removalState = LocalRemovalState.Removing(key)
+        val removalJob = scope.launch { runRemoval(key) }
+        latestRemovalJob = removalJob
+        removalJob.invokeOnCompletion {
+            removalAdmissionInFlight.set(false)
         }
         return true
     }
@@ -301,6 +331,33 @@ internal class LocalImportCoordinator(
         }
     }
 
+    private suspend fun runRemoval(key: MediaStoreAssetKey) {
+        val projectionRefresh = try {
+            mutateDurableStateIfAdmitted(
+                admissionCheck = { true },
+                onAdmitted = {
+                    scanGeneration.incrementAndGet()
+                    importGeneration.incrementAndGet()
+                    activeScanSnapshot = null
+                },
+            ) {
+                repository.removeImport(key)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            removalState = LocalRemovalState.StorageFailure(key)
+            return
+        }
+
+        checkNotNull(projectionRefresh)
+        removalState = if (awaitProjectionRefresh(projectionRefresh)) {
+            LocalRemovalState.Success(key)
+        } else {
+            LocalRemovalState.RefreshFailure(key)
+        }
+    }
+
     private fun publishScanFailureIfCurrent(generation: Long, message: String) {
         if (isCurrentScan(generation)) {
             activeScanSnapshot = null
@@ -310,6 +367,7 @@ internal class LocalImportCoordinator(
 
     private suspend fun mutateDurableStateIfAdmitted(
         admissionCheck: () -> Boolean,
+        onAdmitted: () -> Unit = {},
         mutation: () -> Unit,
     ): LocalProjectionRefreshHandle? {
         val durableMutationSucceeded = AtomicBoolean(false)
@@ -318,6 +376,7 @@ internal class LocalImportCoordinator(
         try {
             durableMutationGate.withLock {
                 if (!admissionCheck()) return@withLock
+                onAdmitted()
                 admitted = true
                 withContext(ioDispatcher) {
                     mutation()
@@ -374,6 +433,7 @@ internal class LocalImportCoordinator(
         activeScanSnapshot = null
         latestScanJob?.cancel()
         latestImportJob?.cancel()
+        latestRemovalJob?.cancel()
         super.onCleared()
     }
 

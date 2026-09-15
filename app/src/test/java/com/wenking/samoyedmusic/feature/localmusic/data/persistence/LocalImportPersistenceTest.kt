@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.feature.localmusic.domain.FormatEligibility
 import com.wenking.samoyedmusic.feature.localmusic.domain.ImportedMembership
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.domain.StoredAssetAvailability
+import com.wenking.samoyedmusic.feature.localmusic.domain.canonicalLocalSongId
 import com.wenking.samoyedmusic.feature.localmusic.domain.reconcileLocalAssets
 import java.io.File
 import java.io.IOException
@@ -326,24 +327,48 @@ class LocalImportPersistenceTest {
     }
 
     @Test
-    fun explicitRemovalDeletesMembershipAndRediscoveryIsOrdinaryCandidateWithoutTombstoneOrMetadataRecovery() {
-        val repository = AtomicFileLocalImportRepository(MemoryStateFile())
-        val original = asset(id = 8L, title = "Same title", relativePath = "Music/Same/")
-        repository.confirmImports(listOf(original), importedAtEpochMillis = 1L)
-        repository.removeImport(original.key)
+    fun explicitRemovalIsSingleKeyDurableIdempotentAndReimportableWithoutTombstone() {
+        val file = MemoryStateFile()
+        val repository = AtomicFileLocalImportRepository(file)
+        val first = asset(id = 7L)
+        val removed = asset(id = 8L, title = "Same title", relativePath = "Music/Same/")
+        val last = asset(id = 9L)
+        repository.confirmImports(listOf(first, removed, last), importedAtEpochMillis = 1L)
+        val canonicalBefore = canonicalLocalSongId(removed.key)
 
-        assertNull(repository.getImported(original.key))
-        val rediscovered = reconcileLocalAssets(listOf(original), repository.listImported().map { ImportedMembership(it.key) })
-        assertEquals(listOf(original.key), rediscovered.candidates.map { it.key })
+        repository.removeImport(removed.key)
+        repository.removeImport(MediaStoreAssetKey("external_primary", 999L))
+
+        assertEquals(setOf(first.key, last.key), repository.listImported().mapTo(hashSetOf()) { it.key })
+        assertNull(repository.getImported(removed.key))
+        val reopened = AtomicFileLocalImportRepository(file)
+        assertEquals(setOf(first.key, last.key), reopened.listImported().mapTo(hashSetOf()) { it.key })
+
+        val staleReconciliation = reconcileLocalAssets(
+            discoveredAssets = listOf(removed),
+            importedMemberships = listOf(ImportedMembership(removed.key)),
+        )
+        reopened.applyReconciliation(staleReconciliation, reconciledAtEpochMillis = 2L)
+        assertNull(reopened.getImported(removed.key))
+
+        val rediscovered = reconcileLocalAssets(
+            listOf(removed),
+            reopened.listImported().map { ImportedMembership(it.key) },
+        )
+        assertEquals(listOf(removed.key), rediscovered.candidates.map { it.key })
         assertEquals(CandidateSelection.empty(), rediscovered.candidateSelection)
+
+        reopened.confirmImports(listOf(removed), importedAtEpochMillis = 3L)
+        assertEquals(removed.key, requireNotNull(reopened.getImported(removed.key)).key)
+        assertEquals(canonicalBefore, canonicalLocalSongId(removed.key))
 
         val differentIdentitySameMetadata = asset(
             volume = "other-volume",
             id = 999L,
-            title = original.title,
-            relativePath = original.folderScope.relativePath,
+            title = removed.title,
+            relativePath = removed.folderScope.relativePath,
         )
-        assertNull(repository.getImported(differentIdentitySameMetadata.key))
+        assertNull(reopened.getImported(differentIdentitySameMetadata.key))
     }
 
     @Test
