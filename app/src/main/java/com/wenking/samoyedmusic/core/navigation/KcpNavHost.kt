@@ -58,8 +58,13 @@ import com.wenking.samoyedmusic.feature.listeningrank.Stage1ListeningRankState
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadScreen
 import com.wenking.samoyedmusic.feature.localmusic.LocalImportCoordinator
 import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
+import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
+import com.wenking.samoyedmusic.feature.localmusic.LocalRemovalFeedbackTracker
+import com.wenking.samoyedmusic.feature.localmusic.LocalRemovalState
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.MediaStoreAudioPermissionContract
+import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
@@ -110,7 +115,7 @@ fun KcpNavHost(
     onPlayerRepeat: () -> Unit,
     onPlayerSeek: (Long) -> Unit,
     onPlayerQueue: () -> Unit,
-    onPlayerMore: (SongOverflowAnchor) -> Unit,
+    onPlayerMore: (SongOverflowAnchor, (MediaStoreAssetKey) -> Boolean, () -> Boolean) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     onCreatePlaylist: () -> Unit,
@@ -124,6 +129,28 @@ fun KcpNavHost(
 ) {
     val context = LocalContext.current
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
+    val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
+        LocalImportCoordinator.productionFactory(
+            context.applicationContext,
+            onDurableStateChanged = localLibraryProjectionOwner::onDurableStateChanged,
+        )
+    }
+    val localImportCoordinator: LocalImportCoordinator = viewModel(factory = coordinatorFactory)
+    val removalInProgress: () -> Boolean = {
+        localImportCoordinator.removalState is LocalRemovalState.Removing
+    }
+    val removalFeedbackTracker = remember { LocalRemovalFeedbackTracker() }
+    var removalNotice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(localImportCoordinator.removalState) {
+        removalFeedbackTracker.noticeFor(localImportCoordinator.removalState)?.let { notice ->
+            removalNotice = notice
+        }
+    }
+    val removeImportedExternal: (MediaStoreAssetKey) -> Boolean = { key ->
+        localImportCoordinator.removeImportedExternal(key).also { admitted ->
+            if (admitted) removalFeedbackTracker.onRemovalAdmitted()
+        }
+    }
     val versionName = remember(context) {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "未知"
     }
@@ -147,7 +174,18 @@ fun KcpNavHost(
         cloudUploadedCount = cloudLibrary.uploadedMembership.size,
     )
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
-        onSongActionRequest(downloadLibrary.resolve(request))
+        onSongActionRequest(
+            downloadLibrary.resolve(
+                request.withAuthoritativeLocalRemoval(
+                    externalLibrary = externalLocalLibrary,
+                    removalInProgress = removalInProgress,
+                    onRemoveImportedExternal = removeImportedExternal,
+                ),
+            ),
+        )
+    }
+    val resolvedPlayerMore: (SongOverflowAnchor) -> Unit = { anchor ->
+        onPlayerMore(anchor, removeImportedExternal, removalInProgress)
     }
     NavHost(
         navController = navController,
@@ -326,7 +364,7 @@ fun KcpNavHost(
                 lyricTypography = settingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = navController::navigateUp,
-                onMore = onPlayerMore,
+                onMore = resolvedPlayerMore,
                 onLyrics = navController::navigateToImmersiveLyrics,
                 onPlayPause = onPlayerPlayPause,
                 onPrevious = onPlayerPrevious,
@@ -352,7 +390,7 @@ fun KcpNavHost(
                 onDismissPlayer = {
                     navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
                 },
-                onMore = onPlayerMore,
+                onMore = resolvedPlayerMore,
                 onPlayPause = onPlayerPlayPause,
                 onPrevious = onPlayerPrevious,
                 onNext = onPlayerNext,
@@ -409,15 +447,6 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.LocalDownload.route) {
-            val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
-                LocalImportCoordinator.productionFactory(
-                    context.applicationContext,
-                    onDurableStateChanged = localLibraryProjectionOwner::onDurableStateChanged,
-                )
-            }
-            val localImportCoordinator: LocalImportCoordinator = viewModel(
-                factory = coordinatorFactory,
-            )
             val activity = remember(context) { context.findActivity() }
             val audioPermissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission(),
@@ -853,6 +882,9 @@ fun KcpNavHost(
                 onAddToPlaylist = onAddToPlaylist,
             )
         }
+    }
+    removalNotice?.let { notice ->
+        LocalNoticeSurface(notice = notice, onDismiss = { removalNotice = null })
     }
 }
 

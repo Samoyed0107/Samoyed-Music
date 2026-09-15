@@ -75,8 +75,11 @@ import com.wenking.samoyedmusic.feature.localmusic.defaultStage1DownloadLibraryS
 import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
 import com.wenking.samoyedmusic.feature.localmusic.isStage1DownloadCapable
 import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
+import com.wenking.samoyedmusic.feature.localmusic.Stage1ExternalLocalLibraryState
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.localTrackSongActionRequest
+import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.playback.PlaybackQualityInfo
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlayerController
@@ -153,7 +156,7 @@ internal fun resolvePlayerMoreRequest(
     val managedDownload = downloadLibrary.downloadedTracks
         .firstOrNull { track -> track.song.id == song.id }
     val externalLocal = externalLocalTracks
-        .firstOrNull { track -> track.asPlaybackSong().id == song.id }
+        .firstOrNull { track -> track.membershipAuthoritative && track.asPlaybackSong().id == song.id }
     val baseRequest = when {
         playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud -> cloudSongActionRequest(song, anchor)
         managedDownload != null -> localTrackSongActionRequest(
@@ -175,6 +178,24 @@ internal fun resolvePlayerMoreRequest(
     }
     return downloadLibrary.resolve(baseRequest)
 }
+
+internal fun resolvePlayerMoreRequest(
+    playerState: PlayerUiState,
+    downloadLibrary: Stage1DownloadLibraryState,
+    externalLocalLibrary: Stage1ExternalLocalLibraryState,
+    anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
+    removalInProgress: () -> Boolean = { false },
+    onRemoveImportedExternal: (MediaStoreAssetKey) -> Boolean,
+): SongActionRequest? = resolvePlayerMoreRequest(
+    playerState = playerState,
+    downloadLibrary = downloadLibrary,
+    externalLocalTracks = externalLocalLibrary.externalTracks,
+    anchor = anchor,
+)?.withAuthoritativeLocalRemoval(
+    externalLibrary = externalLocalLibrary,
+    removalInProgress = removalInProgress,
+    onRemoveImportedExternal = onRemoveImportedExternal,
+)
 
 @Composable
 fun SamoyedMusicApp(
@@ -327,12 +348,14 @@ fun SamoyedMusicApp(
                     onPlayerRepeat = playerController::cyclePlaybackMode,
                     onPlayerSeek = playerController::seekTo,
                     onPlayerQueue = openQueue,
-                    onPlayerMore = { anchor ->
+                    onPlayerMore = { anchor, onRemoveImportedExternal, removalInProgress ->
                         activePlayerMoreRequest = resolvePlayerMoreRequest(
                             playerState = playerController.state,
                             downloadLibrary = downloadLibrary,
-                            externalLocalTracks = localLibraryProjectionOwner.externalLibrary.externalTracks,
+                            externalLocalLibrary = localLibraryProjectionOwner.externalLibrary,
                             anchor = anchor,
+                            removalInProgress = removalInProgress,
+                            onRemoveImportedExternal = onRemoveImportedExternal,
                         ) ?: return@KcpNavHost
                         onPlayerMoreRequested()
                     },

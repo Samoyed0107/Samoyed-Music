@@ -1222,7 +1222,7 @@ class LocalImportCoordinatorTest {
         assertTrue(navigationSource.contains("val localImportCoordinator: LocalImportCoordinator = viewModel("))
         assertTrue(navigationSource.contains("onLocalScanRequested = localImportCoordinator::startScan"))
         assertTrue(coordinatorSource.contains("repository.removeImport(key)"))
-        assertFalse(navigationSource.contains("removeImportedExternal"))
+        assertTrue(navigationSource.contains("localImportCoordinator.removeImportedExternal(key)"))
         assertFalse(importSurfaceSource.contains("removeImportedExternal"))
         assertFalse(coordinatorSource.contains("Stage1ExternalLocalLibraryState"))
         assertFalse(coordinatorSource.contains("LocalExternalTrack("))

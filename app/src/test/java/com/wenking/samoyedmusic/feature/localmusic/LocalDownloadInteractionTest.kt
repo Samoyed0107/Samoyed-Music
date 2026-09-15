@@ -259,7 +259,6 @@ class LocalDownloadInteractionTest {
             localTrackSongActionRequest(
                 unmappedLocal,
                 SongActionContext.LocalLibrary,
-                onRemoveLocalConfirmed = {},
             ),
             isFavorite = false,
         ).map { it.id }
@@ -267,7 +266,6 @@ class LocalDownloadInteractionTest {
             localTrackSongActionRequest(
                 mappedLocal,
                 SongActionContext.LocalLibrary,
-                onRemoveLocalConfirmed = {},
             ),
             isFavorite = false,
         ).map { it.id }
@@ -286,7 +284,6 @@ class LocalDownloadInteractionTest {
             listOf(
                 SongActionId.Share,
                 SongActionId.SongInfo,
-                SongActionId.RemoveLocal,
             ),
             unmappedIds,
         )
@@ -294,6 +291,7 @@ class LocalDownloadInteractionTest {
         assertTrue(SongActionId.AddToPlaylist !in unmappedIds)
         assertTrue(SongActionId.Download !in unmappedIds)
         assertTrue(SongActionId.PlayNext !in unmappedIds)
+        assertTrue(SongActionId.RemoveLocal !in unmappedIds)
         assertTrue(SongActionId.PlayNext in mappedIds)
         assertTrue(SongActionId.Favorite in mappedIds)
         assertTrue(SongActionId.AddToPlaylist in mappedIds)

@@ -88,6 +88,7 @@ enum class SongSourceRemovalKind {
 data class SongSourceRemoval(
     val kind: SongSourceRemovalKind,
     val onConfirmed: () -> Unit,
+    val canRequestConfirmation: () -> Boolean = { true },
 )
 
 data class SongOverflowAnchor(
@@ -257,6 +258,7 @@ fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> = buildLi
         add(SongAction(SongActionId.SongInfo, "歌曲信息", group = SongActionGroup.ExternalInformation))
     }
     add(SongAction(SongActionId.Quality, "音质", group = SongActionGroup.ExternalInformation))
+    sourceRemovalAction(request)?.let(::add)
 }
 
 private fun sourceRemovalAction(request: SongActionRequest): SongAction? {
@@ -401,8 +403,13 @@ fun songActionConfirmationMessage(action: SongAction, songTitle: String): String
     SongActionId.DeleteDownload -> "确定删除“$songTitle”的下载吗？"
     SongActionId.RemoveFromPlaylist -> "确定将“$songTitle”从此歌单移除吗？"
     SongActionId.RemoveRecent -> "确定将“$songTitle”从最近播放移除吗？"
-    SongActionId.RemoveLocal -> "确定将“$songTitle”从本地音乐移除吗？歌曲文件将保留在设备中。"
+    SongActionId.RemoveLocal -> "确定从本地音乐移除“$songTitle”吗？歌曲文件将保留在设备中。"
     else -> "确定执行“${action.label}”吗？"
+}
+
+fun songActionConfirmationLabel(action: SongAction): String = when (action.id) {
+    SongActionId.RemoveLocal -> "移除"
+    else -> action.label
 }
 
 fun dispatchSongAction(
@@ -429,9 +436,13 @@ fun dispatchSongAction(
         }
         SongActionId.RemoveFromPlaylist,
         SongActionId.RemoveRecent,
-        SongActionId.RemoveLocal,
         -> request.sourceRemoval?.onConfirmed?.let { callback ->
             handlers.onConfirmationRequired(action, callback)
+        }
+        SongActionId.RemoveLocal -> request.sourceRemoval?.let { removal ->
+            if (removal.canRequestConfirmation()) {
+                handlers.onConfirmationRequired(action, removal.onConfirmed)
+            }
         }
     }
 }

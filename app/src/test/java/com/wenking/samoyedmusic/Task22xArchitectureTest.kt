@@ -44,9 +44,55 @@ class Task22xArchitectureTest {
         assertEquals(1, Regex("class Stage1PlaylistLibraryState\\(").findAll(allSource).count())
         assertEquals(1, Regex("class Stage1DownloadLibraryState\\(").findAll(allSource).count())
         assertEquals(1, Regex("class Stage1ExternalLocalLibraryState\\(").findAll(allSource).count())
-        assertTrue(navigation.contains("downloadLibrary.resolve(request)"))
+        assertTrue(navigation.contains("downloadLibrary.resolve("))
         assertTrue(app.contains("onAddToPlaylist = playlistAddCoordinator::open"))
         assertFalse(allSource.contains("mutableStateOf(FakeLocalDownloadData.downloadedTracks)"))
+    }
+    @Test
+    fun importedExternalLocalRemovalConstructionIsCentralized() {
+        val constructions = productionSources.flatMap { (path, source) ->
+            constructorInvocations(source, "SongSourceRemoval")
+                .map { invocation -> ProductionInvocation(path, invocation) }
+        }
+        val localConstructions = constructions.filter { invocation ->
+            invocation.span.text.contains("SongSourceRemovalKind.LocalLibrary")
+        }
+
+        assertEquals(1, localConstructions.size)
+        val localConstruction = localConstructions.single()
+        assertTrue(
+            localConstruction.path.endsWith(
+                "src/main/java/com/wenking/samoyedmusic/feature/localmusic/LocalSongActions.kt",
+            ),
+        )
+
+        val localActions = source("LocalSongActions.kt")
+        val canonicalBody = functionBody(localActions, "withAuthoritativeLocalRemoval")
+        assertTrue(canonicalBody.contains(localConstruction.span))
+        assertTrue(
+            localConstruction.span.text.contains(
+                "canRequestConfirmation = { !removalInProgress() }",
+            ),
+        )
+        assertTrue(canonicalBody.text.contains("if (removalInProgress()) return@removal"))
+        assertTrue(
+            canonicalBody.text.contains(
+                "externalLibrary.findAuthoritativeRemovalRequest(removalRequest.track.id)",
+            ),
+        )
+        assertTrue(canonicalBody.text.contains("current?.key == removalRequest.key"))
+
+        val baseBuilderBody = functionBody(localActions, "localTrackSongActionRequest")
+        assertTrue(baseBuilderBody.text.contains("require(onRemoveLocalConfirmed == null)"))
+        assertFalse(baseBuilderBody.text.contains("SongSourceRemoval("))
+        assertFalse(baseBuilderBody.text.contains("SongSourceRemovalKind.LocalLibrary"))
+
+        assertTrue(
+            constructions.any { it.span.text.contains("SongSourceRemovalKind.OwnedPlaylist") },
+        )
+        assertTrue(
+            constructions.any { it.span.text.contains("SongSourceRemovalKind.Recent") },
+        )
     }
 
     @Test
@@ -176,6 +222,85 @@ class Task22xArchitectureTest {
             1,
             Regex("fun videoForSong\\(").findAll(source("FakeEntityDetailCatalog.kt")).count(),
         )
+    }
+
+    private data class SourceSpan(
+        val text: String,
+        val startIndex: Int,
+        val endIndexExclusive: Int,
+    ) {
+        fun contains(other: SourceSpan): Boolean =
+            other.startIndex >= startIndex && other.endIndexExclusive <= endIndexExclusive
+    }
+
+    private data class ProductionInvocation(
+        val path: String,
+        val span: SourceSpan,
+    )
+
+    private fun constructorInvocations(source: String, constructorName: String): List<SourceSpan> {
+        val marker = "$constructorName("
+        val invocations = mutableListOf<SourceSpan>()
+        var searchFrom = 0
+        while (true) {
+            val start = source.indexOf(marker, searchFrom)
+            if (start < 0) return invocations
+            if (isClassDeclaration(source, start)) {
+                searchFrom = start + marker.length
+                continue
+            }
+
+            val openParenthesis = start + constructorName.length
+            val closeParenthesis = balancedEnd(source, openParenthesis, '(', ')')
+            invocations += SourceSpan(
+                text = source.substring(start, closeParenthesis + 1),
+                startIndex = start,
+                endIndexExclusive = closeParenthesis + 1,
+            )
+            searchFrom = closeParenthesis + 1
+        }
+    }
+
+    private fun isClassDeclaration(source: String, constructorStart: Int): Boolean {
+        val prefixStart = (constructorStart - 64).coerceAtLeast(0)
+        val prefix = source.substring(prefixStart, constructorStart)
+        return Regex("""\b(?:data\s+)?class\s+$""").containsMatchIn(prefix)
+    }
+
+    private fun functionBody(source: String, functionName: String): SourceSpan {
+        val declaration = Regex(
+            """\bfun\s+(?:[A-Za-z0-9_<>?,.]+\.)?${Regex.escape(functionName)}\s*\(""",
+        ).find(source) ?: error("Missing function $functionName")
+        val openParenthesis = source.indexOf('(', declaration.range.first)
+        val closeParenthesis = balancedEnd(source, openParenthesis, '(', ')')
+        val openBrace = source.indexOf('{', closeParenthesis + 1)
+        require(openBrace >= 0) { "Missing body for function $functionName" }
+        val closeBrace = balancedEnd(source, openBrace, '{', '}')
+        return SourceSpan(
+            text = source.substring(openBrace, closeBrace + 1),
+            startIndex = openBrace,
+            endIndexExclusive = closeBrace + 1,
+        )
+    }
+
+    private fun balancedEnd(
+        source: String,
+        openIndex: Int,
+        open: Char,
+        close: Char,
+    ): Int {
+        require(openIndex in source.indices && source[openIndex] == open)
+        var depth = 0
+        for (index in openIndex until source.length) {
+            when (source[index]) {
+                open -> depth += 1
+                close -> {
+                    depth -= 1
+                    if (depth == 0) return index
+                }
+            }
+        }
+        error("Unbalanced $open$close starting at $openIndex")
     }
 
     private fun source(fileName: String): String = productionSources

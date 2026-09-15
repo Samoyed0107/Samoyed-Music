@@ -56,14 +56,14 @@ class SongActionContractTest {
         val recent = remoteSongActionRequest(
             song,
             SongActionContext.Recent,
-            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.Recent) {},
+            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.Recent, onConfirmed = {}),
         )
         assertEquals(SongActionId.RemoveRecent, songActionsFor(recent, false).last().id)
 
         val mismatchedRemote = remoteSongActionRequest(
             song,
             SongActionContext.RemoteCatalog,
-            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.Recent) {},
+            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.Recent, onConfirmed = {}),
         )
         assertFalse(songActionsFor(mismatchedRemote, false).any { it.id == SongActionId.RemoveRecent })
 
@@ -77,7 +77,7 @@ class SongActionContractTest {
         val request = remoteSongActionRequest(
             song,
             SongActionContext.Playlist("public-1", SongCollectionAccess.ReadOnly),
-            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.OwnedPlaylist) {},
+            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.OwnedPlaylist, onConfirmed = {}),
         )
 
         assertFalse(songActionsFor(request, false).any { it.id == SongActionId.RemoveFromPlaylist })
@@ -88,7 +88,7 @@ class SongActionContractTest {
         val request = remoteSongActionRequest(
             song,
             SongActionContext.Playlist("owned-1", SongCollectionAccess.OwnedWritable),
-            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.OwnedPlaylist) {},
+            sourceRemoval = SongSourceRemoval(SongSourceRemovalKind.OwnedPlaylist, onConfirmed = {}),
         )
 
         assertEquals(SongActionId.RemoveFromPlaylist, songActionsFor(request, false).last().id)
@@ -190,20 +190,21 @@ class SongActionContractTest {
                 context = SongActionContext.DownloadCollection,
             ),
         )
-        val local = localTrackSongActionRequest(
-            track = FakeLocalDownloadData.localTracks.first(),
-            context = SongActionContext.LocalLibrary,
-            onRemoveLocalConfirmed = {},
+        val removeLocalAction = SongAction(
+            id = SongActionId.RemoveLocal,
+            label = "从本地音乐移除",
+            destructive = true,
+            group = SongActionGroup.ContextRemoval,
         )
         val deleteAction = songActionsFor(downloaded, false).single { it.id == SongActionId.DeleteDownload }
-        val removeLocalAction = songActionsFor(local, false).single { it.id == SongActionId.RemoveLocal }
         val messages = listOf(
             songActionConfirmationMessage(deleteAction, song.title),
             songActionConfirmationMessage(removeLocalAction, song.title),
         )
 
         assertEquals("确定删除“${song.title}”的下载吗？", messages[0])
-        assertEquals("确定将“${song.title}”从本地音乐移除吗？歌曲文件将保留在设备中。", messages[1])
+        assertEquals("确定从本地音乐移除“${song.title}”吗？歌曲文件将保留在设备中。", messages[1])
+        assertEquals("移除", songActionConfirmationLabel(removeLocalAction))
         listOf("受管下载记录", "不会声称", "未声明物理删除", "Stage 1", "Fake").forEach { forbidden ->
             assertTrue(messages.none { forbidden in it })
         }

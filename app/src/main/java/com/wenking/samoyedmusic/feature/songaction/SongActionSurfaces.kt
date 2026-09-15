@@ -247,7 +247,7 @@ fun SongActionConfirmationSurface(
                     TextButton(onClick = onDismiss) { Text("取消") }
                     TextButton(onClick = onConfirm) {
                         Text(
-                            action.label,
+                            songActionConfirmationLabel(action),
                             color = if (action.destructive) Color(0xFFD94B55) else KcpTheme.colors.accent,
                         )
                     }

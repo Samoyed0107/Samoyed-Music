@@ -701,7 +701,7 @@ class RealLocalUnionPlaybackTest {
         assertFalse(persistence.contains("membershipAuthoritative"))
         assertFalse(projectionOwner.contains("startsWith(LOCAL_MEDIASTORE_SONG_ID_PREFIX"))
         assertFalse(projectionState.contains("startsWith(LOCAL_MEDIASTORE_SONG_ID_PREFIX"))
-        assertFalse(nav.contains("removeImportedExternal"))
+        assertTrue(nav.contains("localImportCoordinator.removeImportedExternal(key)"))
         assertFalse(screen.contains("removeImportedExternal"))
     }
 

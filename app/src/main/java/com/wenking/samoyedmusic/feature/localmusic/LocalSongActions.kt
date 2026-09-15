@@ -9,6 +9,61 @@ import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
 import com.wenking.samoyedmusic.feature.songaction.localSongInformation
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+
+/** Structured, single-item removal truth captured when a production action is opened. */
+internal data class LocalRemovalRequest(
+    val track: LocalExternalTrack,
+    val key: MediaStoreAssetKey,
+) {
+    init {
+        require(track.membershipAuthoritative)
+        require(track.mediaStoreAssetKey == key)
+    }
+}
+
+internal fun Stage1ExternalLocalLibraryState.findAuthoritativeRemovalRequest(
+    songId: String,
+): LocalRemovalRequest? {
+    val track = findAuthoritativeExternalTrack(songId) ?: return null
+    val key = track.mediaStoreAssetKey ?: return null
+    return LocalRemovalRequest(track = track, key = key)
+}
+
+/**
+ * Adds the production single-item action only for current authoritative membership.
+ * The captured key is revalidated immediately before coordinator admission.
+ */
+internal fun SongActionRequest.withAuthoritativeLocalRemoval(
+    externalLibrary: Stage1ExternalLocalLibraryState,
+    removalInProgress: () -> Boolean = { false },
+    onRemoveImportedExternal: (MediaStoreAssetKey) -> Boolean,
+): SongActionRequest {
+    if (context !in setOf(
+            SongActionContext.LocalLibrary,
+            SongActionContext.LocalArtist,
+            SongActionContext.LocalAlbum,
+        )
+    ) {
+        return this
+    }
+    if (removalInProgress()) return copy(sourceRemoval = null)
+    val removalRequest = externalLibrary.findAuthoritativeRemovalRequest(song.id)
+        ?: return copy(sourceRemoval = null)
+    return copy(
+        sourceRemoval = SongSourceRemoval(
+            kind = SongSourceRemovalKind.LocalLibrary,
+            onConfirmed = removal@{
+                if (removalInProgress()) return@removal
+                val current = externalLibrary.findAuthoritativeRemovalRequest(removalRequest.track.id)
+                if (current?.key == removalRequest.key) {
+                    onRemoveImportedExternal(current.key)
+                }
+            },
+            canRequestConfirmation = { !removalInProgress() },
+        ),
+    )
+}
 
 fun localTrackSongActionRequest(
     track: LocalDownloadTrack,
@@ -16,6 +71,9 @@ fun localTrackSongActionRequest(
     anchor: SongOverflowAnchor? = null,
     onRemoveLocalConfirmed: (() -> Unit)? = null,
 ): SongActionRequest {
+    require(onRemoveLocalConfirmed == null) {
+        "ImportedExternal removal must be enriched through withAuthoritativeLocalRemoval"
+    }
     val playbackSong = track.asPlaybackSong()
     return when (track) {
         is LocalExternalTrack -> SongActionRequest(
@@ -39,9 +97,6 @@ fun localTrackSongActionRequest(
                 localPath = track.localLocation,
             ),
             anchor = anchor,
-            sourceRemoval = onRemoveLocalConfirmed?.let {
-                SongSourceRemoval(SongSourceRemovalKind.LocalLibrary, it)
-            },
             playbackEntry = track.takeIf(LocalDownloadTrack::isPlaybackEligible)?.asPlaybackQueueEntry(),
         )
 
