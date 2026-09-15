@@ -116,6 +116,7 @@ data class LocalExternalTrack(
     ),
     val canonicalPlaybackSong: Song? = null,
     val mediaStoreAssetKey: MediaStoreAssetKey? = null,
+    val membershipAuthoritative: Boolean = false,
     val isPlayable: Boolean = audioAssetCapability.backingFileAvailability == LocalBackingFileAvailability.Available,
     val availabilityLabel: String? = null,
 ) : LocalDownloadTrack {

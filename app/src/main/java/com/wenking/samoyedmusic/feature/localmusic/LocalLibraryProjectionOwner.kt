@@ -195,6 +195,7 @@ internal fun importedExternalTrack(
         ),
         canonicalPlaybackSong = canonicalSong,
         mediaStoreAssetKey = record.key,
+        membershipAuthoritative = projectionIsAuthoritative,
         isPlayable = playable,
         availabilityLabel = availabilityLabel(record.lastKnownAvailability, permissionGranted),
     )

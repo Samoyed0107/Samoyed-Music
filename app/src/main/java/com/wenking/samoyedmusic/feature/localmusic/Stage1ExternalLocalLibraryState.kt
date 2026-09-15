@@ -30,6 +30,12 @@ class Stage1ExternalLocalLibraryState(
         externalTracks = tracks.distinctBy(LocalExternalTrack::id)
     }
 
+    /** Current membership lookup; canonical Song identity alone is not membership evidence. */
+    fun findAuthoritativeExternalTrack(songId: String): LocalExternalTrack? =
+        externalTracks.firstOrNull { track ->
+            track.id == songId && track.membershipAuthoritative
+        }
+
     fun startScan() {
         scanState = scanState.start()
     }

@@ -81,6 +81,7 @@ class RealLocalUnionPlaybackTest {
             ioDispatcher = dispatcher,
             requestScope = this,
         )
+        assertTrue(owner.externalLibrary.externalTracks.isEmpty())
         advanceUntilIdle()
 
         val track = owner.externalLibrary.externalTracks.single()
@@ -94,6 +95,7 @@ class RealLocalUnionPlaybackTest {
         assertNull(song.artworkUrl)
         assertNull(song.artistRef)
         assertEquals(AudioQuality.Unknown, song.quality)
+        assertTrue(track.membershipAuthoritative)
         assertTrue(track.isPlayable)
         assertTrue(dispatcher.dispatchCount > 0)
         assertTrue(repository.listCalls > 0)
@@ -101,11 +103,17 @@ class RealLocalUnionPlaybackTest {
         permissionGranted = false
         owner.refreshPermissionAccess()
         assertEquals(1, owner.externalLibrary.externalTracks.size)
+        assertTrue(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
         assertFalse(owner.externalLibrary.externalTracks.single().isPlayable)
         assertEquals(durable.key, owner.externalLibrary.externalTracks.single().mediaStoreAssetKey)
+        assertEquals(
+            track.id,
+            requireNotNull(owner.externalLibrary.findAuthoritativeExternalTrack(track.id)).id,
+        )
 
         permissionGranted = true
         owner.refreshPermissionAccess()
+        assertTrue(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
         assertTrue(owner.externalLibrary.externalTracks.single().isPlayable)
 
         val recreated = LocalLibraryProjectionOwner(
@@ -128,6 +136,8 @@ class RealLocalUnionPlaybackTest {
             val denied = importedExternalTrack(record, false, uri(record.key))
 
             assertEquals(record.key, granted.mediaStoreAssetKey)
+            assertTrue(granted.membershipAuthoritative)
+            assertTrue(denied.membershipAuthoritative)
             assertEquals(availability == StoredAssetAvailability.Available, granted.isPlayable)
             assertFalse(denied.isPlayable)
         }
@@ -186,6 +196,7 @@ class RealLocalUnionPlaybackTest {
         val visible = owner.externalLibrary.externalTracks
         val missing = visible.single()
         assertEquals(imported.key, missing.mediaStoreAssetKey)
+        assertTrue(missing.membershipAuthoritative)
         assertFalse(missing.isPlayable)
         assertEquals("文件缺失", missing.availabilityLabel)
         assertNull(localPlaybackRequest(visible, missing.id))
@@ -222,6 +233,7 @@ class RealLocalUnionPlaybackTest {
             repository.records.single().lastKnownAvailability,
         )
         val unavailable = owner.externalLibrary.externalTracks.single()
+        assertTrue(unavailable.membershipAuthoritative)
         assertFalse(unavailable.isPlayable)
         assertEquals("存储卷不可用", unavailable.availabilityLabel)
         assertNull(localPlaybackRequest(listOf(unavailable), unavailable.id))
@@ -261,15 +273,27 @@ class RealLocalUnionPlaybackTest {
         assertTrue(failure.message.contains("扫描结果已保存"))
         val stale = owner.externalLibrary.externalTracks.single()
         assertEquals(imported.key, stale.mediaStoreAssetKey)
+        assertFalse(stale.membershipAuthoritative)
         assertFalse(stale.isPlayable)
+        assertNull(owner.externalLibrary.findAuthoritativeExternalTrack(stale.id))
         assertNull(localPlaybackRequest(listOf(stale), stale.id))
         assertTrue(localSelectionPlan(listOf(stale)).playbackEntries.isEmpty())
 
         permissionGranted = false
         owner.refreshPermissionAccess()
+        assertFalse(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
         assertFalse(owner.externalLibrary.externalTracks.single().isPlayable)
         permissionGranted = true
         owner.refreshPermissionAccess()
+        assertFalse(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
+        assertFalse(owner.externalLibrary.externalTracks.single().isPlayable)
+        permissionGranted = false
+        owner.refreshPermissionAccess()
+        assertFalse(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
+        assertFalse(owner.externalLibrary.externalTracks.single().isPlayable)
+        permissionGranted = true
+        owner.refreshPermissionAccess()
+        assertFalse(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
         assertFalse(owner.externalLibrary.externalTracks.single().isPlayable)
     }
 
@@ -309,6 +333,7 @@ class RealLocalUnionPlaybackTest {
 
         assertEquals(StoredAssetAvailability.Missing, repository.records.single().lastKnownAvailability)
         val invalidated = owner.externalLibrary.externalTracks.single()
+        assertFalse(invalidated.membershipAuthoritative)
         assertFalse(invalidated.isPlayable)
         assertNull(localPlaybackRequest(listOf(invalidated), invalidated.id))
 
@@ -323,6 +348,7 @@ class RealLocalUnionPlaybackTest {
 
         val converged = owner.externalLibrary.externalTracks.single()
         assertEquals(imported.key, converged.mediaStoreAssetKey)
+        assertTrue(converged.membershipAuthoritative)
         assertFalse(converged.isPlayable)
         assertEquals("文件缺失", converged.availabilityLabel)
         assertNull(localPlaybackRequest(listOf(converged), converged.id))
@@ -386,6 +412,7 @@ class RealLocalUnionPlaybackTest {
 
         val invalidated = owner.externalLibrary.externalTracks.single()
         assertEquals(imported.key, invalidated.mediaStoreAssetKey)
+        assertFalse(invalidated.membershipAuthoritative)
         assertFalse(invalidated.isPlayable)
         assertNull(localPlaybackRequest(listOf(invalidated), invalidated.id))
         assertTrue(localSelectionPlan(listOf(invalidated)).playbackEntries.isEmpty())
@@ -396,6 +423,7 @@ class RealLocalUnionPlaybackTest {
 
         val converged = owner.externalLibrary.externalTracks.single()
         assertEquals(imported.key, converged.mediaStoreAssetKey)
+        assertTrue(converged.membershipAuthoritative)
         assertEquals("文件缺失", converged.availabilityLabel)
         assertFalse(converged.isPlayable)
         assertNull(localPlaybackRequest(listOf(converged), converged.id))
@@ -424,7 +452,11 @@ class RealLocalUnionPlaybackTest {
             requestScope = backgroundScope,
         )
         requireNotNull(owner.latestReloadJob).join()
-        assertTrue(owner.externalLibrary.externalTracks.single().isPlayable)
+        val initial = owner.externalLibrary.externalTracks.single()
+        assertTrue(initial.membershipAuthoritative)
+        assertTrue(initial.isPlayable)
+        assertEquals(1, groupLocalArtists(listOf(initial)).size)
+        assertEquals(1, groupLocalAlbums(listOf(initial)).size)
 
         val mutationDispatcher = StepDispatcher(Dispatchers.IO, stepCount = 1)
         val coordinator = LocalImportCoordinator(
@@ -455,6 +487,7 @@ class RealLocalUnionPlaybackTest {
 
         val invalidated = owner.externalLibrary.externalTracks.single()
         assertEquals(imported.key, invalidated.mediaStoreAssetKey)
+        assertFalse(invalidated.membershipAuthoritative)
         assertFalse(invalidated.isPlayable)
         assertNull(localPlaybackRequest(listOf(invalidated), invalidated.id))
         assertTrue(localSelectionPlan(listOf(invalidated)).playbackEntries.isEmpty())
@@ -464,10 +497,13 @@ class RealLocalUnionPlaybackTest {
         advanceUntilIdle()
 
         assertTrue(owner.externalLibrary.externalTracks.isEmpty())
+        assertTrue(groupLocalArtists(owner.externalLibrary.externalTracks).isEmpty())
+        assertTrue(groupLocalAlbums(owner.externalLibrary.externalTracks).isEmpty())
     }
 
     @Test
     fun removalRefreshFailureKeepsDurableAbsenceAndCachedRowFailsClosed() = runTest {
+        var permissionGranted = true
         val imported = record(key("external_primary", 41L), title = "Removed before failed refresh")
         val repository = ProjectionRepository(
             records = listOf(imported),
@@ -475,7 +511,7 @@ class RealLocalUnionPlaybackTest {
         )
         val owner = LocalLibraryProjectionOwner(
             repository = repository,
-            permissionGranted = { true },
+            permissionGranted = { permissionGranted },
             contentLocation = ::uri,
             ioDispatcher = StandardTestDispatcher(testScheduler),
             requestScope = this,
@@ -497,9 +533,111 @@ class RealLocalUnionPlaybackTest {
         assertEquals(LocalRemovalState.RefreshFailure(imported.key), coordinator.removalState)
         val cached = owner.externalLibrary.externalTracks.single()
         assertEquals(imported.key, cached.mediaStoreAssetKey)
+        assertFalse(cached.membershipAuthoritative)
         assertFalse(cached.isPlayable)
+        assertNull(owner.externalLibrary.findAuthoritativeExternalTrack(cached.id))
         assertNull(localPlaybackRequest(listOf(cached), cached.id))
         assertTrue(localSelectionPlan(listOf(cached)).playbackEntries.isEmpty())
+        assertEquals(1, groupLocalArtists(listOf(cached)).size)
+        assertEquals(1, groupLocalAlbums(listOf(cached)).size)
+
+        permissionGranted = false
+        owner.refreshPermissionAccess()
+        assertFalse(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
+        assertFalse(owner.externalLibrary.externalTracks.single().isPlayable)
+        permissionGranted = true
+        owner.refreshPermissionAccess()
+        assertFalse(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
+        assertFalse(owner.externalLibrary.externalTracks.single().isPlayable)
+    }
+
+    @Test
+    fun authoritativeLookupUsesProjectionTruthNotIdentityPlayabilityOrAvailability() {
+        val availableRecord = record(key("external_primary", 44L), title = "Permission denied member")
+        val missingRecord = record(
+            key("external_primary", 45L),
+            title = "Missing member",
+            availability = StoredAssetAvailability.Missing,
+        )
+        val permissionDenied = importedExternalTrack(
+            availableRecord,
+            permissionGranted = false,
+            contentLocation = uri(availableRecord.key),
+        )
+        val missing = importedExternalTrack(
+            missingRecord,
+            permissionGranted = true,
+            contentLocation = uri(missingRecord.key),
+        )
+        val state = Stage1ExternalLocalLibraryState(listOf(permissionDenied, missing))
+
+        assertTrue(permissionDenied.membershipAuthoritative)
+        assertFalse(permissionDenied.isPlayable)
+        assertEquals(permissionDenied, state.findAuthoritativeExternalTrack(permissionDenied.id))
+        assertTrue(missing.membershipAuthoritative)
+        assertFalse(missing.isPlayable)
+        assertEquals(missing, state.findAuthoritativeExternalTrack(missing.id))
+
+        val canonicalLookingButStale = permissionDenied.copy(membershipAuthoritative = false)
+        val staleState = Stage1ExternalLocalLibraryState(listOf(canonicalLookingButStale))
+        assertTrue(canonicalLookingButStale.id.startsWith(LOCAL_MEDIASTORE_SONG_ID_PREFIX))
+        assertNull(staleState.findAuthoritativeExternalTrack(canonicalLookingButStale.id))
+    }
+
+    @Test
+    fun olderReloadCannotRestoreAuthorityAfterNewerDurableInvalidation() = runTest {
+        val oldReloadEntered = CompletableDeferred<Unit>()
+        val newReloadEntered = CompletableDeferred<Unit>()
+        val releaseOldReload = CountDownLatch(1)
+        val releaseNewReload = CountDownLatch(1)
+        val imported = record(key("external_primary", 46L), title = "Generation fenced")
+        val repository = ProjectionRepository(
+            records = listOf(imported),
+            beforeList = { call ->
+                when (call) {
+                    2 -> {
+                        oldReloadEntered.complete(Unit)
+                        releaseOldReload.await()
+                    }
+                    3 -> {
+                        newReloadEntered.complete(Unit)
+                        releaseNewReload.await()
+                    }
+                }
+            },
+        )
+        val owner = LocalLibraryProjectionOwner(
+            repository = repository,
+            permissionGranted = { true },
+            contentLocation = ::uri,
+            ioDispatcher = Dispatchers.IO,
+            requestScope = backgroundScope,
+        )
+        requireNotNull(owner.latestReloadJob).join()
+        assertTrue(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
+
+        val oldReload = owner.reload()
+        oldReloadEntered.await()
+        repository.records = listOf(
+            imported.copy(lastKnownAvailability = StoredAssetAvailability.Missing),
+        )
+        val currentRefresh = owner.onDurableStateChanged()
+        val invalidated = owner.externalLibrary.externalTracks.single()
+        assertFalse(invalidated.membershipAuthoritative)
+        assertFalse(invalidated.isPlayable)
+
+        releaseOldReload.countDown()
+        newReloadEntered.await()
+        oldReload.join()
+        assertFalse(owner.externalLibrary.externalTracks.single().membershipAuthoritative)
+        assertFalse(owner.externalLibrary.externalTracks.single().isPlayable)
+
+        releaseNewReload.countDown()
+        currentRefresh.await()
+        val current = owner.externalLibrary.externalTracks.single()
+        assertTrue(current.membershipAuthoritative)
+        assertFalse(current.isPlayable)
+        assertEquals("文件缺失", current.availabilityLabel)
     }
 
     @Test
@@ -522,6 +660,7 @@ class RealLocalUnionPlaybackTest {
 
         val tracks: List<LocalDownloadTrack> = owner.externalLibrary.externalTracks
         assertEquals(listOf(canonicalLocalSongId(latest.key)), tracks.map { it.id })
+        assertTrue((tracks.single() as LocalExternalTrack).membershipAuthoritative)
         assertEquals(1, groupLocalArtists(tracks).single().songCount)
         assertEquals(1, groupLocalAlbums(tracks).single().songCount)
         assertEquals(tracks.map { it.id }, realLocalArtistDetail(groupLocalArtists(tracks).single().id, tracks)!!.tracks.map { it.id })
@@ -533,6 +672,18 @@ class RealLocalUnionPlaybackTest {
         val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
         val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
         val screen = File("src/main/java/com/wenking/samoyedmusic/feature/localmusic/LocalDownloadScreen.kt").readText()
+        val models = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/localmusic/LocalDownloadModels.kt",
+        ).readText()
+        val projectionOwner = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/localmusic/LocalLibraryProjectionOwner.kt",
+        ).readText()
+        val projectionState = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/localmusic/Stage1ExternalLocalLibraryState.kt",
+        ).readText()
+        val persistence = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/localmusic/data/persistence/LocalImportPersistence.kt",
+        ).readText()
 
         assertFalse(app.contains("defaultStage1ExternalLocalLibraryState()"))
         assertFalse(app.contains("local-playback:"))
@@ -543,6 +694,15 @@ class RealLocalUnionPlaybackTest {
         assertFalse(nav.contains("externalLocalLibrary::removeTracks"))
         assertTrue(screen.contains("val localTracks: List<LocalDownloadTrack> = externalLibrary.externalTracks"))
         assertFalse(screen.contains("derivedLocalTracks(externalLibrary.externalTracks, downloadLibrary.downloadedTracks)"))
+        assertTrue(models.contains("val membershipAuthoritative: Boolean"))
+        assertTrue(projectionOwner.contains("membershipAuthoritative = projectionIsAuthoritative"))
+        assertTrue(projectionOwner.contains("projectionIsAuthoritative = projectionFresh"))
+        assertTrue(projectionState.contains("track.membershipAuthoritative"))
+        assertFalse(persistence.contains("membershipAuthoritative"))
+        assertFalse(projectionOwner.contains("startsWith(LOCAL_MEDIASTORE_SONG_ID_PREFIX"))
+        assertFalse(projectionState.contains("startsWith(LOCAL_MEDIASTORE_SONG_ID_PREFIX"))
+        assertFalse(nav.contains("removeImportedExternal"))
+        assertFalse(screen.contains("removeImportedExternal"))
     }
 
     private fun key(volume: String, id: Long) = MediaStoreAssetKey(volume, id)
@@ -617,9 +777,10 @@ class RealLocalUnionPlaybackTest {
         override fun getImported(key: MediaStoreAssetKey): ImportedAssetRecord? = records.firstOrNull { it.key == key }
         override fun listImported(): List<ImportedAssetRecord> {
             listCalls++
+            val snapshot = records
             beforeList?.invoke(listCalls)
             if (listCalls == failListOnCall) throw IOException("simulated projection reload failure")
-            return records
+            return snapshot
         }
         override fun listImportedByVolume(volumeName: String): List<ImportedAssetRecord> = records.filter { it.key.volumeName == volumeName }
         override fun confirmImports(assets: Collection<DiscoveredAsset>, importedAtEpochMillis: Long, reconciledAtEpochMillis: Long) = Unit
