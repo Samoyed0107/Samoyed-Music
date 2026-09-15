@@ -27,6 +27,7 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.core.navigation.KcpNavHost
@@ -71,7 +72,7 @@ import com.wenking.samoyedmusic.feature.playlist.PlaylistAddCoordinator
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddToSurface
 import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.localmusic.defaultStage1DownloadLibraryState
-import com.wenking.samoyedmusic.feature.localmusic.defaultStage1ExternalLocalLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
 import com.wenking.samoyedmusic.feature.localmusic.isStage1DownloadCapable
 import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
@@ -92,6 +93,10 @@ internal fun enqueueSongActionNext(
     playerController: PlayerController,
     request: SongActionRequest,
 ) {
+    request.playbackEntry?.let { entry ->
+        playerController.enqueueNextEntries(listOf(entry))
+        return
+    }
     playerController.enqueueNextFromSource(
         songs = listOf(request.song),
         source = playbackQueueSourceFor(request.context),
@@ -148,9 +153,7 @@ internal fun resolvePlayerMoreRequest(
     val managedDownload = downloadLibrary.downloadedTracks
         .firstOrNull { track -> track.song.id == song.id }
     val externalLocal = externalLocalTracks
-        .firstOrNull { track ->
-            song.id.startsWith("local-playback:") && track.asPlaybackSong().id == song.id
-        }
+        .firstOrNull { track -> track.asPlaybackSong().id == song.id }
     val baseRequest = when {
         playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud -> cloudSongActionRequest(song, anchor)
         managedDownload != null -> localTrackSongActionRequest(
@@ -216,7 +219,11 @@ fun SamoyedMusicApp(
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
     val playlistLibrary = remember { defaultStage1PlaylistLibraryState() }
     val playlistAddCoordinator = remember { PlaylistAddCoordinator(playlistLibrary) }
-    val externalLocalLibrary = remember { defaultStage1ExternalLocalLibraryState() }
+    val localLibraryProjectionOwner: LocalLibraryProjectionOwner = viewModel(
+        factory = remember(context.applicationContext) {
+            LocalLibraryProjectionOwner.productionFactory(context.applicationContext)
+        },
+    )
     val downloadLibrary = remember { defaultStage1DownloadLibraryState() }
     var newPlaylistContext by remember { mutableStateOf<NewPlaylistContext?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -284,7 +291,7 @@ fun SamoyedMusicApp(
                     lyricsState = lyricsState,
                     favoriteState = favoriteState,
                     playlistLibrary = playlistLibrary,
-                    externalLocalLibrary = externalLocalLibrary,
+                    localLibraryProjectionOwner = localLibraryProjectionOwner,
                     downloadLibrary = downloadLibrary,
                     videoController = videoController,
                     onVideoShare = { video ->
@@ -324,7 +331,7 @@ fun SamoyedMusicApp(
                         activePlayerMoreRequest = resolvePlayerMoreRequest(
                             playerState = playerController.state,
                             downloadLibrary = downloadLibrary,
-                            externalLocalTracks = externalLocalLibrary.externalTracks,
+                            externalLocalTracks = localLibraryProjectionOwner.externalLibrary.externalTracks,
                             anchor = anchor,
                         ) ?: return@KcpNavHost
                         onPlayerMoreRequested()

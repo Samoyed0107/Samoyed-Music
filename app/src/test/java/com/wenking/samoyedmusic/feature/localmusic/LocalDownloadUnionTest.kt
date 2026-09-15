@@ -70,7 +70,7 @@ class LocalDownloadUnionTest {
 
     @Test
     fun liveManagedMutationUpdatesLocalAndDownloadGroupsButDownloadGroupsNeverContainExternalOnlyTracks() {
-        val external = defaultStage1ExternalLocalLibraryState()
+        val external = Stage1ExternalLocalLibraryState(FakeLocalDownloadData.localTracks)
         val downloads = Stage1DownloadLibraryState(emptyList())
         val song = song("group-live", "Brand New Artist", "Brand New Album")
 
@@ -108,7 +108,7 @@ class LocalDownloadUnionTest {
 
     @Test
     fun externalRemovalNeverMutatesDownloadOwner() {
-        val external = defaultStage1ExternalLocalLibraryState()
+        val external = Stage1ExternalLocalLibraryState(FakeLocalDownloadData.localTracks)
         val downloads = defaultStage1DownloadLibraryState()
         val downloadBefore = downloads.downloadedTracks
 

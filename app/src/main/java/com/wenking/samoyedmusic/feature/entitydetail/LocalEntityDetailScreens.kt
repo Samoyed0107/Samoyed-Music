@@ -192,8 +192,9 @@ private fun LocalGroupedSongsScreen(
     val selectedTracks = visibleTracks.filter { it.id in selection.selectedIds }
     val selectedPlan = localSelectionPlan(selectedTracks)
     val selectionPolicy = groupedDetailSelectionPolicy(section, selectedTracks)
-    val queue = visibleTracks.map(LocalDownloadTrack::asPlaybackSong)
-    val queueEntries = visibleTracks.map(LocalDownloadTrack::asPlaybackQueueEntry)
+    val queueEntries = visibleTracks
+        .filter(LocalDownloadTrack::isPlaybackEligible)
+        .map(LocalDownloadTrack::asPlaybackQueueEntry)
     val widthDp = LocalConfiguration.current.screenWidthDp
     val sortPresentation = collectionPickerPresentation(widthDp)
     val confirmationPresentation = collectionAdaptiveSurfacePresentation(widthDp)
@@ -298,21 +299,34 @@ private fun LocalGroupedSongsScreen(
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
                             onRowPlayback = {
-                                if (current) onPlayPause() else onPlayQueueEntries(queueEntries, index)
+                                val request = localPlaybackRequest(visibleTracks, track.id)
+                                if (request != null) {
+                                    if (current) onPlayPause()
+                                    else onPlayQueueEntries(request.entries, request.startIndex)
+                                }
                             },
                             onOverflow = { anchor ->
                                 requestLocalTrackSongActions(
                                     track = track,
                                     context = model.songActionContext,
                                     anchor = anchor,
-                                    onRemoveLocalConfirmed = if (track is LocalExternalTrack) {
-                                        { onRemoveExternalTracks(listOf(track.id)) }
-                                    } else null,
+                                    onRemoveLocalConfirmed = null,
                                     onSongActionRequest = onSongActionRequest,
                                 )
                             },
                             artwork = { LocalArtwork(track) },
-                            onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
+                            titleTrailing = {
+                                if (track is LocalExternalTrack && !track.isPlayable) {
+                                    Text(
+                                        text = track.availabilityLabel ?: "不可播放",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = KcpTheme.colors.textSecondary,
+                                    )
+                                }
+                            },
+                            onMv = (track as? DownloadedKugouTrack)?.let {
+                                FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) }
+                            },
                             selection = selection.takeIf { it.isActive }?.let {
                                 LibrarySongRowSelection(track.id in it.selectedIds) { selection = selection.toggle(track.id) }
                             },
@@ -321,6 +335,7 @@ private fun LocalGroupedSongsScreen(
                                 LibraryQualityCell(track.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
                                 LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                             },
+                            playbackEnabled = track.isPlaybackEligible(),
                         )
                     }
                 }

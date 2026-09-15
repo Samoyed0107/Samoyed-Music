@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.domain.durationEligibility
 import com.wenking.samoyedmusic.feature.localmusic.domain.evaluateEligibility
 import com.wenking.samoyedmusic.feature.localmusic.domain.reconcileLocalAssets
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +29,14 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class MediaStoreAudioDiscoveryAdapterTest {
+    @Test
+    fun mediaStoreAssetLocationProducesExactContentUriAcceptedByLocalPlaybackContext() {
+        val location = mediaStoreAudioContentUri(MediaStoreAssetKey("external_primary", 7L))
+
+        assertEquals("content://media/external_primary/audio/media/7", location)
+        assertEquals(location, PlaybackSourceContext.LocalMediaLocation(location).location)
+    }
+
     @Test
     fun concreteVolumesProduceStructuredIdentityAndIgnoreAggregateAndInternalViews() {
         val gateway = FakeGateway(

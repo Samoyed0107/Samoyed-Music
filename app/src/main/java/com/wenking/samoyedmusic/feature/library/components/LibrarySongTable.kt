@@ -259,6 +259,7 @@ fun LibrarySongRow(
     titleTrailing: @Composable RowScope.() -> Unit = {},
     metadata: @Composable RowScope.() -> Unit = {},
     indexWidth: Dp = CanonicalSongColumnMetrics.indexWidth,
+    playbackEnabled: Boolean = true,
 ) {
     val callbacks = LibrarySongRowCallbacks(
         onPlayback = onRowPlayback,
@@ -267,6 +268,7 @@ fun LibrarySongRow(
         onOverflow = {},
     )
     val playbackDescription = when {
+        !playbackEnabled -> "$title 不可播放"
         isCurrentSong && isPlaying -> "暂停$title"
         isCurrentSong -> "继续播放$title"
         else -> "播放$title"
@@ -291,7 +293,10 @@ fun LibrarySongRow(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clickable(role = Role.Button) {
+                    .clickable(
+                        enabled = selection != null || playbackEnabled,
+                        role = Role.Button,
+                    ) {
                         dispatchLibrarySongRowTarget(
                             target = LibrarySongRowTarget.Body,
                             selectionMode = selection != null,
@@ -358,10 +363,10 @@ fun LibrarySongRow(
                                 text = title,
                                 matchRanges = titleMatchRanges,
                                 modifier = Modifier.weight(1f, fill = false),
-                                color = if (librarySongTitleUsesAccent(isCurrentSong)) {
-                                    KcpTheme.colors.accent
-                                } else {
-                                    KcpTheme.colors.textPrimary
+                                color = when {
+                                    !playbackEnabled -> KcpTheme.colors.textSecondary
+                                    librarySongTitleUsesAccent(isCurrentSong) -> KcpTheme.colors.accent
+                                    else -> KcpTheme.colors.textPrimary
                                 },
                                 fontWeight = if (isCurrentSong) FontWeight.SemiBold else FontWeight.Medium,
                             )

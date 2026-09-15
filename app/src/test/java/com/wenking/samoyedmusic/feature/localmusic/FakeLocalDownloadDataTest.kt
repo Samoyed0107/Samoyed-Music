@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.localmusic
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,7 +22,8 @@ class FakeLocalDownloadDataTest {
 
         val unmappedLocalTrack = FakeLocalDownloadData.localTracks.first { it.kugouSongMapping == null }
         val localPlaybackSong = unmappedLocalTrack.asPlaybackSong()
-        assertTrue(localPlaybackSong.id.startsWith("local-playback:"))
+        assertEquals(unmappedLocalTrack.id, localPlaybackSong.id)
+        assertFalse(localPlaybackSong.id.startsWith("local-playback:"))
         assertNull(localPlaybackSong.hash)
 
         val downloadedTrack = FakeLocalDownloadData.downloadedTracks.first()
@@ -60,11 +62,17 @@ class FakeLocalDownloadDataTest {
     fun playbackRequest_usesCompleteVisibleQueueAndMapsSelectedIndex() {
         LocalDownloadSection.entries.forEach { section ->
             val visibleTracks = FakeLocalDownloadData.tracks(section)
-            visibleTracks.forEachIndexed { expectedIndex, selectedTrack ->
+            val playableTracks = visibleTracks.filter(LocalDownloadTrack::isPlaybackEligible)
+            visibleTracks.forEach { selectedTrack ->
                 val request = localPlaybackRequest(visibleTracks, selectedTrack.id)
+                if (!selectedTrack.isPlaybackEligible()) {
+                    assertNull(request)
+                    return@forEach
+                }
 
                 requireNotNull(request)
-                assertEquals(visibleTracks.map { it.asPlaybackSong() }, request.queue)
+                val expectedIndex = playableTracks.indexOfFirst { it.id == selectedTrack.id }
+                assertEquals(playableTracks.map { it.asPlaybackSong() }, request.queue)
                 assertEquals(expectedIndex, request.startIndex)
                 assertEquals(selectedTrack.asPlaybackSong(), request.queue[request.startIndex])
                 val entry = request.entries[request.startIndex]

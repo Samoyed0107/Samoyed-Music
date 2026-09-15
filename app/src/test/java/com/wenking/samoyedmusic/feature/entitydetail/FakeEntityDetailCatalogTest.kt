@@ -199,10 +199,11 @@ class FakeEntityDetailCatalogTest {
 
         val external = local.filterIsInstance<LocalExternalTrack>().first()
         val managed = local.filterIsInstance<com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack>().first()
-        assertTrue(
-            CollectionSelectionActionId.RemoveLocal in
-                localUnionSelectionPolicy(localSelectionPlan(listOf<LocalDownloadTrack>(external))).actions.map { it.id },
-        )
+        val externalActions =
+            localUnionSelectionPolicy(localSelectionPlan(listOf<LocalDownloadTrack>(external))).actions.map { it.id }
+        assertTrue(CollectionSelectionActionId.Play in externalActions)
+        assertTrue(CollectionSelectionActionId.PlayNext in externalActions)
+        assertFalse(CollectionSelectionActionId.RemoveLocal in externalActions)
         assertTrue(
             CollectionSelectionActionId.DeleteDownload in
                 localUnionSelectionPolicy(localSelectionPlan(listOf<LocalDownloadTrack>(managed))).actions.map { it.id },

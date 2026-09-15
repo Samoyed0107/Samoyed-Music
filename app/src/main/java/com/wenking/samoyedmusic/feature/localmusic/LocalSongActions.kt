@@ -22,6 +22,7 @@ fun localTrackSongActionRequest(
             song = playbackSong,
             context = context,
             capabilities = SongActionCapabilities(
+                canPlayNext = track.isPlaybackEligible(),
                 favoriteSong = track.kugouSongMapping,
                 playlistSong = track.kugouSongMapping,
                 canAddToPlaylist = track.kugouSongMapping != null,
@@ -41,6 +42,7 @@ fun localTrackSongActionRequest(
             sourceRemoval = onRemoveLocalConfirmed?.let {
                 SongSourceRemoval(SongSourceRemovalKind.LocalLibrary, it)
             },
+            playbackEntry = track.takeIf(LocalDownloadTrack::isPlaybackEligible)?.asPlaybackQueueEntry(),
         )
 
         is DownloadedKugouTrack -> SongActionRequest(

@@ -284,7 +284,6 @@ class LocalDownloadInteractionTest {
 
         assertEquals(
             listOf(
-                SongActionId.PlayNext,
                 SongActionId.Share,
                 SongActionId.SongInfo,
                 SongActionId.RemoveLocal,
@@ -294,6 +293,8 @@ class LocalDownloadInteractionTest {
         assertTrue(SongActionId.Favorite !in unmappedIds)
         assertTrue(SongActionId.AddToPlaylist !in unmappedIds)
         assertTrue(SongActionId.Download !in unmappedIds)
+        assertTrue(SongActionId.PlayNext !in unmappedIds)
+        assertTrue(SongActionId.PlayNext in mappedIds)
         assertTrue(SongActionId.Favorite in mappedIds)
         assertTrue(SongActionId.AddToPlaylist in mappedIds)
         assertTrue(SongActionId.DeleteDownload !in mappedIds)

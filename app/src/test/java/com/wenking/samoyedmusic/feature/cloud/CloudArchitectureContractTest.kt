@@ -21,7 +21,12 @@ class CloudArchitectureContractTest {
 
         assertEquals(1, Regex("class Stage1CloudLibraryState\\(").findAll(all).count())
         assertEquals(1, Regex("remember \\{ defaultStage1CloudLibraryState\\(localTracks\\) }").findAll(nav).count())
-        assertTrue(nav.contains("derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)"))
+        assertTrue(nav.contains("val localTracks = externalLocalLibrary.externalTracks"))
+        assertFalse(nav.contains("derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)"))
+        assertFalse(source("CloudModels.kt").contains("LocalImportRepository"))
+        assertFalse(source("CloudModels.kt").contains("LocalLibraryProjectionOwner"))
+        assertFalse(screens.contains("LocalImportRepository"))
+        assertFalse(screens.contains("LocalLibraryProjectionOwner"))
         assertTrue(nav.contains("onPlayQueue = onCloudPlayQueue"))
         assertTrue(nav.contains("onQueueNext = onCloudQueueNext"))
         assertTrue(nav.contains("onAddToPlaylist = onAddToPlaylist"))

@@ -4,6 +4,7 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 
 enum class SongActionId {
     PlayNext,
@@ -161,6 +162,7 @@ data class SongActionRequest(
     val information: SongInformation,
     val anchor: SongOverflowAnchor? = null,
     val sourceRemoval: SongSourceRemoval? = null,
+    val playbackEntry: PlaybackQueueEntry? = null,
 )
 
 fun songActionsFor(

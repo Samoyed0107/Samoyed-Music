@@ -19,6 +19,7 @@ import com.wenking.samoyedmusic.feature.library.components.filterCollectionSearc
 import com.wenking.samoyedmusic.feature.library.components.collectionSongSortSpec
 import com.wenking.samoyedmusic.feature.library.components.deterministicStage1PlayCount
 import com.wenking.samoyedmusic.feature.library.components.sortCollectionItems
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
@@ -104,8 +105,8 @@ data class LocalExternalTrack(
     override val durationMs: Long,
     override val quality: AudioQuality,
     override val artworkStyle: LocalArtworkStyle,
-    val format: String,
-    val fileSizeLabel: String,
+    val format: String?,
+    val fileSizeLabel: String?,
     val addedTimeLabel: String,
     val localLocation: String,
     val kugouSongMapping: Song? = null,
@@ -113,9 +114,13 @@ data class LocalExternalTrack(
         backingFileAvailability = LocalBackingFileAvailability.Available,
         sizeBytes = null,
     ),
+    val canonicalPlaybackSong: Song? = null,
+    val mediaStoreAssetKey: MediaStoreAssetKey? = null,
+    val isPlayable: Boolean = audioAssetCapability.backingFileAvailability == LocalBackingFileAvailability.Available,
+    val availabilityLabel: String? = null,
 ) : LocalDownloadTrack {
-    override fun asPlaybackSong(): Song = kugouSongMapping ?: Song(
-        id = "local-playback:$id",
+    override fun asPlaybackSong(): Song = canonicalPlaybackSong ?: kugouSongMapping ?: Song(
+        id = id,
         hash = null,
         title = title,
         artist = artist,
@@ -175,13 +180,16 @@ fun LocalDownloadTrack.asPlaybackQueueEntry(): PlaybackQueueEntry = PlaybackQueu
         is LocalExternalTrack -> PlaybackQueueSource.LocalLibrary
         is DownloadedKugouTrack -> PlaybackQueueSource.ManagedDownload
     },
-    sourceContext = localLocationOrNull()?.let(PlaybackSourceContext::LocalMediaLocation)
-        ?: PlaybackSourceContext.RemoteResolution,
+    sourceContext = when (this) {
+        is LocalExternalTrack -> PlaybackSourceContext.LocalMediaLocation(localLocation)
+        is DownloadedKugouTrack -> localLocation?.let(PlaybackSourceContext::LocalMediaLocation)
+            ?: PlaybackSourceContext.RemoteResolution
+    },
 )
 
-private fun LocalDownloadTrack.localLocationOrNull(): String? = when (this) {
-    is LocalExternalTrack -> localLocation
-    is DownloadedKugouTrack -> localLocation
+fun LocalDownloadTrack.isPlaybackEligible(): Boolean = when (this) {
+    is LocalExternalTrack -> isPlayable
+    is DownloadedKugouTrack -> true
 }
 
 data class LocalPlaybackRequest(
@@ -195,11 +203,14 @@ fun localPlaybackRequest(
     visibleTracks: List<LocalDownloadTrack>,
     selectedTrackId: String,
 ): LocalPlaybackRequest? {
-    val selectedIndex = visibleTracks.indexOfFirst { it.id == selectedTrackId }
-    if (selectedIndex < 0 || visibleTracks.isEmpty()) return null
+    val selected = visibleTracks.firstOrNull { it.id == selectedTrackId } ?: return null
+    if (!selected.isPlaybackEligible()) return null
+    val playableTracks = visibleTracks.filter(LocalDownloadTrack::isPlaybackEligible)
+    val selectedIndex = playableTracks.indexOfFirst { it.id == selectedTrackId }
+    if (selectedIndex < 0) return null
 
     return LocalPlaybackRequest(
-        entries = visibleTracks.map(LocalDownloadTrack::asPlaybackQueueEntry),
+        entries = playableTracks.map(LocalDownloadTrack::asPlaybackQueueEntry),
         startIndex = selectedIndex,
     )
 }
@@ -401,6 +412,7 @@ data class LocalSelectionPlan(
 
 fun localSelectionPlan(tracks: Collection<LocalDownloadTrack>): LocalSelectionPlan {
     val selected = tracks.distinctBy(LocalDownloadTrack::sourceAwareAssetId)
+    val playable = selected.filter(LocalDownloadTrack::isPlaybackEligible)
     val external = selected.filterIsInstance<LocalExternalTrack>()
     val managed = selected.filterIsInstance<DownloadedKugouTrack>()
     val destructiveKind = when {
@@ -411,8 +423,8 @@ fun localSelectionPlan(tracks: Collection<LocalDownloadTrack>): LocalSelectionPl
     }
     return LocalSelectionPlan(
         selectedTracks = selected,
-        playbackSongs = selected.map(LocalDownloadTrack::asPlaybackSong),
-        playbackEntries = selected.map(LocalDownloadTrack::asPlaybackQueueEntry),
+        playbackSongs = playable.map(LocalDownloadTrack::asPlaybackSong),
+        playbackEntries = playable.map(LocalDownloadTrack::asPlaybackQueueEntry),
         playlistSongs = selected.mapNotNull { track ->
             when (track) {
                 is LocalExternalTrack -> track.kugouSongMapping
@@ -439,13 +451,7 @@ fun localUnionSelectionPolicy(plan: LocalSelectionPlan): CollectionSelectionActi
                 ),
             )
             when (plan.destructiveKind) {
-                LocalSelectionDestructiveKind.RemoveExternalLocal -> add(
-                    CollectionSelectionActionDefinition(
-                        CollectionSelectionActionId.RemoveLocal,
-                        "移除",
-                        destructive = true,
-                    ),
-                )
+                LocalSelectionDestructiveKind.RemoveExternalLocal -> Unit
                 LocalSelectionDestructiveKind.DeleteManagedDownload -> add(
                     CollectionSelectionActionDefinition(
                         CollectionSelectionActionId.DeleteDownload,

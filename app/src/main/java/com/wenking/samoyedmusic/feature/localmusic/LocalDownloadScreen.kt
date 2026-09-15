@@ -79,7 +79,8 @@ fun LocalDownloadScreen(
     val availableCategories = localMediaCategories(selectedSection)
     val activeCategory = normalizeLocalMediaCategory(selectedSection, selectedCategory)
 
-    val localTracks = derivedLocalTracks(externalLibrary.externalTracks, downloadLibrary.downloadedTracks)
+    // D1 is not productionized: Local truth is ImportedExternal only.
+    val localTracks: List<LocalDownloadTrack> = externalLibrary.externalTracks
     val sourceTracks: List<LocalDownloadTrack> = when (selectedSection) {
         LocalDownloadSection.Local -> localTracks
         LocalDownloadSection.Downloaded -> downloadLibrary.downloadedTracks
@@ -196,14 +197,7 @@ fun LocalDownloadScreen(
                                     SongActionContext.DownloadCollection
                                 },
                                 anchor = anchor,
-                                onRemoveLocalConfirmed = if (track is LocalExternalTrack) {
-                                    {
-                                        val removed = externalLibrary.removeTracks(listOf(track.id))
-                                        operationNotice = "已从本地音乐移除 $removed 首"
-                                    }
-                                } else {
-                                    null
-                                },
+                                onRemoveLocalConfirmed = null,
                                 onSongActionRequest = onSongActionRequest,
                             )
                         },
@@ -277,8 +271,7 @@ fun LocalDownloadScreen(
                 onConfirm = {
                     when (request.kind) {
                         LocalConfirmationKind.RemoveLocal -> {
-                            val removed = externalLibrary.removeTracks(request.trackIds)
-                            operationNotice = "已从本地音乐移除 $removed 首"
+                            operationNotice = "当前版本暂不支持移除已导入的本地歌曲"
                         }
                         LocalConfirmationKind.DeleteDownload -> {
                             val removed = downloadLibrary.removeTracks(request.trackIds)
@@ -340,9 +333,9 @@ private fun LocalSongsContent(
     modifier: Modifier = Modifier,
 ) {
     val trackIds = remember(tracks) { tracks.map(LocalDownloadTrack::id) }
-    val playbackQueue = remember(tracks) { tracks.map(LocalDownloadTrack::asPlaybackSong) }
-    val playbackEntries = remember(tracks) { tracks.map(LocalDownloadTrack::asPlaybackQueueEntry) }
-    val trackIndexById = remember(tracks) { localTrackIndexById(tracks) }
+    val playbackEntries = remember(tracks) {
+        tracks.filter(LocalDownloadTrack::isPlaybackEligible).map(LocalDownloadTrack::asPlaybackQueueEntry)
+    }
     Column(modifier.fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             item("local-header") { header() }
@@ -408,11 +401,11 @@ private fun LocalSongsContent(
                 columnPolicy = columnPolicy,
                 selectionState = selectionState,
                 onPlayTrack = { track ->
-                    val selectedIndex = requireNotNull(trackIndexById[track.id])
-                    if (playerState.currentSong?.id == playbackQueue[selectedIndex].id) {
+                    val request = localPlaybackRequest(tracks, track.id) ?: return@localTrackRows
+                    if (playerState.currentSong?.id == track.asPlaybackSong().id) {
                         onPlayPause()
                     } else {
-                        onPlayQueueEntries(playbackEntries, selectedIndex)
+                        onPlayQueueEntries(request.entries, request.startIndex)
                     }
                 },
                 onToggleSelection = { onSelectionStateChange(selectionState.toggle(it.id)) },
@@ -457,9 +450,18 @@ private fun LazyListScope.localTrackRows(
                         artwork = { LocalArtwork(track) },
                         titleTrailing = {
                             if (columnPolicy.showQualityInTitle) LibraryQualityBadge(track.quality)
+                            if (track is LocalExternalTrack && !track.isPlayable) {
+                                Text(
+                                    text = track.availabilityLabel ?: "不可播放",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = KcpTheme.colors.textSecondary,
+                                )
+                            }
                         },
-                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)
-                            ?.let { video -> ({ onVideoClick(video.id) }) },
+                        onMv = (track as? DownloadedKugouTrack)?.let {
+                            FakeEntityDetailCatalog.videoForSong(song.id)
+                                ?.let { video -> ({ onVideoClick(video.id) }) }
+                        },
                         selection = if (selectionState.isActive) LibrarySongRowSelection(
                             selected = track.id in selectionState.selectedIds,
                             onToggle = { onToggleSelection(track) },
@@ -479,6 +481,7 @@ private fun LazyListScope.localTrackRows(
                                 Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
                             )
                         },
+                        playbackEnabled = track.isPlaybackEligible(),
                     )
     }
 }

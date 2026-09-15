@@ -30,12 +30,14 @@ import com.wenking.samoyedmusic.feature.localmusic.domain.StoredAssetAvailabilit
 import com.wenking.samoyedmusic.feature.localmusic.domain.durationEligibility
 import com.wenking.samoyedmusic.feature.localmusic.domain.normalizeLocalRelativePath
 import com.wenking.samoyedmusic.feature.localmusic.domain.reconcileLocalAssets
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -62,6 +64,9 @@ internal class LocalImportCoordinator(
     private val ioDispatcher: CoroutineDispatcher,
     private val clockEpochMillis: () -> Long,
     private val requestScope: CoroutineScope? = null,
+    private val onDurableStateChanged: () -> LocalProjectionRefreshHandle = {
+        LocalProjectionRefreshHandle {}
+    },
 ) : ViewModel() {
     private val scanGeneration = AtomicLong(0L)
     private val importGeneration = AtomicLong(0L)
@@ -155,17 +160,23 @@ internal class LocalImportCoordinator(
         }
         if (hasTrustworthyEvidence) {
             try {
-                val persisted = durableMutationGate.withLock {
-                    if (!isCurrentScan(generation)) return@withLock false
-                    withContext(ioDispatcher) {
-                        repository.applyReconciliation(
-                            result = composition.forDurableUpdate,
-                            reconciledAtEpochMillis = clockEpochMillis(),
-                        )
-                    }
-                    true
+                val projectionRefresh = mutateDurableStateIfAdmitted(
+                    admissionCheck = { isCurrentScan(generation) },
+                ) {
+                    repository.applyReconciliation(
+                        result = composition.forDurableUpdate,
+                        reconciledAtEpochMillis = clockEpochMillis(),
+                    )
                 }
-                if (!persisted) return
+                if (projectionRefresh == null) return
+                val projectionConverged = awaitProjectionRefresh(projectionRefresh)
+                if (!projectionConverged) {
+                    publishScanFailureIfCurrent(
+                        generation,
+                        "扫描结果已保存，但本地音乐列表刷新失败，请重新扫描。",
+                    )
+                    return
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -212,22 +223,17 @@ internal class LocalImportCoordinator(
         resolvedAssets: List<DiscoveredAsset>,
         rejectedCount: Int,
     ) {
-        try {
-            val committed = durableMutationGate.withLock {
-                if (!isCurrentImport(operationGeneration, snapshot.generation)) {
-                    return@withLock false
-                }
-                withContext(ioDispatcher) {
-                    val now = clockEpochMillis()
-                    repository.confirmImports(
-                        assets = resolvedAssets,
-                        importedAtEpochMillis = now,
-                        reconciledAtEpochMillis = now,
-                    )
-                }
-                true
+        val confirmRefresh = try {
+            mutateDurableStateIfAdmitted(
+                admissionCheck = { isCurrentImport(operationGeneration, snapshot.generation) },
+            ) {
+                val now = clockEpochMillis()
+                repository.confirmImports(
+                    assets = resolvedAssets,
+                    importedAtEpochMillis = now,
+                    reconciledAtEpochMillis = now,
+                )
             }
-            if (!committed || !isCurrentImport(operationGeneration, snapshot.generation)) return
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -236,6 +242,12 @@ internal class LocalImportCoordinator(
             }
             return
         }
+        if (confirmRefresh == null) return
+
+        // The mutation helper handed durable truth off only after releasing the gate.
+        // Projection reload failure must never retroactively become import failure.
+        awaitProjectionRefresh(confirmRefresh)
+        if (!isCurrentImport(operationGeneration, snapshot.generation)) return
 
         val refreshed = try {
             val durableState = withContext(ioDispatcher) { repository.loadState() }
@@ -245,19 +257,23 @@ internal class LocalImportCoordinator(
                 discovery = snapshot.discovery,
                 folderPolicy = snapshot.folderPolicy,
             )
-            val applied = durableMutationGate.withLock {
-                if (!isCurrentImport(operationGeneration, snapshot.generation)) {
-                    return@withLock false
-                }
-                withContext(ioDispatcher) {
-                    repository.applyReconciliation(
-                        result = composition.forDurableUpdate,
-                        reconciledAtEpochMillis = clockEpochMillis(),
-                    )
-                }
-                true
+            val projectionRefresh = mutateDurableStateIfAdmitted(
+                admissionCheck = { isCurrentImport(operationGeneration, snapshot.generation) },
+            ) {
+                repository.applyReconciliation(
+                    result = composition.forDurableUpdate,
+                    reconciledAtEpochMillis = clockEpochMillis(),
+                )
             }
-            if (!applied) return
+            if (projectionRefresh == null) return
+            val projectionConverged = awaitProjectionRefresh(projectionRefresh)
+            if (!projectionConverged) {
+                if (isCurrentImport(operationGeneration, snapshot.generation)) {
+                    activeScanSnapshot = null
+                    uiStateOwner.publishScanFailure("所选歌曲已保存，但本地音乐列表刷新失败，请重新扫描。")
+                }
+                return
+            }
             composition.forUi
         } catch (error: CancellationException) {
             throw error
@@ -290,6 +306,43 @@ internal class LocalImportCoordinator(
             activeScanSnapshot = null
             uiStateOwner.publishScanFailure(message)
         }
+    }
+
+    private suspend fun mutateDurableStateIfAdmitted(
+        admissionCheck: () -> Boolean,
+        mutation: () -> Unit,
+    ): LocalProjectionRefreshHandle? {
+        val durableMutationSucceeded = AtomicBoolean(false)
+        var admitted = false
+        var projectionRefresh: LocalProjectionRefreshHandle? = null
+        try {
+            durableMutationGate.withLock {
+                if (!admissionCheck()) return@withLock
+                admitted = true
+                withContext(ioDispatcher) {
+                    mutation()
+                    durableMutationSucceeded.set(true)
+                }
+            }
+        } finally {
+            // This finally is outside withLock: admission remains cancellable, the gate is
+            // released first, and only the ownership transfer is cancellation-shielded.
+            if (durableMutationSucceeded.get()) {
+                withContext(NonCancellable) {
+                    projectionRefresh = onDurableStateChanged()
+                }
+            }
+        }
+        return if (admitted) checkNotNull(projectionRefresh) else null
+    }
+
+    private suspend fun awaitProjectionRefresh(refresh: LocalProjectionRefreshHandle): Boolean = try {
+        refresh.await()
+        true
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        false
     }
 
     private fun isCurrentScan(generation: Long): Boolean = scanGeneration.get() == generation
@@ -325,7 +378,12 @@ internal class LocalImportCoordinator(
     }
 
     companion object {
-        fun productionFactory(context: Context): ViewModelProvider.Factory {
+        fun productionFactory(
+            context: Context,
+            onDurableStateChanged: () -> LocalProjectionRefreshHandle = {
+                LocalProjectionRefreshHandle {}
+            },
+        ): ViewModelProvider.Factory {
             val applicationContext = context.applicationContext
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -343,6 +401,7 @@ internal class LocalImportCoordinator(
                         },
                         ioDispatcher = Dispatchers.IO,
                         clockEpochMillis = System::currentTimeMillis,
+                        onDurableStateChanged = onDurableStateChanged,
                     ) as T
                 }
             }

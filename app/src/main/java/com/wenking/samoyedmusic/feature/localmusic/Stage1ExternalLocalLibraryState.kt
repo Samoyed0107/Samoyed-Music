@@ -8,7 +8,7 @@ import androidx.compose.runtime.setValue
 /** Root owner for scanned/imported external-local assets only. */
 @Stable
 class Stage1ExternalLocalLibraryState(
-    initialTracks: List<LocalExternalTrack>,
+    initialTracks: List<LocalExternalTrack> = emptyList(),
     initialScanState: LocalScanState = LocalScanState.LastScanned(),
 ) {
     var externalTracks by mutableStateOf(initialTracks.distinctBy(LocalExternalTrack::id))
@@ -23,6 +23,11 @@ class Stage1ExternalLocalLibraryState(
         val removed = externalTracks.size - remaining.size
         if (removed > 0) externalTracks = remaining
         return removed
+    }
+
+    /** Projection-only publication. Durable membership remains owned by LocalImportRepository. */
+    internal fun replaceProjection(tracks: List<LocalExternalTrack>) {
+        externalTracks = tracks.distinctBy(LocalExternalTrack::id)
     }
 
     fun startScan() {
@@ -44,4 +49,4 @@ fun derivedLocalTracks(
 }
 
 fun defaultStage1ExternalLocalLibraryState(): Stage1ExternalLocalLibraryState =
-    Stage1ExternalLocalLibraryState(FakeLocalDownloadData.localTracks)
+    Stage1ExternalLocalLibraryState()

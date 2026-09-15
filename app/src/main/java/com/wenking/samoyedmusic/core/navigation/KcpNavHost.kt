@@ -57,9 +57,8 @@ import com.wenking.samoyedmusic.feature.listeningrank.ListeningRankScreen
 import com.wenking.samoyedmusic.feature.listeningrank.Stage1ListeningRankState
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadScreen
 import com.wenking.samoyedmusic.feature.localmusic.LocalImportCoordinator
-import com.wenking.samoyedmusic.feature.localmusic.Stage1ExternalLocalLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
-import com.wenking.samoyedmusic.feature.localmusic.derivedLocalTracks
 import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.MediaStoreAudioPermissionContract
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
@@ -95,7 +94,7 @@ fun KcpNavHost(
     lyricsState: PlayerLyricsLoadState,
     favoriteState: FakeFavoriteUiState,
     playlistLibrary: Stage1PlaylistLibraryState,
-    externalLocalLibrary: Stage1ExternalLocalLibraryState,
+    localLibraryProjectionOwner: LocalLibraryProjectionOwner,
     downloadLibrary: Stage1DownloadLibraryState,
     videoController: FakeVideoPlaybackController,
     onVideoShare: (VideoDetail) -> Unit,
@@ -124,6 +123,7 @@ fun KcpNavHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
     val versionName = remember(context) {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "未知"
     }
@@ -134,7 +134,7 @@ fun KcpNavHost(
     val listeningRankState = remember { Stage1ListeningRankState() }
     val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
     val remotePlaylistArtworkHints = remember { mutableStateMapOf<String, String>() }
-    val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
+    val localTracks = externalLocalLibrary.externalTracks
     val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
     val discoverPlaylistRecommendationStateOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
     LaunchedEffect(discoverPlaylistRecommendationStateOwner) {
@@ -409,8 +409,11 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.LocalDownload.route) {
-            val coordinatorFactory = remember(context.applicationContext) {
-                LocalImportCoordinator.productionFactory(context.applicationContext)
+            val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
+                LocalImportCoordinator.productionFactory(
+                    context.applicationContext,
+                    onDurableStateChanged = localLibraryProjectionOwner::onDurableStateChanged,
+                )
             }
             val localImportCoordinator: LocalImportCoordinator = viewModel(
                 factory = coordinatorFactory,
@@ -426,10 +429,12 @@ fun KcpNavHost(
                     )
                 } == true
                 localImportCoordinator.onPermissionResult(granted, permanentlyDenied)
+                localLibraryProjectionOwner.refreshPermissionAccess()
             }
             val audioSettingsLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartActivityForResult(),
             ) {
+                localLibraryProjectionOwner.refreshPermissionAccess()
                 if (MediaStoreAudioPermissionContract.isGranted(context)) {
                     localImportCoordinator.onPermissionResult(granted = true, permanentlyDenied = false)
                 }
@@ -458,6 +463,7 @@ fun KcpNavHost(
                 onRequestLocalAudioPermission = {
                     if (MediaStoreAudioPermissionContract.isGranted(context)) {
                         localImportCoordinator.onPermissionResult(granted = true, permanentlyDenied = false)
+                        localLibraryProjectionOwner.refreshPermissionAccess()
                     } else {
                         audioPermissionLauncher.launch(MediaStoreAudioPermissionContract.requiredPermission)
                     }
@@ -760,9 +766,9 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.LocalArtistSongs.route) { entry ->
-            val detail = FakeEntityDetailCatalog.localArtist(
+            val detail = realLocalArtistDetail(
                 entry.arguments?.getString(AppDestination.LocalArtistSongs.artistIdArgument),
-                derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks),
+                externalLocalLibrary.externalTracks,
             )
             if (detail == null) EntityNotFound(AppDestination.LocalArtistSongs.label, navController::navigateUp) else LocalArtistSongsScreen(
                 detail = detail,
@@ -775,16 +781,16 @@ fun KcpNavHost(
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                onRemoveExternalTracks = externalLocalLibrary::removeTracks,
+                onRemoveExternalTracks = { _ -> 0 },
                 onDeleteDownloadTracks = downloadLibrary::removeTracks,
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
             )
         }
         composable(AppDestination.LocalAlbumSongs.route) { entry ->
-            val detail = FakeEntityDetailCatalog.localAlbum(
+            val detail = realLocalAlbumDetail(
                 entry.arguments?.getString(AppDestination.LocalAlbumSongs.albumIdArgument),
-                derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks),
+                externalLocalLibrary.externalTracks,
             )
             if (detail == null) EntityNotFound(AppDestination.LocalAlbumSongs.label, navController::navigateUp) else LocalAlbumSongsScreen(
                 detail = detail,
@@ -797,7 +803,7 @@ fun KcpNavHost(
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                onRemoveExternalTracks = externalLocalLibrary::removeTracks,
+                onRemoveExternalTracks = { _ -> 0 },
                 onDeleteDownloadTracks = downloadLibrary::removeTracks,
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
@@ -819,7 +825,7 @@ fun KcpNavHost(
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                onRemoveExternalTracks = externalLocalLibrary::removeTracks,
+                onRemoveExternalTracks = { _ -> 0 },
                 onDeleteDownloadTracks = downloadLibrary::removeTracks,
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
@@ -841,7 +847,7 @@ fun KcpNavHost(
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                onRemoveExternalTracks = externalLocalLibrary::removeTracks,
+                onRemoveExternalTracks = { _ -> 0 },
                 onDeleteDownloadTracks = downloadLibrary::removeTracks,
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,

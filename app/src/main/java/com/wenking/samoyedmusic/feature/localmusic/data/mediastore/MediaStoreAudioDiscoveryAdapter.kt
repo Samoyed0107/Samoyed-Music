@@ -97,7 +97,7 @@ internal class MediaStoreAssetMapper(
     fun map(volumeName: String, row: MediaStoreAudioRow): DiscoveredAsset {
         val key = MediaStoreAssetKey(volumeName, row.mediaStoreId)
         val contentUri = ContentUri(
-            MediaStore.Audio.Media.getContentUri(volumeName, row.mediaStoreId).toString(),
+            mediaStoreAudioContentUri(key),
         )
         val durationMs = if (row.durationMs != null && row.durationMs > 0L) {
             row.durationMs

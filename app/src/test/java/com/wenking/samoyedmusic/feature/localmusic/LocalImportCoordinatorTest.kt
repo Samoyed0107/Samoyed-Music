@@ -29,6 +29,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -189,6 +190,102 @@ class LocalImportCoordinatorTest {
 
         assertTrue(coordinator.uiStateOwner.state is LocalImportUiState.Failure)
         assertNull(coordinator.activeScanSnapshot)
+    }
+
+    @Test
+    fun scanAwaitsProjectionConvergenceAfterDurableGateBeforePublishing() = runTest {
+        val firstProjectionEntered = CompletableDeferred<Unit>()
+        val releaseFirstProjection = CompletableDeferred<Unit>()
+        var projectionCalls = 0
+        val repository = FakeRepository()
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(sequenceOf(success(asset(1L)), success(asset(2L)))),
+            onDurableStateChanged = {
+                val call = ++projectionCalls
+                projectionRefresh {
+                    if (call == 1) {
+                        firstProjectionEntered.complete(Unit)
+                        releaseFirstProjection.await()
+                    }
+                }
+            },
+        )
+
+        startScan(coordinator)
+        runCurrent()
+        firstProjectionEntered.await()
+        assertEquals(1, repository.appliedReconciliations.size)
+        assertNull(coordinator.activeScanSnapshot)
+        assertTrue(coordinator.uiStateOwner.state is LocalImportUiState.Scanning)
+
+        coordinator.uiStateOwner.editFolderScope()
+        assertNotNull(coordinator.uiStateOwner.startScan())
+        coordinator.startScan(FolderPolicy.Default)
+        advanceUntilIdle()
+
+        assertEquals(2, repository.appliedReconciliations.size)
+        assertEquals(2, projectionCalls)
+        assertEquals(setOf(key(2L)), coordinator.activeScanSnapshot!!.eligibleCandidatesByKey.keys)
+
+        releaseFirstProjection.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(setOf(key(2L)), coordinator.activeScanSnapshot!!.eligibleCandidatesByKey.keys)
+    }
+
+    @Test
+    fun projectionRefreshFailureDoesNotUndoDurableScanReconciliation() = runTest {
+        val record = importedRecord(key(9L))
+        val repository = FakeRepository(stateWith(record))
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success()),
+            onDurableStateChanged = {
+                projectionRefresh { throw IOException("simulated projection refresh failure") }
+            },
+        )
+
+        startScan(coordinator)
+        advanceUntilIdle()
+
+        assertEquals(
+            StoredAssetAvailability.Missing,
+            repository.state.importedAssets.getValue(record.key).lastKnownAvailability,
+        )
+        val failure = coordinator.uiStateOwner.state as LocalImportUiState.Failure
+        assertTrue(failure.message.contains("扫描结果已保存"))
+        assertNull(coordinator.activeScanSnapshot)
+    }
+
+    @Test
+    fun cancellationAfterDurableScanWriteIsNotConvertedToScanFailure() = runTest {
+        val projectionEntered = CompletableDeferred<Unit>()
+        val record = importedRecord(key(10L))
+        val repository = FakeRepository(stateWith(record))
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success()),
+            onDurableStateChanged = {
+                projectionRefresh {
+                    projectionEntered.complete(Unit)
+                    awaitCancellation()
+                }
+            },
+        )
+
+        startScan(coordinator)
+        runCurrent()
+        projectionEntered.await()
+        assertEquals(
+            StoredAssetAvailability.Missing,
+            repository.state.importedAssets.getValue(record.key).lastKnownAvailability,
+        )
+
+        requireNotNull(coordinator.latestScanJob).cancel()
+        advanceUntilIdle()
+
+        assertFalse(coordinator.uiStateOwner.state is LocalImportUiState.Failure)
+        assertTrue(coordinator.uiStateOwner.state is LocalImportUiState.Scanning)
     }
 
     @Test
@@ -364,7 +461,15 @@ class LocalImportCoordinatorTest {
         val alreadyImported = asset(3L)
         val repository = FakeRepository(stateWith(importedRecord(alreadyImported.key)))
         val discovery = FakeDiscovery(success(eligible, ineligible, alreadyImported))
-        val coordinator = coordinator(repository, discovery)
+        var durableCommitSignals = 0
+        val coordinator = coordinator(
+            repository,
+            discovery,
+            onDurableStateChanged = {
+                durableCommitSignals++
+                projectionRefresh()
+            },
+        )
         startScan(coordinator)
         advanceUntilIdle()
 
@@ -388,6 +493,7 @@ class LocalImportCoordinatorTest {
         assertEquals(3, outcome.failedCount)
         assertEquals(setOf(eligible.key, alreadyImported.key), repository.state.importedAssets.keys)
         assertEquals(1, discovery.calls)
+        assertEquals(3, durableCommitSignals)
     }
 
     @Test
@@ -396,7 +502,14 @@ class LocalImportCoordinatorTest {
         val events = mutableListOf<String>()
         val repository = FakeRepository(events = events)
         val discovery = FakeDiscovery(success(eligible), events)
-        val coordinator = coordinator(repository, discovery)
+        val coordinator = coordinator(
+            repository,
+            discovery,
+            onDurableStateChanged = {
+                events += "projection"
+                projectionRefresh()
+            },
+        )
         startScan(coordinator)
         advanceUntilIdle()
         events.clear()
@@ -410,13 +523,45 @@ class LocalImportCoordinatorTest {
         assertTrue(accepted)
         advanceUntilIdle()
 
-        assertEquals(listOf("confirm", "load", "apply"), events)
+        assertEquals(listOf("confirm", "projection", "load", "apply", "projection"), events)
         assertEquals(1, (coordinator.uiStateOwner.state as LocalImportUiState.ImportSuccess).importedCount)
         assertTrue(eligible.key in repository.state.importedAssets)
         assertTrue(coordinator.activeScanSnapshot!!.reconciliation.importedMemberships.any {
             it.assetKey == eligible.key
         })
         assertEquals(1, discovery.calls)
+    }
+
+    @Test
+    fun postConfirmProjectionFailureKeepsDurableImportAndPublishesRefreshFailure() = runTest {
+        val eligible = asset(1L)
+        val repository = FakeRepository()
+        var projectionCalls = 0
+        val coordinator = coordinator(
+            repository = repository,
+            discovery = FakeDiscovery(success(eligible)),
+            onDurableStateChanged = {
+                val call = ++projectionCalls
+                projectionRefresh {
+                    if (call == 3) throw IOException("simulated post-confirm projection failure")
+                }
+            },
+        )
+        startScan(coordinator)
+        advanceUntilIdle()
+
+        coordinator.uiStateOwner.toggleCandidate(eligible.key)
+        coordinator.uiStateOwner.requestImportConfirmation()
+        coordinator.uiStateOwner.confirmRequestedImport(coordinator::confirmImports)
+        advanceUntilIdle()
+
+        assertEquals(3, projectionCalls)
+        assertTrue(eligible.key in repository.state.importedAssets)
+        val failure = coordinator.uiStateOwner.state as LocalImportUiState.Failure
+        assertTrue(failure.message.contains("所选歌曲已保存"))
+        assertNull(coordinator.activeScanSnapshot)
+        assertFalse(coordinator.uiStateOwner.state is LocalImportUiState.ImportStorageFailure)
+        assertFalse(coordinator.uiStateOwner.state is LocalImportUiState.ImportSuccess)
     }
 
     @Test
@@ -443,7 +588,15 @@ class LocalImportCoordinatorTest {
     fun postCommitRefreshFailurePreservesCommitAndPublishesScanRefreshFailure() = runTest {
         val eligible = asset(1L)
         val repository = FakeRepository()
-        val coordinator = coordinator(repository, FakeDiscovery(success(eligible)))
+        var durableCommitSignals = 0
+        val coordinator = coordinator(
+            repository,
+            FakeDiscovery(success(eligible)),
+            onDurableStateChanged = {
+                durableCommitSignals++
+                projectionRefresh()
+            },
+        )
         startScan(coordinator)
         advanceUntilIdle()
         repository.failApply = true
@@ -457,6 +610,8 @@ class LocalImportCoordinatorTest {
         assertTrue(failure.message.contains("所选歌曲已保存"))
         assertTrue(eligible.key in repository.state.importedAssets)
         assertNull(coordinator.activeScanSnapshot)
+        assertEquals(2, durableCommitSignals)
+        assertFalse(coordinator.uiStateOwner.state is LocalImportUiState.ImportStorageFailure)
     }
 
     @Test
@@ -545,6 +700,7 @@ class LocalImportCoordinatorTest {
         val releaseRefreshLoad = CountDownLatch(1)
         val eligible = asset(1L)
         val newer = asset(2L)
+        var durableCommitSignals = 0
         val repository = FakeRepository(
             beforeLoad = { call ->
                 if (call == 2) {
@@ -557,6 +713,10 @@ class LocalImportCoordinatorTest {
             repository = repository,
             discovery = FakeDiscovery(sequenceOf(success(eligible), success(newer))),
             dispatcher = Dispatchers.IO,
+            onDurableStateChanged = {
+                durableCommitSignals++
+                projectionRefresh()
+            },
         )
         startScan(coordinator)
         requireNotNull(coordinator.latestScanJob).join()
@@ -569,6 +729,7 @@ class LocalImportCoordinatorTest {
         val importJob = requireNotNull(coordinator.latestImportJob)
         refreshLoadEntered.await()
         assertTrue(eligible.key in repository.state.importedAssets)
+        assertEquals(2, durableCommitSignals)
 
         coordinator.uiStateOwner.editFolderScope()
         assertNotNull(coordinator.uiStateOwner.startScan())
@@ -638,6 +799,7 @@ class LocalImportCoordinatorTest {
         discovery: LocalImportDiscoveryBoundary,
         permission: () -> Boolean = { true },
         dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        onDurableStateChanged: () -> LocalProjectionRefreshHandle = { projectionRefresh() },
     ) = LocalImportCoordinator(
         uiStateOwner = LocalImportUiStateOwner(LocalImportUiState.FolderScope(FolderPolicy.Default)),
         discoveryBoundary = discovery,
@@ -646,7 +808,12 @@ class LocalImportCoordinatorTest {
         ioDispatcher = dispatcher,
         clockEpochMillis = { 1_000L },
         requestScope = this,
+        onDurableStateChanged = onDurableStateChanged,
     )
+
+    private fun projectionRefresh(
+        awaitCompletion: suspend () -> Unit = {},
+    ): LocalProjectionRefreshHandle = LocalProjectionRefreshHandle { awaitCompletion() }
 
     private fun startScan(
         coordinator: LocalImportCoordinator,
