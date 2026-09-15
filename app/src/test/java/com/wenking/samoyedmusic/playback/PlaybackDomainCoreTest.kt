@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.playback
 
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import org.junit.Assert.assertEquals
@@ -250,5 +251,20 @@ class PlaybackDomainCoreTest {
             listOf("Idle", "Preparing", "Ready", "Buffering", "Ended", "Error"),
             PlaybackPhase.entries.map { it.name },
         )
+    }
+
+    @Test
+    fun unknownSourceQualityDoesNotAdvertiseRemoteAlternatives() {
+        val unknown = songs.first().copy(quality = AudioQuality.Unknown)
+        val info = PlaybackQualityInfo.forSong(unknown)
+
+        assertEquals(AudioQuality.Unknown, info.currentQuality)
+        assertEquals(1, info.capabilities.size)
+        assertEquals(AudioQuality.Unknown, info.capabilities.single().quality)
+        assertEquals(PlaybackQualityAvailability.Current, info.capabilities.single().availability)
+
+        val known = PlaybackQualityInfo.forSong(songs.first().copy(quality = AudioQuality.HighQuality))
+        assertEquals(AudioQuality.providerRequestable, known.capabilities.map { it.quality })
+        assertFalse(known.capabilities.any { it.quality == AudioQuality.Unknown })
     }
 }

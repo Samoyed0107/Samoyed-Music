@@ -117,6 +117,7 @@ fun AudioQuality.playerQualityLabel(): String = when (this) {
     AudioQuality.HighQuality -> "HQ"
     AudioQuality.SuperQuality -> "SQ"
     AudioQuality.HiRes -> "Hi-Res"
+    AudioQuality.Unknown -> "未知"
 }
 
 private fun PlaybackAccess.qualityAccessDescription(): String = when (this) {

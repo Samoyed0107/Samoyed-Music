@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.player
 
 import com.wenking.samoyedmusic.resolvePlayerMoreRequest
 import com.wenking.samoyedmusic.enqueueSongActionNext
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.feature.cloud.Stage1CloudDemoData
 import com.wenking.samoyedmusic.feature.cloud.cloudDownloadToLocalUnavailableReason
@@ -66,6 +67,22 @@ class PlayerMoreContractTest {
         assertEquals(SongActionId.DeleteDownload, actions.first().id)
         assertEquals("删除下载", actions.first().label)
         assertFalse(actions.any { it.id == SongActionId.Download })
+    }
+
+    @Test
+    fun unknownQualityNeverAdvertisesPlayerMoreDownload() {
+        val unknown = song.copy(
+            id = "player-more-unknown-quality",
+            hash = "player-more-unknown-quality-hash",
+            quality = AudioQuality.Unknown,
+        )
+        val downloads = Stage1DownloadLibraryState(emptyList())
+        val request = downloads.resolve(
+            remoteSongActionRequest(unknown, SongActionContext.RemoteCatalog, canDownload = true),
+        )
+
+        assertFalse(request.capabilities.canDownload)
+        assertFalse(playerMoreActionsFor(request).any { it.id == SongActionId.Download })
     }
 
     @Test

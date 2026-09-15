@@ -118,15 +118,24 @@ data class PlaybackQualityInfo(
     companion object {
         fun forSong(song: Song): PlaybackQualityInfo = PlaybackQualityInfo(
             currentQuality = song.quality,
-            capabilities = AudioQuality.entries.map { quality ->
-                PlaybackQualityCapability(
-                    quality = quality,
-                    availability = if (quality == song.quality) {
-                        PlaybackQualityAvailability.Current
-                    } else {
-                        PlaybackQualityAvailability.Unknown
-                    },
+            capabilities = if (song.quality == AudioQuality.Unknown) {
+                listOf(
+                    PlaybackQualityCapability(
+                        quality = AudioQuality.Unknown,
+                        availability = PlaybackQualityAvailability.Current,
+                    ),
                 )
+            } else {
+                AudioQuality.providerRequestable.map { quality ->
+                    PlaybackQualityCapability(
+                        quality = quality,
+                        availability = if (quality == song.quality) {
+                            PlaybackQualityAvailability.Current
+                        } else {
+                            PlaybackQualityAvailability.Unknown
+                        },
+                    )
+                }
             },
             playbackAccess = song.playbackAccess,
         )

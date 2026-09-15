@@ -136,8 +136,13 @@ object FakePlaylistDetailData {
 
     private fun downloadCapabilityFor(track: Song): PlaylistTrackDownloadCapability {
         val qualities = when (track.playbackAccess) {
-            PlaybackAccess.Free, PlaybackAccess.VipRequired ->
-                AudioQuality.values().take(track.quality.ordinal + 1).toSet()
+            PlaybackAccess.Free, PlaybackAccess.VipRequired -> if (track.quality.isProviderRequestable) {
+                AudioQuality.providerRequestable.take(
+                    AudioQuality.providerRequestable.indexOf(track.quality) + 1,
+                ).toSet()
+            } else {
+                emptySet()
+            }
             PlaybackAccess.Unresolved, is PlaybackAccess.Unavailable -> emptySet()
         }
         return PlaylistTrackDownloadCapability(

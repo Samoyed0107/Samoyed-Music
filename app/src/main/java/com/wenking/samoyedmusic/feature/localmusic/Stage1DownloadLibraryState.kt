@@ -51,22 +51,29 @@ class Stage1DownloadLibraryState(
         completeDownloads(plan.eligibleMissingSongs)
 
     fun resolve(request: SongActionRequest): SongActionRequest {
+        val canDownload = request.capabilities.canDownload &&
+            request.song.quality.isProviderRequestable
         val state = when {
-            !request.capabilities.canDownload -> SongDownloadState.Unsupported
+            !canDownload -> SongDownloadState.Unsupported
             isDownloaded(request.song.id) -> SongDownloadState.CompletedManaged {
                 removeSongs(listOf(request.song.id))
             }
             else -> SongDownloadState.Available
         }
         return request.copy(
-            capabilities = request.capabilities.copy(downloadState = state),
+            capabilities = request.capabilities.copy(
+                canDownload = canDownload,
+                downloadState = state,
+            ),
         )
     }
 
     fun completeDownload(
         song: Song,
         quality: AudioQuality = song.quality,
-    ): DownloadedKugouTrack {
+    ): DownloadedKugouTrack? {
+        if (!song.quality.isProviderRequestable) return null
+        val format = quality.providerManagedDownloadFormat() ?: return null
         downloadsBySongId[song.id]?.let { return it }
         val track = DownloadedKugouTrack(
             id = "managed-download:${song.id}",
@@ -75,7 +82,7 @@ class Stage1DownloadLibraryState(
                 (song.id.hashCode() and Int.MAX_VALUE) % LocalArtworkStyle.entries.size
             ],
             downloadedQualityLabel = qualityLabel(quality),
-            format = if (quality == AudioQuality.SuperQuality || quality == AudioQuality.HiRes) "FLAC" else "MP3",
+            format = format,
             fileSizeLabel = null,
             downloadedTimeLabel = "刚刚",
             localLocation = null,
@@ -153,7 +160,18 @@ data class Stage1DownloadPlan(
 fun isStage1DownloadCapable(song: Song): Boolean =
     song.id.isNotBlank() &&
         !song.hash.isNullOrBlank() &&
-        song.playbackAccess is PlaybackAccess.Free
+        song.playbackAccess is PlaybackAccess.Free &&
+        song.quality.isProviderRequestable
+
+internal fun AudioQuality.providerManagedDownloadFormat(): String? = when (this) {
+    AudioQuality.Standard,
+    AudioQuality.HighQuality,
+    -> "MP3"
+    AudioQuality.SuperQuality,
+    AudioQuality.HiRes,
+    -> "FLAC"
+    AudioQuality.Unknown -> null
+}
 
 fun defaultStage1DownloadLibraryState(): Stage1DownloadLibraryState =
     Stage1DownloadLibraryState(

@@ -185,6 +185,7 @@ class PlaylistDetailInteractionsTest {
         val ids = detail.tracks.map(Song::id)
         val options = playlistDownloadOptions(detail, ids)
         assertTrue(options.isNotEmpty())
+        assertFalse(options.any { it.quality == AudioQuality.Unknown })
         options.forEach { option ->
             assertTrue(
                 detail.downloadCapabilities
@@ -202,6 +203,12 @@ class PlaylistDetailInteractionsTest {
                     },
                 )
             }
+
+        assertEquals(null, AudioQuality.Unknown.estimatedDownloadBitrateKbps())
+        assertEquals(128L, AudioQuality.Standard.estimatedDownloadBitrateKbps())
+        assertEquals(320L, AudioQuality.HighQuality.estimatedDownloadBitrateKbps())
+        assertEquals(900L, AudioQuality.SuperQuality.estimatedDownloadBitrateKbps())
+        assertEquals(1_800L, AudioQuality.HiRes.estimatedDownloadBitrateKbps())
 
         val request = PlaylistDownloadRequest(PlaylistDownloadScope.WholePlaylist, ids)
         val state = PlaylistInteractionState().openDownload(request, options.first().quality)

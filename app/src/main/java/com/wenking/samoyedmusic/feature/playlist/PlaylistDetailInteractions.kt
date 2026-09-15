@@ -172,7 +172,7 @@ fun playlistDownloadOptions(
     val durations = ids.mapNotNull { id -> tracksById[id]?.durationMs }
     val hasCompleteDuration = durations.size == ids.size
 
-    return AudioQuality.values().mapNotNull { quality ->
+    return AudioQuality.providerRequestable.mapNotNull { quality ->
         if (quality !in commonQualities) return@mapNotNull null
         PlaylistDownloadOption(
             quality = quality,
@@ -211,18 +211,22 @@ fun playlistDownloadQualityLabel(quality: AudioQuality): String = when (quality)
     AudioQuality.HighQuality -> "HQ 高品音质"
     AudioQuality.SuperQuality -> "SQ 无损音质"
     AudioQuality.HiRes -> "Hi-Res 音质"
+    AudioQuality.Unknown -> "未知音质"
+}
+
+internal fun AudioQuality.estimatedDownloadBitrateKbps(): Long? = when (this) {
+    AudioQuality.Standard -> 128L
+    AudioQuality.HighQuality -> 320L
+    AudioQuality.SuperQuality -> 900L
+    AudioQuality.HiRes -> 1_800L
+    AudioQuality.Unknown -> null
 }
 
 private fun estimatePlaylistDownloadBytes(
     durationsMs: List<Long>,
     quality: AudioQuality,
-): Long {
-    val bitrateKbps = when (quality) {
-        AudioQuality.Standard -> 128L
-        AudioQuality.HighQuality -> 320L
-        AudioQuality.SuperQuality -> 900L
-        AudioQuality.HiRes -> 1_800L
-    }
+): Long? {
+    val bitrateKbps = quality.estimatedDownloadBitrateKbps() ?: return null
     val totalSeconds = durationsMs.sumOf { duration -> duration.coerceAtLeast(0L) } / 1_000.0
     return (totalSeconds * bitrateKbps * 1_000.0 / 8.0).toLong()
 }

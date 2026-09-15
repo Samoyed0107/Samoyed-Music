@@ -205,6 +205,22 @@ class KugouRemotePlaybackSourceRepositoryTest {
         assertEquals(RemotePlaybackSourceFailure.SourceMissing, result.failure)
     }
 
+    @Test
+    fun unknownQualityIsRejectedBeforeAnyProviderRequest() = runBlocking {
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                error("Privilege data source must not receive an Unknown quality request.")
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                error("Source data source must not receive an Unknown quality request.")
+            },
+        )
+
+        val result = repository.resolve(request(AudioQuality.Unknown)) as RemotePlaybackSourceResult.Failure
+
+        assertTrue(result.failure is RemotePlaybackSourceFailure.InvalidSource)
+    }
+
     private fun repository(
         privilege: KugouPrivilegeEvidence,
         source: KugouSourceEvidence,

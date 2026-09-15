@@ -404,18 +404,13 @@ fun LibraryQualityBadge(
     modifier: Modifier = Modifier,
     showStandard: Boolean = true,
 ) {
-    if (quality == AudioQuality.Standard && !showStandard) return
-    val label = when (quality) {
-        AudioQuality.Standard -> "标准"
-        AudioQuality.HighQuality -> "HQ"
-        AudioQuality.SuperQuality -> "SQ"
-        AudioQuality.HiRes -> "Hi-Res"
-    }
+    val label = libraryQualityBadgeLabel(quality, showStandard) ?: return
     val color = when (quality) {
         AudioQuality.Standard -> Color(0xFF6D8093)
         AudioQuality.HighQuality -> Color(0xFF4D9277)
         AudioQuality.SuperQuality -> Color(0xFFB08248)
         AudioQuality.HiRes -> Color(0xFF7564A8)
+        AudioQuality.Unknown -> return
     }
     Box(
         modifier = modifier
@@ -430,6 +425,17 @@ fun LibraryQualityBadge(
             maxLines = 1,
         )
     }
+}
+
+internal fun libraryQualityBadgeLabel(
+    quality: AudioQuality,
+    showStandard: Boolean = true,
+): String? = when (quality) {
+    AudioQuality.Standard -> if (showStandard) "标准" else null
+    AudioQuality.HighQuality -> "HQ"
+    AudioQuality.SuperQuality -> "SQ"
+    AudioQuality.HiRes -> "Hi-Res"
+    AudioQuality.Unknown -> null
 }
 
 @Composable

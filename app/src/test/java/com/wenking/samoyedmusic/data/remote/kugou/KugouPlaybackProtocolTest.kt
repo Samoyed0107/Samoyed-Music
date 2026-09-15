@@ -4,6 +4,8 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,6 +72,14 @@ class KugouPlaybackProtocolTest {
         assertEquals("320", AudioQuality.HighQuality.toKugouQuality())
         assertEquals("flac", AudioQuality.SuperQuality.toKugouQuality())
         assertEquals("high", AudioQuality.HiRes.toKugouQuality())
+        assertNull(AudioQuality.Unknown.toKugouQuality())
+    }
+
+    @Test
+    fun sourceRequest_rejectsUnknownInsteadOfSilentlyFallingBackToStandard() {
+        assertThrows(IllegalArgumentException::class.java) {
+            sourceFactory(clockSeconds = { 1L }).create(FIXED_HASH, AudioQuality.Unknown)
+        }
     }
 
     @Test

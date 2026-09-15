@@ -380,6 +380,7 @@ private fun AudioQuality.informationLabel(): String = when (this) {
     AudioQuality.HighQuality -> "HQ"
     AudioQuality.SuperQuality -> "SQ"
     AudioQuality.HiRes -> "Hi-Res"
+    AudioQuality.Unknown -> "未知"
 }
 
 data class SongActionHandlers(

@@ -355,12 +355,7 @@ private fun PlayerIdentity(
 
 @Composable
 internal fun QualityBadge(quality: AudioQuality) {
-    val label = when (quality) {
-        AudioQuality.Standard -> null
-        AudioQuality.HighQuality -> "HQ"
-        AudioQuality.SuperQuality -> "SQ"
-        AudioQuality.HiRes -> "Hi-Res"
-    }
+    val label = playerQualityBadgeLabel(quality)
     if (label != null) {
         PlayerBadge(
             text = label,
@@ -368,6 +363,14 @@ internal fun QualityBadge(quality: AudioQuality) {
             foreground = KcpTheme.colors.accent,
         )
     }
+}
+
+internal fun playerQualityBadgeLabel(quality: AudioQuality): String? = when (quality) {
+    AudioQuality.Standard -> null
+    AudioQuality.HighQuality -> "HQ"
+    AudioQuality.SuperQuality -> "SQ"
+    AudioQuality.HiRes -> "Hi-Res"
+    AudioQuality.Unknown -> null
 }
 
 @Composable

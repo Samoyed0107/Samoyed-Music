@@ -16,6 +16,7 @@ import com.wenking.samoyedmusic.feature.songaction.songActionsFor
 import com.wenking.samoyedmusic.playback.FakePlayerController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -157,6 +158,73 @@ class Stage1DownloadLibraryStateTest {
 
         assertTrue(isStage1DownloadCapable(free))
         assertFalse(isStage1DownloadCapable(unresolved))
+    }
+
+    @Test
+    fun providerRequestableQualityIsRequiredForStage1DownloadCapability() {
+        AudioQuality.providerRequestable.forEach { quality ->
+            assertTrue(isStage1DownloadCapable(song("known-${quality.name}").copy(quality = quality)))
+        }
+
+        assertFalse(isStage1DownloadCapable(song("unknown").copy(quality = AudioQuality.Unknown)))
+    }
+
+    @Test
+    fun unknownQualityIsUnavailableThroughOrdinarySongActions() {
+        val unknown = song("unknown-action").copy(quality = AudioQuality.Unknown)
+        val state = Stage1DownloadLibraryState(emptyList())
+        val request = state.resolve(
+            remoteSongActionRequest(unknown, SongActionContext.Search, canDownload = true),
+        )
+
+        assertFalse(request.capabilities.canDownload)
+        assertEquals(
+            com.wenking.samoyedmusic.feature.songaction.SongDownloadState.Unsupported,
+            request.capabilities.downloadState,
+        )
+        assertFalse(songActionsFor(request, false).any { it.id == SongActionId.Download })
+    }
+
+    @Test
+    fun directUnknownCompletionCannotCreateManagedRecordOrFabricateFormat() {
+        val state = Stage1DownloadLibraryState(emptyList())
+        val unknown = song("unknown-direct").copy(quality = AudioQuality.Unknown)
+
+        assertNull(state.completeDownload(unknown))
+        assertTrue(state.downloadedTracks.isEmpty())
+        assertFalse(state.downloadedTracks.any { it.song.quality == AudioQuality.Unknown })
+        assertFalse(state.downloadedTracks.any { it.format == "MP3" || it.format == "FLAC" })
+    }
+
+    @Test
+    fun knownTierFormatsAreExactAndUnknownQualityOverrideIsRejected() {
+        val state = Stage1DownloadLibraryState(emptyList())
+        val expectedFormats = mapOf(
+            AudioQuality.Standard to "MP3",
+            AudioQuality.HighQuality to "MP3",
+            AudioQuality.SuperQuality to "FLAC",
+            AudioQuality.HiRes to "FLAC",
+        )
+
+        expectedFormats.forEach { (quality, expectedFormat) ->
+            val downloaded = requireNotNull(
+                state.completeDownload(song("format-${quality.name}").copy(quality = quality)),
+            )
+            assertEquals(expectedFormat, downloaded.format)
+        }
+        assertNull(state.completeDownload(song("unknown-override"), AudioQuality.Unknown))
+        assertFalse(state.isDownloaded("unknown-override"))
+    }
+
+    @Test
+    fun batchCompletionKeepsKnownSongAndRejectsUnknownSong() {
+        val state = Stage1DownloadLibraryState(emptyList())
+        val known = song("batch-known").copy(quality = AudioQuality.Standard)
+        val unknown = song("batch-unknown").copy(quality = AudioQuality.Unknown)
+
+        assertEquals(1, state.completeDownloads(listOf(known, unknown)))
+        assertEquals(listOf(known.id), state.downloadedTracks.map { it.song.id })
+        assertFalse(state.downloadedTracks.any { it.song.quality == AudioQuality.Unknown })
     }
 
     @Test

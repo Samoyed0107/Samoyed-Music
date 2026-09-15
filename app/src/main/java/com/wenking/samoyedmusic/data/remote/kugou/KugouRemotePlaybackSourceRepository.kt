@@ -34,6 +34,9 @@ internal class KugouRemotePlaybackSourceRepository(
         }
         val fileHash = request.fileHash?.trim()?.takeIf(String::isNotEmpty)
             ?: return failure(RemotePlaybackSourceFailure.SourceMissing)
+        if (request.requestedQuality != null && !request.requestedQuality.isProviderRequestable) {
+            return failure(RemotePlaybackSourceFailure.InvalidSource("Unknown audio quality is not a provider request tier."))
+        }
         when (val knownAccess = request.playbackAccess) {
             PlaybackAccess.VipRequired -> return failure(RemotePlaybackSourceFailure.VipRequired)
             is PlaybackAccess.Unavailable -> return failure(RemotePlaybackSourceFailure.Unavailable(knownAccess.reason))

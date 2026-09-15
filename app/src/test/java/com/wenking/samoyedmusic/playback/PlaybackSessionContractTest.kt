@@ -50,6 +50,36 @@ class PlaybackSessionContractTest {
         assertEquals(PlaybackAccess.Unresolved, decoded?.entries?.get(1)?.song?.playbackAccess)
     }
 
+    @Test
+    fun unknownQualityRoundTripsByStableEnumNameInSessionBundle() {
+        val localSong = Song(
+            id = "local_mediastore_v1_external_primary_7",
+            hash = null,
+            title = "Local file",
+            artist = "Local artist",
+            album = null,
+            artworkUrl = null,
+            durationMs = 120_000L,
+            quality = AudioQuality.Unknown,
+            playbackAccess = PlaybackAccess.Free,
+        )
+        val encoded = PlaybackSessionBundleCodec.encodePlayQueue(
+            listOf(
+                PlaybackQueueSeed(
+                    song = localSong,
+                    source = PlaybackQueueSource.LocalLibrary,
+                    sourceContext = PlaybackSourceContext.LocalMediaLocation("content://media/external_primary/audio/media/7"),
+                ),
+            ),
+            startIndex = 0,
+        )
+
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, encoded)
+            as PlaybackDomainCommandPayload.PlayQueue
+
+        assertEquals(AudioQuality.Unknown, decoded.entries.single().song.quality)
+    }
+
     private fun remoteSong(
         nativeId: String,
         hash: String,

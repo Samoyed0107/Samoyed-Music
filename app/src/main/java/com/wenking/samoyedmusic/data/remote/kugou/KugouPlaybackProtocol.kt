@@ -24,11 +24,12 @@ internal object KugouSourceKeySigner {
     }
 }
 
-internal fun AudioQuality.toKugouQuality(): String = when (this) {
+internal fun AudioQuality.toKugouQuality(): String? = when (this) {
     AudioQuality.Standard -> "128"
     AudioQuality.HighQuality -> "320"
     AudioQuality.SuperQuality -> "flac"
     AudioQuality.HiRes -> "high"
+    AudioQuality.Unknown -> null
 }
 
 internal fun kugouAudioQuality(value: String?): AudioQuality? = when (value?.lowercase()) {
@@ -96,6 +97,11 @@ internal class KugouSourceRequestFactory(
     fun create(fileHash: String, requestedQuality: AudioQuality?): Request {
         val normalizedHash = fileHash.trim().lowercase().takeIf(String::isNotEmpty)
             ?: throw IllegalArgumentException("Source FileHash must be nonblank.")
+        val providerQuality = when (requestedQuality) {
+            null -> requireNotNull(AudioQuality.Standard.toKugouQuality())
+            else -> requestedQuality.toKugouQuality()
+                ?: throw IllegalArgumentException("Unknown audio quality is not a Kugou request tier.")
+        }
         val clientTime = clockSeconds().toString()
         val parameters = commonParameters(
             context = context,
@@ -108,7 +114,7 @@ internal class KugouSourceRequestFactory(
             put("ssa_flag", "is_fromtrack")
             put("version", KUGOU_SOURCE_CLIENT_VERSION)
             put("page_id", "151369488")
-            put("quality", (requestedQuality ?: AudioQuality.Standard).toKugouQuality())
+            put("quality", providerQuality)
             put("album_audio_id", "0")
             put("behavior", "play")
             put("pid", "2")

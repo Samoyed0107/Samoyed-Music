@@ -18,6 +18,17 @@ enum class AudioQuality {
     HighQuality,
     SuperQuality,
     HiRes,
+    /** No evidence-backed quality tier is known; container/codec alone is not tier evidence. */
+    Unknown,
+    ;
+
+    val isProviderRequestable: Boolean
+        get() = this != Unknown
+
+    companion object {
+        /** Explicit provider/request tier order; Unknown must never enter remote quality selectors. */
+        val providerRequestable: List<AudioQuality> = listOf(Standard, HighQuality, SuperQuality, HiRes)
+    }
 }
 
 sealed interface PlaybackAccess {

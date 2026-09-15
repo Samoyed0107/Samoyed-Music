@@ -187,7 +187,9 @@ object FakeLocalDownloadData {
         ),
         artworkStyle = artworkStyle,
         downloadedQualityLabel = qualityLabel(quality),
-        format = if (quality == AudioQuality.SuperQuality || quality == AudioQuality.HiRes) "FLAC" else "MP3",
+        format = requireNotNull(quality.providerManagedDownloadFormat()) {
+            "Provider-managed demo downloads require a requestable quality"
+        },
         fileSizeLabel = "%.1f MB".format(sizeBytes / 1_000_000.0),
         downloadedTimeLabel = time,
         localLocation = "KugouConceptPad/Downloads/$songId",
@@ -225,4 +227,5 @@ internal fun qualityLabel(quality: AudioQuality): String = when (quality) {
     AudioQuality.HighQuality -> "HQ"
     AudioQuality.SuperQuality -> "SQ"
     AudioQuality.HiRes -> "Hi-Res"
+    AudioQuality.Unknown -> "未知"
 }
