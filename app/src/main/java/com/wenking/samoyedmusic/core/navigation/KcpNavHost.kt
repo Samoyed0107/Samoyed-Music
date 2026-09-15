@@ -1,5 +1,13 @@
 package com.wenking.samoyedmusic.core.navigation
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
@@ -17,6 +25,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.app.ActivityCompat
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.login.LoginScreen
@@ -47,9 +56,11 @@ import com.wenking.samoyedmusic.feature.library.MySecondaryPlaceholderScreen
 import com.wenking.samoyedmusic.feature.listeningrank.ListeningRankScreen
 import com.wenking.samoyedmusic.feature.listeningrank.Stage1ListeningRankState
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadScreen
+import com.wenking.samoyedmusic.feature.localmusic.LocalImportCoordinator
 import com.wenking.samoyedmusic.feature.localmusic.Stage1ExternalLocalLibraryState
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
 import com.wenking.samoyedmusic.feature.localmusic.derivedLocalTracks
+import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.MediaStoreAudioPermissionContract
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
@@ -398,6 +409,31 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.LocalDownload.route) {
+            val coordinatorFactory = remember(context.applicationContext) {
+                LocalImportCoordinator.productionFactory(context.applicationContext)
+            }
+            val localImportCoordinator: LocalImportCoordinator = viewModel(
+                factory = coordinatorFactory,
+            )
+            val activity = remember(context) { context.findActivity() }
+            val audioPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission(),
+            ) { granted ->
+                val permanentlyDenied = !granted && activity?.let { host ->
+                    !ActivityCompat.shouldShowRequestPermissionRationale(
+                        host,
+                        MediaStoreAudioPermissionContract.requiredPermission,
+                    )
+                } == true
+                localImportCoordinator.onPermissionResult(granted, permanentlyDenied)
+            }
+            val audioSettingsLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) {
+                if (MediaStoreAudioPermissionContract.isGranted(context)) {
+                    localImportCoordinator.onPermissionResult(granted = true, permanentlyDenied = false)
+                }
+            }
             LocalDownloadScreen(
                 playerState = playerState,
                 onBack = navController::navigateUp,
@@ -418,6 +454,24 @@ fun KcpNavHost(
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
+                localImportStateOwner = localImportCoordinator.uiStateOwner,
+                onRequestLocalAudioPermission = {
+                    if (MediaStoreAudioPermissionContract.isGranted(context)) {
+                        localImportCoordinator.onPermissionResult(granted = true, permanentlyDenied = false)
+                    } else {
+                        audioPermissionLauncher.launch(MediaStoreAudioPermissionContract.requiredPermission)
+                    }
+                },
+                onOpenLocalAudioSettings = {
+                    audioSettingsLauncher.launch(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}"),
+                        ),
+                    )
+                },
+                onLocalScanRequested = localImportCoordinator::startScan,
+                onConfirmLocalImports = { keys -> localImportCoordinator.confirmImports(keys) },
             )
         }
         composable(AppDestination.Login.route) {
@@ -794,6 +848,17 @@ fun KcpNavHost(
             )
         }
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        val base = current.baseContext
+        if (base === current) break
+        current = base
+    }
+    return current as? Activity
 }
 
 @Composable
