@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.localmusic.domain
 
+import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerProbeResult
+
 const val MINIMUM_LOCAL_AUDIO_DURATION_MS: Long = 60_000L
 
 /** Stable identity of one MediaStore row on one storage volume. */
@@ -109,6 +111,8 @@ data class DiscoveredAsset(
     val artist: String? = null,
     val album: String? = null,
     val fileName: String? = null,
+    /** Ephemeral discovery compatibility truth; never part of durable imported membership. */
+    val protectedContainerProbe: ProtectedContainerProbeResult? = null,
 )
 
 data class EligibilityResult(

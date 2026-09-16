@@ -68,12 +68,59 @@ internal fun classifyFormatCapability(
     val codecMime = normalizedMime?.let(CODEC_MIME_ALIASES::get)
         ?: extension?.let(EXTENSION_CODEC_MIME::get)
         ?: return FormatEligibility.Supported
-    return when (decoderEvidence(codecMime)) {
+    return classifyCodecCapability(codecMime, decoderEvidence)
+}
+
+internal enum class StandardAudioFormat(
+    val codecMime: String?,
+) {
+    Mp3("audio/mpeg"),
+    Flac("audio/flac"),
+    Vorbis("audio/vorbis"),
+    Opus("audio/opus"),
+    Wav(null),
+}
+
+internal fun classifySniffedStandardFormat(
+    prefix: ByteArray,
+    decoderEvidence: (String) -> DecoderEvidence,
+): FormatEligibility {
+    val format = sniffStandardAudioFormat(prefix) ?: return FormatEligibility.Unknown
+    return format.codecMime?.let { classifyCodecCapability(it, decoderEvidence) }
+        ?: FormatEligibility.Supported
+}
+
+internal fun sniffStandardAudioFormat(prefix: ByteArray): StandardAudioFormat? = when {
+    prefix.startsWithAscii("ID3") || prefix.hasMpegAudioFrameSync() -> StandardAudioFormat.Mp3
+    prefix.startsWithAscii("fLaC") -> StandardAudioFormat.Flac
+    prefix.startsWithAscii("OggS") && prefix.containsAscii("OpusHead") -> StandardAudioFormat.Opus
+    prefix.startsWithAscii("OggS") && prefix.containsAscii("\u0001vorbis") -> StandardAudioFormat.Vorbis
+    prefix.size >= 12 && prefix.startsWithAscii("RIFF") && prefix.matchesAsciiAt(8, "WAVE") ->
+        StandardAudioFormat.Wav
+    else -> null
+}
+
+private fun classifyCodecCapability(
+    codecMime: String,
+    decoderEvidence: (String) -> DecoderEvidence,
+): FormatEligibility = when (decoderEvidence(codecMime)) {
         DecoderEvidence.Available -> FormatEligibility.Supported
         DecoderEvidence.Unavailable -> FormatEligibility.Unsupported
         DecoderEvidence.Unknown -> FormatEligibility.Unknown
     }
-}
+
+private fun ByteArray.hasMpegAudioFrameSync(): Boolean =
+    size >= 2 && (this[0].toInt() and 0xff) == 0xff && (this[1].toInt() and 0xe0) == 0xe0
+
+private fun ByteArray.startsWithAscii(value: String): Boolean = matchesAsciiAt(0, value)
+
+private fun ByteArray.containsAscii(value: String): Boolean =
+    value.isNotEmpty() && (0..size - value.length).any { index -> matchesAsciiAt(index, value) }
+
+private fun ByteArray.matchesAsciiAt(offset: Int, value: String): Boolean =
+    offset >= 0 && offset <= size - value.length && value.indices.all { index ->
+        this[offset + index] == value[index].code.toByte()
+    }
 
 internal enum class DecoderEvidence { Available, Unavailable, Unknown }
 private enum class ContainerExpectation { Supported, Unknown }

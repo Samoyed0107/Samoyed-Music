@@ -4,6 +4,14 @@ import android.database.MatrixCursor
 import android.database.Cursor
 import android.database.CursorWrapper
 import android.provider.MediaStore
+import com.wenking.samoyedmusic.feature.localmusic.KGM_MAGIC
+import com.wenking.samoyedmusic.feature.localmusic.KUGOU_DESCRIPTOR_SIZE
+import com.wenking.samoyedmusic.feature.localmusic.KgmRandomAccessSource
+import com.wenking.samoyedmusic.feature.localmusic.KugouProtectedDescriptor
+import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerCapability
+import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerFamily
+import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerProbeResult
+import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerUnreadableReason
 import com.wenking.samoyedmusic.feature.localmusic.domain.AssetAvailability
 import com.wenking.samoyedmusic.feature.localmusic.domain.DurationEligibility
 import com.wenking.samoyedmusic.feature.localmusic.domain.DurationRejection
@@ -351,6 +359,25 @@ class MediaStoreAudioDiscoveryAdapterTest {
     }
 
     @Test
+    fun ordinarySupportedMimeRegressionMatrixRemainsUnchanged() {
+        val cases = listOf(
+            Triple("audio/mpeg", "ordinary.mp3", FormatEligibility.Supported),
+            Triple("audio/flac", "ordinary.flac", FormatEligibility.Supported),
+            Triple("audio/mp4", "ordinary.m4a", FormatEligibility.Supported),
+            Triple("audio/ogg", "ordinary.ogg", FormatEligibility.Supported),
+            Triple("audio/opus", "ordinary.opus", FormatEligibility.Supported),
+            Triple("audio/wav", "ordinary.wav", FormatEligibility.Supported),
+        )
+
+        cases.forEach { (mimeType, displayName, expected) ->
+            assertEquals(
+                expected,
+                classifyFormatCapability(mimeType, displayName) { DecoderEvidence.Available },
+            )
+        }
+    }
+
+    @Test
     fun supportedMimeStillUsesTruthfulDecoderEvidenceWhereRequired() {
         assertEquals(
             FormatEligibility.Supported,
@@ -360,6 +387,300 @@ class MediaStoreAudioDiscoveryAdapterTest {
             FormatEligibility.Unknown,
             classifyFormatCapability("audio/mpeg", "track.mp3") { DecoderEvidence.Unknown },
         )
+    }
+
+    @Test
+    fun transformedInnerFormatSniffDistinguishesSupportedStandardContainers() {
+        val fixtures = listOf(
+            byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 4, 0) to
+                StandardAudioFormat.Mp3,
+            byteArrayOf(0xff.toByte(), 0xfb.toByte(), 0x90.toByte(), 0x64) to
+                StandardAudioFormat.Mp3,
+            "fLaC\u0000\u0000".toByteArray() to StandardAudioFormat.Flac,
+            ("OggS" + "\u0000".repeat(24) + "\u0001vorbis").toByteArray() to
+                StandardAudioFormat.Vorbis,
+            ("OggS" + "\u0000".repeat(24) + "OpusHead").toByteArray() to
+                StandardAudioFormat.Opus,
+            byteArrayOf(
+                'R'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte(),
+                0, 0, 0, 0,
+                'W'.code.toByte(), 'A'.code.toByte(), 'V'.code.toByte(), 'E'.code.toByte(),
+            ) to StandardAudioFormat.Wav,
+        )
+
+        fixtures.forEach { (prefix, expected) ->
+            assertEquals(expected, sniffStandardAudioFormat(prefix))
+            assertEquals(
+                FormatEligibility.Supported,
+                classifySniffedStandardFormat(prefix) { DecoderEvidence.Available },
+            )
+        }
+        assertNull(sniffStandardAudioFormat("OggS unknown codec".toByteArray()))
+        assertEquals(
+            FormatEligibility.Unknown,
+            classifySniffedStandardFormat("not audio".toByteArray()) { DecoderEvidence.Available },
+        )
+    }
+
+    @Test
+    fun sniffedCodecUsesTheSameDecoderEvidenceAuthorityAsMimeClassification() {
+        val flac = "fLaC\u0000\u0000".toByteArray()
+
+        assertEquals(
+            FormatEligibility.Unsupported,
+            classifySniffedStandardFormat(flac) { DecoderEvidence.Unavailable },
+        )
+        assertEquals(
+            FormatEligibility.Unknown,
+            classifySniffedStandardFormat(flac) { DecoderEvidence.Unknown },
+        )
+    }
+
+    @Test
+    fun kgmContentTruthOverridesMisleadingFlacMimeAndPreservesOriginalIdentity() {
+        var ordinaryDurationFallbackCalls = 0
+        val descriptor = supportedDescriptor()
+        val mapped = mapper(
+            durationFallback = {
+                ordinaryDurationFallbackCalls++
+                70_000L
+            },
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                ProtectedContainerInspection(
+                    probeResult = ProtectedContainerProbeResult.KugouProtected(descriptor),
+                    transformedPrefix = "fLaC\u0000\u0000".toByteArray(),
+                )
+            },
+        ).map(
+            "external_primary",
+            row(
+                id = 41L,
+                displayName = "real_MQ.kgm.flac",
+                mimeType = "audio/flac",
+                durationMs = 61_000L,
+            ),
+        )
+
+        assertEquals(MediaStoreAssetKey("external_primary", 41L), mapped.key)
+        assertEquals("content://media/external_primary/audio/media/41", mapped.contentUri.value)
+        assertEquals(FormatEligibility.Supported, mapped.formatEligibility)
+        assertEquals(ProtectedContainerProbeResult.KugouProtected(descriptor), mapped.protectedContainerProbe)
+        assertEquals(0, ordinaryDurationFallbackCalls)
+    }
+
+    @Test
+    fun realKgmDiscoveryUsesTransformedMp3TruthInsteadOfMisleadingFlacMime() {
+        val source = ByteArraySource(syntheticKgmV3Slot1WithMp3Prefix())
+        val decoderMimes = mutableListOf<String>()
+        val inspector = KugouProtectedContainerInspector(
+            sourceOpener = { contentUri ->
+                assertEquals(
+                    "content://media/external_primary/audio/media/73",
+                    contentUri.value,
+                )
+                source
+            },
+            transformedDurationProbe = { error("positive MediaStore duration should avoid metadata fallback") },
+        )
+        val adapter = MediaStoreAudioDiscoveryAdapter(
+            gateway = FakeGateway(
+                currentVolumes = setOf("external_primary"),
+                rowsByVolume = mapOf(
+                    "external_primary" to listOf(
+                        row(
+                            id = 73L,
+                            displayName = "integration.kgm.flac",
+                            mimeType = "audio/flac",
+                            durationMs = 61_000L,
+                        ),
+                    ),
+                ),
+            ),
+            assetMapper = mapper(
+                decoderEvidence = { codecMime ->
+                    decoderMimes += codecMime
+                    DecoderEvidence.Available
+                },
+                protectedContainerInspector = inspector,
+            ),
+        )
+
+        val discovered = adapter.discover().discoveredAssets.single()
+        val protected = discovered.protectedContainerProbe as ProtectedContainerProbeResult.KugouProtected
+
+        assertEquals(ProtectedContainerFamily.Kgm, protected.descriptor.family)
+        assertEquals(ProtectedContainerCapability.SupportedV3Slot1, protected.descriptor.capability)
+        assertEquals(FormatEligibility.Supported, discovered.formatEligibility)
+        assertEquals(listOf("audio/mpeg"), decoderMimes)
+        assertEquals("integration.kgm.flac", discovered.fileName)
+        assertEquals("flac", discovered.declaredFormat)
+        assertEquals("audio/flac", discovered.mimeType)
+        assertTrue(source.reads.contains(0L to KUGOU_DESCRIPTOR_SIZE))
+        assertTrue(source.reads.contains(1_024L to 64))
+        assertTrue(source.closed)
+    }
+
+    @Test
+    fun unsupportedKgmNeverFallsThroughToOrdinaryFlacClassification() {
+        var ordinaryDurationFallbackCalls = 0
+        val descriptor = supportedDescriptor().copy(
+            cryptoSlot = 2L,
+            capability = ProtectedContainerCapability.UnsupportedVariant(3L, 2L),
+        )
+        val mapped = mapper(
+            durationFallback = {
+                ordinaryDurationFallbackCalls++
+                70_000L
+            },
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                ProtectedContainerInspection(
+                    probeResult = ProtectedContainerProbeResult.KugouProtected(descriptor),
+                )
+            },
+        ).map(
+            "external_primary",
+            row(
+                displayName = "unsupported.kgm.flac",
+                mimeType = "audio/flac",
+                durationMs = null,
+            ),
+        )
+
+        assertEquals(FormatEligibility.Unsupported, mapped.formatEligibility)
+        assertNull(mapped.durationMs)
+        assertFalse(evaluateEligibility(mapped).isEligible)
+        assertEquals(0, ordinaryDurationFallbackCalls)
+    }
+
+    @Test
+    fun fakeKgmExtensionWithoutProtectedMagicFallsBackToExistingStandardAuthority() {
+        var inspectorCalls = 0
+        val mapped = mapper(
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                inspectorCalls++
+                ProtectedContainerInspection(ProtectedContainerProbeResult.NotProtected)
+            },
+        ).map(
+            "external_primary",
+            row(displayName = "fake.kgm.flac", mimeType = "audio/flac"),
+        )
+
+        assertEquals(1, inspectorCalls)
+        assertEquals(FormatEligibility.Supported, mapped.formatEligibility)
+        assertNull(mapped.protectedContainerProbe)
+    }
+
+    @Test
+    fun supportedKgmUsesTransformedMetadataDurationOnlyWhenPrimaryDurationIsInvalid() {
+        val durationRequests = mutableListOf<Boolean>()
+        var ordinaryDurationFallbackCalls = 0
+        val inspector = ProtectedContainerInspector { _, _, _, needsDuration ->
+            durationRequests += needsDuration
+            ProtectedContainerInspection(
+                probeResult = ProtectedContainerProbeResult.KugouProtected(supportedDescriptor()),
+                transformedPrefix = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte()),
+                transformedDurationMs = if (needsDuration) 60_000L else null,
+            )
+        }
+        val mapper = mapper(
+            durationFallback = {
+                ordinaryDurationFallbackCalls++
+                90_000L
+            },
+            protectedContainerInspector = inspector,
+        )
+
+        val withPrimary = mapper.map(
+            "external_primary",
+            row(id = 1L, displayName = "one.kgm", durationMs = 70_000L),
+        )
+        val withTransformedFallback = mapper.map(
+            "external_primary",
+            row(id = 2L, displayName = "two.kgm", durationMs = 0L),
+        )
+
+        assertEquals(70_000L, withPrimary.durationMs)
+        assertEquals(60_000L, withTransformedFallback.durationMs)
+        assertEquals(listOf(false, true), durationRequests)
+        assertEquals(0, ordinaryDurationFallbackCalls)
+    }
+
+    @Test
+    fun supportedKgmWithUnknownTransformedDurationFailsClosed() {
+        val mapped = mapper(
+            durationFallback = { 90_000L },
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                ProtectedContainerInspection(
+                    probeResult = ProtectedContainerProbeResult.KugouProtected(supportedDescriptor()),
+                    transformedPrefix = "fLaC\u0000\u0000".toByteArray(),
+                    transformedDurationMs = null,
+                )
+            },
+        ).map(
+            "external_primary",
+            row(displayName = "unknown-duration.kgm", durationMs = null),
+        )
+
+        assertNull(mapped.durationMs)
+        assertEquals(
+            DurationEligibility.Rejected(DurationRejection.Unknown),
+            durationEligibility(mapped.durationMs),
+        )
+        assertFalse(evaluateEligibility(mapped).isEligible)
+    }
+
+    @Test
+    fun protectedSourceSecurityFailureBecomesVolumePermissionFailure() {
+        val adapter = MediaStoreAudioDiscoveryAdapter(
+            gateway = FakeGateway(
+                currentVolumes = setOf("external_primary"),
+                rowsByVolume = mapOf(
+                    "external_primary" to listOf(row(displayName = "denied.kgm")),
+                ),
+            ),
+            assetMapper = mapper(
+                protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                    throw SecurityException("denied")
+                },
+            ),
+        )
+
+        assertEquals(
+            VolumeDiscoveryResult.Failure("external_primary", VolumeFailureKind.PermissionDenied),
+            adapter.discover().volumes.single(),
+        )
+    }
+
+    @Test
+    fun malformedKgmCandidateRemainsIneligibleWithoutDiscardingNeighborRows() {
+        val malformed = ProtectedContainerProbeResult.Unreadable(
+            family = ProtectedContainerFamily.Kgm,
+            reason = ProtectedContainerUnreadableReason.MalformedDescriptor,
+        )
+        val mapper = mapper(
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                ProtectedContainerInspection(malformed)
+            },
+        )
+        val adapter = MediaStoreAudioDiscoveryAdapter(
+            gateway = FakeGateway(
+                currentVolumes = setOf("external_primary"),
+                rowsByVolume = mapOf(
+                    "external_primary" to listOf(
+                        row(id = 1L),
+                        row(id = 2L, displayName = "broken.kgm.flac", mimeType = "audio/flac"),
+                        row(id = 3L),
+                    ),
+                ),
+            ),
+            assetMapper = mapper,
+        )
+
+        val volume = adapter.discover().volumes.single() as VolumeDiscoveryResult.Success
+
+        assertEquals(listOf(1L, 2L, 3L), volume.assets.map { it.key.mediaStoreId })
+        assertEquals(FormatEligibility.Unsupported, volume.assets[1].formatEligibility)
+        assertEquals(malformed, volume.assets[1].protectedContainerProbe)
     }
 
     @Test
@@ -419,11 +740,16 @@ class MediaStoreAudioDiscoveryAdapterTest {
     private fun mapper(
         durationFallback: (com.wenking.samoyedmusic.feature.localmusic.domain.ContentUri) -> Long? = { null },
         decoderEvidence: (String) -> DecoderEvidence = { DecoderEvidence.Available },
-    ) = MediaStoreAssetMapper(durationFallback, decoderEvidence)
+        protectedContainerInspector: ProtectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+            ProtectedContainerInspection(ProtectedContainerProbeResult.NotProtected)
+        },
+    ) = MediaStoreAssetMapper(durationFallback, decoderEvidence, protectedContainerInspector)
 
     private fun row(
         id: Long = 1L,
         durationMs: Long? = 180_000L,
+        displayName: String? = "track-$id.mp3",
+        mimeType: String? = "audio/mpeg",
         relativePath: String? = "Music/",
         isMusic: Boolean? = true,
         isRingtone: Boolean? = false,
@@ -437,9 +763,9 @@ class MediaStoreAudioDiscoveryAdapterTest {
         title = "Title $id",
         artist = "Artist",
         album = "Album",
-        displayName = "track-$id.mp3",
+        displayName = displayName,
         durationMs = durationMs,
-        mimeType = "audio/mpeg",
+        mimeType = mimeType,
         sizeBytes = 1_024L,
         relativePath = relativePath,
         isMusic = isMusic,
@@ -450,6 +776,51 @@ class MediaStoreAudioDiscoveryAdapterTest {
         isAudiobook = isAudiobook,
         isPodcast = isPodcast,
     )
+
+    private fun supportedDescriptor() = KugouProtectedDescriptor(
+        family = ProtectedContainerFamily.Kgm,
+        audioOffset = 1_024L,
+        cryptoVersion = 3L,
+        cryptoSlot = 1L,
+        cryptoKey = ByteArray(16) { it.toByte() },
+        capability = ProtectedContainerCapability.SupportedV3Slot1,
+    )
+
+    private fun syntheticKgmV3Slot1WithMp3Prefix(): ByteArray = ByteArray(1_024).also { bytes ->
+        KGM_MAGIC.copyInto(bytes)
+        writeUInt32LittleEndian(bytes, 0x10, 1_024L)
+        writeUInt32LittleEndian(bytes, 0x14, 3L)
+        writeUInt32LittleEndian(bytes, 0x18, 1L)
+        ByteArray(16) { it.toByte() }.copyInto(bytes, destinationOffset = 0x2c)
+    }.let { headerAndPadding ->
+        headerAndPadding + "4f6e2b99b0ed19f5f259aa8018f185eb2f108a98c6e7dad69efd48158b0f8e20b589d01aa3b1f0359db1ccd73ebc500b7e33696001f4863f5e92a073dc29c3f5".hexToBytes()
+    }
+
+    private fun writeUInt32LittleEndian(target: ByteArray, offset: Int, value: Long) {
+        repeat(4) { index -> target[offset + index] = (value ushr (index * 8)).toByte() }
+    }
+
+    private fun String.hexToBytes(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    private class ByteArraySource(
+        private val bytes: ByteArray,
+    ) : KgmRandomAccessSource {
+        override val size: Long = bytes.size.toLong()
+        val reads = mutableListOf<Pair<Long, Int>>()
+        var closed = false
+
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            if (position >= bytes.size) return -1
+            val count = minOf(size, bytes.size - position.toInt())
+            bytes.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
+            reads += position to count
+            return count
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
 
     private fun cursorRow(
         id: Any?,

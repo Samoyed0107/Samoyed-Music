@@ -10,9 +10,13 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
+import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerCapability
+import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerProbeResult
+import com.wenking.samoyedmusic.feature.localmusic.isKugouProtectedContainerCandidate
 import com.wenking.samoyedmusic.feature.localmusic.domain.ContentUri
 import com.wenking.samoyedmusic.feature.localmusic.domain.DiscoveredAsset
 import com.wenking.samoyedmusic.feature.localmusic.domain.FolderScope
+import com.wenking.samoyedmusic.feature.localmusic.domain.FormatEligibility
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 object MediaStoreAudioPermissionContract {
@@ -33,6 +37,12 @@ class MediaStoreAudioDiscoveryAdapter internal constructor(
         assetMapper = MediaStoreAssetMapper(
             durationFallback = AndroidDurationFallback(context),
             decoderEvidence = ::androidDecoderEvidence,
+            protectedContainerInspector = KugouProtectedContainerInspector(
+                sourceOpener = { contentUri ->
+                    AndroidKgmRandomAccessSource.open(context.contentResolver, contentUri)
+                },
+                transformedDurationProbe = ::androidTransformedDuration,
+            ),
         ),
     )
 
@@ -93,16 +103,53 @@ internal class AndroidMediaStoreAudioGateway(
 internal class MediaStoreAssetMapper(
     private val durationFallback: (ContentUri) -> Long?,
     private val decoderEvidence: (String) -> DecoderEvidence,
+    private val protectedContainerInspector: ProtectedContainerInspector =
+        ProtectedContainerInspector { _, _, _, _ ->
+            ProtectedContainerInspection(ProtectedContainerProbeResult.NotProtected)
+        },
 ) {
     fun map(volumeName: String, row: MediaStoreAudioRow): DiscoveredAsset {
         val key = MediaStoreAssetKey(volumeName, row.mediaStoreId)
         val contentUri = ContentUri(
             mediaStoreAudioContentUri(key),
         )
-        val durationMs = if (row.durationMs != null && row.durationMs > 0L) {
-            row.durationMs
+        val hasPositivePrimaryDuration = row.durationMs != null && row.durationMs > 0L
+        val protectedInspection = if (isKugouProtectedContainerCandidate(row.displayName)) {
+            protectedContainerInspector.inspect(
+                contentUri = contentUri,
+                displayName = row.displayName,
+                knownSize = row.sizeBytes,
+                needsDuration = !hasPositivePrimaryDuration,
+            )
         } else {
-            durationFallback(contentUri)?.takeIf { it > 0L } ?: row.durationMs
+            null
+        }
+        val protectedProbe = protectedInspection?.probeResult
+        val durationMs = when {
+            hasPositivePrimaryDuration -> row.durationMs
+            protectedProbe == null || protectedProbe == ProtectedContainerProbeResult.NotProtected ->
+                durationFallback(contentUri)?.takeIf { it > 0L } ?: row.durationMs
+            protectedProbe is ProtectedContainerProbeResult.KugouProtected &&
+                protectedProbe.descriptor.capability == ProtectedContainerCapability.SupportedV3Slot1 ->
+                protectedInspection?.transformedDurationMs?.takeIf { it > 0L } ?: row.durationMs
+            else -> row.durationMs
+        }
+        val formatEligibility = when (protectedProbe) {
+            null, ProtectedContainerProbeResult.NotProtected -> classifyFormatCapability(
+                mimeType = row.mimeType,
+                displayName = row.displayName,
+                decoderEvidence = decoderEvidence,
+            )
+            is ProtectedContainerProbeResult.KugouProtected -> when (
+                protectedProbe.descriptor.capability
+            ) {
+                ProtectedContainerCapability.SupportedV3Slot1 ->
+                    protectedInspection?.transformedPrefix?.let { prefix ->
+                        classifySniffedStandardFormat(prefix, decoderEvidence)
+                    } ?: FormatEligibility.Unknown
+                else -> FormatEligibility.Unsupported
+            }
+            is ProtectedContainerProbeResult.Unreadable -> FormatEligibility.Unsupported
         }
         return DiscoveredAsset(
             key = key,
@@ -112,11 +159,7 @@ internal class MediaStoreAssetMapper(
                 category = classifyFolderCategory(row),
                 relativePath = row.relativePath,
             ),
-            formatEligibility = classifyFormatCapability(
-                mimeType = row.mimeType,
-                displayName = row.displayName,
-                decoderEvidence = decoderEvidence,
-            ),
+            formatEligibility = formatEligibility,
             declaredFormat = row.displayName
                 ?.substringAfterLast('.', missingDelimiterValue = "")
                 ?.takeIf(String::isNotBlank),
@@ -126,9 +169,26 @@ internal class MediaStoreAssetMapper(
             artist = row.artist,
             album = row.album,
             fileName = row.displayName,
+            protectedContainerProbe = protectedProbe
+                ?.takeUnless { it == ProtectedContainerProbeResult.NotProtected },
         )
     }
 }
+
+internal fun interface ProtectedContainerInspector {
+    fun inspect(
+        contentUri: ContentUri,
+        displayName: String?,
+        knownSize: Long?,
+        needsDuration: Boolean,
+    ): ProtectedContainerInspection
+}
+
+internal data class ProtectedContainerInspection(
+    val probeResult: ProtectedContainerProbeResult,
+    val transformedPrefix: ByteArray? = null,
+    val transformedDurationMs: Long? = null,
+)
 
 private class AndroidDurationFallback(context: Context) : (ContentUri) -> Long? {
     private val applicationContext = context.applicationContext
