@@ -158,6 +158,7 @@ private fun LocalImportStateContent(
             modifier,
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
         ) {
+            LocalImportScanSummaryText(state.snapshot.scanSummary(owner.selectedCount))
             LocalImportWarning(
                 title = "发现了音频，但没有可导入歌曲",
                 message = "以下音频因时长、格式或当前扫描范围而不可选择。",
@@ -245,17 +246,14 @@ private fun LocalImportResults(
 ) {
     val eligibleCount = snapshot.reconciliation.eligibleCandidates.size
     val allEligibleSelected = eligibleCount > 0 && owner.selectedCount == eligibleCount
+    val summary = snapshot.scanSummary(owner.selectedCount)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "已选择 ${owner.selectedCount} 首",
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.Medium,
-            )
+            LocalImportScanSummaryText(summary, Modifier.weight(1f))
             Row {
                 TextButton(onClick = owner::editFolderScope) { Text("调整范围") }
                 TextButton(
@@ -270,6 +268,19 @@ private fun LocalImportResults(
             enabled = owner.canConfirmImport,
         ) { Text("导入所选歌曲") }
     }
+}
+
+@Composable
+private fun LocalImportScanSummaryText(
+    summary: LocalImportScanSummary,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        summary.presentation,
+        modifier = modifier,
+        color = KcpTheme.colors.textPrimary,
+        fontWeight = FontWeight.Medium,
+    )
 }
 
 @Composable

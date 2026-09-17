@@ -19,6 +19,41 @@ import org.junit.Test
 
 class LocalImportUiStateTest {
     @Test
+    fun scanSummaryUsesMappedDiscoveryEligibleCandidatesAndExplicitSelectionOnly() {
+        val eligibleMusic = asset(1L, category = FolderCategory.Music)
+        val outOfScopePodcast = asset(2L, category = FolderCategory.Podcasts)
+        val tooShort = asset(3L, durationMs = 59_999L)
+        val reconciliation = reconcileLocalAssets(
+            discoveredAssets = listOf(eligibleMusic, outOfScopePodcast, tooShort),
+            importedMemberships = emptyList(),
+            folderPolicy = FolderPolicy.Default,
+        )
+        val owner = LocalImportUiStateOwner(
+            LocalImportUiState.Results(
+                LocalImportScanSnapshot(FolderPolicy.Default, discoveredAudioCount = 3, reconciliation),
+            ),
+        )
+
+        assertEquals(LocalImportScanSummary(3, 1, 0), owner.scanSummary())
+
+        owner.toggleCandidate(eligibleMusic.key)
+
+        assertEquals(LocalImportScanSummary(3, 1, 1), owner.scanSummary())
+        assertEquals(
+            LocalImportScanSummary(3, 2, 0),
+            LocalImportScanSnapshot(
+                FolderPolicy(setOf(FolderCategory.Music, FolderCategory.Podcasts)),
+                discoveredAudioCount = 3,
+                reconciliation = reconcileLocalAssets(
+                    discoveredAssets = listOf(eligibleMusic, outOfScopePodcast, tooShort),
+                    importedMemberships = emptyList(),
+                    folderPolicy = FolderPolicy(setOf(FolderCategory.Music, FolderCategory.Podcasts)),
+                ),
+            ).scanSummary(selectedCount = 0),
+        )
+    }
+
+    @Test
     fun scanResultsAlwaysBeginWithEmptySelectionAndNeverImportAutomatically() {
         val eligible = asset(1L)
         val reconciliation = reconcileLocalAssets(listOf(eligible), emptyList()).copy(

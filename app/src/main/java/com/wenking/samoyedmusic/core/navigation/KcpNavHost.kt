@@ -11,8 +11,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +22,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -89,6 +94,19 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+
+internal class LocalMediaPermissionRefreshState(
+    private val permissionQuery: () -> Boolean,
+) {
+    var generation by mutableIntStateOf(0)
+        private set
+
+    fun refresh() {
+        generation += 1
+    }
+
+    fun isGranted(): Boolean = permissionQuery()
+}
 
 @Composable
 fun KcpNavHost(
@@ -448,6 +466,25 @@ fun KcpNavHost(
         }
         composable(AppDestination.LocalDownload.route) {
             val activity = remember(context) { context.findActivity() }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val mediaPermissionRefreshState = remember(context) {
+                LocalMediaPermissionRefreshState {
+                    MediaStoreAudioPermissionContract.isGranted(context)
+                }
+            }
+            DisposableEffect(lifecycleOwner, mediaPermissionRefreshState) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        mediaPermissionRefreshState.refresh()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+            val mediaPermissionRefreshGeneration = mediaPermissionRefreshState.generation
+            val mediaPermissionGranted = remember(context, mediaPermissionRefreshGeneration) {
+                mediaPermissionRefreshState.isGranted()
+            }
             val audioPermissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission(),
             ) { granted ->
@@ -459,11 +496,13 @@ fun KcpNavHost(
                 } == true
                 localImportCoordinator.onPermissionResult(granted, permanentlyDenied)
                 localLibraryProjectionOwner.refreshPermissionAccess()
+                mediaPermissionRefreshState.refresh()
             }
             val audioSettingsLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.StartActivityForResult(),
             ) {
                 localLibraryProjectionOwner.refreshPermissionAccess()
+                mediaPermissionRefreshState.refresh()
                 if (MediaStoreAudioPermissionContract.isGranted(context)) {
                     localImportCoordinator.onPermissionResult(granted = true, permanentlyDenied = false)
                 }
@@ -477,6 +516,7 @@ fun KcpNavHost(
                 onSongActionRequest = resolvedSongActionRequest,
                 externalLibrary = externalLocalLibrary,
                 downloadLibrary = downloadLibrary,
+                mediaPermissionGranted = mediaPermissionGranted,
                 onPlayQueueEntries = onLocalPlayQueue,
                 onQueueNextEntries = onLocalQueueNext,
                 onLocalArtistSongs = { artist ->
@@ -493,6 +533,7 @@ fun KcpNavHost(
                     if (MediaStoreAudioPermissionContract.isGranted(context)) {
                         localImportCoordinator.onPermissionResult(granted = true, permanentlyDenied = false)
                         localLibraryProjectionOwner.refreshPermissionAccess()
+                        mediaPermissionRefreshState.refresh()
                     } else {
                         audioPermissionLauncher.launch(MediaStoreAudioPermissionContract.requiredPermission)
                     }

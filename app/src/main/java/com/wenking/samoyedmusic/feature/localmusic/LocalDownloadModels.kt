@@ -133,6 +133,37 @@ data class LocalExternalTrack(
     )
 }
 
+internal enum class LocalPermissionRecoveryAction {
+    RequestRuntimePermission,
+    OpenSettings,
+}
+
+/** Global recovery uses app permission truth plus authoritative Local membership, never row labels. */
+internal data class LocalPermissionRecoveryPresentation(
+    val action: LocalPermissionRecoveryAction,
+) {
+    val message: String = "需要媒体访问权限才能播放本地歌曲"
+    val actionLabel: String = "允许访问"
+}
+
+internal fun localPermissionRecoveryPresentation(
+    tracks: List<LocalExternalTrack>,
+    mediaPermissionGranted: Boolean,
+    importState: LocalImportUiState,
+): LocalPermissionRecoveryPresentation? {
+    val hasAuthoritativeLocalMember = tracks.any(LocalExternalTrack::membershipAuthoritative)
+    if (mediaPermissionGranted || !hasAuthoritativeLocalMember) return null
+    return LocalPermissionRecoveryPresentation(
+        action = if (importState is LocalImportUiState.PermissionDenied &&
+            importState.denial == LocalImportPermissionDenial.Permanent
+        ) {
+            LocalPermissionRecoveryAction.OpenSettings
+        } else {
+            LocalPermissionRecoveryAction.RequestRuntimePermission
+        },
+    )
+}
+
 /** A completed download managed by Kugou, retaining its remote Song identity. */
 data class DownloadedKugouTrack(
     override val id: String,

@@ -43,6 +43,7 @@ fun LocalDownloadScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     externalLibrary: Stage1ExternalLocalLibraryState,
     downloadLibrary: Stage1DownloadLibraryState,
+    mediaPermissionGranted: Boolean,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
         onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
     },
@@ -110,6 +111,16 @@ fun LocalDownloadScreen(
         localImportOwner.open()
     }
 
+    fun requestLocalAudioPermission() {
+        onRequestLocalAudioPermission { granted, permanentlyDenied ->
+            if (granted) {
+                localImportOwner.onPermissionGranted()
+            } else {
+                localImportOwner.onPermissionDenied(permanentlyDenied)
+            }
+        }
+    }
+
     LaunchedEffect(visibleTracks.map { it.id }) {
         selectionState = selectionState.reconcile(visibleTracks.map { it.id })
     }
@@ -126,6 +137,15 @@ fun LocalDownloadScreen(
         val songColumnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
         LocalBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
+            val permissionRecovery = if (selectedSection == LocalDownloadSection.Local) {
+                localPermissionRecoveryPresentation(
+                    tracks = externalLibrary.externalTracks,
+                    mediaPermissionGranted = mediaPermissionGranted,
+                    importState = localImportOwner.state,
+                )
+            } else {
+                null
+            }
             val header: @Composable () -> Unit = {
                 LocalHeader(
                     selectedSection = selectedSection,
@@ -141,6 +161,18 @@ fun LocalDownloadScreen(
                     } else null,
                 )
                 Spacer(Modifier.height(KcpSpacing.sm))
+                permissionRecovery?.let { presentation ->
+                    LocalPermissionRecoveryBanner(
+                        presentation = presentation,
+                        onAction = {
+                            when (presentation.action) {
+                                LocalPermissionRecoveryAction.RequestRuntimePermission -> requestLocalAudioPermission()
+                                LocalPermissionRecoveryAction.OpenSettings -> onOpenLocalAudioSettings()
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(KcpSpacing.sm))
+                }
             }
             val categoryTabs: @Composable () -> Unit = {
                 LibraryCategoryTabs(
@@ -288,15 +320,7 @@ fun LocalDownloadScreen(
         }
         LocalImportSurface(
             owner = localImportOwner,
-            onRequestPermission = {
-                onRequestLocalAudioPermission { granted, permanentlyDenied ->
-                    if (granted) {
-                        localImportOwner.onPermissionGranted()
-                    } else {
-                        localImportOwner.onPermissionDenied(permanentlyDenied)
-                    }
-                }
-            },
+            onRequestPermission = ::requestLocalAudioPermission,
             onOpenSettings = onOpenLocalAudioSettings,
             onScanRequested = onLocalScanRequested,
             onConfirmImport = onConfirmLocalImports,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +106,34 @@ internal fun LocalScanEntry(onScanSongs: () -> Unit) {
                 }
                 LibraryCircleAction(LibraryIconGraphic.Refresh, "扫描歌曲", onScanSongs, glass = false)
             }
+        }
+    }
+}
+
+@Composable
+internal fun LocalPermissionRecoveryBanner(
+    presentation: LocalPermissionRecoveryPresentation,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = RoundedCornerShape(KcpRadii.md),
+        modifier = modifier.fillMaxWidth().widthIn(max = 680.dp).heightIn(min = 52.dp),
+    ) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = KcpSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+        ) {
+            Text(
+                presentation.message,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.Medium,
+            )
+            TextButton(onClick = onAction) { Text(presentation.actionLabel) }
         }
     }
 }

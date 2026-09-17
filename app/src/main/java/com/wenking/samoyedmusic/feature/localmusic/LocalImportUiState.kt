@@ -40,6 +40,29 @@ data class LocalImportScanSnapshot(
     )
 }
 
+/** Presentation-only derivation over the current scan truth; it owns no independent counts. */
+internal data class LocalImportScanSummary(
+    val discoveredAudioCount: Int,
+    val eligibleCandidateCount: Int,
+    val selectedCount: Int,
+) {
+    init {
+        require(discoveredAudioCount >= 0)
+        require(eligibleCandidateCount >= 0)
+        require(selectedCount >= 0)
+    }
+
+    val presentation: String
+        get() = "扫描到 $discoveredAudioCount 个音频 · $eligibleCandidateCount 首可导入 · 已选择 $selectedCount 首"
+}
+
+internal fun LocalImportScanSnapshot.scanSummary(selectedCount: Int): LocalImportScanSummary =
+    LocalImportScanSummary(
+        discoveredAudioCount = discoveredAudioCount,
+        eligibleCandidateCount = reconciliation.eligibleCandidates.size,
+        selectedCount = selectedCount,
+    )
+
 sealed interface LocalImportUiState {
     val folderPolicy: FolderPolicy
 
@@ -178,6 +201,9 @@ class LocalImportUiStateOwner(
 
     val canConfirmImport: Boolean
         get() = selectableState() != null && selectedCount > 0
+
+    internal fun scanSummary(): LocalImportScanSummary? =
+        selectableState()?.snapshot?.scanSummary(selectedCount)
 
     fun open() {
         state = when (val current = state) {

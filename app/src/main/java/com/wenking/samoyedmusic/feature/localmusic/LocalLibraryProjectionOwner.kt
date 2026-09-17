@@ -201,11 +201,13 @@ internal fun importedExternalTrack(
     )
 }
 
+internal const val LOCAL_MEDIA_PERMISSION_REQUIRED_LABEL = "需要媒体访问权限"
+
 private fun availabilityLabel(
     availability: StoredAssetAvailability,
     permissionGranted: Boolean,
 ): String? = when {
-    availability == StoredAssetAvailability.Available && !permissionGranted -> "需要媒体访问权限"
+    availability == StoredAssetAvailability.Available && !permissionGranted -> LOCAL_MEDIA_PERMISSION_REQUIRED_LABEL
     availability == StoredAssetAvailability.Available -> null
     availability == StoredAssetAvailability.VolumeUnavailable -> "存储卷不可用"
     availability == StoredAssetAvailability.Missing -> "文件缺失"
