@@ -35,6 +35,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -597,51 +598,95 @@ class LocalImportCoordinatorTest {
     }
 
     @Test
-    fun removalHoldingGateInvalidatesOlderScanBeforeItsDurableAdmission() = runTest {
-        val discoveryEntered = CompletableDeferred<Unit>()
-        val releaseDiscovery = CompletableDeferred<Unit>()
-        val discoveryReturned = CompletableDeferred<Unit>()
-        val removeEntered = CompletableDeferred<Unit>()
+    fun removalHoldingGateInvalidatesOlderScanBeforeItsDurableAdmission() {
+        val workerDispatcher = Executors.newFixedThreadPool(2).asCoroutineDispatcher()
+        val requestJob = Job()
+        val requestScope = CoroutineScope(requestJob + workerDispatcher)
+        val discoveryEntered = CountDownLatch(1)
+        val releaseDiscovery = CountDownLatch(1)
+        val discoveryReturned = CountDownLatch(1)
+        val removeEntered = CountDownLatch(1)
         val releaseRemove = CountDownLatch(1)
+        val scanCompleted = CountDownLatch(1)
+        val removalCompleted = CountDownLatch(1)
         val imported = importedRecord(key(17L))
         val repository = FakeRepository(
             initialState = stateWith(imported),
             beforeRemove = {
-                removeEntered.complete(Unit)
-                releaseRemove.await()
+                removeEntered.countDown()
+                assertTrue(
+                    "Timed out waiting to release removal",
+                    releaseRemove.await(5, TimeUnit.SECONDS),
+                )
             },
         )
-        val coordinator = coordinator(
-            repository = repository,
-            discovery = LocalImportDiscoveryBoundary {
-                discoveryEntered.complete(Unit)
-                releaseDiscovery.await()
-                discoveryReturned.complete(Unit)
+        val coordinator = LocalImportCoordinator(
+            uiStateOwner = LocalImportUiStateOwner(LocalImportUiState.FolderScope(FolderPolicy.Default)),
+            discoveryBoundary = LocalImportDiscoveryBoundary {
+                discoveryEntered.countDown()
+                assertTrue(
+                    "Timed out waiting to release discovery",
+                    releaseDiscovery.await(5, TimeUnit.SECONDS),
+                )
+                discoveryReturned.countDown()
                 success(asset(17L))
             },
-            dispatcher = Dispatchers.IO,
+            repository = repository,
+            permissionGranted = { true },
+            ioDispatcher = workerDispatcher,
+            clockEpochMillis = { 1_000L },
+            requestScope = requestScope,
         )
 
-        startScan(coordinator)
-        runCurrent()
-        discoveryEntered.await()
-        assertTrue(coordinator.removeImportedExternal(imported.key))
-        runCurrent()
-        removeEntered.await()
+        try {
+            startScan(coordinator)
+            val scanJob = requireNotNull(coordinator.latestScanJob)
+            scanJob.invokeOnCompletion { scanCompleted.countDown() }
+            assertTrue(
+                "Timed out waiting for discovery entered",
+                discoveryEntered.await(5, TimeUnit.SECONDS),
+            )
+            val olderScanGeneration = generationValue(coordinator, "scanGeneration")
 
-        releaseDiscovery.complete(Unit)
-        discoveryReturned.await()
-        runCurrent()
-        assertFalse(requireNotNull(coordinator.latestScanJob).isCompleted)
+            assertTrue(coordinator.removeImportedExternal(imported.key))
+            val removalJob = requireNotNull(coordinator.latestRemovalJob)
+            removalJob.invokeOnCompletion { removalCompleted.countDown() }
+            assertTrue(
+                "Timed out waiting for removal entered",
+                removeEntered.await(5, TimeUnit.SECONDS),
+            )
+            assertTrue(generationValue(coordinator, "scanGeneration") > olderScanGeneration)
+            assertEquals(LocalRemovalState.Removing(imported.key), coordinator.removalState)
 
-        releaseRemove.countDown()
-        requireNotNull(coordinator.latestRemovalJob).join()
-        requireNotNull(coordinator.latestScanJob).join()
-        advanceUntilIdle()
+            releaseDiscovery.countDown()
+            assertTrue(
+                "Timed out waiting for discovery returned",
+                discoveryReturned.await(5, TimeUnit.SECONDS),
+            )
+            assertTrue(
+                "Timed out waiting for fenced scan completion",
+                scanCompleted.await(5, TimeUnit.SECONDS),
+            )
+            assertFalse(removalJob.isCompleted)
+            assertTrue(repository.appliedReconciliations.isEmpty())
+            assertNull(coordinator.activeScanSnapshot)
 
-        assertFalse(imported.key in repository.state.importedAssets)
-        assertTrue(repository.appliedReconciliations.isEmpty())
-        assertNull(coordinator.activeScanSnapshot)
+            releaseRemove.countDown()
+            assertTrue(
+                "Timed out waiting for release/remove completion",
+                removalCompleted.await(5, TimeUnit.SECONDS),
+            )
+
+            assertFalse(imported.key in repository.state.importedAssets)
+            assertEquals(LocalRemovalState.Success(imported.key), coordinator.removalState)
+            assertTrue(repository.appliedReconciliations.isEmpty())
+            assertNull(coordinator.activeScanSnapshot)
+        } finally {
+            releaseDiscovery.countDown()
+            releaseRemove.countDown()
+            requestJob.cancel()
+            workerDispatcher.close()
+        }
     }
 
     @Test
