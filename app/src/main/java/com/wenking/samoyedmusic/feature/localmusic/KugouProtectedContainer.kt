@@ -75,7 +75,9 @@ internal fun probeKugouProtectedContainer(
     sourceLength: Long?,
 ): ProtectedContainerProbeResult {
     val candidateKind = protectedContainerCandidateKind(displayName)
-        ?: return ProtectedContainerProbeResult.NotProtected
+    if (displayName != null && candidateKind == null) {
+        return ProtectedContainerProbeResult.NotProtected
+    }
     val family = when {
         headerPrefix.startsWith(KGM_MAGIC_BYTES) -> ProtectedContainerFamily.Kgm
         headerPrefix.startsWith(VPR_MAGIC_BYTES) -> ProtectedContainerFamily.Vpr
@@ -102,7 +104,8 @@ internal fun probeKugouProtectedContainer(
     }
 
     val capability = when {
-        family == ProtectedContainerFamily.Vpr || candidateKind != ProtectedContainerCandidateKind.Kgm ->
+        family == ProtectedContainerFamily.Vpr ||
+            candidateKind != null && candidateKind != ProtectedContainerCandidateKind.Kgm ->
             ProtectedContainerCapability.RecognizedButNotEnabled
         cryptoVersion == 3L && cryptoSlot == 1L ->
             ProtectedContainerCapability.SupportedV3Slot1

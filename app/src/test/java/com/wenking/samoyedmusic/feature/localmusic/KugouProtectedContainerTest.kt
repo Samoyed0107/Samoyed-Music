@@ -8,6 +8,18 @@ import org.junit.Test
 
 class KugouProtectedContainerTest {
     @Test
+    fun playbackProbeUsesHeaderTruthWithoutDisplayName() {
+        val result = probeKugouProtectedContainer(
+            displayName = null,
+            headerPrefix = syntheticHeader(),
+            sourceLength = 4_096L,
+        ) as ProtectedContainerProbeResult.KugouProtected
+
+        assertEquals(ProtectedContainerFamily.Kgm, result.descriptor.family)
+        assertEquals(ProtectedContainerCapability.SupportedV3Slot1, result.descriptor.capability)
+    }
+
+    @Test
     fun realSampleDescriptorMapsToSupportedKgmV3Slot1() {
         val header = syntheticHeader(
             magic = KGM_MAGIC,

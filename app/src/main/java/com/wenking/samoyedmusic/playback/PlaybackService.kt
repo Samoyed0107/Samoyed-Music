@@ -5,8 +5,11 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -19,6 +22,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+
+@UnstableApi
+internal fun createPlaybackMediaSourceFactory(
+    defaultDataSourceFactory: DataSource.Factory,
+    registry: DeferredRemoteMediaSourceRegistry,
+    explicitlyUnsupportedProtectedVariant: (android.net.Uri) -> Boolean = { false },
+): MediaSource.Factory = DeferredRemoteMediaSourceFactory(
+    delegate = DefaultMediaSourceFactory(
+        LocalPlaybackDataSourceFactory(
+            delegate = defaultDataSourceFactory,
+            explicitlyUnsupportedProtectedVariant = explicitlyUnsupportedProtectedVariant,
+        ),
+    ),
+    registry = registry,
+)
 
 internal data class PlaybackAudioPolicy(val playWithOtherApps: Boolean) {
     val handleAudioFocus: Boolean get() = !playWithOtherApps
@@ -146,10 +164,10 @@ class PlaybackService : MediaSessionService() {
 
         val audioPolicy = PlaybackAudioPolicy.Default
         val remoteMaterializationRegistry = DeferredRemoteMediaSourceRegistry()
-        val defaultMediaSourceFactory = DefaultMediaSourceFactory(this)
-        val mediaSourceFactory = DeferredRemoteMediaSourceFactory(
-            delegate = defaultMediaSourceFactory,
+        val mediaSourceFactory = createPlaybackMediaSourceFactory(
+            defaultDataSourceFactory = DefaultDataSource.Factory(this),
             registry = remoteMaterializationRegistry,
+            explicitlyUnsupportedProtectedVariant = contentResolver::isExplicitlyUnsupportedKgmPlaybackVariant,
         )
         val servicePlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
