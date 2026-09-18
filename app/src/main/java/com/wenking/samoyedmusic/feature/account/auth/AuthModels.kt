@@ -1,0 +1,351 @@
+package com.wenking.samoyedmusic.feature.account.auth
+
+import java.math.BigInteger
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+enum class AccountProvider {
+    KUGOU,
+}
+
+data class AccountIdentity(
+    val provider: AccountProvider,
+    val nativeUserId: String,
+) {
+    init {
+        require(nativeUserId.isNotBlank()) { "Provider user id must be nonblank." }
+    }
+}
+
+data class InstallDeviceIdentity(
+    val installationId: String,
+    val providerSeed: String,
+    val mid: String,
+    val uuid: String,
+    val deviceCode: String,
+    val dfid: String? = null,
+) {
+    init {
+        require(installationId.isNotBlank())
+        require(providerSeed.isNotBlank())
+        require(mid.isNotBlank())
+        require(uuid.isNotBlank())
+        require(deviceCode.isNotBlank())
+        require(dfid == null || dfid.isNotBlank())
+    }
+
+    fun authenticatedDeviceContext(): AuthenticatedDeviceContext = AuthenticatedDeviceContext(
+        mid = mid,
+        uuid = uuid,
+        dfid = dfid,
+        deviceCode = deviceCode,
+    )
+}
+
+class InstallDeviceIdentityFactory(
+    private val randomId: () -> String = { UUID.randomUUID().toString() },
+    private val deviceCode: () -> String = { "android" },
+    private val midFromProviderSeed: (String) -> String = ::kugouMidFromProviderSeed,
+) {
+    fun create(): InstallDeviceIdentity {
+        val installationId = randomId().requireIdentityPart("installation id")
+        val providerSeed = randomId().requireIdentityPart("provider seed")
+        return InstallDeviceIdentity(
+            installationId = installationId,
+            providerSeed = providerSeed,
+            mid = midFromProviderSeed(providerSeed).requireIdentityPart("MID"),
+            uuid = randomId().requireIdentityPart("provider UUID"),
+            deviceCode = deviceCode().requireIdentityPart("device code"),
+        )
+    }
+}
+
+internal fun kugouMidFromProviderSeed(providerSeed: String): String {
+    val digest = MessageDigest.getInstance("MD5")
+        .digest(providerSeed.toByteArray(StandardCharsets.UTF_8))
+    return BigInteger(1, digest).toString(10)
+}
+
+private fun String.requireIdentityPart(name: String): String = trim().also {
+    require(it.isNotEmpty()) { "$name must be nonblank." }
+}
+
+interface InstallDeviceIdentityStore {
+    val processAuthorityKey: String
+        get() = "store-instance:${System.identityHashCode(this)}"
+
+    fun load(): InstallDeviceIdentity?
+    fun replace(identity: InstallDeviceIdentity)
+
+    /**
+     * Process-local atomic authority for the first durable installation identity. Android storage
+     * overrides this with a file-path keyed process lock so separate store instances converge too.
+     */
+    fun getOrCreateAtomically(create: () -> InstallDeviceIdentity): InstallDeviceIdentity =
+        synchronized(InstallDeviceIdentityProcessAuthority.lockFor(processAuthorityKey)) {
+            load() ?: create().also(::replace)
+        }
+
+    fun updateAtomically(update: (InstallDeviceIdentity?) -> InstallDeviceIdentity): InstallDeviceIdentity =
+        synchronized(InstallDeviceIdentityProcessAuthority.lockFor(processAuthorityKey)) {
+            update(load()).also(::replace)
+        }
+}
+
+private object InstallDeviceIdentityProcessAuthority {
+    private val locks = ConcurrentHashMap<String, Any>()
+
+    fun lockFor(key: String): Any = locks.computeIfAbsent(key) { Any() }
+}
+
+class InstallDeviceIdentityOwner(
+    private val store: InstallDeviceIdentityStore,
+    private val factory: InstallDeviceIdentityFactory,
+) {
+    fun getOrCreate(): InstallDeviceIdentity = store.getOrCreateAtomically(factory::create)
+
+    fun updateDfid(dfid: String): InstallDeviceIdentity {
+        val normalized = dfid.trim().also { require(it.isNotEmpty()) { "dfid must be nonblank." } }
+        return store.updateAtomically { current ->
+            (current ?: factory.create()).copy(dfid = normalized)
+        }
+    }
+}
+
+data class AccountCredentialEnvelope(
+    val accountIdentity: AccountIdentity,
+    val token: String,
+    val vipToken: String? = null,
+    val protocolProfile: String = "kugou-standard-android",
+    val credentialVersion: Long,
+) {
+    init {
+        require(token.isNotBlank()) { "Account token must be nonblank." }
+        require(vipToken == null || vipToken.isNotBlank())
+        require(protocolProfile.isNotBlank())
+        require(credentialVersion >= 0L)
+    }
+}
+
+interface AccountCredentialStore {
+    fun load(): AccountCredentialEnvelope?
+    fun replace(envelope: AccountCredentialEnvelope)
+    fun clear()
+}
+
+@JvmInline
+value class SessionGeneration(val value: Long)
+
+class SessionGenerationAuthority(initialValue: Long = 0L) {
+    private val generation = AtomicLong(initialValue)
+
+    fun current(): SessionGeneration = SessionGeneration(generation.get())
+
+    fun advance(): SessionGeneration = SessionGeneration(generation.incrementAndGet())
+
+    fun isCurrent(candidate: SessionGeneration): Boolean = candidate.value == generation.get()
+}
+
+data class AuthenticatedDeviceContext(
+    val mid: String,
+    val uuid: String,
+    val dfid: String?,
+    val deviceCode: String,
+)
+
+fun interface AuthenticatedRequestExecutor {
+    suspend fun execute(request: AuthenticatedRequest): AuthenticatedResponse
+}
+
+@JvmInline
+value class AuthenticatedRequestPurpose(val value: String) {
+    init {
+        require(value.isNotBlank()) { "Authenticated request purpose must be nonblank." }
+    }
+}
+
+data class AuthenticatedRequest(
+    val purpose: AuthenticatedRequestPurpose,
+    val endpoint: String,
+    val method: String = "GET",
+    val query: Map<String, String> = emptyMap(),
+    val body: String? = null,
+)
+
+data class AuthenticatedResponse(
+    val statusCode: Int,
+    val body: String,
+)
+
+const val AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS = 409
+
+data class AuthenticatedRequestContext(
+    val accountIdentity: AccountIdentity,
+    val sessionGeneration: SessionGeneration,
+    val provider: AccountProvider,
+    val deviceContext: AuthenticatedDeviceContext,
+    val executor: AuthenticatedRequestExecutor,
+)
+
+sealed interface AuthFailure {
+    data object Network : AuthFailure
+    data object Timeout : AuthFailure
+    data object RateLimited : AuthFailure
+    data object InvalidResponse : AuthFailure
+    data class ProviderFailure(val code: Int?, val message: String?) : AuthFailure
+    data object InvalidCredentials : AuthFailure
+    data object ChallengeExpired : AuthFailure
+    data class RiskVerificationRequired(val eventId: String? = null) : AuthFailure
+    data class DeviceValidationRequired(val eventId: String? = null) : AuthFailure
+    data object SessionExpired : AuthFailure
+    data object ReAuthRequired : AuthFailure
+    data object SecureValidationUnavailable : AuthFailure
+    data object ProviderSessionRevoked : AuthFailure
+    data object RemoteDeviceKick : AuthFailure
+    data object AccessDenied : AuthFailure
+    data object AccountIdentityMismatch : AuthFailure
+}
+
+sealed interface ProviderSessionInvalidation {
+    data object Revoked : ProviderSessionInvalidation
+    data object RemoteDeviceKick : ProviderSessionInvalidation
+}
+
+sealed interface AuthGatewayResult<out T> {
+    data class Success<T>(val value: T) : AuthGatewayResult<T>
+    data class Failure(val error: AuthFailure) : AuthGatewayResult<Nothing>
+}
+
+enum class QrChallengeStatus {
+    Waiting,
+    ScannedAwaitingConfirmation,
+    Expired,
+    Authorized,
+}
+
+data class QrLoginChallenge(
+    val key: String,
+    val qrPayload: String? = null,
+    val authorityEpoch: Long = 0L,
+) {
+    init {
+        require(key.isNotBlank())
+        require(authorityEpoch >= 0L)
+    }
+}
+
+internal enum class AuthCommitKind {
+    RestoreValidation,
+    NewLogin,
+    QrAuthorization,
+}
+
+internal fun interface AuthCommitProbe {
+    fun beforeCommit(kind: AuthCommitKind, candidateIdentity: AccountIdentity?)
+
+    companion object {
+        val None = AuthCommitProbe { _, _ -> }
+    }
+}
+
+sealed interface QrPollResult {
+    data object Waiting : QrPollResult
+    data object ScannedAwaitingConfirmation : QrPollResult
+    data object Expired : QrPollResult
+    data class Authorized(val credential: AccountCredentialEnvelope) : QrPollResult
+}
+
+data class SmsSendReceipt(
+    val resendAfterSeconds: Int? = null,
+) {
+    init {
+        require(resendAfterSeconds == null || resendAfterSeconds >= 0)
+    }
+}
+
+@JvmInline
+value class MainlandChinaPhone private constructor(val digits: String) {
+    companion object {
+        fun parse(value: String): MainlandChinaPhone? {
+            val normalized = value.filter(Char::isDigit)
+            return normalized.takeIf {
+                it.length == 11 && it[0] == '1' && it[1] in '3'..'9'
+            }?.let(::MainlandChinaPhone)
+        }
+    }
+}
+
+data class DeviceRegistrationResult(val dfid: String) {
+    init {
+        require(dfid.isNotBlank())
+    }
+}
+
+interface SecureSessionValidator {
+    val isConfiguredByEvidence: Boolean
+
+    suspend fun validate(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope>
+
+    data object Unavailable : SecureSessionValidator {
+        override val isConfiguredByEvidence: Boolean = false
+
+        override suspend fun validate(
+            credential: AccountCredentialEnvelope,
+            device: InstallDeviceIdentity,
+        ): AuthGatewayResult<AccountCredentialEnvelope> =
+            AuthGatewayResult.Failure(AuthFailure.SecureValidationUnavailable)
+    }
+}
+
+interface AuthProviderGateway {
+    suspend fun registerDevice(
+        device: InstallDeviceIdentity,
+        credential: AccountCredentialEnvelope? = null,
+    ): AuthGatewayResult<DeviceRegistrationResult>
+
+    suspend fun createQrChallenge(device: InstallDeviceIdentity): AuthGatewayResult<QrLoginChallenge>
+
+    suspend fun pollQrChallenge(
+        challenge: QrLoginChallenge,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<QrPollResult>
+
+    suspend fun sendSmsCode(
+        phone: MainlandChinaPhone,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<SmsSendReceipt>
+
+    suspend fun loginBySms(
+        phone: MainlandChinaPhone,
+        verificationCode: String,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope>
+
+    fun authenticatedExecutor(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthenticatedRequestExecutor =
+        AuthenticatedRequestExecutor {
+            AuthenticatedResponse(501, "No accepted authenticated request policy is configured for this provider.")
+        }
+
+    fun cancelActiveRequests() = Unit
+}
+
+sealed interface ProductionAuthState {
+    data object LoggedOut : ProductionAuthState
+    data class Restoring(val accountIdentity: AccountIdentity) : ProductionAuthState
+    data class Validating(val accountIdentity: AccountIdentity) : ProductionAuthState
+    data class LoggedIn(val context: AuthenticatedRequestContext) : ProductionAuthState
+    data class ValidationUnavailable(val accountIdentity: AccountIdentity, val error: AuthFailure) : ProductionAuthState
+    data class ReAuthRequired(val accountIdentity: AccountIdentity?, val error: AuthFailure) : ProductionAuthState
+    data class RiskVerificationRequired(val accountIdentity: AccountIdentity?, val error: AuthFailure) : ProductionAuthState
+    data class DeviceValidationRequired(val accountIdentity: AccountIdentity?, val error: AuthFailure) : ProductionAuthState
+    data class Error(val error: AuthFailure) : ProductionAuthState
+}

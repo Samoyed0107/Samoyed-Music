@@ -1,0 +1,922 @@
+package com.wenking.samoyedmusic.feature.account.auth
+
+import java.io.File
+import com.google.gson.Gson
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AuthDomainContractTest {
+    @Test
+    fun storedCredential_withoutAcceptedSecureValidator_requiresReauth_withoutNetworkOrCredentialDeletion() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "durable-token",
+            credentialVersion = 1,
+        )
+        val store = MemoryCredentialStore(credential)
+        val validator = RecordingSecureSessionValidator(configured = false)
+        val gateway = CancelRecordingGateway()
+        val controller = productionController(
+            credentials = store,
+            gateway = gateway,
+            secureSessionValidator = validator,
+        )
+
+        controller.restore()
+
+        val state = controller.state as ProductionAuthState.ReAuthRequired
+        assertEquals(AuthFailure.SecureValidationUnavailable, state.error)
+        assertEquals(credential, store.load())
+        assertEquals(0, validator.validateCalls)
+        assertFalse(controller.state is ProductionAuthState.LoggedIn)
+    }
+
+    @Test
+    fun unavailableRestore_thenExplicitLogout_clearsCredential() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "durable-token",
+            credentialVersion = 1,
+        )
+        val store = MemoryCredentialStore(credential)
+        val controller = productionController(store, CancelRecordingGateway())
+
+        controller.restore()
+        assertEquals(credential, store.load())
+        controller.logout()
+
+        assertNull(store.load())
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+    }
+
+    @Test
+    fun unavailableRestore_thenInteractiveLogin_replacesStoredCredential_andPublishesNewGeneration() = runTest {
+        val previous = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "previous-user"),
+            token = "previous-token",
+            credentialVersion = 7,
+        )
+        val store = MemoryCredentialStore(previous)
+        val controller = productionController(store, LoginByPhoneGateway())
+
+        controller.restore()
+        val generationBeforeLogin = controller.sessionGeneration
+        val result = controller.loginBySms(
+            requireNotNull(MainlandChinaPhone.parse("13800138000")),
+            "123456",
+        )
+
+        assertTrue(result is AuthGatewayResult.Success)
+        assertEquals("user-a", store.load()!!.accountIdentity.nativeUserId)
+        assertEquals("token-a", store.load()!!.token)
+        val loggedIn = controller.state as ProductionAuthState.LoggedIn
+        assertEquals("user-a", loggedIn.context.accountIdentity.nativeUserId)
+        assertTrue(loggedIn.context.sessionGeneration.value > generationBeforeLogin.value)
+    }
+
+    @Test
+    fun unavailableRestore_invalidatesPreviouslyIssuedAuthenticatedContext_withoutDeletingCredential() = runTest {
+        val store = MemoryCredentialStore()
+        val controller = productionController(store, LoginByPhoneGateway())
+        val phone = requireNotNull(MainlandChinaPhone.parse("13800138000"))
+
+        controller.loginBySms(phone, "123456")
+        val previousContext = (controller.state as ProductionAuthState.LoggedIn).context
+        val durableCredential = requireNotNull(store.load())
+
+        controller.restore()
+
+        val state = controller.state as ProductionAuthState.ReAuthRequired
+        assertEquals(AuthFailure.SecureValidationUnavailable, state.error)
+        assertEquals(durableCredential, store.load())
+        val staleResponse = previousContext.executor.execute(
+            AuthenticatedRequest(
+                purpose = AuthenticatedRequestPurpose("previous-session"),
+                endpoint = "https://example.invalid/previous-session",
+            ),
+        )
+        assertEquals(AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS, staleResponse.statusCode)
+    }
+
+    @Test
+    fun encryptedCredentialStore_failedReplacement_preservesPreviousCompleteEnvelope() {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "user-a")
+        val original = AccountCredentialEnvelope(identity, "old-token", credentialVersion = 1)
+        val replacement = AccountCredentialEnvelope(identity, "new-token", credentialVersion = 2)
+        val blobStore = FailureAtomicBlobStore()
+        val store = EncryptedAccountCredentialStore(blobStore, PrefixCredentialCipher(), Gson())
+        store.replace(original)
+        blobStore.failNextReplace = true
+
+        val failure = runCatching { store.replace(replacement) }.exceptionOrNull()
+
+        assertTrue(failure != null)
+        assertEquals(original, store.load())
+    }
+
+    @Test
+    fun corruptOrUndecryptableCredentialEnvelope_loadsAsAbsent_andCannotRestoreLoggedIn() = runTest {
+        val blobStore = MemoryCredentialBlobStore("corrupt")
+        val store = EncryptedAccountCredentialStore(blobStore, ThrowingCredentialCipher(), Gson())
+        val controller = productionController(store, FakeGateway())
+
+        controller.restore()
+
+        assertNull(store.load())
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+    }
+
+    @Test
+    fun durableCredentialSerialization_containsOnlyAccountCredentialFields_notChallengesPhoneOrCode() {
+        val blobStore = MemoryCredentialBlobStore()
+        val cipher = RecordingCredentialCipher()
+        val store = EncryptedAccountCredentialStore(blobStore, cipher, Gson())
+        store.replace(
+            AccountCredentialEnvelope(
+                AccountIdentity(AccountProvider.KUGOU, "42"),
+                token = "secret-token",
+                credentialVersion = 1,
+            ),
+        )
+
+        val plaintext = requireNotNull(cipher.lastPlaintext)
+        assertTrue("secret-token" in plaintext)
+        listOf("qrcode", "verificationCode", "mobile", "phone", "nickname", "avatar").forEach {
+            assertFalse(plaintext.contains(it, ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun twoOwners_concurrentlyCreatingSameEmptyInstallStore_observeOneCanonicalIdentity() = runTest {
+        val backing = AtomicReference<InstallDeviceIdentity?>(null)
+        val firstNullLoadBarrier = CountDownLatch(2)
+        val storeA = RaceAmplifyingInstallStore(backing, firstNullLoadBarrier, "shared-install-store")
+        val storeB = RaceAmplifyingInstallStore(backing, firstNullLoadBarrier, "shared-install-store")
+        val ownerA = InstallDeviceIdentityOwner(
+            storeA,
+            InstallDeviceIdentityFactory(
+                randomId = sequenceOf("install-a", "seed-a", "uuid-a").iterator()::next,
+                deviceCode = { "android-test" },
+                midFromProviderSeed = { "mid-a" },
+            ),
+        )
+        val ownerB = InstallDeviceIdentityOwner(
+            storeB,
+            InstallDeviceIdentityFactory(
+                randomId = sequenceOf("install-b", "seed-b", "uuid-b").iterator()::next,
+                deviceCode = { "android-test" },
+                midFromProviderSeed = { "mid-b" },
+            ),
+        )
+
+        val a = async(Dispatchers.Default) { ownerA.getOrCreate() }
+        val b = async(Dispatchers.Default) { ownerB.getOrCreate() }
+        val first = a.await()
+        val second = b.await()
+
+        assertEquals(first, second)
+        assertEquals(first, backing.get())
+    }
+
+    @Test
+    fun validationAtCommitBoundary_thenLogoutCompletes_lateValidationCannotResurrectSession() = runTest {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "user-a")
+        val original = AccountCredentialEnvelope(identity, "old-token", credentialVersion = 1)
+        val store = MemoryCredentialStore(original)
+        val probe = BlockingAuthCommitProbe(AuthCommitKind.RestoreValidation)
+        val controller = productionController(
+            credentials = store,
+            gateway = FakeGateway(validate = {
+                AuthGatewayResult.Success(it.copy(token = "rotated-token", credentialVersion = 2))
+            }),
+            commitProbe = probe,
+        )
+
+        val validation = async(Dispatchers.Default) { controller.restore() }
+        probe.awaitReached()
+        controller.logout()
+        probe.release()
+        validation.await()
+
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+        assertNull(store.load())
+    }
+
+    @Test
+    fun loginAAtCommitBoundary_loginBWins_lateACannotOverwriteB() = runTest {
+        val probe = BlockingAuthCommitProbe(AuthCommitKind.NewLogin, blockedIdentity = "user-a")
+        val gateway = LoginByPhoneGateway()
+        val store = MemoryCredentialStore()
+        val controller = productionController(store, gateway, commitProbe = probe)
+        val phoneA = requireNotNull(MainlandChinaPhone.parse("13800138000"))
+        val phoneB = requireNotNull(MainlandChinaPhone.parse("13900139000"))
+
+        val loginA = async(Dispatchers.Default) { controller.loginBySms(phoneA, "111111") }
+        probe.awaitReached()
+        val loginB = controller.loginBySms(phoneB, "222222")
+        assertTrue(loginB is AuthGatewayResult.Success)
+        probe.release()
+        loginA.await()
+
+        val loggedIn = controller.state as ProductionAuthState.LoggedIn
+        assertEquals("user-b", loggedIn.context.accountIdentity.nativeUserId)
+        assertEquals("token-b", store.load()!!.token)
+    }
+
+    @Test
+    fun qrAuthorizedAtCommitBoundary_thenLogout_cannotRelogin() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-a"),
+            "token-a",
+            credentialVersion = 1,
+        )
+        val probe = BlockingAuthCommitProbe(AuthCommitKind.QrAuthorization)
+        val gateway = QrGateway(credential)
+        val store = MemoryCredentialStore()
+        val controller = productionController(store, gateway, commitProbe = probe)
+        val challenge = (controller.createQrChallenge() as AuthGatewayResult.Success).value
+
+        val poll = async(Dispatchers.Default) { controller.pollQrChallenge(challenge) }
+        probe.awaitReached()
+        controller.logout()
+        probe.release()
+        poll.await()
+
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+        assertNull(store.load())
+    }
+
+    @Test
+    fun providerInvalidationAtValidationCommitBoundary_staleRefreshCannotResurrect() = runTest {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "user-a")
+        val original = AccountCredentialEnvelope(identity, "old-token", credentialVersion = 1)
+        val store = MemoryCredentialStore(original)
+        val probe = BlockingAuthCommitProbe(AuthCommitKind.RestoreValidation)
+        val controller = productionController(
+            credentials = store,
+            gateway = FakeGateway(validate = {
+                AuthGatewayResult.Success(it.copy(token = "rotated", credentialVersion = 2))
+            }),
+            commitProbe = probe,
+        )
+
+        val validation = async(Dispatchers.Default) { controller.restore() }
+        probe.awaitReached()
+        controller.invalidateProviderSession(ProviderSessionInvalidation.Revoked)
+        probe.release()
+        validation.await()
+
+        val state = controller.state as ProductionAuthState.ReAuthRequired
+        assertEquals(AuthFailure.ProviderSessionRevoked, state.error)
+        assertNull(store.load())
+    }
+
+    @Test
+    fun pollA_thenCreateB_thenAuthorizedA_isIgnored_andAuthorizedBMayCommit() = runTest {
+        val credentialA = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-a"),
+            "token-a",
+            credentialVersion = 1,
+        )
+        val credentialB = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-b"),
+            "token-b",
+            credentialVersion = 1,
+        )
+        val gateway = RefreshingQrGateway(credentialA, credentialB)
+        val store = MemoryCredentialStore()
+        val controller = productionController(store, gateway)
+        val challengeA = (controller.createQrChallenge() as AuthGatewayResult.Success).value
+        val pollA = async(Dispatchers.Default) { controller.pollQrChallenge(challengeA) }
+        gateway.awaitPollAStarted()
+        val challengeB = (controller.createQrChallenge() as AuthGatewayResult.Success).value
+
+        gateway.releasePollA()
+        val staleA = pollA.await()
+        assertTrue(staleA is AuthGatewayResult.Failure)
+        assertNull(store.load())
+
+        val acceptedB = controller.pollQrChallenge(challengeB)
+        assertTrue(acceptedB is AuthGatewayResult.Success)
+        assertEquals("token-b", store.load()!!.token)
+    }
+    @Test
+    fun authPersistence_usesNoBackupAtomicFiles_notAutoBackedSharedPreferences() {
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/account/auth/AndroidAuthStores.kt").readText()
+
+        assertTrue(source.contains("noBackupFilesDir"))
+        assertTrue(source.contains("AtomicFile"))
+        assertFalse(source.contains("getSharedPreferences"))
+    }
+
+    @Test
+    fun installIdentity_survivesStoreReload_dfidRegistration_andAccountChanges() {
+        val store = MemoryInstallStore()
+        val firstOwner = InstallDeviceIdentityOwner(
+            store = store,
+            factory = InstallDeviceIdentityFactory(
+                randomId = sequenceOf("install-1", "seed-1", "uuid-1").iterator()::next,
+                deviceCode = { "android-test" },
+                midFromProviderSeed = { "mid-1" },
+            ),
+        )
+
+        val first = firstOwner.getOrCreate()
+        val registered = firstOwner.updateDfid("dfid-1")
+        val reloaded = InstallDeviceIdentityOwner(
+            store,
+            InstallDeviceIdentityFactory(
+                randomId = { error("factory must not run after persistence") },
+                deviceCode = { error("device code must not be read after persistence") },
+            ),
+        ).getOrCreate()
+
+        assertEquals(first.copy(dfid = "dfid-1"), registered)
+        assertEquals(registered, reloaded)
+        assertEquals("install-1", reloaded.installationId)
+        assertEquals("mid-1", reloaded.mid)
+        assertEquals("uuid-1", reloaded.uuid)
+    }
+
+    @Test
+    fun defaultKugouMid_isStableDecimalDigestOfDurableProviderSeed() {
+        val first = kugouMidFromProviderSeed("seed-1")
+        val second = kugouMidFromProviderSeed("seed-1")
+
+        assertEquals(first, second)
+        assertTrue(first.isNotBlank())
+        assertTrue(first.all(Char::isDigit))
+        assertFalse(first == "seed-1")
+    }
+
+    @Test
+    fun credentialRotation_preservesCanonicalAccountIdentity_andAdvancesGeneration() {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "user-42")
+        val store = MemoryCredentialStore(
+            AccountCredentialEnvelope(identity, token = "old", credentialVersion = 1),
+        )
+        val generation = SessionGenerationAuthority()
+
+        val first = generation.advance()
+        store.replace(AccountCredentialEnvelope(identity, token = "new", credentialVersion = 2))
+        val second = generation.advance()
+
+        assertEquals(identity, store.load()!!.accountIdentity)
+        assertEquals("new", store.load()!!.token)
+        assertTrue(second.value > first.value)
+        assertFalse(generation.isCurrent(first))
+        assertTrue(generation.isCurrent(second))
+    }
+
+    @Test
+    fun restore_neverPublishesLoggedInBeforeProviderValidation() = runTest {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "user-42")
+        val credential = AccountCredentialEnvelope(identity, "token", credentialVersion = 1)
+        val validation = CompletableDeferred<AuthGatewayResult<AccountCredentialEnvelope>>()
+        val controller = productionController(
+            credentials = MemoryCredentialStore(credential),
+            gateway = FakeGateway(validate = { validation.await() }),
+        )
+
+        val restore = async(start = CoroutineStart.UNDISPATCHED) { controller.restore() }
+
+        assertTrue(controller.state is ProductionAuthState.Validating)
+        assertFalse(controller.state is ProductionAuthState.LoggedIn)
+        validation.complete(AuthGatewayResult.Success(credential.copy(token = "rotated", credentialVersion = 2)))
+        restore.await()
+
+        val loggedIn = controller.state as ProductionAuthState.LoggedIn
+        assertEquals(identity, loggedIn.context.accountIdentity)
+        assertEquals("rotated", controller.credentialSnapshotForTesting()!!.token)
+    }
+
+    @Test
+    fun temporaryValidationFailure_preservesCredential_andPublishesUnavailable() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "token",
+            credentialVersion = 1,
+        )
+        val store = MemoryCredentialStore(credential)
+        val controller = productionController(
+            credentials = store,
+            gateway = FakeGateway(validate = { AuthGatewayResult.Failure(AuthFailure.Network) }),
+        )
+
+        controller.restore()
+
+        assertTrue(controller.state is ProductionAuthState.ValidationUnavailable)
+        assertEquals(credential, store.load())
+    }
+
+    @Test
+    fun providerExpiryAndRisk_haveDistinctCredentialSemantics() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "token",
+            credentialVersion = 1,
+        )
+        val expiredStore = MemoryCredentialStore(credential)
+        val expired = productionController(
+            credentials = expiredStore,
+            gateway = FakeGateway(validate = { AuthGatewayResult.Failure(AuthFailure.SessionExpired) }),
+        )
+        expired.restore()
+
+        assertTrue(expired.state is ProductionAuthState.ReAuthRequired)
+        assertNull(expiredStore.load())
+
+        val riskStore = MemoryCredentialStore(credential)
+        val risk = productionController(
+            credentials = riskStore,
+            gateway = FakeGateway(validate = { AuthGatewayResult.Failure(AuthFailure.RiskVerificationRequired("event-1")) }),
+        )
+        risk.restore()
+
+        assertTrue(risk.state is ProductionAuthState.RiskVerificationRequired)
+        assertEquals(credential, riskStore.load())
+    }
+
+    @Test
+    fun identityMismatch_failsClosed_andClearsCredential() = runTest {
+        val original = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-a"),
+            token = "token-a",
+            credentialVersion = 1,
+        )
+        val store = MemoryCredentialStore(original)
+        val controller = productionController(
+            credentials = store,
+            gateway = FakeGateway(
+                validate = {
+                    AuthGatewayResult.Success(
+                        AccountCredentialEnvelope(
+                            AccountIdentity(AccountProvider.KUGOU, "user-b"),
+                            token = "token-b",
+                            credentialVersion = 2,
+                        ),
+                    )
+                },
+            ),
+        )
+
+        controller.restore()
+
+        assertTrue(controller.state is ProductionAuthState.ReAuthRequired)
+        assertNull(store.load())
+    }
+
+    @Test
+    fun logout_isLocal_preservesInstallIdentity_andRejectsStaleValidation() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "token",
+            credentialVersion = 1,
+        )
+        val validation = CompletableDeferred<AuthGatewayResult<AccountCredentialEnvelope>>()
+        val credentialStore = MemoryCredentialStore(credential)
+        val installStore = MemoryInstallStore()
+        val installOwner = InstallDeviceIdentityOwner(
+            installStore,
+            InstallDeviceIdentityFactory(
+                randomId = sequenceOf("install-1", "seed-1", "uuid-1").iterator()::next,
+                deviceCode = { "android-test" },
+                midFromProviderSeed = { "mid-1" },
+            ),
+        )
+        val originalDevice = installOwner.getOrCreate()
+        val gateway = FakeGateway(validate = { validation.await() })
+        val controller = ProductionAuthController(
+            installIdentityOwner = installOwner,
+            credentialStore = credentialStore,
+            gateway = gateway,
+            secureSessionValidator = gateway,
+        )
+
+        val restore = async(start = CoroutineStart.UNDISPATCHED) { controller.restore() }
+        val generationBeforeLogout = controller.sessionGeneration
+        controller.logout()
+        validation.complete(AuthGatewayResult.Success(credential.copy(token = "stale", credentialVersion = 2)))
+        restore.await()
+
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+        assertNull(credentialStore.load())
+        assertEquals(originalDevice, installStore.load())
+        assertTrue(controller.sessionGeneration.value > generationBeforeLogout.value)
+    }
+
+    @Test
+    fun logout_cancelsActiveAuthTransportWork() {
+        val gateway = CancelRecordingGateway()
+        val controller = productionController(MemoryCredentialStore(), gateway)
+
+        controller.logout()
+
+        assertEquals(1, gateway.cancelCalls)
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+    }
+
+    @Test
+    fun providerRevocationAndRemoteDeviceKick_areDistinctReauthReasons() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "token",
+            credentialVersion = 1,
+        )
+
+        val revokedStore = MemoryCredentialStore(credential)
+        val revoked = productionController(revokedStore, FakeGateway(validate = { AuthGatewayResult.Success(it) }))
+        revoked.restore()
+        revoked.invalidateProviderSession(ProviderSessionInvalidation.Revoked)
+
+        val revokedState = revoked.state as ProductionAuthState.ReAuthRequired
+        assertEquals(AuthFailure.ProviderSessionRevoked, revokedState.error)
+        assertNull(revokedStore.load())
+
+        val kickedStore = MemoryCredentialStore(credential)
+        val kicked = productionController(kickedStore, FakeGateway(validate = { AuthGatewayResult.Success(it) }))
+        kicked.restore()
+        kicked.invalidateProviderSession(ProviderSessionInvalidation.RemoteDeviceKick)
+
+        val kickedState = kicked.state as ProductionAuthState.ReAuthRequired
+        assertEquals(AuthFailure.RemoteDeviceKick, kickedState.error)
+        assertNull(kickedStore.load())
+    }
+
+    @Test
+    fun smsFailureReturningAfterLogout_cannotOverwriteLoggedOut() = runTest {
+        val smsResult = CompletableDeferred<AuthGatewayResult<SmsSendReceipt>>()
+        val gateway = object : FakeGatewayBase() {
+            override suspend fun sendSmsCode(
+                phone: MainlandChinaPhone,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<SmsSendReceipt> = smsResult.await()
+        }
+        val controller = productionController(MemoryCredentialStore(), gateway)
+        val phone = requireNotNull(MainlandChinaPhone.parse("13800138000"))
+
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { controller.sendSmsCode(phone) }
+        controller.logout()
+        smsResult.complete(AuthGatewayResult.Failure(AuthFailure.Network))
+        pending.await()
+
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+    }
+
+    @Test
+    fun qrChallengeReturningAfterLogout_isRejectedAsStale() = runTest {
+        val qrResult = CompletableDeferred<AuthGatewayResult<QrLoginChallenge>>()
+        val gateway = object : FakeGatewayBase() {
+            override suspend fun createQrChallenge(
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<QrLoginChallenge> = qrResult.await()
+        }
+        val controller = productionController(MemoryCredentialStore(), gateway)
+
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { controller.createQrChallenge() }
+        controller.logout()
+        qrResult.complete(AuthGatewayResult.Success(QrLoginChallenge("stale-key")))
+        val result = pending.await()
+
+        assertEquals(AuthFailure.ReAuthRequired, (result as AuthGatewayResult.Failure).error)
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+    }
+
+    @Test
+    fun authenticatedDownstreamResponseReturningAfterLogout_isRejectedByGenerationGuard() = runTest {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "user-42")
+        val credential = AccountCredentialEnvelope(identity, token = "token", credentialVersion = 1)
+        val downstreamResponse = CompletableDeferred<AuthenticatedResponse>()
+        val gateway = object : FakeGatewayBase(), SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { downstreamResponse.await() }
+        }
+        val controller = productionController(MemoryCredentialStore(credential), gateway)
+        controller.restore()
+        val context = (controller.state as ProductionAuthState.LoggedIn).context
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            context.executor.execute(
+                AuthenticatedRequest(
+                    purpose = AuthenticatedRequestPurpose("downstream-test"),
+                    endpoint = "https://example.invalid/data",
+                ),
+            )
+        }
+
+        controller.logout()
+        downstreamResponse.complete(AuthenticatedResponse(200, "stale-account-data"))
+        val result = pending.await()
+
+        assertEquals(AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS, result.statusCode)
+        assertFalse(result.body.contains("stale-account-data"))
+        assertSame(ProductionAuthState.LoggedOut, controller.state)
+    }
+
+    @Test
+    fun qrChallenge_isTransient_untilProviderAuthorizationThenCredentialBecomesAuthoritative() = runTest {
+        val credentialStore = MemoryCredentialStore()
+        val challenge = QrLoginChallenge("qr-key", "qr-image")
+        val authorizedCredential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "token",
+            credentialVersion = 1,
+        )
+        var pollCount = 0
+        val gateway = object : FakeGatewayBase() {
+            override suspend fun createQrChallenge(device: InstallDeviceIdentity) =
+                AuthGatewayResult.Success(challenge)
+
+            override suspend fun pollQrChallenge(
+                challenge: QrLoginChallenge,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<QrPollResult> = AuthGatewayResult.Success(
+                if (pollCount++ == 0) QrPollResult.Waiting else QrPollResult.Authorized(authorizedCredential),
+            )
+        }
+        val controller = productionController(credentialStore, gateway)
+
+        val authoritativeChallenge = (controller.createQrChallenge() as AuthGatewayResult.Success).value
+        assertEquals(challenge.key, authoritativeChallenge.key)
+        assertEquals(challenge.qrPayload, authoritativeChallenge.qrPayload)
+        assertTrue(authoritativeChallenge.authorityEpoch > 0L)
+        assertNull(credentialStore.load())
+        assertEquals(
+            QrPollResult.Waiting,
+            (controller.pollQrChallenge(authoritativeChallenge) as AuthGatewayResult.Success).value,
+        )
+        assertNull(credentialStore.load())
+        controller.pollQrChallenge(authoritativeChallenge)
+
+        assertEquals(authorizedCredential, credentialStore.load())
+        assertTrue(controller.state is ProductionAuthState.LoggedIn)
+    }
+
+    private fun productionController(
+        credentials: AccountCredentialStore,
+        gateway: AuthProviderGateway,
+        commitProbe: AuthCommitProbe = AuthCommitProbe.None,
+        secureSessionValidator: SecureSessionValidator =
+            (gateway as? SecureSessionValidator) ?: SecureSessionValidator.Unavailable,
+    ): ProductionAuthController {
+        val installStore = MemoryInstallStore()
+        return ProductionAuthController(
+            installIdentityOwner = InstallDeviceIdentityOwner(
+                installStore,
+                InstallDeviceIdentityFactory(
+                    randomId = sequenceOf("install-1", "seed-1", "uuid-1").iterator()::next,
+                    deviceCode = { "android-test" },
+                    midFromProviderSeed = { "mid-1" },
+                ),
+            ),
+            credentialStore = credentials,
+            gateway = gateway,
+            commitProbe = commitProbe,
+            secureSessionValidator = secureSessionValidator,
+        )
+    }
+}
+
+private class RaceAmplifyingInstallStore(
+    private val value: AtomicReference<InstallDeviceIdentity?>,
+    private val firstTwoLoads: CountDownLatch,
+    override val processAuthorityKey: String,
+) : InstallDeviceIdentityStore {
+
+    override fun load(): InstallDeviceIdentity? {
+        val snapshot = value.get()
+        if (snapshot == null && firstTwoLoads.count > 0L) {
+            firstTwoLoads.countDown()
+            firstTwoLoads.await(250, TimeUnit.MILLISECONDS)
+        }
+        return snapshot
+    }
+
+    override fun replace(identity: InstallDeviceIdentity) {
+        value.set(identity)
+    }
+}
+
+private class MemoryCredentialBlobStore(initial: String? = null) : CredentialBlobStore {
+    private var value: String? = initial
+    override fun read(): String? = value
+    override fun replace(value: String) { this.value = value }
+    override fun clear() { value = null }
+}
+
+private class FailureAtomicBlobStore : CredentialBlobStore {
+    private var value: String? = null
+    var failNextReplace: Boolean = false
+
+    override fun read(): String? = value
+
+    override fun replace(value: String) {
+        if (failNextReplace) {
+            failNextReplace = false
+            throw IllegalStateException("simulated atomic replacement failure")
+        }
+        this.value = value
+    }
+
+    override fun clear() { value = null }
+}
+
+private class PrefixCredentialCipher : CredentialEnvelopeCipher {
+    override fun encrypt(plaintext: String): String = "encrypted:$plaintext"
+    override fun decrypt(ciphertext: String): String = ciphertext.removePrefix("encrypted:")
+}
+
+private class ThrowingCredentialCipher : CredentialEnvelopeCipher {
+    override fun encrypt(plaintext: String): String = error("unused")
+    override fun decrypt(ciphertext: String): String = error("simulated keystore/decryption failure")
+}
+
+private class RecordingCredentialCipher : CredentialEnvelopeCipher {
+    var lastPlaintext: String? = null
+    override fun encrypt(plaintext: String): String {
+        lastPlaintext = plaintext
+        return "ciphertext"
+    }
+    override fun decrypt(ciphertext: String): String = error("unused")
+}
+
+private class BlockingAuthCommitProbe(
+    private val kindToBlock: AuthCommitKind,
+    private val blockedIdentity: String? = null,
+) : AuthCommitProbe {
+    private val reached = CountDownLatch(1)
+    private val release = CountDownLatch(1)
+
+    override fun beforeCommit(kind: AuthCommitKind, candidateIdentity: AccountIdentity?) {
+        if (kind != kindToBlock) return
+        if (blockedIdentity != null && candidateIdentity?.nativeUserId != blockedIdentity) return
+        reached.countDown()
+        check(release.await(3, TimeUnit.SECONDS)) { "Timed out waiting to release auth commit probe." }
+    }
+
+    fun awaitReached() {
+        check(reached.await(3, TimeUnit.SECONDS)) { "Auth commit boundary was not reached." }
+    }
+
+    fun release() {
+        release.countDown()
+    }
+}
+
+private class LoginByPhoneGateway : FakeGatewayBase() {
+    override suspend fun loginBySms(
+        phone: MainlandChinaPhone,
+        verificationCode: String,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> {
+        val suffix = if (phone.digits == "13800138000") "a" else "b"
+        return AuthGatewayResult.Success(
+            AccountCredentialEnvelope(
+                AccountIdentity(AccountProvider.KUGOU, "user-$suffix"),
+                token = "token-$suffix",
+                credentialVersion = 1,
+            ),
+        )
+    }
+}
+
+private class QrGateway(
+    private val credential: AccountCredentialEnvelope,
+) : FakeGatewayBase() {
+    override suspend fun createQrChallenge(device: InstallDeviceIdentity): AuthGatewayResult<QrLoginChallenge> =
+        AuthGatewayResult.Success(QrLoginChallenge("qr-a"))
+
+    override suspend fun pollQrChallenge(
+        challenge: QrLoginChallenge,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<QrPollResult> = AuthGatewayResult.Success(QrPollResult.Authorized(credential))
+}
+
+private class RefreshingQrGateway(
+    private val credentialA: AccountCredentialEnvelope,
+    private val credentialB: AccountCredentialEnvelope,
+) : FakeGatewayBase() {
+    private var createCount = 0
+    private val pollAStarted = CountDownLatch(1)
+    private val releasePollA = CountDownLatch(1)
+
+    override suspend fun createQrChallenge(device: InstallDeviceIdentity): AuthGatewayResult<QrLoginChallenge> =
+        AuthGatewayResult.Success(QrLoginChallenge(if (createCount++ == 0) "qr-a" else "qr-b"))
+
+    override suspend fun pollQrChallenge(
+        challenge: QrLoginChallenge,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<QrPollResult> {
+        if (challenge.key == "qr-a") {
+            pollAStarted.countDown()
+            check(releasePollA.await(3, TimeUnit.SECONDS)) { "Timed out waiting to release QR A poll." }
+            return AuthGatewayResult.Success(QrPollResult.Authorized(credentialA))
+        }
+        return AuthGatewayResult.Success(QrPollResult.Authorized(credentialB))
+    }
+
+    fun awaitPollAStarted() {
+        check(pollAStarted.await(3, TimeUnit.SECONDS)) { "QR A poll did not start." }
+    }
+
+    fun releasePollA() {
+        releasePollA.countDown()
+    }
+}
+
+private class MemoryInstallStore : InstallDeviceIdentityStore {
+    private val value = AtomicReference<InstallDeviceIdentity?>(null)
+    override fun load(): InstallDeviceIdentity? = value.get()
+    override fun replace(identity: InstallDeviceIdentity) { value.set(identity) }
+}
+
+private class MemoryCredentialStore(initial: AccountCredentialEnvelope? = null) : AccountCredentialStore {
+    private val value = AtomicReference(initial)
+    override fun load(): AccountCredentialEnvelope? = value.get()
+    override fun replace(envelope: AccountCredentialEnvelope) { value.set(envelope) }
+    override fun clear() { value.set(null) }
+}
+
+private open class FakeGatewayBase : AuthProviderGateway {
+    override suspend fun registerDevice(
+        device: InstallDeviceIdentity,
+        credential: AccountCredentialEnvelope?,
+    ): AuthGatewayResult<DeviceRegistrationResult> = AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+
+    override suspend fun createQrChallenge(device: InstallDeviceIdentity): AuthGatewayResult<QrLoginChallenge> =
+        AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+
+    override suspend fun pollQrChallenge(
+        challenge: QrLoginChallenge,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<QrPollResult> = AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+
+    override suspend fun sendSmsCode(
+        phone: MainlandChinaPhone,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<SmsSendReceipt> = AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+
+    override suspend fun loginBySms(
+        phone: MainlandChinaPhone,
+        verificationCode: String,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+}
+
+private class FakeGateway(
+    validate: suspend (AccountCredentialEnvelope) -> AuthGatewayResult<AccountCredentialEnvelope> = {
+        AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+    },
+) : FakeGatewayBase(), SecureSessionValidator {
+    private val validation = validate
+    override val isConfiguredByEvidence: Boolean = true
+
+    override suspend fun validate(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> = validation(credential)
+}
+
+private class RecordingSecureSessionValidator(
+    private val configured: Boolean,
+) : SecureSessionValidator {
+    var validateCalls: Int = 0
+    override val isConfiguredByEvidence: Boolean
+        get() = configured
+
+    override suspend fun validate(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> {
+        validateCalls += 1
+        return AuthGatewayResult.Success(credential)
+    }
+}
+
+private class CancelRecordingGateway : FakeGatewayBase() {
+    var cancelCalls = 0
+
+    override fun cancelActiveRequests() {
+        cancelCalls += 1
+    }
+}

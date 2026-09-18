@@ -1,0 +1,270 @@
+package com.wenking.samoyedmusic.data.remote.kugou.auth
+
+import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone
+import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
+import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
+import kotlinx.coroutines.test.runTest
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KugouAuthGatewayTest {
+    private val device = InstallDeviceIdentity(
+        installationId = "install-1",
+        providerSeed = "seed-1",
+        mid = "mid-1",
+        uuid = "uuid-1",
+        deviceCode = "android-test",
+        dfid = "dfid-1",
+    )
+    private val crypto = GatewayCrypto()
+    private val requests = KugouAuthRequestFactory(
+        crypto = crypto,
+        clockMillis = { 1_700_000_000_123L },
+    )
+
+    @Test
+    fun qrCreate_mapsProviderKeyAndImageWithoutPersistedTtl() = runTest {
+        val gateway = gatewayWith(
+            """{"status":1,"error_code":0,"data":{"qrcode":"qr-key","qrcode_img":"data:image/png;base64,AAAA"}}""",
+        )
+
+        val challenge = successValue(gateway.createQrChallenge(device))
+
+        assertEquals("qr-key", challenge.key)
+        assertEquals("data:image/png;base64,AAAA", challenge.qrPayload)
+    }
+
+    @Test
+    fun qrPolling_mapsOnlyAcceptedProviderStatuses() = runTest {
+        assertEquals(QrPollResult.Expired, successValue(gatewayWith(qrPoll(0)).pollQrChallenge(QrLoginChallenge("k"), device)))
+        assertEquals(QrPollResult.Waiting, successValue(gatewayWith(qrPoll(1)).pollQrChallenge(QrLoginChallenge("k"), device)))
+        assertEquals(
+            QrPollResult.ScannedAwaitingConfirmation,
+            successValue(gatewayWith(qrPoll(2)).pollQrChallenge(QrLoginChallenge("k"), device)),
+        )
+        val authorized = successValue(
+            gatewayWith(
+                """{"status":1,"error_code":0,"data":{"status":4,"userid":"42","token":"token-1"}}""",
+            ).pollQrChallenge(QrLoginChallenge("k"), device),
+        ) as QrPollResult.Authorized
+        assertEquals(AccountIdentity(AccountProvider.KUGOU, "42"), authorized.credential.accountIdentity)
+    }
+
+    @Test
+    fun v7Login_parsesCredential_andEncryptedSecuParamsUseRequestScopedContext() = runTest {
+        crypto.decryptedResponse = """{"userid":"42","token":"rotated-token"}"""
+        val gateway = gatewayWith(
+            """{"status":1,"error_code":0,"data":{"secu_params":"cipher-response"}}""",
+        )
+
+        val credential = successValue(
+            gateway.loginBySms(MainlandChinaPhone.parse("13800138000")!!, "123456", device),
+        )
+
+        assertEquals(AccountIdentity(AccountProvider.KUGOU, "42"), credential.accountIdentity)
+        assertEquals("rotated-token", credential.token)
+        assertEquals("response-secret", crypto.lastDecryptToken)
+    }
+
+    @Test
+    fun deviceRegistration_decryptsProviderBodyBeforeParsingDfid() = runTest {
+        crypto.decryptedDeviceResponse =
+            """{"status":1,"error_code":0,"data":{"dfid":"registered-dfid","token":"must-not-become-account"}}"""
+        val gateway = gatewayWith("encrypted-device-response")
+
+        val registration = successValue(gateway.registerDevice(device.copy(dfid = null), null))
+
+        assertEquals("registered-dfid", registration.dfid)
+        assertEquals("device-response-key", crypto.lastDeviceDecryptToken)
+    }
+
+    @Test
+    fun knownExpiryRiskAndUnknownProviderCodes_remainDistinctOnExecutableV7Path() = runTest {
+        val phone = MainlandChinaPhone.parse("13800138000")!!
+        val expired = gatewayWith("""{"status":0,"error_code":20017,"error_msg":"expired"}""")
+            .loginBySms(phone, "123456", device)
+        assertEquals(AuthFailure.SessionExpired, (expired as AuthGatewayResult.Failure).error)
+
+        val risk = gatewayWith(
+            """{"status":0,"error_code":20028,"error_msg":"risk","ssaCode":"event-1"}""",
+        ).loginBySms(phone, "123456", device)
+        assertEquals(AuthFailure.RiskVerificationRequired("event-1"), (risk as AuthGatewayResult.Failure).error)
+
+        val unknown = gatewayWith("""{"status":0,"error_code":29999,"error_msg":"unknown-code"}""")
+            .loginBySms(phone, "123456", device)
+        assertEquals(AuthFailure.ProviderFailure(29999, "unknown-code"), (unknown as AuthGatewayResult.Failure).error)
+    }
+
+    @Test
+    fun http200_withoutProviderSuccess_isNotAuthenticationSuccess() = runTest {
+        val result = gatewayWith(
+            """{"status":0,"error_code":0,"error_msg":"provider rejected request","data":{"userid":"42","token":"must-not-accept"}}""",
+        ).loginBySms(MainlandChinaPhone.parse("13800138000")!!, "123456", device)
+
+        assertTrue(result is AuthGatewayResult.Failure)
+    }
+
+    @Test
+    fun smsSend_pendingProviderField_failsClosedBeforeTransport() = runTest {
+        val transport = RecordingTransport(KugouAuthHttpResponse(200, "must-not-be-used"))
+        val gateway = KugouAuthProviderGateway(requests, crypto, transport)
+
+        val result = gateway.sendSmsCode(MainlandChinaPhone.parse("13800138000")!!, device)
+
+        val failure = (result as AuthGatewayResult.Failure).error as AuthFailure.ProviderFailure
+        assertTrue(failure.message!!.contains("AUTH_SMS_MASK_FORMAT_EVIDENCE_PENDING"))
+        assertTrue(transport.requests.isEmpty())
+    }
+
+    @Test
+    fun unknownMultiAccountShape_isProviderFailure_notInventedAccountSelection() = runTest {
+        val result = gatewayWith(
+            """{"status":1,"error_code":0,"data":{"accounts":[{"userid":"42"},{"userid":"43"}]}}""",
+        ).loginBySms(MainlandChinaPhone.parse("13800138000")!!, "123456", device)
+
+        val failure = (result as AuthGatewayResult.Failure).error
+        assertTrue(failure is AuthFailure.ProviderFailure)
+        assertTrue((failure as AuthFailure.ProviderFailure).message!!.contains("accepted account identity"))
+    }
+
+    @Test
+    fun authenticatedExecutor_keepsCredentialInsideAuthPolicy_andRejectsUnregisteredPurpose() = runTest {
+        val capturedTokens = mutableListOf<String>()
+        val transport = RecordingTransport(KugouAuthHttpResponse(200, "authenticated-ok"))
+        val purpose = AuthenticatedRequestPurpose("vip-display")
+        val gateway = KugouAuthProviderGateway(
+            requestFactory = requests,
+            crypto = crypto,
+            transport = transport,
+            authenticatedRequestPolicies = mapOf(
+                purpose to KugouAuthenticatedRequestPolicy { request, credential, requestDevice ->
+                    capturedTokens += credential.token
+                    Request.Builder()
+                        .url(request.endpoint)
+                        .post((request.body ?: "").toRequestBody())
+                        .header("mid", requestDevice.mid)
+                        .header("Authorization", "Bearer ${credential.token}")
+                        .build()
+                },
+            ),
+        )
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "42"),
+            token = "secret-token",
+            credentialVersion = 1,
+        )
+        val executor = gateway.authenticatedExecutor(credential, device)
+
+        val accepted = executor.execute(
+            AuthenticatedRequest(
+                purpose = purpose,
+                endpoint = "https://kugouvip.kugou.com/v1/get_union_vip",
+                method = "POST",
+                body = "{}",
+            ),
+        )
+        val rejected = executor.execute(
+            AuthenticatedRequest(
+                purpose = AuthenticatedRequestPurpose("unknown-purpose"),
+                endpoint = "https://example.invalid/",
+            ),
+        )
+
+        assertEquals(200, accepted.statusCode)
+        assertEquals("authenticated-ok", accepted.body)
+        assertEquals(listOf("secret-token"), capturedTokens)
+        assertEquals(1, transport.requests.size)
+        assertEquals(501, rejected.statusCode)
+    }
+
+    @Test
+    fun unresolvedV7ProviderWire_failsClosedBeforeTransport() = runTest {
+        val transport = RecordingTransport(KugouAuthHttpResponse(200, "must-not-be-used"))
+        val unresolvedFactory = KugouAuthRequestFactory(
+            crypto = crypto,
+            profile = AuthPlatformProfile.repositoryStandardUnaccepted(),
+        )
+        val gateway = KugouAuthProviderGateway(unresolvedFactory, crypto, transport)
+
+        val result = gateway.loginBySms(MainlandChinaPhone.parse("13800138000")!!, "123456", device)
+
+        val failure = (result as AuthGatewayResult.Failure).error as AuthFailure.ProviderFailure
+        assertTrue(failure.message!!.contains("requires provider request-key"))
+        assertTrue(transport.requests.isEmpty())
+    }
+
+    private fun gatewayWith(body: String): KugouAuthProviderGateway = KugouAuthProviderGateway(
+        requestFactory = requests,
+        crypto = crypto,
+        transport = QueueTransport(
+            ArrayDeque(listOf(KugouAuthHttpResponse(200, body, body.toByteArray()))),
+        ),
+    )
+
+    private fun qrPoll(status: Int): String =
+        """{"status":1,"error_code":0,"data":{"status":$status}}"""
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> successValue(result: AuthGatewayResult<T>): T =
+        (result as AuthGatewayResult.Success<T>).value
+}
+
+private class QueueTransport(
+    private val responses: ArrayDeque<KugouAuthHttpResponse>,
+) : KugouAuthTransport {
+    override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> =
+        AuthGatewayResult.Success(responses.removeFirst())
+}
+
+private class RecordingTransport(
+    private val response: KugouAuthHttpResponse,
+) : KugouAuthTransport {
+    val requests = mutableListOf<Request>()
+
+    override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> {
+        requests += request
+        return AuthGatewayResult.Success(response)
+    }
+}
+
+private class GatewayCrypto : KugouAuthCrypto {
+    override val wireAcceptance = AuthCryptoWireAcceptance.EvidenceBacked
+    var decryptedResponse: String? = null
+    var decryptedDeviceResponse: String? = null
+    var lastDecryptToken: String? = null
+    var lastDeviceDecryptToken: String? = null
+
+    override fun encryptLoginPayload(
+        plaintextJson: String,
+        clientTimeMillis: Long,
+    ): KugouEncryptedLoginPayload =
+        KugouEncryptedLoginPayload("encrypted-login", "ENCRYPTEDPK", "response-secret")
+
+    override fun encryptDeviceRegistration(
+        plaintextJson: String,
+        accountIdentity: String?,
+        token: String?,
+    ): KugouEncryptedDeviceRegistration =
+        KugouEncryptedDeviceRegistration("device-body", "device-p", "device-response-key")
+
+    override fun decryptResponse(ciphertext: String, responseDecryptToken: String): String? {
+        lastDecryptToken = responseDecryptToken
+        return decryptedResponse
+    }
+
+    override fun decryptDeviceRegistrationResponse(ciphertext: ByteArray, responseDecryptToken: String): String? {
+        lastDeviceDecryptToken = responseDecryptToken
+        return decryptedDeviceResponse
+    }
+}

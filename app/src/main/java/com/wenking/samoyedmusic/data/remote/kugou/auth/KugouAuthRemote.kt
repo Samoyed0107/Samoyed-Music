@@ -1,0 +1,438 @@
+package com.wenking.samoyedmusic.data.remote.kugou.auth
+
+import com.google.gson.Gson
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
+import com.wenking.samoyedmusic.feature.account.auth.AuthProviderGateway
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.DeviceRegistrationResult
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone
+import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
+import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
+import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+
+data class KugouAuthHttpResponse(
+    val statusCode: Int,
+    val body: String,
+    val bodyBytes: ByteArray? = null,
+    val headers: Map<String, String> = emptyMap(),
+)
+
+fun interface KugouAuthTransport {
+    suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse>
+
+    fun cancelActiveRequests() = Unit
+}
+
+class OkHttpKugouAuthTransport(
+    private val client: OkHttpClient = defaultAuthClient(),
+) : KugouAuthTransport {
+    override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            val completionClaimed = AtomicBoolean(false)
+            continuation.invokeOnCancellation {
+                completionClaimed.set(true)
+                call.cancel()
+            }
+
+            fun complete(result: AuthGatewayResult<KugouAuthHttpResponse>) {
+                if (!completionClaimed.compareAndSet(false, true)) return
+                continuation.resume(result)
+            }
+
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        complete(AuthGatewayResult.Failure(e.toAuthFailure()))
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val result = try {
+                            response.use {
+                                val bodyBytes = response.body.bytes()
+                                AuthGatewayResult.Success(
+                                    KugouAuthHttpResponse(
+                                        statusCode = response.code,
+                                        body = String(bodyBytes, StandardCharsets.UTF_8),
+                                        bodyBytes = bodyBytes,
+                                        headers = buildMap {
+                                            listOf("ssa-code", "ssaCode", "eventid", "event-id").forEach { name ->
+                                                response.header(name)?.takeIf(String::isNotBlank)?.let { put(name, it) }
+                                            }
+                                        },
+                                    ),
+                                )
+                            }
+                        } catch (e: IOException) {
+                            AuthGatewayResult.Failure(e.toAuthFailure())
+                        }
+                        complete(result)
+                    }
+                },
+            )
+        }
+
+    override fun cancelActiveRequests() {
+        client.dispatcher.cancelAll()
+    }
+
+    private companion object {
+        fun defaultAuthClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+}
+
+private fun IOException.toAuthFailure(): AuthFailure = when {
+    this is SocketTimeoutException -> AuthFailure.Timeout
+    this is InterruptedIOException && message?.contains("timeout", ignoreCase = true) == true -> AuthFailure.Timeout
+    else -> AuthFailure.Network
+}
+
+class KugouAuthProviderGateway(
+    private val requestFactory: KugouAuthRequestFactory,
+    private val crypto: KugouAuthCrypto,
+    private val transport: KugouAuthTransport = OkHttpKugouAuthTransport(),
+    private val parser: KugouAuthResponseParser = KugouAuthResponseParser(crypto),
+    private val authenticatedRequestPolicies: Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> = emptyMap(),
+) : AuthProviderGateway {
+    override suspend fun registerDevice(
+        device: InstallDeviceIdentity,
+        credential: AccountCredentialEnvelope?,
+    ): AuthGatewayResult<DeviceRegistrationResult> {
+        val prepared = when (val preparedResult = prepareProviderWire {
+            requestFactory.prepareDeviceRegistration(device, credential)
+        }) {
+            is AuthGatewayResult.Success -> preparedResult.value
+            is AuthGatewayResult.Failure -> return preparedResult
+        }
+        return execute(prepared) { response ->
+            parser.parseDeviceRegistration(response, prepared.responseDecryptToken)
+        }
+    }
+
+    override suspend fun createQrChallenge(
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<QrLoginChallenge> = execute(
+        KugouPreparedAuthRequest(requestFactory.createQrChallenge(device)),
+        parser::parseQrChallenge,
+    )
+
+    override suspend fun pollQrChallenge(
+        challenge: QrLoginChallenge,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<QrPollResult> = execute(
+        KugouPreparedAuthRequest(requestFactory.pollQrChallenge(challenge.key, device)),
+    ) { response ->
+        parser.parseQrPoll(response, credentialVersion = 1L)
+    }
+
+    override suspend fun sendSmsCode(
+        phone: MainlandChinaPhone,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<SmsSendReceipt> {
+        val prepared = when (val preparedResult = prepareProviderWire {
+            requestFactory.prepareSendSms(phone, device)
+        }) {
+            is AuthGatewayResult.Success -> preparedResult.value
+            is AuthGatewayResult.Failure -> return preparedResult
+        }
+        return execute(prepared) { response ->
+            parser.parseSmsSend(response, prepared.responseDecryptToken)
+        }
+    }
+
+    override suspend fun loginBySms(
+        phone: MainlandChinaPhone,
+        verificationCode: String,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> {
+        val prepared = when (val preparedResult = prepareProviderWire {
+            requestFactory.prepareSmsLogin(phone, verificationCode, device)
+        }) {
+            is AuthGatewayResult.Success -> preparedResult.value
+            is AuthGatewayResult.Failure -> return preparedResult
+        }
+        return execute(prepared) { response ->
+            parser.parseCredential(
+                response = response,
+                responseDecryptToken = prepared.responseDecryptToken,
+                credentialVersion = 1L,
+            )
+        }
+    }
+
+    override fun authenticatedExecutor(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+        val policy = authenticatedRequestPolicies[request.purpose]
+            ?: return@AuthenticatedRequestExecutor AuthenticatedResponse(
+                statusCode = 501,
+                body = "No accepted authenticated request policy is configured for ${request.purpose.value}.",
+            )
+        val providerRequest = policy.prepare(request, credential, device)
+        if (!providerRequest.url.isHttps) {
+            return@AuthenticatedRequestExecutor AuthenticatedResponse(
+                statusCode = 400,
+                body = "Authenticated request policy produced an insecure URL.",
+            )
+        }
+        when (val result = transport.execute(providerRequest)) {
+            is AuthGatewayResult.Success -> AuthenticatedResponse(result.value.statusCode, result.value.body)
+            is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
+        }
+    }
+
+    override fun cancelActiveRequests() {
+        transport.cancelActiveRequests()
+    }
+
+    private suspend fun <T> execute(
+        prepared: KugouPreparedAuthRequest,
+        parse: (KugouAuthHttpResponse) -> AuthGatewayResult<T>,
+    ): AuthGatewayResult<T> = when (val transportResult = transport.execute(prepared.request)) {
+        is AuthGatewayResult.Failure -> transportResult
+        is AuthGatewayResult.Success -> parse(transportResult.value)
+    }
+
+    private inline fun <T> prepareProviderWire(build: () -> T): AuthGatewayResult<T> = try {
+        AuthGatewayResult.Success(build())
+    } catch (error: UnacceptedAuthProviderWireException) {
+        AuthGatewayResult.Failure(
+            AuthFailure.ProviderFailure(
+                code = null,
+                message = error.message ?: "KuGou auth provider wire is not accepted.",
+            ),
+        )
+    }
+}
+
+class KugouAuthResponseParser(
+    private val crypto: KugouAuthCrypto,
+    private val gson: Gson = Gson(),
+) {
+    fun parseQrChallenge(response: KugouAuthHttpResponse): AuthGatewayResult<QrLoginChallenge> =
+        parseSuccessfulObject(response).flatMap { root ->
+            val data = root.objectOrNull("data") ?: root
+            val key = data.stringOrNull("qrcode") ?: data.stringOrNull("key")
+                ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+            val payload = data.firstString("qrcode_img", "qrimg", "image", "qrcode_url", "url")
+            AuthGatewayResult.Success(QrLoginChallenge(key, payload))
+        }
+
+    fun parseQrPoll(
+        response: KugouAuthHttpResponse,
+        credentialVersion: Long,
+    ): AuthGatewayResult<QrPollResult> = parseSuccessfulObject(response).flatMap { root ->
+        val data = root.objectOrNull("data")
+        val status = data?.intOrNull("status")
+            ?: data?.intOrNull("qr_status")
+            ?: root.intOrNull("qr_status")
+            ?: if (data == null) root.intOrNull("status") else null
+            ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+
+        when (status) {
+            0 -> AuthGatewayResult.Success(QrPollResult.Expired)
+            1 -> AuthGatewayResult.Success(QrPollResult.Waiting)
+            2 -> AuthGatewayResult.Success(QrPollResult.ScannedAwaitingConfirmation)
+            4 -> parseCredentialObject(
+                root = root,
+                responseDecryptToken = null,
+                credentialVersion = credentialVersion,
+            ).map { QrPollResult.Authorized(it) }
+            else -> AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        }
+    }
+
+    fun parseCredential(
+        response: KugouAuthHttpResponse,
+        responseDecryptToken: String?,
+        credentialVersion: Long,
+    ): AuthGatewayResult<AccountCredentialEnvelope> = parseSuccessfulObject(response).flatMap { root ->
+        parseCredentialObject(root, responseDecryptToken, credentialVersion)
+    }
+
+    fun parseDeviceRegistration(
+        response: KugouAuthHttpResponse,
+        responseDecryptToken: String?,
+    ): AuthGatewayResult<DeviceRegistrationResult> {
+        val token = responseDecryptToken ?: return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val encryptedBytes = response.bodyBytes ?: return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val decrypted = crypto.decryptDeviceRegistrationResponse(encryptedBytes, token)
+            ?: return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        return parseSuccessfulObject(response.copy(body = decrypted)).flatMap { root ->
+            val data = root.objectOrNull("data") ?: root
+            val dfid = data.stringOrNull("dfid")?.takeIf(String::isNotBlank)
+                ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+            AuthGatewayResult.Success(DeviceRegistrationResult(dfid))
+        }
+    }
+
+    fun parseSmsSend(
+        response: KugouAuthHttpResponse,
+        responseDecryptToken: String?,
+    ): AuthGatewayResult<SmsSendReceipt> = parseSuccessfulObject(response).flatMap { root ->
+        val merged = mergeSecuParams(root, responseDecryptToken)
+            ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val data = merged.objectOrNull("data") ?: merged
+        val retryAfter = data.intOrNull("retry_after")
+            ?: data.intOrNull("retry_after_seconds")
+            ?: merged.intOrNull("retry_after")
+        AuthGatewayResult.Success(SmsSendReceipt(retryAfter?.coerceAtLeast(0)))
+    }
+
+    private fun parseCredentialObject(
+        root: JsonObject,
+        responseDecryptToken: String?,
+        credentialVersion: Long,
+    ): AuthGatewayResult<AccountCredentialEnvelope> {
+        val merged = mergeSecuParams(root, responseDecryptToken)
+            ?: return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val data = merged.objectOrNull("data") ?: merged
+        if (data.get("accounts")?.isJsonArray == true) {
+            return AuthGatewayResult.Failure(
+                AuthFailure.ProviderFailure(
+                    code = null,
+                    message = "Provider returned a multi-account result without one accepted account identity.",
+                ),
+            )
+        }
+        val userId = data.firstString("userid", "user_id", "uid")?.takeIf(String::isNotBlank)
+            ?: return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val token = data.stringOrNull("token")?.takeIf(String::isNotBlank)
+            ?: return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+
+        return AuthGatewayResult.Success(
+            AccountCredentialEnvelope(
+                accountIdentity = AccountIdentity(AccountProvider.KUGOU, userId),
+                token = token,
+                credentialVersion = credentialVersion,
+            ),
+        )
+    }
+
+    private fun mergeSecuParams(root: JsonObject, responseDecryptToken: String?): JsonObject? {
+        val data = root.objectOrNull("data") ?: return root
+        val encrypted = data.stringOrNull("secu_params") ?: return root
+        val decryptToken = responseDecryptToken ?: return null
+        val decrypted = crypto.decryptResponse(encrypted, decryptToken) ?: return null
+        val decryptedObject = parseObject(decrypted) ?: return null
+        val mergedData = data.deepCopy()
+        decryptedObject.entrySet().forEach { (key, value) -> mergedData.add(key, value) }
+        return root.deepCopy().also { it.add("data", mergedData) }
+    }
+
+    private fun parseSuccessfulObject(response: KugouAuthHttpResponse): AuthGatewayResult<JsonObject> {
+        when (response.statusCode) {
+            401 -> return AuthGatewayResult.Failure(AuthFailure.InvalidCredentials)
+            403 -> return AuthGatewayResult.Failure(AuthFailure.AccessDenied)
+            429 -> return AuthGatewayResult.Failure(AuthFailure.RateLimited)
+        }
+        if (response.statusCode !in 200..299) {
+            return AuthGatewayResult.Failure(
+                AuthFailure.ProviderFailure(response.statusCode, "HTTP ${response.statusCode}"),
+            )
+        }
+
+        val root = parseObject(response.body)
+            ?: return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val errorCode = root.intOrNull("error_code") ?: root.intOrNull("errcode")
+        if (errorCode != null && errorCode != 0) {
+            return AuthGatewayResult.Failure(
+                mapProviderFailure(
+                    code = errorCode,
+                    message = root.firstString("error_msg", "errmsg", "error", "message"),
+                    eventId = root.firstString("ssaCode", "ssa_code", "eventid", "event_id")
+                        ?: response.headers.firstHeader("ssa-code", "ssaCode", "eventid", "event-id"),
+                ),
+            )
+        }
+        val providerStatus = root.intOrNull("status")
+        if (providerStatus != null && providerStatus != 1) {
+            return AuthGatewayResult.Failure(
+                AuthFailure.ProviderFailure(
+                    errorCode,
+                    root.firstString("error_msg", "errmsg", "error", "message")
+                        ?: "Provider authentication status=$providerStatus",
+                ),
+            )
+        }
+        return AuthGatewayResult.Success(root)
+    }
+
+    private fun mapProviderFailure(code: Int?, message: String?, eventId: String?): AuthFailure = when (code) {
+        20017 -> AuthFailure.SessionExpired
+        20028 -> AuthFailure.RiskVerificationRequired(eventId)
+        else -> AuthFailure.ProviderFailure(code, message)
+    }
+
+    private fun parseObject(json: String): JsonObject? = runCatching {
+        JsonParser.parseString(json).takeIf(JsonElement::isJsonObject)?.asJsonObject
+    }.getOrNull()
+}
+
+fun interface KugouAuthenticatedRequestPolicy {
+    fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): Request
+}
+
+private fun JsonObject.objectOrNull(name: String): JsonObject? =
+    get(name)?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+
+private fun JsonObject.stringOrNull(name: String): String? = runCatching {
+    get(name)?.takeUnless(JsonElement::isJsonNull)?.asString
+}.getOrNull()
+
+private fun JsonObject.intOrNull(name: String): Int? = runCatching {
+    get(name)?.takeUnless(JsonElement::isJsonNull)?.asInt
+}.getOrNull()
+
+private fun JsonObject.firstString(vararg names: String): String? =
+    names.firstNotNullOfOrNull(::stringOrNull)
+
+private fun Map<String, String>.firstHeader(vararg names: String): String? =
+    names.firstNotNullOfOrNull { requested ->
+        entries.firstOrNull { (actual, _) -> actual.equals(requested, ignoreCase = true) }?.value
+    }
+
+private inline fun <T, R> AuthGatewayResult<T>.map(transform: (T) -> R): AuthGatewayResult<R> = when (this) {
+    is AuthGatewayResult.Success -> AuthGatewayResult.Success(transform(value))
+    is AuthGatewayResult.Failure -> this
+}
+
+private inline fun <T, R> AuthGatewayResult<T>.flatMap(
+    transform: (T) -> AuthGatewayResult<R>,
+): AuthGatewayResult<R> = when (this) {
+    is AuthGatewayResult.Success -> transform(value)
+    is AuthGatewayResult.Failure -> this
+}
