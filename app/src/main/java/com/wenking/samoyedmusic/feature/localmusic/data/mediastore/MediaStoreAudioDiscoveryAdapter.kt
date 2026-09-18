@@ -42,6 +42,7 @@ class MediaStoreAudioDiscoveryAdapter internal constructor(
                     AndroidKgmRandomAccessSource.open(context.contentResolver, contentUri)
                 },
                 transformedDurationProbe = ::androidTransformedDuration,
+                transformedMetadataProbe = ::androidTransformedMetadata,
             ),
         ),
     )
@@ -151,6 +152,12 @@ internal class MediaStoreAssetMapper(
             }
             is ProtectedContainerProbeResult.Unreadable -> FormatEligibility.Unsupported
         }
+        val transformedMetadata = protectedInspection
+            ?.takeIf {
+                protectedProbe is ProtectedContainerProbeResult.KugouProtected &&
+                    protectedProbe.descriptor.capability == ProtectedContainerCapability.SupportedV3Slot1
+            }
+            ?.transformedMetadata
         return DiscoveredAsset(
             key = key,
             contentUri = contentUri,
@@ -165,9 +172,13 @@ internal class MediaStoreAssetMapper(
                 ?.takeIf(String::isNotBlank),
             mimeType = row.mimeType,
             sizeBytes = row.sizeBytes,
-            title = row.title,
-            artist = row.artist,
-            album = row.album,
+            title = credibleMetadata(transformedMetadata?.title)
+                ?: credibleMetadata(row.title)
+                ?: conservativeFilenameTitle(row.displayName),
+            artist = credibleMetadata(transformedMetadata?.artist)
+                ?: credibleMetadata(row.artist),
+            album = credibleMetadata(transformedMetadata?.album)
+                ?: credibleMetadata(row.album),
             fileName = row.displayName,
             protectedContainerProbe = protectedProbe
                 ?.takeUnless { it == ProtectedContainerProbeResult.NotProtected },
@@ -188,6 +199,31 @@ internal data class ProtectedContainerInspection(
     val probeResult: ProtectedContainerProbeResult,
     val transformedPrefix: ByteArray? = null,
     val transformedDurationMs: Long? = null,
+    val transformedMetadata: TransformedAudioMetadata? = null,
+)
+
+private fun credibleMetadata(value: String?): String? {
+    val trimmed = value?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    if (trimmed == MediaStore.UNKNOWN_STRING || trimmed == "null") return null
+    return value
+}
+
+private fun conservativeFilenameTitle(displayName: String?): String? {
+    val fileName = credibleMetadata(displayName) ?: return null
+    val suffix = KNOWN_TITLE_SUFFIXES.firstOrNull { fileName.endsWith(it, ignoreCase = true) }
+    return credibleMetadata(if (suffix == null) fileName else fileName.dropLast(suffix.length))
+}
+
+private val KNOWN_TITLE_SUFFIXES = listOf(
+    ".kgm.flac",
+    ".kgm",
+    ".mp3",
+    ".flac",
+    ".m4a",
+    ".aac",
+    ".ogg",
+    ".opus",
+    ".wav",
 )
 
 private class AndroidDurationFallback(context: Context) : (ContentUri) -> Long? {

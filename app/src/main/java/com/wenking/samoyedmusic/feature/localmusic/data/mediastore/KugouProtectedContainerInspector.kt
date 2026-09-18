@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.localmusic.data.mediastore
 import android.content.ContentResolver
 import android.content.res.AssetFileDescriptor
 import android.media.MediaMetadataRetriever
+import android.media.MediaDataSource
 import android.net.Uri
 import com.wenking.samoyedmusic.feature.localmusic.KUGOU_DESCRIPTOR_SIZE
 import com.wenking.samoyedmusic.feature.localmusic.KgmRandomAccessMediaDataSource
@@ -21,6 +22,7 @@ import java.nio.channels.FileChannel
 internal class KugouProtectedContainerInspector(
     private val sourceOpener: (ContentUri) -> KgmRandomAccessSource?,
     private val transformedDurationProbe: (KgmRandomAccessMediaDataSource) -> Long?,
+    private val transformedMetadataProbe: (KgmRandomAccessMediaDataSource) -> TransformedAudioMetadata? = { null },
 ) : ProtectedContainerInspector {
     override fun inspect(
         contentUri: ContentUri,
@@ -74,6 +76,7 @@ internal class KugouProtectedContainerInspector(
                         reason = ProtectedContainerUnreadableReason.SourceReadFailed,
                     )
                 }
+                val transformedMetadata = transformedMetadataProbe(dataSource)
                 ProtectedContainerInspection(
                     probeResult = probe,
                     transformedPrefix = transformedPrefix.copyOf(bytesRead),
@@ -82,6 +85,7 @@ internal class KugouProtectedContainerInspector(
                     } else {
                         null
                     },
+                    transformedMetadata = transformedMetadata,
                 )
             } finally {
                 dataSource.close()
@@ -119,6 +123,12 @@ internal class KugouProtectedContainerInspector(
         const val MAXIMUM_INNER_PREFIX_SIZE = 64 * 1_024
     }
 }
+
+internal data class TransformedAudioMetadata(
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+)
 
 internal class AndroidKgmRandomAccessSource private constructor(
     private val assetFileDescriptor: AssetFileDescriptor,
@@ -181,5 +191,61 @@ internal fun androidTransformedDuration(dataSource: KgmRandomAccessMediaDataSour
         null
     } finally {
         runCatching { retriever.release() }
+    }
+}
+
+internal fun androidTransformedMetadata(dataSource: KgmRandomAccessMediaDataSource): TransformedAudioMetadata? {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        probeTransformedMetadata(dataSource) { guardedDataSource ->
+            retriever.setDataSource(guardedDataSource)
+            TransformedAudioMetadata(
+                title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+            )
+        }
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
+internal fun probeTransformedMetadata(
+    dataSource: KgmRandomAccessMediaDataSource,
+    retrieverProbe: (MediaDataSource) -> TransformedAudioMetadata?,
+): TransformedAudioMetadata? {
+    val guardedDataSource = DelegateFailureTrackingMediaDataSource(dataSource)
+    return try {
+        val metadata = retrieverProbe(guardedDataSource)
+        guardedDataSource.delegateRuntimeFailure?.let { throw it }
+        metadata
+    } catch (error: SecurityException) {
+        throw error
+    } catch (error: RuntimeException) {
+        guardedDataSource.delegateRuntimeFailure?.let { throw it }
+        null
+    }
+}
+
+private class DelegateFailureTrackingMediaDataSource(
+    private val delegate: KgmRandomAccessMediaDataSource,
+) : MediaDataSource() {
+    var delegateRuntimeFailure: RuntimeException? = null
+        private set
+
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
+        trackDelegateFailure { delegate.readAt(position, buffer, offset, size) }
+
+    override fun getSize(): Long = trackDelegateFailure { delegate.size }
+
+    override fun close() = Unit
+
+    private inline fun <T> trackDelegateFailure(block: () -> T): T = try {
+        block()
+    } catch (error: RuntimeException) {
+        if (delegateRuntimeFailure == null) {
+            delegateRuntimeFailure = error
+        }
+        throw error
     }
 }

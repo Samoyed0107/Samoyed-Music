@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.feature.localmusic.data.mediastore
 import com.wenking.samoyedmusic.feature.localmusic.KUGOU_DESCRIPTOR_SIZE
 import com.wenking.samoyedmusic.feature.localmusic.KGM_MAGIC
 import com.wenking.samoyedmusic.feature.localmusic.KgmRandomAccessSource
+import com.wenking.samoyedmusic.feature.localmusic.KgmRandomAccessMediaDataSource
+import com.wenking.samoyedmusic.feature.localmusic.KgmV3Transform
 import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerCapability
 import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerFamily
 import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerProbeResult
@@ -12,6 +14,8 @@ import java.io.IOException
 import java.io.FileNotFoundException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -144,6 +148,143 @@ class KugouProtectedContainerInspectorTest {
         }
     }
 
+    @Test
+    fun supportedKgmCarriesCredibleTransformedMetadataWithoutChangingDurationTruth() {
+        val source = ByteArraySource(
+            syntheticHeader(audioOffset = 1_024L) +
+                ByteArray(1_024 - KUGOU_DESCRIPTOR_SIZE) +
+                "fLaC".toByteArray(),
+        )
+        var metadataCalls = 0
+        val inspector = KugouProtectedContainerInspector(
+            sourceOpener = { source },
+            transformedDurationProbe = { 65_000L },
+            transformedMetadataProbe = {
+                metadataCalls++
+                TransformedAudioMetadata(
+                    title = "夜に駆ける",
+                    artist = "YOASOBI",
+                    album = "THE BOOK",
+                )
+            },
+        )
+
+        val result = inspector.inspect(
+            ContentUri("content://media/external_primary/audio/media/88"),
+            "protected.kgm.flac",
+            source.size,
+            needsDuration = true,
+        )
+
+        assertEquals("夜に駆ける", result.transformedMetadata?.title)
+        assertEquals("YOASOBI", result.transformedMetadata?.artist)
+        assertEquals("THE BOOK", result.transformedMetadata?.album)
+        assertEquals(65_000L, result.transformedDurationMs)
+        assertEquals(1, metadataCalls)
+    }
+
+    @Test
+    fun retrieverParserFailureIsSoftWhenDelegateDidNotFail() {
+        val dataSource = testMediaDataSource(ByteArraySource(ByteArray(2_048)))
+
+        val metadata = probeTransformedMetadata(dataSource) {
+            throw RuntimeException("retriever rejected malformed embedded metadata")
+        }
+
+        assertNull(metadata)
+    }
+
+    @Test
+    fun firstDelegateRuntimeFailureRemainsAuthoritativeWhenRetrieverContinues() {
+        val failureA = IllegalStateException("first delegate failure")
+        val failureB = IllegalArgumentException("later delegate failure")
+        val dataSource = testMediaDataSource(SequentialRuntimeFailureSource(failureA, failureB))
+
+        val propagated = assertThrows(RuntimeException::class.java) {
+            probeTransformedMetadata(dataSource) { guarded ->
+                val intercepted = assertThrows(RuntimeException::class.java) {
+                    guarded.readAt(0L, ByteArray(4), 0, 4)
+                }
+                assertSame(failureA, intercepted)
+
+                guarded.readAt(0L, ByteArray(4), 0, 4)
+                null
+            }
+        }
+
+        assertSame(failureA, propagated)
+    }
+
+    @Test
+    fun transformedMetadataSecurityFailurePropagates() {
+        val source = ByteArraySource(
+            syntheticHeader(audioOffset = 1_024L) +
+                ByteArray(1_024 - KUGOU_DESCRIPTOR_SIZE) +
+                "fLaC".toByteArray(),
+        )
+        val inspector = KugouProtectedContainerInspector(
+            sourceOpener = { source },
+            transformedDurationProbe = { null },
+            transformedMetadataProbe = { throw SecurityException("metadata permission revoked") },
+        )
+
+        assertThrows(SecurityException::class.java) {
+            inspector.inspect(ContentUri("content://one"), "protected.kgm", source.size, false)
+        }
+    }
+
+    @Test
+    fun kgmSourceInvariantIllegalStateExceptionPropagatesThroughMetadataBoundary() {
+        val source = ThirdReadOverReportingSource(
+            syntheticHeader(audioOffset = 1_024L) +
+                ByteArray(1_024 - KUGOU_DESCRIPTOR_SIZE) +
+                ByteArray(64),
+        )
+        val inspector = KugouProtectedContainerInspector(
+            sourceOpener = { source },
+            transformedDurationProbe = { null },
+            transformedMetadataProbe = { dataSource ->
+                probeTransformedMetadata(dataSource) { guarded ->
+                    guarded.readAt(0L, ByteArray(4), 0, 4)
+                    null
+                }
+            },
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            inspector.inspect(ContentUri("content://one"), "protected.kgm", source.size, false)
+        }
+    }
+
+    @Test
+    fun kgmDataArgumentIllegalArgumentExceptionPropagatesThroughMetadataBoundary() {
+        val source = ByteArraySource(
+            syntheticHeader(audioOffset = 1_024L) +
+                ByteArray(1_024 - KUGOU_DESCRIPTOR_SIZE) +
+                ByteArray(64),
+        )
+        val inspector = KugouProtectedContainerInspector(
+            sourceOpener = { source },
+            transformedDurationProbe = { null },
+            transformedMetadataProbe = { dataSource ->
+                probeTransformedMetadata(dataSource) { guarded ->
+                    guarded.readAt(-1L, ByteArray(4), 0, 4)
+                    null
+                }
+            },
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            inspector.inspect(ContentUri("content://one"), "protected.kgm", source.size, false)
+        }
+    }
+
+    private fun testMediaDataSource(source: KgmRandomAccessSource) = KgmRandomAccessMediaDataSource(
+        source = source,
+        audioOffset = KUGOU_DESCRIPTOR_SIZE.toLong(),
+        transform = KgmV3Transform(ByteArray(16)),
+    )
+
     private fun syntheticHeader(
         audioOffset: Long = 1_024L,
         cryptoVersion: Long = 3L,
@@ -178,6 +319,39 @@ class KugouProtectedContainerInspectorTest {
         override fun close() {
             closed = true
         }
+    }
+
+    private class ThirdReadOverReportingSource(
+        private val bytes: ByteArray,
+    ) : KgmRandomAccessSource {
+        override val size: Long = bytes.size.toLong()
+        private var readCount = 0
+
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            readCount++
+            if (readCount == 3) return size + 1
+            if (position >= bytes.size) return -1
+            val count = minOf(size, bytes.size - position.toInt())
+            bytes.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
+            return count
+        }
+
+        override fun close() = Unit
+    }
+
+    private class SequentialRuntimeFailureSource(
+        private val firstFailure: RuntimeException,
+        private val secondFailure: RuntimeException,
+    ) : KgmRandomAccessSource {
+        override val size: Long = 2_048L
+        private var readCount = 0
+
+        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+            readCount++
+            throw if (readCount == 1) firstFailure else secondFailure
+        }
+
+        override fun close() = Unit
     }
 
     private class ThrowingSource(

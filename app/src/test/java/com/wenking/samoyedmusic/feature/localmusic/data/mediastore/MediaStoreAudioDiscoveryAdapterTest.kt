@@ -652,6 +652,169 @@ class MediaStoreAudioDiscoveryAdapterTest {
     }
 
     @Test
+    fun transformedMetadataOverridesMediaStorePerFieldAndPreservesIdentity() {
+        val mapped = mapper(
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                ProtectedContainerInspection(
+                    probeResult = ProtectedContainerProbeResult.KugouProtected(supportedDescriptor()),
+                    transformedPrefix = "fLaC\u0000\u0000".toByteArray(),
+                    transformedMetadata = TransformedAudioMetadata(
+                        title = "嵐の中で輝いて",
+                        artist = null,
+                        album = "機動戦士ガンダム 第08MS小隊",
+                    ),
+                )
+            },
+        ).map(
+            "external_primary",
+            row(
+                id = 93L,
+                displayName = "raw_name_MQ.kgm.flac",
+                title = "MediaStore title",
+                artist = "MediaStore artist",
+                album = "MediaStore album",
+            ),
+        )
+
+        assertEquals(MediaStoreAssetKey("external_primary", 93L), mapped.key)
+        assertEquals("content://media/external_primary/audio/media/93", mapped.contentUri.value)
+        assertEquals("嵐の中で輝いて", mapped.title)
+        assertEquals("MediaStore artist", mapped.artist)
+        assertEquals("機動戦士ガンダム 第08MS小隊", mapped.album)
+    }
+
+    @Test
+    fun blankOrMissingEmbeddedFieldsNeverEraseCredibleMediaStoreMetadata() {
+        val mapped = mapper(
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                ProtectedContainerInspection(
+                    probeResult = ProtectedContainerProbeResult.KugouProtected(supportedDescriptor()),
+                    transformedPrefix = "fLaC\u0000\u0000".toByteArray(),
+                    transformedMetadata = TransformedAudioMetadata(
+                        title = "   ",
+                        artist = MediaStore.UNKNOWN_STRING,
+                        album = null,
+                    ),
+                )
+            },
+        ).map(
+            "external_primary",
+            row(
+                title = "Good title",
+                artist = "Good artist",
+                album = "Good album",
+                displayName = "fallback.kgm",
+            ),
+        )
+
+        assertEquals("Good title", mapped.title)
+        assertEquals("Good artist", mapped.artist)
+        assertEquals("Good album", mapped.album)
+    }
+
+    @Test
+    fun acceptedRetrieverParserFailureFallsBackToMediaStoreMetadataPerField() {
+        val source = ByteArraySource(syntheticKgmV3Slot1WithMp3Prefix())
+        val inspector = KugouProtectedContainerInspector(
+            sourceOpener = { source },
+            transformedDurationProbe = { error("positive MediaStore duration must remain authoritative") },
+            transformedMetadataProbe = { dataSource ->
+                probeTransformedMetadata(dataSource) {
+                    throw RuntimeException("retriever rejected malformed embedded metadata")
+                }
+            },
+        )
+
+        val mapped = mapper(protectedContainerInspector = inspector).map(
+            "external_primary",
+            row(
+                id = 94L,
+                displayName = "fallback.kgm.flac",
+                title = "MediaStore title",
+                artist = "MediaStore artist",
+                album = "MediaStore album",
+                durationMs = 61_000L,
+            ),
+        )
+
+        assertEquals("MediaStore title", mapped.title)
+        assertEquals("MediaStore artist", mapped.artist)
+        assertEquals("MediaStore album", mapped.album)
+    }
+
+    @Test
+    fun exactLowercaseNullSentinelFallsBackButOtherCaseVariantsRemainLegitimateMetadata() {
+        fun mapWithEmbeddedTitle(title: String) = mapper(
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                ProtectedContainerInspection(
+                    probeResult = ProtectedContainerProbeResult.KugouProtected(supportedDescriptor()),
+                    transformedPrefix = "fLaC\u0000\u0000".toByteArray(),
+                    transformedMetadata = TransformedAudioMetadata(title = title),
+                )
+            },
+        ).map(
+            "external_primary",
+            row(
+                title = "MediaStore fallback",
+                displayName = "fallback.kgm",
+            ),
+        )
+
+        assertEquals("MediaStore fallback", mapWithEmbeddedTitle("null").title)
+        assertEquals("Null", mapWithEmbeddedTitle("Null").title)
+        assertEquals("NULL", mapWithEmbeddedTitle("NULL").title)
+    }
+
+    @Test
+    fun filenameFallbackSuppliesTitleOnlyAndDoesNotInventArtistOrAlbumOrStripQualitySuffix() {
+        val mapped = mapper(
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                ProtectedContainerInspection(
+                    probeResult = ProtectedContainerProbeResult.KugouProtected(supportedDescriptor()),
+                    transformedPrefix = "fLaC\u0000\u0000".toByteArray(),
+                    transformedMetadata = null,
+                )
+            },
+        ).map(
+            "external_primary",
+            row(
+                displayName = "Westlife - My Love_MQ.kgm.flac",
+                title = null,
+                artist = null,
+                album = null,
+            ),
+        )
+
+        assertEquals("Westlife - My Love_MQ", mapped.title)
+        assertNull(mapped.artist)
+        assertNull(mapped.album)
+    }
+
+    @Test
+    fun ordinaryMediaStoreAudioNeverInvokesProtectedTransformedExtraction() {
+        var inspectorCalls = 0
+        val mapped = mapper(
+            protectedContainerInspector = ProtectedContainerInspector { _, _, _, _ ->
+                inspectorCalls++
+                error("ordinary audio must not enter KGM transformed extraction")
+            },
+        ).map(
+            "external_primary",
+            row(
+                displayName = "普通歌曲.mp3",
+                title = "普通歌曲",
+                artist = "歌手",
+                album = "专辑",
+            ),
+        )
+
+        assertEquals(0, inspectorCalls)
+        assertEquals("普通歌曲", mapped.title)
+        assertEquals("歌手", mapped.artist)
+        assertEquals("专辑", mapped.album)
+    }
+
+    @Test
     fun malformedKgmCandidateRemainsIneligibleWithoutDiscardingNeighborRows() {
         val malformed = ProtectedContainerProbeResult.Unreadable(
             family = ProtectedContainerFamily.Kgm,
@@ -750,6 +913,9 @@ class MediaStoreAudioDiscoveryAdapterTest {
         durationMs: Long? = 180_000L,
         displayName: String? = "track-$id.mp3",
         mimeType: String? = "audio/mpeg",
+        title: String? = "Title $id",
+        artist: String? = "Artist",
+        album: String? = "Album",
         relativePath: String? = "Music/",
         isMusic: Boolean? = true,
         isRingtone: Boolean? = false,
@@ -760,9 +926,9 @@ class MediaStoreAudioDiscoveryAdapterTest {
         isPodcast: Boolean? = false,
     ) = MediaStoreAudioRow(
         mediaStoreId = id,
-        title = "Title $id",
-        artist = "Artist",
-        album = "Album",
+        title = title,
+        artist = artist,
+        album = album,
         displayName = displayName,
         durationMs = durationMs,
         mimeType = mimeType,
