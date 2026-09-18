@@ -178,6 +178,9 @@ data class DownloadedKugouTrack(
         backingFileAvailability = LocalBackingFileAvailability.Available,
         sizeBytes = null,
     ),
+    val managedDownloadId: String? = null,
+    val mediaStoreAssetKey: MediaStoreAssetKey? = null,
+    val isPlayable: Boolean = audioAssetCapability.backingFileAvailability == LocalBackingFileAvailability.Available,
 ) : LocalDownloadTrack {
     override val title: String get() = song.title
     override val artist: String get() = song.artist
@@ -221,7 +224,7 @@ fun LocalDownloadTrack.asPlaybackQueueEntry(): PlaybackQueueEntry = PlaybackQueu
 
 fun LocalDownloadTrack.isPlaybackEligible(): Boolean = when (this) {
     is LocalExternalTrack -> isPlayable
-    is DownloadedKugouTrack -> true
+    is DownloadedKugouTrack -> isPlayable
 }
 
 data class LocalPlaybackRequest(

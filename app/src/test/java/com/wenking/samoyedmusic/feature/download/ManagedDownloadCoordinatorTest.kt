@@ -1,0 +1,646 @@
+package com.wenking.samoyedmusic.feature.download
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadRepository
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ManagedDownloadCoordinatorTest {
+    @Test
+    fun successfulBytesCompletePublishesFinalizesCommitsThenCleansPrivatePartial() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val admission = coordinator.admitTransfer(request(), presentation(), partial, now = 1L)
+        val managedId = (admission as ManagedDownloadAdmission.Admitted).attempt.managedDownloadId
+        repository.onCommit = { assertTrue("private partial must survive until durable commit", partial.exists()) }
+
+        val result = coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, now = 2L)
+
+        assertTrue(result is ManagedDownloadOperationResult.Completed)
+        assertEquals(1, gateway.insertCount)
+        assertEquals(1, gateway.finalizeCount)
+        assertTrue(repository.getAttempt(managedId) == null)
+        assertTrue(repository.getCompleted(managedId) != null)
+        assertFalse(partial.exists())
+    }
+
+    @Test
+    fun awaitingValidationFailsClosedWithoutMediaStoreInsert() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val result = coordinator.publishTransferredBytes(managedId, awaitingValidation(), partial, now = 2L)
+
+        assertTrue(result is ManagedDownloadOperationResult.Rejected)
+        assertEquals(0, gateway.insertCount)
+        assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, repository.getAttempt(managedId)?.phase)
+    }
+
+    @Test
+    fun copyFailureCleansPendingRowRetainsPartialAndNeverCompletes() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway().apply { failCopy = true }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val result = coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L)
+
+        assertTrue(result is ManagedDownloadOperationResult.Failed)
+        assertEquals(1, gateway.deleteCount)
+        assertTrue(partial.exists())
+        assertTrue(repository.getCompleted(managedId) == null)
+        assertEquals(ManagedDownloadAttemptPhase.FailedPublish, repository.getAttempt(managedId)?.phase)
+    }
+
+    @Test
+    fun pendingCleanupFailureRetainsExactTicketForRecovery() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway().apply {
+            failCopy = true
+            deleteResult = MediaStoreDeleteResult.Failure("busy")
+        }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L)
+
+        assertEquals(MediaStoreAssetKey("external_primary", 91L), repository.getAttempt(managedId)?.mediaStoreAssetKey)
+        assertEquals(ManagedDownloadAttemptPhase.FailedPublish, repository.getAttempt(managedId)?.phase)
+    }
+
+    @Test
+    fun finalizationFailureNeverCreatesCompletedDownload() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway().apply { finalizeResult = 0 }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val result = coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L)
+
+        assertTrue(result is ManagedDownloadOperationResult.Failed)
+        assertTrue(repository.getCompleted(managedId) == null)
+        assertTrue(partial.exists())
+    }
+
+    @Test
+    fun concurrentPublicationForSameSongInsertsExactlyOneMediaStoreRow() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val results = listOf(
+            async { coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L) },
+            async { coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 3L) },
+        ).awaitAll()
+
+        assertEquals(1, gateway.insertCount)
+        assertEquals(1, results.count { it is ManagedDownloadOperationResult.Completed })
+        assertTrue(results.any { it is ManagedDownloadOperationResult.Existing })
+    }
+
+    @Test
+    fun deleteWaitsForSameSongPublicationAndThenDeletesTheCompletedAsset() = runBlocking {
+        val repository = FakeRepository()
+        val copyEntered = CompletableDeferred<Unit>()
+        val releaseCopy = CompletableDeferred<Unit>()
+        val gateway = FakeMediaStoreGateway().apply {
+            onCopy = {
+                copyEntered.complete(Unit)
+                runBlocking { releaseCopy.await() }
+            }
+        }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val publishing = async(Dispatchers.Default) { coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L) }
+        copyEntered.await()
+        val deleting = async(Dispatchers.Default) { coordinator.deleteDownload(managedId) }
+        assertFalse(deleting.isCompleted)
+        releaseCopy.complete(Unit)
+
+        assertTrue(publishing.await() is ManagedDownloadOperationResult.Completed)
+        assertTrue(deleting.await() is ManagedDownloadDeleteResult.Deleted)
+        assertTrue(repository.getCompleted(managedId) == null)
+        assertEquals(1, gateway.insertCount)
+        assertTrue(gateway.deleteCount >= 1)
+    }
+
+    @Test
+    fun twoQualityRequestsForSameCanonicalSongDoNotCreateTwoAttempts() = runBlocking {
+        val repository = FakeRepository()
+        val coordinator = coordinator(repository, FakeMediaStoreGateway())
+        val first = coordinator.admitTransfer(request(AudioQuality.Standard), presentation(), tempFile(0), 1L)
+        val second = coordinator.admitTransfer(request(AudioQuality.HighQuality), presentation(), tempFile(0), 2L)
+
+        assertTrue(first is ManagedDownloadAdmission.Admitted)
+        assertTrue(second is ManagedDownloadAdmission.SongAlreadyManaged)
+        assertEquals(1, repository.listAttempts().size)
+    }
+
+    @Test
+    fun missingCompletedMayBeReplacedByNewAttempt() = runBlocking {
+        val repository = FakeRepository().apply { putCompleted(completed(availability = ManagedDownloadAvailability.Missing)) }
+        val coordinator = coordinator(repository, FakeMediaStoreGateway())
+
+        val result = coordinator.admitTransfer(request(), presentation(), tempFile(0), 1L)
+
+        assertTrue(result is ManagedDownloadAdmission.Admitted)
+        assertTrue(repository.listCompleted().none { it.availability == ManagedDownloadAvailability.Missing })
+    }
+
+    @Test
+    fun recoveryPublishesTransferBytesCompleteBeforeInsert() = runBlocking {
+        val partial = tempFile(8)
+        val repository = FakeRepository().apply { putAttempt(bytesCompleteAttempt(partial)) }
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+
+        coordinator.recoverAll(now = 10L)
+
+        assertEquals(1, gateway.insertCount)
+        assertTrue(repository.getCompleted(MANAGED_ID) != null)
+    }
+
+    @Test
+    fun recoveryOfPendingOrPartiallyCopiedRowDeletesAndRepublishesIdempotently() = runBlocking {
+        val partial = tempFile(8)
+        val key = MediaStoreAssetKey("external_primary", 91L)
+        val repository = FakeRepository().apply {
+            putAttempt(bytesCompleteAttempt(partial).copy(phase = ManagedDownloadAttemptPhase.Publishing, mediaStoreAssetKey = key))
+        }
+        val gateway = FakeMediaStoreGateway().apply {
+            inspections[key] = MediaStoreAssetInspection.Present(sizeBytes = 4L, isPending = true)
+        }
+        val coordinator = coordinator(repository, gateway)
+
+        coordinator.recoverAll(now = 10L)
+        coordinator.recoverAll(now = 11L)
+
+        assertEquals(1, gateway.insertCount)
+        assertEquals(1, repository.listCompleted().size)
+    }
+
+    @Test
+    fun recoveryOfFullyCopiedButStillPendingRowRepublishesInsteadOfAssumingFinalized() = runBlocking {
+        val partial = tempFile(8)
+        val key = MediaStoreAssetKey("external_primary", 91L)
+        val repository = FakeRepository().apply {
+            putAttempt(bytesCompleteAttempt(partial).copy(phase = ManagedDownloadAttemptPhase.Publishing, mediaStoreAssetKey = key))
+        }
+        val gateway = FakeMediaStoreGateway().apply {
+            inspections[key] = MediaStoreAssetInspection.Present(sizeBytes = 8L, isPending = true)
+        }
+        val coordinator = coordinator(repository, gateway)
+
+        coordinator.recoverAll(now = 10L)
+
+        assertEquals(1, gateway.deleteCount)
+        assertEquals(1, gateway.insertCount)
+        assertTrue(repository.getCompleted(MANAGED_ID) != null)
+    }
+
+    @Test
+    fun finalizedJournalLinkedRowReconstructsCompletionWithoutReinsertion() = runBlocking {
+        val partial = tempFile(8)
+        val key = MediaStoreAssetKey("external_primary", 91L)
+        val repository = FakeRepository().apply {
+            putAttempt(bytesCompleteAttempt(partial).copy(phase = ManagedDownloadAttemptPhase.Publishing, mediaStoreAssetKey = key))
+        }
+        val gateway = FakeMediaStoreGateway().apply {
+            inspections[key] = MediaStoreAssetInspection.Present(sizeBytes = 8L, isPending = false)
+        }
+        val coordinator = coordinator(repository, gateway)
+
+        coordinator.recoverAll(now = 10L)
+
+        assertEquals(0, gateway.insertCount)
+        assertTrue(repository.getCompleted(MANAGED_ID) != null)
+    }
+
+    @Test
+    fun recoveryCleansOnlyGatewayProvenOwnedPendingOrphansAndNeverAdoptsFinalizedFilenameLookalikes() = runBlocking {
+        val repository = FakeRepository()
+        val unrelatedFinalized = MediaStoreAssetKey("external_primary", 777L)
+        val gateway = FakeMediaStoreGateway().apply {
+            inspections[unrelatedFinalized] = MediaStoreAssetInspection.Present(sizeBytes = 8L, isPending = false)
+        }
+        val coordinator = coordinator(repository, gateway)
+
+        coordinator.recoverAll(now = 10L)
+
+        assertEquals(1, gateway.orphanCleanupCalls)
+        assertTrue(gateway.lastKnownTickets.isEmpty())
+        assertTrue(repository.listCompleted().isEmpty())
+        assertTrue(gateway.inspections.containsKey(unrelatedFinalized))
+    }
+
+    @Test
+    fun recoveryFreshSnapshotProtectsTicketJournaledAfterItsInitialSnapshot() = runBlocking {
+        val baseRepository = FakeRepository()
+        val staleSnapshotCaptured = CompletableDeferred<Unit>()
+        val releaseStaleSnapshot = CompletableDeferred<Unit>()
+        val repository = StaleFirstLoadRepository(baseRepository, staleSnapshotCaptured, releaseStaleSnapshot)
+        val cleanupCompleted = CompletableDeferred<Unit>()
+        val copyEntered = CompletableDeferred<Unit>()
+        val releaseCopy = CompletableDeferred<Unit>()
+        val gateway = FakeMediaStoreGateway().apply {
+            onCopy = {
+                copyEntered.complete(Unit)
+                runBlocking { releaseCopy.await() }
+            }
+            onOrphanCleanup = { cleanupCompleted.complete(Unit) }
+        }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val recovering = async(Dispatchers.Default) { coordinator.recoverAll(now = 10L) }
+        staleSnapshotCaptured.await()
+        val publishing = async(Dispatchers.Default) { coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L) }
+        copyEntered.await()
+        releaseStaleSnapshot.complete(Unit)
+        cleanupCompleted.await()
+
+        val legitimateJournaledRowWasDeleted = KEY in gateway.deletedKeys
+        releaseCopy.complete(Unit)
+        publishing.await()
+        recovering.await()
+
+        assertFalse("fresh durable ownership must protect a journaled pending row", legitimateJournaledRowWasDeleted)
+    }
+
+    @Test
+    fun recoveryStillDeletesTrueUnprotectedPendingOrphan() = runBlocking {
+        val repository = FakeRepository()
+        val orphan = MediaStoreAssetKey("external_primary", 777L)
+        val gateway = FakeMediaStoreGateway().apply {
+            inspections[orphan] = MediaStoreAssetInspection.Present(sizeBytes = 4L, isPending = true)
+        }
+
+        coordinator(repository, gateway).recoverAll(now = 10L)
+
+        assertTrue(orphan in gateway.deletedKeys)
+        assertFalse(gateway.inspections.containsKey(orphan))
+    }
+
+    @Test
+    fun recoveryProtectsLiveUnjournaledPendingRow() = runBlocking {
+        val baseRepository = FakeRepository()
+        val ticketJournalEntered = CompletableDeferred<Unit>()
+        val releaseTicketJournal = CompletableDeferred<Unit>()
+        val repository = BlockingTicketJournalRepository(baseRepository, ticketJournalEntered, releaseTicketJournal)
+        val cleanupCompleted = CompletableDeferred<Unit>()
+        val gateway = FakeMediaStoreGateway().apply {
+            onOrphanCleanup = { cleanupCompleted.complete(Unit) }
+        }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val publishing = async(Dispatchers.Default) { coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L) }
+        ticketJournalEntered.await()
+        val recovering = async(Dispatchers.Default) { coordinator.recoverAll(now = 10L) }
+        cleanupCompleted.await()
+
+        val liveUnjournaledRowWasDeleted = KEY in gateway.deletedKeys
+        releaseTicketJournal.complete(Unit)
+        publishing.await()
+        recovering.await()
+
+        assertFalse("live unjournaled ownership must protect the pending row", liveUnjournaledRowWasDeleted)
+    }
+
+    @Test
+    fun reconciliationMapsPresentMissingAndTemporaryFailureWithoutAutoRecreation() = runBlocking {
+        val available = completed(availability = ManagedDownloadAvailability.Unverified)
+        val repository = FakeRepository().apply { putCompleted(available) }
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+
+        gateway.inspections[available.mediaStoreAssetKey] = MediaStoreAssetInspection.Present(8L, false)
+        coordinator.reconcileCompleted()
+        assertEquals(ManagedDownloadAvailability.Available, repository.getCompleted(MANAGED_ID)?.availability)
+
+        gateway.inspections[available.mediaStoreAssetKey] = MediaStoreAssetInspection.Unverified("volume unavailable")
+        coordinator.reconcileCompleted()
+        assertEquals(ManagedDownloadAvailability.Unverified, repository.getCompleted(MANAGED_ID)?.availability)
+
+        gateway.inspections[available.mediaStoreAssetKey] = MediaStoreAssetInspection.Missing
+        coordinator.reconcileCompleted()
+        assertEquals(ManagedDownloadAvailability.Missing, repository.getCompleted(MANAGED_ID)?.availability)
+        assertEquals(0, gateway.insertCount)
+    }
+
+    @Test
+    fun deleteSuccessRemovesPhysicalAndDurableAuthorityWhileFailureRetainsAuthority() = runBlocking {
+        val firstRepository = FakeRepository().apply { putCompleted(completed()) }
+        val firstGateway = FakeMediaStoreGateway()
+        val deleted = coordinator(firstRepository, firstGateway).deleteDownload(MANAGED_ID)
+        assertTrue(deleted is ManagedDownloadDeleteResult.Deleted)
+        assertTrue(firstRepository.getCompleted(MANAGED_ID) == null)
+
+        val secondRepository = FakeRepository().apply { putCompleted(completed()) }
+        val secondGateway = FakeMediaStoreGateway().apply { deleteResult = MediaStoreDeleteResult.Failure("denied") }
+        val failed = coordinator(secondRepository, secondGateway).deleteDownload(MANAGED_ID)
+        assertTrue(failed is ManagedDownloadDeleteResult.Failed)
+        assertTrue(secondRepository.getCompleted(MANAGED_ID) != null)
+    }
+
+    @Test
+    fun physicalDeleteThenDurableFailureReportsPartialStorageFailureAndLaterReconciliationMarksMissing() = runBlocking {
+        val repository = FakeRepository().apply {
+            putCompleted(completed())
+            failRemoveCompleted = true
+        }
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+
+        val result = coordinator.deleteDownload(MANAGED_ID)
+
+        assertTrue(result is ManagedDownloadDeleteResult.PartialStorageFailure)
+        repository.failRemoveCompleted = false
+        gateway.inspections[KEY] = MediaStoreAssetInspection.Missing
+        coordinator.reconcileCompleted()
+        assertEquals(ManagedDownloadAvailability.Missing, repository.getCompleted(MANAGED_ID)?.availability)
+    }
+
+    @Test
+    fun subOneMinuteManagedDownloadStillPublishes() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val shortPresentation = presentation().copy(durationMs = 30_000L)
+        val managedId = (coordinator.admitTransfer(request(), shortPresentation, partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val result = coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L)
+
+        assertTrue(result is ManagedDownloadOperationResult.Completed)
+    }
+
+    private fun coordinator(repository: ManagedDownloadRepository, gateway: ManagedDownloadMediaStoreGateway) =
+        ManagedDownloadCoordinator(repository, gateway)
+
+    private fun bytesComplete(): DownloadTransferResult.BytesComplete {
+        val descriptor = descriptor()
+        val partial = DownloadPartialDescriptor.from(descriptor, 8L)
+        return DownloadTransferResult.BytesComplete(
+            DownloadTransferState(request(), DownloadTransferPhase.BytesComplete, 8L, 8L, partial),
+        )
+    }
+
+    private fun awaitingValidation(): DownloadTransferResult.AwaitingValidation {
+        val descriptor = descriptor(expected = null)
+        val partial = DownloadPartialDescriptor.from(descriptor, 8L)
+        return DownloadTransferResult.AwaitingValidation(
+            DownloadTransferState(request(), DownloadTransferPhase.AwaitingValidation, 8L, null, partial),
+        )
+    }
+
+    private fun descriptor(expected: Long? = 8L) = DownloadSourceDescriptor(
+        requestIdentity = request(),
+        requestedQuality = AudioQuality.Standard,
+        resolvedQuality = AudioQuality.Standard,
+        providerRenditionHash = HASH,
+        containerFamily = DownloadContainerFamily.Mp3,
+        extension = "mp3",
+        bitrate = 128_000,
+        expectedFileSize = expected,
+        durationMs = 180_000L,
+        sourceCandidates = listOf("https://cdn.example/ephemeral-token.mp3"),
+        providerFallback = false,
+    )
+
+    private fun bytesCompleteAttempt(partial: File) = ManagedDownloadAttempt(
+        managedDownloadId = MANAGED_ID,
+        requestIdentity = request(),
+        presentation = presentation(),
+        partialPath = partial.absolutePath,
+        phase = ManagedDownloadAttemptPhase.TransferBytesComplete,
+        resolvedQuality = AudioQuality.Standard,
+        providerRenditionHash = HASH,
+        containerFamily = DownloadContainerFamily.Mp3,
+        extension = "mp3",
+        expectedFileSize = 8L,
+        partialDescriptor = DownloadPartialDescriptor.from(descriptor(), 8L),
+        updatedAtEpochMillis = 1L,
+    )
+
+    private fun completed(availability: ManagedDownloadAvailability = ManagedDownloadAvailability.Available) = CompletedDownload(
+        managedDownloadId = MANAGED_ID,
+        requestIdentity = request(),
+        songRef = songRef(),
+        requestedQuality = AudioQuality.Standard,
+        resolvedQuality = AudioQuality.Standard,
+        providerRenditionHash = HASH,
+        containerFamily = DownloadContainerFamily.Mp3,
+        extension = "mp3",
+        mimeType = "audio/mpeg",
+        mediaStoreAssetKey = KEY,
+        byteSize = 8L,
+        completedAtEpochMillis = 2L,
+        presentation = presentation(),
+        availability = availability,
+    )
+
+    private fun request(quality: AudioQuality = AudioQuality.Standard) = DownloadRequestIdentity(songRef(), quality, HASH)
+
+    private fun songRef() = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "855700298")
+
+    private fun presentation() = ManagedDownloadPresentationMetadata("Song", "Artist", "Album", null, 180_000L)
+
+    private fun tempFile(size: Int): File = kotlin.io.path.createTempFile("d1b-coordinator", ".part").toFile().apply {
+        deleteOnExit()
+        writeBytes(ByteArray(size) { it.toByte() })
+    }
+
+    private class FakeMediaStoreGateway : ManagedDownloadMediaStoreGateway {
+        var insertCount = 0
+        var finalizeCount = 0
+        var deleteCount = 0
+        var orphanCleanupCalls = 0
+        var lastKnownTickets: Set<MediaStoreAssetKey> = emptySet()
+        var failCopy = false
+        var finalizeResult = 1
+        var deleteResult: MediaStoreDeleteResult = MediaStoreDeleteResult.Deleted
+        var onCopy: (() -> Unit)? = null
+        var onOrphanCleanup: ((Set<MediaStoreAssetKey>) -> Unit)? = null
+        val inspections = mutableMapOf<MediaStoreAssetKey, MediaStoreAssetInspection>()
+        val deletedKeys = mutableListOf<MediaStoreAssetKey>()
+
+        override fun insertPending(request: ManagedDownloadPublicationRequest): MediaStorePublicationTicket {
+            insertCount += 1
+            inspections[KEY] = MediaStoreAssetInspection.Present(0L, true)
+            return MediaStorePublicationTicket(KEY)
+        }
+
+        override fun copyFromPrivateFile(ticket: MediaStorePublicationTicket, privatePartial: File): Long {
+            if (failCopy) throw IOException("copy failed")
+            onCopy?.invoke()
+            val count = privatePartial.length()
+            inspections[ticket.assetKey] = MediaStoreAssetInspection.Present(count, true)
+            return count
+        }
+
+        override fun finalize(ticket: MediaStorePublicationTicket): Int {
+            finalizeCount += 1
+            if (finalizeResult == 1) {
+                val existing = inspections[ticket.assetKey] as? MediaStoreAssetInspection.Present
+                inspections[ticket.assetKey] = MediaStoreAssetInspection.Present(existing?.sizeBytes, false)
+            }
+            return finalizeResult
+        }
+
+        override fun inspect(assetKey: MediaStoreAssetKey): MediaStoreAssetInspection =
+            inspections[assetKey] ?: MediaStoreAssetInspection.Missing
+
+        override fun delete(assetKey: MediaStoreAssetKey): MediaStoreDeleteResult {
+            deleteCount += 1
+            if (deleteResult is MediaStoreDeleteResult.Deleted || deleteResult is MediaStoreDeleteResult.Missing) {
+                deletedKeys += assetKey
+                inspections.remove(assetKey)
+            }
+            return deleteResult
+        }
+
+        override fun cleanupOwnedPendingOrphans(knownTickets: Set<MediaStoreAssetKey>): Int {
+            orphanCleanupCalls += 1
+            lastKnownTickets = knownTickets
+            val candidates = inspections
+                .filter { (key, inspection) ->
+                    inspection is MediaStoreAssetInspection.Present && inspection.isPending && key !in knownTickets
+                }
+                .keys
+                .toList()
+            val deleted = candidates.count { key -> delete(key) is MediaStoreDeleteResult.Deleted }
+            onOrphanCleanup?.invoke(knownTickets)
+            return deleted
+        }
+    }
+
+    private class StaleFirstLoadRepository(
+        private val delegate: ManagedDownloadRepository,
+        private val firstSnapshotCaptured: CompletableDeferred<Unit>,
+        private val releaseFirstSnapshot: CompletableDeferred<Unit>,
+    ) : ManagedDownloadRepository by delegate {
+        private var loadCount = 0
+
+        override fun loadState(): ManagedDownloadPersistentState {
+            loadCount += 1
+            val snapshot = delegate.loadState()
+            if (loadCount == 1) {
+                firstSnapshotCaptured.complete(Unit)
+                runBlocking { releaseFirstSnapshot.await() }
+            }
+            return snapshot
+        }
+    }
+
+    private class BlockingTicketJournalRepository(
+        private val delegate: ManagedDownloadRepository,
+        private val ticketJournalEntered: CompletableDeferred<Unit>,
+        private val releaseTicketJournal: CompletableDeferred<Unit>,
+    ) : ManagedDownloadRepository by delegate {
+        override fun putAttempt(attempt: ManagedDownloadAttempt) {
+            if (attempt.phase == ManagedDownloadAttemptPhase.Publishing && attempt.mediaStoreAssetKey != null) {
+                ticketJournalEntered.complete(Unit)
+                runBlocking { releaseTicketJournal.await() }
+            }
+            delegate.putAttempt(attempt)
+        }
+    }
+
+    private class FakeRepository : ManagedDownloadRepository {
+        private val attempts = linkedMapOf<String, ManagedDownloadAttempt>()
+        private val completed = linkedMapOf<String, CompletedDownload>()
+        var onCommit: (() -> Unit)? = null
+        var failRemoveCompleted = false
+
+        override fun loadState() = ManagedDownloadPersistentState(attempts.toMap(), completed.toMap())
+        override fun getAttempt(managedDownloadId: String) = attempts[managedDownloadId]
+        override fun getCompleted(managedDownloadId: String) = completed[managedDownloadId]
+        override fun listAttempts() = attempts.values.toList()
+        override fun listCompleted() = completed.values.toList()
+        override fun hasBlockingSong(songRef: RemoteCatalogRef): Boolean =
+            attempts.values.any { it.songRef == songRef } || completed.values.any {
+                it.songRef == songRef && it.availability != ManagedDownloadAvailability.Missing
+            }
+
+        override fun putAttempt(attempt: ManagedDownloadAttempt) {
+            val blocker = attempts.values.firstOrNull { it.songRef == attempt.songRef && it.managedDownloadId != attempt.managedDownloadId }
+                ?: completed.values.firstOrNull {
+                    it.songRef == attempt.songRef && it.availability != ManagedDownloadAvailability.Missing &&
+                        it.managedDownloadId != attempt.managedDownloadId
+                }
+            check(blocker == null)
+            attempts[attempt.managedDownloadId] = attempt
+        }
+
+        override fun removeAttempt(managedDownloadId: String): Boolean = attempts.remove(managedDownloadId) != null
+
+        override fun putCompleted(completedDownload: CompletedDownload) {
+            completed[completedDownload.managedDownloadId] = completedDownload
+        }
+
+        override fun commitCompleted(attemptId: String, completedDownload: CompletedDownload) {
+            onCommit?.invoke()
+            attempts.remove(attemptId)
+            completed[completedDownload.managedDownloadId] = completedDownload
+        }
+
+        override fun replaceCompleted(completedDownload: CompletedDownload) {
+            check(completedDownload.managedDownloadId in completed)
+            completed[completedDownload.managedDownloadId] = completedDownload
+        }
+
+        override fun removeCompleted(managedDownloadId: String): Boolean {
+            if (failRemoveCompleted) throw IOException("state write failed")
+            return completed.remove(managedDownloadId) != null
+        }
+    }
+
+    private companion object {
+        const val HASH = "0123456789abcdef0123456789abcdef"
+        val KEY = MediaStoreAssetKey("external_primary", 91L)
+        val MANAGED_ID: String get() = managedDownloadIdFor(
+            DownloadRequestIdentity(
+                RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "855700298"),
+                AudioQuality.Standard,
+                HASH,
+            ),
+        )
+    }
+}

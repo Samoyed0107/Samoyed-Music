@@ -1,0 +1,511 @@
+package com.wenking.samoyedmusic.feature.download
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadRepository
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+sealed interface ManagedDownloadAdmission {
+    data class Admitted(val attempt: ManagedDownloadAttempt) : ManagedDownloadAdmission
+    data class Existing(val managedDownloadId: String) : ManagedDownloadAdmission
+    data class SongAlreadyManaged(val songRef: RemoteCatalogRef) : ManagedDownloadAdmission
+}
+
+sealed interface ManagedDownloadOperationResult {
+    data class Completed(val completedDownload: CompletedDownload) : ManagedDownloadOperationResult
+    data class Existing(val completedDownload: CompletedDownload) : ManagedDownloadOperationResult
+    data class Rejected(val detail: String) : ManagedDownloadOperationResult
+    data class Failed(val detail: String? = null) : ManagedDownloadOperationResult
+    data object Deferred : ManagedDownloadOperationResult
+}
+
+sealed interface ManagedDownloadDeleteResult {
+    data object Deleted : ManagedDownloadDeleteResult
+    data class Failed(val detail: String? = null) : ManagedDownloadDeleteResult
+    data class PartialStorageFailure(val detail: String? = null) : ManagedDownloadDeleteResult
+    data object NotFound : ManagedDownloadDeleteResult
+}
+
+class ManagedDownloadCoordinator(
+    private val repository: ManagedDownloadRepository,
+    private val mediaStore: ManagedDownloadMediaStoreGateway,
+) {
+    private val lanes = ConcurrentHashMap<String, Mutex>()
+    private val orphanSafetyLock = Any()
+    private val liveUnjournaledTickets = linkedSetOf<MediaStoreAssetKey>()
+
+    suspend fun admitTransfer(
+        request: DownloadRequestIdentity,
+        presentation: ManagedDownloadPresentationMetadata,
+        privatePartial: File,
+        now: Long,
+    ): ManagedDownloadAdmission = lane(request.songRef).withLock {
+        val managedId = managedDownloadIdFor(request)
+        repository.getAttempt(managedId)?.let { return@withLock ManagedDownloadAdmission.Existing(managedId) }
+        repository.getCompleted(managedId)?.let { existing ->
+            if (existing.availability != ManagedDownloadAvailability.Missing) {
+                return@withLock ManagedDownloadAdmission.Existing(managedId)
+            }
+        }
+        repository.listCompleted()
+            .filter { it.songRef == request.songRef && it.availability == ManagedDownloadAvailability.Missing }
+            .forEach { repository.removeCompleted(it.managedDownloadId) }
+        if (repository.hasBlockingSong(request.songRef)) {
+            return@withLock ManagedDownloadAdmission.SongAlreadyManaged(request.songRef)
+        }
+        val attempt = ManagedDownloadAttempt(
+            managedDownloadId = managedId,
+            requestIdentity = request,
+            presentation = presentation,
+            partialPath = privatePartial.absoluteFile.normalize().path,
+            phase = ManagedDownloadAttemptPhase.TransferInProgress,
+            updatedAtEpochMillis = now,
+        )
+        repository.putAttempt(attempt)
+        ManagedDownloadAdmission.Admitted(attempt)
+    }
+
+    suspend fun publishTransferredBytes(
+        managedDownloadId: String,
+        transferResult: DownloadTransferResult,
+        privatePartial: File,
+        now: Long,
+    ): ManagedDownloadOperationResult {
+        val authority = repository.getAttempt(managedDownloadId)
+        if (authority == null) {
+            return repository.getCompleted(managedDownloadId)
+                ?.let(ManagedDownloadOperationResult::Existing)
+                ?: ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
+        }
+        return lane(authority.songRef).withLock {
+            val current = repository.getAttempt(managedDownloadId)
+                ?: return@withLock repository.getCompleted(managedDownloadId)
+                    ?.let(ManagedDownloadOperationResult::Existing)
+                    ?: ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
+            when (val validation = DownloadCompletionValidator.validate(transferResult, privatePartial)) {
+                is DownloadCompletionValidation.Rejected -> {
+                    repository.putAttempt(
+                        current.copy(
+                            phase = ManagedDownloadAttemptPhase.FailedTransfer,
+                            partialPath = privatePartial.absoluteFile.normalize().path,
+                            partialDescriptor = transferResult.state.partial ?: current.partialDescriptor,
+                            expectedFileSize = transferResult.state.expectedBytes ?: current.expectedFileSize,
+                            updatedAtEpochMillis = now,
+                            failureDetail = validation.reason.name,
+                        ),
+                    )
+                    ManagedDownloadOperationResult.Rejected(validation.reason.name)
+                }
+                is DownloadCompletionValidation.Valid -> {
+                    val ready = current.withValidatedArtifact(validation.artifact, privatePartial, now)
+                    repository.putAttempt(ready)
+                    publishValidatedLocked(ready, validation.artifact, privatePartial, now)
+                }
+            }
+        }
+    }
+
+    /**
+     * Reconciles durable publication windows. TransferInProgress/FailedTransfer are intentionally
+     * left restartable for the later root/background owner to re-enter D1-A source resolution.
+     */
+    suspend fun recoverAll(now: Long) {
+        val snapshot = repository.loadState()
+        synchronized(orphanSafetyLock) {
+            val latestState = runCatching { repository.loadState() }.getOrNull()
+            if (latestState != null) {
+                val persistedTickets = latestState.activeAttemptsById.values
+                    .mapNotNullTo(linkedSetOf()) { it.mediaStoreAssetKey }
+                runCatching { mediaStore.cleanupOwnedPendingOrphans(persistedTickets + liveUnjournaledTickets) }
+            }
+        }
+
+        snapshot.activeAttemptsById.values.forEach { observed ->
+            lane(observed.songRef).withLock {
+                val attempt = repository.getAttempt(observed.managedDownloadId) ?: return@withLock
+                when (attempt.phase) {
+                    ManagedDownloadAttemptPhase.TransferInProgress,
+                    ManagedDownloadAttemptPhase.FailedTransfer,
+                    -> Unit
+
+                    ManagedDownloadAttemptPhase.TransferBytesComplete -> recoverValidatedAttempt(attempt, now)
+                    ManagedDownloadAttemptPhase.Publishing,
+                    ManagedDownloadAttemptPhase.FailedPublish,
+                    -> recoverPublication(attempt, now)
+
+                    ManagedDownloadAttemptPhase.PublishedAwaitingDurableCommit -> recoverFinalized(attempt, now)
+                }
+            }
+        }
+        reconcileCompleted()
+    }
+
+    suspend fun reconcileCompleted() {
+        repository.listCompleted().forEach { observed ->
+            lane(observed.songRef).withLock {
+                val completed = repository.getCompleted(observed.managedDownloadId) ?: return@withLock
+                val nextAvailability = when (val inspection = mediaStore.inspect(completed.mediaStoreAssetKey)) {
+                    MediaStoreAssetInspection.Missing -> ManagedDownloadAvailability.Missing
+                    is MediaStoreAssetInspection.Unverified -> ManagedDownloadAvailability.Unverified
+                    is MediaStoreAssetInspection.Present -> if (!inspection.isPending && inspection.sizeBytes == completed.byteSize) {
+                        ManagedDownloadAvailability.Available
+                    } else {
+                        ManagedDownloadAvailability.Unverified
+                    }
+                }
+                if (nextAvailability != completed.availability) {
+                    repository.replaceCompleted(completed.copy(availability = nextAvailability))
+                }
+            }
+        }
+    }
+
+    suspend fun deleteDownload(managedDownloadId: String): ManagedDownloadDeleteResult {
+        val songRef = repository.getCompleted(managedDownloadId)?.songRef
+            ?: repository.getAttempt(managedDownloadId)?.songRef
+            ?: return ManagedDownloadDeleteResult.NotFound
+        return lane(songRef).withLock {
+            val completed = repository.getCompleted(managedDownloadId) ?: return@withLock ManagedDownloadDeleteResult.NotFound
+            when (val deletion = mediaStore.delete(completed.mediaStoreAssetKey)) {
+                MediaStoreDeleteResult.Deleted,
+                MediaStoreDeleteResult.Missing,
+                -> try {
+                    repository.removeCompleted(managedDownloadId)
+                    ManagedDownloadDeleteResult.Deleted
+                } catch (error: Exception) {
+                    ManagedDownloadDeleteResult.PartialStorageFailure(error.message)
+                }
+                is MediaStoreDeleteResult.Failure -> ManagedDownloadDeleteResult.Failed(deletion.detail)
+            }
+        }
+    }
+
+    private fun lane(songRef: RemoteCatalogRef): Mutex =
+        lanes.computeIfAbsent(songRef.canonicalId()) { Mutex() }
+
+    private fun ManagedDownloadAttempt.withValidatedArtifact(
+        artifact: ValidatedDownloadArtifact,
+        privatePartial: File,
+        now: Long,
+    ): ManagedDownloadAttempt = copy(
+        partialPath = privatePartial.absoluteFile.normalize().path,
+        phase = ManagedDownloadAttemptPhase.TransferBytesComplete,
+        resolvedQuality = artifact.resolvedQuality,
+        providerRenditionHash = artifact.providerRenditionHash,
+        containerFamily = artifact.containerFamily,
+        extension = artifact.extension,
+        expectedFileSize = artifact.expectedFileSize,
+        partialDescriptor = artifact.partialDescriptor,
+        mediaStoreAssetKey = null,
+        updatedAtEpochMillis = now,
+        failureDetail = null,
+    )
+
+    private fun publishValidatedLocked(
+        attempt: ManagedDownloadAttempt,
+        artifact: ValidatedDownloadArtifact,
+        privatePartial: File,
+        now: Long,
+    ): ManagedDownloadOperationResult {
+        var publishing = attempt.copy(
+            phase = ManagedDownloadAttemptPhase.Publishing,
+            mediaStoreAssetKey = null,
+            updatedAtEpochMillis = now,
+            failureDetail = null,
+        )
+        repository.putAttempt(publishing)
+        val publicationRequest = ManagedDownloadPublicationRequest(
+            managedDownloadId = attempt.managedDownloadId,
+            artifact = artifact,
+            presentation = attempt.presentation,
+        )
+        val ticket = try {
+            synchronized(orphanSafetyLock) {
+                mediaStore.insertPending(publicationRequest).also { inserted ->
+                    liveUnjournaledTickets += inserted.assetKey
+                }
+            }
+        } catch (error: Exception) {
+            repository.putAttempt(
+                publishing.copy(
+                    phase = ManagedDownloadAttemptPhase.FailedPublish,
+                    failureDetail = error.message,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+            return ManagedDownloadOperationResult.Failed(error.message)
+        }
+        publishing = publishing.copy(mediaStoreAssetKey = ticket.assetKey, updatedAtEpochMillis = now)
+        try {
+            repository.putAttempt(publishing)
+        } finally {
+            synchronized(orphanSafetyLock) {
+                liveUnjournaledTickets -= ticket.assetKey
+            }
+        }
+
+        val copied = try {
+            mediaStore.copyFromPrivateFile(ticket, privatePartial)
+        } catch (error: Exception) {
+            return settlePublishFailure(publishing, ticket.assetKey, error.message, now)
+        }
+        if (copied != artifact.byteSize) {
+            return settlePublishFailure(
+                publishing,
+                ticket.assetKey,
+                "Published byte count $copied did not match ${artifact.byteSize}.",
+                now,
+            )
+        }
+
+        val finalized = try {
+            mediaStore.finalize(ticket)
+        } catch (error: Exception) {
+            return settlePublishFailure(publishing, ticket.assetKey, error.message, now)
+        }
+        if (finalized != 1) {
+            return settlePublishFailure(
+                publishing,
+                ticket.assetKey,
+                "MediaStore finalization affected $finalized rows.",
+                now,
+            )
+        }
+
+        val finalizedAttempt = publishing.copy(
+            phase = ManagedDownloadAttemptPhase.PublishedAwaitingDurableCommit,
+            updatedAtEpochMillis = now,
+        )
+        repository.putAttempt(finalizedAttempt)
+        return when (val inspection = mediaStore.inspect(ticket.assetKey)) {
+            is MediaStoreAssetInspection.Present -> if (!inspection.isPending && inspection.sizeBytes == artifact.byteSize) {
+                commitCompleted(finalizedAttempt, artifact, privatePartial, now)
+            } else {
+                settlePublishFailure(
+                    finalizedAttempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
+                    ticket.assetKey,
+                    "Finalized MediaStore row did not match validated bytes.",
+                    now,
+                )
+            }
+            MediaStoreAssetInspection.Missing -> settlePublishFailure(
+                finalizedAttempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
+                ticket.assetKey,
+                "Finalized MediaStore row is missing.",
+                now,
+            )
+            is MediaStoreAssetInspection.Unverified -> ManagedDownloadOperationResult.Deferred
+        }
+    }
+
+    private fun settlePublishFailure(
+        attempt: ManagedDownloadAttempt,
+        assetKey: MediaStoreAssetKey,
+        detail: String?,
+        now: Long,
+    ): ManagedDownloadOperationResult.Failed {
+        val deletion = mediaStore.delete(assetKey)
+        val retainedTicket = if (deletion is MediaStoreDeleteResult.Failure) assetKey else null
+        repository.putAttempt(
+            attempt.copy(
+                phase = ManagedDownloadAttemptPhase.FailedPublish,
+                mediaStoreAssetKey = retainedTicket,
+                updatedAtEpochMillis = now,
+                failureDetail = detail,
+            ),
+        )
+        return ManagedDownloadOperationResult.Failed(detail)
+    }
+
+    private fun recoverValidatedAttempt(attempt: ManagedDownloadAttempt, now: Long) {
+        val privatePartial = File(attempt.partialPath)
+        val validation = validatePersistedBytes(attempt, privatePartial)
+        if (validation is DownloadCompletionValidation.Valid) {
+            publishValidatedLocked(attempt, validation.artifact, privatePartial, now)
+        } else if (validation is DownloadCompletionValidation.Rejected) {
+            repository.putAttempt(
+                attempt.copy(
+                    phase = ManagedDownloadAttemptPhase.FailedTransfer,
+                    updatedAtEpochMillis = now,
+                    failureDetail = validation.reason.name,
+                ),
+            )
+        }
+    }
+
+    private fun recoverPublication(attempt: ManagedDownloadAttempt, now: Long) {
+        val assetKey = attempt.mediaStoreAssetKey
+        if (assetKey == null) {
+            recoverValidatedAttempt(attempt.copy(phase = ManagedDownloadAttemptPhase.TransferBytesComplete), now)
+            return
+        }
+        when (val inspection = mediaStore.inspect(assetKey)) {
+            is MediaStoreAssetInspection.Present -> {
+                if (!inspection.isPending && inspection.sizeBytes == attempt.expectedFileSize) {
+                    val finalized = attempt.copy(
+                        phase = ManagedDownloadAttemptPhase.PublishedAwaitingDurableCommit,
+                        updatedAtEpochMillis = now,
+                        failureDetail = null,
+                    )
+                    repository.putAttempt(finalized)
+                    recoverFinalized(finalized, now)
+                } else if (inspection.isPending) {
+                    when (mediaStore.delete(assetKey)) {
+                        MediaStoreDeleteResult.Deleted,
+                        MediaStoreDeleteResult.Missing,
+                        -> {
+                            val reset = attempt.copy(
+                                phase = ManagedDownloadAttemptPhase.TransferBytesComplete,
+                                mediaStoreAssetKey = null,
+                                updatedAtEpochMillis = now,
+                                failureDetail = null,
+                            )
+                            repository.putAttempt(reset)
+                            recoverValidatedAttempt(reset, now)
+                        }
+                        is MediaStoreDeleteResult.Failure -> repository.putAttempt(
+                            attempt.copy(phase = ManagedDownloadAttemptPhase.FailedPublish, updatedAtEpochMillis = now),
+                        )
+                    }
+                } else {
+                    settlePublishFailure(attempt, assetKey, "Finalized publication size mismatch.", now)
+                }
+            }
+            MediaStoreAssetInspection.Missing -> {
+                val reset = attempt.copy(
+                    phase = ManagedDownloadAttemptPhase.TransferBytesComplete,
+                    mediaStoreAssetKey = null,
+                    updatedAtEpochMillis = now,
+                    failureDetail = null,
+                )
+                repository.putAttempt(reset)
+                recoverValidatedAttempt(reset, now)
+            }
+            is MediaStoreAssetInspection.Unverified -> Unit
+        }
+    }
+
+    private fun recoverFinalized(attempt: ManagedDownloadAttempt, now: Long) {
+        val assetKey = attempt.mediaStoreAssetKey ?: run {
+            repository.putAttempt(
+                attempt.copy(
+                    phase = ManagedDownloadAttemptPhase.FailedPublish,
+                    failureDetail = "Finalized publication is missing its MediaStore ticket.",
+                    updatedAtEpochMillis = now,
+                ),
+            )
+            return
+        }
+        when (val inspection = mediaStore.inspect(assetKey)) {
+            is MediaStoreAssetInspection.Present -> {
+                if (!inspection.isPending && inspection.sizeBytes == attempt.expectedFileSize) {
+                    val artifact = persistedArtifact(attempt) ?: return
+                    commitCompleted(attempt, artifact, File(attempt.partialPath), now)
+                } else if (inspection.isPending) {
+                    recoverPublication(attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing), now)
+                } else {
+                    settlePublishFailure(
+                        attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
+                        assetKey,
+                        "Finalized publication size mismatch.",
+                        now,
+                    )
+                }
+            }
+            MediaStoreAssetInspection.Missing -> {
+                val reset = attempt.copy(
+                    phase = ManagedDownloadAttemptPhase.TransferBytesComplete,
+                    mediaStoreAssetKey = null,
+                    updatedAtEpochMillis = now,
+                    failureDetail = null,
+                )
+                repository.putAttempt(reset)
+                recoverValidatedAttempt(reset, now)
+            }
+            is MediaStoreAssetInspection.Unverified -> Unit
+        }
+    }
+
+    private fun validatePersistedBytes(
+        attempt: ManagedDownloadAttempt,
+        privatePartial: File,
+    ): DownloadCompletionValidation {
+        val partial = attempt.partialDescriptor
+            ?: return DownloadCompletionValidation.Rejected(DownloadCompletionRejection.MissingCheckpoint)
+        val expected = attempt.expectedFileSize
+            ?: return DownloadCompletionValidation.Rejected(DownloadCompletionRejection.MissingExpectedSize)
+        val reconstructed = DownloadTransferResult.BytesComplete(
+            DownloadTransferState(
+                requestIdentity = attempt.requestIdentity,
+                phase = DownloadTransferPhase.BytesComplete,
+                bytesTransferred = partial.bytesStored,
+                expectedBytes = expected,
+                partial = partial,
+            ),
+        )
+        return DownloadCompletionValidator.validate(reconstructed, privatePartial)
+    }
+
+    private fun persistedArtifact(attempt: ManagedDownloadAttempt): ValidatedDownloadArtifact? {
+        val partial = attempt.partialDescriptor ?: return null
+        val expected = attempt.expectedFileSize ?: return null
+        val resolved = attempt.resolvedQuality ?: return null
+        val hash = attempt.providerRenditionHash ?: return null
+        val container = attempt.containerFamily ?: return null
+        val extension = attempt.extension ?: return null
+        val mimeType = when (container) {
+            DownloadContainerFamily.Mp3 -> "audio/mpeg"
+            DownloadContainerFamily.Flac -> "audio/flac"
+            DownloadContainerFamily.Unknown -> return null
+        }
+        return ValidatedDownloadArtifact(
+            requestIdentity = attempt.requestIdentity,
+            requestedQuality = attempt.requestIdentity.requestedQuality,
+            resolvedQuality = resolved,
+            providerRenditionHash = hash,
+            providerHashIsVerifiedChecksum = false,
+            containerFamily = container,
+            extension = extension,
+            mimeType = mimeType,
+            expectedFileSize = expected,
+            byteSize = expected,
+            partialDescriptor = partial,
+        )
+    }
+
+    private fun commitCompleted(
+        attempt: ManagedDownloadAttempt,
+        artifact: ValidatedDownloadArtifact,
+        privatePartial: File,
+        now: Long,
+    ): ManagedDownloadOperationResult {
+        val assetKey = attempt.mediaStoreAssetKey
+            ?: return ManagedDownloadOperationResult.Failed("Completed publication is missing MediaStore identity.")
+        val completed = CompletedDownload(
+            managedDownloadId = attempt.managedDownloadId,
+            requestIdentity = attempt.requestIdentity,
+            songRef = attempt.requestIdentity.songRef,
+            requestedQuality = artifact.requestedQuality,
+            resolvedQuality = artifact.resolvedQuality,
+            providerRenditionHash = artifact.providerRenditionHash,
+            containerFamily = artifact.containerFamily,
+            extension = artifact.extension,
+            mimeType = artifact.mimeType,
+            mediaStoreAssetKey = assetKey,
+            byteSize = artifact.byteSize,
+            completedAtEpochMillis = now,
+            presentation = attempt.presentation,
+            availability = ManagedDownloadAvailability.Available,
+        )
+        return try {
+            repository.commitCompleted(attempt.managedDownloadId, completed)
+            runCatching { privatePartial.delete() }
+            ManagedDownloadOperationResult.Completed(completed)
+        } catch (error: Exception) {
+            ManagedDownloadOperationResult.Failed(error.message)
+        }
+    }
+}

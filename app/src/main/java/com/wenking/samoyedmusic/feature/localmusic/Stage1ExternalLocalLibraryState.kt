@@ -50,7 +50,12 @@ fun derivedLocalTracks(
     externalTracks: List<LocalExternalTrack>,
     managedDownloads: List<DownloadedKugouTrack>,
 ): List<LocalDownloadTrack> = buildList {
-    addAll(externalTracks)
+    val managedAssetKeys = managedDownloads.mapNotNullTo(hashSetOf(), DownloadedKugouTrack::mediaStoreAssetKey)
+    addAll(
+        externalTracks.filter { external ->
+            external.mediaStoreAssetKey == null || external.mediaStoreAssetKey !in managedAssetKeys
+        },
+    )
     addAll(managedDownloads)
 }
 
