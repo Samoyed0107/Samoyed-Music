@@ -1,0 +1,477 @@
+package com.wenking.samoyedmusic.feature.video
+
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Video
+import com.wenking.samoyedmusic.core.model.VideoRendition
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@UnstableApi
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class VideoPlaybackSessionOwnerTest {
+    @Test
+    fun singleFullscreenShareOneLogicalRuntime_withoutReprepareOrPositionReset() = runBlocking {
+        val engine = FakeEngine()
+        var audioPauseRequests = 0
+        val owner = owner(engine) { audioPauseRequests++ }
+        val video = video()
+        val rendition = rendition(video.remoteRef)
+
+        owner.open(video, listOf(rendition), autoPlay = true)
+        yield()
+        assertEquals(1, engine.prepareCount)
+        assertEquals(1, audioPauseRequests)
+        assertTrue(owner.state.userPlayIntent)
+
+        owner.seekTo(41_000L)
+        owner.enterFullscreen()
+        assertEquals(VideoPresentation.Fullscreen, owner.state.presentation)
+        assertEquals(41_000L, owner.state.positionMs)
+        assertEquals(1, engine.prepareCount)
+        assertEquals(video.remoteRef, owner.state.video?.remoteRef)
+        assertEquals(rendition, owner.state.selectedRendition)
+
+        owner.enterSingle()
+        assertEquals(VideoPresentation.Single, owner.state.presentation)
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
+    fun videoPlayPausesAudioButPauseAndExitNeverRequestResumeOrQueueMutation() = runBlocking {
+        val engine = FakeEngine()
+        var audioPauseRequests = 0
+        val owner = owner(engine) { audioPauseRequests++ }
+        val video = video()
+
+        owner.open(video, listOf(rendition(video.remoteRef)), autoPlay = true)
+        yield()
+        owner.pause()
+        assertFalse(owner.state.userPlayIntent)
+        assertEquals(1, audioPauseRequests)
+
+        owner.play()
+        assertEquals(2, audioPauseRequests)
+        owner.leaveVideoRouteFamily()
+        assertEquals(2, audioPauseRequests)
+        assertFalse(engine.released)
+        assertEquals(1, engine.clearCount)
+
+        owner.open(video, listOf(rendition(video.remoteRef)), autoPlay = false)
+        yield()
+        assertEquals(2, engine.prepareCount)
+    }
+
+    @Test
+    fun sourceResolutionFailureProducesTruthfulVideoError_withoutPreparingOrPausingAudio() = runBlocking {
+        val engine = FakeEngine()
+        var audioPauseRequests = 0
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository {
+                VideoSourceResolutionResult.Failure(
+                    VideoSourceResolutionFailure.SourceUnavailable(40002, "Not found"),
+                )
+            },
+            pauseCanonicalAudio = { audioPauseRequests++ },
+            requestScope = this,
+        )
+        val video = video()
+
+        owner.open(video, listOf(rendition(video.remoteRef)), autoPlay = true)
+        yield()
+
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+        assertTrue(owner.state.failure is VideoPlaybackFailure.SourceResolution)
+        assertEquals(0, engine.prepareCount)
+        assertEquals(0, audioPauseRequests)
+    }
+
+    @Test
+    fun h264AndH265DeterministicallySelectsH264() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine) {}
+        val video = video()
+
+        owner.open(
+            video,
+            listOf(
+                h265Rendition(video.remoteRef, "h265-higher", height = 2160),
+                rendition(video.remoteRef),
+            ),
+        )
+        yield()
+
+        assertEquals("AVC_H264", owner.state.selectedRendition?.codecFamily)
+        assertEquals("BF743B9D631F8E0F920E0B42A3EB3C3C", owner.state.selectedRendition?.providerHash)
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
+    fun h265OnlyWithoutCapabilityEvidenceIsNotPrepared() = runBlocking {
+        val engine = FakeEngine()
+        var sourceCalls = 0
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { rendition ->
+                sourceCalls += 1
+                resolved(rendition)
+            },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+        )
+        val video = video()
+
+        owner.open(video, listOf(h265Rendition(video.remoteRef, "h265-only")))
+        yield()
+
+        assertEquals(null, owner.state.selectedRendition)
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+        assertEquals("NoSupportedRendition", owner.state.failure?.javaClass?.simpleName)
+        assertEquals(0, sourceCalls)
+        assertEquals(0, engine.prepareCount)
+    }
+
+    @Test
+    fun unknownCodecOnlyIsNotPromotedToPlayable() = runBlocking {
+        val engine = FakeEngine()
+        var sourceCalls = 0
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { rendition ->
+                sourceCalls += 1
+                resolved(rendition)
+            },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+        )
+        val video = video()
+        val unknown = rendition(video.remoteRef).copy(codecFamily = "FUTURE_CODEC", providerHash = "UNKNOWN")
+
+        owner.open(video, listOf(unknown))
+        yield()
+
+        assertEquals(null, owner.state.selectedRendition)
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+        assertEquals("NoSupportedRendition", owner.state.failure?.javaClass?.simpleName)
+        assertEquals(0, sourceCalls)
+        assertEquals(0, engine.prepareCount)
+    }
+
+    @Test
+    fun staleSourceResolutionCannotPrepareOlderVideoAfterNewerVideoWins() = runBlocking {
+        val engine = FakeEngine()
+        val pendingA = CompletableDeferred<VideoSourceResolutionResult>()
+        val pendingB = CompletableDeferred<VideoSourceResolutionResult>()
+        val videoA = video("A")
+        val videoB = video("B")
+        val renditionA = rendition(videoA.remoteRef).copy(providerHash = "HASH-A")
+        val renditionB = rendition(videoB.remoteRef).copy(providerHash = "HASH-B")
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { requested ->
+                when (requested.videoRef) {
+                    videoA.remoteRef -> pendingA.await()
+                    videoB.remoteRef -> pendingB.await()
+                    else -> error("unexpected Video")
+                }
+            },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+        )
+
+        owner.open(videoA, listOf(renditionA))
+        yield()
+        owner.open(videoB, listOf(renditionB))
+        yield()
+        pendingB.complete(resolved(renditionB))
+        yield()
+        assertEquals(videoB.remoteRef, owner.state.video?.remoteRef)
+        assertEquals(listOf(videoB.remoteRef), engine.preparedVideoRefs)
+
+        pendingA.complete(resolved(renditionA))
+        yield()
+        assertEquals(videoB.remoteRef, owner.state.video?.remoteRef)
+        assertEquals(listOf(videoB.remoteRef), engine.preparedVideoRefs)
+    }
+
+    @Test
+    fun stalePreparedMediaPlaybackAndErrorEventsAreIgnoredButCurrentGenerationIsAccepted() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine) {}
+        val videoA = video("A")
+        val videoB = video("B")
+
+        owner.open(videoA, listOf(rendition(videoA.remoteRef).copy(providerHash = "HASH-A")))
+        yield()
+        owner.open(videoB, listOf(rendition(videoB.remoteRef).copy(providerHash = "HASH-B")))
+        yield()
+        assertEquals(2, engine.prepareCount)
+
+        engine.emitPlaybackChangedForPrepared(index = 0, isPlaying = true, positionMs = 9_000L)
+        engine.emitPlayerErrorForPrepared(index = 0, message = "stale-A")
+        assertEquals(videoB.remoteRef, owner.state.video?.remoteRef)
+        assertTrue(owner.state.failure !is VideoPlaybackFailure.PlayerFailure)
+        assertFalse(owner.state.positionMs == 9_000L)
+
+        engine.emitPlaybackChangedForPrepared(index = 1, isPlaying = true, positionMs = 12_000L)
+        assertEquals(VideoPlaybackPhase.Playing, owner.state.phase)
+        assertEquals(12_000L, owner.state.positionMs)
+        engine.emitPlayerErrorForPrepared(index = 1, message = "current-B")
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+        assertEquals("current-B", (owner.state.failure as VideoPlaybackFailure.PlayerFailure).message)
+    }
+
+    @Test
+    fun clearAndReleaseInvalidateFurtherPreparedMediaEvents() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine) {}
+        val video = video()
+
+        owner.open(video, listOf(rendition(video.remoteRef)))
+        yield()
+        owner.leaveVideoRouteFamily()
+        engine.emitPlayerErrorForPrepared(index = 0, message = "after-clear")
+        engine.emitPlaybackChangedForPrepared(index = 0, isPlaying = true, positionMs = 1_000L)
+        assertEquals(VideoPlaybackSessionState(), owner.state)
+
+        owner.open(video, listOf(rendition(video.remoteRef)))
+        yield()
+        val stateBeforeRelease = owner.state
+        engine.release()
+        engine.emitPlayerErrorForPrepared(index = 1, message = "after-release")
+        engine.emitPlaybackChangedForPrepared(index = 1, isPlaying = true, positionMs = 2_000L)
+        assertEquals(stateBeforeRelease, owner.state)
+    }
+
+    @Test
+    fun clearingConcreteViewModelStoreReleasesFeatureLocalEngine() {
+        val engine = FakeEngine()
+        val store = ViewModelStore()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = VideoPlaybackSessionOwner(
+                engine = engine,
+                sourceRepository = VideoSourceRepository {
+                    error("source resolution must not run during lifecycle-only test")
+                },
+                pauseCanonicalAudio = {},
+            ) as T
+        }
+
+        ViewModelProvider(store, factory)[VideoPlaybackSessionOwner::class.java]
+        assertFalse(engine.released)
+        store.clear()
+        assertTrue(engine.released)
+    }
+
+    @Test
+    fun eventMediaGenerationUsesEventTimelineWindowTag_forBothAAndB() {
+        val generationA = VideoPlaybackMediaGeneration(sequence = 1L, videoRef = video("A").remoteRef)
+        val generationB = VideoPlaybackMediaGeneration(sequence = 2L, videoRef = video("B").remoteRef)
+        val currentLogicalGeneration = generationB
+
+        assertEquals(generationA, eventMediaGeneration(timelineWithTag(generationA), 0))
+        assertEquals(currentLogicalGeneration, eventMediaGeneration(timelineWithTag(generationB), 0))
+    }
+
+    @Test
+    fun eventMediaGenerationReturnsNullForEmptyOrInvalidWindow() {
+        val timeline = timelineWithTag(VideoPlaybackMediaGeneration(sequence = 1L, videoRef = video("A").remoteRef))
+
+        assertNull(eventMediaGeneration(Timeline.EMPTY, 0))
+        assertNull(eventMediaGeneration(timeline, -1))
+        assertNull(eventMediaGeneration(timeline, timeline.windowCount))
+    }
+
+    @Test
+    fun eventMediaGenerationReturnsNullWithoutExpectedGenerationTag() {
+        val noLocalConfiguration = MediaItem.Builder()
+            .setMediaId("event-no-local-configuration")
+            .build()
+        val noTag = MediaItem.Builder()
+            .setMediaId("event-no-tag")
+            .setUri("https://example.invalid/no-tag.mp4")
+            .build()
+        val wrongTag = MediaItem.Builder()
+            .setMediaId("event-wrong-tag")
+            .setUri("https://example.invalid/wrong-tag.mp4")
+            .setTag("not-a-video-generation")
+            .build()
+
+        assertNull(eventMediaGeneration(timelineWithMediaItem(noLocalConfiguration), 0))
+        assertNull(eventMediaGeneration(timelineWithMediaItem(noTag), 0))
+        assertNull(eventMediaGeneration(timelineWithMediaItem(wrongTag), 0))
+    }
+
+    @Test
+    fun eventTimelineGenerationAIsRejectedAfterOwnerAdvancesToSessionB() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine) {}
+        val videoA = video("A")
+        val videoB = video("B")
+
+        owner.open(videoA, listOf(rendition(videoA.remoteRef).copy(providerHash = "HASH-A")))
+        yield()
+        owner.open(videoB, listOf(rendition(videoB.remoteRef).copy(providerHash = "HASH-B")))
+        yield()
+
+        val staleEventGeneration = eventMediaGeneration(
+            timelineWithTag(engine.preparedGeneration(0)),
+            0,
+        )
+        assertEquals(engine.preparedGeneration(0), staleEventGeneration)
+
+        engine.emitPlaybackChanged(staleEventGeneration!!, isPlaying = true, positionMs = 9_000L)
+
+        assertEquals(videoB.remoteRef, owner.state.video?.remoteRef)
+        assertFalse(owner.state.positionMs == 9_000L)
+        assertTrue(owner.state.failure !is VideoPlaybackFailure.PlayerFailure)
+    }
+
+    private fun CoroutineScope.owner(engine: FakeEngine, pauseAudio: () -> Unit) = VideoPlaybackSessionOwner(
+        engine = engine,
+        sourceRepository = VideoSourceRepository { rendition ->
+            VideoSourceResolutionResult.Success(
+                ResolvedVideoSource(
+                    videoRef = rendition.videoRef,
+                    rendition = rendition,
+                    primaryUrl = "https://example.invalid/${rendition.providerHash}.mp4",
+                    backupUrls = emptyList(),
+                    expectedFileSize = rendition.filesize,
+                    containerFamily = "mp4",
+                ),
+            )
+        },
+        pauseCanonicalAudio = pauseAudio,
+        requestScope = this,
+    )
+
+    private fun video(nativeId: String = "17737761") = Video(
+        remoteRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, nativeId),
+        title = "Video-$nativeId",
+        durationMs = 233_600L,
+    )
+
+    private fun rendition(videoRef: RemoteCatalogRef) = VideoRendition(
+        videoRef = videoRef,
+        providerFamily = RemoteCatalogProvider.Kugou,
+        codecFamily = "AVC_H264",
+        providerTier = "hd",
+        width = 1280,
+        height = 720,
+        providerHash = "BF743B9D631F8E0F920E0B42A3EB3C3C",
+        containerFamily = "mp4",
+    )
+
+    private fun h265Rendition(videoRef: RemoteCatalogRef, hash: String, height: Int? = null) = VideoRendition(
+        videoRef = videoRef,
+        providerFamily = RemoteCatalogProvider.Kugou,
+        codecFamily = "HEVC_H265",
+        providerTier = "hd",
+        width = null,
+        height = height,
+        providerHash = hash,
+        containerFamily = "mp4",
+    )
+
+    private fun resolved(rendition: VideoRendition) = VideoSourceResolutionResult.Success(
+        ResolvedVideoSource(
+            videoRef = rendition.videoRef,
+            rendition = rendition,
+            primaryUrl = "https://example.invalid/${rendition.providerHash}.mp4",
+            backupUrls = emptyList(),
+            expectedFileSize = rendition.filesize,
+            containerFamily = "mp4",
+        ),
+    )
+
+    private fun timelineWithTag(tag: Any): Timeline = timelineWithMediaItem(
+        MediaItem.Builder()
+            .setMediaId("event-${tag.hashCode()}")
+            .setUri("https://example.invalid/event.mp4")
+            .setTag(tag)
+            .build(),
+    )
+
+    private fun timelineWithMediaItem(mediaItem: MediaItem): Timeline = SinglePeriodTimeline(
+        1_000_000L,
+        true,
+        false,
+        false,
+        null,
+        mediaItem,
+    )
+
+    private class FakeEngine : VideoPlaybackEngine {
+        var prepareCount = 0
+        var released = false
+        var clearCount = 0
+        val preparedVideoRefs = mutableListOf<RemoteCatalogRef>()
+        private val preparedGenerations = mutableListOf<VideoPlaybackMediaGeneration>()
+        private var listener: VideoPlaybackEngineListener? = null
+        override var currentPositionMs: Long = 0L
+            private set
+
+        override fun prepare(
+            source: ResolvedVideoSource,
+            startPositionMs: Long,
+            mediaGeneration: VideoPlaybackMediaGeneration,
+        ) {
+            prepareCount++
+            preparedVideoRefs += source.videoRef
+            preparedGenerations += mediaGeneration
+            currentPositionMs = startPositionMs
+        }
+
+        override fun play() = Unit
+        override fun pause() = Unit
+        override fun seekTo(positionMs: Long) { currentPositionMs = positionMs }
+        override fun clear() { clearCount++ }
+        override fun release() {
+            released = true
+            listener = null
+        }
+        override fun setListener(listener: VideoPlaybackEngineListener) { this.listener = listener }
+
+        fun preparedGeneration(index: Int): VideoPlaybackMediaGeneration = preparedGenerations[index]
+
+        fun emitPlaybackChanged(
+            mediaGeneration: VideoPlaybackMediaGeneration,
+            isPlaying: Boolean,
+            positionMs: Long,
+        ) {
+            currentPositionMs = positionMs
+            listener?.onPlaybackChanged(mediaGeneration, isPlaying, positionMs)
+        }
+
+        fun emitPlaybackChangedForPrepared(index: Int, isPlaying: Boolean, positionMs: Long) {
+            require(index in preparedVideoRefs.indices)
+            emitPlaybackChanged(preparedGenerations[index], isPlaying, positionMs)
+        }
+
+        fun emitPlayerErrorForPrepared(index: Int, message: String) {
+            require(index in preparedVideoRefs.indices)
+            listener?.onPlayerError(preparedGenerations[index], message, currentPositionMs)
+        }
+    }
+}

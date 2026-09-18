@@ -29,11 +29,12 @@ class SearchRemoteActionAndUiContractTest {
     }
 
     @Test
-    fun songsSuggestionsAlbumsAndPlaylistsUseSeparateRemoteOwners_videoRemainsProviderlessAndUnavailable() {
+    fun songsSuggestionsAlbumsPlaylistsAndVideosUseSeparateRemoteOwners() {
         val screen = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
         val owner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchSongStateOwner.kt").readText()
         val albumOwner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchAlbumStateOwner.kt").readText()
         val playlistOwner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchPlaylistStateOwner.kt").readText()
+        val videoOwner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchVideoStateOwner.kt").readText()
         val suggestionOwner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchSuggestionStateOwner.kt").readText()
         val historyOwner = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchHistoryStateOwner.kt").readText()
         val uiState = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchUiState.kt").readText()
@@ -44,10 +45,12 @@ class SearchRemoteActionAndUiContractTest {
         assertTrue(owner.contains("defaultSearchRepository()"))
         assertTrue(albumOwner.contains("defaultSearchAlbumRepository()"))
         assertTrue(playlistOwner.contains("defaultSearchPlaylistRepository()"))
+        assertTrue(videoOwner.contains("defaultSearchVideoRepository()"))
         assertTrue(suggestionOwner.contains("defaultSearchSuggestionRepository()"))
         assertTrue(screen.contains("val songStateOwner: SearchSongStateOwner = viewModel()"))
         assertTrue(screen.contains("val albumStateOwner: SearchAlbumStateOwner = viewModel()"))
         assertTrue(screen.contains("val playlistStateOwner: SearchPlaylistStateOwner = viewModel()"))
+        assertTrue(screen.contains("val videoStateOwner: SearchVideoStateOwner = viewModel()"))
         assertTrue(screen.contains("val suggestionStateOwner: SearchSuggestionStateOwner = viewModel()"))
         assertTrue(historyOwner.contains("class SearchHistoryStateOwner : ViewModel()"))
         assertTrue(activity.contains("private val searchHistoryStateOwner: SearchHistoryStateOwner by viewModels()"))
@@ -62,9 +65,10 @@ class SearchRemoteActionAndUiContractTest {
         assertTrue(screen.contains("ensureSubmittedQuery"))
         assertTrue(screen.contains("albumStateOwner.acceptSubmittedQuery(state.submittedQuery)"))
         assertTrue(screen.contains("playlistStateOwner.acceptSubmittedQuery(state.submittedQuery)"))
+        assertTrue(screen.contains("videoStateOwner.acceptSubmittedQuery(state.submittedQuery)"))
         assertTrue(screen.contains("SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedQuery(submittedQuery)"))
         assertTrue(screen.contains("SearchResultCategory.Playlists -> playlistStateOwner.ensureSubmittedQuery(submittedQuery)"))
-        assertTrue(screen.contains("SearchResultCategory.Videos -> Unit"))
+        assertTrue(screen.contains("SearchResultCategory.Videos -> videoStateOwner.ensureSubmittedQuery(submittedQuery)"))
         assertTrue(screen.contains("suggestionStateOwner.updateInput(state.query, state.submittedQuery)"))
         assertTrue(screen.contains("onSuggestionClick = { suggestion -> submitSelectedText(suggestion.text) }"))
         assertFalse(screen.contains("suggestion.artistRef"))

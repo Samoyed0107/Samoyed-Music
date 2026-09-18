@@ -65,11 +65,13 @@ fun SearchScreen(
     onAlbumClick: (SearchAlbumResult) -> Unit,
     onPlaylistClick: (SearchPlaylistResult) -> Unit,
     modifier: Modifier = Modifier,
+    onCanonicalVideoClick: ((String) -> Unit)? = null,
 ) {
     val state = rememberSearchUiState()
     val songStateOwner: SearchSongStateOwner = viewModel()
     val albumStateOwner: SearchAlbumStateOwner = viewModel()
     val playlistStateOwner: SearchPlaylistStateOwner = viewModel()
+    val videoStateOwner: SearchVideoStateOwner = viewModel()
     val suggestionStateOwner: SearchSuggestionStateOwner = viewModel()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -80,12 +82,13 @@ fun SearchScreen(
     LaunchedEffect(state.submittedQuery, state.selectedResultCategory) {
         albumStateOwner.acceptSubmittedQuery(state.submittedQuery)
         playlistStateOwner.acceptSubmittedQuery(state.submittedQuery)
+        videoStateOwner.acceptSubmittedQuery(state.submittedQuery)
         state.submittedQuery?.let { submittedQuery ->
             when (state.selectedResultCategory) {
                 SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedQuery(submittedQuery)
                 SearchResultCategory.Playlists -> playlistStateOwner.ensureSubmittedQuery(submittedQuery)
-                SearchResultCategory.Songs,
-                SearchResultCategory.Videos -> Unit
+                SearchResultCategory.Videos -> videoStateOwner.ensureSubmittedQuery(submittedQuery)
+                SearchResultCategory.Songs -> Unit
             }
         }
     }
@@ -293,9 +296,46 @@ fun SearchScreen(
                     }
                 }
 
-                SearchResultCategory.Videos -> SearchResultsVideos(
-                    modifier = Modifier.weight(1f),
-                )
+                SearchResultCategory.Videos -> {
+                    val submittedQuery = state.submittedQuery.orEmpty()
+                    val remoteState = videoStateOwner.state
+                    if (remoteState.query != null && remoteState.query != submittedQuery) {
+                        SearchRemoteVideoStatus(
+                            message = "正在搜索视频…",
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        when (remoteState) {
+                            SearchVideoRemoteState.Idle -> SearchRemoteVideoStatus(
+                                message = "正在搜索视频…",
+                                modifier = Modifier.weight(1f),
+                            )
+                            is SearchVideoRemoteState.Loading -> SearchRemoteVideoStatus(
+                                message = "正在搜索视频…",
+                                modifier = Modifier.weight(1f),
+                            )
+                            is SearchVideoRemoteState.Empty -> SearchResultsVideos(
+                                submittedQuery = submittedQuery,
+                                results = SearchVideoResults.Empty,
+                                onCanonicalVideoClick = null,
+                                modifier = Modifier.weight(1f),
+                            )
+                            is SearchVideoRemoteState.Error -> SearchRemoteVideoStatus(
+                                message = "视频搜索失败，请稍后重试",
+                                onRetry = { videoStateOwner.retrySubmittedQuery(submittedQuery) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            is SearchVideoRemoteState.Content -> SearchResultsVideos(
+                                submittedQuery = submittedQuery,
+                                results = remoteState.results,
+                                onCanonicalVideoClick = onCanonicalVideoClick?.let { navigate ->
+                                    { video -> navigate(video.id) }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

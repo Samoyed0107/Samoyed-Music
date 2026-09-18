@@ -7,23 +7,29 @@ import org.junit.Test
 
 class SearchVideoClosureTest {
     @Test
-    fun searchVideosRemainVisibleAndSelectable_butExposeOnlyTruthfulUnavailableState() {
+    fun searchVideosRemainRealButCurrentRootCannotReceiveProviderVideoNavigation() {
         assertTrue(SearchResultCategory.Videos in visibleSearchResultCategories)
         assertTrue(SearchResultCategory.Videos in enabledSearchResultCategories)
 
         val resultsSource = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchResultsVideos.kt").readText()
         val searchSource = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
+        val navHostSource = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
 
-        assertTrue(resultsSource.contains("视频搜索暂未开放"))
-        assertTrue(resultsSource.contains("当前版本尚未接入视频搜索服务"))
-        assertFalse(resultsSource.contains("未找到相关视频"))
+        assertFalse(resultsSource.contains("视频搜索暂未开放"))
+        assertFalse(resultsSource.contains("当前版本尚未接入视频搜索服务"))
+        assertTrue(resultsSource.contains("未找到相关视频"))
         assertFalse(resultsSource.contains("FakeSearchVideosData"))
-        assertFalse(resultsSource.contains("LibraryVideoBrowseRow"))
-        assertFalse(resultsSource.contains("onVideoClick"))
+        assertTrue(resultsSource.contains("onCanonicalVideoClick: ((Video) -> Unit)?"))
+        assertTrue(resultsSource.contains("enabled = onCanonicalVideoClick != null"))
 
-        assertTrue(searchSource.contains("SearchResultCategory.Videos -> SearchResultsVideos("))
+        assertTrue(searchSource.contains("SearchResultCategory.Videos ->"))
         assertFalse(searchSource.contains("FakeSearchVideosData.resolve"))
-        assertFalse(searchSource.contains("SearchVideoStateOwner"))
-        assertFalse(searchSource.contains("SearchVideoRepository"))
+        assertTrue(searchSource.contains("SearchVideoStateOwner"))
+        assertTrue(searchSource.contains("videoStateOwner.ensureSubmittedQuery"))
+        assertTrue(searchSource.contains("onCanonicalVideoClick: ((String) -> Unit)? = null"))
+        assertTrue(searchSource.contains("onCanonicalVideoClick = onCanonicalVideoClick?.let"))
+        assertFalse(searchSource.contains("onVideoClick(video.id)"))
+        assertTrue(navHostSource.contains("onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) }"))
+        assertTrue(navHostSource.contains("FakeEntityDetailCatalog.video"))
     }
 }
