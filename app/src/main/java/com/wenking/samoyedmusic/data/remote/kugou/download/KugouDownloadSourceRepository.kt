@@ -1,0 +1,178 @@
+package com.wenking.samoyedmusic.data.remote.kugou.download
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
+import com.wenking.samoyedmusic.feature.download.DownloadAccess
+import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
+import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
+import com.wenking.samoyedmusic.feature.download.DownloadSourceDescriptor
+import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
+import com.wenking.samoyedmusic.feature.download.DownloadSourceRepository
+import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
+import java.net.URI
+import java.net.URISyntaxException
+
+internal class KugouDownloadSourceRepository(
+    context: KugouAnonymousContext = KugouAnonymousContext(),
+    httpClient: KugouHttpClient = KugouHttpClient(),
+    private val privilegeDataSource: KugouDownloadPrivilegeDataSource = KugouDownloadPrivilegeRemoteDataSource(
+        httpClient = httpClient,
+        requestFactory = KugouDownloadPrivilegeRequestFactory(context),
+    ),
+    private val sourceDataSource: KugouDownloadSourceDataSource = KugouDownloadSourceRemoteDataSource(
+        httpClient = httpClient,
+        requestFactory = KugouDownloadSourceRequestFactory(context),
+    ),
+) : DownloadSourceRepository {
+    override suspend fun resolve(request: DownloadRequestIdentity): DownloadSourceResult {
+        if (request.songRef.provider != RemoteCatalogProvider.Kugou ||
+            request.songRef.entityKind != RemoteCatalogEntityKind.Song
+        ) {
+            return DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource("Unsupported remote catalog identity."),
+            )
+        }
+
+        val contentKey = request.providerContentKey.trim().lowercase()
+        val privilege = when (val result = privilegeDataSource.fetch(contentKey)) {
+            is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
+            is RemoteDataResult.Success -> result.value
+        }
+        if (privilege.downloadAccess != DownloadAccess.Free) {
+            return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(privilege.downloadAccess))
+        }
+
+        val source = when (val result = sourceDataSource.fetch(contentKey, request.requestedQuality)) {
+            is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
+            is RemoteDataResult.Success -> result.value
+        }
+        providerFailure(source)?.let { return DownloadSourceResult.Failure(it) }
+        if (source.status != 1) {
+            return DownloadSourceResult.Failure(
+                DownloadSourceFailure.ProviderFailure(source.error ?: "Kugou Download source status ${source.status}"),
+            )
+        }
+
+        val renditionHash = source.hash?.trim()?.lowercase()?.takeIf { it.matches(HASH_PATTERN) }
+            ?: return DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource("Provider Download rendition hash is missing or malformed."),
+            )
+        val extension = source.extName?.trim()?.lowercase()?.removePrefix(".")?.takeIf(String::isNotEmpty)
+            ?: return DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource("Provider Download extension is missing."),
+            )
+        val candidates = normalizeCandidates(source.urls + source.backupUrls)
+        if (candidates.isEmpty()) {
+            return DownloadSourceResult.Failure(DownloadSourceFailure.SourceMissing)
+        }
+
+        val resolvedQuality = resolveDownloadQuality(source, privilege)
+        val container = when (extension) {
+            "mp3" -> DownloadContainerFamily.Mp3
+            "flac" -> DownloadContainerFamily.Flac
+            else -> DownloadContainerFamily.Unknown
+        }
+        val fallback = source.isHashBackup == 1 || resolvedQuality != request.requestedQuality
+        return DownloadSourceResult.Success(
+            DownloadSourceDescriptor(
+                requestIdentity = request,
+                requestedQuality = request.requestedQuality,
+                resolvedQuality = resolvedQuality,
+                providerRenditionHash = renditionHash,
+                containerFamily = container,
+                extension = extension,
+                bitrate = source.bitRate?.takeIf { it >= 0 },
+                expectedFileSize = source.fileSize?.takeIf { it >= 0L },
+                durationMs = source.timeLength?.takeIf { it >= 0L },
+                sourceCandidates = candidates,
+                providerFallback = fallback,
+                providerHashIsVerifiedChecksum = false,
+            ),
+        )
+    }
+}
+
+internal fun resolveDownloadQuality(
+    source: KugouDownloadSourceEvidence,
+    privilege: KugouDownloadPrivilegeEvidence,
+): AudioQuality {
+    val sourceHash = source.hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+    if (sourceHash != null) {
+        privilege.qualityHashes.entries.firstOrNull { (_, hash) -> hash.equals(sourceHash, ignoreCase = true) }
+            ?.let { return it.key }
+    }
+    val extension = source.extName?.trim()?.lowercase()?.removePrefix(".")
+    return when {
+        extension == "mp3" && source.bitRate in 120_000..136_000 -> AudioQuality.Standard
+        extension == "mp3" && source.bitRate in 300_000..340_000 -> AudioQuality.HighQuality
+        else -> AudioQuality.Unknown
+    }
+}
+
+private fun providerFailure(source: KugouDownloadSourceEvidence): DownloadSourceFailure? {
+    if (source.errorCode == 35104 || source.errcode == 40002) return DownloadSourceFailure.SourceMissing
+    if (source.status == 2 && source.errcode == 20028) {
+        return DownloadSourceFailure.AccessRestricted(DownloadAccess.Unavailable("Device validation required."))
+    }
+    if (source.error?.contains("illegal key", ignoreCase = true) == true || source.errcode == 20006) {
+        return DownloadSourceFailure.ProviderFailure(source.error ?: "Invalid Download source signature/key.")
+    }
+    if (source.status == 2 && source.failProcess.any { it == "pkg" || it == "buy" }) {
+        return DownloadSourceFailure.AccessRestricted(DownloadAccess.Unavailable(source.error))
+    }
+    return null
+}
+
+private fun RemoteDataError.toDownloadFailure(): DownloadSourceFailure = when (this) {
+    RemoteDataError.AuthRequired -> DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired)
+    RemoteDataError.AccessDenied -> DownloadSourceFailure.AccessRestricted(DownloadAccess.Unavailable("Access denied."))
+    RemoteDataError.InvalidResponse -> DownloadSourceFailure.InvalidResponse
+    RemoteDataError.NotFound -> DownloadSourceFailure.SourceMissing
+    is RemoteDataError.ProviderFailure -> DownloadSourceFailure.ProviderFailure(message)
+    else -> DownloadSourceFailure.Transport(this)
+}
+
+private fun normalizeCandidates(rawCandidates: List<String>): List<String> = rawCandidates
+    .mapNotNull(::normalizeDownloadCandidate)
+    .distinct()
+
+private fun normalizeDownloadCandidate(raw: String): String? {
+    val candidate = raw.trim().takeIf(String::isNotEmpty) ?: return null
+    val parsed = try {
+        URI(candidate)
+    } catch (_: URISyntaxException) {
+        return null
+    }
+    val host = parsed.host?.lowercase()?.takeIf(String::isNotEmpty) ?: return null
+    if (parsed.userInfo != null || parsed.fragment != null) return null
+    return when (parsed.scheme?.lowercase()) {
+        "https" -> parsed.toASCIIString()
+        "http" -> if (host in HTTPS_CAPABLE_KUGOU_AUDIO_CDN_HOSTS) {
+            URI(
+                "https",
+                parsed.userInfo,
+                parsed.host,
+                parsed.port,
+                parsed.path,
+                parsed.query,
+                parsed.fragment,
+            ).toASCIIString()
+        } else {
+            null
+        }
+        else -> null
+    }
+}
+
+private val HTTPS_CAPABLE_KUGOU_AUDIO_CDN_HOSTS = setOf(
+    "fsandroid.kugou.com",
+    "fsmobile.tx.kugou.com",
+    "fsandroid.tx.kugou.com",
+    "fsmobile.kugou.com",
+)
+private val HASH_PATTERN = Regex("[0-9a-f]{32}")
