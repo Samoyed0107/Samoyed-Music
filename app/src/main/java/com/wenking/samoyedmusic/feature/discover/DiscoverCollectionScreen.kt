@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,20 +69,22 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelecti
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
-import com.wenking.samoyedmusic.feature.localmusic.Stage1BatchDownloadConfirmation
-import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
-import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadPlan
-import com.wenking.samoyedmusic.feature.localmusic.isStage1DownloadCapable
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
+import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
+import com.wenking.samoyedmusic.feature.localmusic.ManagedBatchDownloadConfirmation
+import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import kotlinx.coroutines.launch
 
 @Composable
 fun DailyRecommendationScreen(
     playerState: PlayerUiState,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
@@ -108,7 +111,7 @@ fun DailyRecommendationScreen(
 @Composable
 fun RankingScreen(
     playerState: PlayerUiState,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
@@ -140,7 +143,7 @@ fun RankingScreen(
 @Composable
 fun NewSongRecommendationScreen(
     playerState: PlayerUiState,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
@@ -169,7 +172,7 @@ fun NewSongRecommendationScreen(
 private fun DiscoverReadOnlyCollectionScreen(
     collection: DiscoverReadOnlyCollection,
     playerState: PlayerUiState,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
@@ -182,7 +185,9 @@ private fun DiscoverReadOnlyCollectionScreen(
     onRankingSourceSelected: (RankingSource) -> Unit = {},
 ) {
     var selection by remember(collection.id) { mutableStateOf(CollectionSelectionState<String>()) }
-    var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
+    var pendingDownloadPlan by remember { mutableStateOf<ManagedDownloadPlan?>(null) }
+    var downloadNotice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val songs = collection.songs
     val selectedSongs = songs.filter { it.id in selection.selectedIds }
     val onPlayAll: () -> Unit = { if (songs.isNotEmpty()) onPlayQueue(songs, 0) }
@@ -197,15 +202,20 @@ private fun DiscoverReadOnlyCollectionScreen(
         onExitSelection = { selection = selection.exit() },
     )
     pendingDownloadPlan?.let { plan ->
-        Stage1BatchDownloadConfirmation(
+        ManagedBatchDownloadConfirmation(
             plan = plan,
             onConfirm = {
-                downloadLibrary.confirmDownloads(plan)
                 pendingDownloadPlan = null
                 selection = selection.exit()
+                scope.launch {
+                    downloadNotice = managedDownloadBatchNotice(downloadLibrary.confirmDownloads(plan))
+                }
             },
             onDismiss = { pendingDownloadPlan = null },
         )
+    }
+    downloadNotice?.let { notice ->
+        LocalNoticeSurface(notice = notice, onDismiss = { downloadNotice = null })
     }
 
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
@@ -297,7 +307,6 @@ private fun DiscoverReadOnlyCollectionScreen(
                                     context = SongActionContext.RemoteCatalog,
                                     anchor = anchor,
                                     sourceRemoval = null,
-                                    canDownload = isStage1DownloadCapable(song),
                                 ),
                             )
                         },

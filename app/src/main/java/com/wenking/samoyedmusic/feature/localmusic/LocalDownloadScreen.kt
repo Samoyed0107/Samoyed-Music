@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.localmusic
 
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -7,12 +9,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,8 +36,76 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
+import com.wenking.samoyedmusic.feature.download.ActiveManagedDownload
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadActiveAction
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadActivePhase
 import com.wenking.samoyedmusic.feature.localmusic.domain.FolderPolicy
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+internal data class DownloadSongsPresentation(
+    val activeDownloads: List<ActiveManagedDownload>,
+    val completedTracks: List<DownloadedKugouTrack>,
+)
+
+internal fun downloadSongsPresentation(
+    activeDownloads: List<ActiveManagedDownload>,
+    completedTracks: List<DownloadedKugouTrack>,
+): DownloadSongsPresentation {
+    val completedManagedIds = completedTracks.mapNotNullTo(hashSetOf(), DownloadedKugouTrack::managedDownloadId)
+    return DownloadSongsPresentation(
+        activeDownloads = activeDownloads.filterNot { it.managedDownloadId in completedManagedIds },
+        completedTracks = completedTracks,
+    )
+}
+
+internal data class ManagedDownloadActiveRowPresentation(
+    val statusLabel: String,
+    val progressFraction: Double?,
+    val progressLabel: String?,
+    val showIndeterminateProgress: Boolean,
+    val action: ManagedDownloadActiveAction?,
+)
+
+internal fun managedDownloadActiveRowPresentation(
+    download: ActiveManagedDownload,
+): ManagedDownloadActiveRowPresentation {
+    val fraction = download.progressFraction?.coerceIn(0.0, 1.0)
+    val action = when (download.phase) {
+        ManagedDownloadActivePhase.Transferring -> ManagedDownloadActiveAction.Pause
+        ManagedDownloadActivePhase.Paused -> ManagedDownloadActiveAction.Resume
+        ManagedDownloadActivePhase.FailedTransfer,
+        ManagedDownloadActivePhase.FailedPublication,
+        -> ManagedDownloadActiveAction.Retry
+        ManagedDownloadActivePhase.Starting,
+        ManagedDownloadActivePhase.Resuming,
+        ManagedDownloadActivePhase.Publishing,
+        -> null
+    }
+    val status = when (download.phase) {
+        ManagedDownloadActivePhase.Starting -> "准备下载"
+        ManagedDownloadActivePhase.Transferring -> "下载中"
+        ManagedDownloadActivePhase.Paused -> "已暂停"
+        ManagedDownloadActivePhase.Resuming -> "正在继续"
+        ManagedDownloadActivePhase.Publishing -> "正在处理"
+        ManagedDownloadActivePhase.FailedTransfer -> "下载失败"
+        ManagedDownloadActivePhase.FailedPublication -> "处理失败"
+    }
+    val mayIndeterminate = download.phase in setOf(
+        ManagedDownloadActivePhase.Starting,
+        ManagedDownloadActivePhase.Transferring,
+        ManagedDownloadActivePhase.Resuming,
+        ManagedDownloadActivePhase.Publishing,
+    )
+    return ManagedDownloadActiveRowPresentation(
+        statusLabel = status,
+        progressFraction = fraction,
+        progressLabel = fraction?.let { "${(it * 100.0).roundToInt()}%" },
+        showIndeterminateProgress = fraction == null && mayIndeterminate,
+        action = action,
+    )
+}
 
 @Composable
 fun LocalDownloadScreen(
@@ -42,7 +116,7 @@ fun LocalDownloadScreen(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     externalLibrary: Stage1ExternalLocalLibraryState,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     mediaPermissionGranted: Boolean,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
         onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
@@ -73,6 +147,7 @@ fun LocalDownloadScreen(
     var pageMoreExpanded by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<LocalConfirmationRequest?>(null) }
     var operationNotice by remember { mutableStateOf<String?>(null) }
+    val operationScope = rememberCoroutineScope()
     val localImportOwner = remember(localImportStateOwner) {
         localImportStateOwner ?: LocalImportUiStateOwner()
     }
@@ -80,11 +155,22 @@ fun LocalDownloadScreen(
     val availableCategories = localMediaCategories(selectedSection)
     val activeCategory = normalizeLocalMediaCategory(selectedSection, selectedCategory)
 
-    // D1 is not productionized: Local truth is ImportedExternal only.
-    val localTracks: List<LocalDownloadTrack> = externalLibrary.externalTracks
+    val downloadSongs = downloadSongsPresentation(
+        activeDownloads = downloadLibrary.activeDownloads,
+        completedTracks = downloadLibrary.downloadedTracks,
+    )
+    val localTracks: List<LocalDownloadTrack> = derivedLocalTracks(
+        externalTracks = externalLibrary.externalTracks,
+        managedDownloads = downloadSongs.completedTracks,
+    )
     val sourceTracks: List<LocalDownloadTrack> = when (selectedSection) {
         LocalDownloadSection.Local -> localTracks
-        LocalDownloadSection.Downloaded -> downloadLibrary.downloadedTracks
+        LocalDownloadSection.Downloaded -> downloadSongs.completedTracks
+    }
+    val activeDownloads = if (selectedSection == LocalDownloadSection.Downloaded) {
+        downloadSongs.activeDownloads
+    } else {
+        emptyList()
     }
     val sortOptions = localTrackSortOptions(selectedSection)
     val collection = localTrackCollectionResult(sourceTracks, searchState, sortState, sortOptions)
@@ -198,6 +284,7 @@ fun LocalDownloadScreen(
             when (activeCategory) {
                 LocalMediaCategory.Songs -> LocalSongsContent(
                         tracks = visibleTracks,
+                        activeDownloads = activeDownloads,
                         collection = collection,
                         playerState = playerState,
                         searchState = searchState,
@@ -252,6 +339,7 @@ fun LocalDownloadScreen(
                             }
                         },
                     onVideoClick = onVideoClick,
+                    onActiveDownloadAction = downloadLibrary::performActiveDownloadAction,
                     header = header,
                     categoryTabs = categoryTabs,
                     footer = footer,
@@ -306,8 +394,12 @@ fun LocalDownloadScreen(
                             operationNotice = "当前版本暂不支持移除已导入的本地歌曲"
                         }
                         LocalConfirmationKind.DeleteDownload -> {
-                            val removed = downloadLibrary.removeTracks(request.trackIds)
-                            operationNotice = "已从下载列表移除 $removed 首"
+                            operationNotice = "正在删除 ${request.trackIds.size} 首…"
+                            operationScope.launch {
+                                operationNotice = managedDownloadDeleteNotice(
+                                    downloadLibrary.deleteTracks(request.trackIds),
+                                )
+                            }
                         }
                     }
                     selectionState = selectionState.exit()
@@ -331,6 +423,7 @@ fun LocalDownloadScreen(
 @Composable
 private fun LocalSongsContent(
     tracks: List<LocalDownloadTrack>,
+    activeDownloads: List<ActiveManagedDownload>,
     collection: LocalTrackCollectionResult,
     playerState: PlayerUiState,
     searchState: CollectionSearchState,
@@ -350,6 +443,7 @@ private fun LocalSongsContent(
     onRowMore: (LocalDownloadTrack, SongOverflowAnchor?) -> Unit,
     onSelectionAction: (CollectionSelectionActionId) -> Unit,
     onVideoClick: (String) -> Unit,
+    onActiveDownloadAction: (String, ManagedDownloadActiveAction) -> Boolean,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
     footer: (@Composable () -> Unit)?,
@@ -411,6 +505,23 @@ private fun LocalSongsContent(
                         )
                     }
                     ResponsiveCanonicalCollectionSongTableHeader(columnPolicy)
+                }
+            }
+            if (activeDownloads.isNotEmpty()) {
+                item("managed-download-active-heading") {
+                    Text(
+                        text = "下载中 ${activeDownloads.size} 首",
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = KcpTheme.colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                items(activeDownloads, key = { download -> "active:${download.managedDownloadId}" }) { download ->
+                    ManagedDownloadActiveRow(
+                        download = download,
+                        onAction = { action -> onActiveDownloadAction(download.managedDownloadId, action) },
+                    )
                 }
             }
             if (collection.isExplicitNoResult) {
@@ -507,6 +618,95 @@ private fun LazyListScope.localTrackRows(
                         },
                         playbackEnabled = track.isPlaybackEligible(),
                     )
+    }
+}
+
+@Composable
+private fun ManagedDownloadActiveRow(
+    download: ActiveManagedDownload,
+    onAction: (ManagedDownloadActiveAction) -> Unit,
+) {
+    val presentation = managedDownloadActiveRowPresentation(download)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KcpSpacing.xs, vertical = KcpSpacing.xxs),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(KcpTheme.colors.accentSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = download.title.take(1),
+                    color = KcpTheme.colors.accent,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = download.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                ) {
+                    Text(
+                        text = download.artist,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KcpTheme.colors.textSecondary,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = presentation.statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                    presentation.progressLabel?.let { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = KcpTheme.colors.accent,
+                        )
+                    }
+                }
+            }
+            presentation.action?.let { action ->
+                TextButton(onClick = { onAction(action) }) {
+                    Text(
+                        when (action) {
+                            ManagedDownloadActiveAction.Pause -> "暂停"
+                            ManagedDownloadActiveAction.Resume -> "继续"
+                            ManagedDownloadActiveAction.Retry -> "重试"
+                        },
+                    )
+                }
+            }
+        }
+        when {
+            presentation.progressFraction != null -> LinearProgressIndicator(
+                progress = { presentation.progressFraction.toFloat() },
+                modifier = Modifier.fillMaxWidth().padding(start = 60.dp, end = KcpSpacing.sm).height(3.dp),
+                color = KcpTheme.colors.accent,
+                trackColor = KcpTheme.colors.divider,
+            )
+            presentation.showIndeterminateProgress -> LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().padding(start = 60.dp, end = KcpSpacing.sm).height(3.dp),
+                color = KcpTheme.colors.accent,
+                trackColor = KcpTheme.colors.divider,
+            )
+        }
     }
 }
 

@@ -1,6 +1,9 @@
 package com.wenking.samoyedmusic.feature.listeningrank
 
 import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
@@ -96,13 +99,19 @@ class ListeningRankClosureTest {
     fun rankOverflowUsesCanonicalDownloadCapabilityForFreeAndVipSongs() {
         val downloads = Stage1DownloadLibraryState(emptyList())
         val allTime = Stage1ListeningRankData.entries(ListeningRankPeriod.AllTime)
-        val freeSong = allTime.first { it.song.playbackAccess is com.wenking.samoyedmusic.core.model.PlaybackAccess.Free }.song
-        val vipSong = allTime.first { it.song.playbackAccess is com.wenking.samoyedmusic.core.model.PlaybackAccess.VipRequired }.song
+        val canonicalId = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Song,
+            "rank-download",
+        ).canonicalId()
+        val freeSong = allTime.first { it.song.playbackAccess is com.wenking.samoyedmusic.core.model.PlaybackAccess.Free }
+            .song.copy(id = canonicalId)
+        val vipSong = freeSong.copy(playbackAccess = com.wenking.samoyedmusic.core.model.PlaybackAccess.VipRequired)
 
         val freeActions = songActionsFor(downloads.resolve(listeningRankSongActionRequest(freeSong)), false)
         val vipActions = songActionsFor(downloads.resolve(listeningRankSongActionRequest(vipSong)), false)
 
         assertTrue(freeActions.any { it.id == SongActionId.Download && it.enabled })
-        assertFalse(vipActions.any { it.id == SongActionId.Download && it.enabled })
+        assertTrue(vipActions.any { it.id == SongActionId.Download && it.enabled })
     }
 }

@@ -154,7 +154,6 @@ fun AlbumDetailScreen(
                                     song = song,
                                     context = SongActionContext.RemoteAlbum,
                                     anchor = anchor,
-                                    canDownload = true,
                                 ),
                             )
                         },

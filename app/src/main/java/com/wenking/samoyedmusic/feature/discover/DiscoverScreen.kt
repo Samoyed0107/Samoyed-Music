@@ -625,7 +625,6 @@ private fun RecommendedSongRow(
                                 song = song,
                                 context = SongActionContext.RemoteCatalog,
                                 anchor = overflowAnchor,
-                                canDownload = true,
                             ),
                         )
                     }

@@ -108,6 +108,16 @@ data class PlaylistInteractionState(
     fun clearFeedback(): PlaylistInteractionState = copy(feedback = null)
 }
 
+fun PlaylistInteractionState.openDownloadWhenReady(
+    request: PlaylistDownloadRequest,
+    options: List<PlaylistDownloadOption>,
+    isRootReady: Boolean,
+): PlaylistInteractionState = when {
+    !isRootReady -> complete("正在恢复下载状态，请稍候")
+    options.isEmpty() -> complete("当前歌曲暂无可下载音质")
+    else -> openDownload(request, options.first().quality)
+}
+
 fun playlistTrackRows(playlistId: String, tracks: List<Song>): List<PlaylistTrackRow> =
     tracks.mapIndexed { index, song ->
         PlaylistTrackRow(
@@ -158,7 +168,9 @@ fun playlistCollectionCapabilities(playlist: PlaylistSummary): CollectionCapabil
 fun playlistDownloadOptions(
     detail: PlaylistDetail,
     trackIds: List<String>,
+    isRootReady: Boolean,
 ): List<PlaylistDownloadOption> {
+    if (!isRootReady) return emptyList()
     val ids = trackIds.distinct()
     if (ids.isEmpty()) return emptyList()
 

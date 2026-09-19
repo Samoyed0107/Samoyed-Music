@@ -4,11 +4,13 @@ import com.wenking.samoyedmusic.resolvePlayerMoreRequest
 import com.wenking.samoyedmusic.enqueueSongActionNext
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.cloud.Stage1CloudDemoData
 import com.wenking.samoyedmusic.feature.cloud.cloudDownloadToLocalUnavailableReason
 import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
-import com.wenking.samoyedmusic.feature.localmusic.isStage1DownloadCapable
 import com.wenking.samoyedmusic.feature.songaction.SongAction
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
@@ -29,17 +31,19 @@ import org.junit.Test
 import java.io.File
 
 class PlayerMoreContractTest {
-    private val song = FakeMusicData.songs.first()
+    private val song = FakeMusicData.songs.first().copy(
+        id = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Song,
+            "player-more",
+        ).canonicalId(),
+    )
 
     @Test
     fun playerMoreUsesExactFrozenEntriesAndNeverDuplicatesFavorite() {
         val downloads = Stage1DownloadLibraryState(emptyList())
         val request = downloads.resolve(
-            remoteSongActionRequest(
-                song = song,
-                context = SongActionContext.RemoteCatalog,
-                canDownload = isStage1DownloadCapable(song),
-            ),
+            remoteSongActionRequest(song = song, context = SongActionContext.RemoteCatalog),
         )
 
         assertEquals(
@@ -60,7 +64,7 @@ class PlayerMoreContractTest {
         val downloads = Stage1DownloadLibraryState(emptyList())
         downloads.completeDownload(song)
         val request = downloads.resolve(
-            remoteSongActionRequest(song, SongActionContext.RemoteCatalog, canDownload = true),
+            remoteSongActionRequest(song, SongActionContext.RemoteCatalog),
         )
 
         val actions = playerMoreActionsFor(request)
@@ -78,7 +82,7 @@ class PlayerMoreContractTest {
         )
         val downloads = Stage1DownloadLibraryState(emptyList())
         val request = downloads.resolve(
-            remoteSongActionRequest(unknown, SongActionContext.RemoteCatalog, canDownload = true),
+            remoteSongActionRequest(unknown, SongActionContext.RemoteCatalog),
         )
 
         assertFalse(request.capabilities.canDownload)
@@ -156,11 +160,7 @@ class PlayerMoreContractTest {
             0,
             PlaybackQueueSource.PrivateMusicCloud,
         )
-        val request = remoteSongActionRequest(
-            song,
-            SongActionContext.RemoteCatalog,
-            canDownload = isStage1DownloadCapable(song),
-        )
+        val request = remoteSongActionRequest(song, SongActionContext.RemoteCatalog)
 
         dispatchSongAction(
             songActionsFor(request, false).single { it.id == SongActionId.PlayNext },

@@ -1,7 +1,9 @@
 package com.wenking.samoyedmusic.feature.songaction
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
-import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
@@ -11,6 +13,9 @@ enum class SongActionId {
     Favorite,
     AddToPlaylist,
     Download,
+    PauseDownload,
+    ResumeDownload,
+    RetryDownload,
     DownloadToLocal,
     DeleteDownload,
     Share,
@@ -61,7 +66,38 @@ sealed interface SongActionContext {
 
 sealed interface SongDownloadState {
     data object Unsupported : SongDownloadState
+    data object Restoring : SongDownloadState
     data object Available : SongDownloadState
+    data object Starting : SongDownloadState
+    data class Transferring(
+        val progressFraction: Double?,
+        val onPause: () -> Unit,
+    ) : SongDownloadState
+    data class Paused(
+        val progressFraction: Double?,
+        val onResume: () -> Unit,
+    ) : SongDownloadState
+    data class Resuming(val progressFraction: Double?) : SongDownloadState
+    data object Publishing : SongDownloadState
+    data class FailedTransfer(
+        val detail: String?,
+        val onRetry: () -> Unit,
+    ) : SongDownloadState
+    data class FailedPublication(
+        val detail: String?,
+        val onRetry: () -> Unit,
+    ) : SongDownloadState
+    data object Deleting : SongDownloadState
+    data class DeleteFailed(
+        val detail: String?,
+        val onDeleteConfirmed: () -> Unit,
+    ) : SongDownloadState
+    data class Unverified(
+        val onDeleteConfirmed: () -> Unit,
+    ) : SongDownloadState
+    data class Missing(
+        val onDeleteConfirmed: () -> Unit,
+    ) : SongDownloadState
     data class CompletedManaged(
         val onDeleteConfirmed: () -> Unit,
     ) : SongDownloadState
@@ -189,7 +225,25 @@ fun songActionsFor(
         SongDownloadState.Available -> add(
             SongAction(SongActionId.Download, "下载", group = SongActionGroup.PersonalLibrary),
         )
-        is SongDownloadState.CompletedManaged -> Unit
+        is SongDownloadState.Transferring -> add(
+            SongAction(SongActionId.PauseDownload, "暂停下载", group = SongActionGroup.PersonalLibrary),
+        )
+        is SongDownloadState.Paused -> add(
+            SongAction(SongActionId.ResumeDownload, "继续下载", group = SongActionGroup.PersonalLibrary),
+        )
+        is SongDownloadState.FailedTransfer,
+        is SongDownloadState.FailedPublication,
+        -> add(SongAction(SongActionId.RetryDownload, "重试下载", group = SongActionGroup.PersonalLibrary))
+        is SongDownloadState.CompletedManaged,
+        is SongDownloadState.Unverified,
+        is SongDownloadState.Missing,
+        is SongDownloadState.DeleteFailed,
+        SongDownloadState.Starting,
+        SongDownloadState.Restoring,
+        is SongDownloadState.Resuming,
+        SongDownloadState.Publishing,
+        SongDownloadState.Deleting,
+        -> Unit
         SongDownloadState.Unsupported -> Unit
     }
     request.capabilities.cloudDownloadToLocalUnavailableReason?.let { reason ->
@@ -210,7 +264,10 @@ fun songActionsFor(
         add(SongAction(SongActionId.SongInfo, "歌曲信息", group = SongActionGroup.ExternalInformation))
     }
     sourceRemovalAction(request)?.let(::add)
-    if (request.capabilities.downloadState is SongDownloadState.CompletedManaged) {
+    val canDeleteManaged = request.capabilities.downloadState is SongDownloadState.CompletedManaged ||
+        request.capabilities.downloadState is SongDownloadState.Unverified ||
+        request.capabilities.downloadState is SongDownloadState.DeleteFailed
+    if (canDeleteManaged) {
         add(
             SongAction(
                 SongActionId.DeleteDownload,
@@ -227,7 +284,10 @@ fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> = buildLi
         SongDownloadState.Available -> add(
             SongAction(SongActionId.Download, "下载", group = SongActionGroup.PersonalLibrary),
         )
-        is SongDownloadState.CompletedManaged -> add(
+        is SongDownloadState.CompletedManaged,
+        is SongDownloadState.Unverified,
+        is SongDownloadState.DeleteFailed,
+        -> add(
             SongAction(
                 SongActionId.DeleteDownload,
                 "删除下载",
@@ -235,7 +295,23 @@ fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> = buildLi
                 group = SongActionGroup.PersonalLibrary,
             ),
         )
-        SongDownloadState.Unsupported -> Unit
+        is SongDownloadState.Transferring -> add(
+            SongAction(SongActionId.PauseDownload, "暂停下载", group = SongActionGroup.PersonalLibrary),
+        )
+        is SongDownloadState.Paused -> add(
+            SongAction(SongActionId.ResumeDownload, "继续下载", group = SongActionGroup.PersonalLibrary),
+        )
+        is SongDownloadState.FailedTransfer,
+        is SongDownloadState.FailedPublication,
+        -> add(SongAction(SongActionId.RetryDownload, "重试下载", group = SongActionGroup.PersonalLibrary))
+        SongDownloadState.Starting,
+        SongDownloadState.Restoring,
+        is SongDownloadState.Resuming,
+        SongDownloadState.Publishing,
+        SongDownloadState.Deleting,
+        is SongDownloadState.Missing,
+        SongDownloadState.Unsupported,
+        -> Unit
     }
     request.capabilities.cloudDownloadToLocalUnavailableReason?.let { reason ->
         add(
@@ -301,12 +377,22 @@ private fun sourceRemovalAction(request: SongActionRequest): SongAction? {
     }
 }
 
+fun isDownloadStructurallyRequestable(
+    song: Song,
+    quality: AudioQuality = song.quality,
+): Boolean {
+    val songRef = RemoteCatalogRef.parseCanonicalId(song.id) ?: return false
+    return songRef.provider == RemoteCatalogProvider.Kugou &&
+        songRef.entityKind == RemoteCatalogEntityKind.Song &&
+        !song.hash.isNullOrBlank() &&
+        quality.isProviderRequestable
+}
+
 fun remoteSongActionRequest(
     song: Song,
     context: SongActionContext,
     anchor: SongOverflowAnchor? = null,
     sourceRemoval: SongSourceRemoval? = null,
-    canDownload: Boolean = false,
 ): SongActionRequest = SongActionRequest(
     song = song,
     context = context,
@@ -314,7 +400,7 @@ fun remoteSongActionRequest(
         favoriteSong = song,
         playlistSong = song,
         canAddToPlaylist = true,
-        canDownload = canDownload && song.playbackAccess !is PlaybackAccess.Unresolved,
+        canDownload = isDownloadStructurallyRequestable(song),
     ),
     information = remoteSongInformation(song),
     anchor = anchor,
@@ -399,6 +485,9 @@ data class SongActionHandlers(
 
 fun songActionConfirmationMessage(action: SongAction, songTitle: String): String = when (action.id) {
     SongActionId.Download -> "确认下载“$songTitle”吗？"
+    SongActionId.PauseDownload -> "暂停下载“$songTitle”吗？"
+    SongActionId.ResumeDownload -> "继续下载“$songTitle”吗？"
+    SongActionId.RetryDownload -> "重试下载“$songTitle”吗？"
     SongActionId.DownloadToLocal -> "当前版本暂不支持下载到本地。"
     SongActionId.DeleteDownload -> "确定删除“$songTitle”的下载吗？"
     SongActionId.RemoveFromPlaylist -> "确定将“$songTitle”从此歌单移除吗？"
@@ -426,13 +515,28 @@ fun dispatchSongAction(
         SongActionId.Download -> handlers.onConfirmationRequired(action) {
             handlers.onDownload(request.song)
         }
+        SongActionId.PauseDownload ->
+            (request.capabilities.downloadState as? SongDownloadState.Transferring)?.onPause?.invoke()
+        SongActionId.ResumeDownload ->
+            (request.capabilities.downloadState as? SongDownloadState.Paused)?.onResume?.invoke()
+        SongActionId.RetryDownload -> when (val state = request.capabilities.downloadState) {
+            is SongDownloadState.FailedTransfer -> state.onRetry()
+            is SongDownloadState.FailedPublication -> state.onRetry()
+            else -> Unit
+        }
         SongActionId.DownloadToLocal -> Unit
         SongActionId.Share -> handlers.onShare(request.song)
         SongActionId.SongInfo -> handlers.onShowInformation(request.information)
         SongActionId.Quality -> Unit
         SongActionId.DeleteDownload -> {
-            val completed = request.capabilities.downloadState as? SongDownloadState.CompletedManaged
-            if (completed != null) handlers.onConfirmationRequired(action, completed.onDeleteConfirmed)
+            val onDelete = when (val state = request.capabilities.downloadState) {
+                is SongDownloadState.CompletedManaged -> state.onDeleteConfirmed
+                is SongDownloadState.Unverified -> state.onDeleteConfirmed
+                is SongDownloadState.Missing -> state.onDeleteConfirmed
+                is SongDownloadState.DeleteFailed -> state.onDeleteConfirmed
+                else -> null
+            }
+            if (onDelete != null) handlers.onConfirmationRequired(action, onDelete)
         }
         SongActionId.RemoveFromPlaylist,
         SongActionId.RemoveRecent,

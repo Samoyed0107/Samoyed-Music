@@ -1,5 +1,8 @@
 package com.wenking.samoyedmusic.feature.favorite
 
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortAvailability
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
@@ -111,7 +114,15 @@ class FavoritesClosureTest {
     @Test
     fun selectionDownloadAddsOnlyMissingWithoutChangingFavoritesOrPlayback() {
         val sourceBefore = FakeFavoritesData.songs.toList()
-        val selected = sourceBefore.take(3)
+        val selected = sourceBefore.take(3).mapIndexed { index, song ->
+            song.copy(
+                id = RemoteCatalogRef(
+                    RemoteCatalogProvider.Kugou,
+                    RemoteCatalogEntityKind.Song,
+                    "favorite-download-$index",
+                ).canonicalId(),
+            )
+        }
         val downloadLibrary = Stage1DownloadLibraryState(emptyList())
         downloadLibrary.completeDownload(selected.first())
         val player = FakePlayerController(sourceBefore, initialQueueIndex = 1, initiallyPlaying = true)

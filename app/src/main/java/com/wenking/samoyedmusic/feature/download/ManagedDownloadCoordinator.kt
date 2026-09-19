@@ -37,6 +37,8 @@ class ManagedDownloadCoordinator(
     private val orphanSafetyLock = Any()
     private val liveUnjournaledTickets = linkedSetOf<MediaStoreAssetKey>()
 
+    fun loadState(): ManagedDownloadPersistentState = repository.loadState()
+
     suspend fun admitTransfer(
         request: DownloadRequestIdentity,
         presentation: ManagedDownloadPresentationMetadata,
@@ -108,6 +110,221 @@ class ManagedDownloadCoordinator(
         }
     }
 
+    suspend fun settleTransferAttempt(
+        managedDownloadId: String,
+        attemptResult: DownloadTransferAttemptResult,
+        privatePartial: File,
+        now: Long,
+    ): ManagedDownloadOperationResult = when (attemptResult) {
+        is DownloadTransferAttemptResult.SourceFailure -> settleTransferFailure(
+            managedDownloadId = managedDownloadId,
+            state = null,
+            privatePartial = privatePartial,
+            now = now,
+            detail = "SourceFailure:${attemptResult.failure.durableCategory()}",
+        )
+
+        is DownloadTransferAttemptResult.Transfer -> when (val result = attemptResult.result) {
+            is DownloadTransferResult.BytesComplete,
+            is DownloadTransferResult.AwaitingValidation,
+            -> publishTransferredBytes(managedDownloadId, result, privatePartial, now)
+
+            is DownloadTransferResult.Paused -> settlePaused(
+                managedDownloadId = managedDownloadId,
+                state = result.state,
+                privatePartial = privatePartial,
+                now = now,
+            )
+
+            is DownloadTransferResult.Cancelled -> settleCancelled(managedDownloadId, privatePartial)
+
+            is DownloadTransferResult.Failed -> settleTransferFailure(
+                managedDownloadId = managedDownloadId,
+                state = result.state,
+                privatePartial = privatePartial,
+                now = now,
+                detail = "TransferFailure:${result.failure.durableCategory()}",
+            )
+        }
+
+        DownloadTransferAttemptResult.Superseded -> ManagedDownloadOperationResult.Deferred
+        DownloadTransferAttemptResult.ReentrantAttemptRejected ->
+            ManagedDownloadOperationResult.Rejected("A transfer is already active for this partial file.")
+    }
+
+    suspend fun prepareExplicitTransfer(
+        managedDownloadId: String,
+        now: Long,
+    ): ManagedDownloadAttempt? {
+        val authority = repository.getAttempt(managedDownloadId) ?: return null
+        return lane(authority.songRef).withLock {
+            val current = repository.getAttempt(managedDownloadId) ?: return@withLock null
+            if (current.phase !in setOf(
+                    ManagedDownloadAttemptPhase.Paused,
+                    ManagedDownloadAttemptPhase.FailedTransfer,
+                    ManagedDownloadAttemptPhase.TransferInProgress,
+                )
+            ) {
+                return@withLock null
+            }
+            current.copy(
+                phase = ManagedDownloadAttemptPhase.TransferInProgress,
+                updatedAtEpochMillis = now,
+                failureDetail = null,
+            ).also(repository::putAttempt)
+        }
+    }
+
+    fun checkpointTransferProgress(
+        managedDownloadId: String,
+        state: DownloadTransferState,
+        privatePartial: File,
+        now: Long,
+    ): Boolean {
+        val current = repository.getAttempt(managedDownloadId) ?: return false
+        if (current.phase != ManagedDownloadAttemptPhase.TransferInProgress ||
+            state.requestIdentity != current.requestIdentity
+        ) {
+            return false
+        }
+        repository.putAttempt(
+            current.withTransferState(
+                phase = ManagedDownloadAttemptPhase.TransferInProgress,
+                state = state,
+                privatePartial = privatePartial,
+                checkpoint = state.partial ?: current.partialDescriptor,
+                now = now,
+                failureDetail = null,
+            ),
+        )
+        return true
+    }
+
+    private suspend fun settlePaused(
+        managedDownloadId: String,
+        state: DownloadTransferState,
+        privatePartial: File,
+        now: Long,
+    ): ManagedDownloadOperationResult {
+        val authority = repository.getAttempt(managedDownloadId)
+            ?: return ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
+        return lane(authority.songRef).withLock {
+            val current = repository.getAttempt(managedDownloadId)
+                ?: return@withLock ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
+            if (state.requestIdentity != current.requestIdentity) {
+                return@withLock persistFailedTransfer(
+                    current,
+                    state,
+                    privatePartial,
+                    now,
+                    "TransferFailure:IdentityMismatch",
+                )
+            }
+            val checkpoint = state.partial ?: current.partialDescriptor
+            if (state.bytesTransferred > 0L && checkpoint == null) {
+                return@withLock persistFailedTransfer(
+                    current,
+                    state,
+                    privatePartial,
+                    now,
+                    "TransferFailure:MissingPauseCheckpoint",
+                )
+            }
+            repository.putAttempt(
+                current.withTransferState(
+                    phase = ManagedDownloadAttemptPhase.Paused,
+                    state = state,
+                    privatePartial = privatePartial,
+                    checkpoint = checkpoint,
+                    now = now,
+                    failureDetail = null,
+                ),
+            )
+            ManagedDownloadOperationResult.Deferred
+        }
+    }
+
+    private suspend fun settleCancelled(
+        managedDownloadId: String,
+        privatePartial: File,
+    ): ManagedDownloadOperationResult {
+        val authority = repository.getAttempt(managedDownloadId)
+            ?: return ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
+        return lane(authority.songRef).withLock {
+            if (repository.getAttempt(managedDownloadId) == null) {
+                return@withLock ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
+            }
+            val removed = runCatching {
+                if (privatePartial.exists() && !privatePartial.delete()) {
+                    error("Cancelled transfer partial could not be removed.")
+                }
+                repository.removeAttempt(managedDownloadId)
+            }
+            if (removed.isSuccess) {
+                ManagedDownloadOperationResult.Rejected("Cancelled")
+            } else {
+                ManagedDownloadOperationResult.Failed(removed.exceptionOrNull()?.message)
+            }
+        }
+    }
+
+    private suspend fun settleTransferFailure(
+        managedDownloadId: String,
+        state: DownloadTransferState?,
+        privatePartial: File,
+        now: Long,
+        detail: String,
+    ): ManagedDownloadOperationResult {
+        val authority = repository.getAttempt(managedDownloadId)
+            ?: return ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
+        return lane(authority.songRef).withLock {
+            val current = repository.getAttempt(managedDownloadId)
+                ?: return@withLock ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
+            persistFailedTransfer(current, state, privatePartial, now, detail)
+        }
+    }
+
+    private fun persistFailedTransfer(
+        current: ManagedDownloadAttempt,
+        state: DownloadTransferState?,
+        privatePartial: File,
+        now: Long,
+        detail: String,
+    ): ManagedDownloadOperationResult.Failed {
+        repository.putAttempt(
+            current.withTransferState(
+                phase = ManagedDownloadAttemptPhase.FailedTransfer,
+                state = state,
+                privatePartial = privatePartial,
+                checkpoint = state?.partial ?: current.partialDescriptor,
+                now = now,
+                failureDetail = detail,
+            ),
+        )
+        return ManagedDownloadOperationResult.Failed(detail)
+    }
+
+    private fun ManagedDownloadAttempt.withTransferState(
+        phase: ManagedDownloadAttemptPhase,
+        state: DownloadTransferState?,
+        privatePartial: File,
+        checkpoint: DownloadPartialDescriptor?,
+        now: Long,
+        failureDetail: String?,
+    ): ManagedDownloadAttempt = copy(
+        partialPath = privatePartial.absoluteFile.normalize().path,
+        phase = phase,
+        resolvedQuality = checkpoint?.resolvedQuality ?: resolvedQuality,
+        providerRenditionHash = checkpoint?.providerRenditionHash ?: providerRenditionHash,
+        containerFamily = checkpoint?.containerFamily ?: containerFamily,
+        extension = checkpoint?.extension ?: extension,
+        expectedFileSize = state?.expectedBytes ?: checkpoint?.expectedFileSize ?: expectedFileSize,
+        partialDescriptor = checkpoint,
+        mediaStoreAssetKey = null,
+        updatedAtEpochMillis = now,
+        failureDetail = failureDetail,
+    )
+
     /**
      * Reconciles durable publication windows. TransferInProgress/FailedTransfer are intentionally
      * left restartable for the later root/background owner to re-enter D1-A source resolution.
@@ -128,6 +345,7 @@ class ManagedDownloadCoordinator(
                 val attempt = repository.getAttempt(observed.managedDownloadId) ?: return@withLock
                 when (attempt.phase) {
                     ManagedDownloadAttemptPhase.TransferInProgress,
+                    ManagedDownloadAttemptPhase.Paused,
                     ManagedDownloadAttemptPhase.FailedTransfer,
                     -> Unit
 
@@ -178,7 +396,18 @@ class ManagedDownloadCoordinator(
                 } catch (error: Exception) {
                     ManagedDownloadDeleteResult.PartialStorageFailure(error.message)
                 }
-                is MediaStoreDeleteResult.Failure -> ManagedDownloadDeleteResult.Failed(deletion.detail)
+                is MediaStoreDeleteResult.Failure -> {
+                    if (mediaStore.inspect(completed.mediaStoreAssetKey) is MediaStoreAssetInspection.Missing) {
+                        try {
+                            repository.removeCompleted(managedDownloadId)
+                            ManagedDownloadDeleteResult.Deleted
+                        } catch (error: Exception) {
+                            ManagedDownloadDeleteResult.PartialStorageFailure(error.message)
+                        }
+                    } else {
+                        ManagedDownloadDeleteResult.Failed(deletion.detail)
+                    }
+                }
             }
         }
     }
@@ -507,5 +736,23 @@ class ManagedDownloadCoordinator(
         } catch (error: Exception) {
             ManagedDownloadOperationResult.Failed(error.message)
         }
+    }
+
+    private fun DownloadSourceFailure.durableCategory(): String = when (this) {
+        is DownloadSourceFailure.Transport -> "Transport"
+        is DownloadSourceFailure.AccessRestricted -> "AccessRestricted:${access::class.simpleName}"
+        DownloadSourceFailure.SourceMissing -> "SourceMissing"
+        is DownloadSourceFailure.InvalidSource -> "InvalidSource"
+        DownloadSourceFailure.InvalidResponse -> "InvalidResponse"
+        is DownloadSourceFailure.ProviderFailure -> "ProviderFailure"
+    }
+
+    private fun DownloadTransferFailure.durableCategory(): String = when (this) {
+        is DownloadTransferFailure.Network -> "Network"
+        is DownloadTransferFailure.PrematureEof -> "PrematureEof"
+        is DownloadTransferFailure.SizeMismatch -> "SizeMismatch"
+        is DownloadTransferFailure.InvalidRange -> "InvalidRange"
+        is DownloadTransferFailure.Io -> "Io"
+        DownloadTransferFailure.NoSourceCandidate -> "NoSourceCandidate"
     }
 }

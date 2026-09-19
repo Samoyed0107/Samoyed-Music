@@ -8,14 +8,16 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.model.VideoEntity
+import com.wenking.samoyedmusic.feature.download.DownloadLibraryProjection
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
+import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
 
 @Stable
 class Stage1DownloadLibraryState(
     initialDownloads: List<DownloadedKugouTrack>,
     initialVideos: List<VideoEntity> = emptyList(),
-) {
+) : DownloadLibraryProjection {
     private var downloadsBySongId by mutableStateOf(
         initialDownloads.distinctBy { it.song.id }.associateByTo(linkedMapOf()) { it.song.id },
     )
@@ -23,7 +25,7 @@ class Stage1DownloadLibraryState(
         initialVideos.distinctBy(VideoEntity::id).associateByTo(linkedMapOf(), VideoEntity::id),
     )
 
-    val downloadedTracks: List<DownloadedKugouTrack>
+    override val downloadedTracks: List<DownloadedKugouTrack>
         get() = downloadsBySongId.values.toList()
 
     val downloadedVideos: List<VideoEntity>
@@ -38,7 +40,7 @@ class Stage1DownloadLibraryState(
         val selectedSongs = songs.distinctBy(Song::id)
         val alreadyDownloaded = selectedSongs.filter { isDownloaded(it.id) }
         val notDownloaded = selectedSongs.filterNot { isDownloaded(it.id) }
-        val eligibleMissing = notDownloaded.filter(::isStage1DownloadCapable)
+        val eligibleMissing = notDownloaded.filter(::isDownloadStructurallyRequestable)
         return Stage1DownloadPlan(
             selectedSongs = selectedSongs,
             alreadyDownloadedSongs = alreadyDownloaded,
@@ -50,7 +52,7 @@ class Stage1DownloadLibraryState(
     fun confirmDownloads(plan: Stage1DownloadPlan): Int =
         completeDownloads(plan.eligibleMissingSongs)
 
-    fun resolve(request: SongActionRequest): SongActionRequest {
+    override fun resolve(request: SongActionRequest): SongActionRequest {
         val canDownload = request.capabilities.canDownload &&
             request.song.quality.isProviderRequestable
         val state = when {
@@ -156,12 +158,6 @@ data class Stage1DownloadPlan(
     val isEnabled: Boolean get() = eligibleMissingSongs.isNotEmpty()
     val isAllDownloaded: Boolean get() = selectedCount > 0 && alreadyDownloadedCount == selectedCount
 }
-
-fun isStage1DownloadCapable(song: Song): Boolean =
-    song.id.isNotBlank() &&
-        !song.hash.isNullOrBlank() &&
-        song.playbackAccess is PlaybackAccess.Free &&
-        song.quality.isProviderRequestable
 
 internal fun AudioQuality.providerManagedDownloadFormat(): String? = when (this) {
     AudioQuality.Standard,

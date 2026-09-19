@@ -2,6 +2,9 @@ package com.wenking.samoyedmusic.feature.songaction
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.localmusic.FakeLocalDownloadData
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
@@ -21,7 +24,11 @@ import org.junit.Test
 class SongActionContractTest {
     private val downloads = Stage1DownloadLibraryState(FakeLocalDownloadData.downloadedTracks)
     private val song = Song(
-        id = "song-action-1",
+        id = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Song,
+            "song-action-1",
+        ).canonicalId(),
         hash = "hash-song-action-1",
         title = "Northbound",
         artist = "Mira",
@@ -38,7 +45,6 @@ class SongActionContractTest {
             remoteSongActionRequest(
                 song,
                 SongActionContext.RemoteCatalog,
-                canDownload = true,
             ),
         )
         assertEquals(
@@ -131,7 +137,6 @@ class SongActionContractTest {
             remoteSongActionRequest(
                 song,
                 SongActionContext.RemoteCatalog,
-                canDownload = true,
             ),
         )
         val downloaded = downloads.resolve(
@@ -154,7 +159,7 @@ class SongActionContractTest {
     fun singleSongDownload_requiresConfirmationAndDelegatesOnlyAfterConfirm() {
         val library = Stage1DownloadLibraryState(emptyList())
         val request = library.resolve(
-            remoteSongActionRequest(song, SongActionContext.RemoteCatalog, canDownload = true),
+            remoteSongActionRequest(song, SongActionContext.RemoteCatalog),
         )
         val action = songActionsFor(request, false).single { it.id == SongActionId.Download }
         var pendingConfirm: (() -> Unit)? = null
@@ -225,32 +230,26 @@ class SongActionContractTest {
     }
 
     @Test
-    fun unresolvedKeepsPlayNextButCannotClaimDownloadCapability() {
-        val unresolved = song.copy(playbackAccess = PlaybackAccess.Unresolved)
-        val projected = remoteSongActionRequest(
-            unresolved,
-            SongActionContext.Search,
-            canDownload = true,
+    fun playbackAccessDoesNotEraseSeparateStructuralDownloadRequestability() {
+        val canonical = song.copy(
+            id = RemoteCatalogRef(
+                RemoteCatalogProvider.Kugou,
+                RemoteCatalogEntityKind.Song,
+                "song-action-download",
+            ).canonicalId(),
         )
-        val resolved = Stage1DownloadLibraryState(emptyList()).resolve(projected)
-        val actionIds = songActionsFor(resolved, false).map(SongAction::id)
-
-        assertFalse(projected.capabilities.canDownload)
-        assertTrue(SongActionId.PlayNext in actionIds)
-        assertFalse(SongActionId.Download in actionIds)
-
-        listOf(
+        val results = listOf(
             PlaybackAccess.Free,
             PlaybackAccess.VipRequired,
             PlaybackAccess.Unavailable("known unavailable"),
-        ).forEach { knownAccess ->
-            val known = remoteSongActionRequest(
-                song.copy(playbackAccess = knownAccess),
-                SongActionContext.Search,
-                canDownload = true,
-            )
-            assertTrue(known.capabilities.canDownload)
+            PlaybackAccess.Unresolved,
+        ).map { access ->
+            isDownloadStructurallyRequestable(canonical.copy(playbackAccess = access))
         }
+
+        assertEquals(listOf(true, true, true, true), results)
+        assertTrue(remoteSongActionRequest(canonical, SongActionContext.Search).capabilities.canDownload)
+        assertFalse(isDownloadStructurallyRequestable(canonical.copy(id = "not-canonical")))
     }
 
     @Test

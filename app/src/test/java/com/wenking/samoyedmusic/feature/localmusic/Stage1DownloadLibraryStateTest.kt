@@ -2,6 +2,9 @@ package com.wenking.samoyedmusic.feature.localmusic
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
@@ -11,6 +14,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionHandlers
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
 import com.wenking.samoyedmusic.feature.songaction.dispatchSongAction
+import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.songActionsFor
 import com.wenking.samoyedmusic.playback.FakePlayerController
@@ -59,7 +63,7 @@ class Stage1DownloadLibraryStateTest {
         val state = Stage1DownloadLibraryState(emptyList())
         val song = song("cross-page")
         val searchRequest = state.resolve(
-            remoteSongActionRequest(song, SongActionContext.Search, canDownload = true),
+            remoteSongActionRequest(song, SongActionContext.Search),
         )
 
         val download = songActionsFor(searchRequest, false).single { it.id == SongActionId.Download }
@@ -67,14 +71,14 @@ class Stage1DownloadLibraryStateTest {
 
         assertEquals(listOf(song.id), state.downloadedTracks.map { it.song.id })
         val recentRequest = state.resolve(
-            remoteSongActionRequest(song, SongActionContext.Recent, canDownload = true),
+            remoteSongActionRequest(song, SongActionContext.Recent),
         )
         val delete = songActionsFor(recentRequest, false).single { it.id == SongActionId.DeleteDownload }
         dispatchSongAction(delete, recentRequest, handlers(state))
 
         assertTrue(state.downloadedTracks.isEmpty())
         val searchAfterDelete = state.resolve(
-            remoteSongActionRequest(song, SongActionContext.Search, canDownload = true),
+            remoteSongActionRequest(song, SongActionContext.Search),
         )
         assertTrue(songActionsFor(searchAfterDelete, false).any { it.id == SongActionId.Download })
     }
@@ -140,33 +144,33 @@ class Stage1DownloadLibraryStateTest {
         assertTrue(plan.isEnabled)
         assertEquals(4, plan.selectedCount)
         assertEquals(1, plan.alreadyDownloadedCount)
-        assertEquals(1, plan.eligibleMissingCount)
-        assertEquals(2, plan.unavailableCount)
-        assertEquals(listOf(missing.id), plan.eligibleMissingSongs.map(Song::id))
+        assertEquals(2, plan.eligibleMissingCount)
+        assertEquals(1, plan.unavailableCount)
+        assertEquals(listOf(missing.id, unavailable.id), plan.eligibleMissingSongs.map(Song::id))
         assertEquals(setOf(completed.id), state.managedSongIds)
-        assertEquals(1, state.confirmDownloads(plan))
-        assertEquals(setOf(completed.id, missing.id), state.managedSongIds)
+        assertEquals(2, state.confirmDownloads(plan))
+        assertEquals(setOf(completed.id, missing.id, unavailable.id), state.managedSongIds)
         assertEquals(0, state.confirmDownloads(state.planDownloads(selected)))
         assertEquals(selected, listOf(completed, missing, missing, unavailable, unmapped))
         assertEquals(playbackBefore, player.state)
     }
 
     @Test
-    fun unresolvedIsNotStage1DownloadCapableWhileKnownFreeBehaviorRemains() {
+    fun playbackAccessDoesNotAffectStructuralDownloadCapability() {
         val free = song("free")
         val unresolved = free.copy(playbackAccess = PlaybackAccess.Unresolved)
 
-        assertTrue(isStage1DownloadCapable(free))
-        assertFalse(isStage1DownloadCapable(unresolved))
+        assertTrue(isDownloadStructurallyRequestable(free))
+        assertTrue(isDownloadStructurallyRequestable(unresolved))
     }
 
     @Test
     fun providerRequestableQualityIsRequiredForStage1DownloadCapability() {
         AudioQuality.providerRequestable.forEach { quality ->
-            assertTrue(isStage1DownloadCapable(song("known-${quality.name}").copy(quality = quality)))
+            assertTrue(isDownloadStructurallyRequestable(song("known-${quality.name}").copy(quality = quality)))
         }
 
-        assertFalse(isStage1DownloadCapable(song("unknown").copy(quality = AudioQuality.Unknown)))
+        assertFalse(isDownloadStructurallyRequestable(song("unknown").copy(quality = AudioQuality.Unknown)))
     }
 
     @Test
@@ -174,7 +178,7 @@ class Stage1DownloadLibraryStateTest {
         val unknown = song("unknown-action").copy(quality = AudioQuality.Unknown)
         val state = Stage1DownloadLibraryState(emptyList())
         val request = state.resolve(
-            remoteSongActionRequest(unknown, SongActionContext.Search, canDownload = true),
+            remoteSongActionRequest(unknown, SongActionContext.Search),
         )
 
         assertFalse(request.capabilities.canDownload)
@@ -212,8 +216,9 @@ class Stage1DownloadLibraryStateTest {
             )
             assertEquals(expectedFormat, downloaded.format)
         }
-        assertNull(state.completeDownload(song("unknown-override"), AudioQuality.Unknown))
-        assertFalse(state.isDownloaded("unknown-override"))
+        val unknownOverride = song("unknown-override")
+        assertNull(state.completeDownload(unknownOverride, AudioQuality.Unknown))
+        assertFalse(state.isDownloaded(unknownOverride.id))
     }
 
     @Test
@@ -282,7 +287,7 @@ class Stage1DownloadLibraryStateTest {
     )
 
     private fun song(id: String) = Song(
-        id = id,
+        id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, id).canonicalId(),
         hash = "hash-$id",
         title = "Song $id",
         artist = "Artist",

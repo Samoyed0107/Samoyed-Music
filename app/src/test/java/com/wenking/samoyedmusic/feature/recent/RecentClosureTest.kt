@@ -1,5 +1,8 @@
 package com.wenking.samoyedmusic.feature.recent
 
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
@@ -162,7 +165,15 @@ class RecentClosureTest {
     @Test
     fun selectionDownloadAddsOnlyMissingWithoutChangingHistoryOrPlayback() {
         val sourceBefore = FakeRecentPlaybackData.songEntries.toList()
-        val selected = sourceBefore.take(3).map(RecentSongEntry::song)
+        val selected = sourceBefore.take(3).mapIndexed { index, entry ->
+            entry.song.copy(
+                id = RemoteCatalogRef(
+                    RemoteCatalogProvider.Kugou,
+                    RemoteCatalogEntityKind.Song,
+                    "recent-download-$index",
+                ).canonicalId(),
+            )
+        }
         val library = Stage1DownloadLibraryState(emptyList())
         library.completeDownload(selected.first())
         val player = FakePlayerController(selected, initialQueueIndex = 1, initiallyPlaying = true)

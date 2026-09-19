@@ -92,7 +92,7 @@ class AuthRootConvergenceContractTest {
     }
 
     @Test
-    fun videoRootAndNetworkPolicyRemainWhileD1RootAuthorityStaysAbsent() {
+    fun videoRootAndNetworkPolicyRemainWhileD1RootAuthorityIsAddedNarrowly() {
         val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
         val app = source("java/com/wenking/samoyedmusic/SamoyedMusicApp.kt")
         val manifest = source("AndroidManifest.xml")
@@ -107,6 +107,8 @@ class AuthRootConvergenceContractTest {
         assertTrue(manifest.contains("android:networkSecurityConfig=\"@xml/network_security_config\""))
         assertTrue(transport.contains("fsmvpc.kugou.com"))
         assertTrue(transport.contains("fsmvpc.tx.kugou.com"))
-        assertFalse(allProduction.contains("ManagedDownloadCoordinator"))
+        assertTrue(allProduction.contains("class ProductionDownloadRootViewModel"))
+        assertTrue(allProduction.contains("ManagedDownloadCoordinator"))
+        assertFalse(allProduction.contains("class SamoyedMusicApplication"))
     }
 }

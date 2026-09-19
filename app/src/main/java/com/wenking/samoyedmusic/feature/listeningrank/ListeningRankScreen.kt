@@ -53,7 +53,6 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySegmentedContr
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
-import com.wenking.samoyedmusic.feature.localmusic.isStage1DownloadCapable
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
@@ -217,7 +216,6 @@ internal fun listeningRankSongActionRequest(
     song = song,
     context = SongActionContext.RemoteCatalog,
     anchor = anchor,
-    canDownload = isStage1DownloadCapable(song),
 )
 
 @Composable

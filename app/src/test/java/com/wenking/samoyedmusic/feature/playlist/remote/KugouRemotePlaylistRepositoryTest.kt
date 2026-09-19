@@ -39,6 +39,11 @@ class KugouRemotePlaylistRepositoryTest {
         assertFalse(playlistCollectionCapabilities(detail.playlist).canRemoveFromSource)
         assertEquals(detail.tracks, detail.playAllSelection.queue)
         assertEquals(1, detail.playbackSelectionForIndex(1)?.startIndex)
+        assertEquals(
+            listOf(setOf(AudioQuality.Standard), setOf(AudioQuality.Standard)),
+            detail.downloadCapabilities.map { it.availableQualities },
+        )
+        assertTrue(detail.downloadCapabilities.none { it.requiresPrivilege })
     }
 
     @Test

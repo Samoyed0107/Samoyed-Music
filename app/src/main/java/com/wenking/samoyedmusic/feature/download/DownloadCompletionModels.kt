@@ -17,6 +17,7 @@ enum class ManagedDownloadMediaStoreOwnership {
 
 enum class ManagedDownloadRestartAction {
     ResumeTransfer,
+    AwaitExplicitResume,
     PublishValidatedBytes,
     ReconcilePublication,
     CommitFinalizedPublication,
@@ -34,6 +35,11 @@ enum class ManagedDownloadAttemptPhase(
         ManagedDownloadPrivatePartialOwnership.Retained,
         ManagedDownloadMediaStoreOwnership.None,
         ManagedDownloadRestartAction.ResumeTransfer,
+    ),
+    Paused(
+        ManagedDownloadPrivatePartialOwnership.Retained,
+        ManagedDownloadMediaStoreOwnership.None,
+        ManagedDownloadRestartAction.AwaitExplicitResume,
     ),
     TransferBytesComplete(
         ManagedDownloadPrivatePartialOwnership.Retained,

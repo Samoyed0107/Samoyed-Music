@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -28,9 +29,11 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.entitydetail.asFavoriteVideo
-import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
-import com.wenking.samoyedmusic.feature.localmusic.Stage1BatchDownloadConfirmation
-import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadPlan
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
+import com.wenking.samoyedmusic.feature.localmusic.ManagedBatchDownloadConfirmation
+import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
+import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionPolicies
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
@@ -65,6 +68,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import kotlinx.coroutines.launch
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 
 internal fun favoriteStage1SelectionPolicy(downloadEnabled: Boolean) = CollectionSelectionPolicies.favorites.copy(
@@ -86,7 +90,7 @@ fun FavoritesScreen(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     modifier: Modifier = Modifier,
     onArtistSelected: ((FavoriteArtist) -> Unit)? = null,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)? = null,
@@ -219,14 +223,16 @@ private fun FavoriteSongsContent(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     onVideoClick: (String) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
+    var pendingDownloadPlan by remember { mutableStateOf<ManagedDownloadPlan?>(null) }
+    var downloadNotice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
         val results = state.searchResults(songs)
@@ -237,15 +243,20 @@ private fun FavoriteSongsContent(
         val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
 
         pendingDownloadPlan?.let { pendingPlan ->
-            Stage1BatchDownloadConfirmation(
+            ManagedBatchDownloadConfirmation(
                 plan = pendingPlan,
                 onConfirm = {
-                    downloadLibrary.confirmDownloads(pendingPlan)
                     pendingDownloadPlan = null
                     onStateChange(state.exitSelection())
+                    scope.launch {
+                        downloadNotice = managedDownloadBatchNotice(downloadLibrary.confirmDownloads(pendingPlan))
+                    }
                 },
                 onDismiss = { pendingDownloadPlan = null },
             )
+        }
+        downloadNotice?.let { notice ->
+            LocalNoticeSurface(notice = notice, onDismiss = { downloadNotice = null })
         }
 
         val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
@@ -419,7 +430,6 @@ private fun LazyListScope.favoriteSongRows(
                                     song = song,
                                     context = SongActionContext.Favorites,
                                     anchor = anchor,
-                                    canDownload = true,
                                 ),
                             )
                         },

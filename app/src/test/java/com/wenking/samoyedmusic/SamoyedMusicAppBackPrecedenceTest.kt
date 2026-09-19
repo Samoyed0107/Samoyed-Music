@@ -4,6 +4,11 @@ import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
+import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.feature.download.ManagedLocalPlaybackPreparation
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -61,6 +66,34 @@ class SamoyedMusicAppBackPrecedenceTest {
             assertEquals(cycle + 1, dismissCount)
             assertEquals(cycle + 1, destinationBackCount)
         }
+    }
+
+    @Test
+    fun missingManagedLocalPlaybackDoesNotStartAndEmitsConciseFeedback() = runBlocking {
+        val entries = listOf(
+            PlaybackQueueEntry(
+                song = FakeMusicData.songs.first(),
+                source = PlaybackQueueSource.ManagedDownload,
+            ),
+        )
+        var prepareCalls = 0
+        var playCalls = 0
+        var feedback: String? = null
+
+        dispatchLocalPlaybackWithManagedTruth(
+            entries = entries,
+            startIndex = 0,
+            prepare = { _, _ ->
+                prepareCalls += 1
+                ManagedLocalPlaybackPreparation.MissingSelectedAsset
+            },
+            onPlay = { _, _ -> playCalls += 1 },
+            onMissing = { feedback = it },
+        )
+
+        assertEquals(1, prepareCalls)
+        assertEquals(0, playCalls)
+        assertEquals(MISSING_MANAGED_LOCAL_PLAYBACK_MESSAGE, feedback)
     }
 
     private fun destinationHandler(onBack: () -> Unit) =

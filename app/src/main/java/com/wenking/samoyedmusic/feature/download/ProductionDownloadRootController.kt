@@ -1,0 +1,442 @@
+package com.wenking.samoyedmusic.feature.download
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadRepository
+import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+sealed interface ProductionDownloadState {
+    data object Starting : ProductionDownloadState
+    data class Transferring(val progressFraction: Double?) : ProductionDownloadState
+    data class Paused(val progressFraction: Double?) : ProductionDownloadState
+    data class Resuming(val progressFraction: Double?) : ProductionDownloadState
+    data object Publishing : ProductionDownloadState
+    data class Completed(val download: CompletedDownload) : ProductionDownloadState
+    data class FailedTransfer(val detail: String?) : ProductionDownloadState
+    data class FailedPublication(val detail: String?) : ProductionDownloadState
+    data class Unverified(val download: CompletedDownload) : ProductionDownloadState
+    data class Missing(val download: CompletedDownload) : ProductionDownloadState
+    data object Deleting : ProductionDownloadState
+    data class DeleteFailed(val detail: String?) : ProductionDownloadState
+}
+
+data class ProductionDownloadRootState(
+    val durableState: ManagedDownloadPersistentState = ManagedDownloadPersistentState(),
+    val songStates: Map<String, ProductionDownloadState> = emptyMap(),
+    val initialized: Boolean = false,
+)
+
+sealed interface ManagedLocalPlaybackPreparation {
+    data class Ready(
+        val entries: List<PlaybackQueueEntry>,
+        val startIndex: Int,
+    ) : ManagedLocalPlaybackPreparation
+
+    data object MissingSelectedAsset : ManagedLocalPlaybackPreparation
+}
+
+internal interface DownloadAttemptExecutor {
+    suspend fun execute(
+        request: DownloadRequestIdentity,
+        partialFile: File,
+        recordedPartial: DownloadPartialDescriptor?,
+        onProgress: (DownloadTransferState) -> Unit,
+    ): DownloadTransferAttemptResult
+
+    fun pause(request: DownloadRequestIdentity, partialFile: File): Boolean
+    fun cancel(request: DownloadRequestIdentity, partialFile: File): Boolean
+}
+
+internal class RuntimeDownloadAttemptExecutor(
+    private val runtime: DownloadTransferRuntime,
+) : DownloadAttemptExecutor {
+    override suspend fun execute(
+        request: DownloadRequestIdentity,
+        partialFile: File,
+        recordedPartial: DownloadPartialDescriptor?,
+        onProgress: (DownloadTransferState) -> Unit,
+    ): DownloadTransferAttemptResult = runtime.executeAttempt(
+        request = request,
+        partialFile = partialFile,
+        recordedPartial = recordedPartial,
+        onProgress = onProgress,
+    )
+
+    override fun pause(request: DownloadRequestIdentity, partialFile: File): Boolean =
+        runtime.pause(request, partialFile)
+
+    override fun cancel(request: DownloadRequestIdentity, partialFile: File): Boolean =
+        runtime.cancel(request, partialFile)
+}
+
+fun downloadRequestFor(song: Song, quality: AudioQuality): DownloadRequestIdentity? {
+    if (!isDownloadStructurallyRequestable(song, quality)) return null
+    val songRef = RemoteCatalogRef.parseCanonicalId(song.id)
+        ?.takeIf { ref ->
+            ref.provider == RemoteCatalogProvider.Kugou && ref.entityKind == RemoteCatalogEntityKind.Song
+        }
+        ?: return null
+    val providerContentKey = song.hash?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return DownloadRequestIdentity(songRef, quality, providerContentKey)
+}
+
+internal class ProductionDownloadRootController(
+    private val repository: ManagedDownloadRepository,
+    val coordinator: ManagedDownloadCoordinator,
+    private val executor: DownloadAttemptExecutor,
+    private val scope: CoroutineScope,
+    private val partialFileFor: (DownloadRequestIdentity) -> File,
+    private val now: () -> Long,
+    private val onStateChanged: (ProductionDownloadRootState) -> Unit = {},
+    private val admitTransfer: suspend (
+        DownloadRequestIdentity,
+        ManagedDownloadPresentationMetadata,
+        File,
+        Long,
+    ) -> ManagedDownloadAdmission = { request, presentation, partial, timestamp ->
+        coordinator.admitTransfer(request, presentation, partial, timestamp)
+    },
+    private val deleteDownload: suspend (String) -> ManagedDownloadDeleteResult = coordinator::deleteDownload,
+) {
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val transientStates = ConcurrentHashMap<String, ProductionDownloadState>()
+
+    @Volatile
+    var state: ProductionDownloadRootState = ProductionDownloadRootState()
+        private set
+
+    val activeJobCount: Int get() = activeJobs.size
+
+    suspend fun recoverStartup() {
+        refresh(initialized = false)
+        coordinator.recoverAll(now())
+        refresh(initialized = true)
+        coordinator.loadState().activeAttemptsById.values
+            .filter { it.phase == ManagedDownloadAttemptPhase.TransferInProgress }
+            .forEach { launchAttempt(it.managedDownloadId, explicit = false) }
+    }
+
+    suspend fun reconcileLiveAssets() {
+        if (!state.initialized) return
+        coordinator.reconcileCompleted()
+        refresh(initialized = true)
+    }
+
+    suspend fun prepareLocalPlayback(
+        entries: List<PlaybackQueueEntry>,
+        startIndex: Int,
+    ): ManagedLocalPlaybackPreparation {
+        if (entries.isEmpty()) return ManagedLocalPlaybackPreparation.Ready(emptyList(), 0)
+        reconcileLiveAssets()
+        val boundedIndex = startIndex.coerceIn(entries.indices)
+        val selected = entries[boundedIndex]
+        fun isMissingManaged(entry: PlaybackQueueEntry): Boolean =
+            entry.source == PlaybackQueueSource.ManagedDownload &&
+                state.songStates[entry.song.id] is ProductionDownloadState.Missing
+
+        if (isMissingManaged(selected)) return ManagedLocalPlaybackPreparation.MissingSelectedAsset
+        val retained = entries.filterNot(::isMissingManaged)
+        val adjustedIndex = retained.indexOfFirst { it.occurrenceId == selected.occurrenceId }
+        if (adjustedIndex < 0) return ManagedLocalPlaybackPreparation.MissingSelectedAsset
+        return ManagedLocalPlaybackPreparation.Ready(retained, adjustedIndex)
+    }
+
+    fun admit(song: Song, quality: AudioQuality): Boolean {
+        if (!state.initialized) return false
+        val request = downloadRequestFor(song, quality) ?: return false
+        markStarting(request)
+        scope.launch { admitPreparedAndAwait(song, request) }
+        return true
+    }
+
+    suspend fun admitAndAwait(song: Song, quality: AudioQuality): ManagedDownloadAdmissionOutcome {
+        if (!state.initialized) return ManagedDownloadAdmissionOutcome.NotReady
+        val request = downloadRequestFor(song, quality) ?: return ManagedDownloadAdmissionOutcome.NotRequestable
+        markStarting(request)
+        return admitPreparedAndAwait(song, request)
+    }
+
+    suspend fun admitDownloads(
+        songs: Collection<Song>,
+        quality: AudioQuality? = null,
+    ): ManagedDownloadBatchResult = coroutineScope {
+        val selected = songs.distinctBy(Song::id)
+        if (!state.initialized) return@coroutineScope notReadyBatchResult(selected.size)
+        val outcomes = selected.map { song ->
+            async { admitAndAwait(song, quality ?: song.quality) }
+        }.awaitAll()
+        ManagedDownloadBatchResult(
+            requestedCount = selected.size,
+            newlyAdmittedCount = outcomes.count { it is ManagedDownloadAdmissionOutcome.Admitted },
+            alreadyDownloadedCount = outcomes.count { it is ManagedDownloadAdmissionOutcome.AlreadyDownloaded },
+            alreadyManagedCount = outcomes.count { it is ManagedDownloadAdmissionOutcome.AlreadyManaged },
+            notRequestableCount = outcomes.count { it is ManagedDownloadAdmissionOutcome.NotRequestable },
+            admissionFailedCount = outcomes.count { it is ManagedDownloadAdmissionOutcome.Failed },
+            notReadyCount = outcomes.count { it is ManagedDownloadAdmissionOutcome.NotReady },
+        )
+    }
+
+    suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult {
+        if (!state.initialized || !plan.isRootReady) return notReadyBatchResult(plan.selectedCount)
+        val result = admitDownloads(plan.eligibleMissingSongs)
+        val durablyDownloadedIds = plan.alreadyDownloadedSongs.mapTo(hashSetOf(), Song::id)
+        val alreadyManagedOnlyCount = buildList {
+            addAll(plan.activeSongs)
+            addAll(plan.pausedSongs)
+            addAll(plan.failedSongs)
+            addAll(plan.unverifiedSongs)
+        }.distinctBy(Song::id).count { it.id !in durablyDownloadedIds }
+        return result.copy(
+            requestedCount = plan.selectedCount,
+            alreadyDownloadedCount = plan.alreadyDownloadedCount + result.alreadyDownloadedCount,
+            alreadyManagedCount = alreadyManagedOnlyCount + result.alreadyManagedCount,
+            notRequestableCount = plan.unavailableCount + result.notRequestableCount,
+        )
+    }
+
+    fun resume(managedDownloadId: String): Boolean {
+        val attempt = repository.getAttempt(managedDownloadId) ?: return false
+        if (attempt.phase !in setOf(ManagedDownloadAttemptPhase.Paused, ManagedDownloadAttemptPhase.FailedTransfer)) {
+            return false
+        }
+        return launchAttempt(managedDownloadId, explicit = true)
+    }
+
+    fun pause(managedDownloadId: String): Boolean {
+        val attempt = repository.getAttempt(managedDownloadId) ?: return false
+        if (attempt.phase != ManagedDownloadAttemptPhase.TransferInProgress) return false
+        return executor.pause(attempt.requestIdentity, File(attempt.partialPath))
+    }
+
+    fun cancel(managedDownloadId: String): Boolean {
+        val attempt = repository.getAttempt(managedDownloadId) ?: return false
+        return executor.cancel(attempt.requestIdentity, File(attempt.partialPath))
+    }
+
+    fun delete(managedDownloadId: String): Boolean {
+        if (repository.getCompleted(managedDownloadId) == null) return false
+        val existing = transientStates[managedDownloadId]
+        if (existing != null && existing !is ProductionDownloadState.DeleteFailed) return false
+        markDeleting(managedDownloadId)
+        scope.launch { deletePreparedAndAwait(managedDownloadId) }
+        return true
+    }
+
+    suspend fun deleteAndAwait(managedDownloadId: String): ManagedDownloadDeleteResult {
+        if (repository.getCompleted(managedDownloadId) == null) return ManagedDownloadDeleteResult.NotFound
+        val existing = transientStates[managedDownloadId]
+        if (existing != null && existing !is ProductionDownloadState.DeleteFailed) {
+            return ManagedDownloadDeleteResult.Failed("Managed download deletion is already in progress.")
+        }
+        markDeleting(managedDownloadId)
+        return deletePreparedAndAwait(managedDownloadId)
+    }
+
+    suspend fun deleteDownloads(managedDownloadIds: Collection<String>): ManagedDownloadDeleteSummary = coroutineScope {
+        val requested = managedDownloadIds.distinct()
+        val results = requested.map { managedDownloadId ->
+            async { deleteAndAwait(managedDownloadId) }
+        }.awaitAll()
+        ManagedDownloadDeleteSummary(
+            requestedCount = requested.size,
+            deletedCount = results.count { it == ManagedDownloadDeleteResult.Deleted },
+            failedCount = results.count {
+                it is ManagedDownloadDeleteResult.Failed || it is ManagedDownloadDeleteResult.PartialStorageFailure
+            },
+            notFoundCount = results.count { it == ManagedDownloadDeleteResult.NotFound },
+        )
+    }
+
+    fun retryRecovery() {
+        scope.launch { recoverStartup() }
+    }
+
+    private fun markStarting(request: DownloadRequestIdentity) {
+        transientStates[request.stableId] = ProductionDownloadState.Starting
+        refresh(initialized = state.initialized)
+    }
+
+    private suspend fun admitPreparedAndAwait(
+        song: Song,
+        request: DownloadRequestIdentity,
+    ): ManagedDownloadAdmissionOutcome {
+        if (!state.initialized) {
+            transientStates.remove(request.stableId)
+            refresh(initialized = false)
+            return ManagedDownloadAdmissionOutcome.NotReady
+        }
+        val outcome = try {
+            val partialFile = partialFileFor(request)
+            when (val admission = admitTransfer(request, song.presentation(), partialFile, now())) {
+                is ManagedDownloadAdmission.Admitted -> {
+                    launchAttempt(admission.attempt.managedDownloadId, explicit = false)
+                    ManagedDownloadAdmissionOutcome.Admitted
+                }
+                is ManagedDownloadAdmission.Existing -> {
+                    val completed = repository.getCompleted(admission.managedDownloadId)
+                    if (completed?.availability == ManagedDownloadAvailability.Available) {
+                        ManagedDownloadAdmissionOutcome.AlreadyDownloaded
+                    } else {
+                        ManagedDownloadAdmissionOutcome.AlreadyManaged
+                    }
+                }
+                is ManagedDownloadAdmission.SongAlreadyManaged -> ManagedDownloadAdmissionOutcome.AlreadyManaged
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            ManagedDownloadAdmissionOutcome.Failed(error.message)
+        }
+        if (outcome !is ManagedDownloadAdmissionOutcome.Admitted) {
+            transientStates.remove(request.stableId)
+            refresh(initialized = state.initialized)
+        }
+        return outcome
+    }
+
+    private fun notReadyBatchResult(requestedCount: Int) = ManagedDownloadBatchResult(
+        requestedCount = requestedCount,
+        newlyAdmittedCount = 0,
+        alreadyDownloadedCount = 0,
+        alreadyManagedCount = 0,
+        notRequestableCount = 0,
+        admissionFailedCount = 0,
+        notReadyCount = requestedCount,
+    )
+
+    private fun markDeleting(managedDownloadId: String) {
+        transientStates[managedDownloadId] = ProductionDownloadState.Deleting
+        refresh(initialized = state.initialized)
+    }
+
+    private suspend fun deletePreparedAndAwait(managedDownloadId: String): ManagedDownloadDeleteResult {
+        val result = try {
+            deleteDownload(managedDownloadId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            ManagedDownloadDeleteResult.Failed(error.message)
+        }
+        when (result) {
+            ManagedDownloadDeleteResult.Deleted,
+            ManagedDownloadDeleteResult.NotFound,
+            -> transientStates.remove(managedDownloadId)
+            is ManagedDownloadDeleteResult.Failed ->
+                transientStates[managedDownloadId] = ProductionDownloadState.DeleteFailed(result.detail)
+            is ManagedDownloadDeleteResult.PartialStorageFailure ->
+                transientStates[managedDownloadId] = ProductionDownloadState.DeleteFailed(result.detail)
+        }
+        refresh(initialized = state.initialized)
+        return result
+    }
+
+    private fun Song.presentation() = ManagedDownloadPresentationMetadata(
+        title = title,
+        artist = artist,
+        album = album,
+        artworkUrl = artworkUrl,
+        durationMs = durationMs,
+    )
+
+    private fun launchAttempt(managedDownloadId: String, explicit: Boolean): Boolean {
+        lateinit var job: Job
+        job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val prepared = if (explicit) {
+                    coordinator.prepareExplicitTransfer(managedDownloadId, now())
+                } else {
+                    repository.getAttempt(managedDownloadId)
+                } ?: return@launch
+                val partialFile = File(prepared.partialPath)
+                transientStates[managedDownloadId] = if (explicit) {
+                    ProductionDownloadState.Resuming(prepared.progressFraction())
+                } else {
+                    ProductionDownloadState.Starting
+                }
+                refresh(initialized = state.initialized)
+                val result = executor.execute(
+                    request = prepared.requestIdentity,
+                    partialFile = partialFile,
+                    recordedPartial = prepared.partialDescriptor,
+                    onProgress = { progress ->
+                        coordinator.checkpointTransferProgress(managedDownloadId, progress, partialFile, now())
+                        transientStates[managedDownloadId] = ProductionDownloadState.Transferring(progress.progressFraction)
+                        refresh(initialized = state.initialized)
+                    },
+                )
+                val transferResult = (result as? DownloadTransferAttemptResult.Transfer)?.result
+                if (transferResult is DownloadTransferResult.BytesComplete ||
+                    transferResult is DownloadTransferResult.AwaitingValidation
+                ) {
+                    transientStates[managedDownloadId] = ProductionDownloadState.Publishing
+                    refresh(initialized = state.initialized)
+                }
+                coordinator.settleTransferAttempt(managedDownloadId, result, partialFile, now())
+            } finally {
+                activeJobs.remove(managedDownloadId, job)
+                transientStates.remove(managedDownloadId)
+                refresh(initialized = state.initialized)
+            }
+        }
+        val previous = activeJobs.putIfAbsent(managedDownloadId, job)
+        if (previous != null) {
+            job.cancel()
+            return false
+        }
+        job.start()
+        return true
+    }
+
+    private fun refresh(initialized: Boolean) {
+        val durable = coordinator.loadState()
+        val projected = linkedMapOf<String, ProductionDownloadState>()
+        durable.completedById.values.forEach { completed ->
+            projected[completed.songRef.canonicalId()] = when (completed.availability) {
+                ManagedDownloadAvailability.Available -> ProductionDownloadState.Completed(completed)
+                ManagedDownloadAvailability.Unverified -> ProductionDownloadState.Unverified(completed)
+                ManagedDownloadAvailability.Missing -> ProductionDownloadState.Missing(completed)
+            }
+        }
+        durable.activeAttemptsById.values.forEach { attempt ->
+            projected[attempt.songRef.canonicalId()] = transientStates[attempt.managedDownloadId]
+                ?: when (attempt.phase) {
+                    ManagedDownloadAttemptPhase.TransferInProgress -> ProductionDownloadState.Transferring(attempt.progressFraction())
+                    ManagedDownloadAttemptPhase.Paused -> ProductionDownloadState.Paused(attempt.progressFraction())
+                    ManagedDownloadAttemptPhase.TransferBytesComplete,
+                    ManagedDownloadAttemptPhase.Publishing,
+                    ManagedDownloadAttemptPhase.PublishedAwaitingDurableCommit,
+                    -> ProductionDownloadState.Publishing
+                    ManagedDownloadAttemptPhase.FailedTransfer -> ProductionDownloadState.FailedTransfer(attempt.failureDetail)
+                    ManagedDownloadAttemptPhase.FailedPublish -> ProductionDownloadState.FailedPublication(attempt.failureDetail)
+                }
+        }
+        transientStates.forEach { (managedDownloadId, transient) ->
+            val songRef = durable.activeAttemptsById[managedDownloadId]?.songRef
+                ?: durable.completedById[managedDownloadId]?.songRef
+            songRef?.canonicalId()?.let { projected[it] = transient }
+        }
+        state = ProductionDownloadRootState(durable, projected, initialized)
+        onStateChanged(state)
+    }
+
+    private fun ManagedDownloadAttempt.progressFraction(): Double? {
+        val bytes = partialDescriptor?.bytesStored ?: 0L
+        val expected = expectedFileSize ?: partialDescriptor?.expectedFileSize
+        return expected?.takeIf { it > 0L }?.let { (bytes.toDouble() / it.toDouble()).coerceIn(0.0, 1.0) }
+    }
+}

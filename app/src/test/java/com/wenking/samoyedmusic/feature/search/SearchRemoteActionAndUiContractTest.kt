@@ -2,6 +2,9 @@ package com.wenking.samoyedmusic.feature.search
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
@@ -12,20 +15,19 @@ import org.junit.Test
 
 class SearchRemoteActionAndUiContractTest {
     @Test
-    fun unresolvedRemoteSearchSong_keepsPlaybackAndQueueActionsButNotDownload() {
+    fun unresolvedPlaybackDoesNotEraseIndependentDownloadRequestability() {
         val song = unresolvedSong()
         val result = SearchSongResult(song.id, song, null, null, song.id)
         val playback = searchPlaybackRequest(listOf(result), 0)
         val actions = remoteSongActionRequest(
             song = song,
             context = SongActionContext.Search,
-            canDownload = true,
         )
 
         assertTrue(playback?.queue?.single()?.playbackAccess is PlaybackAccess.Unresolved)
         assertTrue(actions.capabilities.canPlayNext)
         assertTrue(actions.capabilities.canAddToPlaylist)
-        assertFalse(actions.capabilities.canDownload)
+        assertTrue(actions.capabilities.canDownload)
     }
 
     @Test
@@ -84,7 +86,11 @@ class SearchRemoteActionAndUiContractTest {
     }
 
     private fun unresolvedSong() = Song(
-        id = "remote_kugou_song_fixture",
+        id = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Song,
+            "search-fixture",
+        ).canonicalId(),
         hash = "ABCDEF",
         title = "Fixture",
         artist = "Artist",

@@ -1,0 +1,461 @@
+package com.wenking.samoyedmusic.feature.download
+
+import android.app.Application
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.model.VideoEntity
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadSourceRepository
+import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
+import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
+import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
+import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
+import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import java.io.File
+import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+data class ManagedDownloadPlan(
+    val selectedSongs: List<Song>,
+    val alreadyDownloadedSongs: List<Song>,
+    val activeSongs: List<Song>,
+    val deletingSongs: List<Song>,
+    val pausedSongs: List<Song>,
+    val failedSongs: List<Song>,
+    val deleteFailedSongs: List<Song>,
+    val missingSongs: List<Song>,
+    val unverifiedSongs: List<Song>,
+    val eligibleMissingSongs: List<Song>,
+    val unavailableSongs: List<Song>,
+    val isRootReady: Boolean,
+) {
+    val selectedCount: Int get() = selectedSongs.size
+    val alreadyDownloadedCount: Int get() = alreadyDownloadedSongs.size
+    val activeCount: Int get() = activeSongs.size
+    val deletingCount: Int get() = deletingSongs.size
+    val pausedCount: Int get() = pausedSongs.size
+    val failedCount: Int get() = failedSongs.size
+    val deleteFailedCount: Int get() = deleteFailedSongs.size
+    val missingCount: Int get() = missingSongs.size
+    val unverifiedCount: Int get() = unverifiedSongs.size
+    val eligibleMissingCount: Int get() = eligibleMissingSongs.size
+    val unavailableCount: Int get() = unavailableSongs.size
+    val isAllDownloaded: Boolean get() =
+        isRootReady &&
+            selectedCount > 0 &&
+            alreadyDownloadedCount == selectedCount &&
+            activeCount == 0 &&
+            pausedCount == 0 &&
+            failedCount == 0
+    val isEnabled: Boolean get() = isRootReady && eligibleMissingSongs.isNotEmpty()
+}
+
+sealed interface ManagedDownloadAdmissionOutcome {
+    data object Admitted : ManagedDownloadAdmissionOutcome
+    data object AlreadyDownloaded : ManagedDownloadAdmissionOutcome
+    data object AlreadyManaged : ManagedDownloadAdmissionOutcome
+    data object NotReady : ManagedDownloadAdmissionOutcome
+    data object NotRequestable : ManagedDownloadAdmissionOutcome
+    data class Failed(val detail: String? = null) : ManagedDownloadAdmissionOutcome
+}
+
+data class ManagedDownloadBatchResult(
+    val requestedCount: Int,
+    val newlyAdmittedCount: Int,
+    val alreadyDownloadedCount: Int,
+    val alreadyManagedCount: Int,
+    val notRequestableCount: Int,
+    val admissionFailedCount: Int,
+    val notReadyCount: Int = 0,
+)
+
+data class ManagedDownloadDeleteSummary(
+    val requestedCount: Int,
+    val deletedCount: Int,
+    val failedCount: Int,
+    val notFoundCount: Int,
+)
+
+enum class ManagedDownloadActivePhase {
+    Starting,
+    Transferring,
+    Paused,
+    Resuming,
+    Publishing,
+    FailedTransfer,
+    FailedPublication,
+}
+
+enum class ManagedDownloadActiveAction {
+    Pause,
+    Resume,
+    Retry,
+}
+
+data class ActiveManagedDownload(
+    val managedDownloadId: String,
+    val songId: String,
+    val title: String,
+    val artist: String,
+    val album: String?,
+    val artworkUrl: String?,
+    val durationMs: Long?,
+    val requestedQuality: AudioQuality,
+    val resolvedQuality: AudioQuality?,
+    val phase: ManagedDownloadActivePhase,
+    val bytesTransferred: Long,
+    val expectedBytes: Long?,
+    val progressFraction: Double?,
+    val failureDetail: String? = null,
+)
+
+internal fun activeManagedDownloads(rootState: ProductionDownloadRootState): List<ActiveManagedDownload> {
+    if (!rootState.initialized) return emptyList()
+    return rootState.durableState.activeAttemptsById.values
+        .sortedByDescending(ManagedDownloadAttempt::updatedAtEpochMillis)
+        .map { attempt ->
+            val songId = attempt.songRef.canonicalId()
+            val projected = rootState.songStates[songId]
+            val bytesTransferred = attempt.partialDescriptor?.bytesStored ?: 0L
+            val expectedBytes = attempt.expectedFileSize ?: attempt.partialDescriptor?.expectedFileSize
+            val durableProgress = expectedBytes
+                ?.takeIf { it > 0L }
+                ?.let { expected -> (bytesTransferred.toDouble() / expected.toDouble()).coerceIn(0.0, 1.0) }
+            val phase = when (projected) {
+                ProductionDownloadState.Starting -> ManagedDownloadActivePhase.Starting
+                is ProductionDownloadState.Transferring -> ManagedDownloadActivePhase.Transferring
+                is ProductionDownloadState.Paused -> ManagedDownloadActivePhase.Paused
+                is ProductionDownloadState.Resuming -> ManagedDownloadActivePhase.Resuming
+                ProductionDownloadState.Publishing -> ManagedDownloadActivePhase.Publishing
+                is ProductionDownloadState.FailedTransfer -> ManagedDownloadActivePhase.FailedTransfer
+                is ProductionDownloadState.FailedPublication -> ManagedDownloadActivePhase.FailedPublication
+                else -> when (attempt.phase) {
+                    ManagedDownloadAttemptPhase.TransferInProgress -> ManagedDownloadActivePhase.Transferring
+                    ManagedDownloadAttemptPhase.Paused -> ManagedDownloadActivePhase.Paused
+                    ManagedDownloadAttemptPhase.TransferBytesComplete,
+                    ManagedDownloadAttemptPhase.Publishing,
+                    ManagedDownloadAttemptPhase.PublishedAwaitingDurableCommit,
+                    -> ManagedDownloadActivePhase.Publishing
+                    ManagedDownloadAttemptPhase.FailedTransfer -> ManagedDownloadActivePhase.FailedTransfer
+                    ManagedDownloadAttemptPhase.FailedPublish -> ManagedDownloadActivePhase.FailedPublication
+                }
+            }
+            val projectedProgress = when (projected) {
+                is ProductionDownloadState.Transferring -> projected.progressFraction
+                is ProductionDownloadState.Paused -> projected.progressFraction
+                is ProductionDownloadState.Resuming -> projected.progressFraction
+                else -> null
+            }
+            val failureDetail = when (projected) {
+                is ProductionDownloadState.FailedTransfer -> projected.detail
+                is ProductionDownloadState.FailedPublication -> projected.detail
+                else -> attempt.failureDetail
+            }
+            ActiveManagedDownload(
+                managedDownloadId = attempt.managedDownloadId,
+                songId = songId,
+                title = attempt.presentation.title,
+                artist = attempt.presentation.artist,
+                album = attempt.presentation.album,
+                artworkUrl = attempt.presentation.artworkUrl,
+                durationMs = attempt.presentation.durationMs,
+                requestedQuality = attempt.requestIdentity.requestedQuality,
+                resolvedQuality = attempt.resolvedQuality,
+                phase = phase,
+                bytesTransferred = bytesTransferred,
+                expectedBytes = expectedBytes,
+                progressFraction = projectedProgress ?: durableProgress,
+                failureDetail = failureDetail,
+            )
+        }
+}
+
+internal fun planManagedDownloads(
+    songs: Collection<Song>,
+    rootState: ProductionDownloadRootState,
+): ManagedDownloadPlan {
+    val selected = songs.distinctBy(Song::id)
+    val active = mutableListOf<Song>()
+    val deleting = mutableListOf<Song>()
+    val paused = mutableListOf<Song>()
+    val failed = mutableListOf<Song>()
+    val deleteFailed = mutableListOf<Song>()
+    val missing = mutableListOf<Song>()
+    val unverified = mutableListOf<Song>()
+    val downloaded = mutableListOf<Song>()
+    val eligible = mutableListOf<Song>()
+    val unavailable = mutableListOf<Song>()
+
+    if (rootState.initialized) selected.forEach { song ->
+        val projected = rootState.songStates[song.id]
+        val durableCompleted = rootState.durableState.completedById.values
+            .firstOrNull { it.songRef.canonicalId() == song.id }
+        fun classifyCompleted(completed: CompletedDownload) {
+            when (completed.availability) {
+                ManagedDownloadAvailability.Available -> downloaded += song
+                ManagedDownloadAvailability.Unverified -> unverified += song
+                ManagedDownloadAvailability.Missing -> {
+                    missing += song
+                    if (isDownloadStructurallyRequestable(song)) eligible += song else unavailable += song
+                }
+            }
+        }
+        val durableAsset = durableCompleted?.takeIf {
+            it.availability != ManagedDownloadAvailability.Missing
+        }
+        val durableAssetRecognized = durableAsset != null
+        durableAsset?.let(::classifyCompleted)
+        when (projected) {
+            ProductionDownloadState.Starting,
+            is ProductionDownloadState.Transferring,
+            is ProductionDownloadState.Resuming,
+            ProductionDownloadState.Publishing,
+            -> active += song
+            ProductionDownloadState.Deleting -> {
+                active += song
+                deleting += song
+            }
+            is ProductionDownloadState.Paused -> paused += song
+            is ProductionDownloadState.FailedTransfer,
+            is ProductionDownloadState.FailedPublication,
+            -> failed += song
+            is ProductionDownloadState.DeleteFailed -> {
+                failed += song
+                deleteFailed += song
+            }
+            is ProductionDownloadState.Missing -> if (!durableAssetRecognized) {
+                classifyCompleted(durableCompleted ?: projected.download)
+            }
+            is ProductionDownloadState.Unverified -> if (!durableAssetRecognized) {
+                classifyCompleted(durableCompleted ?: projected.download)
+            }
+            is ProductionDownloadState.Completed -> if (!durableAssetRecognized) {
+                classifyCompleted(durableCompleted ?: projected.download)
+            }
+            null -> if (!durableAssetRecognized && durableCompleted != null) {
+                classifyCompleted(durableCompleted)
+            } else if (!durableAssetRecognized && isDownloadStructurallyRequestable(song)) {
+                eligible += song
+            } else if (!durableAssetRecognized) {
+                unavailable += song
+            }
+        }
+    }
+    return ManagedDownloadPlan(
+        selectedSongs = selected,
+        alreadyDownloadedSongs = downloaded,
+        activeSongs = active,
+        deletingSongs = deleting,
+        pausedSongs = paused,
+        failedSongs = failed,
+        deleteFailedSongs = deleteFailed,
+        missingSongs = missing,
+        unverifiedSongs = unverified,
+        eligibleMissingSongs = eligible,
+        unavailableSongs = unavailable,
+        isRootReady = rootState.initialized,
+    )
+}
+
+internal fun resolveSongDownloadState(
+    song: Song,
+    rootState: ProductionDownloadRootState,
+    mapManagedState: (ProductionDownloadState, String) -> SongDownloadState,
+): SongDownloadState {
+    val structuralRequest = downloadRequestFor(song, song.quality) ?: return SongDownloadState.Unsupported
+    if (!rootState.initialized) return SongDownloadState.Restoring
+    val managedId = rootState.durableState.activeAttemptsById[structuralRequest.stableId]?.managedDownloadId
+        ?: rootState.durableState.completedById[structuralRequest.stableId]?.managedDownloadId
+        ?: rootState.durableState.activeAttemptsById.values
+            .firstOrNull { it.songRef == structuralRequest.songRef }
+            ?.managedDownloadId
+        ?: rootState.durableState.completedById.values
+            .firstOrNull { it.songRef == structuralRequest.songRef }
+            ?.managedDownloadId
+    val projected = rootState.songStates[structuralRequest.songRef.canonicalId()]
+    return when {
+        projected == null -> SongDownloadState.Available
+        projected is ProductionDownloadState.Missing -> SongDownloadState.Available
+        managedId == null -> SongDownloadState.Unsupported
+        else -> mapManagedState(projected, managedId)
+    }
+}
+
+@Stable
+interface DownloadLibraryProjection {
+    val downloadedTracks: List<DownloadedKugouTrack>
+    fun resolve(request: SongActionRequest): SongActionRequest
+}
+
+@Stable
+interface ProductionDownloadLibrary : DownloadLibraryProjection {
+    val downloadedVideos: List<VideoEntity>
+    val activeDownloads: List<ActiveManagedDownload>
+    val isRootReady: Boolean
+    fun planDownloads(songs: Collection<Song>): ManagedDownloadPlan
+    suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult
+    suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality? = null): ManagedDownloadBatchResult
+    fun admit(song: Song): Boolean
+    fun performActiveDownloadAction(managedDownloadId: String, action: ManagedDownloadActiveAction): Boolean
+    suspend fun prepareLocalPlayback(
+        entries: List<PlaybackQueueEntry>,
+        startIndex: Int,
+    ): ManagedLocalPlaybackPreparation
+    suspend fun deleteTracks(trackIds: Collection<String>): ManagedDownloadDeleteSummary
+}
+
+class ProductionDownloadRootViewModel(application: Application) : AndroidViewModel(application), ProductionDownloadLibrary {
+    private val repository = AtomicFileManagedDownloadRepository(application)
+    private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
+    private val sourceRepository = KugouDownloadSourceRepository()
+    private val transferTransport = OkHttpDownloadTransferTransport()
+    private val transferEngine = DownloadTransferEngine(transferTransport)
+    private val transferRuntime = DownloadTransferRuntime(sourceRepository, transferEngine)
+    private val coordinator = ManagedDownloadCoordinator(repository, mediaStorePublisher)
+    private val downloadScope = CoroutineScope(viewModelScope.coroutineContext + Dispatchers.IO)
+    private val partialDirectory = File(application.filesDir, "managed_download/partials")
+
+    var rootState: ProductionDownloadRootState by mutableStateOf(ProductionDownloadRootState())
+        private set
+
+    private val controller = ProductionDownloadRootController(
+        repository = repository,
+        coordinator = coordinator,
+        executor = RuntimeDownloadAttemptExecutor(transferRuntime),
+        scope = downloadScope,
+        partialFileFor = ::privatePartialFile,
+        now = System::currentTimeMillis,
+        onStateChanged = { rootState = it },
+    )
+
+    override val downloadedTracks: List<DownloadedKugouTrack>
+        get() = rootState.durableState.completedById.values
+            .sortedBy(CompletedDownload::completedAtEpochMillis)
+            .mapNotNull(::completedDownloadLocalTrack)
+
+    override val downloadedVideos: List<VideoEntity> = emptyList()
+
+    override val activeDownloads: List<ActiveManagedDownload>
+        get() = activeManagedDownloads(rootState)
+
+    override val isRootReady: Boolean
+        get() = rootState.initialized
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) { controller.recoverStartup() }
+    }
+
+    fun onAppForeground() {
+        viewModelScope.launch(Dispatchers.IO) { controller.reconcileLiveAssets() }
+    }
+
+    override fun resolve(request: SongActionRequest): SongActionRequest {
+        val structurallyRequestable = downloadRequestFor(request.song, request.song.quality) != null
+        val downloadState = resolveSongDownloadState(request.song, rootState) { projected, managedId ->
+            projected.toSongDownloadState(managedId)
+        }
+        return request.copy(
+            capabilities = request.capabilities.copy(
+                canDownload = structurallyRequestable,
+                downloadState = downloadState,
+            ),
+        )
+    }
+
+    override fun planDownloads(songs: Collection<Song>): ManagedDownloadPlan =
+        planManagedDownloads(songs, rootState)
+
+    override suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult =
+        controller.confirmDownloads(plan)
+
+    override suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult =
+        controller.admitDownloads(songs, quality)
+
+    override fun admit(song: Song): Boolean = controller.admit(
+        song = song,
+        quality = song.quality,
+    )
+
+    override fun performActiveDownloadAction(
+        managedDownloadId: String,
+        action: ManagedDownloadActiveAction,
+    ): Boolean = when (action) {
+        ManagedDownloadActiveAction.Pause -> controller.pause(managedDownloadId)
+        ManagedDownloadActiveAction.Resume -> controller.resume(managedDownloadId)
+        ManagedDownloadActiveAction.Retry -> when (rootState.durableState.activeAttemptsById[managedDownloadId]?.phase) {
+            ManagedDownloadAttemptPhase.FailedTransfer -> controller.resume(managedDownloadId)
+            ManagedDownloadAttemptPhase.FailedPublish -> {
+                controller.retryRecovery()
+                true
+            }
+            else -> false
+        }
+    }
+
+    override suspend fun prepareLocalPlayback(
+        entries: List<PlaybackQueueEntry>,
+        startIndex: Int,
+    ): ManagedLocalPlaybackPreparation = controller.prepareLocalPlayback(entries, startIndex)
+
+    override suspend fun deleteTracks(trackIds: Collection<String>): ManagedDownloadDeleteSummary {
+        val requested = trackIds.toSet()
+        val managedIds = downloadedTracks
+            .filter { it.id in requested }
+            .mapNotNull(DownloadedKugouTrack::managedDownloadId)
+        val result = controller.deleteDownloads(managedIds)
+        return result.copy(
+            requestedCount = requested.size,
+            notFoundCount = result.notFoundCount + (requested.size - managedIds.size),
+        )
+    }
+
+    private fun ProductionDownloadState.toSongDownloadState(managedDownloadId: String): SongDownloadState = when (this) {
+        ProductionDownloadState.Starting -> SongDownloadState.Starting
+        is ProductionDownloadState.Transferring -> SongDownloadState.Transferring(progressFraction) {
+            controller.pause(managedDownloadId)
+        }
+        is ProductionDownloadState.Paused -> SongDownloadState.Paused(progressFraction) {
+            controller.resume(managedDownloadId)
+        }
+        is ProductionDownloadState.Resuming -> SongDownloadState.Resuming(progressFraction)
+        ProductionDownloadState.Publishing -> SongDownloadState.Publishing
+        is ProductionDownloadState.Completed -> SongDownloadState.CompletedManaged {
+            controller.delete(managedDownloadId)
+        }
+        is ProductionDownloadState.FailedTransfer -> SongDownloadState.FailedTransfer(detail) {
+            controller.resume(managedDownloadId)
+        }
+        is ProductionDownloadState.FailedPublication -> SongDownloadState.FailedPublication(detail) {
+            controller.retryRecovery()
+        }
+        is ProductionDownloadState.Unverified -> SongDownloadState.Unverified {
+            controller.delete(managedDownloadId)
+        }
+        is ProductionDownloadState.Missing -> SongDownloadState.Missing {
+            controller.delete(managedDownloadId)
+        }
+        ProductionDownloadState.Deleting -> SongDownloadState.Deleting
+        is ProductionDownloadState.DeleteFailed -> SongDownloadState.DeleteFailed(detail) {
+            controller.delete(managedDownloadId)
+        }
+    }
+
+    private fun privatePartialFile(request: DownloadRequestIdentity): File {
+        check(partialDirectory.exists() || partialDirectory.mkdirs()) {
+            "Managed Download private directory could not be created."
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(request.stableId.toByteArray())
+            .joinToString("") { byte -> "%02x".format(byte) }
+        return File(partialDirectory, "$digest.part")
+    }
+}

@@ -61,6 +61,7 @@ import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerScreen
 import com.wenking.samoyedmusic.feature.cloud.PrivateMusicCloudScreen
 import com.wenking.samoyedmusic.feature.cloud.defaultStage1CloudLibraryState
 import com.wenking.samoyedmusic.feature.favorite.FavoritesScreen
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.LibraryScreen
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
 import com.wenking.samoyedmusic.feature.library.MySecondaryPlaceholderScreen
@@ -72,7 +73,7 @@ import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.localmusic.LocalRemovalFeedbackTracker
 import com.wenking.samoyedmusic.feature.localmusic.LocalRemovalState
-import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.derivedLocalTracks
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.MediaStoreAudioPermissionContract
 import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
@@ -131,7 +132,7 @@ fun KcpNavHost(
     favoriteState: FakeFavoriteUiState,
     playlistLibrary: Stage1PlaylistLibraryState,
     localLibraryProjectionOwner: LocalLibraryProjectionOwner,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     videoController: FakeVideoPlaybackController,
     onPauseCanonicalAudio: () -> Unit,
     onVideoShare: (VideoDetail) -> Unit,
@@ -193,7 +194,7 @@ fun KcpNavHost(
     val listeningRankState = remember { Stage1ListeningRankState() }
     val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
     val remotePlaylistArtworkHints = remember { mutableStateMapOf<String, String>() }
-    val localTracks = externalLocalLibrary.externalTracks
+    val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
     val discoverPlaylistRecommendationStateOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
     LaunchedEffect(discoverPlaylistRecommendationStateOwner) {
@@ -747,7 +748,8 @@ fun KcpNavHost(
                     onRemoveFromPlaylist = { trackIds ->
                         playlistLibrary.removeFromPlaylist(detail.id, trackIds)
                     },
-                    onDownloadCompleted = downloadLibrary::completeDownloads,
+                    isDownloadRootReady = downloadLibrary.isRootReady,
+                    onDownloadsAdmitted = downloadLibrary::admitDownloads,
                     isSaved = favoriteState.isPlaylistSaved(detail.id),
                     onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
                 )
@@ -926,7 +928,7 @@ fun KcpNavHost(
         composable(AppDestination.LocalArtistSongs.route) { entry ->
             val detail = realLocalArtistDetail(
                 entry.arguments?.getString(AppDestination.LocalArtistSongs.artistIdArgument),
-                externalLocalLibrary.externalTracks,
+                localTracks,
             )
             if (detail == null) EntityNotFound(AppDestination.LocalArtistSongs.label, navController::navigateUp) else LocalArtistSongsScreen(
                 detail = detail,
@@ -940,7 +942,7 @@ fun KcpNavHost(
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onRemoveExternalTracks = { _ -> 0 },
-                onDeleteDownloadTracks = downloadLibrary::removeTracks,
+                onDeleteDownloadTracks = downloadLibrary::deleteTracks,
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
             )
@@ -948,7 +950,7 @@ fun KcpNavHost(
         composable(AppDestination.LocalAlbumSongs.route) { entry ->
             val detail = realLocalAlbumDetail(
                 entry.arguments?.getString(AppDestination.LocalAlbumSongs.albumIdArgument),
-                externalLocalLibrary.externalTracks,
+                localTracks,
             )
             if (detail == null) EntityNotFound(AppDestination.LocalAlbumSongs.label, navController::navigateUp) else LocalAlbumSongsScreen(
                 detail = detail,
@@ -962,7 +964,7 @@ fun KcpNavHost(
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onRemoveExternalTracks = { _ -> 0 },
-                onDeleteDownloadTracks = downloadLibrary::removeTracks,
+                onDeleteDownloadTracks = downloadLibrary::deleteTracks,
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
             )
@@ -984,7 +986,7 @@ fun KcpNavHost(
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onRemoveExternalTracks = { _ -> 0 },
-                onDeleteDownloadTracks = downloadLibrary::removeTracks,
+                onDeleteDownloadTracks = downloadLibrary::deleteTracks,
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
             )
@@ -1006,7 +1008,7 @@ fun KcpNavHost(
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onRemoveExternalTracks = { _ -> 0 },
-                onDeleteDownloadTracks = downloadLibrary::removeTracks,
+                onDeleteDownloadTracks = downloadLibrary::deleteTracks,
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
             )

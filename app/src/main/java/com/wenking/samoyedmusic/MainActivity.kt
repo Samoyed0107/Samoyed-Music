@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.wenking.samoyedmusic.core.design.KugouConceptTheme
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadRootViewModel
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.playback.PlaybackConnectionViewModel
 
@@ -14,6 +15,7 @@ class MainActivity : ComponentActivity() {
     private val playbackConnectionViewModel: PlaybackConnectionViewModel by viewModels()
     private val searchHistoryStateOwner: SearchHistoryStateOwner by viewModels()
     private val productionAuthRootViewModel: ProductionAuthRootViewModel by viewModels()
+    private val productionDownloadRootViewModel: ProductionDownloadRootViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,8 +27,14 @@ class MainActivity : ComponentActivity() {
                     playerLyrics = playbackConnectionViewModel.playerLyrics,
                     searchHistoryStateOwner = searchHistoryStateOwner,
                     authRootViewModel = productionAuthRootViewModel,
+                    downloadRootViewModel = productionDownloadRootViewModel,
                 )
             }
         }
     }
+    override fun onResume() {
+        super.onResume()
+        productionDownloadRootViewModel.onAppForeground()
+    }
+
 }

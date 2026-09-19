@@ -15,8 +15,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPlaylistDetailRequestFactory
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPlaylistTracksRequestFactory
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
-import com.wenking.samoyedmusic.feature.playlist.PlaylistTrackDownloadCapability
 import com.wenking.samoyedmusic.feature.playlist.RemotePlaylistRepository
+import com.wenking.samoyedmusic.feature.playlist.playlistTrackDownloadCapabilityFor
 
 internal fun interface KugouPlaylistDetailDataSource {
     suspend fun fetch(nativePlaylistId: String): RemoteDataResult<KugouPlaylistDetailEvidence>
@@ -128,13 +128,7 @@ internal class KugouRemotePlaylistRepository(
                 description = detail.description,
                 tags = detail.tags,
                 tracks = tracks,
-                downloadCapabilities = tracks.map { song ->
-                    PlaylistTrackDownloadCapability(
-                        trackId = song.id,
-                        availableQualities = emptySet(),
-                        requiresPrivilege = false,
-                    )
-                },
+                downloadCapabilities = tracks.map(::playlistTrackDownloadCapabilityFor),
                 artworkUrl = detail.artworkUrl,
                 creatorArtworkUrl = detail.creatorArtworkUrl,
                 creatorId = detail.creatorId,

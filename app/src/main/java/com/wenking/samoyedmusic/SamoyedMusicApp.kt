@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -14,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,20 +77,37 @@ import com.wenking.samoyedmusic.feature.playlist.NewPlaylistSurface
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddCoordinator
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddToSurface
 import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibraryState
-import com.wenking.samoyedmusic.feature.localmusic.defaultStage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.download.ManagedLocalPlaybackPreparation
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
+import com.wenking.samoyedmusic.feature.download.DownloadLibraryProjection
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadRootViewModel
 import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
-import com.wenking.samoyedmusic.feature.localmusic.isStage1DownloadCapable
 import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
 import com.wenking.samoyedmusic.feature.localmusic.Stage1ExternalLocalLibraryState
-import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.localTrackSongActionRequest
 import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.playback.PlaybackQualityInfo
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlayerController
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import kotlinx.coroutines.launch
 
+internal const val MISSING_MANAGED_LOCAL_PLAYBACK_MESSAGE = "本地文件已不存在，无法播放"
+
+internal suspend fun dispatchLocalPlaybackWithManagedTruth(
+    entries: List<PlaybackQueueEntry>,
+    startIndex: Int,
+    prepare: suspend (List<PlaybackQueueEntry>, Int) -> ManagedLocalPlaybackPreparation,
+    onPlay: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onMissing: suspend (String) -> Unit,
+) {
+    when (val preparation = prepare(entries, startIndex)) {
+        is ManagedLocalPlaybackPreparation.Ready -> onPlay(preparation.entries, preparation.startIndex)
+        ManagedLocalPlaybackPreparation.MissingSelectedAsset -> onMissing(MISSING_MANAGED_LOCAL_PLAYBACK_MESSAGE)
+    }
+}
 internal fun playbackQueueSourceFor(context: SongActionContext): PlaybackQueueSource =
     if (context == SongActionContext.CloudLibrary) {
         PlaybackQueueSource.PrivateMusicCloud
@@ -151,7 +171,7 @@ private fun QueueModalBackAuthority(
 
 internal fun resolvePlayerMoreRequest(
     playerState: PlayerUiState,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: DownloadLibraryProjection,
     externalLocalTracks: List<LocalExternalTrack>,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
 ): SongActionRequest? {
@@ -176,7 +196,6 @@ internal fun resolvePlayerMoreRequest(
             song = song,
             context = SongActionContext.RemoteCatalog,
             anchor = anchor,
-            canDownload = isStage1DownloadCapable(song),
         )
     }
     return downloadLibrary.resolve(baseRequest)
@@ -184,7 +203,7 @@ internal fun resolvePlayerMoreRequest(
 
 internal fun resolvePlayerMoreRequest(
     playerState: PlayerUiState,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: DownloadLibraryProjection,
     externalLocalLibrary: Stage1ExternalLocalLibraryState,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
     removalInProgress: () -> Boolean = { false },
@@ -206,6 +225,7 @@ fun SamoyedMusicApp(
     playerLyrics: PlayerLyrics,
     searchHistoryStateOwner: SearchHistoryStateOwner,
     authRootViewModel: ProductionAuthRootViewModel,
+    downloadRootViewModel: ProductionDownloadRootViewModel,
     onLoginRequested: (LoginRequest) -> Unit = {},
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
@@ -213,6 +233,8 @@ fun SamoyedMusicApp(
     onLoginSuccess: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val uiScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
     val accountSessionController = rememberSaveable(saver = AccountSessionControllerSaver) {
         AccountSessionController()
@@ -254,7 +276,7 @@ fun SamoyedMusicApp(
             LocalLibraryProjectionOwner.productionFactory(context.applicationContext)
         },
     )
-    val downloadLibrary = remember { defaultStage1DownloadLibraryState() }
+    val downloadLibrary: ProductionDownloadLibrary = downloadRootViewModel
     var newPlaylistContext by remember { mutableStateOf<NewPlaylistContext?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
     val videoController = remember { FakeVideoPlaybackController() }
@@ -297,6 +319,7 @@ fun SamoyedMusicApp(
             Scaffold(
                 modifier = Modifier.safeDrawingPadding(),
                 containerColor = KcpTheme.colors.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     if (showTopLevelNavigation) {
@@ -362,7 +385,20 @@ fun SamoyedMusicApp(
                         )
                     },
                     onPlayerQueueNext = playerController::enqueueNext,
-                    onLocalPlayQueue = playerController::playQueueEntries,
+                    onLocalPlayQueue = { entries, startIndex ->
+                        uiScope.launch {
+                            dispatchLocalPlaybackWithManagedTruth(
+                                entries = entries,
+                                startIndex = startIndex,
+                                prepare = downloadLibrary::prepareLocalPlayback,
+                                onPlay = playerController::playQueueEntries,
+                                onMissing = { message ->
+                                    snackbarHostState.showSnackbar(message)
+                                    Unit
+                                },
+                            )
+                        }
+                    },
                     onLocalQueueNext = playerController::enqueueNextEntries,
                     onPlayerPlayPause = playerController::togglePlayPause,
                     onPlayerPrevious = playerController::playPrevious,
@@ -417,7 +453,8 @@ fun SamoyedMusicApp(
                 onPlaybackModeSelected = playerController::setPlaybackMode,
             )
 
-            activePlayerMoreRequest?.let { request ->
+            activePlayerMoreRequest?.let { pendingRequest ->
+                val request = downloadLibrary.resolve(pendingRequest)
                 SongOverflowSurface(
                     request = request,
                     actions = playerMoreActionsFor(request),
@@ -433,7 +470,7 @@ fun SamoyedMusicApp(
                                     onPlayNext = { enqueueSongActionNext(playerController, it) },
                                     onToggleFavorite = favoriteState::toggle,
                                     onAddToPlaylist = playlistAddCoordinator::open,
-                                    onDownload = { song -> downloadLibrary.completeDownload(song) },
+                                    onDownload = downloadLibrary::admit,
                                     onShare = { song ->
                                         context.launchSystemShare(
                                             textSharePayload(
@@ -459,7 +496,8 @@ fun SamoyedMusicApp(
                 )
             }
 
-            activeSongActionRequest?.let { request ->
+            activeSongActionRequest?.let { pendingRequest ->
+                val request = downloadLibrary.resolve(pendingRequest)
                 val favoriteTarget = request.capabilities.favoriteSong
                 SongOverflowSurface(
                     request = request,
@@ -476,7 +514,7 @@ fun SamoyedMusicApp(
                                 onPlayNext = { enqueueSongActionNext(playerController, it) },
                                 onToggleFavorite = favoriteState::toggle,
                                 onAddToPlaylist = playlistAddCoordinator::open,
-                                onDownload = { song -> downloadLibrary.completeDownload(song) },
+                                onDownload = downloadLibrary::admit,
                                 onShare = { song ->
                                     context.launchSystemShare(
                                         textSharePayload(

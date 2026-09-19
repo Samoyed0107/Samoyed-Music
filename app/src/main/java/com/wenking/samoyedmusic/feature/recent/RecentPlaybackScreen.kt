@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -29,9 +30,11 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
-import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
-import com.wenking.samoyedmusic.feature.localmusic.Stage1BatchDownloadConfirmation
-import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadPlan
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
+import com.wenking.samoyedmusic.feature.localmusic.ManagedBatchDownloadConfirmation
+import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
+import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchResults
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionPolicies
@@ -63,6 +66,7 @@ import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSo
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import kotlinx.coroutines.launch
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
@@ -88,7 +92,7 @@ fun RecentPlaybackScreen(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     onPlaylistSelected: (PlaylistSummary) -> Unit,
     entries: List<RecentSongEntry>,
     onRemoveHistoryEntries: (Collection<String>) -> Unit,
@@ -203,7 +207,7 @@ private fun RecentSongsContent(
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
-    downloadLibrary: Stage1DownloadLibraryState,
+    downloadLibrary: ProductionDownloadLibrary,
     onVideoClick: (String) -> Unit,
     onRemoveHistoryEntry: (String) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
@@ -211,7 +215,9 @@ private fun RecentSongsContent(
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var pendingDownloadPlan by remember { mutableStateOf<Stage1DownloadPlan?>(null) }
+    var pendingDownloadPlan by remember { mutableStateOf<ManagedDownloadPlan?>(null) }
+    var downloadNotice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
         val results = state.searchResults(entries)
@@ -224,15 +230,20 @@ private fun RecentSongsContent(
         val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
 
         pendingDownloadPlan?.let { pendingPlan ->
-            Stage1BatchDownloadConfirmation(
+            ManagedBatchDownloadConfirmation(
                 plan = pendingPlan,
                 onConfirm = {
-                    downloadLibrary.confirmDownloads(pendingPlan)
                     pendingDownloadPlan = null
                     onStateChange(state.exitSelection())
+                    scope.launch {
+                        downloadNotice = managedDownloadBatchNotice(downloadLibrary.confirmDownloads(pendingPlan))
+                    }
                 },
                 onDismiss = { pendingDownloadPlan = null },
             )
+        }
+        downloadNotice?.let { notice ->
+            LocalNoticeSurface(notice = notice, onDismiss = { downloadNotice = null })
         }
 
         val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
@@ -393,7 +404,6 @@ private fun LazyListScope.recentSongRows(
                                     song = entry.song,
                                     context = SongActionContext.Recent,
                                     anchor = anchor,
-                                    canDownload = true,
                                     sourceRemoval = SongSourceRemoval(
                                         kind = SongSourceRemovalKind.Recent,
                                         onConfirmed = { onRemoveHistoryEntry(entry.historyEntryId) },

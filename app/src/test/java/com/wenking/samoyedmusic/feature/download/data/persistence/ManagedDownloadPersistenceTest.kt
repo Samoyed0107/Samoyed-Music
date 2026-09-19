@@ -63,6 +63,31 @@ class ManagedDownloadPersistenceTest {
     }
 
     @Test
+    fun pausedAttemptRoundTripPreservesCheckpointAndExplicitResumeClassification() {
+        val file = MemoryStateFile()
+        val repository = AtomicFileManagedDownloadRepository(file)
+        val paused = attempt().copy(
+            phase = ManagedDownloadAttemptPhase.Paused,
+            expectedFileSize = 8L,
+            partialDescriptor = attempt().partialDescriptor?.copy(bytesStored = 4L),
+            mediaStoreAssetKey = null,
+        )
+        repository.putAttempt(paused)
+
+        val reopened = AtomicFileManagedDownloadRepository(file)
+            .loadState()
+            .activeAttemptsById
+            .getValue(paused.managedDownloadId)
+
+        assertEquals(ManagedDownloadAttemptPhase.Paused, reopened.phase)
+        assertEquals(4L, reopened.partialDescriptor?.bytesStored)
+        assertEquals(
+            com.wenking.samoyedmusic.feature.download.ManagedDownloadRestartAction.AwaitExplicitResume,
+            reopened.phase.restartAction,
+        )
+    }
+
+    @Test
     fun corruptPayloadFailsClosed() {
         val repository = AtomicFileManagedDownloadRepository(MemoryStateFile("{not-json"))
         assertThrows(ManagedDownloadStorageException::class.java) { repository.loadState() }

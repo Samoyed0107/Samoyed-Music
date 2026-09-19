@@ -179,6 +179,88 @@ class ManagedDownloadCoordinatorTest {
     }
 
     @Test
+    fun explicitPauseDurablyRetainsLatestCheckpointAndAwaitsExplicitResume() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(4)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val result = coordinator.settleTransferAttempt(managedId, pausedAttempt(), partial, now = 2L)
+        coordinator.recoverAll(now = 3L)
+
+        assertTrue(result is ManagedDownloadOperationResult.Deferred)
+        val durable = requireNotNull(repository.getAttempt(managedId))
+        assertEquals(ManagedDownloadAttemptPhase.Paused, durable.phase)
+        assertEquals(ManagedDownloadRestartAction.AwaitExplicitResume, durable.phase.restartAction)
+        assertEquals(4L, durable.partialDescriptor?.bytesStored)
+        assertTrue(partial.exists())
+        assertEquals(0, gateway.insertCount)
+    }
+
+    @Test
+    fun pauseRetainsPartialButCancelRemovesAttemptAndPartial() = runBlocking {
+        val pausedRepository = FakeRepository()
+        val pausedCoordinator = coordinator(pausedRepository, FakeMediaStoreGateway())
+        val pausedPartial = tempFile(4)
+        val pausedId = (pausedCoordinator.admitTransfer(request(), presentation(), pausedPartial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        pausedCoordinator.settleTransferAttempt(pausedId, pausedAttempt(), pausedPartial, now = 2L)
+
+        assertTrue(pausedPartial.exists())
+        assertEquals(ManagedDownloadAttemptPhase.Paused, pausedRepository.getAttempt(pausedId)?.phase)
+
+        val cancelledRepository = FakeRepository()
+        val cancelledCoordinator = coordinator(cancelledRepository, FakeMediaStoreGateway())
+        val cancelledPartial = tempFile(4)
+        val cancelledId = (cancelledCoordinator.admitTransfer(request(), presentation(), cancelledPartial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        cancelledCoordinator.settleTransferAttempt(cancelledId, cancelledAttempt(), cancelledPartial, now = 2L)
+
+        assertFalse(cancelledPartial.exists())
+        assertTrue(cancelledRepository.getAttempt(cancelledId) == null)
+    }
+
+    @Test
+    fun sourceResolutionFailureBecomesDurableFailedTransfer() = runBlocking {
+        val repository = FakeRepository()
+        val coordinator = coordinator(repository, FakeMediaStoreGateway())
+        val partial = tempFile(0)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        coordinator.settleTransferAttempt(
+            managedId,
+            DownloadTransferAttemptResult.SourceFailure(DownloadSourceFailure.SourceMissing),
+            partial,
+            now = 2L,
+        )
+
+        val durable = requireNotNull(repository.getAttempt(managedId))
+        assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, durable.phase)
+        assertEquals("SourceFailure:SourceMissing", durable.failureDetail)
+    }
+
+    @Test
+    fun transferFailureBecomesDurableFailedTransferWithoutCollapsingPaused() = runBlocking {
+        val repository = FakeRepository()
+        val coordinator = coordinator(repository, FakeMediaStoreGateway())
+        val partial = tempFile(4)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        coordinator.settleTransferAttempt(managedId, failedAttempt(), partial, now = 2L)
+
+        val durable = requireNotNull(repository.getAttempt(managedId))
+        assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, durable.phase)
+        assertEquals(4L, durable.partialDescriptor?.bytesStored)
+        assertTrue(durable.failureDetail?.startsWith("TransferFailure:") == true)
+    }
+
+    @Test
     fun recoveryPublishesTransferBytesCompleteBeforeInsert() = runBlocking {
         val partial = tempFile(8)
         val repository = FakeRepository().apply { putAttempt(bytesCompleteAttempt(partial)) }
@@ -372,10 +454,27 @@ class ManagedDownloadCoordinatorTest {
         assertTrue(firstRepository.getCompleted(MANAGED_ID) == null)
 
         val secondRepository = FakeRepository().apply { putCompleted(completed()) }
-        val secondGateway = FakeMediaStoreGateway().apply { deleteResult = MediaStoreDeleteResult.Failure("denied") }
+        val secondGateway = FakeMediaStoreGateway().apply {
+            deleteResult = MediaStoreDeleteResult.Failure("denied")
+            inspections[KEY] = MediaStoreAssetInspection.Present(8L, false)
+        }
         val failed = coordinator(secondRepository, secondGateway).deleteDownload(MANAGED_ID)
         assertTrue(failed is ManagedDownloadDeleteResult.Failed)
         assertTrue(secondRepository.getCompleted(MANAGED_ID) != null)
+    }
+
+    @Test
+    fun deleteFailureWithConfirmedMissingAssetConvergesAsAlreadyPhysicallyGone() = runBlocking {
+        val repository = FakeRepository().apply { putCompleted(completed()) }
+        val gateway = FakeMediaStoreGateway().apply {
+            deleteResult = MediaStoreDeleteResult.Failure("provider race")
+            inspections[KEY] = MediaStoreAssetInspection.Missing
+        }
+
+        val result = coordinator(repository, gateway).deleteDownload(MANAGED_ID)
+
+        assertTrue(result is ManagedDownloadDeleteResult.Deleted)
+        assertTrue(repository.getCompleted(MANAGED_ID) == null)
     }
 
     @Test
@@ -427,6 +526,31 @@ class ManagedDownloadCoordinatorTest {
         val partial = DownloadPartialDescriptor.from(descriptor, 8L)
         return DownloadTransferResult.AwaitingValidation(
             DownloadTransferState(request(), DownloadTransferPhase.AwaitingValidation, 8L, null, partial),
+        )
+    }
+
+    private fun pausedAttempt(): DownloadTransferAttemptResult.Transfer {
+        val partial = DownloadPartialDescriptor.from(descriptor(), 4L)
+        return DownloadTransferAttemptResult.Transfer(
+            DownloadTransferResult.Paused(
+                DownloadTransferState(request(), DownloadTransferPhase.Paused, 4L, 8L, partial),
+            ),
+        )
+    }
+
+    private fun cancelledAttempt(): DownloadTransferAttemptResult.Transfer = DownloadTransferAttemptResult.Transfer(
+        DownloadTransferResult.Cancelled(
+            DownloadTransferState(request(), DownloadTransferPhase.Cancelled, 4L, 8L, null),
+        ),
+    )
+
+    private fun failedAttempt(): DownloadTransferAttemptResult.Transfer {
+        val partial = DownloadPartialDescriptor.from(descriptor(), 4L)
+        return DownloadTransferAttemptResult.Transfer(
+            DownloadTransferResult.Failed(
+                state = DownloadTransferState(request(), DownloadTransferPhase.RetryableFailure, 4L, 8L, partial),
+                failure = DownloadTransferFailure.Network("connection reset"),
+            ),
         )
     }
 

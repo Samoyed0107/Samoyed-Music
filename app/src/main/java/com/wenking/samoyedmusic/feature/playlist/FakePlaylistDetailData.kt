@@ -4,8 +4,8 @@ import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.model.FakePlaylistCatalog
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.AudioQuality
-import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
 
 data class PlaylistPlaybackSelection(
     val queue: List<Song>,
@@ -45,6 +45,22 @@ data class PlaylistDetail(
 
     fun downloadCapabilityFor(trackId: String): PlaylistTrackDownloadCapability? =
         downloadCapabilities.firstOrNull { capability -> capability.trackId == trackId }
+}
+
+internal fun playlistTrackDownloadCapabilityFor(track: Song): PlaylistTrackDownloadCapability {
+    val qualityIndex = AudioQuality.providerRequestable.indexOf(track.quality)
+    val availableQualities = if (qualityIndex >= 0) {
+        AudioQuality.providerRequestable
+            .take(qualityIndex + 1)
+            .filterTo(linkedSetOf()) { quality -> isDownloadStructurallyRequestable(track, quality) }
+    } else {
+        emptySet()
+    }
+    return PlaylistTrackDownloadCapability(
+        trackId = track.id,
+        availableQualities = availableQualities,
+        requiresPrivilege = false,
+    )
 }
 
 object FakePlaylistDetailData {
@@ -100,7 +116,7 @@ object FakePlaylistDetailData {
                 ?: "把适合此刻的旋律收进同一段旅程。",
             tags = staticDetail?.tags ?: tagGroups[seed % tagGroups.size],
             tracks = tracks,
-            downloadCapabilities = tracks.map(::downloadCapabilityFor),
+            downloadCapabilities = tracks.map(::playlistTrackDownloadCapabilityFor),
         )
     }
 
@@ -130,25 +146,7 @@ object FakePlaylistDetailData {
                 ?: "把适合此刻的旋律收进同一段旅程。",
             tags = tagGroups[seed % tagGroups.size],
             tracks = tracks,
-            downloadCapabilities = tracks.map(::downloadCapabilityFor),
-        )
-    }
-
-    private fun downloadCapabilityFor(track: Song): PlaylistTrackDownloadCapability {
-        val qualities = when (track.playbackAccess) {
-            PlaybackAccess.Free, PlaybackAccess.VipRequired -> if (track.quality.isProviderRequestable) {
-                AudioQuality.providerRequestable.take(
-                    AudioQuality.providerRequestable.indexOf(track.quality) + 1,
-                ).toSet()
-            } else {
-                emptySet()
-            }
-            PlaybackAccess.Unresolved, is PlaybackAccess.Unavailable -> emptySet()
-        }
-        return PlaylistTrackDownloadCapability(
-            trackId = track.id,
-            availableQualities = qualities,
-            requiresPrivilege = track.playbackAccess is PlaybackAccess.VipRequired,
+            downloadCapabilities = tracks.map(::playlistTrackDownloadCapabilityFor),
         )
     }
 

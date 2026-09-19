@@ -36,7 +36,8 @@ class Task22xArchitectureTest {
         val allSource = productionSources.values.joinToString("\n")
 
         assertEquals(1, Regex("remember \\{ defaultStage1PlaylistLibraryState\\(\\) }").findAll(app).count())
-        assertEquals(1, Regex("remember \\{ defaultStage1DownloadLibraryState\\(\\) }").findAll(app).count())
+        assertEquals(0, Regex("remember \\{ defaultStage1DownloadLibraryState\\(\\) }").findAll(app).count())
+        assertEquals(1, Regex("val downloadLibrary: ProductionDownloadLibrary = downloadRootViewModel").findAll(app).count())
         assertEquals(1, Regex("val localLibraryProjectionOwner: LocalLibraryProjectionOwner = viewModel\\(").findAll(app).count())
         assertEquals(1, Regex("LocalLibraryProjectionOwner\\.productionFactory\\(context\\.applicationContext\\)").findAll(app).count())
         assertFalse(app.contains("defaultStage1ExternalLocalLibraryState()"))
@@ -98,8 +99,9 @@ class Task22xArchitectureTest {
     @Test
     fun remoteCallersDeclareCapabilityWithoutHardcodingMembership() {
         val offenders = productionSources.filter { (path, source) ->
-            !path.endsWith("SongActionModels.kt") &&
+                !path.endsWith("SongActionModels.kt") &&
                 !path.endsWith("Stage1DownloadLibraryState.kt") &&
+                !path.endsWith("ProductionDownloadRootViewModel.kt") &&
                 source.contains("SongDownloadState.Available")
         }.keys
 
@@ -147,8 +149,8 @@ class Task22xArchitectureTest {
         assertTrue(navigation.contains("FakeEntityDetailCatalog.downloadAlbum"))
         assertTrue(favorites.contains("downloadLibrary.planDownloads(selectedSongs)"))
         assertTrue(recent.contains("downloadLibrary.planDownloads(selectedSongs)"))
-        assertTrue(favorites.contains("Stage1BatchDownloadConfirmation"))
-        assertTrue(recent.contains("Stage1BatchDownloadConfirmation"))
+        assertTrue(favorites.contains("ManagedBatchDownloadConfirmation"))
+        assertTrue(recent.contains("ManagedBatchDownloadConfirmation"))
         assertTrue(favorites.contains("downloadLibrary.confirmDownloads(pendingPlan)"))
         assertTrue(recent.contains("downloadLibrary.confirmDownloads(pendingPlan)"))
         assertFalse(favorites.contains("completeDownloads(downloadPlan.eligibleMissingSongs)"))
@@ -178,11 +180,13 @@ class Task22xArchitectureTest {
             .forEach { label -> assertTrue(label, detail.contains(label)) }
         assertTrue(detail.contains("CollectionSelectionPolicies.download"))
         assertTrue(detail.contains("localUnionSelectionPolicy"))
-        assertTrue(root.contains("val localTracks: List<LocalDownloadTrack> = externalLibrary.externalTracks"))
-        assertFalse(root.contains("derivedLocalTracks(externalLibrary.externalTracks, downloadLibrary.downloadedTracks)"))
+        assertTrue(root.contains("val localTracks: List<LocalDownloadTrack> = derivedLocalTracks("))
+        assertTrue(root.contains("activeDownloads = downloadLibrary.activeDownloads"))
+        assertTrue(root.contains("completedTracks = downloadLibrary.downloadedTracks"))
+        assertTrue(root.contains("managedDownloads = downloadSongs.completedTracks"))
+        assertFalse(root.contains("managedDownloads = downloadLibrary.activeDownloads"))
         assertFalse(root.contains("mutableStateOf(FakeLocalDownloadData.localTracks)"))
-        assertTrue(navigation.contains("val localTracks = externalLocalLibrary.externalTracks"))
-        assertFalse(navigation.contains("derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)"))
+        assertTrue(navigation.contains("val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)"))
         assertFalse(allSource.contains("distinctBy { it.title"))
         assertFalse(allSource.contains("enteredFromMv"))
         assertFalse(allSource.contains("enteredFromSongMv"))

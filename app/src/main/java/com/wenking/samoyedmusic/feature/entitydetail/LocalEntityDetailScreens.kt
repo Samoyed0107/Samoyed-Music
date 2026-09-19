@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadDeleteSummary
 import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.feature.localmusic.*
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
@@ -22,6 +23,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import kotlinx.coroutines.launch
 
 internal val canonicalGroupedDetailToolbarLabels = listOf("搜索", "排序", "管理")
 
@@ -108,7 +110,7 @@ fun LocalArtistSongsScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
     onRemoveExternalTracks: (List<String>) -> Int,
-    onDeleteDownloadTracks: (List<String>) -> Int,
+    onDeleteDownloadTracks: suspend (List<String>) -> ManagedDownloadDeleteSummary,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
         onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
     },
@@ -139,7 +141,7 @@ fun LocalAlbumSongsScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
     onRemoveExternalTracks: (List<String>) -> Int,
-    onDeleteDownloadTracks: (List<String>) -> Int,
+    onDeleteDownloadTracks: suspend (List<String>) -> ManagedDownloadDeleteSummary,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
         onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
     },
@@ -172,7 +174,7 @@ private fun LocalGroupedSongsScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
     onRemoveExternalTracks: (List<String>) -> Int,
-    onDeleteDownloadTracks: (List<String>) -> Int,
+    onDeleteDownloadTracks: suspend (List<String>) -> ManagedDownloadDeleteSummary,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit,
     onCollectionSearchActiveChange: (Boolean) -> Unit,
@@ -187,6 +189,7 @@ private fun LocalGroupedSongsScreen(
     var selection by remember(detailId) { mutableStateOf(CollectionSelectionState<String>()) }
     var confirmation by remember(detailId) { mutableStateOf<LocalConfirmationRequest?>(null) }
     var notice by remember(detailId) { mutableStateOf<String?>(null) }
+    val operationScope = rememberCoroutineScope()
     val collection = localTrackCollectionResult(model.tracks, search, sortState, sortOptions)
     val visibleTracks = collection.tracks
     val selectedTracks = visibleTracks.filter { it.id in selection.selectedIds }
@@ -377,13 +380,17 @@ private fun LocalGroupedSongsScreen(
                 presentation = confirmationPresentation,
                 onDismiss = { confirmation = null },
                 onConfirm = {
-                    val affected = when (request.kind) {
-                        LocalConfirmationKind.RemoveLocal -> onRemoveExternalTracks(request.trackIds)
-                        LocalConfirmationKind.DeleteDownload -> onDeleteDownloadTracks(request.trackIds)
-                    }
-                    notice = when (request.kind) {
-                        LocalConfirmationKind.RemoveLocal -> "已从本地音乐移除 $affected 首"
-                        LocalConfirmationKind.DeleteDownload -> "已从下载列表移除 $affected 首"
+                    when (request.kind) {
+                        LocalConfirmationKind.RemoveLocal -> {
+                            val affected = onRemoveExternalTracks(request.trackIds)
+                            notice = "已从本地音乐移除 $affected 首"
+                        }
+                        LocalConfirmationKind.DeleteDownload -> {
+                            notice = "正在删除 ${request.trackIds.size} 首…"
+                            operationScope.launch {
+                                notice = managedDownloadDeleteNotice(onDeleteDownloadTracks(request.trackIds))
+                            }
+                        }
                     }
                     selection = selection.exit()
                     confirmation = null

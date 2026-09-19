@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,8 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistOrigin
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadBatchResult
+import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.library.components.CollectionAccess
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
@@ -71,6 +74,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlaylistDetailScreen(
@@ -88,9 +92,16 @@ fun PlaylistDetailScreen(
     onToggleSaved: () -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onRemoveFromPlaylist: (Collection<String>) -> Int = { 0 },
-    onDownloadCompleted: (Collection<Song>, com.wenking.samoyedmusic.core.model.AudioQuality?) -> Int = { _, _ -> 0 },
+    isDownloadRootReady: Boolean = false,
+    onDownloadsAdmitted: suspend (
+        Collection<Song>,
+        com.wenking.samoyedmusic.core.model.AudioQuality?,
+    ) -> ManagedDownloadBatchResult = { songs, _ ->
+        ManagedDownloadBatchResult(songs.size, 0, 0, 0, songs.size, 0)
+    },
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val capabilities = remember(detail.id, detail.playlist.writeOwnership) {
         playlistCollectionCapabilities(detail.playlist)
     }
@@ -129,8 +140,8 @@ fun PlaylistDetailScreen(
 
     fun openDownload(scope: PlaylistDownloadScope, tracks: List<Song>) {
         val request = PlaylistDownloadRequest(scope, tracks.map(Song::id))
-        val options = playlistDownloadOptions(detail, request.trackIds)
-        interactionState = interactionState.openDownload(request, options.firstOrNull()?.quality)
+        val options = playlistDownloadOptions(detail, request.trackIds, isDownloadRootReady)
+        interactionState = interactionState.openDownloadWhenReady(request, options, isDownloadRootReady)
     }
 
     LibraryCollectionBackHandler(
@@ -284,11 +295,6 @@ fun PlaylistDetailScreen(
                                             } else {
                                                 null
                                             },
-                                            canDownload = (
-                                                detail.downloadCapabilityFor(track.id)
-                                                    ?.availableQualities
-                                                    ?.isNotEmpty() == true
-                                            ),
                                         ),
                                     )
                                 },
@@ -370,7 +376,7 @@ fun PlaylistDetailScreen(
 
             val request = interactionState.downloadRequest
             if (interactionState.surface == PlaylistInteractionSurface.DownloadQuality && request != null) {
-                val options = playlistDownloadOptions(detail, request.trackIds)
+                val options = playlistDownloadOptions(detail, request.trackIds, isDownloadRootReady)
                 PlaylistDownloadQualitySurface(
                     request = request,
                     options = options,
@@ -380,14 +386,22 @@ fun PlaylistDetailScreen(
                         interactionState = interactionState.selectDownloadQuality(quality)
                     },
                     onConfirm = {
+                        if (!isDownloadRootReady) {
+                            interactionState = interactionState.complete("正在恢复下载状态，请稍候")
+                            return@PlaylistDownloadQualitySurface
+                        }
                         val quality = interactionState.selectedDownloadQuality
                             ?: return@PlaylistDownloadQualitySurface
+                        if (options.none { it.quality == quality }) return@PlaylistDownloadQualitySurface
                         val songs = detail.tracks.filter { it.id in request.trackIds }
-                        onDownloadCompleted(songs, quality)
-                        interactionState = interactionState.complete(
-                            "已下载 ${songs.size} 首 · ${playlistDownloadQualityLabel(quality)}",
-                        )
+                        interactionState = interactionState.dismissSurface()
                         selectionState = selectionState.exit()
+                        scope.launch {
+                            val result = onDownloadsAdmitted(songs, quality)
+                            interactionState = interactionState.complete(
+                                "${managedDownloadBatchNotice(result)} · ${playlistDownloadQualityLabel(quality)}",
+                            )
+                        }
                     },
                     onDismiss = { interactionState = interactionState.dismissSurface() },
                 )
