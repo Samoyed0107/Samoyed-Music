@@ -15,14 +15,14 @@ import org.junit.Test
 
 class AccountLoginIntegrationTest {
     @Test
-    fun loggedOutGate_loginSuccess_marksTheRootSessionLoggedIn() {
+    fun loggedOutGate_completionConsumesPendingDestinationWithoutAuthenticatingRoot() {
         val controller = AccountSessionController()
         val request = loginRequestFor(controller, MyCapability.Favorites)
 
         controller.requestLogin(request)
         val completedRequest = controller.completeLogin()
 
-        assertEquals(AccountSessionState.LoggedIn, controller.state)
+        assertEquals(AccountSessionState.LoggedOut, controller.state)
         assertEquals(request, completedRequest)
         assertNull(controller.pendingLoginRequest)
     }
@@ -74,7 +74,7 @@ class AccountLoginIntegrationTest {
 
         val completedRequest = requireNotNull(controller.completeLogin())
 
-        assertEquals(AccountSessionState.LoggedIn, controller.state)
+        assertEquals(AccountSessionState.LoggedOut, controller.state)
         assertEquals(AppDestination.Library, destinationAfterLogin(completedRequest))
     }
 
@@ -95,7 +95,7 @@ class AccountLoginIntegrationTest {
         controller.requestLogin(loginRequestFor(controller, capability))
         val completedRequest = requireNotNull(controller.completeLogin())
 
-        assertEquals(AccountSessionState.LoggedIn, controller.state)
+        assertEquals(AccountSessionState.LoggedOut, controller.state)
         return destinationAfterLogin(completedRequest)
     }
 

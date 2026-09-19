@@ -51,6 +51,7 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
@@ -65,6 +66,7 @@ import com.wenking.samoyedmusic.feature.listeningrank.Stage1ListeningRankState
 @Composable
 fun ProfileScreen(
     sessionState: AccountSessionState,
+    accountIdentity: AccountIdentity?,
     listeningRankState: Stage1ListeningRankState,
     publicPlaylists: List<PlaylistSummary>,
     onBack: () -> Unit,
@@ -84,7 +86,10 @@ fun ProfileScreen(
             Spacer(modifier = Modifier.height(KcpSpacing.md))
             when (val access = resolveProfileAccess(sessionState)) {
                 ProfileAccess.Available -> {
-                    ProfileIdentityHeader()
+                    val verifiedIdentity = checkNotNull(accountIdentity) {
+                        "LoggedIn profile projection requires a verified provider identity."
+                    }
+                    ProfileIdentityHeader(verifiedIdentity)
                     Spacer(modifier = Modifier.height(KcpSpacing.md))
                     LibraryCategoryTabs(
                         items = ProfileTab.entries,
@@ -106,6 +111,7 @@ fun ProfileScreen(
                         )
 
                         ProfileTab.Information -> ProfileInformationContent(
+                            fields = verifiedProfileInformation(verifiedIdentity),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -151,8 +157,8 @@ private fun ProfilePageHeader(onBack: () -> Unit) {
 }
 
 @Composable
-private fun ProfileIdentityHeader() {
-    val identity = Stage1ProfileData.identity
+private fun ProfileIdentityHeader(accountIdentity: AccountIdentity) {
+    val identity = verifiedProfileIdentity(accountIdentity)
     KcpGlassSurface(
         level = GlassLevel.Level1,
         shape = RoundedCornerShape(KcpRadii.xl),
@@ -182,12 +188,12 @@ private fun ProfileIdentityHeader() {
                     ProfileBadge(identity.levelLabel)
                 }
                 Text(
-                    text = "音乐向个人主页",
+                    text = "昵称、等级与会员状态尚未接入；音乐内容仍为演示数据",
                     style = MaterialTheme.typography.bodyLarge,
                     color = KcpTheme.colors.textSecondary,
                 )
             }
-            ProfileBadge(Stage1ProfileData.demoDisclosure)
+            ProfileBadge("账号 ID 已验证")
         }
     }
 }
@@ -385,7 +391,10 @@ private fun ProfilePlaylistArtwork(identity: String) {
 }
 
 @Composable
-private fun ProfileInformationContent(modifier: Modifier = Modifier) {
+private fun ProfileInformationContent(
+    fields: List<ProfileInformationField>,
+    modifier: Modifier = Modifier,
+) {
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(bottom = KcpSpacing.sm),
@@ -397,10 +406,10 @@ private fun ProfileInformationContent(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(KcpSpacing.xl)) {
-                    ProfileBadge(Stage1ProfileData.demoDisclosure)
+                    ProfileBadge("账号资料")
                     Spacer(modifier = Modifier.height(KcpSpacing.sm))
                     Text(
-                        text = "以下资料仅用于当前版本的确定性界面展示。",
+                        text = "仅账号提供方与账号 ID 来自已验证登录；其余资料尚未接入。",
                         style = MaterialTheme.typography.bodyLarge,
                         color = KcpTheme.colors.textSecondary,
                     )
@@ -408,7 +417,7 @@ private fun ProfileInformationContent(modifier: Modifier = Modifier) {
             }
             Spacer(modifier = Modifier.height(KcpSpacing.sm))
         }
-        items(Stage1ProfileData.information, key = ProfileInformationField::label) { field ->
+        items(fields, key = ProfileInformationField::label) { field ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

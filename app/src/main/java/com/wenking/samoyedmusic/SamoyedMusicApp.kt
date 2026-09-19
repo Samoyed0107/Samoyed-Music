@@ -43,9 +43,12 @@ import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionController
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionControllerSaver
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
+import com.wenking.samoyedmusic.feature.account.session.toAccountSessionState
 import com.wenking.samoyedmusic.feature.player.CanonicalMiniPlayer
 import com.wenking.samoyedmusic.feature.player.PlayerLyrics
 import com.wenking.samoyedmusic.feature.player.PlayerQualityInformationSurface
@@ -202,6 +205,7 @@ fun SamoyedMusicApp(
     playerController: PlayerController,
     playerLyrics: PlayerLyrics,
     searchHistoryStateOwner: SearchHistoryStateOwner,
+    authRootViewModel: ProductionAuthRootViewModel,
     onLoginRequested: (LoginRequest) -> Unit = {},
     onQueueRequested: () -> Unit = {},
     onPlayerMoreRequested: () -> Unit = {},
@@ -212,6 +216,11 @@ fun SamoyedMusicApp(
     val navController = rememberNavController()
     val accountSessionController = rememberSaveable(saver = AccountSessionControllerSaver) {
         AccountSessionController()
+    }
+    val authState = authRootViewModel.authState
+    val accountSessionState = authState.toAccountSessionState()
+    var wasAuthenticated by remember(authRootViewModel) {
+        mutableStateOf(authState is ProductionAuthState.LoggedIn)
     }
     val playerState = playerController.state
     LaunchedEffect(playerState.currentSong?.id) {
@@ -253,6 +262,16 @@ fun SamoyedMusicApp(
     val currentRoute = backStackEntry?.destination?.route
     val currentDestination = AppDestination.fromRoute(currentRoute)
     val collectionSearchPresentation = remember { CollectionSearchPresentationState() }
+    LaunchedEffect(authState, currentRoute) {
+        val isAuthenticated = authState is ProductionAuthState.LoggedIn
+        val becameAuthenticated = isAuthenticated && !wasAuthenticated
+        wasAuthenticated = isAuthenticated
+        if (becameAuthenticated && currentRoute == AppDestination.Login.route) {
+            val completedRequest = accountSessionController.completeLogin()
+            onLoginSuccess()
+            navController.restoreAfterLogin(completedRequest)
+        }
+    }
     LaunchedEffect(currentRoute) {
         collectionSearchPresentation.onRouteChanged(currentRoute)
         activeSongActionRequest = null
@@ -307,7 +326,9 @@ fun SamoyedMusicApp(
                 KcpNavHost(
                     navController = navController,
                     searchHistoryStateOwner = searchHistoryStateOwner,
-                    accountSessionState = accountSessionController.state,
+                    accountSessionState = accountSessionState,
+                    authState = authState,
+                    productionLoginStateOwner = authRootViewModel.loginStateOwner,
                     playerState = playerState,
                     lyricsState = lyricsState,
                     favoriteState = favoriteState,
@@ -376,12 +397,10 @@ fun SamoyedMusicApp(
                         navController.navigateToLogin()
                     },
                     onLoginCancelled = accountSessionController::cancelLogin,
-                    onLoginSuccess = {
-                        val completedRequest = accountSessionController.completeLogin()
-                        onLoginSuccess()
-                        navController.restoreAfterLogin(completedRequest)
+                    onLogout = {
+                        accountSessionController.cancelLogin()
+                        authRootViewModel.logout()
                     },
-                    onLogout = accountSessionController::markLoggedOut,
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(contentPadding),

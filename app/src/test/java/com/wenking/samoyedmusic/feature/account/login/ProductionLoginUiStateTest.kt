@@ -59,7 +59,7 @@ class ProductionLoginUiStateTest {
     }
 
     @Test
-    fun productionLoginScreen_hasNoSimulationPath_andTicksOnlyProviderBackedResendEvidence() {
+    fun productionLoginScreen_hasNoSimulationPath_andKeepsSmsUnavailableWhileQrRemainsProductionEnabled() {
         val screen = File("src/main/java/com/wenking/samoyedmusic/feature/account/login/ProductionLoginScreen.kt").readText()
 
         listOf(
@@ -69,7 +69,9 @@ class ProductionLoginUiStateTest {
             "submitFakeLogin",
             "FakeQrArtwork",
         ).forEach { prohibited -> assertFalse(screen.contains(prohibited)) }
-        assertTrue(screen.contains("LaunchedEffect(state.providerResendAfterSeconds)"))
-        assertTrue(screen.contains("owner.advanceProviderResendCountdown()"))
+        assertTrue(screen.contains("LoginMode.Qr -> ProductionQrLoginContent"))
+        assertTrue(screen.contains("LoginMode.Phone -> ProductionSmsUnavailableContent"))
+        assertTrue(screen.contains("val enabled = candidate == LoginMode.Qr"))
+        assertFalse(screen.contains("owner.sendSmsCode()"))
     }
 }

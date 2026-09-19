@@ -36,7 +36,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.app.ActivityCompat
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.feature.account.login.LoginScreen
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
+import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
+import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.discover.DiscoverScreen
 import com.wenking.samoyedmusic.feature.discover.DiscoverPlaylistRecommendationStateOwner
@@ -53,6 +55,7 @@ import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
+import com.wenking.samoyedmusic.feature.account.session.authenticatedAccountIdentityOrNull
 import com.wenking.samoyedmusic.feature.cloud.CloudSearchScreen
 import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerScreen
 import com.wenking.samoyedmusic.feature.cloud.PrivateMusicCloudScreen
@@ -121,6 +124,8 @@ fun KcpNavHost(
     navController: NavHostController,
     searchHistoryStateOwner: SearchHistoryStateOwner,
     accountSessionState: AccountSessionState,
+    authState: ProductionAuthState,
+    productionLoginStateOwner: ProductionLoginStateOwner,
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
     favoriteState: FakeFavoriteUiState,
@@ -150,11 +155,11 @@ fun KcpNavHost(
     onDiscoverHeroTarget: (DiscoverTarget) -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
     onLoginCancelled: () -> Unit,
-    onLoginSuccess: () -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
     val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
         LocalImportCoordinator.productionFactory(
@@ -338,6 +343,7 @@ fun KcpNavHost(
         composable(AppDestination.Library.route) {
             LibraryScreen(
                 sessionState = accountSessionState,
+                accountIdentity = authenticatedAccountIdentity,
                 musicSummary = myMusicSummary,
                 onProfileClick = { navController.navigate(AppDestination.Profile.route) },
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
@@ -568,12 +574,13 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Login.route) {
-            LoginScreen(
+            ProductionLoginScreen(
+                owner = productionLoginStateOwner,
+                authState = authState,
                 onBack = {
                     onLoginCancelled()
                     navController.navigateUp()
                 },
-                onLoginSuccess = onLoginSuccess,
             )
         }
         composable(AppDestination.Settings.route) {
@@ -594,7 +601,7 @@ fun KcpNavHost(
         }
         composable(AppDestination.SettingsAccount.route) {
             AccountBindingScreen(
-                sessionState = accountSessionState,
+                authState = authState,
                 onLogin = {
                     onLoginRequested(LoginRequest(LoginOrigin.Settings, AccountCapability.AccountSettings))
                 },
@@ -642,6 +649,7 @@ fun KcpNavHost(
         composable(AppDestination.Profile.route) {
             ProfileScreen(
                 sessionState = accountSessionState,
+                accountIdentity = authenticatedAccountIdentity,
                 listeningRankState = listeningRankState,
                 publicPlaylists = profilePublicPlaylists(playlistLibrary),
                 onBack = navController::navigateUp,

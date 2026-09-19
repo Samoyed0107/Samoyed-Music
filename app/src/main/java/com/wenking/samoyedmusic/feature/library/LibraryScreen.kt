@@ -60,6 +60,7 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.PlaylistWriteOwnership
 import com.wenking.samoyedmusic.core.navigation.AppDestination
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortOption
@@ -116,6 +117,7 @@ internal object MyDensity {
 @Composable
 fun LibraryScreen(
     sessionState: AccountSessionState,
+    accountIdentity: AccountIdentity?,
     musicSummary: MyMusicSummaryProjection,
     modifier: Modifier = Modifier,
     onProfileClick: () -> Unit = {},
@@ -150,7 +152,11 @@ fun LibraryScreen(
                 if (sessionState == AccountSessionState.LoggedIn) {
                     item(key = "my-identity") {
                         MyIdentityHeader(
-                            identity = FakeMyData.identity,
+                            identity = verifiedMyIdentity(
+                                checkNotNull(accountIdentity) {
+                                    "LoggedIn account projection requires a verified provider identity."
+                                },
+                            ),
                             onClick = onProfileClick,
                         )
                     }
@@ -248,6 +254,12 @@ fun LibraryScreen(
         }
     }
 }
+
+internal fun verifiedMyIdentity(accountIdentity: AccountIdentity): MyIdentity = MyIdentity(
+    nickname = "酷狗账号",
+    levelLabel = "账号 ID ${accountIdentity.nativeUserId}",
+    vipLabel = "会员状态未接入",
+)
 
 private fun MyMusicEntry.destination(): AppDestination = when (source) {
     MyMusicSource.AccountCollection -> AppDestination.Favorites
