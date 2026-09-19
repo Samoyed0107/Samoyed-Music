@@ -1,0 +1,84 @@
+package com.wenking.samoyedmusic.feature.video
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.SongVideoRelation
+import com.wenking.samoyedmusic.core.model.Video
+import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RemoteVideoRootContractTest {
+    private val videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "17737761")
+    private val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "951234")
+
+    @Test
+    fun canonicalRouteRequestAcceptsOnlyKugouVideoAndOptionalKugouSong() {
+        val parsed = parseRemoteVideoRouteRequest(videoRef.canonicalId(), songRef.canonicalId())
+        assertEquals(videoRef, parsed?.videoRef)
+        assertEquals(songRef, parsed?.relationSongRef)
+
+        assertNull(parseRemoteVideoRouteRequest(songRef.canonicalId(), null))
+        assertNull(parseRemoteVideoRouteRequest("not-canonical", null))
+        assertNull(parseRemoteVideoRouteRequest(videoRef.canonicalId(), videoRef.canonicalId()))
+    }
+
+    @Test
+    fun missingRelationHintFailsClosedWithoutProviderRequest() = runBlocking {
+        var calls = 0
+        val request = requireNotNull(parseRemoteVideoRouteRequest(videoRef.canonicalId(), null))
+        val result = resolveRemoteVideoEntry(
+            request = request,
+            repository = VideoRelationRepository {
+                calls += 1
+                error("provider must not be called without relation Song context")
+            },
+        )
+        assertTrue(result is RemoteVideoEntryResolution.Unavailable)
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun exactRequestedVideoWinsEvenWhenWrongMvIsFirst() = runBlocking {
+        val wrongVideoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "wrong-first")
+        val targetVideo = Video(videoRef, "Target MV", 120_000L)
+        val targetRendition = VideoRendition(
+            videoRef = videoRef,
+            providerFamily = RemoteCatalogProvider.Kugou,
+            codecFamily = "AVC_H264",
+            providerHash = "ABCDEF0123456789ABCDEF0123456789",
+        )
+        val batch = VideoRelationBatch(
+            relationsBySong = mapOf(
+                songRef to listOf(
+                    SongVideoRelation(songRef, wrongVideoRef, providerOrder = 0),
+                    SongVideoRelation(songRef, videoRef, providerOrder = 1),
+                ),
+            ),
+            renditionsByVideo = mapOf(videoRef to listOf(targetRendition)),
+            videosByRef = mapOf(videoRef to targetVideo),
+        )
+        val request = requireNotNull(parseRemoteVideoRouteRequest(videoRef.canonicalId(), songRef.canonicalId()))
+
+        val result = resolveRemoteVideoEntry(request, VideoRelationRepository { RemoteDataResult.Success(batch) })
+
+        val ready = result as RemoteVideoEntryResolution.Ready
+        assertEquals(videoRef, ready.video.remoteRef)
+        assertEquals(listOf(targetRendition), ready.renditions)
+    }
+
+    @Test
+    fun remoteNavigationAndLegacyFakeRoutesStaySeparated() {
+        val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+        assertTrue(nav.contains("FakeEntityDetailCatalog.video"))
+        assertTrue(nav.contains("RemoteVideoGraph"))
+        assertTrue(nav.contains("VideoPlaybackSessionOwner"))
+        assertTrue(nav.contains("defaultVideoRelationRepository"))
+    }
+}

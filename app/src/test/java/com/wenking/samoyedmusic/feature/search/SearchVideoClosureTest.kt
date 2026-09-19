@@ -7,7 +7,7 @@ import org.junit.Test
 
 class SearchVideoClosureTest {
     @Test
-    fun searchVideosRemainRealButCurrentRootCannotReceiveProviderVideoNavigation() {
+    fun searchVideosNavigateCanonicalProviderVideoWithRelationContext() {
         assertTrue(SearchResultCategory.Videos in visibleSearchResultCategories)
         assertTrue(SearchResultCategory.Videos in enabledSearchResultCategories)
 
@@ -19,17 +19,18 @@ class SearchVideoClosureTest {
         assertFalse(resultsSource.contains("当前版本尚未接入视频搜索服务"))
         assertTrue(resultsSource.contains("未找到相关视频"))
         assertFalse(resultsSource.contains("FakeSearchVideosData"))
-        assertTrue(resultsSource.contains("onCanonicalVideoClick: ((Video) -> Unit)?"))
+        assertTrue(resultsSource.contains("onCanonicalVideoClick: ((SearchVideoResult) -> Unit)?"))
         assertTrue(resultsSource.contains("enabled = onCanonicalVideoClick != null"))
 
         assertTrue(searchSource.contains("SearchResultCategory.Videos ->"))
         assertFalse(searchSource.contains("FakeSearchVideosData.resolve"))
         assertTrue(searchSource.contains("SearchVideoStateOwner"))
         assertTrue(searchSource.contains("videoStateOwner.ensureSubmittedQuery"))
-        assertTrue(searchSource.contains("onCanonicalVideoClick: ((String) -> Unit)? = null"))
-        assertTrue(searchSource.contains("onCanonicalVideoClick = onCanonicalVideoClick?.let"))
+        assertTrue(searchSource.contains("onCanonicalVideoClick: ((SearchVideoResult) -> Unit)? = null"))
+        assertTrue(searchSource.contains("onCanonicalVideoClick = onCanonicalVideoClick"))
         assertFalse(searchSource.contains("onVideoClick(video.id)"))
         assertTrue(navHostSource.contains("onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) }"))
         assertTrue(navHostSource.contains("FakeEntityDetailCatalog.video"))
+        assertTrue(navHostSource.contains("AppDestination.RemoteVideoGraph.routeFor"))
     }
 }

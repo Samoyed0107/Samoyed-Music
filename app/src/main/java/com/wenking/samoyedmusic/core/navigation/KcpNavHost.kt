@@ -27,8 +27,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.navigation
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.app.ActivityCompat
 import com.wenking.samoyedmusic.core.model.FakeMusicData
@@ -92,6 +95,11 @@ import com.wenking.samoyedmusic.feature.search.SearchScreen
 import com.wenking.samoyedmusic.feature.settings.*
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
+import com.wenking.samoyedmusic.feature.video.RemoteFullscreenVideoPlaybackScreen
+import com.wenking.samoyedmusic.feature.video.RemoteSingleVideoPlaybackScreen
+import com.wenking.samoyedmusic.feature.video.VideoPlaybackSessionOwner
+import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
+import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 
@@ -120,6 +128,7 @@ fun KcpNavHost(
     localLibraryProjectionOwner: LocalLibraryProjectionOwner,
     downloadLibrary: Stage1DownloadLibraryState,
     videoController: FakeVideoPlaybackController,
+    onPauseCanonicalAudio: () -> Unit,
     onVideoShare: (VideoDetail) -> Unit,
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
     onCloudPlayQueue: (List<Song>, Int) -> Unit,
@@ -354,6 +363,14 @@ fun KcpNavHost(
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onCanonicalVideoClick = { result ->
+                    navController.navigate(
+                        AppDestination.RemoteVideoGraph.routeFor(
+                            videoRef = result.video.id,
+                            relationSongRef = result.relatedSongRef?.canonicalId(),
+                        ),
+                    )
+                },
                 onArtistClick = { artistRef ->
                     navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                 },
@@ -808,6 +825,69 @@ fun KcpNavHost(
                     onAddToPlaylist = onAddToPlaylist,
                 )
                 AlbumDetailRouteSource.Missing -> EntityNotFound(AppDestination.AlbumDetail.label, navController::navigateUp)
+            }
+        }
+        navigation(
+            startDestination = AppDestination.RemoteVideoPlayback.route,
+            route = AppDestination.RemoteVideoGraph.route,
+            arguments = listOf(
+                navArgument(AppDestination.RemoteVideoGraph.videoRefArgument) {
+                    type = NavType.StringType
+                },
+                navArgument(AppDestination.RemoteVideoGraph.relationSongRefArgument) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+        ) {
+            composable(AppDestination.RemoteVideoPlayback.route) { entry ->
+                val parentEntry = remember(entry) {
+                    navController.getBackStackEntry(AppDestination.RemoteVideoGraph.route)
+                }
+                val ownerFactory = remember(parentEntry, context.applicationContext, onPauseCanonicalAudio) {
+                    VideoPlaybackSessionOwner.productionFactory(
+                        context = context.applicationContext,
+                        pauseCanonicalAudio = onPauseCanonicalAudio,
+                    )
+                }
+                val videoOwner: VideoPlaybackSessionOwner = viewModel(
+                    viewModelStoreOwner = parentEntry,
+                    factory = ownerFactory,
+                )
+                val relationRepository = remember(parentEntry) { defaultVideoRelationRepository() }
+                val request = parseRemoteVideoRouteRequest(
+                    videoRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.videoRefArgument),
+                    relationSongRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.relationSongRefArgument),
+                )
+                RemoteSingleVideoPlaybackScreen(
+                    request = request,
+                    owner = videoOwner,
+                    relationRepository = relationRepository,
+                    onBack = navController::navigateUp,
+                    onFullscreen = {
+                        navController.navigate(AppDestination.RemoteFullscreenVideoPlayback.route)
+                    },
+                )
+            }
+            composable(AppDestination.RemoteFullscreenVideoPlayback.route) { entry ->
+                val parentEntry = remember(entry) {
+                    navController.getBackStackEntry(AppDestination.RemoteVideoGraph.route)
+                }
+                val ownerFactory = remember(parentEntry, context.applicationContext, onPauseCanonicalAudio) {
+                    VideoPlaybackSessionOwner.productionFactory(
+                        context = context.applicationContext,
+                        pauseCanonicalAudio = onPauseCanonicalAudio,
+                    )
+                }
+                val videoOwner: VideoPlaybackSessionOwner = viewModel(
+                    viewModelStoreOwner = parentEntry,
+                    factory = ownerFactory,
+                )
+                RemoteFullscreenVideoPlaybackScreen(
+                    owner = videoOwner,
+                    onBack = navController::navigateUp,
+                )
             }
         }
         composable(AppDestination.VideoPlayback.route) { entry ->

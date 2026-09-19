@@ -57,6 +57,25 @@ class VideoPlaybackSessionOwnerTest {
     }
 
     @Test
+    fun staleSurfaceDetachCannotClearNewerSurface() {
+        val first = Any()
+        val second = Any()
+        val gate = VideoSurfaceAttachmentGate<Any>()
+        val detached = mutableListOf<Any>()
+
+        gate.attach(first) {}
+        gate.attach(second) {}
+        gate.detach(first) { detached += it }
+
+        assertTrue(gate.current === second)
+        assertTrue(detached.isEmpty())
+
+        gate.detach(second) { detached += it }
+        assertNull(gate.current)
+        assertEquals(listOf(second), detached)
+    }
+
+    @Test
     fun videoPlayPausesAudioButPauseAndExitNeverRequestResumeOrQueueMutation() = runBlocking {
         val engine = FakeEngine()
         var audioPauseRequests = 0
@@ -355,7 +374,7 @@ class VideoPlaybackSessionOwnerTest {
                 ResolvedVideoSource(
                     videoRef = rendition.videoRef,
                     rendition = rendition,
-                    primaryUrl = "https://example.invalid/${rendition.providerHash}.mp4",
+                    primaryUrl = "https://fsmvpc.kugou.com/${rendition.providerHash}.mp4",
                     backupUrls = emptyList(),
                     expectedFileSize = rendition.filesize,
                     containerFamily = "mp4",
@@ -398,7 +417,7 @@ class VideoPlaybackSessionOwnerTest {
         ResolvedVideoSource(
             videoRef = rendition.videoRef,
             rendition = rendition,
-            primaryUrl = "https://example.invalid/${rendition.providerHash}.mp4",
+            primaryUrl = "https://fsmvpc.kugou.com/${rendition.providerHash}.mp4",
             backupUrls = emptyList(),
             expectedFileSize = rendition.filesize,
             containerFamily = "mp4",

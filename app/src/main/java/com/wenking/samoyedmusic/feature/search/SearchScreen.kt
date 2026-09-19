@@ -65,7 +65,7 @@ fun SearchScreen(
     onAlbumClick: (SearchAlbumResult) -> Unit,
     onPlaylistClick: (SearchPlaylistResult) -> Unit,
     modifier: Modifier = Modifier,
-    onCanonicalVideoClick: ((String) -> Unit)? = null,
+    onCanonicalVideoClick: ((SearchVideoResult) -> Unit)? = null,
 ) {
     val state = rememberSearchUiState()
     val songStateOwner: SearchSongStateOwner = viewModel()
@@ -328,9 +328,7 @@ fun SearchScreen(
                             is SearchVideoRemoteState.Content -> SearchResultsVideos(
                                 submittedQuery = submittedQuery,
                                 results = remoteState.results,
-                                onCanonicalVideoClick = onCanonicalVideoClick?.let { navigate ->
-                                    { video -> navigate(video.id) }
-                                },
+                                onCanonicalVideoClick = onCanonicalVideoClick,
                                 modifier = Modifier.weight(1f),
                             )
                         }

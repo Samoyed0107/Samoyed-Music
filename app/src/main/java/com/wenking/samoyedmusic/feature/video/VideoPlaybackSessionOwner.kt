@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.video
 
 import android.content.Context
+import android.view.SurfaceView
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,8 +13,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
@@ -28,6 +31,7 @@ sealed interface VideoPlaybackFailure {
     data class SourceResolution(val reason: VideoSourceResolutionFailure) : VideoPlaybackFailure
     data class PlayerFailure(val message: String?) : VideoPlaybackFailure
     data object NoSupportedRendition : VideoPlaybackFailure
+    data object TransportPolicyRejected : VideoPlaybackFailure
 }
 
 data class VideoPlaybackMediaGeneration(
@@ -59,13 +63,34 @@ interface VideoPlaybackEngine {
     fun pause()
     fun seekTo(positionMs: Long)
     fun clear() = Unit
+    fun attachVideoSurface(surfaceView: SurfaceView) = Unit
+    fun detachVideoSurface(surfaceView: SurfaceView) = Unit
     fun release()
     fun setListener(listener: VideoPlaybackEngineListener) = Unit
+}
+
+internal class VideoSurfaceAttachmentGate<T : Any> {
+    var current: T? = null
+        private set
+
+    fun attach(surface: T, attach: (T) -> Unit) {
+        current = surface
+        attach(surface)
+    }
+
+    fun detach(surface: T, detach: (T) -> Unit) {
+        if (current !== surface) return
+        detach(surface)
+        current = null
+    }
 }
 
 @UnstableApi
 internal class Media3VideoPlaybackEngine(context: Context) : VideoPlaybackEngine {
     private val player = ExoPlayer.Builder(context.applicationContext).build()
+    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        .setAllowCrossProtocolRedirects(false)
+    private val surfaceGate = VideoSurfaceAttachmentGate<SurfaceView>()
     private var listener: VideoPlaybackEngineListener? = null
     private var released = false
     private val analyticsListener = object : AnalyticsListener {
@@ -113,12 +138,17 @@ internal class Media3VideoPlaybackEngine(context: Context) : VideoPlaybackEngine
         require(mediaGeneration.videoRef == source.videoRef) {
             "Playback media generation must belong to the prepared Video."
         }
+        val approvedUrls = VideoTransportPolicy.approvedUrls(source)
+        require(approvedUrls.isNotEmpty()) { "Video transport source was not admitted by policy." }
         val mediaItem = MediaItem.Builder()
             .setMediaId(source.videoRef.canonicalId())
-            .setUri(source.primaryUrl)
+            .setUri(approvedUrls.first())
             .setTag(mediaGeneration)
             .build()
-        player.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
+        val mediaSource = ProgressiveMediaSource.Factory(
+            videoFailoverDataSourceFactory(source, httpDataSourceFactory),
+        ).createMediaSource(mediaItem)
+        player.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0L))
         player.prepare()
     }
 
@@ -127,6 +157,14 @@ internal class Media3VideoPlaybackEngine(context: Context) : VideoPlaybackEngine
     override fun seekTo(positionMs: Long) = player.seekTo(positionMs.coerceAtLeast(0L))
     override fun clear() {
         if (!released) player.clearMediaItems()
+    }
+    override fun attachVideoSurface(surfaceView: SurfaceView) {
+        if (released) return
+        surfaceGate.attach(surfaceView, player::setVideoSurfaceView)
+    }
+    override fun detachVideoSurface(surfaceView: SurfaceView) {
+        if (released) return
+        surfaceGate.detach(surfaceView, player::clearVideoSurfaceView)
     }
     override fun release() {
         if (released) return
@@ -285,6 +323,14 @@ class VideoPlaybackSessionOwner internal constructor(
         state = state.copy(positionMs = target)
     }
 
+    fun attachVideoSurface(surfaceView: SurfaceView) {
+        engine.attachVideoSurface(surfaceView)
+    }
+
+    fun detachVideoSurface(surfaceView: SurfaceView) {
+        engine.detachVideoSurface(surfaceView)
+    }
+
     fun enterFullscreen() {
         if (state.video == null) return
         state = state.copy(positionMs = engine.currentPositionMs, presentation = VideoPresentation.Fullscreen)
@@ -318,6 +364,14 @@ class VideoPlaybackSessionOwner internal constructor(
                 }
                 is VideoSourceResolutionResult.Success -> {
                     if (requestGeneration.get() != generation || state.selectedRendition != rendition) return@launch
+                    if (VideoTransportPolicy.approvedUrls(result.source).isEmpty()) {
+                        state = state.copy(
+                            userPlayIntent = false,
+                            phase = VideoPlaybackPhase.Error,
+                            failure = VideoPlaybackFailure.TransportPolicyRejected,
+                        )
+                        return@launch
+                    }
                     val shouldPlay = state.userPlayIntent
                     val mediaGeneration = VideoPlaybackMediaGeneration(
                         sequence = playbackGenerationSequence.incrementAndGet(),
@@ -354,8 +408,7 @@ class VideoPlaybackSessionOwner internal constructor(
         rendition.codecFamily == "AVC_H264" && !rendition.providerHash.isNullOrBlank()
 
     override fun onCleared() {
-        requestGeneration.incrementAndGet()
-        activeMediaGeneration = null
+        leaveVideoRouteFamily()
         engine.release()
         super.onCleared()
     }

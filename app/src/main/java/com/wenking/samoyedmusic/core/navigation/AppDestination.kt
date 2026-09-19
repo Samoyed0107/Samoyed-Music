@@ -234,6 +234,44 @@ sealed interface AppDestination {
         }
     }
 
+    data object RemoteVideoGraph : AppDestination {
+        const val videoRefArgument = "videoRef"
+        const val relationSongRefArgument = "relationSongRef"
+        const val routePrefix = "video/remote/"
+        override val route = "$routePrefix{$videoRefArgument}?$relationSongRefArgument={$relationSongRefArgument}"
+        override val label = "远程视频播放"
+        override val isTopLevel = false
+
+        fun routeFor(videoRef: String, relationSongRef: String? = null): String {
+            requireCanonicalRemoteRef(videoRef, com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Video)
+            relationSongRef?.let {
+                requireCanonicalRemoteRef(it, com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song)
+            }
+            return buildString {
+                append(routePrefix)
+                append(videoRef)
+                relationSongRef?.let {
+                    append('?')
+                    append(relationSongRefArgument)
+                    append('=')
+                    append(it)
+                }
+            }
+        }
+    }
+
+    data object RemoteVideoPlayback : AppDestination {
+        override val route = "video/remote/presentation/single"
+        override val label = "远程单视频播放"
+        override val isTopLevel = false
+    }
+
+    data object RemoteFullscreenVideoPlayback : AppDestination {
+        override val route = "video/remote/presentation/fullscreen"
+        override val label = "远程全屏视频播放"
+        override val isTopLevel = false
+    }
+
     data object LocalArtistSongs : AppDestination {
         const val artistIdArgument = "artistId"
         const val routePrefix = "local/artist/"
@@ -306,6 +344,8 @@ sealed interface AppDestination {
             AlbumDetail,
             VideoPlayback,
             FullscreenVideoPlayback,
+            RemoteVideoPlayback,
+            RemoteFullscreenVideoPlayback,
             LocalArtistSongs,
             LocalAlbumSongs,
             DownloadArtistSongs,
@@ -345,3 +385,15 @@ private fun canonicalId(route: String?, prefix: String, argument: String): Strin
 }
 
 private val ROUTE_SAFE_SEGMENT = Regex("[A-Za-z0-9._~-]+")
+
+private fun requireCanonicalRemoteRef(
+    canonicalId: String,
+    kind: com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind,
+) {
+    val parsed = requireNotNull(com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(canonicalId)) {
+        "Remote catalog route identity must be canonical."
+    }
+    require(parsed.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou && parsed.entityKind == kind) {
+        "Remote catalog route identity has the wrong provider or entity kind."
+    }
+}

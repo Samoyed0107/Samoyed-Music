@@ -315,6 +315,7 @@ fun SamoyedMusicApp(
                     localLibraryProjectionOwner = localLibraryProjectionOwner,
                     downloadLibrary = downloadLibrary,
                     videoController = videoController,
+                    onPauseCanonicalAudio = playerController::pause,
                     onVideoShare = { video ->
                         context.launchSystemShare(
                             textSharePayload(
@@ -567,6 +568,8 @@ internal fun shouldShowMiniPlayer(
     !isSettingsSystemRoute(currentRoute) &&
     destination != AppDestination.VideoPlayback &&
     destination != AppDestination.FullscreenVideoPlayback &&
+    destination != AppDestination.RemoteVideoPlayback &&
+    destination != AppDestination.RemoteFullscreenVideoPlayback &&
     !isCollectionSearchActive &&
     !(destination in setOf(AppDestination.Search, AppDestination.PrivateMusicCloudSearch) && isImeVisible)
 

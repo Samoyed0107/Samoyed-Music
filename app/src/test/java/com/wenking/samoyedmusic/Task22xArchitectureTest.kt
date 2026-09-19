@@ -304,7 +304,7 @@ class Task22xArchitectureTest {
     }
 
     private fun source(fileName: String): String = productionSources
-        .filterKeys { it.endsWith(fileName) }
+        .filterKeys { File(it).name == fileName }
         .values
         .single()
 }

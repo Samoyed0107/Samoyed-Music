@@ -26,13 +26,12 @@ import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.core.model.Video
 
 @Composable
 internal fun SearchResultsVideos(
     submittedQuery: String,
     results: SearchVideoResults,
-    onCanonicalVideoClick: ((Video) -> Unit)?,
+    onCanonicalVideoClick: ((SearchVideoResult) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     if (results.videos.isEmpty()) {
@@ -70,7 +69,7 @@ internal fun SearchResultsVideos(
                     .clickable(
                         enabled = onCanonicalVideoClick != null,
                         role = Role.Button,
-                    ) { onCanonicalVideoClick?.invoke(video) }
+                    ) { onCanonicalVideoClick?.invoke(result) }
                     .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
