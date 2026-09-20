@@ -9,14 +9,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +30,6 @@ import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import kotlinx.coroutines.delay
 
 @Composable
 fun SettingsScreen(
@@ -47,13 +42,6 @@ fun SettingsScreen(
     var activeChoiceName by rememberSaveable { mutableStateOf<String?>(null) }
     val activeChoice = activeChoiceName?.let { name ->
         SettingsControl.entries.firstOrNull { it.name == name }
-    }
-
-    LaunchedEffect(state.cacheClearState) {
-        if (state.cacheClearState == CacheClearState.Clearing) {
-            delay(450)
-            onAction(SettingsAction.CompleteCacheClear)
-        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -88,9 +76,10 @@ fun SettingsScreen(
                             when (control.interaction) {
                                 SettingsControlInteraction.Toggle -> onAction(SettingsAction.Toggle(control))
                                 SettingsControlInteraction.Choice -> activeChoiceName = control.name
-                                SettingsControlInteraction.Action -> onAction(SettingsAction.RequestCacheClear)
                                 SettingsControlInteraction.Navigation -> onNavigate(control)
-                                SettingsControlInteraction.Passive -> Unit
+                                SettingsControlInteraction.Action,
+                                SettingsControlInteraction.Passive,
+                                -> Unit
                             }
                         },
                         onChoiceSelected = { control, optionId ->
@@ -106,24 +95,6 @@ fun SettingsScreen(
             }
         }
 
-        if (state.cacheClearState == CacheClearState.Confirmation) {
-            AlertDialog(
-                onDismissRequest = { onAction(SettingsAction.DismissCacheClear) },
-                title = { Text("清除缓存") },
-                text = { Text("确定清除本页展示的演示数据吗？此操作不会删除歌曲或下载内容。") },
-                confirmButton = {
-                    Button(onClick = { onAction(SettingsAction.ConfirmCacheClear) }) {
-                        Text("清除")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { onAction(SettingsAction.DismissCacheClear) }) {
-                        Text("取消")
-                    }
-                },
-                containerColor = KcpTheme.colors.glassStrong,
-            )
-        }
     }
 }
 

@@ -95,8 +95,6 @@ class PlayerClosureContractTest {
         val state = SettingsUiState(
             pageLyricsFont = LyricFontChoice.SystemSerif,
             pageLyricsSize = LyricSizeLevel.Huge,
-            desktopLyricsFont = LyricFontChoice.SystemMonospace,
-            desktopLyricsSize = LyricSizeLevel.Tiny,
         )
 
         assertEquals(LyricFontChoice.SystemSerif, state.pageLyricsTypography.font)

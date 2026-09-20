@@ -70,7 +70,7 @@ data class SettingsDocument(val title: String, val paragraphs: List<String>)
 
 fun settingsDocument(id: SettingsDocumentId, versionName: String): SettingsDocument = when (id) {
     SettingsDocumentId.Privacy -> SettingsDocument(id.title, listOf(
-        "本概念版优先使用应用内状态展示核心音乐体验，不在此页面执行远程账号写入。",
+        "本页用于说明设置与隐私相关信息；账号状态由已接入的认证流程管理，不在此页面执行账号写入。",
         "需要系统权限的能力会在真正使用时再说明用途；拒绝权限不会阻止基础浏览与本地导航。",
     ))
     SettingsDocumentId.Permissions -> SettingsDocument(id.title, listOf(
@@ -78,12 +78,12 @@ fun settingsDocument(id: SettingsDocumentId, versionName: String): SettingsDocum
         "当前版本的设置不会启动文件夹选择、后台传输或远程推送。",
     ))
     SettingsDocumentId.PersonalInformation -> SettingsDocument(id.title, listOf(
-        "当前版本没有接入真实账号资料、消息后台或云端同步。",
-        "界面中的账号与消息示例会以“演示数据”或“演示内容”标明。",
+        "当前版本已接入账号认证状态，但本页不据此推断昵称、手机号、会员等尚未验证的资料字段。",
+        "其他个人信息项目仅在能够由当前应用行为确认时列示；无法确认的内容不作推测。",
     ))
     SettingsDocumentId.ThirdPartySharing -> SettingsDocument(id.title, listOf(
-        "当前项目未配置需要在此清单中声明的业务型第三方共享或 SDK 数据交换。",
-        "后续若接入真实服务，应在发布前根据实际依赖更新此清单。",
+        "第三方共享与 SDK 信息应以实际发布构建中启用的依赖和数据行为为准。",
+        "本页不对尚未完成核实的共享对象、数据类型或用途作推测；发布前应按实际行为维护清单。",
     ))
     SettingsDocumentId.Version -> SettingsDocument(id.title, listOf(
         "Samoyed Music",
@@ -92,7 +92,7 @@ fun settingsDocument(id: SettingsDocumentId, versionName: String): SettingsDocum
     ))
     SettingsDocumentId.Changelog -> SettingsDocument(id.title, listOf(
         "版本 $versionName",
-        "完成 Pad 核心发现、个人音乐库、播放器与 Stage-1 设置体验的概念验证。",
+        "当前构建持续完善发现、个人音乐库、播放器、账号与设置等产品能力。",
         "更新日志仅作版本说明；当前版本不联网检查更新。",
     ))
     SettingsDocumentId.ProjectSource -> SettingsDocument(id.title, listOf(
@@ -104,8 +104,8 @@ fun settingsDocument(id: SettingsDocumentId, versionName: String): SettingsDocum
         "界面中的演示内容不构成真实账号、会员、版权或服务承诺。",
     ))
     SettingsDocumentId.SimplifiedPrivacy -> SettingsDocument(id.title, listOf(
-        "当前版本不接入真实消息、云盘或账号后台。界面状态主要保存在本机运行期间。",
-        "若未来启用网络、媒体存储或通知能力，应在使用前说明数据用途并提供相应控制。",
+        "账号认证与部分音乐能力可能使用网络服务；各能力只应声明当前代码与实际行为能够支持的用途。",
+        "媒体存储、通知及其他系统能力在实际启用时应按对应实现说明用途并提供必要控制。",
     ))
 }
 

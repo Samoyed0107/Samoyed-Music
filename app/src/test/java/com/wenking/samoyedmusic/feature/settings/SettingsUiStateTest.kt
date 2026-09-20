@@ -1,12 +1,9 @@
 package com.wenking.samoyedmusic.feature.settings
 
-import com.wenking.samoyedmusic.core.navigation.AppDestination
 import androidx.compose.runtime.saveable.SaverScope
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,13 +36,14 @@ class SettingsUiStateTest {
             titles(state, SettingsCategory.About))
     }
 
-    @Test fun playbackPreferences_andSleepTimer_areRealIndependentState() {
+    @Test fun playbackCompatibilityStateRemainsWhileSleepTimerIsPassiveUnavailable() {
         val toggled = updateSettingsState(SettingsUiState(), SettingsAction.Toggle(SettingsControl.PlayWithOtherApps))
-        val timed = updateSettingsState(toggled,
-            SettingsAction.SelectChoice(SettingsControl.SleepTimer, SleepTimerOption.ThirtyMinutes.name))
-        assertFalse(timed.playWithOtherApps)
-        assertEquals(SleepTimerOption.ThirtyMinutes, timed.sleepTimer)
-        assertTrue(settingsContentFor(timed, SettingsCategory.Playback).toString().contains("当前未连接播放停止执行"))
+        assertFalse(toggled.playWithOtherApps)
+        val ignored = updateSettingsState(toggled, SettingsAction.SelectChoice(SettingsControl.SleepTimer, "ThirtyMinutes"))
+        assertEquals(toggled, ignored)
+        val row = rows(toggled, SettingsCategory.Playback).single { it.control == SettingsControl.SleepTimer }
+        assertEquals(SettingsControlInteraction.Passive, row.interaction)
+        assertEquals("当前版本暂不支持", row.value)
     }
 
     @Test fun downloadQuality_isPreferenceAndUnavailableSqCannotBeSelected() {
@@ -58,50 +56,45 @@ class SettingsUiStateTest {
         assertFalse(choiceOptionsFor(SettingsControl.DownloadQuality).single { it.id == "SuperQuality" }.available)
     }
 
-    @Test fun cacheClear_requiresConfirmationAndExposesCompletion() {
-        val requested = updateSettingsState(SettingsUiState(), SettingsAction.RequestCacheClear)
-        assertEquals(CacheClearState.Confirmation, requested.cacheClearState)
-        assertNotEquals(0L, requested.cacheBytes)
-        val clearing = updateSettingsState(requested, SettingsAction.ConfirmCacheClear)
-        assertEquals(CacheClearState.Clearing, clearing.cacheClearState)
-        val completed = updateSettingsState(clearing, SettingsAction.CompleteCacheClear)
-        assertEquals(0L, completed.cacheBytes)
-        assertEquals(CacheClearState.Completed, completed.cacheClearState)
+    @Test fun cacheClear_isPassiveUnavailableWithoutSeededFakeState() {
+        val row = rows(SettingsUiState(), SettingsCategory.DownloadsAndStorage)
+            .single { it.control == SettingsControl.ClearCache }
+        assertEquals(SettingsControlInteraction.Passive, row.interaction)
+        assertEquals("当前版本暂不支持", row.value)
     }
 
-    @Test fun themeOnlyAllowsLight_andLanguageIsPassive() {
+    @Test fun themeAndLanguage_areTruthfulPassivePresentation() {
         val initial = SettingsUiState()
-        listOf(ThemePreference.FollowSystem, ThemePreference.Dark).forEach { deferred ->
-            assertEquals(initial, updateSettingsState(initial,
-                SettingsAction.SelectChoice(SettingsControl.ThemeStyle, deferred.name)))
-        }
+        assertEquals(initial, updateSettingsState(initial,
+            SettingsAction.SelectChoice(SettingsControl.ThemeStyle, "Dark")))
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.ThemeStyle.interaction)
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.Language.interaction)
-        assertTrue(settingsContentFor(initial, SettingsCategory.Personalization).toString().contains("简体中文"))
+        val rows = rows(initial, SettingsCategory.Personalization)
+        assertEquals("浅色", rows.single { it.control == SettingsControl.ThemeStyle }.value)
+        assertEquals("简体中文", rows.single { it.control == SettingsControl.Language }.value)
     }
 
-    @Test fun pageAndDesktopLyricsTypography_areIndependentSevenLevelModels() {
+    @Test fun pageLyricsCompatibilityFieldsRemainWhileDesktopTypographyIsUnavailable() {
         assertEquals(7, LyricSizeLevel.entries.size)
         val pageFontChanged = updateSettingsState(SettingsUiState(),
             SettingsAction.SelectChoice(SettingsControl.PageLyricsFont, LyricFontChoice.SystemSans.name))
         assertEquals(LyricFontChoice.SystemSans, pageFontChanged.pageLyricsFont)
-        assertEquals(LyricFontChoice.FollowDefault, pageFontChanged.desktopLyricsFont)
-        val bothFontsChanged = updateSettingsState(pageFontChanged,
+        val desktopFontIgnored = updateSettingsState(pageFontChanged,
             SettingsAction.SelectChoice(SettingsControl.DesktopLyricsFont, LyricFontChoice.SystemSerif.name))
-        assertEquals(LyricFontChoice.SystemSans, bothFontsChanged.pageLyricsFont)
-        assertEquals(LyricFontChoice.SystemSerif, bothFontsChanged.desktopLyricsFont)
+        assertEquals(pageFontChanged, desktopFontIgnored)
 
-        val pageSizeChanged = updateSettingsState(bothFontsChanged,
+        val pageSizeChanged = updateSettingsState(desktopFontIgnored,
             SettingsAction.SelectChoice(SettingsControl.PageLyricsSize, LyricSizeLevel.Huge.name))
         assertEquals(LyricSizeLevel.Huge, pageSizeChanged.pageLyricsSize)
-        assertEquals(LyricSizeLevel.Standard, pageSizeChanged.desktopLyricsSize)
-        val bothSizesChanged = updateSettingsState(pageSizeChanged,
+        val desktopSizeIgnored = updateSettingsState(pageSizeChanged,
             SettingsAction.SelectChoice(SettingsControl.DesktopLyricsSize, LyricSizeLevel.VeryLarge.name))
-        assertEquals(LyricSizeLevel.Huge, bothSizesChanged.pageLyricsSize)
-        assertEquals(LyricSizeLevel.VeryLarge, bothSizesChanged.desktopLyricsSize)
+        assertEquals(pageSizeChanged, desktopSizeIgnored)
         assertEquals(
             PageLyricsTypographyPreference(LyricFontChoice.SystemSans, LyricSizeLevel.Huge),
-            bothSizesChanged.pageLyricsTypography,
+            desktopSizeIgnored.pageLyricsTypography,
         )
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.DesktopLyricsFont.interaction)
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.DesktopLyricsSize.interaction)
     }
 
     @Test fun settingsRightPanelIsScrollableAndChoiceCardsUseOneTriggerLocalAnchor() {
@@ -118,7 +111,7 @@ class SettingsUiStateTest {
         assertTrue(screen.contains("activeChoiceName = null"))
     }
 
-    @Test fun restoredLyricsPreferences_toggleOnlyLocalState() {
+    @Test fun unsupportedLyricsAndNotificationControls_doNotMutateState() {
         val initial = SettingsUiState()
         val controls = listOf(
             SettingsControl.AppNotificationStyle,
@@ -130,20 +123,13 @@ class SettingsUiStateTest {
             updateSettingsState(state, SettingsAction.Toggle(control))
         }
 
-        assertFalse(changed.useAppNotificationStyle)
-        assertTrue(changed.carBluetoothLyrics)
-        assertTrue(changed.desktopLyrics)
-        assertFalse(changed.lockScreenLyrics)
-        assertEquals(initial.pageLyricsFont, changed.pageLyricsFont)
-        assertEquals(initial.pageLyricsSize, changed.pageLyricsSize)
-        assertEquals(initial.desktopLyricsFont, changed.desktopLyricsFont)
-        assertEquals(initial.desktopLyricsSize, changed.desktopLyricsSize)
+        assertEquals(initial, changed)
 
         val rows = rows(SettingsUiState(), SettingsCategory.LyricsAndSystem)
         controls.forEach { control ->
             val row = rows.single { it.control == control }
-            assertTrue(row.supportingText!!.startsWith("仅记录本机偏好"))
-            assertTrue(row.supportingText!!.contains("当前未连接"))
+            assertEquals(SettingsControlInteraction.Passive, row.interaction)
+            assertEquals("当前版本暂不支持", row.value)
         }
     }
 
@@ -158,17 +144,13 @@ class SettingsUiStateTest {
             updateSettingsState(initial, SettingsAction.Toggle(SettingsControl.StatusBarLyrics)))
     }
 
-    @Test fun lyricsAndSystemSaver_roundtripPreservesRestoredAndTypographyFields() {
+    @Test fun settingsSaver_roundtripPreservesOnlyTemporaryCompatibilityFields() {
         val original = SettingsUiState(
             selectedCategory = SettingsCategory.LyricsAndSystem,
-            useAppNotificationStyle = false,
-            carBluetoothLyrics = true,
-            desktopLyrics = true,
-            lockScreenLyrics = false,
+            playWithOtherApps = false,
+            downloadQuality = DownloadQualityPreference.High,
             pageLyricsFont = LyricFontChoice.SystemSans,
             pageLyricsSize = LyricSizeLevel.VerySmall,
-            desktopLyricsFont = LyricFontChoice.SystemMonospace,
-            desktopLyricsSize = LyricSizeLevel.VeryLarge,
         )
         val scope = object : SaverScope {
             override fun canBeSaved(value: Any): Boolean = true
@@ -178,12 +160,13 @@ class SettingsUiStateTest {
         assertEquals(original, SettingsUiStateSaver.restore(requireNotNull(saved)))
     }
 
-    @Test fun messageAndAboutRows_areNavigation_notDeadChevrons() {
-        val interactive = setOf(SettingsControl.AccountBinding, SettingsControl.MessageCenter,
-            SettingsControl.VersionInformation, SettingsControl.Changelog, SettingsControl.ProjectSource,
+    @Test fun messageAndProjectSource_arePassiveWhileRealDocumentsRemainNavigation() {
+        val interactive = setOf(SettingsControl.AccountBinding,
+            SettingsControl.VersionInformation, SettingsControl.Changelog,
             SettingsControl.Disclaimer, SettingsControl.SimplifiedPrivacy)
         interactive.forEach { assertEquals(SettingsControlInteraction.Navigation, it.interaction) }
-        assertSame(AppDestination.MessageCenter, AppDestination.fromRoute("settings/messages"))
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.MessageCenter.interaction)
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.ProjectSource.interaction)
         assertFalse(SettingsControl.entries.any { it.title in setOf("检查更新", "版本与更新", "应用内更新") })
     }
 
