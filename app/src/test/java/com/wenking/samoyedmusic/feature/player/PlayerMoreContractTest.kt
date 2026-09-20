@@ -185,7 +185,7 @@ class PlayerMoreContractTest {
     }
 
     @Test
-    fun qualityIsRootCapabilityInformationAndCannotPretendToSwitchSource() {
+    fun qualityPresentationSeparatesFactualCurrentQualityFromFourRequestChoices() {
         val player = FakePlayerController(listOf(song), initialPositionMs = 42_000L, initiallyPlaying = true)
         val before = player.state
         val quality = requireNotNull(player.state.qualityInfo)
@@ -200,6 +200,23 @@ class PlayerMoreContractTest {
             quality.capabilities.filterNot { it.quality == song.quality }
                 .all { it.availability == PlaybackQualityAvailability.Unknown },
         )
+        val resolved = com.wenking.samoyedmusic.playback.PlaybackQualityInfo.forResolvedPlayback(
+            song = song.copy(quality = AudioQuality.HiRes),
+            resolvedQuality = AudioQuality.Standard,
+            manualSwitchSupported = true,
+        )
+        assertEquals(AudioQuality.Standard, resolved.currentQuality)
+        assertTrue(resolved.manualSwitchSupported)
+        assertEquals(
+            listOf(
+                AudioQuality.Standard,
+                AudioQuality.HighQuality,
+                AudioQuality.SuperQuality,
+                AudioQuality.HiRes,
+            ),
+            playbackQualityRequestChoices(),
+        )
+        assertFalse(playbackQualityRequestChoices().contains(AudioQuality.Unknown))
         assertEquals(before, player.state)
         assertSame(before.currentSong, player.state.currentSong)
     }

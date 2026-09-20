@@ -113,6 +113,72 @@ class PlaybackSessionContractTest {
         assertNull(unknown?.resolvedPlaybackQuality)
     }
 
+    @Test
+    fun playbackQualityRequestRoundTripsOccurrenceAndRequestTierAndRejectsUnknownOrMalformedPayloads() {
+        val occurrenceId = PlaybackQueueEntryId("quality-request-occurrence")
+        val encoded = PlaybackSessionBundleCodec.encodePlaybackQualityRequest(
+            occurrenceId = occurrenceId,
+            requestedQuality = AudioQuality.HiRes,
+        )
+
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.REQUEST_PLAYBACK_QUALITY,
+            encoded,
+        ) as? PlaybackDomainCommandPayload.PlaybackQualityRequest
+
+        assertEquals(occurrenceId, decoded?.occurrenceId)
+        assertEquals(AudioQuality.HiRes, decoded?.requestedQuality)
+
+        encoded.putString("requested_quality", AudioQuality.Unknown.name)
+        assertNull(
+            PlaybackSessionBundleCodec.decodeCommand(
+                PlaybackSessionContract.REQUEST_PLAYBACK_QUALITY,
+                encoded,
+            ),
+        )
+        encoded.putString("requested_quality", "NOT_A_QUALITY")
+        assertNull(
+            PlaybackSessionBundleCodec.decodeCommand(
+                PlaybackSessionContract.REQUEST_PLAYBACK_QUALITY,
+                encoded,
+            ),
+        )
+        encoded.putString("requested_quality", AudioQuality.Standard.name)
+        encoded.putString("occurrence_id", "")
+        assertNull(
+            PlaybackSessionBundleCodec.decodeCommand(
+                PlaybackSessionContract.REQUEST_PLAYBACK_QUALITY,
+                encoded,
+            ),
+        )
+    }
+
+    @Test
+    fun qualitySwitchAvailabilityRoundTripsSeparatelyFromResolvedQualityTruth() {
+        val song = remoteSong("quality-switch", "QUALITY-HASH", "Quality switch", "Samoyed")
+        val entry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("quality-switch-occurrence"),
+            song = song,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+        val snapshot = PlaybackEngineSnapshot(
+            queueEntries = listOf(entry),
+            currentQueueIndex = 0,
+            resolvedPlaybackQuality = AudioQuality.Standard,
+            qualitySwitchAvailable = true,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+        )
+
+        val decoded = PlaybackSessionBundleCodec.decodeSnapshot(
+            PlaybackSessionBundleCodec.encodeSnapshot(snapshot),
+        )
+
+        assertEquals(AudioQuality.Standard, decoded?.resolvedPlaybackQuality)
+        assertEquals(true, decoded?.qualitySwitchAvailable)
+    }
+
     private fun remoteSong(
         nativeId: String,
         hash: String,

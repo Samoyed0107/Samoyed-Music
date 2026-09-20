@@ -19,6 +19,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.FutureCallback
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 
 private enum class PlaybackConnectionStatus { Disconnected, Connecting, Connected, Failed, Released }
@@ -142,6 +143,8 @@ class Media3PlaybackController(
     override fun onCurrentItemEnded() = onMainThread(commandRouter::onCurrentItemEnded)
     override fun setPlaybackMode(mode: PlaybackMode) = onMainThread { commandRouter.setPlaybackMode(mode) }
     override fun cyclePlaybackMode() = onMainThread(commandRouter::cyclePlaybackMode)
+    override fun requestPlaybackQuality(occurrenceId: PlaybackQueueEntryId, requestedQuality: AudioQuality) =
+        onMainThread { commandRouter.requestPlaybackQuality(occurrenceId, requestedQuality) }
 
     private fun connectOnMainThread() {
         if (connectionStatus == PlaybackConnectionStatus.Released || controllerFuture != null || mediaController != null) return
@@ -307,6 +310,11 @@ class Media3PlaybackController(
                 PlaybackSessionBundleCodec.encodeNoPayload()
             is PlaybackControllerDomainCommand.SetPlaybackMode -> PlaybackSessionContract.SET_PLAYBACK_MODE to
                 PlaybackSessionBundleCodec.encodeMode(domainCommand.mode)
+            is PlaybackControllerDomainCommand.RequestPlaybackQuality -> PlaybackSessionContract.REQUEST_PLAYBACK_QUALITY to
+                PlaybackSessionBundleCodec.encodePlaybackQualityRequest(
+                    domainCommand.occurrenceId,
+                    domainCommand.requestedQuality,
+                )
         }
         val sessionCommand = SessionCommand(action, Bundle.EMPTY)
         if (!controller.isSessionCommandAvailable(sessionCommand)) return false

@@ -186,6 +186,34 @@ class DeferredRemoteMediaSourceRegistryTest {
     }
 
     @Test
+    fun `generation reset invalidates old deferred child and rejects stale attempt materialization`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val entry = remoteEntry("generation-occurrence")
+        registry.reconcile(listOf(entry))
+        val base = RecordingHandle(entry.occurrenceId, generation = 0L)
+        registry.register(base)
+        assertTrue(registry.materialize(entry.occurrenceId, 0L, playable("base")))
+
+        assertEquals(0L, registry.resetGeneration(entry.occurrenceId, 4L))
+        assertTrue(base.invalidated)
+
+        val stale = RecordingHandle(entry.occurrenceId, generation = 0L)
+        registry.register(stale)
+        assertTrue(stale.invalidated)
+        val current = RecordingHandle(entry.occurrenceId, generation = 4L)
+        registry.register(current)
+
+        assertFalse(registry.materialize(entry.occurrenceId, 3L, playable("stale-attempt")))
+        val accepted = playable("generation-four")
+        assertTrue(registry.materialize(entry.occurrenceId, 4L, accepted))
+        assertEquals(listOf(accepted), current.sources)
+
+        assertEquals(4L, registry.resetGeneration(entry.occurrenceId, 5L))
+        assertTrue(current.invalidated)
+        assertFalse(registry.materialize(entry.occurrenceId, 4L, playable("late-four")))
+    }
+
+    @Test
     fun `coordinator replays accepted A4-A result when source registers after completion`() = runBlocking {
         val repository = ControlledRepository()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -303,6 +331,7 @@ class DeferredRemoteMediaSourceRegistryTest {
 
     private class RecordingHandle(
         override val occurrenceId: PlaybackQueueEntryId,
+        override val generation: Long = 0L,
     ) : DeferredRemoteMediaSourceHandle {
         val sources = mutableListOf<RemotePlayableSource>()
         var invalidated = false

@@ -14,7 +14,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -28,15 +27,22 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
-import com.wenking.samoyedmusic.playback.PlaybackQualityAvailability
 import com.wenking.samoyedmusic.playback.PlaybackQualityInfo
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
+
+data class PlayerQualitySelectorContext(
+    val occurrenceId: PlaybackQueueEntryId,
+    val qualityInfo: PlaybackQualityInfo,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerQualityInformationSurface(
-    qualityInfo: PlaybackQualityInfo,
+    context: PlayerQualitySelectorContext,
+    onQualityRequested: (AudioQuality) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val qualityInfo = context.qualityInfo
     val windowWidthPx = LocalWindowInfo.current.containerSize.width
     val compact = with(LocalDensity.current) { windowWidthPx.toDp() < 600.dp }
     val content: @Composable () -> Unit = {
@@ -66,36 +72,30 @@ fun PlayerQualityInformationSurface(
                     color = KcpTheme.colors.textSecondary,
                 )
                 HorizontalDivider(color = KcpTheme.colors.divider)
-                qualityInfo.capabilities.forEach { capability ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            capability.quality.playerQualityLabel(),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = KcpTheme.colors.textPrimary,
-                        )
-                        Text(
-                            when (capability.availability) {
-                                PlaybackQualityAvailability.Current -> "当前"
-                                PlaybackQualityAvailability.Unknown -> "能力信息不可用"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (capability.availability == PlaybackQualityAvailability.Current) {
-                                KcpTheme.colors.accent
-                            } else {
-                                KcpTheme.colors.textSecondary
-                            },
-                        )
-                    }
-                }
                 Text(
-                    "当前仅展示真实可得的音质信息，不提供播放源切换。",
+                    "请求播放音质（由提供方最终解析）",
                     style = MaterialTheme.typography.bodyMedium,
                     color = KcpTheme.colors.textSecondary,
                 )
+                playbackQualityRequestChoices().forEach { quality ->
+                    TextButton(
+                        onClick = { onQualityRequested(quality) },
+                        enabled = qualityInfo.manualSwitchSupported,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            quality.playerQualityLabel(),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+                if (!qualityInfo.manualSwitchSupported) {
+                    Text(
+                        "当前播放源不支持切换播放音质。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
@@ -111,6 +111,8 @@ fun PlayerQualityInformationSurface(
         Dialog(onDismissRequest = onDismiss, content = content)
     }
 }
+
+internal fun playbackQualityRequestChoices(): List<AudioQuality> = AudioQuality.providerRequestable
 
 fun AudioQuality.playerQualityLabel(): String = when (this) {
     AudioQuality.Standard -> "标准"

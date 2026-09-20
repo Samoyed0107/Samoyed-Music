@@ -21,6 +21,7 @@ internal object PlaybackSessionContract {
     const val REMOVE_OCCURRENCE = PREFIX + "REMOVE_OCCURRENCE"
     const val CLEAR_QUEUE = PREFIX + "CLEAR_QUEUE"
     const val SET_PLAYBACK_MODE = PREFIX + "SET_PLAYBACK_MODE"
+    const val REQUEST_PLAYBACK_QUALITY = PREFIX + "REQUEST_PLAYBACK_QUALITY"
 
     val domainActions: Set<String> = setOf(
         PLAY_QUEUE,
@@ -29,6 +30,7 @@ internal object PlaybackSessionContract {
         REMOVE_OCCURRENCE,
         CLEAR_QUEUE,
         SET_PLAYBACK_MODE,
+        REQUEST_PLAYBACK_QUALITY,
     )
 }
 
@@ -138,6 +140,10 @@ internal sealed interface PlaybackDomainCommandPayload {
     data class EnqueueNext(val entries: List<PlaybackQueueSeed>) : PlaybackDomainCommandPayload
     data class Occurrence(val occurrenceId: PlaybackQueueEntryId) : PlaybackDomainCommandPayload
     data class Mode(val playbackMode: PlaybackMode) : PlaybackDomainCommandPayload
+    data class PlaybackQualityRequest(
+        val occurrenceId: PlaybackQueueEntryId,
+        val requestedQuality: AudioQuality,
+    ) : PlaybackDomainCommandPayload
     data object None : PlaybackDomainCommandPayload
 }
 
@@ -168,6 +174,10 @@ internal class PlaybackDomainCommandDispatcher(private val coordinator: ServiceP
             val request = payload as? PlaybackDomainCommandPayload.Mode ?: return false
             coordinator.setPlaybackMode(request.playbackMode)
         }
+        PlaybackSessionContract.REQUEST_PLAYBACK_QUALITY -> {
+            val request = payload as? PlaybackDomainCommandPayload.PlaybackQualityRequest ?: return false
+            coordinator.requestPlaybackQuality(request.occurrenceId, request.requestedQuality)
+        }
         else -> false
     }
 }
@@ -177,6 +187,7 @@ internal data class PlaybackStructuralSnapshot(
     val currentQueueIndex: Int,
     val currentOccurrenceId: PlaybackQueueEntryId?,
     val resolvedPlaybackQuality: AudioQuality? = null,
+    val qualitySwitchAvailable: Boolean = false,
     val playbackMode: PlaybackMode,
     val phase: PlaybackPhase,
     val error: PlaybackError?,
@@ -191,6 +202,8 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_MODE = "mode"
     private const val KEY_CURRENT_INDEX = "current_index"
     private const val KEY_RESOLVED_PLAYBACK_QUALITY = "resolved_playback_quality"
+    private const val KEY_QUALITY_SWITCH_AVAILABLE = "quality_switch_available"
+    private const val KEY_REQUESTED_QUALITY = "requested_quality"
     private const val KEY_PHASE = "phase"
     private const val KEY_ERROR_TYPE = "error_type"
     private const val KEY_ERROR_DETAIL = "error_detail"
@@ -236,6 +249,15 @@ internal object PlaybackSessionBundleCodec {
         putString(KEY_MODE, mode.name)
     }
 
+    fun encodePlaybackQualityRequest(
+        occurrenceId: PlaybackQueueEntryId,
+        requestedQuality: AudioQuality,
+    ): Bundle = versionedBundle().apply {
+        require(requestedQuality in AudioQuality.providerRequestable)
+        putString(KEY_OCCURRENCE_ID, occurrenceId.value)
+        putString(KEY_REQUESTED_QUALITY, requestedQuality.name)
+    }
+
     fun encodeNoPayload(): Bundle = versionedBundle()
 
     fun decodeCommand(action: String, args: Bundle): PlaybackDomainCommandPayload? = runCatching {
@@ -260,6 +282,17 @@ internal object PlaybackSessionBundleCodec {
             PlaybackSessionContract.SET_PLAYBACK_MODE -> args.getString(KEY_MODE)
                 ?.let { name -> PlaybackMode.entries.firstOrNull { it.name == name } }
                 ?.let(PlaybackDomainCommandPayload::Mode)
+            PlaybackSessionContract.REQUEST_PLAYBACK_QUALITY -> {
+                val occurrenceId = args.getString(KEY_OCCURRENCE_ID)
+                    ?.takeIf(String::isNotBlank)
+                    ?.let(::PlaybackQueueEntryId)
+                    ?: return null
+                val quality = args.getString(KEY_REQUESTED_QUALITY)
+                    ?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
+                    ?.takeIf { it in AudioQuality.providerRequestable }
+                    ?: return null
+                PlaybackDomainCommandPayload.PlaybackQualityRequest(occurrenceId, quality)
+            }
             else -> null
         }
     }.getOrNull()
@@ -269,6 +302,7 @@ internal object PlaybackSessionBundleCodec {
         putInt(KEY_CURRENT_INDEX, snapshot.currentQueueIndex)
         putString(KEY_OCCURRENCE_ID, snapshot.currentOccurrence?.occurrenceId?.value)
         snapshot.resolvedPlaybackQuality?.let { putString(KEY_RESOLVED_PLAYBACK_QUALITY, it.name) }
+        putBoolean(KEY_QUALITY_SWITCH_AVAILABLE, snapshot.qualitySwitchAvailable)
         putString(KEY_MODE, snapshot.playbackMode.name)
         putString(KEY_PHASE, snapshot.phase.name)
         snapshot.error?.let { error ->
@@ -299,6 +333,7 @@ internal object PlaybackSessionBundleCodec {
             currentQueueIndex = currentIndex,
             currentOccurrenceId = occurrence,
             resolvedPlaybackQuality = resolvedPlaybackQuality,
+            qualitySwitchAvailable = bundle.getBoolean(KEY_QUALITY_SWITCH_AVAILABLE, false),
             playbackMode = mode,
             phase = phase,
             error = decodeError(bundle),

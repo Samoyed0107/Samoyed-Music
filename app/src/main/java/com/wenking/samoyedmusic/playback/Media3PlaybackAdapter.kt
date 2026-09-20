@@ -24,6 +24,7 @@ internal data class MediaItemDescriptor(
     val artist: String,
     val album: String?,
     val durationMs: Long?,
+    val deferredGeneration: Long = 0L,
 ) {
     val uri: String?
         get() = (source as? MediaItemDescriptorSource.Uri)?.value
@@ -60,13 +61,23 @@ internal class Media3PlaybackSourceAdapter(
         }
     }
 
-    private fun PlaybackQueueEntry.descriptor(source: MediaItemDescriptorSource) = MediaItemDescriptor(
+    fun describeDeferredRemote(entry: PlaybackQueueEntry, generation: Long): MediaItemDescriptor {
+        require(entry.requiresRemoteSourceResolution()) { "Deferred remote descriptor requires remote-resolution authority" }
+        require(generation >= 0L) { "Deferred remote generation must be non-negative" }
+        return entry.descriptor(MediaItemDescriptorSource.DeferredRemote, generation)
+    }
+
+    private fun PlaybackQueueEntry.descriptor(
+        source: MediaItemDescriptorSource,
+        deferredGeneration: Long = 0L,
+    ) = MediaItemDescriptor(
         occurrenceId = occurrenceId,
         source = source,
         title = song.title,
         artist = song.artist,
         album = song.album,
         durationMs = song.durationMs,
+        deferredGeneration = deferredGeneration,
     )
 }
 
@@ -93,7 +104,7 @@ internal fun MediaItemDescriptor.toMediaItem(): MediaItem {
         .setMediaMetadata(metadata)
     when (val descriptorSource = source) {
         is MediaItemDescriptorSource.Uri -> builder.setUri(descriptorSource.value)
-        MediaItemDescriptorSource.DeferredRemote -> builder.markAsDeferredRemote()
+        MediaItemDescriptorSource.DeferredRemote -> builder.markAsDeferredRemote(deferredGeneration)
     }
     return builder.build()
 }
@@ -102,6 +113,7 @@ internal data class PlaybackEngineSnapshot(
     val queueEntries: List<PlaybackQueueEntry> = emptyList(),
     val currentQueueIndex: Int = -1,
     val resolvedPlaybackQuality: AudioQuality? = null,
+    val qualitySwitchAvailable: Boolean = false,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -176,6 +188,7 @@ internal interface PlaybackEngine {
     val currentMediaItemIndex: Int
     val currentMediaId: String?
     val isPlaying: Boolean
+    val playWhenReady: Boolean get() = isPlaying
     val positionMs: Long
     val durationMs: Long
     val bufferedPositionMs: Long
@@ -187,10 +200,16 @@ internal interface PlaybackEngine {
     fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int)
     fun addItems(index: Int, items: List<MediaItemDescriptor>)
     fun removeItem(index: Int)
+    fun replaceItem(index: Int, item: MediaItemDescriptor) {
+        error("Current-item replacement is not supported by this PlaybackEngine")
+    }
     fun clearItems()
     fun applyTimelinePolicy(policy: Media3TimelinePolicy)
     fun prepare(playWhenReady: Boolean)
     fun seekToItem(index: Int, playWhenReady: Boolean)
+    fun seekToItem(index: Int, positionMs: Long, playWhenReady: Boolean) {
+        seekToItem(index, playWhenReady)
+    }
 }
 
 @UnstableApi
@@ -200,6 +219,7 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
     override val currentMediaItemIndex: Int get() = player.currentMediaItemIndex
     override val currentMediaId: String? get() = player.currentMediaItem?.mediaId
     override val isPlaying: Boolean get() = player.isPlaying
+    override val playWhenReady: Boolean get() = player.playWhenReady
     override val positionMs: Long get() = player.currentPosition
     override val durationMs: Long get() = player.duration
     override val bufferedPositionMs: Long get() = player.bufferedPosition
@@ -227,6 +247,9 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
 
     override fun removeItem(index: Int) = player.removeMediaItem(index)
 
+    override fun replaceItem(index: Int, item: MediaItemDescriptor) =
+        player.replaceMediaItem(index, item.toMediaItem())
+
     override fun clearItems() = player.clearMediaItems()
 
     override fun applyTimelinePolicy(policy: Media3TimelinePolicy) {
@@ -242,6 +265,11 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
 
     override fun seekToItem(index: Int, playWhenReady: Boolean) {
         player.seekTo(index, C.TIME_UNSET)
+        player.playWhenReady = playWhenReady
+    }
+
+    override fun seekToItem(index: Int, positionMs: Long, playWhenReady: Boolean) {
+        player.seekTo(index, positionMs.coerceAtLeast(0L))
         player.playWhenReady = playWhenReady
     }
 
@@ -285,6 +313,13 @@ internal class ServicePlaybackCoordinator(
         val playWhenReady: Boolean,
     )
 
+    private data class PendingPositionRestore(
+        val occurrenceId: PlaybackQueueEntryId,
+        val attemptId: Long,
+        val targetPositionMs: Long,
+        val playWhenReady: Boolean,
+    )
+
     private var traversalSession = PlaybackTraversalSession.Empty
     private var queueEntries: List<PlaybackQueueEntry> = emptyList()
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
@@ -292,6 +327,7 @@ internal class ServicePlaybackCoordinator(
     private var stableError: PlaybackError? = null
     private var snapshotObserver: ((PlaybackEngineSnapshot) -> Unit)? = null
     private var coordinatorMutationInProgress = false
+    private var pendingPositionRestore: PendingPositionRestore? = null
 
     var snapshot: PlaybackEngineSnapshot = PlaybackEngineSnapshot()
         private set
@@ -299,6 +335,7 @@ internal class ServicePlaybackCoordinator(
     init {
         engine.setObserver(::onEngineChanged)
         remoteSourceStateMachine?.setStateObserver {
+            installAcceptedQualitySwitch()
             deliverAcceptedRemoteSource()
             if (!coordinatorMutationInProgress) publishSnapshot()
         }
@@ -388,6 +425,16 @@ internal class ServicePlaybackCoordinator(
             reconcileRemoteSources()
             remoteSourceStateMachine?.onReselected(occurrenceId)
         }
+    }
+
+    fun requestPlaybackQuality(occurrenceId: PlaybackQueueEntryId, requestedQuality: AudioQuality): Boolean {
+        if (occurrenceId != currentOccurrenceId || requestedQuality !in AudioQuality.providerRequestable) return false
+        val stateMachine = remoteSourceStateMachine ?: return false
+        val entry = queueEntries.getOrNull(currentQueueIndex())
+            ?.takeIf { it.occurrenceId == occurrenceId && it.requiresRemoteSourceResolution() }
+            ?: return false
+        if (stateMachine.stateFor(entry.occurrenceId) !is RemotePlaybackSourceState.Resolved) return false
+        return stateMachine.requestQualitySwitch(occurrenceId, requestedQuality)
     }
 
     fun removeOccurrence(occurrenceId: PlaybackQueueEntryId): Boolean {
@@ -557,7 +604,7 @@ internal class ServicePlaybackCoordinator(
             traversalSession = traversalSession,
             playbackMode = playbackMode,
             timelinePolicy = media3TimelinePolicy(playbackMode, queueEntries, traversalSession),
-            playWhenReady = engine.isPlaying,
+            playWhenReady = engine.playWhenReady,
         )
     }
 
@@ -620,6 +667,149 @@ internal class ServicePlaybackCoordinator(
             is EngineOccurrenceResolution.Invalid -> error(resolution.detail)
         }
 
+    private fun installAcceptedQualitySwitch() {
+        if (coordinatorMutationInProgress) return
+        val occurrenceId = currentOccurrenceId ?: return
+        val stateMachine = remoteSourceStateMachine ?: return
+        val candidate = stateMachine.pendingQualitySwitchCandidateFor(occurrenceId) ?: return
+        val registry = remoteMaterializationRegistry
+        if (registry == null) {
+            stateMachine.rollbackQualitySwitch(occurrenceId, candidate.attemptId)
+            return
+        }
+        val index = currentQueueIndex().takeIf { it >= 0 } ?: run {
+            stateMachine.rollbackQualitySwitch(occurrenceId, candidate.attemptId)
+            return
+        }
+        val entry = queueEntries[index]
+        if (entry.occurrenceId != occurrenceId || !entry.requiresRemoteSourceResolution()) {
+            stateMachine.rollbackQualitySwitch(occurrenceId, candidate.attemptId)
+            return
+        }
+        val previousResolved = stateMachine.stateFor(occurrenceId) as? RemotePlaybackSourceState.Resolved ?: run {
+            stateMachine.rollbackQualitySwitch(occurrenceId, candidate.attemptId)
+            return
+        }
+        val previousGeneration = registry.generationFor(occurrenceId) ?: run {
+            stateMachine.rollbackQualitySwitch(occurrenceId, candidate.attemptId)
+            return
+        }
+        val candidateDescriptor = sourceAdapter.describeDeferredRemote(entry, candidate.attemptId)
+        try {
+            engine.preflightItems(listOf(candidateDescriptor))
+        } catch (_: Exception) {
+            stateMachine.rollbackQualitySwitch(occurrenceId, candidate.attemptId)
+            return
+        }
+
+        val latestPositionMs = engine.positionMs.nonNegativeTime()
+        val previousDurationMs = engine.durationMs
+        val intendedPlayWhenReady = engine.playWhenReady && engine.phase != PlaybackPhase.Ended
+        val previousStableError = stableError
+        var mutationFailure: Exception? = null
+        var rollbackFailure: Exception? = null
+
+        coordinatorMutationInProgress = true
+        try {
+            check(registry.resetGeneration(occurrenceId, candidate.attemptId) != null) {
+                "Remote deferred generation is no longer active"
+            }
+            engine.replaceItem(index, candidateDescriptor)
+            val replacedOccurrence = requireKnownEngineOccurrence(queueEntries)
+            check(replacedOccurrence.occurrenceId == occurrenceId) {
+                "Quality replacement changed occurrence identity"
+            }
+            check(registry.materialize(occurrenceId, candidate.attemptId, candidate.source)) {
+                "Candidate remote source was rejected by deferred generation fencing"
+            }
+
+            val candidateDurationMs = engine.durationMs
+            val targetPositionMs = latestPositionMs.clampToKnownDuration(candidateDurationMs)
+            engine.seekToItem(index, targetPositionMs, intendedPlayWhenReady)
+            val restoredOccurrence = requireKnownEngineOccurrence(queueEntries)
+            check(restoredOccurrence.occurrenceId == occurrenceId) {
+                "Quality replacement seek changed occurrence identity"
+            }
+            check(stateMachine.commitQualitySwitch(occurrenceId, candidate.attemptId)) {
+                "Quality switch candidate became stale before commit"
+            }
+            pendingPositionRestore = if (candidateDurationMs.isUnknownMediaDuration()) {
+                PendingPositionRestore(
+                    occurrenceId = occurrenceId,
+                    attemptId = candidate.attemptId,
+                    targetPositionMs = latestPositionMs,
+                    playWhenReady = intendedPlayWhenReady,
+                )
+            } else {
+                null
+            }
+            stableError = null
+        } catch (failure: Exception) {
+            mutationFailure = failure
+            stateMachine.rollbackQualitySwitch(occurrenceId, candidate.attemptId)
+            pendingPositionRestore = null
+            try {
+                check(registry.resetGeneration(occurrenceId, previousGeneration) != null) {
+                    "Previous deferred generation is no longer active"
+                }
+                val rollbackDescriptor = sourceAdapter.describeDeferredRemote(entry, previousGeneration)
+                engine.replaceItem(index, rollbackDescriptor)
+                check(registry.materialize(occurrenceId, previousGeneration, previousResolved.source)) {
+                    "Previous resolved source could not be restored"
+                }
+                val rollbackPositionMs = latestPositionMs.clampToKnownDuration(previousDurationMs)
+                engine.seekToItem(index, rollbackPositionMs, intendedPlayWhenReady)
+                val restoredOccurrence = requireKnownEngineOccurrence(queueEntries)
+                check(restoredOccurrence.occurrenceId == occurrenceId) {
+                    "Rollback changed occurrence identity"
+                }
+                stableError = previousStableError
+            } catch (rollback: Exception) {
+                rollbackFailure = rollback
+            }
+        } finally {
+            coordinatorMutationInProgress = false
+        }
+
+        val installFailure = mutationFailure
+        val restoreFailure = rollbackFailure
+        if (installFailure != null && restoreFailure != null) {
+            stableError = PlaybackError.EngineFailure(
+                "quality switch install failed: ${installFailure.message.orEmpty()}; " +
+                    "rollback failed: ${restoreFailure.message.orEmpty()}",
+            )
+        }
+    }
+
+    private fun settlePendingPositionRestore() {
+        val pending = pendingPositionRestore ?: return
+        if (currentOccurrenceId != pending.occurrenceId) {
+            pendingPositionRestore = null
+            return
+        }
+        if (remoteMaterializationRegistry?.generationFor(pending.occurrenceId) != pending.attemptId) {
+            pendingPositionRestore = null
+            return
+        }
+        val durationMs = engine.durationMs
+        if (durationMs.isUnknownMediaDuration()) return
+        val index = currentQueueIndex().takeIf { it >= 0 } ?: run {
+            pendingPositionRestore = null
+            return
+        }
+        pendingPositionRestore = null
+        coordinatorMutationInProgress = true
+        try {
+            engine.seekToItem(
+                index = index,
+                positionMs = pending.targetPositionMs.clampToKnownDuration(durationMs),
+                playWhenReady = pending.playWhenReady,
+            )
+        } finally {
+            coordinatorMutationInProgress = false
+        }
+    }
+
     private fun onEngineChanged() {
         if (coordinatorMutationInProgress) return
 
@@ -637,6 +827,7 @@ internal class ServicePlaybackCoordinator(
                 is EngineOccurrenceResolution.Invalid -> stableError = PlaybackError.EngineFailure(resolution.detail)
             }
         }
+        settlePendingPositionRestore()
         reconcileRemoteSources()
         publishSnapshot()
     }
@@ -675,6 +866,9 @@ internal class ServicePlaybackCoordinator(
             queueEntries = queueEntries,
             currentQueueIndex = index,
             resolvedPlaybackQuality = resolvedPlaybackQuality,
+            qualitySwitchAvailable = currentId != null &&
+                queueEntries.getOrNull(index)?.requiresRemoteSourceResolution() == true &&
+                remoteSourceState is RemotePlaybackSourceState.Resolved,
             isPlaying = if (remoteSourceState.isRemoteSourcePreparing() || remoteSourceError != null) false else engine.isPlaying,
             positionMs = engine.positionMs.nonNegativeTime(),
             durationMs = engine.durationMs.nonNegativeTime(),
@@ -692,4 +886,11 @@ internal class ServicePlaybackCoordinator(
         traversalSession.decide(command, playbackMode, queueEntries, currentId) is PlaybackTraversalDecision.Play
 
     private fun Long.nonNegativeTime(): Long = takeUnless { it == C.TIME_UNSET }?.coerceAtLeast(0L) ?: 0L
+
+    private fun Long.isUnknownMediaDuration(): Boolean = this == C.TIME_UNSET || this < 0L
+
+    private fun Long.clampToKnownDuration(durationMs: Long): Long =
+        coerceAtLeast(0L).let { position ->
+            if (durationMs.isUnknownMediaDuration()) position else position.coerceAtMost(durationMs)
+        }
 }

@@ -228,7 +228,7 @@ class PlaybackConnectionCoreTest {
     }
 
     @Test
-    fun `router sends exactly the six approved queue and mode operations through domain commands`() {
+    fun `router sends approved queue mode and occurrence quality operations through domain commands`() {
         val surface = RecordingCommandSurface()
         val router = router(surface)
 
@@ -238,6 +238,7 @@ class PlaybackConnectionCoreTest {
         router.removeQueueItem(0)
         router.clearQueue()
         router.setPlaybackMode(PlaybackMode.Shuffle)
+        router.requestPlaybackQuality(entries[1].occurrenceId, AudioQuality.HiRes)
 
         assertTrue(surface.standardCalls.isEmpty())
         assertEquals(
@@ -248,12 +249,16 @@ class PlaybackConnectionCoreTest {
                 PlaybackControllerDomainCommand.RemoveOccurrence::class,
                 PlaybackControllerDomainCommand.ClearQueue::class,
                 PlaybackControllerDomainCommand.SetPlaybackMode::class,
+                PlaybackControllerDomainCommand.RequestPlaybackQuality::class,
             ),
             surface.domainCommands.map { it::class },
         )
         val replacement = surface.domainCommands[0] as PlaybackControllerDomainCommand.PlayQueue
         assertEquals(listOf(song, song), replacement.entries.map(PlaybackQueueSeed::song))
         assertEquals(1, replacement.startIndex)
+        val quality = surface.domainCommands.last() as PlaybackControllerDomainCommand.RequestPlaybackQuality
+        assertEquals(entries[1].occurrenceId, quality.occurrenceId)
+        assertEquals(AudioQuality.HiRes, quality.requestedQuality)
     }
 
     @Test

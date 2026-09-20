@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.playback
 
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 
 internal data class PlaybackControllerTiming(
@@ -57,7 +58,11 @@ internal fun mergePlaybackControllerState(
         hasNext = if (timing.connected) timing.hasNext else previous.hasNext,
         qualityInfo = currentEntry?.let { entry ->
             if (entry.requiresRemoteSourceResolution()) {
-                PlaybackQualityInfo.forResolvedPlayback(entry.song, structural?.resolvedPlaybackQuality)
+                PlaybackQualityInfo.forResolvedPlayback(
+                    song = entry.song,
+                    resolvedQuality = structural?.resolvedPlaybackQuality,
+                    manualSwitchSupported = structural?.qualitySwitchAvailable == true,
+                )
             } else {
                 PlaybackQualityInfo.forSong(entry.song)
             }
@@ -98,6 +103,10 @@ internal sealed interface PlaybackControllerDomainCommand {
     data class RemoveOccurrence(val occurrenceId: PlaybackQueueEntryId) : PlaybackControllerDomainCommand
     data object ClearQueue : PlaybackControllerDomainCommand
     data class SetPlaybackMode(val mode: PlaybackMode) : PlaybackControllerDomainCommand
+    data class RequestPlaybackQuality(
+        val occurrenceId: PlaybackQueueEntryId,
+        val requestedQuality: AudioQuality,
+    ) : PlaybackControllerDomainCommand
 }
 
 internal interface PlaybackControllerCommandSurface {
@@ -199,6 +208,11 @@ internal class PlaybackControllerCommandRouter(
 
     fun setPlaybackMode(mode: PlaybackMode) {
         custom(PlaybackControllerDomainCommand.SetPlaybackMode(mode))
+    }
+
+    fun requestPlaybackQuality(occurrenceId: PlaybackQueueEntryId, requestedQuality: AudioQuality) {
+        if (requestedQuality !in AudioQuality.providerRequestable) return
+        custom(PlaybackControllerDomainCommand.RequestPlaybackQuality(occurrenceId, requestedQuality))
     }
 
     fun cyclePlaybackMode() {

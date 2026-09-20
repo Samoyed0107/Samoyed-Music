@@ -118,8 +118,14 @@ data class PlaybackQualityInfo(
     companion object {
         fun forSong(song: Song): PlaybackQualityInfo = forCurrentQuality(song, song.quality)
 
-        fun forResolvedPlayback(song: Song, resolvedQuality: AudioQuality?): PlaybackQualityInfo =
-            forCurrentQuality(song, resolvedQuality ?: AudioQuality.Unknown)
+        fun forResolvedPlayback(
+            song: Song,
+            resolvedQuality: AudioQuality?,
+            manualSwitchSupported: Boolean = false,
+        ): PlaybackQualityInfo =
+            forCurrentQuality(song, resolvedQuality ?: AudioQuality.Unknown).copy(
+                manualSwitchSupported = manualSwitchSupported,
+            )
 
         private fun forCurrentQuality(song: Song, currentQuality: AudioQuality): PlaybackQualityInfo = PlaybackQualityInfo(
             currentQuality = currentQuality,

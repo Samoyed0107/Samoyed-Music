@@ -55,6 +55,7 @@ import com.wenking.samoyedmusic.feature.account.session.toAccountSessionState
 import com.wenking.samoyedmusic.feature.player.CanonicalMiniPlayer
 import com.wenking.samoyedmusic.feature.player.PlayerLyrics
 import com.wenking.samoyedmusic.feature.player.PlayerQualityInformationSurface
+import com.wenking.samoyedmusic.feature.player.PlayerQualitySelectorContext
 import com.wenking.samoyedmusic.feature.entitydetail.FakeVideoPlaybackController
 import com.wenking.samoyedmusic.feature.favorite.FakeFavoritesData
 import com.wenking.samoyedmusic.feature.player.queue.PlaybackQueueOverlay
@@ -87,7 +88,6 @@ import com.wenking.samoyedmusic.feature.localmusic.Stage1ExternalLocalLibrarySta
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.localTrackSongActionRequest
 import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
-import com.wenking.samoyedmusic.playback.PlaybackQualityInfo
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlayerController
@@ -267,7 +267,7 @@ fun SamoyedMusicApp(
     var activeSongActionRequest by remember { mutableStateOf<SongActionRequest?>(null) }
     var activePlayerMoreRequest by remember { mutableStateOf<SongActionRequest?>(null) }
     var activeSongInformation by remember { mutableStateOf<SongInformation?>(null) }
-    var activeQualityInformation by remember { mutableStateOf<PlaybackQualityInfo?>(null) }
+    var activeQualityInformation by remember { mutableStateOf<PlayerQualitySelectorContext?>(null) }
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
     val playlistLibrary = remember { defaultStage1PlaylistLibraryState() }
     val playlistAddCoordinator = remember { PlaylistAddCoordinator(playlistLibrary) }
@@ -461,7 +461,14 @@ fun SamoyedMusicApp(
                     onAction = { action ->
                         activePlayerMoreRequest = null
                         if (action.id == SongActionId.Quality) {
-                            activeQualityInformation = playerController.state.qualityInfo
+                            val playbackState = playerController.state
+                            val occurrenceId = playbackState.currentOccurrence?.occurrenceId
+                            val qualityInfo = playbackState.qualityInfo
+                            activeQualityInformation = if (occurrenceId != null && qualityInfo != null) {
+                                PlayerQualitySelectorContext(occurrenceId, qualityInfo)
+                            } else {
+                                null
+                            }
                         } else {
                             dispatchSongAction(
                                 action = action,
@@ -546,9 +553,13 @@ fun SamoyedMusicApp(
                 )
             }
 
-            activeQualityInformation?.let { qualityInfo ->
+            activeQualityInformation?.let { qualityContext ->
                 PlayerQualityInformationSurface(
-                    qualityInfo = qualityInfo,
+                    context = qualityContext,
+                    onQualityRequested = { quality ->
+                        playerController.requestPlaybackQuality(qualityContext.occurrenceId, quality)
+                        activeQualityInformation = null
+                    },
                     onDismiss = { activeQualityInformation = null },
                 )
             }

@@ -21,6 +21,24 @@ internal sealed interface RemotePlaybackSourceState {
     data class Failed(val failure: RemotePlaybackSourceFailure) : RemotePlaybackSourceState
 }
 
+internal data class OccurrencePlaybackQualityOverride(
+    val occurrenceId: PlaybackQueueEntryId,
+    val requestedQuality: AudioQuality,
+) {
+    init {
+        require(requestedQuality in AudioQuality.providerRequestable) {
+            "Occurrence playback quality override must be provider-requestable"
+        }
+    }
+}
+
+internal data class RemotePlaybackQualitySwitchCandidate(
+    val occurrenceId: PlaybackQueueEntryId,
+    val attemptId: Long,
+    val requestedQuality: AudioQuality,
+    val source: RemotePlayableSource,
+)
+
 internal class RemotePlaybackSourceStateMachine(
     private val scope: CoroutineScope,
     private val repository: RemotePlaybackSourceRepository,
@@ -36,8 +54,16 @@ internal class RemotePlaybackSourceStateMachine(
         val job: Job,
     )
 
+    private data class PendingQualitySwitch(
+        val attemptId: Long,
+        val requestedQuality: AudioQuality,
+        var candidate: RemotePlaybackQualitySwitchCandidate? = null,
+    )
+
     private val sourceSlots = mutableMapOf<PlaybackQueueEntryId, SourceSlot>()
     private val activeJobs = mutableMapOf<PlaybackQueueEntryId, ActiveJob>()
+    private val occurrenceOverrides = mutableMapOf<PlaybackQueueEntryId, OccurrencePlaybackQualityOverride>()
+    private val pendingQualitySwitches = mutableMapOf<PlaybackQueueEntryId, PendingQualitySwitch>()
     private var queueByOccurrence = emptyMap<PlaybackQueueEntryId, PlaybackQueueEntry>()
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
     private var stateObserver: (() -> Unit)? = null
@@ -59,6 +85,7 @@ internal class RemotePlaybackSourceStateMachine(
         }
 
         if (previousCurrent != null && previousCurrent != nextCurrent) {
+            clearOccurrenceOverrideAndPendingSwitch(previousCurrent)
             val previousEntry = nextQueue[previousCurrent]
             if (previousEntry != null && previousEntry.requiresRemoteSourceResolution()) {
                 abandonResolving(previousCurrent)
@@ -95,10 +122,77 @@ internal class RemotePlaybackSourceStateMachine(
 
     fun attemptIdFor(occurrenceId: PlaybackQueueEntryId): Long? = sourceSlots[occurrenceId]?.lastAttemptId
 
+    fun overrideFor(occurrenceId: PlaybackQueueEntryId): OccurrencePlaybackQualityOverride? =
+        occurrenceOverrides[occurrenceId]
+
+    fun effectiveRequestedQualityFor(occurrenceId: PlaybackQueueEntryId): AudioQuality =
+        occurrenceOverrides[occurrenceId]?.requestedQuality ?: requestedQualityProvider()
+
+    fun pendingQualitySwitchCandidateFor(
+        occurrenceId: PlaybackQueueEntryId,
+    ): RemotePlaybackQualitySwitchCandidate? = pendingQualitySwitches[occurrenceId]?.candidate
+
+    fun requestQualitySwitch(occurrenceId: PlaybackQueueEntryId, requestedQuality: AudioQuality): Boolean {
+        if (requestedQuality !in AudioQuality.providerRequestable || occurrenceId != currentOccurrenceId) return false
+        val entry = queueByOccurrence[occurrenceId]
+            ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
+            ?: return false
+        val slot = sourceSlots[occurrenceId] ?: return false
+        if (slot.state !is RemotePlaybackSourceState.Resolved) return false
+        val request = requestFor(entry, requestedQuality) ?: return false
+
+        val attemptId = slot.lastAttemptId + 1L
+        slot.lastAttemptId = attemptId
+        activeJobs.remove(occurrenceId)?.job?.cancel()
+        pendingQualitySwitches[occurrenceId] = PendingQualitySwitch(attemptId, requestedQuality)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val result = try {
+                repository.resolve(request)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.Unknown())
+            }
+            acceptQualitySwitchResult(occurrenceId, attemptId, result)
+            val active = activeJobs[occurrenceId]
+            if (active?.attemptId == attemptId) activeJobs.remove(occurrenceId)
+        }
+        activeJobs[occurrenceId] = ActiveJob(attemptId, job)
+        job.start()
+        return true
+    }
+
+    fun commitQualitySwitch(occurrenceId: PlaybackQueueEntryId, attemptId: Long): Boolean {
+        if (occurrenceId != currentOccurrenceId) return false
+        val entry = queueByOccurrence[occurrenceId]
+            ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
+            ?: return false
+        val slot = sourceSlots[entry.occurrenceId] ?: return false
+        if (slot.state !is RemotePlaybackSourceState.Resolved) return false
+        val pending = pendingQualitySwitches[occurrenceId]?.takeIf { it.attemptId == attemptId } ?: return false
+        val candidate = pending.candidate ?: return false
+        slot.state = RemotePlaybackSourceState.Resolved(candidate.source)
+        occurrenceOverrides[occurrenceId] = OccurrencePlaybackQualityOverride(occurrenceId, pending.requestedQuality)
+        pendingQualitySwitches.remove(occurrenceId)
+        return true
+    }
+
+    fun rollbackQualitySwitch(occurrenceId: PlaybackQueueEntryId, attemptId: Long): Boolean {
+        val pending = pendingQualitySwitches[occurrenceId]?.takeIf { it.attemptId == attemptId } ?: return false
+        pendingQualitySwitches.remove(occurrenceId)
+        activeJobs[occurrenceId]?.takeIf { it.attemptId == pending.attemptId }?.let { active ->
+            activeJobs.remove(occurrenceId)
+            active.job.cancel()
+        }
+        return true
+    }
+
     fun release() {
         activeJobs.values.forEach { it.job.cancel() }
         activeJobs.clear()
         sourceSlots.clear()
+        occurrenceOverrides.clear()
+        pendingQualitySwitches.clear()
         queueByOccurrence = emptyMap()
         currentOccurrenceId = null
         stateObserver = null
@@ -113,21 +207,13 @@ internal class RemotePlaybackSourceStateMachine(
 
         val attemptId = slot.lastAttemptId + 1L
         slot.lastAttemptId = attemptId
-        val catalogRef = RemoteCatalogRef.parseCanonicalId(entry.song.id)
-            ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Song }
-        if (catalogRef == null) {
+        val request = requestFor(entry, effectiveRequestedQualityFor(occurrenceId))
+        if (request == null) {
             slot.state = RemotePlaybackSourceState.Failed(
                 RemotePlaybackSourceFailure.InvalidSource("Malformed canonical remote song identity."),
             )
             return true
         }
-
-        val request = RemotePlaybackSourceRequest(
-            catalogRef = catalogRef,
-            fileHash = entry.song.hash,
-            playbackAccess = entry.song.playbackAccess,
-            requestedQuality = requestedQualityProvider(),
-        )
         slot.state = RemotePlaybackSourceState.Resolving(attemptId)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val result = try {
@@ -163,6 +249,36 @@ internal class RemotePlaybackSourceStateMachine(
         stateObserver?.invoke()
     }
 
+    private fun acceptQualitySwitchResult(
+        occurrenceId: PlaybackQueueEntryId,
+        attemptId: Long,
+        result: RemotePlaybackSourceResult,
+    ) {
+        val entry = queueByOccurrence[occurrenceId] ?: return
+        val slot = sourceSlots[occurrenceId] ?: return
+        val pending = pendingQualitySwitches[occurrenceId] ?: return
+        if (
+            !entry.requiresRemoteSourceResolution() ||
+            currentOccurrenceId != occurrenceId ||
+            slot.state !is RemotePlaybackSourceState.Resolved ||
+            pending.attemptId != attemptId ||
+            slot.lastAttemptId != attemptId
+        ) return
+
+        when (result) {
+            is RemotePlaybackSourceResult.Success -> {
+                pending.candidate = RemotePlaybackQualitySwitchCandidate(
+                    occurrenceId = occurrenceId,
+                    attemptId = attemptId,
+                    requestedQuality = pending.requestedQuality,
+                    source = result.source,
+                )
+            }
+            is RemotePlaybackSourceResult.Failure -> pendingQualitySwitches.remove(occurrenceId)
+        }
+        stateObserver?.invoke()
+    }
+
     private fun abandonResolving(occurrenceId: PlaybackQueueEntryId) {
         val slot = sourceSlots[occurrenceId] ?: return
         if (slot.state !is RemotePlaybackSourceState.Resolving) return
@@ -173,6 +289,29 @@ internal class RemotePlaybackSourceStateMachine(
     private fun removeSlot(occurrenceId: PlaybackQueueEntryId) {
         activeJobs.remove(occurrenceId)?.job?.cancel()
         sourceSlots.remove(occurrenceId)
+        occurrenceOverrides.remove(occurrenceId)
+        pendingQualitySwitches.remove(occurrenceId)
+    }
+
+    private fun clearOccurrenceOverrideAndPendingSwitch(occurrenceId: PlaybackQueueEntryId) {
+        occurrenceOverrides.remove(occurrenceId)
+        val pending = pendingQualitySwitches.remove(occurrenceId) ?: return
+        activeJobs[occurrenceId]?.takeIf { it.attemptId == pending.attemptId }?.let { active ->
+            activeJobs.remove(occurrenceId)
+            active.job.cancel()
+        }
+    }
+
+    private fun requestFor(entry: PlaybackQueueEntry, requestedQuality: AudioQuality): RemotePlaybackSourceRequest? {
+        val catalogRef = RemoteCatalogRef.parseCanonicalId(entry.song.id)
+            ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Song }
+            ?: return null
+        return RemotePlaybackSourceRequest(
+            catalogRef = catalogRef,
+            fileHash = entry.song.hash,
+            playbackAccess = entry.song.playbackAccess,
+            requestedQuality = requestedQuality,
+        )
     }
 }
 

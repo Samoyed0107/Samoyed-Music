@@ -23,19 +23,28 @@ import java.util.IdentityHashMap
 
 private const val DEFERRED_REMOTE_MARKER =
     "com.wenking.samoyedmusic.playback.DEFERRED_REMOTE_SOURCE"
+private const val DEFERRED_REMOTE_GENERATION =
+    "com.wenking.samoyedmusic.playback.DEFERRED_REMOTE_GENERATION"
 
-internal fun MediaItem.Builder.markAsDeferredRemote(): MediaItem.Builder =
+internal fun MediaItem.Builder.markAsDeferredRemote(generation: Long = 0L): MediaItem.Builder =
     setRequestMetadata(
         MediaItem.RequestMetadata.Builder()
-            .setExtras(Bundle().apply { putBoolean(DEFERRED_REMOTE_MARKER, true) })
+            .setExtras(Bundle().apply {
+                putBoolean(DEFERRED_REMOTE_MARKER, true)
+                putLong(DEFERRED_REMOTE_GENERATION, generation)
+            })
             .build(),
     )
 
 internal fun MediaItem.isDeferredRemote(): Boolean =
     requestMetadata.extras?.getBoolean(DEFERRED_REMOTE_MARKER, false) == true
 
+internal fun MediaItem.deferredRemoteGeneration(): Long =
+    requestMetadata.extras?.getLong(DEFERRED_REMOTE_GENERATION, 0L) ?: 0L
+
 internal interface DeferredRemoteMediaSourceHandle {
     val occurrenceId: PlaybackQueueEntryId
+    val generation: Long get() = 0L
 
     fun materialize(source: RemotePlayableSource): Boolean
 
@@ -47,10 +56,16 @@ internal interface DeferredRemoteMediaSourceHandle {
  * [ServicePlaybackCoordinator].
  */
 internal class DeferredRemoteMediaSourceRegistry {
+    private data class AcceptedDelivery(
+        val generation: Long,
+        val source: RemotePlayableSource,
+    )
+
     private val lock = Any()
     private val activeOccurrences = mutableSetOf<PlaybackQueueEntryId>()
+    private val activeGenerations = mutableMapOf<PlaybackQueueEntryId, Long>()
     private val handles = mutableMapOf<PlaybackQueueEntryId, DeferredRemoteMediaSourceHandle>()
-    private val acceptedDeliveries = mutableMapOf<PlaybackQueueEntryId, RemotePlayableSource>()
+    private val acceptedDeliveries = mutableMapOf<PlaybackQueueEntryId, AcceptedDelivery>()
     private var released = false
 
     fun reconcile(entries: List<PlaybackQueueEntry>) {
@@ -65,6 +80,8 @@ internal class DeferredRemoteMediaSourceRegistry {
             if (released) return
             activeOccurrences.clear()
             activeOccurrences += nextActive
+            activeGenerations.keys.retainAll(nextActive)
+            nextActive.forEach { occurrenceId -> activeGenerations.putIfAbsent(occurrenceId, 0L) }
             acceptedDeliveries.keys.retainAll(nextActive)
             handles.forEach { (occurrenceId, handle) ->
                 if (occurrenceId !in nextActive) invalidatedHandles += handle
@@ -73,7 +90,9 @@ internal class DeferredRemoteMediaSourceRegistry {
             nextActive.forEach { occurrenceId ->
                 val handle = handles[occurrenceId]
                 val accepted = acceptedDeliveries[occurrenceId]
-                if (handle != null && accepted != null) deliveries += handle to accepted
+                if (handle != null && accepted != null && handle.generation == accepted.generation) {
+                    deliveries += handle to accepted.source
+                }
             }
         }
         invalidatedHandles.forEach(DeferredRemoteMediaSourceHandle::invalidate)
@@ -88,10 +107,15 @@ internal class DeferredRemoteMediaSourceRegistry {
                 replaced = handle
                 return@synchronized
             }
-            replaced = handles.put(handle.occurrenceId, handle)?.takeUnless { it === handle }
-            if (handle.occurrenceId in activeOccurrences) {
-                accepted = acceptedDeliveries[handle.occurrenceId]
+            val activeGeneration = activeGenerations[handle.occurrenceId]
+            if (handle.occurrenceId !in activeOccurrences || activeGeneration != handle.generation) {
+                replaced = handle
+                return@synchronized
             }
+            replaced = handles.put(handle.occurrenceId, handle)?.takeUnless { it === handle }
+            accepted = acceptedDeliveries[handle.occurrenceId]
+                ?.takeIf { it.generation == handle.generation }
+                ?.source
         }
         replaced?.invalidate()
         accepted?.let(handle::materialize)
@@ -106,17 +130,48 @@ internal class DeferredRemoteMediaSourceRegistry {
     }
 
     fun materialize(occurrenceId: PlaybackQueueEntryId, source: RemotePlayableSource): Boolean {
+        val generation = synchronized(lock) { activeGenerations[occurrenceId] } ?: return false
+        return materialize(occurrenceId, generation, source)
+    }
+
+    fun materialize(
+        occurrenceId: PlaybackQueueEntryId,
+        generation: Long,
+        source: RemotePlayableSource,
+    ): Boolean {
         val handle: DeferredRemoteMediaSourceHandle?
         synchronized(lock) {
-            if (released || occurrenceId !in activeOccurrences) return false
+            if (
+                released ||
+                occurrenceId !in activeOccurrences ||
+                activeGenerations[occurrenceId] != generation
+            ) return false
             val existing = acceptedDeliveries[occurrenceId]
-            if (existing != null && existing != source) return false
-            if (existing == null) acceptedDeliveries[occurrenceId] = source
-            handle = handles[occurrenceId]
+            if (existing != null && (existing.generation != generation || existing.source != source)) return false
+            if (existing == null) acceptedDeliveries[occurrenceId] = AcceptedDelivery(generation, source)
+            handle = handles[occurrenceId]?.takeIf { it.generation == generation }
         }
         handle?.materialize(source)
         return true
     }
+
+    fun resetGeneration(occurrenceId: PlaybackQueueEntryId, generation: Long): Long? {
+        require(generation >= 0L) { "Deferred remote generation must be non-negative" }
+        var invalidated: DeferredRemoteMediaSourceHandle? = null
+        var previousGeneration: Long? = null
+        synchronized(lock) {
+            if (released || occurrenceId !in activeOccurrences) return null
+            previousGeneration = activeGenerations[occurrenceId] ?: 0L
+            activeGenerations[occurrenceId] = generation
+            acceptedDeliveries.remove(occurrenceId)
+            invalidated = handles.remove(occurrenceId)
+        }
+        invalidated?.invalidate()
+        return previousGeneration
+    }
+
+    fun generationFor(occurrenceId: PlaybackQueueEntryId): Long? =
+        synchronized(lock) { activeGenerations[occurrenceId] }
 
     fun release() {
         val invalidatedHandles: List<DeferredRemoteMediaSourceHandle>
@@ -127,6 +182,7 @@ internal class DeferredRemoteMediaSourceRegistry {
             handles.clear()
             acceptedDeliveries.clear()
             activeOccurrences.clear()
+            activeGenerations.clear()
         }
         invalidatedHandles.forEach(DeferredRemoteMediaSourceHandle::invalidate)
     }
@@ -154,6 +210,7 @@ internal class DeferredRemoteMediaSourceFactory(
         val occurrenceId = PlaybackQueueEntryId(mediaItem.mediaId)
         return DeferredRemoteMediaSource(
             occurrenceId = occurrenceId,
+            generation = mediaItem.deferredRemoteGeneration(),
             originalMediaItem = mediaItem,
             childFactory = delegate,
             registry = registry,
@@ -168,6 +225,7 @@ internal class DeferredRemoteMediaSourceFactory(
 @UnstableApi
 internal class DeferredRemoteMediaSource private constructor(
     override val occurrenceId: PlaybackQueueEntryId,
+    override val generation: Long,
     private val registry: DeferredRemoteMediaSourceRegistry,
     private val deferredChild: DeferredChildMediaSource,
     private val maskingSource: MaskingMediaSource = MaskingMediaSource(deferredChild, false),
@@ -176,11 +234,13 @@ internal class DeferredRemoteMediaSource private constructor(
 
     constructor(
         occurrenceId: PlaybackQueueEntryId,
+        generation: Long = 0L,
         originalMediaItem: MediaItem,
         childFactory: MediaSource.Factory,
         registry: DeferredRemoteMediaSourceRegistry,
     ) : this(
         occurrenceId = occurrenceId,
+        generation = generation,
         registry = registry,
         deferredChild = DeferredChildMediaSource(originalMediaItem, childFactory),
     )

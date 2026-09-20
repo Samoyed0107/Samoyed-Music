@@ -575,7 +575,7 @@ class RemotePlaybackSourceStateMachineTest {
     }
 
     @Test
-    fun `R1 introduces no song id quality override or manual switching owner`() {
+    fun `R2 keeps override occurrence keyed while durable global preference stays song independent`() {
         val source = java.io.File(
             "src/main/java/com/wenking/samoyedmusic/playback/RemotePlaybackSourceStateMachine.kt",
         ).readText()
@@ -583,11 +583,10 @@ class RemotePlaybackSourceStateMachineTest {
             "src/main/java/com/wenking/samoyedmusic/playback/GlobalPlaybackQualityPreference.kt",
         ).readText()
 
-        listOf(source, preferenceSource).forEach { text ->
-            assertFalse(text.contains("OccurrencePlaybackQualityOverride"))
-            assertFalse(text.contains("Map<SongId"))
-            assertFalse(text.contains("manualSwitch"))
-        }
+        assertTrue(source.contains("OccurrencePlaybackQualityOverride"))
+        assertTrue(source.contains("occurrenceId: PlaybackQueueEntryId"))
+        assertFalse(source.contains("Map<SongId"))
+        assertFalse(preferenceSource.contains("OccurrencePlaybackQualityOverride"))
         assertFalse(preferenceSource.contains("Song.id"))
     }
 

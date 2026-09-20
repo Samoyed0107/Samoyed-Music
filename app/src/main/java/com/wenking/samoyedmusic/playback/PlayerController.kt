@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 
 interface PlayerController {
@@ -29,6 +30,7 @@ interface PlayerController {
     fun onCurrentItemEnded()
     fun setPlaybackMode(mode: PlaybackMode)
     fun cyclePlaybackMode()
+    fun requestPlaybackQuality(occurrenceId: PlaybackQueueEntryId, requestedQuality: AudioQuality)
 }
 
 @Stable
@@ -230,6 +232,8 @@ class FakePlayerController(
             },
         )
     }
+
+    override fun requestPlaybackQuality(occurrenceId: PlaybackQueueEntryId, requestedQuality: AudioQuality) = Unit
 
     private fun decisionFor(command: PlaybackTraversalCommand): PlaybackTraversalDecision.Play? =
         traversalSession.decide(command, state.playbackMode, state.queueEntries, state.currentOccurrence?.occurrenceId)
