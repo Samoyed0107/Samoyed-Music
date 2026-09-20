@@ -230,6 +230,42 @@ class SongActionContractTest {
     }
 
     @Test
+    fun remoteSongInformation_onlyPublishesPositiveQualityEvidence() {
+        listOf(AudioQuality.Standard, AudioQuality.Unknown).forEach { quality ->
+            val information = remoteSongInformation(song.copy(quality = quality))
+
+            assertFalse(information.fields.any { it.id == SongInformationFieldId.Quality })
+        }
+
+        mapOf(
+            AudioQuality.HighQuality to "HQ",
+            AudioQuality.SuperQuality to "SQ",
+            AudioQuality.HiRes to "Hi-Res",
+        ).forEach { (quality, expectedLabel) ->
+            val information = remoteSongInformation(song.copy(quality = quality))
+            val qualityField = information.fields.single { it.id == SongInformationFieldId.Quality }
+
+            assertEquals(expectedLabel, qualityField.value)
+        }
+    }
+
+    @Test
+    fun localSongInformation_preservesManagedDownloadStandardAndImportedLocalUnknown() {
+        fun qualityLabel(quality: AudioQuality, origin: SongMediaOrigin): String = localSongInformation(
+            song = song.copy(quality = quality),
+            origin = origin,
+            album = song.album,
+            format = "MP3",
+            fileSize = null,
+            addedOrDownloaded = null,
+            localPath = "Music/test.mp3",
+        ).fields.single { it.id == SongInformationFieldId.Quality }.value
+
+        assertEquals("标准", qualityLabel(AudioQuality.Standard, SongMediaOrigin.ManagedDownload))
+        assertEquals("未知", qualityLabel(AudioQuality.Unknown, SongMediaOrigin.LocalFile))
+    }
+
+    @Test
     fun playbackAccessDoesNotEraseSeparateStructuralDownloadRequestability() {
         val canonical = song.copy(
             id = RemoteCatalogRef(

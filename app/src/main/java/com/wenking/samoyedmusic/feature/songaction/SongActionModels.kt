@@ -418,7 +418,9 @@ fun remoteSongInformation(song: Song): SongInformation = SongInformation(
         song.durationMs?.let {
             add(SongInformationField(SongInformationFieldId.Duration, "时长", formatSongDuration(it)))
         }
-        add(SongInformationField(SongInformationFieldId.Quality, "音质", song.quality.informationLabel()))
+        if (song.quality != AudioQuality.Standard && song.quality != AudioQuality.Unknown) {
+            add(SongInformationField(SongInformationFieldId.Quality, "音质", song.quality.informationLabel()))
+        }
     },
 )
 

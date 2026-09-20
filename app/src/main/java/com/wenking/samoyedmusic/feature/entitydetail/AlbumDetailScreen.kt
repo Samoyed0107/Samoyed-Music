@@ -169,7 +169,11 @@ fun AlbumDetailScreen(
                         },
                         metadata = {
                             LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                            LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                            LibraryQualityCell(
+                                song.quality,
+                                Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                showStandard = false,
+                            )
                             LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                         },
                     )

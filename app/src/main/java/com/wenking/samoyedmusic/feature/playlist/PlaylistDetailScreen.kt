@@ -335,7 +335,11 @@ fun PlaylistDetailScreen(
                                         color = KcpTheme.colors.textSecondary,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
-                                    LibraryQualityCell(track.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                                    LibraryQualityCell(
+                                        track.quality,
+                                        Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                        showStandard = detail.playlist.origin != PlaylistOrigin.RemoteCatalog,
+                                    )
                                     LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                                 },
                             )

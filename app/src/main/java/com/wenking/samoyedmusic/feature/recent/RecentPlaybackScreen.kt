@@ -439,6 +439,7 @@ private fun LazyListScope.recentSongRows(
                                 LibraryQualityCell(
                                     entry.song.quality,
                                     Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                    showStandard = false,
                                 )
                             }
                             LibraryMetadataCell(
