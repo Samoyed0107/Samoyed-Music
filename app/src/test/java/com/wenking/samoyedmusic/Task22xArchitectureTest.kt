@@ -208,9 +208,10 @@ class Task22xArchitectureTest {
     @Test
     fun everyNormalCanonicalSongRowCallerUsesTheSharedMvResolver() {
         listOf(
-            "DiscoverScreen.kt",
+            "DiscoverCollectionScreen.kt",
             "FavoritesScreen.kt",
             "RecentPlaybackScreen.kt",
+            "ListeningRankScreen.kt",
             "ArtistDetailScreen.kt",
             "AlbumDetailScreen.kt",
             "PlaylistDetailScreen.kt",
@@ -226,6 +227,15 @@ class Task22xArchitectureTest {
             1,
             Regex("fun videoForSong\\(").findAll(source("FakeEntityDetailCatalog.kt")).count(),
         )
+    }
+
+    @Test
+    fun discoverLandingIsExcludedOnlyBecauseItsCurrentTodaySongRowPathIsAbsent() {
+        val discover = source("DiscoverScreen.kt")
+
+        assertFalse(discover.contains("TodayRecommendations"))
+        assertFalse(discover.contains("RecommendedSongRow"))
+        assertFalse(discover.contains("FakeEntityDetailCatalog.videoForSong"))
     }
 
     private data class SourceSpan(

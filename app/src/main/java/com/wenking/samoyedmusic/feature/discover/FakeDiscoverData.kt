@@ -50,13 +50,15 @@ enum class DiscoverArtworkStyle {
 }
 
 object FakeDiscoverData {
+    // Legacy Stage-1 compatibility fixture only. Production Discover landing Hero
+    // is owned by DiscoverEditorialContent and must not read this list.
     val heroRecommendations = listOf(
         HeroRecommendation(
-            id = "hero-coast",
-            category = "歌单推荐",
-            title = "海风与日落漫游指南",
-            subtitle = "在温柔的旋律里，找回松弛的自己",
-            artworkStyle = DiscoverArtworkStyle.Coast,
+            id = "hero-legacy-playlist",
+            category = "歌单演示",
+            title = "旧版歌单占位",
+            subtitle = "仅供 Stage-1 兼容测试",
+            artworkStyle = DiscoverArtworkStyle.Greenhouse,
             target = DiscoverTarget.PlaylistRecommendations,
         ),
         HeroRecommendation(

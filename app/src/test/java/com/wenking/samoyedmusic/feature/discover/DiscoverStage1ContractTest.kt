@@ -149,36 +149,15 @@ class DiscoverStage1ContractTest {
     }
 
     @Test
-    fun discoverLandingRecommendationsCloseThroughMinimalSharedRoutes() {
+    fun discoverLandingHero_closesOnlyThroughCanonicalPlaylistRecommendationRoute() {
+        val hero = DiscoverEditorialContent.playlistHero
+
+        assertEquals(DiscoverTarget.PlaylistRecommendations, hero.target)
         assertEquals(
-            listOf(
-                DiscoverTarget.PlaylistRecommendations,
-                DiscoverTarget.AlbumRecommendations,
-                DiscoverTarget.NewSongRecommendations,
-            ),
-            FakeDiscoverData.heroRecommendations.map(HeroRecommendation::target),
+            AppDestination.DiscoverPlaylistRecommendations,
+            AppDestination.fromRoute("discover/recommend/playlists"),
         )
-        assertTrue(FakeDiscoverData.playlistRecommendations.isNotEmpty())
-        FakeDiscoverData.playlistRecommendations.forEach { playlist ->
-            assertEquals(PlaylistWriteOwnership.ReadOnly, playlist.writeOwnership)
-            assertNotNull(FakePlaylistDetailData.detail(playlist.id))
-            assertEquals(
-                AppDestination.PlaylistDetail,
-                AppDestination.fromRoute(AppDestination.PlaylistDetail.routeFor(playlist.id)),
-            )
-        }
-        assertTrue(FakeDiscoverData.albumRecommendations.isNotEmpty())
-        FakeDiscoverData.albumRecommendations.forEach { album ->
-            assertNotNull(FakeEntityDetailCatalog.album(album.id))
-            assertEquals(
-                AppDestination.AlbumDetail,
-                AppDestination.fromRoute(AppDestination.AlbumDetail.routeFor(album.id)),
-            )
-        }
-        assertEquals(
-            AppDestination.DiscoverNewSongRecommendations,
-            AppDestination.fromRoute("discover/recommend/new-songs"),
-        )
+        assertEquals("打开歌单推荐", heroActionContentDescription(hero.target, hero.title))
     }
 
     @Test
