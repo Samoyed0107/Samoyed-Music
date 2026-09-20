@@ -8,6 +8,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import java.io.File
 import java.net.URI
 
@@ -100,6 +101,7 @@ internal fun MediaItemDescriptor.toMediaItem(): MediaItem {
 internal data class PlaybackEngineSnapshot(
     val queueEntries: List<PlaybackQueueEntry> = emptyList(),
     val currentQueueIndex: Int = -1,
+    val resolvedPlaybackQuality: AudioQuality? = null,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
@@ -660,6 +662,7 @@ internal class ServicePlaybackCoordinator(
         val index = currentQueueIndex()
         val currentId = currentOccurrenceId?.takeIf { index >= 0 }
         val remoteSourceState = currentId?.let { remoteSourceStateMachine?.stateFor(it) }
+        val resolvedPlaybackQuality = (remoteSourceState as? RemotePlaybackSourceState.Resolved)?.source?.resolvedQuality
         val remoteSourceError = remoteSourceState.remotePlaybackErrorOrNull()
         val effectiveError = stableError ?: remoteSourceError ?: engine.error
         val phase = when {
@@ -671,6 +674,7 @@ internal class ServicePlaybackCoordinator(
         snapshot = PlaybackEngineSnapshot(
             queueEntries = queueEntries,
             currentQueueIndex = index,
+            resolvedPlaybackQuality = resolvedPlaybackQuality,
             isPlaying = if (remoteSourceState.isRemoteSourcePreparing() || remoteSourceError != null) false else engine.isPlaying,
             positionMs = engine.positionMs.nonNegativeTime(),
             durationMs = engine.durationMs.nonNegativeTime(),

@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -78,6 +79,38 @@ class PlaybackSessionContractTest {
             as PlaybackDomainCommandPayload.PlayQueue
 
         assertEquals(AudioQuality.Unknown, decoded.entries.single().song.quality)
+    }
+
+    @Test
+    fun resolvedPlaybackQualityRoundTripsAsStructuralRuntimeTruthAndNullableUnknownStaysNull() {
+        val song = remoteSong(
+            nativeId = "runtime-quality",
+            hash = "RUNTIME-HASH",
+            title = "Runtime quality",
+            artist = "Samoyed",
+        ).copy(quality = AudioQuality.HiRes)
+        val entry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("runtime-quality-occurrence"),
+            song = song,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+        val snapshot = PlaybackEngineSnapshot(
+            queueEntries = listOf(entry),
+            currentQueueIndex = 0,
+            resolvedPlaybackQuality = AudioQuality.Standard,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+        )
+
+        val resolved = PlaybackSessionBundleCodec.decodeSnapshot(PlaybackSessionBundleCodec.encodeSnapshot(snapshot))
+        val unknown = PlaybackSessionBundleCodec.decodeSnapshot(
+            PlaybackSessionBundleCodec.encodeSnapshot(snapshot.copy(resolvedPlaybackQuality = null)),
+        )
+
+        assertEquals(entry.occurrenceId, resolved?.currentOccurrenceId)
+        assertEquals(AudioQuality.Standard, resolved?.resolvedPlaybackQuality)
+        assertNull(unknown?.resolvedPlaybackQuality)
     }
 
     private fun remoteSong(

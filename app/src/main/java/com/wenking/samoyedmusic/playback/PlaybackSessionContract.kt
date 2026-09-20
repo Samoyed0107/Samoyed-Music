@@ -176,6 +176,7 @@ internal data class PlaybackStructuralSnapshot(
     val queueEntries: List<PlaybackQueueEntry>,
     val currentQueueIndex: Int,
     val currentOccurrenceId: PlaybackQueueEntryId?,
+    val resolvedPlaybackQuality: AudioQuality? = null,
     val playbackMode: PlaybackMode,
     val phase: PlaybackPhase,
     val error: PlaybackError?,
@@ -189,6 +190,7 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_OCCURRENCE_ID = "occurrence_id"
     private const val KEY_MODE = "mode"
     private const val KEY_CURRENT_INDEX = "current_index"
+    private const val KEY_RESOLVED_PLAYBACK_QUALITY = "resolved_playback_quality"
     private const val KEY_PHASE = "phase"
     private const val KEY_ERROR_TYPE = "error_type"
     private const val KEY_ERROR_DETAIL = "error_detail"
@@ -266,6 +268,7 @@ internal object PlaybackSessionBundleCodec {
         putParcelableArrayList(KEY_ENTRIES, ArrayList(snapshot.queueEntries.map(::encodeEntry)))
         putInt(KEY_CURRENT_INDEX, snapshot.currentQueueIndex)
         putString(KEY_OCCURRENCE_ID, snapshot.currentOccurrence?.occurrenceId?.value)
+        snapshot.resolvedPlaybackQuality?.let { putString(KEY_RESOLVED_PLAYBACK_QUALITY, it.name) }
         putString(KEY_MODE, snapshot.playbackMode.name)
         putString(KEY_PHASE, snapshot.phase.name)
         snapshot.error?.let { error ->
@@ -282,6 +285,11 @@ internal object PlaybackSessionBundleCodec {
         if (currentIndex != -1 && currentIndex !in entries.indices) return null
         val occurrence = bundle.getString(KEY_OCCURRENCE_ID)?.let(::PlaybackQueueEntryId)
         if (occurrence != entries.getOrNull(currentIndex)?.occurrenceId) return null
+        val resolvedPlaybackQuality = if (bundle.containsKey(KEY_RESOLVED_PLAYBACK_QUALITY)) {
+            bundle.getString(KEY_RESOLVED_PLAYBACK_QUALITY)
+                ?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
+                ?: return null
+        } else null
         val mode = bundle.getString(KEY_MODE)?.let { name -> PlaybackMode.entries.firstOrNull { it.name == name } }
             ?: return null
         val phase = bundle.getString(KEY_PHASE)?.let { name -> PlaybackPhase.entries.firstOrNull { it.name == name } }
@@ -290,6 +298,7 @@ internal object PlaybackSessionBundleCodec {
             queueEntries = entries,
             currentQueueIndex = currentIndex,
             currentOccurrenceId = occurrence,
+            resolvedPlaybackQuality = resolvedPlaybackQuality,
             playbackMode = mode,
             phase = phase,
             error = decodeError(bundle),

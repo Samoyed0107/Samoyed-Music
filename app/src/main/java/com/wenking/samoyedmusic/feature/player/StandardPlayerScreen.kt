@@ -134,6 +134,7 @@ fun StandardPlayerScreen(
 
                         PlayerMainContent(
                             song = song,
+                            currentQuality = playerState.currentPlaybackQuality ?: AudioQuality.Unknown,
                             artworkSize = artworkSize,
                             lyricsState = lyricsState,
                             playbackPositionMs = playerState.currentPositionMs,
@@ -224,6 +225,7 @@ private fun PlayerHeader(
 @Composable
 private fun PlayerMainContent(
     song: Song,
+    currentQuality: AudioQuality,
     artworkSize: Dp,
     lyricsState: PlayerLyricsLoadState,
     playbackPositionMs: Long,
@@ -244,6 +246,7 @@ private fun PlayerMainContent(
         ) {
             PlayerIdentity(
                 song = song,
+                currentQuality = currentQuality,
                 artworkSize = artworkSize,
                 isNarrow = true,
                 onArtistClick = onArtistClick,
@@ -276,6 +279,7 @@ private fun PlayerMainContent(
         ) {
             PlayerIdentity(
                 song = song,
+                currentQuality = currentQuality,
                 artworkSize = artworkSize,
                 isNarrow = false,
                 onArtistClick = onArtistClick,
@@ -330,6 +334,7 @@ private fun LyricStatusPane(
 @Composable
 private fun PlayerIdentity(
     song: Song,
+    currentQuality: AudioQuality,
     artworkSize: Dp,
     isNarrow: Boolean,
     onArtistClick: (ArtistRef) -> Unit,
@@ -360,7 +365,7 @@ private fun PlayerIdentity(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            QualityBadge(song.quality)
+            QualityBadge(currentQuality)
             if (song.playbackAccess is PlaybackAccess.VipRequired) {
                 PlayerBadge(
                     text = "VIP",

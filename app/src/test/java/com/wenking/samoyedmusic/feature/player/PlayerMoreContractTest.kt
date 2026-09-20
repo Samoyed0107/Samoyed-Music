@@ -252,6 +252,17 @@ class PlayerMoreContractTest {
         assertTrue(sharedSurface.contains("windowWidthPx.toDp() < 600.dp"))
     }
 
+    @Test
+    fun standardAndImmersiveQualityBadgesConsumeSharedPlayerRuntimeQualityProjection() {
+        val standard = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt").readText()
+        val immersive = File("src/main/java/com/wenking/samoyedmusic/feature/player/ImmersiveLyricsScreen.kt").readText()
+
+        listOf(standard, immersive).forEach { source ->
+            assertTrue(source.contains("playerState.currentPlaybackQuality ?: AudioQuality.Unknown"))
+            assertFalse(source.contains("QualityBadge(song.quality)"))
+        }
+    }
+
     private fun playNextHandlers(player: FakePlayerController) = SongActionHandlers(
         onPlayNext = { enqueueSongActionNext(player, it) },
         onToggleFavorite = {},

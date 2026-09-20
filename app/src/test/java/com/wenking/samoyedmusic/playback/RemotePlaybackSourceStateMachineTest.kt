@@ -509,6 +509,91 @@ class RemotePlaybackSourceStateMachineTest {
     }
 
     @Test
+    fun `coordinator snapshot exposes effective provider fallback quality for current occurrence`() = runBlocking {
+        Harness().use { harness ->
+            val coordinator = coordinator(harness.owner)
+            try {
+                val entry = remoteEntry(
+                    occurrence = "fallback-quality",
+                    song = remoteSong("fallback-quality").copy(quality = AudioQuality.HiRes),
+                )
+                assertTrue(coordinator.replaceQueue(listOf(entry), startIndex = 0, playWhenReady = true))
+
+                harness.repository.calls.single().result.complete(
+                    RemotePlaybackSourceResult.Success(
+                        RemotePlayableSource("https://example.test/fallback.mp3", AudioQuality.Standard),
+                    ),
+                )
+                yield()
+
+                assertEquals(AudioQuality.Standard, coordinator.snapshot.resolvedPlaybackQuality)
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
+    @Test
+    fun `coordinator snapshot preserves null when provider cannot prove current quality`() = runBlocking {
+        Harness().use { harness ->
+            val coordinator = coordinator(harness.owner)
+            try {
+                assertTrue(coordinator.replaceQueue(listOf(remoteEntry("unknown-quality")), 0, true))
+                harness.repository.calls.single().result.complete(
+                    RemotePlaybackSourceResult.Success(
+                        RemotePlayableSource("https://example.test/unknown.flac", null),
+                    ),
+                )
+                yield()
+
+                assertNull(coordinator.snapshot.resolvedPlaybackQuality)
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
+    @Test
+    fun `late previous occurrence completion cannot overwrite current snapshot quality`() = runBlocking {
+        Harness(ControlledRemoteRepository(ignoreCancellation = true)).use { harness ->
+            val coordinator = coordinator(harness.owner)
+            try {
+                assertTrue(
+                    coordinator.replaceQueue(
+                        listOf(remoteEntry("first-quality"), remoteEntry("second-quality")),
+                        startIndex = 0,
+                        playWhenReady = true,
+                    ),
+                )
+                val firstCall = harness.repository.calls.single()
+                val secondId = coordinator.snapshot.queueEntries[1].occurrenceId
+                assertTrue(coordinator.playOccurrence(secondId))
+                val secondCall = harness.repository.calls[1]
+
+                secondCall.result.complete(
+                    RemotePlaybackSourceResult.Success(
+                        RemotePlayableSource("https://example.test/current.mp3", AudioQuality.HiRes),
+                    ),
+                )
+                yield()
+                assertEquals(AudioQuality.HiRes, coordinator.snapshot.resolvedPlaybackQuality)
+
+                firstCall.result.complete(
+                    RemotePlaybackSourceResult.Success(
+                        RemotePlayableSource("https://example.test/stale.mp3", AudioQuality.Standard),
+                    ),
+                )
+                yield()
+
+                assertEquals(secondId, coordinator.snapshot.currentOccurrence?.occurrenceId)
+                assertEquals(AudioQuality.HiRes, coordinator.snapshot.resolvedPlaybackQuality)
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
+    @Test
     fun `canonical remote identity parser is round trip safe`() {
         val ref = RemoteCatalogRef(
             provider = RemoteCatalogProvider.Kugou,

@@ -59,6 +59,7 @@ import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -115,6 +116,7 @@ fun ImmersiveLyricsScreen(
                 ) {
                     ImmersiveLyricsHeader(
                         song = song,
+                        currentQuality = playerState.currentPlaybackQuality ?: AudioQuality.Unknown,
                         isCompact = isNarrow || isCompactHeight,
                         onBack = onBack,
                         onDismissPlayer = onDismissPlayer,
@@ -195,6 +197,7 @@ internal fun PlayerLyricsBody(
 @Composable
 private fun ImmersiveLyricsHeader(
     song: Song?,
+    currentQuality: AudioQuality,
     isCompact: Boolean,
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
@@ -230,7 +233,7 @@ private fun ImmersiveLyricsHeader(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        QualityBadge(song.quality)
+                        QualityBadge(currentQuality)
                     }
                     Text(
                         song.artist,

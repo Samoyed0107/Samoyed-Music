@@ -25,7 +25,8 @@ internal fun mergePlaybackControllerState(
         ?.takeIf { it == -1 || it in entries.indices }
         ?: previous.currentQueueIndex.takeIf { it == -1 || it in entries.indices }
         ?: -1
-    val currentSong = entries.getOrNull(currentIndex)?.song
+    val currentEntry = entries.getOrNull(currentIndex)
+    val currentSong = currentEntry?.song
     val duration = timing.durationMs.takeIf { it > 0L }
         ?: currentSong?.durationMs?.coerceAtLeast(0L)
         ?: previous.durationMs.coerceAtLeast(0L)
@@ -54,7 +55,13 @@ internal fun mergePlaybackControllerState(
         playbackError = effectiveError?.takeIf { phase == PlaybackPhase.Error },
         hasPrevious = if (timing.connected) timing.hasPrevious else previous.hasPrevious,
         hasNext = if (timing.connected) timing.hasNext else previous.hasNext,
-        qualityInfo = currentSong?.let(PlaybackQualityInfo::forSong),
+        qualityInfo = currentEntry?.let { entry ->
+            if (entry.requiresRemoteSourceResolution()) {
+                PlaybackQualityInfo.forResolvedPlayback(entry.song, structural?.resolvedPlaybackQuality)
+            } else {
+                PlaybackQualityInfo.forSong(entry.song)
+            }
+        },
     )
 }
 

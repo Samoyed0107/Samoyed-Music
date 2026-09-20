@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.playback
 
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +44,95 @@ class PlaybackConnectionCoreTest {
         assertEquals(2_500L, second.positionMs)
         assertEquals(5_000L, second.bufferedPositionMs)
         assertTrue(second.isPlaying)
+    }
+
+    @Test
+    fun `remote projection uses runtime resolved quality instead of catalog song quality`() {
+        val remoteSong = song.copy(quality = AudioQuality.HiRes)
+        val entry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("resolved-quality"),
+            song = remoteSong,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+        val structural = PlaybackStructuralSnapshot(
+            queueEntries = listOf(entry),
+            currentQueueIndex = 0,
+            currentOccurrenceId = entry.occurrenceId,
+            resolvedPlaybackQuality = AudioQuality.Standard,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+            error = null,
+        )
+
+        val projected = mergePlaybackControllerState(
+            structural = structural,
+            timing = timing(),
+            previous = emptyPlaybackControllerState(),
+        )
+
+        assertEquals(AudioQuality.Standard, projected.currentPlaybackQuality)
+        assertEquals(
+            PlaybackQualityAvailability.Current,
+            projected.qualityInfo?.capabilities?.single { it.quality == AudioQuality.Standard }?.availability,
+        )
+    }
+
+    @Test
+    fun `remote projection keeps unknown runtime quality truthful instead of falling back to song metadata`() {
+        val remoteSong = song.copy(quality = AudioQuality.HiRes)
+        val entry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("unknown-quality"),
+            song = remoteSong,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+        val structural = PlaybackStructuralSnapshot(
+            queueEntries = listOf(entry),
+            currentQueueIndex = 0,
+            currentOccurrenceId = entry.occurrenceId,
+            resolvedPlaybackQuality = null,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+            error = null,
+        )
+
+        val projected = mergePlaybackControllerState(
+            structural = structural,
+            timing = timing(),
+            previous = emptyPlaybackControllerState(),
+        )
+
+        assertEquals(AudioQuality.Unknown, projected.currentPlaybackQuality)
+        assertEquals(AudioQuality.Unknown, projected.qualityInfo?.capabilities?.single()?.quality)
+    }
+
+    @Test
+    fun `non remote projection preserves existing song quality behavior`() {
+        val localSong = song.copy(quality = AudioQuality.HiRes)
+        val entry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("local-quality"),
+            song = localSong,
+            source = PlaybackQueueSource.LocalLibrary,
+            sourceContext = PlaybackSourceContext.LocalMediaLocation("content://media/audio/local-quality"),
+        )
+        val structural = PlaybackStructuralSnapshot(
+            queueEntries = listOf(entry),
+            currentQueueIndex = 0,
+            currentOccurrenceId = entry.occurrenceId,
+            resolvedPlaybackQuality = null,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+            error = null,
+        )
+
+        val projected = mergePlaybackControllerState(
+            structural = structural,
+            timing = timing(),
+            previous = emptyPlaybackControllerState(),
+        )
+
+        assertEquals(AudioQuality.HiRes, projected.currentPlaybackQuality)
     }
 
     @Test

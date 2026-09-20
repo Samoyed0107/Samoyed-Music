@@ -116,9 +116,14 @@ data class PlaybackQualityInfo(
     val manualSwitchSupported: Boolean = false,
 ) {
     companion object {
-        fun forSong(song: Song): PlaybackQualityInfo = PlaybackQualityInfo(
-            currentQuality = song.quality,
-            capabilities = if (song.quality == AudioQuality.Unknown) {
+        fun forSong(song: Song): PlaybackQualityInfo = forCurrentQuality(song, song.quality)
+
+        fun forResolvedPlayback(song: Song, resolvedQuality: AudioQuality?): PlaybackQualityInfo =
+            forCurrentQuality(song, resolvedQuality ?: AudioQuality.Unknown)
+
+        private fun forCurrentQuality(song: Song, currentQuality: AudioQuality): PlaybackQualityInfo = PlaybackQualityInfo(
+            currentQuality = currentQuality,
+            capabilities = if (currentQuality == AudioQuality.Unknown) {
                 listOf(
                     PlaybackQualityCapability(
                         quality = AudioQuality.Unknown,
@@ -129,7 +134,7 @@ data class PlaybackQualityInfo(
                 AudioQuality.providerRequestable.map { quality ->
                     PlaybackQualityCapability(
                         quality = quality,
-                        availability = if (quality == song.quality) {
+                        availability = if (quality == currentQuality) {
                             PlaybackQualityAvailability.Current
                         } else {
                             PlaybackQualityAvailability.Unknown
@@ -170,6 +175,7 @@ data class PlayerUiState(
     val queue: List<Song> get() = queueProjection
     val currentOccurrence: PlaybackQueueEntry? get() = queueEntries.getOrNull(currentQueueIndex)
     val currentSong: Song? get() = currentOccurrence?.song
+    val currentPlaybackQuality: AudioQuality? get() = qualityInfo?.currentQuality
     val currentPositionMs: Long get() = positionMs
     val currentQueueSource: PlaybackQueueSource
         get() = currentOccurrence?.source ?: PlaybackQueueSource.RemoteCatalog
