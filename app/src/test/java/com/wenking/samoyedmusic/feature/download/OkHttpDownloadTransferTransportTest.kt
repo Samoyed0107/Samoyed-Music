@@ -95,4 +95,35 @@ class OkHttpDownloadTransferTransportTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun non2xxPreservesConcreteAudioHttpExceptionIdentityStatusAndMessage() {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(503)
+                    .message("Service Unavailable")
+                    .body("unavailable".toResponseBody(null))
+                    .build()
+            }
+            .build()
+
+        val failure = try {
+            OkHttpDownloadTransferTransport(client).open("https://cdn.example/file.mp3", 0L)
+            error("expected HTTP failure")
+        } catch (failure: java.io.IOException) {
+            failure
+        }
+
+        assertEquals(
+            "com.wenking.samoyedmusic.feature.download.DownloadTransferHttpException",
+            failure.javaClass.name,
+        )
+        assertTrue(failure is DownloadTransferHttpException)
+        failure as DownloadTransferHttpException
+        assertEquals(503, failure.statusCode)
+        assertEquals("Download source HTTP 503", failure.message)
+    }
 }

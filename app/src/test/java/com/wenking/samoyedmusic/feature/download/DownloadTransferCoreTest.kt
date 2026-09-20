@@ -286,13 +286,13 @@ class DownloadTransferCoreTest {
 
     @Test
     fun prematureEofAndSizeMismatchAreNotBytesComplete() {
-        val short = engine(RecordingTransport { _, _ -> response(200, "abcd", 4) }).transfer(
+        val short = engine(RecordingTransport { _, _ -> response(200, "abcd", null) }).transfer(
             descriptor(expectedSize = 8),
             tempFile(),
         )
         assertEquals(DownloadTransferFailure.PrematureEof(expected = 8, actual = 4), (short as DownloadTransferResult.Failed).failure)
 
-        val long = engine(RecordingTransport { _, _ -> response(200, "abcdefghi", 9) }).transfer(
+        val long = engine(RecordingTransport { _, _ -> response(200, "abcdefghi", null) }).transfer(
             descriptor(expectedSize = 8),
             tempFile(),
         )

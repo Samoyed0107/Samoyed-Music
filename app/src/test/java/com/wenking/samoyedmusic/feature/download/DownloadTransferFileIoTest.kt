@@ -7,8 +7,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -76,6 +79,179 @@ class DownloadTransferFileIoTest {
         assertTrue(partial.exists())
     }
 
+    @Test
+    fun audioCancelDeletesPartialWithoutConsultingLengthMetadata() {
+        val partial = tempFile().apply { writeBytes("abcd".toByteArray()) }
+        val source = descriptor()
+        val recordedPartial = DownloadPartialDescriptor.from(source, bytesStored = 4L)
+        val fileAccess = CancelLengthTrapFileAccess(IOException("cancel must not inspect length"))
+        val engine = DownloadTransferEngine(
+            transport = DownloadTransferTransport { _, _ -> error("must not open") },
+            fileAccess = fileAccess,
+        )
+
+        val result = engine.transfer(
+            source = source,
+            partialFile = partial,
+            recordedPartial = recordedPartial,
+            command = { DownloadTransferCommand.Cancel },
+        )
+
+        assertTrue(result is DownloadTransferResult.Cancelled)
+        assertEquals(0, fileAccess.lengthCalls)
+        assertEquals(1, fileAccess.deleteCalls)
+        assertFalse(partial.exists())
+    }
+
+    @Test
+    fun audioCancelWithRecordedPartialAlsoBypassesSecurityFailingLengthMetadata() {
+        val partial = tempFile().apply { writeBytes("abcd".toByteArray()) }
+        val source = descriptor()
+        val recordedPartial = DownloadPartialDescriptor.from(source, bytesStored = 4L)
+        val fileAccess = CancelLengthTrapFileAccess(SecurityException("cancel must not inspect length"))
+        val result = DownloadTransferEngine(
+            transport = DownloadTransferTransport { _, _ -> error("must not open") },
+            fileAccess = fileAccess,
+        ).transfer(
+            source = source,
+            partialFile = partial,
+            recordedPartial = recordedPartial,
+            command = { DownloadTransferCommand.Cancel },
+        )
+
+        assertTrue(result is DownloadTransferResult.Cancelled)
+        assertEquals(0, fileAccess.lengthCalls)
+        assertEquals(1, fileAccess.deleteCalls)
+        assertFalse(partial.exists())
+    }
+
+    @Test
+    fun alreadyRequestedPauseStillInspectsRecordedPartialMetadataAndIsObservedOnce() {
+        val partial = tempFile().apply { writeBytes("abcd".toByteArray()) }
+        val source = descriptor()
+        val recordedPartial = DownloadPartialDescriptor.from(source, bytesStored = 4L)
+        val fileAccess = CountingResumeFileAccess()
+        var commandCalls = 0
+        val result = DownloadTransferEngine(
+            transport = DownloadTransferTransport { _, _ -> error("pause must not open network") },
+            fileAccess = fileAccess,
+        ).transfer(
+            source = source,
+            partialFile = partial,
+            recordedPartial = recordedPartial,
+            command = {
+                commandCalls += 1
+                DownloadTransferCommand.Pause
+            },
+        )
+
+        assertTrue(result is DownloadTransferResult.Paused)
+        assertEquals(1, commandCalls)
+        assertEquals(3, fileAccess.lengthCalls)
+        assertEquals(4L, result.state.bytesTransferred)
+        assertEquals("abcd", partial.readText())
+    }
+
+    @Test
+    fun preflightContinueIsForwardedOnceBeforeNextStatefulCommandAndKeepsResumeOffset() {
+        val partial = tempFile().apply { writeBytes("abcd".toByteArray()) }
+        val source = descriptor()
+        val recordedPartial = DownloadPartialDescriptor.from(source, bytesStored = 4L)
+        val fileAccess = CountingResumeFileAccess()
+        val commands = ArrayDeque(listOf(DownloadTransferCommand.Continue, DownloadTransferCommand.Pause))
+        var commandCalls = 0
+        val openedOffsets = mutableListOf<Long>()
+        val result = DownloadTransferEngine(
+            transport = DownloadTransferTransport { _, offset ->
+                openedOffsets += offset
+                DownloadTransferResponse(
+                    statusCode = 206,
+                    input = ByteArrayInputStream("efgh".toByteArray()),
+                    contentLength = 4,
+                    contentRangeStart = 4,
+                    contentRangeEnd = 7,
+                    contentRangeTotal = 8,
+                )
+            },
+            fileAccess = fileAccess,
+        ).transfer(
+            source = source,
+            partialFile = partial,
+            recordedPartial = recordedPartial,
+            command = {
+                commandCalls += 1
+                commands.removeFirstOrNull() ?: DownloadTransferCommand.Pause
+            },
+        )
+
+        assertTrue(result is DownloadTransferResult.Paused)
+        assertEquals(2, commandCalls)
+        assertEquals(listOf(4L), openedOffsets)
+        assertEquals(4L, result.state.bytesTransferred)
+        assertEquals("abcd", partial.readText())
+    }
+
+    @Test
+    fun transportOpenFailureWithLocalLengthIOException_isAudioIo() {
+        val engine = DownloadTransferEngine(
+            transport = DownloadTransferTransport { _, _ -> throw IOException("network open failed") },
+            fileAccess = FailOnSecondMetadataInspection(IOException("length failed"), failFromExists = false),
+        )
+
+        val result = engine.transfer(descriptor(), tempFile())
+
+        assertTrue(result is DownloadTransferResult.Failed)
+        assertTrue((result as DownloadTransferResult.Failed).failure is DownloadTransferFailure.Io)
+    }
+
+    @Test
+    fun transportOpenFailureWithLocalExistsSecurityException_isAudioIo() {
+        val engine = DownloadTransferEngine(
+            transport = DownloadTransferTransport { _, _ -> throw IOException("network open failed") },
+            fileAccess = FailOnSecondMetadataInspection(SecurityException("exists denied"), failFromExists = true),
+        )
+
+        val result = engine.transfer(descriptor(), tempFile())
+
+        assertTrue(result is DownloadTransferResult.Failed)
+        assertTrue((result as DownloadTransferResult.Failed).failure is DownloadTransferFailure.Io)
+    }
+
+    @Test
+    fun midBodyReadFailureWithLocalLengthIOException_isAudioIo() {
+        val engine = DownloadTransferEngine(
+            transport = DownloadTransferTransport { _, _ ->
+                DownloadTransferResponse(
+                    statusCode = 200,
+                    input = object : InputStream() {
+                        override fun read(): Int = throw IOException("network read failed")
+                        override fun read(b: ByteArray, off: Int, len: Int): Int = throw IOException("network read failed")
+                    },
+                    contentLength = 8,
+                    contentRangeStart = null,
+                    contentRangeEnd = null,
+                    contentRangeTotal = null,
+                )
+            },
+            fileAccess = FailOnSecondMetadataInspection(IOException("length failed"), failFromExists = false),
+        )
+
+        val result = engine.transfer(descriptor(), tempFile())
+
+        assertTrue(result is DownloadTransferResult.Failed)
+        assertTrue((result as DownloadTransferResult.Failed).failure is DownloadTransferFailure.Io)
+    }
+
+    @Test
+    fun transportFailureWithSuccessfulLocalMetadataInspection_remainsAudioNetwork() {
+        val result = DownloadTransferEngine(
+            transport = DownloadTransferTransport { _, _ -> throw IOException("offline") },
+        ).transfer(descriptor(), tempFile())
+
+        assertTrue(result is DownloadTransferResult.Failed)
+        assertTrue((result as DownloadTransferResult.Failed).failure is DownloadTransferFailure.Network)
+    }
+
     private class FailingFileAccess(private val point: String) : DownloadPartialFileAccess {
         private val delegate = SystemDownloadPartialFileAccess
 
@@ -106,6 +282,77 @@ class DownloadTransferFileIoTest {
                 }
             }
             return delegate.openOutput(file, append)
+        }
+    }
+
+    private class CancelLengthTrapFileAccess(
+        private val failure: Throwable,
+    ) : DownloadPartialFileAccess {
+        private val delegate = SystemDownloadPartialFileAccess
+        var lengthCalls: Int = 0
+            private set
+        var deleteCalls: Int = 0
+            private set
+
+        override fun ensureParent(file: File) = delegate.ensureParent(file)
+        override fun exists(file: File): Boolean = delegate.exists(file)
+        override fun length(file: File): Long {
+            lengthCalls += 1
+            return when (failure) {
+                is IOException -> throw failure
+                is SecurityException -> throw failure
+                else -> throw IllegalArgumentException("unsupported synthetic failure", failure)
+            }
+        }
+        override fun truncate(file: File) = delegate.truncate(file)
+        override fun delete(file: File) {
+            deleteCalls += 1
+            delegate.delete(file)
+        }
+        override fun openOutput(file: File, append: Boolean): OutputStream = delegate.openOutput(file, append)
+    }
+
+    private class CountingResumeFileAccess : DownloadPartialFileAccess {
+        private val delegate = SystemDownloadPartialFileAccess
+        var lengthCalls: Int = 0
+            private set
+
+        override fun ensureParent(file: File) = delegate.ensureParent(file)
+        override fun exists(file: File): Boolean = delegate.exists(file)
+        override fun length(file: File): Long {
+            lengthCalls += 1
+            return delegate.length(file)
+        }
+        override fun truncate(file: File) = delegate.truncate(file)
+        override fun delete(file: File) = delegate.delete(file)
+        override fun openOutput(file: File, append: Boolean): OutputStream = delegate.openOutput(file, append)
+    }
+
+    private class FailOnSecondMetadataInspection(
+        private val failure: Throwable,
+        private val failFromExists: Boolean,
+    ) : DownloadPartialFileAccess {
+        private val delegate = SystemDownloadPartialFileAccess
+        private var existsCalls = 0
+
+        override fun ensureParent(file: File) = delegate.ensureParent(file)
+
+        override fun exists(file: File): Boolean {
+            existsCalls += 1
+            if (existsCalls == 1) return false
+            if (failFromExists) throwFailure()
+            return true
+        }
+
+        override fun length(file: File): Long = throwFailure()
+        override fun truncate(file: File) = delegate.truncate(file)
+        override fun delete(file: File) = delegate.delete(file)
+        override fun openOutput(file: File, append: Boolean): OutputStream = delegate.openOutput(file, append)
+
+        private fun throwFailure(): Nothing = when (failure) {
+            is IOException -> throw failure
+            is SecurityException -> throw failure
+            else -> throw IllegalArgumentException("unsupported synthetic failure", failure)
         }
     }
 
