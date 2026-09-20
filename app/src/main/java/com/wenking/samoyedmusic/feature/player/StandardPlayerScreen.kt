@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +69,8 @@ fun StandardPlayerScreen(
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
+    commentsEnabled: Boolean,
+    onComments: () -> Unit,
     onLyrics: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -111,6 +114,8 @@ fun StandardPlayerScreen(
                         onBack = onBack,
                         onDismissPlayer = onDismissPlayer,
                         onMore = onMore,
+                        commentsEnabled = commentsEnabled,
+                        onComments = onComments,
                     )
 
                     if (song == null) {
@@ -173,6 +178,8 @@ private fun PlayerHeader(
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
+    commentsEnabled: Boolean,
+    onComments: () -> Unit,
 ) {
     var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Row(
@@ -191,6 +198,12 @@ private fun PlayerHeader(
                 .weight(1f)
                 .widthIn(max = 320.dp),
         )
+        TextButton(
+            enabled = commentsEnabled,
+            onClick = onComments,
+        ) {
+            Text("评论")
+        }
         PlayerTopAction(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",

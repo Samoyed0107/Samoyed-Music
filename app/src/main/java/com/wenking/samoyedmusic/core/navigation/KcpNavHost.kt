@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -60,6 +61,13 @@ import com.wenking.samoyedmusic.feature.cloud.CloudSearchScreen
 import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerScreen
 import com.wenking.samoyedmusic.feature.cloud.PrivateMusicCloudScreen
 import com.wenking.samoyedmusic.feature.cloud.defaultStage1CloudLibraryState
+import com.wenking.samoyedmusic.feature.comments.CommentSortMode
+import com.wenking.samoyedmusic.feature.comments.CommentsEligibility
+import com.wenking.samoyedmusic.feature.comments.PlayerCommentsOverlay
+import com.wenking.samoyedmusic.feature.comments.PlayerCommentsState
+import com.wenking.samoyedmusic.feature.comments.PlayerCommentsStateOwner
+import com.wenking.samoyedmusic.feature.comments.commentsEligibility
+import com.wenking.samoyedmusic.feature.comments.remote.defaultKugouSongCommentsRepository
 import com.wenking.samoyedmusic.feature.favorite.FavoritesScreen
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.LibraryScreen
@@ -193,6 +201,35 @@ fun KcpNavHost(
     val messageCenterState = remember { Stage1MessageCenterState() }
     val listeningRankState = remember { Stage1ListeningRankState() }
     val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
+    val playerCommentsScope = rememberCoroutineScope()
+    val playerCommentsOwner = remember(playerCommentsScope) {
+        PlayerCommentsStateOwner(defaultKugouSongCommentsRepository(), playerCommentsScope)
+    }
+    var playerCommentsOpen by remember { mutableStateOf(false) }
+    val playerCommentsSong = playerState.currentSong
+    val playerCommentsEnabled = playerCommentsSong?.let { commentsEligibility(it) is CommentsEligibility.Available } == true
+    val onPlayerComments: () -> Unit = {
+        val currentSong = playerState.currentSong
+        if (currentSong != null && commentsEligibility(currentSong) is CommentsEligibility.Available) {
+            playerCommentsOwner.acceptCurrentSong(currentSong)
+            playerCommentsOpen = true
+        }
+    }
+    LaunchedEffect(playerCommentsOpen, playerState.currentSong?.id) {
+        if (!playerCommentsOpen) return@LaunchedEffect
+        val currentSong = playerState.currentSong
+        if (currentSong == null || commentsEligibility(currentSong) is CommentsEligibility.Unavailable) {
+            playerCommentsOwner.acceptCurrentSong(currentSong)
+            playerCommentsOpen = false
+        } else {
+            playerCommentsOwner.acceptCurrentSong(currentSong)
+        }
+    }
+    val playerCommentsPresentedState = when {
+        !playerCommentsEnabled -> PlayerCommentsState.Unavailable
+        playerCommentsOwner.state.songId == playerCommentsSong?.id -> playerCommentsOwner.state
+        else -> PlayerCommentsState.Loading(checkNotNull(playerCommentsSong).id, CommentSortMode.Hot)
+    }
     val remotePlaylistArtworkHints = remember { mutableStateMapOf<String, String>() }
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
@@ -410,6 +447,8 @@ fun KcpNavHost(
                 onArtistClick = { artistRef ->
                     navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                 },
+                commentsEnabled = playerCommentsEnabled,
+                onComments = onPlayerComments,
                 onLyrics = navController::navigateToImmersiveLyrics,
                 onPlayPause = onPlayerPlayPause,
                 onPrevious = onPlayerPrevious,
@@ -436,6 +475,8 @@ fun KcpNavHost(
                     navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
                 },
                 onMore = resolvedPlayerMore,
+                commentsEnabled = playerCommentsEnabled,
+                onComments = onPlayerComments,
                 onPlayPause = onPlayerPlayPause,
                 onPrevious = onPlayerPrevious,
                 onNext = onPlayerNext,
@@ -1016,6 +1057,15 @@ fun KcpNavHost(
                 onAddToPlaylist = onAddToPlaylist,
             )
         }
+    }
+    if (playerCommentsOpen && playerCommentsEnabled) {
+        PlayerCommentsOverlay(
+            state = playerCommentsPresentedState,
+            onDismiss = { playerCommentsOpen = false },
+            onRetry = playerCommentsOwner::retry,
+            onSort = playerCommentsOwner::selectSort,
+            onAppend = playerCommentsOwner::append,
+        )
     }
     removalNotice?.let { notice ->
         LocalNoticeSurface(notice = notice, onDismiss = { removalNotice = null })

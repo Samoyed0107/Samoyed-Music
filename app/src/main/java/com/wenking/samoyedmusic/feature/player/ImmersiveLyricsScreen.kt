@@ -77,6 +77,8 @@ fun ImmersiveLyricsScreen(
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
+    commentsEnabled: Boolean,
+    onComments: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -117,6 +119,8 @@ fun ImmersiveLyricsScreen(
                         onBack = onBack,
                         onDismissPlayer = onDismissPlayer,
                         onMore = onMore,
+                        commentsEnabled = commentsEnabled,
+                        onComments = onComments,
                     )
 
                     if (song == null) {
@@ -195,6 +199,8 @@ private fun ImmersiveLyricsHeader(
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
+    commentsEnabled: Boolean,
+    onComments: () -> Unit,
 ) {
     var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -243,6 +249,12 @@ private fun ImmersiveLyricsHeader(
             onDismiss = onDismissPlayer,
             modifier = Modifier.widthIn(min = 72.dp, max = 112.dp),
         )
+        TextButton(
+            enabled = commentsEnabled,
+            onClick = onComments,
+        ) {
+            Text("评论")
+        }
         PlayerTopAction(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",

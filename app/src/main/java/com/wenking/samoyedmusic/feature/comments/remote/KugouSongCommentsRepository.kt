@@ -70,3 +70,6 @@ internal class KugouSongCommentsRemoteSource(
         }
     }
 }
+
+internal fun defaultKugouSongCommentsRepository(): CommentsRepository =
+    KugouSongCommentsRepository(KugouSongCommentsRemoteSource())

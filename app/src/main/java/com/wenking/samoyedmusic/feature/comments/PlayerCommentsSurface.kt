@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -99,5 +101,27 @@ private fun PlayerCommentAvatar(author: CommentAuthor) {
             }
         }
         if (state is PlayerCommentsState.Content && !state.page.endReached) Button(onClick = onAppend) { Text("Load more") }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlayerCommentsOverlay(
+    state: PlayerCommentsState,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit,
+    onSort: (CommentSortMode) -> Unit,
+    onAppend: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = KcpTheme.colors.glassStrong,
+    ) {
+        PlayerCommentsSurface(
+            state = state,
+            onRetry = onRetry,
+            onSort = onSort,
+            onAppend = onAppend,
+        )
     }
 }
