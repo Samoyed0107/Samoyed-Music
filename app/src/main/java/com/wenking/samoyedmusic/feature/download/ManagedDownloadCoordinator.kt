@@ -741,6 +741,7 @@ class ManagedDownloadCoordinator(
     private fun DownloadSourceFailure.durableCategory(): String = when (this) {
         is DownloadSourceFailure.Transport -> "Transport"
         is DownloadSourceFailure.AccessRestricted -> "AccessRestricted:${access::class.simpleName}"
+        DownloadSourceFailure.RiskVerificationRequired -> "RiskVerificationRequired"
         DownloadSourceFailure.SourceMissing -> "SourceMissing"
         is DownloadSourceFailure.InvalidSource -> "InvalidSource"
         DownloadSourceFailure.InvalidResponse -> "InvalidResponse"

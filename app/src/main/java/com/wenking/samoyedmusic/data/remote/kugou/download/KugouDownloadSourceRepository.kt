@@ -117,7 +117,7 @@ internal fun resolveDownloadQuality(
 private fun providerFailure(source: KugouDownloadSourceEvidence): DownloadSourceFailure? {
     if (source.errorCode == 35104 || source.errcode == 40002) return DownloadSourceFailure.SourceMissing
     if (source.status == 2 && source.errcode == 20028) {
-        return DownloadSourceFailure.AccessRestricted(DownloadAccess.Unavailable("Device validation required."))
+        return DownloadSourceFailure.RiskVerificationRequired
     }
     if (source.error?.contains("illegal key", ignoreCase = true) == true || source.errcode == 20006) {
         return DownloadSourceFailure.ProviderFailure(source.error ?: "Invalid Download source signature/key.")

@@ -106,6 +106,7 @@ data class DownloadSourceDescriptor(
 sealed interface DownloadSourceFailure {
     data class Transport(val error: RemoteDataError) : DownloadSourceFailure
     data class AccessRestricted(val access: DownloadAccess) : DownloadSourceFailure
+    data object RiskVerificationRequired : DownloadSourceFailure
     data object SourceMissing : DownloadSourceFailure
     data class InvalidSource(val detail: String? = null) : DownloadSourceFailure
     data object InvalidResponse : DownloadSourceFailure

@@ -136,6 +136,42 @@ class KugouDownloadSourceRepositoryTest {
     }
 
     @Test
+    fun providerRisk20028_mapsToRiskVerificationInsteadOfDeviceSpecificAccessRestriction() = runBlocking {
+        val result = repository(
+            privilege = KugouDownloadPrivilegeEvidence(DownloadAccess.Free, emptyMap()),
+            source = sourceEvidence(
+                status = 2,
+                errcode = 20028,
+                error = "本次请求需要验证",
+            ),
+        ).resolve(request(AudioQuality.Standard)) as DownloadSourceResult.Failure
+
+        assertEquals(DownloadSourceFailure.RiskVerificationRequired, result.failure)
+        assertFalse(result.failure is DownloadSourceFailure.AccessRestricted)
+    }
+
+    @Test
+    fun otherProviderAndSourceErrors_retainTheirExistingMappings() = runBlocking {
+        val providerFailure = repository(
+            privilege = KugouDownloadPrivilegeEvidence(DownloadAccess.Free, emptyMap()),
+            source = sourceEvidence(status = 2, errcode = 20006, error = "illegal key"),
+        ).resolve(request(AudioQuality.Standard))
+        val sourceMissing = repository(
+            privilege = KugouDownloadPrivilegeEvidence(DownloadAccess.Free, emptyMap()),
+            source = sourceEvidence(status = 2, errcode = 40002),
+        ).resolve(request(AudioQuality.Standard))
+
+        assertEquals(
+            DownloadSourceResult.Failure(DownloadSourceFailure.ProviderFailure("illegal key")),
+            providerFailure,
+        )
+        assertEquals(
+            DownloadSourceResult.Failure(DownloadSourceFailure.SourceMissing),
+            sourceMissing,
+        )
+    }
+
+    @Test
     fun requestIdentity_isStableAndDoesNotContainEphemeralUrl() {
         val first = request(AudioQuality.HighQuality)
         val second = request(AudioQuality.HighQuality)
@@ -306,6 +342,10 @@ class KugouDownloadSourceRepositoryTest {
     )
 
     private fun sourceEvidence(
+        status: Int = 1,
+        errcode: Int? = null,
+        errorCode: Int? = null,
+        error: String? = null,
         hash: String = BASE_HASH,
         ext: String = "mp3",
         bitrate: Int = 128_000,
@@ -313,10 +353,10 @@ class KugouDownloadSourceRepositoryTest {
         q: String = "128",
         isHashBackup: Int = 0,
     ) = KugouDownloadSourceEvidence(
-        status = 1,
-        errcode = null,
-        errorCode = null,
-        error = null,
+        status = status,
+        errcode = errcode,
+        errorCode = errorCode,
+        error = error,
         urls = listOf("https://fsandroid.kugou.com/current.$ext"),
         backupUrls = listOf("https://fsmobile.kugou.com/current.$ext"),
         extName = ext,
