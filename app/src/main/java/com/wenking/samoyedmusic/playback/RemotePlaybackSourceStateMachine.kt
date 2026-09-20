@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.playback
 
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
@@ -23,6 +24,7 @@ internal sealed interface RemotePlaybackSourceState {
 internal class RemotePlaybackSourceStateMachine(
     private val scope: CoroutineScope,
     private val repository: RemotePlaybackSourceRepository,
+    private val requestedQualityProvider: () -> AudioQuality = { AudioQuality.Standard },
 ) {
     private data class SourceSlot(
         var state: RemotePlaybackSourceState = RemotePlaybackSourceState.Unresolved,
@@ -124,7 +126,7 @@ internal class RemotePlaybackSourceStateMachine(
             catalogRef = catalogRef,
             fileHash = entry.song.hash,
             playbackAccess = entry.song.playbackAccess,
-            requestedQuality = null,
+            requestedQuality = requestedQualityProvider(),
         )
         slot.state = RemotePlaybackSourceState.Resolving(attemptId)
         val job = scope.launch(start = CoroutineStart.LAZY) {

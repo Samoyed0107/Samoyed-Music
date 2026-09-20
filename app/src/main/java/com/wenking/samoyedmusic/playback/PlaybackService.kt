@@ -184,9 +184,11 @@ class PlaybackService : MediaSessionService() {
         }
         val serviceJob = SupervisorJob()
         val serviceScope = CoroutineScope(serviceJob + Dispatchers.Main.immediate)
+        val playbackQualityPreferenceOwner = GlobalPlaybackQualityPreferenceOwner.production(this)
         val remoteSourceStateMachine = RemotePlaybackSourceStateMachine(
             scope = serviceScope,
             repository = KugouRemotePlaybackSourceRepository(),
+            requestedQualityProvider = { playbackQualityPreferenceOwner.currentPreference.audioQuality },
         )
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),

@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.settings
 
 import androidx.compose.runtime.saveable.SaverScope
+import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,7 +25,7 @@ class SettingsUiStateTest {
 
     @Test fun rows_matchNewestFrozenStage1Contract() {
         val state = SettingsUiState()
-        assertEquals(listOf("与其它应用同时播放", "定时关闭"), titles(state, SettingsCategory.Playback))
+        assertEquals(listOf("与其它应用同时播放", "在线播放音质", "定时关闭"), titles(state, SettingsCategory.Playback))
         assertEquals(listOf("下载音质", "下载位置", "清除缓存"), titles(state, SettingsCategory.DownloadsAndStorage))
         assertEquals(listOf("主题风格", "语言"), titles(state, SettingsCategory.Personalization))
         assertEquals(listOf("使用 App 通知栏样式", "车载蓝牙歌词", "桌面歌词", "锁屏歌词", "状态栏歌词",
@@ -54,6 +55,34 @@ class SettingsUiStateTest {
             SettingsAction.SelectChoice(SettingsControl.DownloadQuality, "SuperQuality"))
         assertEquals(changed, ignored)
         assertFalse(choiceOptionsFor(SettingsControl.DownloadQuality).single { it.id == "SuperQuality" }.available)
+    }
+
+    @Test fun onlinePlaybackQuality_projectsOwnerStateAndRoutesEditsWithoutBecomingLocalAuthority() {
+        val initial = SettingsUiState(downloadQuality = DownloadQualityPreference.High)
+        val projected = initial.projectPlaybackQualityPreference(GlobalPlaybackQualityPreference.SQ)
+        val row = rows(projected, SettingsCategory.Playback)
+            .single { it.control == SettingsControl.OnlinePlaybackQuality }
+
+        assertEquals("无损 / SQ", row.value)
+        assertEquals(GlobalPlaybackQualityPreference.SQ.name, selectedChoiceId(projected, SettingsControl.OnlinePlaybackQuality))
+        assertEquals(GlobalPlaybackQualityPreference.entries.map { it.name }, choiceOptionsFor(SettingsControl.OnlinePlaybackQuality).map { it.id })
+        assertTrue(choiceOptionsFor(SettingsControl.OnlinePlaybackQuality).all { it.available })
+        assertEquals(DownloadQualityPreference.High, projected.downloadQuality)
+
+        val edit = SettingsAction.SelectChoice(
+            SettingsControl.OnlinePlaybackQuality,
+            GlobalPlaybackQualityPreference.HiRes.name,
+        )
+        assertEquals(GlobalPlaybackQualityPreference.HiRes, edit.globalPlaybackQualityPreferenceEditOrNull())
+        assertEquals(projected, updateSettingsState(projected, edit))
+    }
+
+    @Test fun settingsRootObservesDurableOwnerRatherThanSavingPlaybackQualityLocally() {
+        val navSource = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+        assertTrue(navSource.contains("GlobalPlaybackQualityPreferenceOwner.production"))
+        assertTrue(navSource.contains("playbackQualityPreferenceOwner.preference.collectAsState()"))
+        assertTrue(navSource.contains("projectPlaybackQualityPreference(globalPlaybackQualityPreference)"))
+        assertTrue(navSource.contains("globalPlaybackQualityPreferenceEditOrNull()"))
     }
 
     @Test fun cacheClear_isPassiveUnavailableWithoutSeededFakeState() {
@@ -151,13 +180,16 @@ class SettingsUiStateTest {
             downloadQuality = DownloadQualityPreference.High,
             pageLyricsFont = LyricFontChoice.SystemSans,
             pageLyricsSize = LyricSizeLevel.VerySmall,
-        )
+        ).projectPlaybackQualityPreference(GlobalPlaybackQualityPreference.HiRes)
         val scope = object : SaverScope {
             override fun canBeSaved(value: Any): Boolean = true
         }
         val saved = with(SettingsUiStateSaver) { with(scope) { save(original) } }
 
-        assertEquals(original, SettingsUiStateSaver.restore(requireNotNull(saved)))
+        assertEquals(
+            original.projectPlaybackQualityPreference(GlobalPlaybackQualityPreference.Standard),
+            SettingsUiStateSaver.restore(requireNotNull(saved)),
+        )
     }
 
     @Test fun messageAndProjectSource_arePassiveWhileRealDocumentsRemainNavigation() {

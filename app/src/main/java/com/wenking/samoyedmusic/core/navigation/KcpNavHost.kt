@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -114,6 +115,7 @@ import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreferenceOwner
 
 internal class LocalMediaPermissionRefreshState(
     private val permissionQuery: () -> Boolean,
@@ -168,6 +170,10 @@ fun KcpNavHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val playbackQualityPreferenceOwner = remember(context.applicationContext) {
+        GlobalPlaybackQualityPreferenceOwner.production(context.applicationContext)
+    }
+    val globalPlaybackQualityPreference by playbackQualityPreferenceOwner.preference.collectAsState()
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
     val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
@@ -198,6 +204,7 @@ fun KcpNavHost(
     var settingsUiState by rememberSaveable(stateSaver = SettingsUiStateSaver) {
         mutableStateOf(SettingsUiState())
     }
+    val projectedSettingsUiState = settingsUiState.projectPlaybackQualityPreference(globalPlaybackQualityPreference)
     val messageCenterState = remember { Stage1MessageCenterState() }
     val listeningRankState = remember { Stage1ListeningRankState() }
     val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
@@ -630,8 +637,15 @@ fun KcpNavHost(
         }
         composable(AppDestination.Settings.route) {
             SettingsScreen(
-                state = settingsUiState,
-                onAction = { action -> settingsUiState = updateSettingsState(settingsUiState, action) },
+                state = projectedSettingsUiState,
+                onAction = { action ->
+                    val playbackQualityEdit = action.globalPlaybackQualityPreferenceEditOrNull()
+                    if (playbackQualityEdit != null) {
+                        playbackQualityPreferenceOwner.setPreference(playbackQualityEdit)
+                    } else {
+                        settingsUiState = updateSettingsState(settingsUiState, action)
+                    }
+                },
                 onNavigate = { control ->
                     when (control) {
                         SettingsControl.AccountBinding -> navController.navigate(AppDestination.SettingsAccount.route)

@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.settings
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.saveable.listSaver
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 
 enum class SettingsCategory(val label: String) {
     Playback("播放"), SoundEffects("音效"), DownloadsAndStorage("下载与存储"),
@@ -19,6 +20,7 @@ enum class SettingsControlInteraction { Passive, Toggle, Choice, Action, Navigat
 
 enum class SettingsControl(val title: String, val interaction: SettingsControlInteraction) {
     PlayWithOtherApps("与其它应用同时播放", SettingsControlInteraction.Toggle),
+    OnlinePlaybackQuality("在线播放音质", SettingsControlInteraction.Choice),
     SleepTimer("定时关闭", SettingsControlInteraction.Passive),
     DownloadQuality("下载音质", SettingsControlInteraction.Choice),
     DownloadLocation("下载位置", SettingsControlInteraction.Passive),
@@ -86,7 +88,17 @@ data class SettingsUiState(
     val downloadQuality: DownloadQualityPreference = DownloadQualityPreference.Standard,
     val pageLyricsFont: LyricFontChoice = LyricFontChoice.FollowDefault,
     val pageLyricsSize: LyricSizeLevel = LyricSizeLevel.Standard,
+    val playbackQualityPreference: GlobalPlaybackQualityPreference = GlobalPlaybackQualityPreference.Default,
 )
+
+fun SettingsUiState.projectPlaybackQualityPreference(
+    preference: GlobalPlaybackQualityPreference,
+): SettingsUiState = if (playbackQualityPreference == preference) this else copy(playbackQualityPreference = preference)
+
+fun SettingsAction.globalPlaybackQualityPreferenceEditOrNull(): GlobalPlaybackQualityPreference? =
+    (this as? SettingsAction.SelectChoice)
+        ?.takeIf { it.control == SettingsControl.OnlinePlaybackQuality }
+        ?.let { GlobalPlaybackQualityPreference.fromOptionId(it.optionId) }
 
 sealed interface SettingsAction {
     data class SelectCategory(val category: SettingsCategory) : SettingsAction
@@ -139,6 +151,17 @@ data class SettingsChoiceOption(
 )
 
 fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = when (control) {
+    SettingsControl.OnlinePlaybackQuality -> GlobalPlaybackQualityPreference.entries.map { preference ->
+        SettingsChoiceOption(
+            id = preference.name,
+            label = preference.label,
+            supportingText = if (preference == GlobalPlaybackQualityPreference.Standard) {
+                "向后兼容的默认在线播放请求偏好"
+            } else {
+                "实际可用音质与回退结果仍由播放源解析决定"
+            },
+        )
+    }
     SettingsControl.DownloadQuality -> listOf(
         SettingsChoiceOption(DownloadQualityPreference.Standard.name, DownloadQualityPreference.Standard.label, "默认下载偏好"),
         SettingsChoiceOption(DownloadQualityPreference.High.name, DownloadQualityPreference.High.label, "在歌曲能力支持时优先使用"),
@@ -150,6 +173,7 @@ fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = whe
 }
 
 fun selectedChoiceId(state: SettingsUiState, control: SettingsControl): String? = when (control) {
+    SettingsControl.OnlinePlaybackQuality -> state.playbackQualityPreference.name
     SettingsControl.DownloadQuality -> state.downloadQuality.name
     SettingsControl.PageLyricsFont -> state.pageLyricsFont.name
     SettingsControl.PageLyricsSize -> state.pageLyricsSize.name
@@ -162,6 +186,11 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
             SettingsRowUiModel(SettingsControl.PlayWithOtherApps,
                 supportingText = "当前版本仅保留偏好展示，尚未连接实际音频焦点行为",
                 toggleValue = state.playWithOtherApps),
+            SettingsRowUiModel(
+                SettingsControl.OnlinePlaybackQuality,
+                value = state.playbackQualityPreference.label,
+                supportingText = "用于后续在线播放源解析请求；实际播放音质以解析结果为准",
+            ),
             unavailableRow(SettingsControl.SleepTimer),
         ))
         SettingsCategory.SoundEffects -> SettingsPanelContent.Deferred("音效", "当前版本暂不支持")

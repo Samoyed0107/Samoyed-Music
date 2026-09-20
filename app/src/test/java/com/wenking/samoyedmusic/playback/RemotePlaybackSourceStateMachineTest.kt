@@ -32,7 +32,7 @@ import org.junit.Test
 
 class RemotePlaybackSourceStateMachineTest {
     @Test
-    fun `current remote occurrence starts exactly one request with provider default quality`() = runBlocking {
+    fun `current remote occurrence starts exactly one request with backward compatible standard quality`() = runBlocking {
         Harness().use { harness ->
             val entry = remoteEntry("a", nativeId = "mix-a", access = PlaybackAccess.Unresolved)
 
@@ -44,8 +44,19 @@ class RemotePlaybackSourceStateMachineTest {
             assertEquals(RemoteCatalogRef.parseCanonicalId(entry.song.id), request.catalogRef)
             assertEquals(entry.song.hash, request.fileHash)
             assertEquals(entry.song.playbackAccess, request.playbackAccess)
-            assertNull(request.requestedQuality)
+            assertEquals(AudioQuality.Standard, request.requestedQuality)
             assertEquals(RemotePlaybackSourceState.Resolving(1L), harness.owner.stateFor(entry.occurrenceId))
+        }
+    }
+
+    @Test
+    fun `authoritative remote source request samples global playback preference`() = runBlocking {
+        Harness(initialRequestedQuality = AudioQuality.HiRes).use { harness ->
+            val entry = remoteEntry("requested-hires")
+
+            harness.owner.reconcile(listOf(entry), entry.occurrenceId)
+
+            assertEquals(AudioQuality.HiRes, harness.repository.calls.single().request.requestedQuality)
         }
     }
 
@@ -510,7 +521,7 @@ class RemotePlaybackSourceStateMachineTest {
 
     @Test
     fun `coordinator snapshot exposes effective provider fallback quality for current occurrence`() = runBlocking {
-        Harness().use { harness ->
+        Harness(initialRequestedQuality = AudioQuality.HiRes).use { harness ->
             val coordinator = coordinator(harness.owner)
             try {
                 val entry = remoteEntry(
@@ -518,6 +529,7 @@ class RemotePlaybackSourceStateMachineTest {
                     song = remoteSong("fallback-quality").copy(quality = AudioQuality.HiRes),
                 )
                 assertTrue(coordinator.replaceQueue(listOf(entry), startIndex = 0, playWhenReady = true))
+                assertEquals(AudioQuality.HiRes, harness.repository.calls.single().request.requestedQuality)
 
                 harness.repository.calls.single().result.complete(
                     RemotePlaybackSourceResult.Success(
@@ -531,6 +543,52 @@ class RemotePlaybackSourceStateMachineTest {
                 coordinator.release()
             }
         }
+    }
+
+    @Test
+    fun `changing global preference does not replace or restart current resolved occurrence`() = runBlocking {
+        Harness(initialRequestedQuality = AudioQuality.Standard).use { harness ->
+            val coordinator = coordinator(harness.owner)
+            try {
+                val entry = remoteEntry("stable-current")
+                assertTrue(coordinator.replaceQueue(listOf(entry), 0, true))
+                val currentOccurrence = checkNotNull(coordinator.snapshot.currentOccurrence)
+                harness.repository.calls.single().result.complete(
+                    RemotePlaybackSourceResult.Success(
+                        RemotePlayableSource("https://example.test/stable.mp3", AudioQuality.Standard),
+                    ),
+                )
+                yield()
+                val accepted = harness.owner.stateFor(currentOccurrence.occurrenceId)
+                assertEquals(1, harness.repository.calls.size)
+
+                harness.requestedQuality = AudioQuality.HiRes
+                harness.owner.reconcile(coordinator.snapshot.queueEntries, currentOccurrence.occurrenceId)
+
+                assertEquals(1, harness.repository.calls.size)
+                assertSame(accepted, harness.owner.stateFor(currentOccurrence.occurrenceId))
+                assertEquals(AudioQuality.Standard, coordinator.snapshot.resolvedPlaybackQuality)
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
+    @Test
+    fun `R1 introduces no song id quality override or manual switching owner`() {
+        val source = java.io.File(
+            "src/main/java/com/wenking/samoyedmusic/playback/RemotePlaybackSourceStateMachine.kt",
+        ).readText()
+        val preferenceSource = java.io.File(
+            "src/main/java/com/wenking/samoyedmusic/playback/GlobalPlaybackQualityPreference.kt",
+        ).readText()
+
+        listOf(source, preferenceSource).forEach { text ->
+            assertFalse(text.contains("OccurrencePlaybackQualityOverride"))
+            assertFalse(text.contains("Map<SongId"))
+            assertFalse(text.contains("manualSwitch"))
+        }
+        assertFalse(preferenceSource.contains("Song.id"))
     }
 
     @Test
@@ -609,10 +667,12 @@ class RemotePlaybackSourceStateMachineTest {
 
     private class Harness(
         val repository: ControlledRemoteRepository = ControlledRemoteRepository(),
+        initialRequestedQuality: AudioQuality = AudioQuality.Standard,
     ) : AutoCloseable {
         private val job = SupervisorJob()
         private val scope = CoroutineScope(job + Dispatchers.Unconfined)
-        val owner = RemotePlaybackSourceStateMachine(scope, repository)
+        var requestedQuality: AudioQuality = initialRequestedQuality
+        val owner = RemotePlaybackSourceStateMachine(scope, repository) { requestedQuality }
 
         override fun close() {
             owner.release()
