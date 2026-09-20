@@ -32,6 +32,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -43,8 +46,12 @@ import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -60,6 +67,7 @@ fun StandardPlayerScreen(
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
+    onArtistClick: (ArtistRef) -> Unit,
     onLyrics: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -127,6 +135,7 @@ fun StandardPlayerScreen(
                             previewLineCount = standardLyricPreviewLineCount(layoutMode, availableHeight.value),
                             lyricTypography = lyricTypography,
                             isNarrow = isNarrow,
+                            onArtistClick = onArtistClick,
                             onLyrics = onLyrics,
                             onSeek = onSeek,
                             paneGap = paneGap,
@@ -208,6 +217,7 @@ private fun PlayerMainContent(
     previewLineCount: Int,
     lyricTypography: PageLyricsTypographyPreference,
     isNarrow: Boolean,
+    onArtistClick: (ArtistRef) -> Unit,
     onLyrics: () -> Unit,
     onSeek: (Long) -> Unit,
     paneGap: Dp,
@@ -223,6 +233,7 @@ private fun PlayerMainContent(
                 song = song,
                 artworkSize = artworkSize,
                 isNarrow = true,
+                onArtistClick = onArtistClick,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(KcpSpacing.md))
@@ -254,6 +265,7 @@ private fun PlayerMainContent(
                 song = song,
                 artworkSize = artworkSize,
                 isNarrow = false,
+                onArtistClick = onArtistClick,
                 modifier = Modifier.weight(0.48f),
             )
             Box(
@@ -307,8 +319,10 @@ private fun PlayerIdentity(
     song: Song,
     artworkSize: Dp,
     isNarrow: Boolean,
+    onArtistClick: (ArtistRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val artistTarget = standardPlayerArtistTarget(song)
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.Start,
@@ -344,12 +358,45 @@ private fun PlayerIdentity(
         }
         Spacer(modifier = Modifier.height(KcpSpacing.xs))
         Text(
-            text = listOfNotNull(song.artist, song.album).joinToString("  ·  "),
+            text = standardPlayerArtistAlbumText(song, artistTarget, onArtistClick),
             style = MaterialTheme.typography.bodyLarge,
             color = KcpTheme.colors.textSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+internal fun standardPlayerArtistAlbumText(
+    song: Song,
+    artistTarget: ArtistRef?,
+    onArtistClick: (ArtistRef) -> Unit,
+) = buildAnnotatedString {
+    if (artistTarget != null) {
+        withLink(
+            LinkAnnotation.Clickable(
+                tag = "standard_player_artist",
+                styles = null,
+                linkInteractionListener = { onArtistClick(artistTarget) },
+            ),
+        ) {
+            append(song.artist)
+        }
+    } else {
+        append(song.artist)
+    }
+    song.album?.let { album ->
+        append("  ·  ")
+        append(album)
+    }
+}
+
+internal fun standardPlayerArtistTarget(song: Song): ArtistRef? {
+    val artistRef = song.artistRef ?: return null
+    val catalogRef = RemoteCatalogRef.parseCanonicalId(artistRef.id) ?: return null
+    return artistRef.takeIf {
+        catalogRef.provider == RemoteCatalogProvider.Kugou &&
+            catalogRef.entityKind == RemoteCatalogEntityKind.Artist
     }
 }
 

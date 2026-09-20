@@ -407,6 +407,9 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onDismissPlayer = navController::navigateUp,
                 onMore = resolvedPlayerMore,
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
                 onLyrics = navController::navigateToImmersiveLyrics,
                 onPlayPause = onPlayerPlayPause,
                 onPrevious = onPlayerPrevious,
