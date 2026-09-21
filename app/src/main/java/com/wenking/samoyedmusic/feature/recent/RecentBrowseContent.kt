@@ -13,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.feature.library.components.LibraryAlbumBrowseRow
 import com.wenking.samoyedmusic.feature.library.components.LibraryBrowseCount
 import com.wenking.samoyedmusic.feature.library.components.LibraryPlaylistBrowseRow
@@ -22,9 +21,10 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryVideoBrowseRow
 @Composable
 internal fun RecentBrowseContent(
     category: RecentPlaybackCategory,
-    onPlaylistSelected: (PlaylistSummary) -> Unit,
-    onAlbumSelected: ((RecentAlbumEntry) -> Unit)?,
-    onVideoSelected: ((RecentVideoEntry) -> Unit)?,
+    projection: ProductionRecentPlaybackProjection,
+    onPlaylistSelected: (ProductionRecentPlaylistEntry) -> Unit,
+    onAlbumSelected: ((ProductionRecentAlbumEntry) -> Unit)?,
+    onVideoSelected: ((ProductionRecentVideoEntry) -> Unit)?,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -39,42 +39,42 @@ internal fun RecentBrowseContent(
         }
         when (category) {
             RecentPlaybackCategory.Playlists -> {
-                item { LibraryBrowseCount("${FakeRecentPlaybackData.playlistCount}个歌单") }
+                item { LibraryBrowseCount("${projection.playlists.size}个歌单") }
                 items(
-                    FakeRecentPlaybackData.playlistEntries,
-                    key = RecentPlaylistEntry::historyEntryId,
+                    projection.playlists,
+                    key = ProductionRecentPlaylistEntry::key,
                 ) { entry ->
                     LibraryPlaylistBrowseRow(
-                        title = entry.playlist.title,
+                        title = entry.title,
                         songCount = entry.playlist.songCount,
-                        sourceName = entry.playlist.description,
-                        artworkIdentity = entry.artworkIdentity,
-                        onClick = { onPlaylistSelected(entry.playlist) },
+                        sourceName = entry.creator,
+                        artworkIdentity = entry.artworkUrl ?: entry.key,
+                        onClick = { onPlaylistSelected(entry) },
                     )
                 }
             }
 
             RecentPlaybackCategory.Albums -> {
-                item { LibraryBrowseCount("${FakeRecentPlaybackData.albumCount}张专辑") }
-                items(FakeRecentPlaybackData.albumEntries, key = RecentAlbumEntry::id) { album ->
+                item { LibraryBrowseCount("${projection.albums.size}张专辑") }
+                items(projection.albums, key = ProductionRecentAlbumEntry::key) { album ->
                     LibraryAlbumBrowseRow(
                         title = album.title,
-                        artist = album.artist,
-                        songCount = album.songCount,
-                        artworkIdentity = album.artworkIdentity,
+                        artist = album.artist.orEmpty(),
+                        songCount = album.songCount ?: 0,
+                        artworkIdentity = album.artworkUrl ?: album.key,
                         onClick = onAlbumSelected?.let { callback -> { callback(album) } },
                     )
                 }
             }
 
             RecentPlaybackCategory.Videos -> {
-                item { LibraryBrowseCount("${FakeRecentPlaybackData.videoCount}个视频") }
-                items(FakeRecentPlaybackData.videoEntries, key = RecentVideoEntry::id) { video ->
+                item { LibraryBrowseCount("${projection.videos.size}个视频") }
+                items(projection.videos, key = ProductionRecentVideoEntry::key) { video ->
                     LibraryVideoBrowseRow(
                         title = video.title,
-                        artist = video.artist,
-                        durationLabel = null,
-                        artworkIdentity = video.artworkIdentity,
+                        artist = video.artistDisplayName,
+                        durationLabel = formatRecentDuration(video.durationMs),
+                        artworkIdentity = video.artworkUrl ?: video.key,
                         onClick = onVideoSelected?.let { callback -> { callback(video) } },
                     )
                 }

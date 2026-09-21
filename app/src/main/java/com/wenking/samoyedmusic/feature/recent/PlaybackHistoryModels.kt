@@ -87,6 +87,12 @@ sealed interface PlaybackHistoryAudioCommand {
         val song: PlaybackHistorySong,
         val collection: PlaybackHistoryCollectionRecord?,
     ) : PlaybackHistoryAudioCommand
+
+    /** One qualified occurrence may carry both explicit Playlist and Album provenance. */
+    data class SongWithCollections(
+        val song: PlaybackHistorySong,
+        val collections: List<PlaybackHistoryCollectionRecord>,
+    ) : PlaybackHistoryAudioCommand
 }
 
 sealed interface PlaybackHistoryStorageCondition {

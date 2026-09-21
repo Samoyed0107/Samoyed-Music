@@ -2,7 +2,10 @@ package com.wenking.samoyedmusic.playback
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.util.UUID
 
 enum class PlaybackMode(val displayLabel: String) {
@@ -45,11 +48,56 @@ sealed interface PlaybackSourceContext {
     }
 }
 
+/** Explicit collection provenance carried with one queue occurrence. */
+data class AudioPlaybackPlaylistContext(
+    val playlistRef: RemoteCatalogRef,
+    val title: String,
+    val creator: String? = null,
+    val songCount: Int? = null,
+    val artworkUrl: String? = null,
+) {
+    init {
+        require(playlistRef.entityKind == RemoteCatalogEntityKind.Playlist)
+        require(title.isNotBlank())
+        require(songCount == null || songCount >= 0)
+    }
+}
+
+data class AudioPlaybackAlbumContext(
+    val albumRef: RemoteCatalogRef,
+    val title: String,
+    val artist: String? = null,
+    val songCount: Int? = null,
+    val artworkUrl: String? = null,
+) {
+    init {
+        require(albumRef.entityKind == RemoteCatalogEntityKind.Album)
+        require(title.isNotBlank())
+        require(songCount == null || songCount >= 0)
+    }
+}
+
+data class AudioPlaybackCollectionContext(
+    val playlist: AudioPlaybackPlaylistContext? = null,
+    val album: AudioPlaybackAlbumContext? = null,
+) {
+    init {
+        require(playlist != null || album != null) { "Collection provenance must identify a Playlist and/or Album." }
+    }
+}
+
+/** Runtime provenance needed to truthfully project one queue occurrence into local Recent history. */
+data class PlaybackRecentContext(
+    val localMediaStoreAssetKey: MediaStoreAssetKey? = null,
+    val collection: AudioPlaybackCollectionContext? = null,
+)
+
 data class PlaybackQueueEntry(
     val occurrenceId: PlaybackQueueEntryId = PlaybackQueueEntryId.unique(),
     val song: Song,
     val source: PlaybackQueueSource,
     val sourceContext: PlaybackSourceContext = PlaybackSourceContext.RemoteResolution,
+    val recentContext: PlaybackRecentContext? = null,
 ) {
     fun asNewOccurrence(): PlaybackQueueEntry = copy(occurrenceId = PlaybackQueueEntryId.unique())
 }

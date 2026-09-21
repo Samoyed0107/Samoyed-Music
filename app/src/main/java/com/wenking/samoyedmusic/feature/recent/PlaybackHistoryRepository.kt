@@ -43,15 +43,30 @@ class AtomicFilePlaybackHistoryRepository private constructor(
         val song = when (command) {
             is PlaybackHistoryAudioCommand.SongOnly -> command.song
             is PlaybackHistoryAudioCommand.SongWithCollection -> command.song
+            is PlaybackHistoryAudioCommand.SongWithCollections -> command.song
         }
         validateIncomingSong(song)?.let { return PlaybackHistoryWriteResult.Rejected(it) }
-        val collection = when (command) {
-            is PlaybackHistoryAudioCommand.SongOnly -> null
+        val collections = when (command) {
+            is PlaybackHistoryAudioCommand.SongOnly -> emptyList()
             is PlaybackHistoryAudioCommand.SongWithCollection -> {
                 val explicit = command.collection
                     ?: return PlaybackHistoryWriteResult.Rejected("Collection admission requires explicit canonical provenance.")
                 validateCollection(explicit)?.let { return PlaybackHistoryWriteResult.Rejected(it) }
-                explicit
+                listOf(explicit)
+            }
+            is PlaybackHistoryAudioCommand.SongWithCollections -> {
+                if (command.collections.isEmpty()) {
+                    return PlaybackHistoryWriteResult.Rejected("Collection admission requires explicit canonical provenance.")
+                }
+                command.collections.forEach { explicit ->
+                    validateCollection(explicit)?.let { return PlaybackHistoryWriteResult.Rejected(it) }
+                }
+                if (command.collections.count { it is PlaybackHistoryCollectionRecord.Playlist } > 1 ||
+                    command.collections.count { it is PlaybackHistoryCollectionRecord.Album } > 1
+                ) {
+                    return PlaybackHistoryWriteResult.Rejected("One playback occurrence may carry at most one Playlist and one Album provenance record.")
+                }
+                command.collections
             }
         }
 
@@ -62,16 +77,17 @@ class AtomicFilePlaybackHistoryRepository private constructor(
                 lastAssignedSequence = sequence,
                 songsByKey = base.songsByKey + (song.key to song.copy(lastPlayedSequence = sequence)),
             )
-            updated = when (collection) {
-                null -> updated
-                is PlaybackHistoryCollectionRecord.Playlist -> updated.copy(
-                    playlistsByKey = updated.playlistsByKey +
-                        (collection.playlist.key to collection.playlist.copy(lastPlayedSequence = sequence)),
-                )
-                is PlaybackHistoryCollectionRecord.Album -> updated.copy(
-                    albumsByKey = updated.albumsByKey +
-                        (collection.album.key to collection.album.copy(lastPlayedSequence = sequence)),
-                )
+            collections.forEach { collection ->
+                updated = when (collection) {
+                    is PlaybackHistoryCollectionRecord.Playlist -> updated.copy(
+                        playlistsByKey = updated.playlistsByKey +
+                            (collection.playlist.key to collection.playlist.copy(lastPlayedSequence = sequence)),
+                    )
+                    is PlaybackHistoryCollectionRecord.Album -> updated.copy(
+                        albumsByKey = updated.albumsByKey +
+                            (collection.album.key to collection.album.copy(lastPlayedSequence = sequence)),
+                    )
+                }
             }
             MutationCandidate(updated, PlaybackHistoryWriteResult.Applied(sequence = sequence))
         }

@@ -5,6 +5,7 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackRecentContext
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchItem
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchState
@@ -219,6 +220,10 @@ fun LocalDownloadTrack.asPlaybackQueueEntry(): PlaybackQueueEntry = PlaybackQueu
         is LocalExternalTrack -> PlaybackSourceContext.LocalMediaLocation(localLocation)
         is DownloadedKugouTrack -> localLocation?.let(PlaybackSourceContext::LocalMediaLocation)
             ?: PlaybackSourceContext.RemoteResolution
+    },
+    recentContext = when (this) {
+        is LocalExternalTrack -> mediaStoreAssetKey?.let { PlaybackRecentContext(localMediaStoreAssetKey = it) }
+        is DownloadedKugouTrack -> null
     },
 )
 

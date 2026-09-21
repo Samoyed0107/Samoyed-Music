@@ -175,6 +175,30 @@ class PlaybackHistoryRepositoryTest {
     }
 
     @Test
+    fun oneQualifiedOccurrenceCanAtomicallyRecordSongPlaylistAndAlbumAtOneSequence() {
+        val repository = AtomicFilePlaybackHistoryRepository(MemoryHistoryStateFile())
+        val song = remoteSong("multi-context")
+        val playlist = remotePlaylist("multi-playlist")
+        val album = remoteAlbum("multi-album")
+
+        val result = repository.recordAudio(
+            PlaybackHistoryAudioCommand.SongWithCollections(
+                song = song,
+                collections = listOf(
+                    PlaybackHistoryCollectionRecord.Playlist(playlist),
+                    PlaybackHistoryCollectionRecord.Album(album),
+                ),
+            ),
+        ) as PlaybackHistoryWriteResult.Applied
+        val state = repository.snapshot().state
+
+        assertEquals(result.sequence, state.songsByKey.getValue(song.key).lastPlayedSequence)
+        assertEquals(result.sequence, state.playlistsByKey.getValue(playlist.key).lastPlayedSequence)
+        assertEquals(result.sequence, state.albumsByKey.getValue(album.key).lastPlayedSequence)
+        assertEquals(1L, state.lastAssignedSequence)
+    }
+
+    @Test
     fun replayDeduplicatesEveryCategoryReplacesMetadataAndMovesToTop() {
         val repository = AtomicFilePlaybackHistoryRepository(MemoryHistoryStateFile())
         val songA = remoteSong("a", title = "old")

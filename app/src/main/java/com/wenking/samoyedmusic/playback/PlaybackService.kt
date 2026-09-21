@@ -17,6 +17,8 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
+import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
+import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -205,7 +207,11 @@ class PlaybackService : MediaSessionService() {
         val serviceSession = MediaSession.Builder(this, servicePlayer)
             .setCallback(sessionCallback)
             .build()
+        val recentPlaybackRecorder = AudioRecentPlaybackRecorder(
+            ProductionPlaybackHistoryRepositoryProvider.get(this),
+        )
         serviceCoordinator.setSnapshotObserver { snapshot ->
+            recentPlaybackRecorder.onSnapshot(snapshot)
             sessionCallback.publishSnapshot(serviceSession, snapshot)
         }
 

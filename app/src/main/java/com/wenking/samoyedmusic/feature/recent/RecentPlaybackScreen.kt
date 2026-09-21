@@ -27,9 +27,7 @@ import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.localmusic.ManagedBatchDownloadConfirmation
@@ -63,16 +61,10 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
-import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
-import com.wenking.samoyedmusic.feature.songaction.SongActionContext
-import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
-import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
-import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
-import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
-import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 
 internal fun recentStage1SelectionPolicy(downloadEnabled: Boolean) = CollectionSelectionPolicies.recent.copy(
@@ -88,20 +80,30 @@ internal fun recentStage1SelectionPolicy(downloadEnabled: Boolean) = CollectionS
 fun RecentPlaybackScreen(
     playerState: PlayerUiState,
     onBack: () -> Unit,
-    onPlayQueue: (List<Song>, Int) -> Unit,
-    onQueueNext: (List<Song>) -> Unit,
+    onPlayQueue: (List<ProductionRecentSongEntry>, Int) -> Unit,
+    onQueueNext: (List<ProductionRecentSongEntry>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongActionRequest: (SongActionRequest) -> Unit,
+    onSongOverflow: (ProductionRecentSongEntry, SongOverflowAnchor?) -> Unit,
     downloadLibrary: ProductionDownloadLibrary,
-    onPlaylistSelected: (PlaylistSummary) -> Unit,
-    entries: List<RecentSongEntry>,
+    projection: ProductionRecentPlaybackProjection,
+    onPlaylistSelected: (ProductionRecentPlaylistEntry) -> Unit,
     onRemoveHistoryEntries: (Collection<String>) -> Unit,
     modifier: Modifier = Modifier,
-    onAlbumSelected: ((RecentAlbumEntry) -> Unit)? = null,
-    onVideoSelected: ((RecentVideoEntry) -> Unit)? = null,
+    onAlbumSelected: ((ProductionRecentAlbumEntry) -> Unit)? = null,
+    onVideoSelected: ((ProductionRecentVideoEntry) -> Unit)? = null,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
+    val entries = remember(projection.songs) {
+        projection.songs.map { entry ->
+            RecentSongEntry(
+                historyEntryId = entry.key,
+                song = entry.song,
+                artworkIdentity = entry.song.artworkUrl ?: entry.key,
+            )
+        }
+    }
+    val productionByKey = remember(projection.songs) { projection.songs.associateBy(ProductionRecentSongEntry::key) }
     var selectedCategory by rememberSaveable { mutableStateOf(RecentPlaybackCategory.Songs) }
     var songsState by remember { mutableStateOf(RecentSongsCollectionState()) }
     var sortExpanded by remember { mutableStateOf(false) }
@@ -143,7 +145,7 @@ fun RecentPlaybackScreen(
             val header: @Composable () -> Unit = { RecentHeader(onBack) }
             val categoryTabs: @Composable () -> Unit = {
                 LibraryCategoryTabs(
-                    items = FakeRecentPlaybackData.categories,
+                    items = RecentPlaybackCategory.entries,
                     selectedItem = selectedCategory,
                     label = RecentPlaybackCategory::label,
                     onItemSelected = {
@@ -165,16 +167,9 @@ fun RecentPlaybackScreen(
                         onPlayQueue = onPlayQueue,
                         onQueueNext = onQueueNext,
                         onPlayPause = onPlayPause,
-                        onSongActionRequest = onSongActionRequest,
+                        onSongOverflow = onSongOverflow,
+                        productionByKey = productionByKey,
                         downloadLibrary = downloadLibrary,
-                        onVideoClick = { videoId ->
-                            FakeEntityDetailCatalog.video(videoId)?.let { video ->
-                                onVideoSelected?.invoke(video)
-                            }
-                        },
-                        onRemoveHistoryEntry = { historyEntryId ->
-                            onRemoveHistoryEntries(listOf(historyEntryId))
-                        },
                         onAddToPlaylist = onAddToPlaylist,
                     header = header,
                     categoryTabs = categoryTabs,
@@ -183,6 +178,7 @@ fun RecentPlaybackScreen(
             } else {
                 RecentBrowseContent(
                     category = selectedCategory,
+                    projection = projection,
                     onPlaylistSelected = onPlaylistSelected,
                     onAlbumSelected = onAlbumSelected,
                     onVideoSelected = onVideoSelected,
@@ -203,13 +199,12 @@ private fun RecentSongsContent(
     sortExpanded: Boolean,
     onStateChange: (RecentSongsCollectionState) -> Unit,
     onSortExpandedChange: (Boolean) -> Unit,
-    onPlayQueue: (List<Song>, Int) -> Unit,
-    onQueueNext: (List<Song>) -> Unit,
+    onPlayQueue: (List<ProductionRecentSongEntry>, Int) -> Unit,
+    onQueueNext: (List<ProductionRecentSongEntry>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongActionRequest: (SongActionRequest) -> Unit,
+    onSongOverflow: (ProductionRecentSongEntry, SongOverflowAnchor?) -> Unit,
+    productionByKey: Map<String, ProductionRecentSongEntry>,
     downloadLibrary: ProductionDownloadLibrary,
-    onVideoClick: (String) -> Unit,
-    onRemoveHistoryEntry: (String) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
@@ -222,7 +217,7 @@ private fun RecentSongsContent(
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
         val results = state.searchResults(entries)
         val displayedEntries = state.displayedEntries(entries)
-        val displayedQueue = displayedEntries.map(RecentSongEntry::song)
+        val displayedQueue = displayedEntries.mapNotNull { productionByKey[it.historyEntryId] }
         val selectedIds = state.selection.selectedIds.toSet()
         val selectedSongs = state.sortedEntries(entries)
             .filter { it.historyEntryId in selectedIds }
@@ -308,8 +303,8 @@ private fun RecentSongsContent(
                 when {
                     entries.isEmpty() -> item("recent-empty") {
                         LibraryEmptyState(
-                            title = FakeRecentPlaybackData.emptySongsTitle,
-                            message = FakeRecentPlaybackData.emptySongsMessage,
+                            title = "暂无最近播放",
+                            message = "在当前设备实际播放过的歌曲会显示在这里",
                             modifier = Modifier.fillMaxWidth(),
                             graphic = LibraryIconGraphic.HistoryMusic,
                         )
@@ -328,9 +323,8 @@ private fun RecentSongsContent(
                         onStateChange = onStateChange,
                         onPlayQueue = onPlayQueue,
                         onPlayPause = onPlayPause,
-                        onSongActionRequest = onSongActionRequest,
-                        onVideoClick = onVideoClick,
-                        onRemoveHistoryEntry = onRemoveHistoryEntry,
+                        onSongOverflow = onSongOverflow,
+                        productionByKey = productionByKey,
                     )
                 }
             }
@@ -344,7 +338,7 @@ private fun RecentSongsContent(
                             CollectionSelectionActionId.PlayNext -> {
                                 val selected = state.sortedEntries(entries)
                                     .filter { it.historyEntryId in selectedIds }
-                                    .map(RecentSongEntry::song)
+                                    .mapNotNull { productionByKey[it.historyEntryId] }
                                 onQueueNext(selected)
                                 onStateChange(state.exitSelection())
                             }
@@ -373,13 +367,12 @@ private fun LazyListScope.recentSongRows(
     playerState: PlayerUiState,
     columnPolicy: CanonicalSongColumnPolicy,
     onStateChange: (RecentSongsCollectionState) -> Unit,
-    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayQueue: (List<ProductionRecentSongEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
-    onSongActionRequest: (SongActionRequest) -> Unit,
-    onVideoClick: (String) -> Unit,
-    onRemoveHistoryEntry: (String) -> Unit,
+    onSongOverflow: (ProductionRecentSongEntry, SongOverflowAnchor?) -> Unit,
+    productionByKey: Map<String, ProductionRecentSongEntry>,
 ) {
-    val queue = entries.map(RecentSongEntry::song)
+    val queue = entries.mapNotNull { productionByKey[it.historyEntryId] }
     itemsIndexed(entries, key = { _, entry -> entry.historyEntryId }) { index, entry ->
                     val current = playerState.currentSong?.id == entry.song.id
                     val result = searchResults.items.first { it.item.id == entry.historyEntryId }
@@ -390,29 +383,14 @@ private fun LazyListScope.recentSongRows(
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
                         onRowPlayback = {
-                            dispatchCollectionSongRowPlayback(
-                                collectionQueue = queue,
-                                selectedIndex = index,
-                                playerState = playerState,
-                                onPlayQueue = onPlayQueue,
-                                onToggleCurrentSong = onPlayPause,
-                            )
+                            if (current) onPlayPause() else onPlayQueue(queue, index)
                         },
                         onOverflow = { anchor ->
-                            onSongActionRequest(
-                                remoteSongActionRequest(
-                                    song = entry.song,
-                                    context = SongActionContext.Recent,
-                                    anchor = anchor,
-                                    sourceRemoval = SongSourceRemoval(
-                                        kind = SongSourceRemovalKind.Recent,
-                                        onConfirmed = { onRemoveHistoryEntry(entry.historyEntryId) },
-                                    ),
-                                ),
-                            )
+                            productionByKey[entry.historyEntryId]?.let { production ->
+                                onSongOverflow(production, anchor)
+                            }
                         },
-                        onMv = FakeEntityDetailCatalog.videoForSong(entry.song.id)
-                            ?.let { video -> ({ onVideoClick(video.id) }) },
+                        onMv = null,
                         selection = state.selection.takeIf { it.isActive }?.let { selection ->
                             LibrarySongRowSelection(
                                 selected = entry.historyEntryId in selection.selectedIds,

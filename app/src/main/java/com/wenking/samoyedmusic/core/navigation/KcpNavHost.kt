@@ -37,6 +37,8 @@ import androidx.navigation.compose.navigation
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.app.ActivityCompat
 import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
@@ -83,6 +85,7 @@ import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.localmusic.LocalRemovalFeedbackTracker
 import com.wenking.samoyedmusic.feature.localmusic.LocalRemovalState
 import com.wenking.samoyedmusic.feature.localmusic.derivedLocalTracks
+import com.wenking.samoyedmusic.feature.localmusic.localTrackSongActionRequest
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.MediaStoreAudioPermissionContract
 import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
@@ -100,21 +103,34 @@ import com.wenking.samoyedmusic.feature.playlist.Stage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.profile.ProfileScreen
 import com.wenking.samoyedmusic.feature.profile.profilePublicPlaylists
-import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryAlbumRouteKind
+import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
+import com.wenking.samoyedmusic.feature.recent.ProductionRecentSongEntry
+import com.wenking.samoyedmusic.feature.recent.RecentPlaybackStateOwner
 import com.wenking.samoyedmusic.feature.recent.RecentPlaybackScreen
-import com.wenking.samoyedmusic.feature.recent.defaultStage1RecentPlaybackHistoryState
+import com.wenking.samoyedmusic.feature.recent.toPlaybackQueueEntryOrNull
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.feature.search.SearchScreen
 import com.wenking.samoyedmusic.feature.settings.*
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
+import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
+import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
+import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.feature.video.RemoteFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.RemoteSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackSessionOwner
 import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
+import com.wenking.samoyedmusic.playback.AudioPlaybackCollectionContext
+import com.wenking.samoyedmusic.playback.AudioPlaybackPlaylistContext
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackRecentContext
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreferenceOwner
 
 internal class LocalMediaPermissionRefreshState(
@@ -150,6 +166,8 @@ fun KcpNavHost(
     onCloudPlayQueue: (List<Song>, Int) -> Unit,
     onCloudQueueNext: (List<Song>) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
+    onPlayerPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onPlayerQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit,
     onLocalPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
     onLocalQueueNext: (List<PlaybackQueueEntry>) -> Unit,
     onPlayerPlayPause: () -> Unit,
@@ -207,7 +225,13 @@ fun KcpNavHost(
     val projectedSettingsUiState = settingsUiState.projectPlaybackQualityPreference(globalPlaybackQualityPreference)
     val messageCenterState = remember { Stage1MessageCenterState() }
     val listeningRankState = remember { Stage1ListeningRankState() }
-    val recentHistory = remember { defaultStage1RecentPlaybackHistoryState() }
+    val recentPlaybackStateOwner = remember(context.applicationContext) {
+        RecentPlaybackStateOwner(ProductionPlaybackHistoryRepositoryProvider.get(context.applicationContext))
+    }
+    DisposableEffect(recentPlaybackStateOwner) {
+        onDispose { recentPlaybackStateOwner.close() }
+    }
+    val recentProjection = recentPlaybackStateOwner.projection
     val playerCommentsScope = rememberCoroutineScope()
     val playerCommentsOwner = remember(playerCommentsScope) {
         PlayerCommentsStateOwner(defaultKugouSongCommentsRepository(), playerCommentsScope)
@@ -246,7 +270,7 @@ fun KcpNavHost(
     }
     val myMusicSummary = MyMusicSummaryProjection(
         favoriteSongCount = favoriteState.favoriteSongs.size,
-        recentSongCount = recentHistory.entries.size,
+        recentSongCount = recentPlaybackStateOwner.recentSongCount,
         localTrackCount = localTracks.size,
         cloudUploadedCount = cloudLibrary.uploadedMembership.size,
     )
@@ -260,6 +284,53 @@ fun KcpNavHost(
                 ),
             ),
         )
+    }
+    val resolveRecentPlaybackEntry: (ProductionRecentSongEntry) -> PlaybackQueueEntry? = { recent ->
+        recent.toPlaybackQueueEntryOrNull { localKey ->
+            externalLocalLibrary.externalTracks
+                .firstOrNull { track ->
+                    track.membershipAuthoritative && track.isPlayable && track.mediaStoreAssetKey == localKey
+                }
+                ?.localLocation
+        }
+    }
+    val playRecentQueue: (List<ProductionRecentSongEntry>, Int) -> Unit = { recentEntries, selectedIndex ->
+        val resolved = recentEntries.mapIndexedNotNull { index, recent ->
+            resolveRecentPlaybackEntry(recent)?.let { index to it }
+        }
+        val resolvedIndex = resolved.indexOfFirst { it.first == selectedIndex }
+        if (resolvedIndex >= 0) onPlayerPlayQueueEntries(resolved.map { it.second }, resolvedIndex)
+    }
+    val queueRecentNext: (List<ProductionRecentSongEntry>) -> Unit = { recentEntries ->
+        val resolved = recentEntries.mapNotNull(resolveRecentPlaybackEntry)
+        if (resolved.isNotEmpty()) onPlayerQueueNextEntries(resolved)
+    }
+    val recentSongOverflow: (ProductionRecentSongEntry, SongOverflowAnchor?) -> Unit = { recent, anchor ->
+        val removal = SongSourceRemoval(
+            kind = SongSourceRemovalKind.Recent,
+            onConfirmed = { recentPlaybackStateOwner.removeSongs(listOf(recent.key)) },
+        )
+        val request = if (recent.localAssetKey != null) {
+            externalLocalLibrary.externalTracks
+                .firstOrNull { track ->
+                    track.membershipAuthoritative && track.mediaStoreAssetKey == recent.localAssetKey
+                }
+                ?.let { track ->
+                    localTrackSongActionRequest(track, SongActionContext.Recent, anchor).copy(
+                        song = recent.song,
+                        sourceRemoval = removal,
+                        playbackEntry = resolveRecentPlaybackEntry(recent),
+                    )
+                }
+        } else {
+            remoteSongActionRequest(
+                song = recent.song,
+                context = SongActionContext.Recent,
+                anchor = anchor,
+                sourceRemoval = removal,
+            )
+        }
+        request?.let { onSongActionRequest(downloadLibrary.resolve(it)) }
     }
     val resolvedPlayerMore: (SongOverflowAnchor) -> Unit = { anchor ->
         onPlayerMore(anchor, removeImportedExternal, removalInProgress)
@@ -496,24 +567,36 @@ fun KcpNavHost(
             RecentPlaybackScreen(
                 playerState = playerState,
                 onBack = navController::navigateUp,
-                onPlayQueue = onPlayerPlayQueue,
-                onQueueNext = onPlayerQueueNext,
+                onPlayQueue = playRecentQueue,
+                onQueueNext = queueRecentNext,
                 onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
+                onSongOverflow = recentSongOverflow,
                 downloadLibrary = downloadLibrary,
+                projection = recentProjection,
                 onPlaylistSelected = { playlist ->
-                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.key))
                 },
                 onAlbumSelected = { album ->
-                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
+                    when (album.routeKind) {
+                        PlaybackHistoryAlbumRouteKind.REMOTE_CATALOG -> navController.navigate(AppDestination.AlbumDetail.routeFor(album.key))
+                        PlaybackHistoryAlbumRouteKind.LOCAL_LIBRARY -> navController.navigate(AppDestination.LocalAlbumSongs.routeFor(album.key))
+                        PlaybackHistoryAlbumRouteKind.MANAGED_DOWNLOAD -> navController.navigate(AppDestination.DownloadAlbumSongs.routeFor(album.key))
+                    }
                 },
                 onVideoSelected = { video ->
-                    navController.navigate(AppDestination.VideoPlayback.routeFor(video.id))
+                    navController.navigate(
+                        AppDestination.RemoteVideoGraph.routeFor(
+                            videoRef = video.key,
+                            relationSongRef = video.relationSongKey,
+                        ),
+                    )
                 },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
-                entries = recentHistory.entries,
-                onRemoveHistoryEntries = recentHistory::removeHistoryEntries,
+                onRemoveHistoryEntries = { keys ->
+                    recentPlaybackStateOwner.removeSongs(keys)
+                    Unit
+                },
             )
         }
         composable(AppDestination.Favorites.route) {
@@ -792,12 +875,27 @@ fun KcpNavHost(
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
             val source = resolvePlaylistDetailRouteSource(playlistId, playlistLibrary)
             val playlistContent: @Composable (PlaylistDetail) -> Unit = { detail ->
+                val collectionContext = detail.toPlaybackCollectionContextOrNull()
+                val playPlaylistQueue: (List<Song>, Int) -> Unit = { songs, startIndex ->
+                    if (collectionContext == null) {
+                        onPlayerPlayQueue(songs, startIndex)
+                    } else {
+                        onPlayerPlayQueueEntries(songs.asRemotePlaybackEntries(collectionContext), startIndex)
+                    }
+                }
+                val enqueuePlaylistNext: (List<Song>) -> Unit = { songs ->
+                    if (collectionContext == null) {
+                        onPlayerQueueNext(songs)
+                    } else {
+                        onPlayerQueueNextEntries(songs.asRemotePlaybackEntries(collectionContext))
+                    }
+                }
                 PlaylistDetailScreen(
                     detail = detail,
                     playerState = playerState,
                     onBack = navController::navigateUp,
-                    onPlayQueue = onPlayerPlayQueue,
-                    onEnqueueNext = onPlayerQueueNext,
+                    onPlayQueue = playPlaylistQueue,
+                    onEnqueueNext = enqueuePlaylistNext,
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
@@ -866,6 +964,16 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     onPlayQueue = onPlayerPlayQueue,
                     onEnqueueNext = onPlayerQueueNext,
+                    onPlayQueueWithDetail = { detail, songs, startIndex ->
+                        val collection = detail.toPlaybackCollectionContextOrNull()
+                        if (collection == null) onPlayerPlayQueue(songs, startIndex)
+                        else onPlayerPlayQueueEntries(songs.asRemotePlaybackEntries(collection), startIndex)
+                    },
+                    onEnqueueNextWithDetail = { detail, songs ->
+                        val collection = detail.toPlaybackCollectionContextOrNull()
+                        if (collection == null) onPlayerQueueNext(songs)
+                        else onPlayerQueueNextEntries(songs.asRemotePlaybackEntries(collection))
+                    },
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
@@ -880,8 +988,16 @@ fun KcpNavHost(
                     detail = source.detail,
                     playerState = playerState,
                     onBack = navController::navigateUp,
-                    onPlayQueue = onPlayerPlayQueue,
-                    onEnqueueNext = onPlayerQueueNext,
+                    onPlayQueue = { songs, startIndex ->
+                        val collection = source.detail.toPlaybackCollectionContextOrNull()
+                        if (collection == null) onPlayerPlayQueue(songs, startIndex)
+                        else onPlayerPlayQueueEntries(songs.asRemotePlaybackEntries(collection), startIndex)
+                    },
+                    onEnqueueNext = { songs ->
+                        val collection = source.detail.toPlaybackCollectionContextOrNull()
+                        if (collection == null) onPlayerQueueNext(songs)
+                        else onPlayerQueueNextEntries(songs.asRemotePlaybackEntries(collection))
+                    },
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
@@ -1084,6 +1200,47 @@ fun KcpNavHost(
     removalNotice?.let { notice ->
         LocalNoticeSurface(notice = notice, onDismiss = { removalNotice = null })
     }
+}
+
+private fun PlaylistDetail.toPlaybackCollectionContextOrNull(): AudioPlaybackCollectionContext? {
+    val ref = RemoteCatalogRef.parseCanonicalId(id)
+        ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Playlist }
+        ?: return null
+    return AudioPlaybackCollectionContext(
+        playlist = AudioPlaybackPlaylistContext(
+            playlistRef = ref,
+            title = title,
+            creator = creator,
+            songCount = sourceTrackCount,
+            artworkUrl = artworkUrl,
+        ),
+    )
+}
+
+private fun AlbumDetail.toPlaybackCollectionContextOrNull(): AudioPlaybackCollectionContext? {
+    val ref = RemoteCatalogRef.parseCanonicalId(id)
+        ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Album }
+        ?: return null
+    return AudioPlaybackCollectionContext(
+        album = AudioPlaybackAlbumContext(
+            albumRef = ref,
+            title = title,
+            artist = artist,
+            songCount = songs.size,
+            artworkUrl = artworkUrl,
+        ),
+    )
+}
+
+private fun List<Song>.asRemotePlaybackEntries(
+    collection: AudioPlaybackCollectionContext,
+): List<PlaybackQueueEntry> = map { song ->
+    PlaybackQueueEntry(
+        song = song,
+        source = PlaybackQueueSource.RemoteCatalog,
+        sourceContext = PlaybackSourceContext.RemoteResolution,
+        recentContext = PlaybackRecentContext(collection = collection),
+    )
 }
 
 private fun Context.findActivity(): Activity? {

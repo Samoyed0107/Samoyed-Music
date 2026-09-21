@@ -113,7 +113,14 @@ fun RemoteSingleVideoPlaybackScreen(
     val ready = resolution as? RemoteVideoEntryResolution.Ready
     LaunchedEffect(ready?.video?.remoteRef, ready?.renditions) {
         ready?.takeIf { owner.state.video?.remoteRef != it.video.remoteRef }
-            ?.let { owner.open(it.video, it.renditions, autoPlay = false) }
+            ?.let {
+                owner.open(
+                    it.video,
+                    it.renditions,
+                    autoPlay = false,
+                    relationSongRef = request?.relationSongRef,
+                )
+            }
     }
     DisposableEffect(owner) {
         owner.enterSingle()

@@ -9,6 +9,12 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryAudioCommand
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryPersistentState
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryRepository
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistorySnapshot
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryVideo
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryWriteResult
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -367,7 +373,112 @@ class VideoPlaybackSessionOwnerTest {
         assertTrue(owner.state.failure !is VideoPlaybackFailure.PlayerFailure)
     }
 
-    private fun CoroutineScope.owner(engine: FakeEngine, pauseAudio: () -> Unit) = VideoPlaybackSessionOwner(
+    @Test
+    fun recentAdmissionOccursOnlyOnceAcrossRepeatedCallbacksAndPauseResumeInLogicalSession() = runBlocking {
+        val engine = FakeEngine()
+        val history = RecordingHistoryRepository()
+        val owner = owner(engine, history) {}
+        val video = video().copy(artistDisplayNames = listOf("Video Artist"))
+        val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "related-song")
+
+        owner.open(video, listOf(rendition(video.remoteRef)), relationSongRef = songRef)
+        yield()
+        assertEquals(0, history.videoWrites.size)
+
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = false, positionMs = 0L)
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 100L)
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 200L)
+        owner.pause()
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = false, positionMs = 300L)
+        owner.play()
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 400L)
+
+        assertEquals(1, history.videoWrites.size)
+        assertEquals(video.remoteRef.canonicalId(), history.videoWrites.single().key)
+        assertEquals(songRef.canonicalId(), history.videoWrites.single().relationSongKey)
+    }
+
+    @Test
+    fun renditionReplacementKeepsLogicalRecentAdmissionWhileStaleGenerationCannotWrite() = runBlocking {
+        val engine = FakeEngine()
+        val history = RecordingHistoryRepository()
+        val owner = owner(engine, history) {}
+        val video = video().copy(artistDisplayNames = listOf("Video Artist"))
+        val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "related-song")
+        val first = rendition(video.remoteRef)
+        val second = first.copy(providerHash = "SECOND-HASH", width = 1920, height = 1080)
+
+        owner.open(video, listOf(first, second), relationSongRef = songRef)
+        yield()
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 1_000L)
+        assertEquals(1, history.videoWrites.size)
+
+        owner.selectRendition(first)
+        yield()
+        assertEquals(2, engine.prepareCount)
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 2_000L)
+        assertEquals(1, history.videoWrites.size)
+        engine.emitPlaybackChangedForPrepared(1, isPlaying = true, positionMs = 2_000L)
+        assertEquals(1, history.videoWrites.size)
+    }
+
+    @Test
+    fun newLogicalVideoSessionCanAdmitAgainForSameCanonicalVideo() = runBlocking {
+        val engine = FakeEngine()
+        val history = RecordingHistoryRepository()
+        val owner = owner(engine, history) {}
+        val video = video().copy(artistDisplayNames = listOf("Video Artist"))
+        val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "related-song")
+        val first = rendition(video.remoteRef)
+
+        owner.open(video, listOf(first), relationSongRef = songRef)
+        yield()
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 1_000L)
+        assertEquals(1, history.videoWrites.size)
+
+        owner.leaveVideoRouteFamily()
+        owner.open(video, listOf(first), relationSongRef = songRef)
+        yield()
+        engine.emitPlaybackChangedForPrepared(1, isPlaying = true, positionMs = 2_000L)
+
+        assertEquals(2, history.videoWrites.size)
+        assertEquals(
+            listOf(video.remoteRef.canonicalId(), video.remoteRef.canonicalId()),
+            history.videoWrites.map { it.key },
+        )
+    }
+
+    @Test
+    fun replacingWithDifferentVideoStartsNewLogicalRecentSession() = runBlocking {
+        val engine = FakeEngine()
+        val history = RecordingHistoryRepository()
+        val owner = owner(engine, history) {}
+        val videoA = video("A").copy(artistDisplayNames = listOf("Video Artist A"))
+        val videoB = video("B").copy(artistDisplayNames = listOf("Video Artist B"))
+        val songA = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "related-song-A")
+        val songB = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "related-song-B")
+
+        owner.open(videoA, listOf(rendition(videoA.remoteRef).copy(providerHash = "HASH-A")), relationSongRef = songA)
+        yield()
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 1_000L)
+        assertEquals(1, history.videoWrites.size)
+
+        owner.open(videoB, listOf(rendition(videoB.remoteRef).copy(providerHash = "HASH-B")), relationSongRef = songB)
+        yield()
+        engine.emitPlaybackChangedForPrepared(1, isPlaying = true, positionMs = 2_000L)
+
+        assertEquals(2, history.videoWrites.size)
+        assertEquals(
+            listOf(videoA.remoteRef.canonicalId(), videoB.remoteRef.canonicalId()),
+            history.videoWrites.map { it.key },
+        )
+    }
+
+    private fun CoroutineScope.owner(
+        engine: FakeEngine,
+        historyRepository: PlaybackHistoryRepository? = null,
+        pauseAudio: () -> Unit,
+    ) = VideoPlaybackSessionOwner(
         engine = engine,
         sourceRepository = VideoSourceRepository { rendition ->
             VideoSourceResolutionResult.Success(
@@ -383,6 +494,7 @@ class VideoPlaybackSessionOwnerTest {
         },
         pauseCanonicalAudio = pauseAudio,
         requestScope = this,
+        historyRepository = historyRepository,
     )
 
     private fun video(nativeId: String = "17737761") = Video(
@@ -492,5 +604,24 @@ class VideoPlaybackSessionOwnerTest {
             require(index in preparedVideoRefs.indices)
             listener?.onPlayerError(preparedGenerations[index], message, currentPositionMs)
         }
+    }
+
+    private class RecordingHistoryRepository : PlaybackHistoryRepository {
+        val videoWrites = mutableListOf<PlaybackHistoryVideo>()
+        private var sequence = 0L
+
+        override fun snapshot() = PlaybackHistorySnapshot(PlaybackHistoryPersistentState())
+
+        override fun recordAudio(command: PlaybackHistoryAudioCommand) =
+            PlaybackHistoryWriteResult.Applied(sequence = ++sequence)
+
+        override fun recordVideo(video: PlaybackHistoryVideo): PlaybackHistoryWriteResult {
+            videoWrites += video
+            return PlaybackHistoryWriteResult.Applied(sequence = ++sequence)
+        }
+
+        override fun removeSongs(keys: Collection<String>) = PlaybackHistoryWriteResult.Applied(removedCount = 0)
+
+        override fun observe(observer: (PlaybackHistorySnapshot) -> Unit) = AutoCloseable { }
     }
 }

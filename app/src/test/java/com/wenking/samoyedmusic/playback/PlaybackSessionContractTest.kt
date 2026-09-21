@@ -6,9 +6,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -177,6 +179,62 @@ class PlaybackSessionContractTest {
 
         assertEquals(AudioQuality.Standard, decoded?.resolvedPlaybackQuality)
         assertEquals(true, decoded?.qualitySwitchAvailable)
+    }
+
+    @Test
+    fun recentIdentityAndExplicitCollectionContextRoundTripThroughQueueSessionCodec() {
+        val playlistRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "playlist-context")
+        val albumRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "album-context")
+        val collection = AudioPlaybackCollectionContext(
+            playlist = AudioPlaybackPlaylistContext(playlistRef, "Playlist", "Creator", 9, "https://art/playlist"),
+            album = AudioPlaybackAlbumContext(albumRef, "Album", "Artist", 8, "https://art/album"),
+        )
+        val localKey = MediaStoreAssetKey("external_primary", 91L)
+        val seed = PlaybackQueueSeed(
+            song = remoteSong("session-context", "HASH", "Song", "Artist"),
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+            recentContext = PlaybackRecentContext(
+                localMediaStoreAssetKey = localKey,
+                collection = collection,
+            ),
+        )
+
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            PlaybackSessionBundleCodec.encodePlayQueue(listOf(seed), 0),
+        ) as PlaybackDomainCommandPayload.PlayQueue
+        val recent = decoded.entries.single().recentContext
+
+        assertEquals(localKey, recent?.localMediaStoreAssetKey)
+        assertEquals(playlistRef, recent?.collection?.playlist?.playlistRef)
+        assertEquals("Playlist", recent?.collection?.playlist?.title)
+        assertEquals(albumRef, recent?.collection?.album?.albumRef)
+        assertEquals("Album", recent?.collection?.album?.title)
+    }
+
+    @Test
+    fun explicitCollectionContextRejectsWrongEntityKinds() {
+        val wrongPlaylistRef = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Album,
+            "not-a-playlist",
+        )
+        val wrongAlbumRef = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Playlist,
+            "not-an-album",
+        )
+
+        val playlistRejected = runCatching {
+            AudioPlaybackPlaylistContext(wrongPlaylistRef, "Wrong playlist")
+        }.exceptionOrNull() is IllegalArgumentException
+        val albumRejected = runCatching {
+            AudioPlaybackAlbumContext(wrongAlbumRef, "Wrong album")
+        }.exceptionOrNull() is IllegalArgumentException
+
+        assertTrue(playlistRejected)
+        assertTrue(albumRejected)
     }
 
     private fun remoteSong(

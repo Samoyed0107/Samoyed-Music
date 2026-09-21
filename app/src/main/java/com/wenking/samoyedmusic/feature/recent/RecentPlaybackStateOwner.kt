@@ -155,6 +155,8 @@ class RecentPlaybackStateOwner(
     val recentSongCount: Int
         get() = projection.recentSongCount
 
+    fun removeSongs(keys: Collection<String>): PlaybackHistoryWriteResult = repository.removeSongs(keys)
+
     override fun close() {
         subscription.close()
     }

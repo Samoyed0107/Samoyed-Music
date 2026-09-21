@@ -20,6 +20,9 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryRepository
+import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryVideo
+import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -37,6 +40,10 @@ sealed interface VideoPlaybackFailure {
 data class VideoPlaybackMediaGeneration(
     val sequence: Long,
     val videoRef: RemoteCatalogRef,
+)
+
+private class VideoRecentAdmissionSession(
+    var admitted: Boolean = false,
 )
 
 data class VideoPlaybackSessionState(
@@ -196,11 +203,15 @@ class VideoPlaybackSessionOwner internal constructor(
     private val sourceRepository: VideoSourceRepository,
     private val pauseCanonicalAudio: () -> Unit,
     private val requestScope: CoroutineScope? = null,
+    private val historyRepository: PlaybackHistoryRepository? = null,
 ) : ViewModel() {
     private val requestGeneration = AtomicLong(0L)
     private val playbackGenerationSequence = AtomicLong(0L)
     private val scope: CoroutineScope get() = requestScope ?: viewModelScope
     private var activeMediaGeneration: VideoPlaybackMediaGeneration? = null
+    private var activeRelationSongRef: RemoteCatalogRef? = null
+    private var activeHistoryVideo: PlaybackHistoryVideo? = null
+    private var activeRecentAdmissionSession: VideoRecentAdmissionSession? = null
 
     var state: VideoPlaybackSessionState by mutableStateOf(VideoPlaybackSessionState())
         private set
@@ -219,6 +230,11 @@ class VideoPlaybackSessionOwner internal constructor(
                     current.preparedSource == null ||
                     current.phase == VideoPlaybackPhase.ResolvingSource
                 ) return
+                val recentAdmissionSession = activeRecentAdmissionSession
+                if (isPlaying && recentAdmissionSession != null && !recentAdmissionSession.admitted) {
+                    recentAdmissionSession.admitted = true
+                    activeHistoryVideo?.let { historyRepository?.recordVideo(it) }
+                }
                 state = current.copy(
                     positionMs = positionMs,
                     phase = when {
@@ -246,8 +262,15 @@ class VideoPlaybackSessionOwner internal constructor(
         })
     }
 
-    fun open(video: Video, renditions: List<VideoRendition>, autoPlay: Boolean = false) {
+    fun open(
+        video: Video,
+        renditions: List<VideoRendition>,
+        autoPlay: Boolean = false,
+        relationSongRef: RemoteCatalogRef? = null,
+    ) {
         require(renditions.all { it.videoRef == video.remoteRef }) { "All Video renditions must belong to the opened Video." }
+        require(relationSongRef == null || relationSongRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song)
+        activeRelationSongRef = relationSongRef
         val available = renditions.filter { !it.providerHash.isNullOrBlank() }
         val selected = selectInitialRendition(available)
         val current = state
@@ -257,8 +280,13 @@ class VideoPlaybackSessionOwner internal constructor(
             return
         }
 
+        if (current.video?.remoteRef != video.remoteRef || activeRecentAdmissionSession == null) {
+            activeRecentAdmissionSession = VideoRecentAdmissionSession()
+        }
+
         requestGeneration.incrementAndGet()
         activeMediaGeneration = null
+        activeHistoryVideo = null
         engine.pause()
         state = VideoPlaybackSessionState(
             video = video,
@@ -282,6 +310,7 @@ class VideoPlaybackSessionOwner internal constructor(
         val intent = state.userPlayIntent
         requestGeneration.incrementAndGet()
         activeMediaGeneration = null
+        activeHistoryVideo = null
         engine.pause()
         state = state.copy(
             selectedRendition = rendition,
@@ -345,6 +374,9 @@ class VideoPlaybackSessionOwner internal constructor(
     fun leaveVideoRouteFamily() {
         requestGeneration.incrementAndGet()
         activeMediaGeneration = null
+        activeRelationSongRef = null
+        activeHistoryVideo = null
+        activeRecentAdmissionSession = null
         engine.pause()
         engine.clear()
         state = VideoPlaybackSessionState()
@@ -378,6 +410,7 @@ class VideoPlaybackSessionOwner internal constructor(
                         videoRef = rendition.videoRef,
                     )
                     activeMediaGeneration = mediaGeneration
+                    activeHistoryVideo = state.video?.toPlaybackHistoryVideoOrNull(activeRelationSongRef)
                     state = state.copy(
                         preparedSource = result.source,
                         positionMs = positionMs,
@@ -427,9 +460,28 @@ class VideoPlaybackSessionOwner internal constructor(
                         engine = Media3VideoPlaybackEngine(appContext),
                         sourceRepository = defaultVideoSourceRepository(),
                         pauseCanonicalAudio = pauseCanonicalAudio,
+                        historyRepository = ProductionPlaybackHistoryRepositoryProvider.get(appContext),
                     ) as T
                 }
             }
         }
     }
+}
+
+private fun Video.toPlaybackHistoryVideoOrNull(relationSongRef: RemoteCatalogRef?): PlaybackHistoryVideo? {
+    val relation = relationSongRef ?: return null
+    if (relation.provider != remoteRef.provider) return null
+    val artistName = artistDisplayNames.filter(String::isNotBlank).joinToString(" / ")
+        .ifBlank { artistRefs.map { it.name }.filter(String::isNotBlank).joinToString(" / ") }
+        .takeIf(String::isNotBlank)
+        ?: return null
+    return PlaybackHistoryVideo(
+        key = remoteRef.canonicalId(),
+        relationSongKey = relation.canonicalId(),
+        title = title,
+        artistDisplayName = artistName,
+        durationMs = durationMs,
+        artworkUrl = null,
+        lastPlayedSequence = 0L,
+    )
 }

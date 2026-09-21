@@ -34,7 +34,7 @@ internal fun RecentHeader(onBack: () -> Unit) {
             glass = false,
         )
         Text(
-            FakeRecentPlaybackData.pageTitle,
+            "最近播放",
             Modifier.align(Alignment.Center),
             style = MaterialTheme.typography.headlineSmall,
             color = KcpTheme.colors.textPrimary,

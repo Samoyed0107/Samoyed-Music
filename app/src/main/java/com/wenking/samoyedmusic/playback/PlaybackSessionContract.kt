@@ -9,7 +9,10 @@ import androidx.media3.session.SessionCommands
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 internal object PlaybackSessionContract {
     const val SCHEMA_VERSION = 1
@@ -119,11 +122,13 @@ internal data class PlaybackQueueSeed(
     val song: Song,
     val source: PlaybackQueueSource,
     val sourceContext: PlaybackSourceContext,
+    val recentContext: PlaybackRecentContext? = null,
 ) {
     fun newOccurrence(): PlaybackQueueEntry = PlaybackQueueEntry(
         song = song,
         source = source,
         sourceContext = sourceContext,
+        recentContext = recentContext,
     )
 
     companion object {
@@ -131,6 +136,7 @@ internal data class PlaybackQueueSeed(
             song = entry.song,
             source = entry.source,
             sourceContext = entry.sourceContext,
+            recentContext = entry.recentContext,
         )
     }
 }
@@ -223,6 +229,18 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_SOURCE = "source"
     private const val KEY_CONTEXT_TYPE = "context_type"
     private const val KEY_CONTEXT_VALUE = "context_value"
+    private const val KEY_RECENT_LOCAL_VOLUME = "recent_local_volume"
+    private const val KEY_RECENT_LOCAL_ID = "recent_local_id"
+    private const val KEY_RECENT_PLAYLIST_REF = "recent_playlist_ref"
+    private const val KEY_RECENT_PLAYLIST_TITLE = "recent_playlist_title"
+    private const val KEY_RECENT_PLAYLIST_CREATOR = "recent_playlist_creator"
+    private const val KEY_RECENT_PLAYLIST_COUNT = "recent_playlist_count"
+    private const val KEY_RECENT_PLAYLIST_ARTWORK = "recent_playlist_artwork"
+    private const val KEY_RECENT_ALBUM_REF = "recent_album_ref"
+    private const val KEY_RECENT_ALBUM_TITLE = "recent_album_title"
+    private const val KEY_RECENT_ALBUM_ARTIST = "recent_album_artist"
+    private const val KEY_RECENT_ALBUM_COUNT = "recent_album_count"
+    private const val KEY_RECENT_ALBUM_ARTWORK = "recent_album_artwork"
 
     private const val ACCESS_FREE = "free"
     private const val ACCESS_VIP = "vip"
@@ -386,6 +404,24 @@ internal object PlaybackSessionBundleCodec {
                 putString(KEY_CONTEXT_VALUE, context.assetKey)
             }
         }
+        seed.recentContext?.localMediaStoreAssetKey?.let { key ->
+            putString(KEY_RECENT_LOCAL_VOLUME, key.volumeName)
+            putLong(KEY_RECENT_LOCAL_ID, key.mediaStoreId)
+        }
+        seed.recentContext?.collection?.playlist?.let { playlist ->
+            putString(KEY_RECENT_PLAYLIST_REF, playlist.playlistRef.canonicalId())
+            putString(KEY_RECENT_PLAYLIST_TITLE, playlist.title)
+            putString(KEY_RECENT_PLAYLIST_CREATOR, playlist.creator)
+            playlist.songCount?.let { putInt(KEY_RECENT_PLAYLIST_COUNT, it) }
+            putString(KEY_RECENT_PLAYLIST_ARTWORK, playlist.artworkUrl)
+        }
+        seed.recentContext?.collection?.album?.let { album ->
+            putString(KEY_RECENT_ALBUM_REF, album.albumRef.canonicalId())
+            putString(KEY_RECENT_ALBUM_TITLE, album.title)
+            putString(KEY_RECENT_ALBUM_ARTIST, album.artist)
+            album.songCount?.let { putInt(KEY_RECENT_ALBUM_COUNT, it) }
+            putString(KEY_RECENT_ALBUM_ARTWORK, album.artworkUrl)
+        }
     }
 
     private fun decodeEntry(bundle: Bundle): PlaybackQueueEntry? {
@@ -396,6 +432,7 @@ internal object PlaybackSessionBundleCodec {
             song = seed.song,
             source = seed.source,
             sourceContext = seed.sourceContext,
+            recentContext = seed.recentContext,
         )
     }
 
@@ -430,6 +467,55 @@ internal object PlaybackSessionBundleCodec {
                 ?.let(PlaybackSourceContext::DeterministicDemo) ?: return null
             else -> return null
         }
+        val hasLocalVolume = bundle.containsKey(KEY_RECENT_LOCAL_VOLUME)
+        val hasLocalId = bundle.containsKey(KEY_RECENT_LOCAL_ID)
+        if (hasLocalVolume != hasLocalId) return null
+        val localAssetKey = if (hasLocalVolume) {
+            val volume = bundle.getString(KEY_RECENT_LOCAL_VOLUME)?.takeIf(String::isNotBlank) ?: return null
+            val id = bundle.getLong(KEY_RECENT_LOCAL_ID)
+            if (id < 0L) return null
+            MediaStoreAssetKey(volume, id)
+        } else null
+        val playlistRefValue = bundle.getString(KEY_RECENT_PLAYLIST_REF)
+        val playlist = if (playlistRefValue != null) {
+            val ref = RemoteCatalogRef.parseCanonicalId(playlistRefValue)
+                ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Playlist }
+                ?: return null
+            val playlistTitle = bundle.getString(KEY_RECENT_PLAYLIST_TITLE)?.takeIf(String::isNotBlank) ?: return null
+            AudioPlaybackPlaylistContext(
+                playlistRef = ref,
+                title = playlistTitle,
+                creator = bundle.getString(KEY_RECENT_PLAYLIST_CREATOR),
+                songCount = if (bundle.containsKey(KEY_RECENT_PLAYLIST_COUNT)) bundle.getInt(KEY_RECENT_PLAYLIST_COUNT) else null,
+                artworkUrl = bundle.getString(KEY_RECENT_PLAYLIST_ARTWORK),
+            )
+        } else {
+            if (bundle.containsKey(KEY_RECENT_PLAYLIST_TITLE)) return null
+            null
+        }
+        val albumRefValue = bundle.getString(KEY_RECENT_ALBUM_REF)
+        val album = if (albumRefValue != null) {
+            val ref = RemoteCatalogRef.parseCanonicalId(albumRefValue)
+                ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Album }
+                ?: return null
+            val albumTitle = bundle.getString(KEY_RECENT_ALBUM_TITLE)?.takeIf(String::isNotBlank) ?: return null
+            AudioPlaybackAlbumContext(
+                albumRef = ref,
+                title = albumTitle,
+                artist = bundle.getString(KEY_RECENT_ALBUM_ARTIST),
+                songCount = if (bundle.containsKey(KEY_RECENT_ALBUM_COUNT)) bundle.getInt(KEY_RECENT_ALBUM_COUNT) else null,
+                artworkUrl = bundle.getString(KEY_RECENT_ALBUM_ARTWORK),
+            )
+        } else {
+            if (bundle.containsKey(KEY_RECENT_ALBUM_TITLE)) return null
+            null
+        }
+        val collection = if (playlist != null || album != null) {
+            AudioPlaybackCollectionContext(playlist = playlist, album = album)
+        } else null
+        val recentContext = if (localAssetKey != null || collection != null) {
+            PlaybackRecentContext(localMediaStoreAssetKey = localAssetKey, collection = collection)
+        } else null
         return PlaybackQueueSeed(
             song = Song(
                 id = songId,
@@ -445,6 +531,7 @@ internal object PlaybackSessionBundleCodec {
             ),
             source = source,
             sourceContext = sourceContext,
+            recentContext = recentContext,
         )
     }
 

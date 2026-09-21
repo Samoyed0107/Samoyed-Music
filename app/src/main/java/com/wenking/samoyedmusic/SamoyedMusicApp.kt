@@ -385,6 +385,8 @@ fun SamoyedMusicApp(
                         )
                     },
                     onPlayerQueueNext = playerController::enqueueNext,
+                    onPlayerPlayQueueEntries = playerController::playQueueEntries,
+                    onPlayerQueueNextEntries = playerController::enqueueNextEntries,
                     onLocalPlayQueue = { entries, startIndex ->
                         uiScope.launch {
                             dispatchLocalPlaybackWithManagedTruth(

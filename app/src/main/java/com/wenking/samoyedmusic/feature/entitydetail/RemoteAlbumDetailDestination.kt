@@ -29,6 +29,8 @@ internal fun RemoteAlbumDetailDestination(
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onEnqueueNext: (List<Song>) -> Unit,
+    onPlayQueueWithDetail: ((AlbumDetail, List<Song>, Int) -> Unit)? = null,
+    onEnqueueNextWithDetail: ((AlbumDetail, List<Song>) -> Unit)? = null,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
@@ -58,8 +60,12 @@ internal fun RemoteAlbumDetailDestination(
             detail = state.album,
             playerState = playerState,
             onBack = onBack,
-            onPlayQueue = onPlayQueue,
-            onEnqueueNext = onEnqueueNext,
+            onPlayQueue = { songs, startIndex ->
+                onPlayQueueWithDetail?.invoke(state.album, songs, startIndex) ?: onPlayQueue(songs, startIndex)
+            },
+            onEnqueueNext = { songs ->
+                onEnqueueNextWithDetail?.invoke(state.album, songs) ?: onEnqueueNext(songs)
+            },
             onPlayPause = onPlayPause,
             onSongActionRequest = onSongActionRequest,
             onVideoClick = onVideoClick,
