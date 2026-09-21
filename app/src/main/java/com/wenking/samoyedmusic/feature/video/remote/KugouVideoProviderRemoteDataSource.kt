@@ -183,7 +183,7 @@ internal class KugouVideoSourceRemoteDataSource(
                 403 -> sourceTransportFailure(RemoteDataError.AccessDenied)
                 404 -> sourceTransportFailure(RemoteDataError.NotFound)
                 429 -> sourceTransportFailure(RemoteDataError.RateLimited)
-                else -> sourceTransportFailure(RemoteDataError.Unknown("HTTP ${transport.value.statusCode}"))
+                else -> sourceTransportFailure(RemoteDataError.ProviderFailure(transport.value.statusCode, null))
             }
         }
 }
@@ -206,7 +206,7 @@ private fun <T> mapHttp(response: KugouHttpResponse, parse: (String) -> RemoteDa
     403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)
     404 -> RemoteDataResult.Failure(RemoteDataError.NotFound)
     429 -> RemoteDataResult.Failure(RemoteDataError.RateLimited)
-    else -> RemoteDataResult.Failure(RemoteDataError.Unknown("HTTP ${response.statusCode}"))
+    else -> RemoteDataResult.Failure(RemoteDataError.ProviderFailure(response.statusCode, null))
 }
 
 private fun sourceTransportFailure(error: RemoteDataError) =

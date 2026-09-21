@@ -364,7 +364,7 @@ class VideoDownloadCompletionTest {
     }
 
     @Test
-    fun durableCompletedCommitFailureRollsBackPublishedAssetAndNeverExposesCompleted() = runBlocking {
+    fun durableCompletedCommitFailurePreservesPublishedAwaitingCommitForRecovery() = runBlocking {
         val stateFile = MemoryVideoDownloadStateFile()
         val repository = AtomicFileVideoDownloadRepository(stateFile)
         val publisher = FakePublisher()
@@ -382,13 +382,15 @@ class VideoDownloadCompletionTest {
 
         assertTrue(result is VideoDownloadCompletionResult.Failed)
         assertNull(repository.getCompleted(attempt.managedVideoDownloadId))
-        assertEquals(VideoDownloadAttemptPhase.FailedPublish, repository.getAttempt(attempt.managedVideoDownloadId)?.phase)
-        assertEquals(1, publisher.deleted.size)
+        val stored = requireNotNull(repository.getAttempt(attempt.managedVideoDownloadId))
+        assertEquals(VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit, stored.phase)
+        assertEquals(publisher.publishedAsset, stored.publishedAsset)
+        assertEquals(0, publisher.deleted.size)
         assertTrue(partial.exists())
     }
 
     @Test
-    fun durableCommitFailureWithUnprovenRollbackRetainsExactPublishedAssetForCleanup() = runBlocking {
+    fun durableCommitFailureDoesNotRequireRollbackToRetainExactPublishedAsset() = runBlocking {
         val stateFile = MemoryVideoDownloadStateFile()
         val repository = AtomicFileVideoDownloadRepository(stateFile)
         val publisher = FakePublisher(deleteResult = false)
@@ -407,8 +409,9 @@ class VideoDownloadCompletionTest {
         assertTrue(result is VideoDownloadCompletionResult.Failed)
         assertNull(repository.getCompleted(attempt.managedVideoDownloadId))
         val stored = requireNotNull(repository.getAttempt(attempt.managedVideoDownloadId))
-        assertEquals(VideoDownloadAttemptPhase.CleanupRequired, stored.phase)
+        assertEquals(VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit, stored.phase)
         assertEquals(publisher.publishedAsset, stored.publishedAsset)
+        assertEquals(0, publisher.deleted.size)
         assertTrue(partial.exists())
     }
 
@@ -459,9 +462,9 @@ class VideoDownloadCompletionTest {
     }
 
     @Test
-    fun finalizeFailureWithCleanupExceptionPersistsCleanupRequiredOwnedAsset() = runBlocking {
+    fun finalizeFailureWithUnavailableOwnedInspectionPersistsCleanupRequiredOwnedAsset() = runBlocking {
         val repository = AtomicFileVideoDownloadRepository(MemoryVideoDownloadStateFile())
-        val publisher = PhasedFakePublisher(failFinalize = true, throwDelete = true)
+        val publisher = PhasedFakePublisher(failFinalize = true)
         val partial = tempFile("abcdefgh")
         val attempt = attempt(partial)
         repository.putAttempt(attempt)
@@ -478,10 +481,11 @@ class VideoDownloadCompletionTest {
         assertEquals(publisher.ownedAsset, stored.ownedMediaStoreAsset)
         assertNull(stored.publishedAsset)
         assertTrue(partial.exists())
+        assertEquals(0, publisher.deleteCalls)
     }
 
     @Test
-    fun durableCommitFailureRollbackZeroPreservesFinalizedAssetForCleanup() = runBlocking {
+    fun durableCommitFailureWithDeleteZeroStillPreservesRecoverableFinalizedAsset() = runBlocking {
         val stateFile = MemoryVideoDownloadStateFile()
         val repository = AtomicFileVideoDownloadRepository(stateFile)
         val publisher = PhasedFakePublisher(deleteResult = false)
@@ -500,14 +504,15 @@ class VideoDownloadCompletionTest {
 
         assertNull(repository.getCompleted(attempt.managedVideoDownloadId))
         val stored = requireNotNull(repository.getAttempt(attempt.managedVideoDownloadId))
-        assertEquals(VideoDownloadAttemptPhase.CleanupRequired, stored.phase)
+        assertEquals(VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit, stored.phase)
         assertEquals(publisher.ownedAsset, stored.ownedMediaStoreAsset)
         assertEquals(publisher.publishedAsset, stored.publishedAsset)
+        assertEquals(0, publisher.deleteCalls)
         assertTrue(partial.exists())
     }
 
     @Test
-    fun durableCommitFailureRollbackExceptionPreservesFinalizedAssetForCleanup() = runBlocking {
+    fun durableCommitFailureDoesNotInvokeDeleteEvenWhenDeleteWouldThrow() = runBlocking {
         val stateFile = MemoryVideoDownloadStateFile()
         val repository = AtomicFileVideoDownloadRepository(stateFile)
         val publisher = PhasedFakePublisher(throwDelete = true)
@@ -524,9 +529,10 @@ class VideoDownloadCompletionTest {
         )
 
         val stored = requireNotNull(repository.getAttempt(attempt.managedVideoDownloadId))
-        assertEquals(VideoDownloadAttemptPhase.CleanupRequired, stored.phase)
+        assertEquals(VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit, stored.phase)
         assertEquals(publisher.ownedAsset, stored.ownedMediaStoreAsset)
         assertEquals(publisher.publishedAsset, stored.publishedAsset)
+        assertEquals(0, publisher.deleteCalls)
         assertTrue(partial.exists())
     }
 
@@ -586,6 +592,7 @@ class VideoDownloadCompletionTest {
         identity: VideoDownloadIdentity = identity(),
     ): VideoDownloadAttempt {
         return VideoDownloadAttempt(
+            operationId = VideoDownloadOperationId.new(),
             managedVideoDownloadId = identity.managedVideoDownloadId,
             identity = identity,
             presentation = VideoDownloadPresentation("Test MV", 120_000L),

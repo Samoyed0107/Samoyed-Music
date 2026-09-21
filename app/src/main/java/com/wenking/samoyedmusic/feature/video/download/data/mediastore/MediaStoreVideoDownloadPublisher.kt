@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.feature.video.download.VIDEO_DOWNLOAD_MEDIASTORE
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPendingLookup
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPublicationIntent
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPublisher
+import com.wenking.samoyedmusic.feature.video.download.VideoOwnedPublicationLookup
 import com.wenking.samoyedmusic.feature.video.download.VideoOwnedMediaStoreAsset
 import com.wenking.samoyedmusic.feature.video.download.VideoPublishedAsset
 import java.io.File
@@ -80,6 +81,70 @@ class MediaStoreVideoDownloadPublisher internal constructor(
                 )
             }
             else -> VideoDownloadPendingLookup.Ambiguous(ids.size)
+        }
+    }
+
+    override fun inspectOwned(
+        asset: VideoOwnedMediaStoreAsset,
+        intent: VideoDownloadPublicationIntent,
+    ): VideoOwnedPublicationLookup {
+        require(asset.volumeName == intent.volumeName)
+        val uri = Uri.parse(asset.contentUri)
+        val cursor = contentResolver.query(
+            uri,
+            arrayOf(
+                MediaStore.Video.Media._ID,
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.IS_PENDING,
+                MediaStore.MediaColumns.SIZE,
+            ),
+            null,
+            null,
+            null,
+        ) ?: throw IOException("MediaStore.Video owned-publication query was unavailable.")
+        cursor.use {
+            if (!cursor.moveToFirst()) return VideoOwnedPublicationLookup.Missing
+            val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID))
+            val displayName = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME))
+            val relativePath = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH))
+            val pending = cursor.getInt(cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.IS_PENDING))
+            val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+            val byteSize = if (cursor.isNull(sizeColumn)) null else cursor.getLong(sizeColumn)
+            if (cursor.moveToNext()) {
+                return VideoOwnedPublicationLookup.Inconsistent("Owned MediaStore.Video URI resolved to multiple rows.")
+            }
+            if (asset.mediaStoreId != null && asset.mediaStoreId != id) {
+                return VideoOwnedPublicationLookup.Inconsistent("Owned MediaStore.Video row id changed.")
+            }
+            if (relativePath != intent.relativePath) {
+                return VideoOwnedPublicationLookup.Inconsistent("Owned MediaStore.Video row moved outside managed relative path.")
+            }
+            val canonicalOwned = VideoOwnedMediaStoreAsset(
+                volumeName = asset.volumeName,
+                mediaStoreId = id,
+                contentUri = asset.contentUri,
+            )
+            return when (pending) {
+                1 -> if (displayName == intent.pendingDisplayName) {
+                    VideoOwnedPublicationLookup.Pending(canonicalOwned)
+                } else {
+                    VideoOwnedPublicationLookup.Inconsistent("Pending MediaStore.Video display name no longer matches durable intent.")
+                }
+                0 -> if (displayName == intent.finalDisplayName && byteSize == intent.expectedTotalBytes) {
+                    VideoOwnedPublicationLookup.Published(
+                        VideoPublishedAsset(
+                            volumeName = asset.volumeName,
+                            mediaStoreId = id,
+                            contentUri = asset.contentUri,
+                            byteSize = byteSize,
+                        ),
+                    )
+                } else {
+                    VideoOwnedPublicationLookup.Inconsistent("Finalized MediaStore.Video evidence does not match durable intent.")
+                }
+                else -> VideoOwnedPublicationLookup.Inconsistent("MediaStore.Video IS_PENDING has an unsupported value: $pending")
+            }
         }
     }
 

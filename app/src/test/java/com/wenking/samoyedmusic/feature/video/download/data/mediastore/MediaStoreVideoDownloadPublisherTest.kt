@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.feature.video.download.VideoDownloadIdentity
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPendingLookup
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPresentation
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPublicationIntent
+import com.wenking.samoyedmusic.feature.video.download.VideoOwnedPublicationLookup
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -59,6 +60,7 @@ class MediaStoreVideoDownloadPublisherTest {
 
         val owned = publisher.createPending(intent)
         assertEquals(VideoDownloadPendingLookup.One(owned), publisher.findPending(intent))
+        assertEquals(VideoOwnedPublicationLookup.Pending(owned), publisher.inspectOwned(owned, intent))
         val copied = publisher.copyIntoPending(owned, partial)
         val published = publisher.finalizePending(owned, intent, copied)
 
@@ -68,6 +70,13 @@ class MediaStoreVideoDownloadPublisherTest {
         assertEquals(owned.contentUri, published.contentUri)
         assertEquals(8L, published.byteSize)
         assertEquals(VideoDownloadPendingLookup.None, publisher.findPending(intent))
+        RuntimeEnvironment.getApplication().contentResolver.update(
+            Uri.parse(published.contentUri),
+            ContentValues().apply { put(MediaStore.MediaColumns.SIZE, copied) },
+            null,
+            null,
+        )
+        assertEquals(VideoOwnedPublicationLookup.Published(published), publisher.inspectOwned(owned, intent))
         RuntimeEnvironment.getApplication().contentResolver.query(
             Uri.parse(published.contentUri),
             arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
@@ -83,6 +92,7 @@ class MediaStoreVideoDownloadPublisherTest {
         }
         assertTrue(publisher.delete(owned))
         assertFalse(publisher.delete(owned))
+        assertEquals(VideoOwnedPublicationLookup.Missing, publisher.inspectOwned(owned, intent))
     }
 
     private fun publicationIntent(): VideoDownloadPublicationIntent {

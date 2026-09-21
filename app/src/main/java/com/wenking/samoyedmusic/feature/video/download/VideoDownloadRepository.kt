@@ -14,7 +14,8 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-private const val VIDEO_DOWNLOAD_SCHEMA_VERSION = 2
+private const val VIDEO_DOWNLOAD_SCHEMA_VERSION = 3
+private const val VIDEO_DOWNLOAD_LEGACY_SCHEMA_VERSION = 2
 private const val VIDEO_DOWNLOAD_DIRECTORY = "video_download"
 private const val VIDEO_DOWNLOAD_STATE_FILE = "managed_video_download_state.json"
 private const val VIDEO_DOWNLOAD_PARTIAL_DIRECTORY = "partials"
@@ -42,10 +43,23 @@ interface VideoDownloadRepository {
     fun loadState(): VideoDownloadPersistentState
     fun getAttempt(managedVideoDownloadId: String): VideoDownloadAttempt?
     fun getCompleted(managedVideoDownloadId: String): CompletedVideoDownload?
+    fun getAttemptByOperationId(operationId: VideoDownloadOperationId): VideoDownloadAttempt?
+    fun getCompletedByOperationId(operationId: VideoDownloadOperationId): CompletedVideoDownload?
+    fun getOperationSnapshot(operationId: VideoDownloadOperationId): VideoDownloadOperationSnapshot
+    fun getCurrentManagedVideoDownloadId(operationId: VideoDownloadOperationId): String?
     fun putAttempt(attempt: VideoDownloadAttempt)
     fun replaceAttempt(previousManagedVideoDownloadId: String, attempt: VideoDownloadAttempt)
+    fun replaceAttemptIfCurrent(expected: VideoDownloadAttempt, attempt: VideoDownloadAttempt): Boolean
     fun removeAttempt(managedVideoDownloadId: String): Boolean
+    fun removeAttemptIfCurrent(expected: VideoDownloadAttempt): Boolean
     fun commitCompleted(attemptId: String, completed: CompletedVideoDownload)
+    fun commitCompletedIfCurrent(expected: VideoDownloadAttempt, completed: CompletedVideoDownload): Boolean
+}
+
+sealed interface VideoDownloadOperationSnapshot {
+    data class Active(val attempt: VideoDownloadAttempt) : VideoDownloadOperationSnapshot
+    data class Completed(val completed: CompletedVideoDownload) : VideoDownloadOperationSnapshot
+    data object Missing : VideoDownloadOperationSnapshot
 }
 
 class AtomicFileVideoDownloadRepository private constructor(
@@ -70,16 +84,68 @@ class AtomicFileVideoDownloadRepository private constructor(
     override fun getCompleted(managedVideoDownloadId: String): CompletedVideoDownload? =
         processLock.withLock { readLocked().completedById[managedVideoDownloadId] }
 
+    override fun getAttemptByOperationId(operationId: VideoDownloadOperationId): VideoDownloadAttempt? =
+        processLock.withLock { readLocked().activeAttemptsById.values.singleOrNull { it.operationId == operationId } }
+
+    override fun getCompletedByOperationId(operationId: VideoDownloadOperationId): CompletedVideoDownload? =
+        processLock.withLock { readLocked().completedById.values.singleOrNull { it.operationId == operationId } }
+
+    override fun getOperationSnapshot(operationId: VideoDownloadOperationId): VideoDownloadOperationSnapshot =
+        processLock.withLock {
+            val state = readLocked()
+            val active = state.activeAttemptsById.values.singleOrNull { it.operationId == operationId }
+            val completed = state.completedById.values.singleOrNull { it.operationId == operationId }
+            check(active == null || completed == null) {
+                "A Video Download operation cannot be active and completed simultaneously."
+            }
+            when {
+                active != null -> VideoDownloadOperationSnapshot.Active(active)
+                completed != null -> VideoDownloadOperationSnapshot.Completed(completed)
+                else -> VideoDownloadOperationSnapshot.Missing
+            }
+        }
+
+    override fun getCurrentManagedVideoDownloadId(operationId: VideoDownloadOperationId): String? = processLock.withLock {
+        val state = readLocked()
+        state.activeAttemptsById.values.singleOrNull { it.operationId == operationId }?.managedVideoDownloadId
+            ?: state.completedById.values.singleOrNull { it.operationId == operationId }?.managedVideoDownloadId
+    }
+
     override fun putAttempt(attempt: VideoDownloadAttempt) = mutate { state ->
+        val existingForManagedIdentity = state.activeAttemptsById[attempt.managedVideoDownloadId]
+        require(existingForManagedIdentity == null || existingForManagedIdentity.operationId == attempt.operationId) {
+            "Cannot replace a managed Video Download identity with a different logical operation."
+        }
+        val existingForOperation = state.activeAttemptsById.values.singleOrNull { it.operationId == attempt.operationId }
+        require(existingForOperation == null || existingForOperation.managedVideoDownloadId == attempt.managedVideoDownloadId) {
+            "A Video Download operation must be rekeyed atomically instead of inserted under a second managed identity."
+        }
+        require(state.completedById.values.none { it.operationId == attempt.operationId }) {
+            "Cannot reactivate a completed Video Download operation."
+        }
         state.copy(activeAttemptsById = state.activeAttemptsById + (attempt.managedVideoDownloadId to attempt))
     }
 
     override fun replaceAttempt(previousManagedVideoDownloadId: String, attempt: VideoDownloadAttempt) = mutate { state ->
-        require(previousManagedVideoDownloadId in state.activeAttemptsById) {
+        val previous = state.activeAttemptsById[previousManagedVideoDownloadId]
+        require(previous != null) {
             "Cannot replace unknown Video Download attempt."
+        }
+        require(previous.operationId == attempt.operationId) {
+            "Managed Video Download rekey must preserve the stable operation identity."
         }
         require(attempt.managedVideoDownloadId !in state.completedById) {
             "Cannot replace a Video Download attempt with a completed identity."
+        }
+        require(state.completedById.values.none { it.operationId == attempt.operationId }) {
+            "Cannot replace an active Video Download over a completed operation."
+        }
+        require(
+            state.activeAttemptsById.values.none {
+                it.operationId == attempt.operationId && it.managedVideoDownloadId != previousManagedVideoDownloadId
+            },
+        ) {
+            "A Video Download operation already has another active managed identity."
         }
         require(
             attempt.managedVideoDownloadId == previousManagedVideoDownloadId ||
@@ -93,6 +159,44 @@ class AtomicFileVideoDownloadRepository private constructor(
         )
     }
 
+    override fun replaceAttemptIfCurrent(
+        expected: VideoDownloadAttempt,
+        attempt: VideoDownloadAttempt,
+    ): Boolean = processLock.withLock {
+        val state = readLocked()
+        val previous = state.activeAttemptsById[expected.managedVideoDownloadId]
+        if (previous != expected) return@withLock false
+        require(previous.operationId == attempt.operationId) {
+            "Managed Video Download transition must preserve the stable operation identity."
+        }
+        require(attempt.managedVideoDownloadId !in state.completedById) {
+            "Cannot replace a Video Download attempt with a completed identity."
+        }
+        require(state.completedById.values.none { it.operationId == attempt.operationId }) {
+            "Cannot replace an active Video Download over a completed operation."
+        }
+        require(
+            state.activeAttemptsById.values.none {
+                it.operationId == attempt.operationId && it.managedVideoDownloadId != expected.managedVideoDownloadId
+            },
+        ) {
+            "A Video Download operation already has another active managed identity."
+        }
+        require(
+            attempt.managedVideoDownloadId == expected.managedVideoDownloadId ||
+                attempt.managedVideoDownloadId !in state.activeAttemptsById
+        ) {
+            "Cannot replace a Video Download attempt over another active identity."
+        }
+        writeLocked(
+            state.copy(
+                activeAttemptsById = (state.activeAttemptsById - expected.managedVideoDownloadId) +
+                    (attempt.managedVideoDownloadId to attempt),
+            ),
+        )
+        true
+    }
+
     override fun removeAttempt(managedVideoDownloadId: String): Boolean = processLock.withLock {
         val state = readLocked()
         if (managedVideoDownloadId !in state.activeAttemptsById) return@withLock false
@@ -100,13 +204,50 @@ class AtomicFileVideoDownloadRepository private constructor(
         true
     }
 
+    override fun removeAttemptIfCurrent(expected: VideoDownloadAttempt): Boolean = processLock.withLock {
+        val state = readLocked()
+        if (state.activeAttemptsById[expected.managedVideoDownloadId] != expected) return@withLock false
+        writeLocked(state.copy(activeAttemptsById = state.activeAttemptsById - expected.managedVideoDownloadId))
+        true
+    }
+
     override fun commitCompleted(attemptId: String, completed: CompletedVideoDownload) = mutate { state ->
         require(attemptId == completed.managedVideoDownloadId)
-        require(attemptId in state.activeAttemptsById) { "Cannot complete unknown Video Download attempt." }
+        val attempt = state.activeAttemptsById[attemptId]
+            ?: throw IllegalArgumentException("Cannot complete unknown Video Download attempt.")
+        require(attempt.operationId == completed.operationId) {
+            "Completed Video Download must preserve the stable operation identity."
+        }
+        require(state.completedById.values.none { it.operationId == completed.operationId }) {
+            "Video Download operation is already completed."
+        }
         state.copy(
             activeAttemptsById = state.activeAttemptsById - attemptId,
             completedById = state.completedById + (completed.managedVideoDownloadId to completed),
         )
+    }
+
+    override fun commitCompletedIfCurrent(
+        expected: VideoDownloadAttempt,
+        completed: CompletedVideoDownload,
+    ): Boolean = processLock.withLock {
+        val state = readLocked()
+        val attempt = state.activeAttemptsById[expected.managedVideoDownloadId]
+        if (attempt != expected) return@withLock false
+        require(completed.managedVideoDownloadId == expected.managedVideoDownloadId)
+        require(expected.operationId == completed.operationId) {
+            "Completed Video Download must preserve the stable operation identity."
+        }
+        require(state.completedById.values.none { it.operationId == completed.operationId }) {
+            "Video Download operation is already completed."
+        }
+        writeLocked(
+            state.copy(
+                activeAttemptsById = state.activeAttemptsById - expected.managedVideoDownloadId,
+                completedById = state.completedById + (completed.managedVideoDownloadId to completed),
+            ),
+        )
+        true
     }
 
     private fun mutate(transform: (VideoDownloadPersistentState) -> VideoDownloadPersistentState) {
@@ -116,7 +257,12 @@ class AtomicFileVideoDownloadRepository private constructor(
     private fun readLocked(): VideoDownloadPersistentState {
         val payload = stateFile.read() ?: return VideoDownloadPersistentState()
         return try {
-            codec.decode(payload).also(::validateVideoDownloadState)
+            val decoded = codec.decode(payload)
+            validateVideoDownloadState(decoded.state)
+            if (decoded.requiresMigration) {
+                writeLocked(decoded.state)
+            }
+            decoded.state
         } catch (error: VideoDownloadStorageException) {
             throw error
         } catch (error: RuntimeException) {
@@ -178,6 +324,17 @@ private fun validateVideoDownloadState(state: VideoDownloadPersistentState) {
         check(key == completed.managedVideoDownloadId)
         check(key == completed.identity.managedVideoDownloadId)
     }
+    val activeOperationIds = state.activeAttemptsById.values.map(VideoDownloadAttempt::operationId)
+    check(activeOperationIds.size == activeOperationIds.toSet().size) {
+        "A Video Download operation cannot own multiple active managed identities."
+    }
+    val completedOperationIds = state.completedById.values.map(CompletedVideoDownload::operationId)
+    check(completedOperationIds.size == completedOperationIds.toSet().size) {
+        "A Video Download operation cannot own multiple completed managed identities."
+    }
+    check(activeOperationIds.toSet().intersect(completedOperationIds.toSet()).isEmpty()) {
+        "A Video Download operation cannot be active and completed simultaneously."
+    }
     check(state.activeAttemptsById.keys.intersect(state.completedById.keys).isEmpty()) {
         "A Video Download identity cannot be active and completed simultaneously."
     }
@@ -192,7 +349,7 @@ private class VideoDownloadDiskCodec(private val gson: Gson) {
         ),
     )
 
-    fun decode(payload: String): VideoDownloadPersistentState {
+    fun decode(payload: String): VideoDownloadDecodedState {
         val root = try {
             JsonParser.parseString(payload).asJsonObject
         } catch (error: RuntimeException) {
@@ -200,7 +357,7 @@ private class VideoDownloadDiskCodec(private val gson: Gson) {
         }
         val schema = root.get("schemaVersion")?.takeIf { it.isJsonPrimitive }?.asInt
             ?: throw VideoDownloadStorageException("Managed Video Download schemaVersion is missing.")
-        if (schema != VIDEO_DOWNLOAD_SCHEMA_VERSION) {
+        if (schema != VIDEO_DOWNLOAD_SCHEMA_VERSION && schema != VIDEO_DOWNLOAD_LEGACY_SCHEMA_VERSION) {
             throw VideoDownloadStorageException("Unsupported managed Video Download schema version: $schema")
         }
         val disk = try {
@@ -213,9 +370,19 @@ private class VideoDownloadDiskCodec(private val gson: Gson) {
         return try {
             val attempts = disk.activeAttempts ?: throw VideoDownloadStorageException("activeAttempts is missing.")
             val completed = disk.completed ?: throw VideoDownloadStorageException("completed is missing.")
-            VideoDownloadPersistentState(
-                activeAttemptsById = attempts.map(::attemptFromDisk).associateUniqueBy(VideoDownloadAttempt::managedVideoDownloadId),
-                completedById = completed.map(::completedFromDisk).associateUniqueBy(CompletedVideoDownload::managedVideoDownloadId),
+            val decoded = VideoDownloadPersistentState(
+                activeAttemptsById = attempts.map { attemptFromDisk(it, schema) }
+                    .associateUniqueBy(VideoDownloadAttempt::managedVideoDownloadId),
+                completedById = completed.map { completedFromDisk(it, schema) }
+                    .associateUniqueBy(CompletedVideoDownload::managedVideoDownloadId),
+            )
+            VideoDownloadDecodedState(
+                state = if (schema == VIDEO_DOWNLOAD_LEGACY_SCHEMA_VERSION) {
+                    disambiguateLegacyOperationIds(decoded)
+                } else {
+                    decoded
+                },
+                requiresMigration = schema == VIDEO_DOWNLOAD_LEGACY_SCHEMA_VERSION,
             )
         } catch (error: VideoDownloadStorageException) {
             throw error
@@ -223,6 +390,30 @@ private class VideoDownloadDiskCodec(private val gson: Gson) {
             throw VideoDownloadStorageException("Managed Video Download state contains invalid values.", error)
         }
     }
+}
+
+private data class VideoDownloadDecodedState(
+    val state: VideoDownloadPersistentState,
+    val requiresMigration: Boolean,
+)
+
+private fun disambiguateLegacyOperationIds(state: VideoDownloadPersistentState): VideoDownloadPersistentState {
+    val operationCounts = buildMap<VideoDownloadOperationId, Int> {
+        (state.activeAttemptsById.values.map(VideoDownloadAttempt::operationId) +
+            state.completedById.values.map(CompletedVideoDownload::operationId)).forEach { operationId ->
+            put(operationId, getOrDefault(operationId, 0) + 1)
+        }
+    }
+    val ambiguous = operationCounts.filterValues { it > 1 }.keys
+    if (ambiguous.isEmpty()) return state
+    return state.copy(
+        activeAttemptsById = state.activeAttemptsById.mapValues { (_, attempt) ->
+            if (attempt.operationId in ambiguous) attempt.copy(operationId = VideoDownloadOperationId.new()) else attempt
+        },
+        completedById = state.completedById.mapValues { (_, completed) ->
+            if (completed.operationId in ambiguous) completed.copy(operationId = VideoDownloadOperationId.new()) else completed
+        },
+    )
 }
 
 private data class VideoDownloadDiskState(
@@ -269,6 +460,7 @@ private data class VideoAssetDisk(
 )
 
 private data class VideoDownloadAttemptDisk(
+    val operationId: String? = null,
     val managedVideoDownloadId: String? = null,
     val identity: VideoIdentityDisk? = null,
     val presentation: VideoPresentationDisk? = null,
@@ -283,6 +475,7 @@ private data class VideoDownloadAttemptDisk(
 )
 
 private data class CompletedVideoDownloadDisk(
+    val operationId: String? = null,
     val managedVideoDownloadId: String? = null,
     val identity: VideoIdentityDisk? = null,
     val presentation: VideoPresentationDisk? = null,
@@ -409,6 +602,7 @@ private fun assetFromDisk(value: VideoAssetDisk) = VideoPublishedAsset(
 )
 
 private fun attemptToDisk(value: VideoDownloadAttempt) = VideoDownloadAttemptDisk(
+    operationId = value.operationId.value,
     managedVideoDownloadId = value.managedVideoDownloadId,
     identity = identityToDisk(value.identity),
     presentation = presentationToDisk(value.presentation),
@@ -422,22 +616,27 @@ private fun attemptToDisk(value: VideoDownloadAttempt) = VideoDownloadAttemptDis
     failureDetail = value.failureDetail,
 )
 
-private fun attemptFromDisk(value: VideoDownloadAttemptDisk) = VideoDownloadAttempt(
-    managedVideoDownloadId = value.managedVideoDownloadId ?: throw VideoDownloadStorageException("Managed Video Download id is missing."),
-    identity = identityFromDisk(value.identity ?: throw VideoDownloadStorageException("Video Download identity is missing.")),
-    presentation = presentationFromDisk(value.presentation ?: throw VideoDownloadStorageException("Video presentation is missing.")),
-    partialPath = value.partialPath ?: throw VideoDownloadStorageException("Video partial path is missing."),
-    phase = enumValueOrNull<VideoDownloadAttemptPhase>(value.phase)
-        ?: throw VideoDownloadStorageException("Video Download phase is missing or malformed."),
-    partial = value.partial?.let(::partialFromDisk),
-    publicationIntent = value.publicationIntent?.let(::publicationIntentFromDisk),
-    ownedMediaStoreAsset = value.ownedMediaStoreAsset?.let(::ownedAssetFromDisk),
-    publishedAsset = value.publishedAsset?.let(::assetFromDisk),
-    updatedAtEpochMillis = value.updatedAtEpochMillis ?: throw VideoDownloadStorageException("Video Download timestamp is missing."),
-    failureDetail = value.failureDetail,
-)
+private fun attemptFromDisk(value: VideoDownloadAttemptDisk, schema: Int): VideoDownloadAttempt {
+    val identity = identityFromDisk(value.identity ?: throw VideoDownloadStorageException("Video Download identity is missing."))
+    return VideoDownloadAttempt(
+        operationId = operationIdFromDisk(value.operationId, schema, identity),
+        managedVideoDownloadId = value.managedVideoDownloadId ?: throw VideoDownloadStorageException("Managed Video Download id is missing."),
+        identity = identity,
+        presentation = presentationFromDisk(value.presentation ?: throw VideoDownloadStorageException("Video presentation is missing.")),
+        partialPath = value.partialPath ?: throw VideoDownloadStorageException("Video partial path is missing."),
+        phase = enumValueOrNull<VideoDownloadAttemptPhase>(value.phase)
+            ?: throw VideoDownloadStorageException("Video Download phase is missing or malformed."),
+        partial = value.partial?.let(::partialFromDisk),
+        publicationIntent = value.publicationIntent?.let(::publicationIntentFromDisk),
+        ownedMediaStoreAsset = value.ownedMediaStoreAsset?.let(::ownedAssetFromDisk),
+        publishedAsset = value.publishedAsset?.let(::assetFromDisk),
+        updatedAtEpochMillis = value.updatedAtEpochMillis ?: throw VideoDownloadStorageException("Video Download timestamp is missing."),
+        failureDetail = value.failureDetail,
+    )
+}
 
 private fun completedToDisk(value: CompletedVideoDownload) = CompletedVideoDownloadDisk(
+    operationId = value.operationId.value,
     managedVideoDownloadId = value.managedVideoDownloadId,
     identity = identityToDisk(value.identity),
     presentation = presentationToDisk(value.presentation),
@@ -445,13 +644,28 @@ private fun completedToDisk(value: CompletedVideoDownload) = CompletedVideoDownl
     completedAtEpochMillis = value.completedAtEpochMillis,
 )
 
-private fun completedFromDisk(value: CompletedVideoDownloadDisk) = CompletedVideoDownload(
-    managedVideoDownloadId = value.managedVideoDownloadId ?: throw VideoDownloadStorageException("Completed Video Download id is missing."),
-    identity = identityFromDisk(value.identity ?: throw VideoDownloadStorageException("Completed Video identity is missing.")),
-    presentation = presentationFromDisk(value.presentation ?: throw VideoDownloadStorageException("Completed Video presentation is missing.")),
-    asset = assetFromDisk(value.asset ?: throw VideoDownloadStorageException("Completed Video asset is missing.")),
-    completedAtEpochMillis = value.completedAtEpochMillis ?: throw VideoDownloadStorageException("Completed Video timestamp is missing."),
-)
+private fun completedFromDisk(value: CompletedVideoDownloadDisk, schema: Int): CompletedVideoDownload {
+    val identity = identityFromDisk(value.identity ?: throw VideoDownloadStorageException("Completed Video identity is missing."))
+    return CompletedVideoDownload(
+        operationId = operationIdFromDisk(value.operationId, schema, identity),
+        managedVideoDownloadId = value.managedVideoDownloadId ?: throw VideoDownloadStorageException("Completed Video Download id is missing."),
+        identity = identity,
+        presentation = presentationFromDisk(value.presentation ?: throw VideoDownloadStorageException("Completed Video presentation is missing.")),
+        asset = assetFromDisk(value.asset ?: throw VideoDownloadStorageException("Completed Video asset is missing.")),
+        completedAtEpochMillis = value.completedAtEpochMillis ?: throw VideoDownloadStorageException("Completed Video timestamp is missing."),
+    )
+}
+
+private fun operationIdFromDisk(
+    encoded: String?,
+    schema: Int,
+    identity: VideoDownloadIdentity,
+): VideoDownloadOperationId = when (schema) {
+    VIDEO_DOWNLOAD_SCHEMA_VERSION -> encoded?.let(::VideoDownloadOperationId)
+        ?: throw VideoDownloadStorageException("Video Download operation id is missing.")
+    VIDEO_DOWNLOAD_LEGACY_SCHEMA_VERSION -> VideoDownloadOperationId.legacyFromIdentity(identity)
+    else -> throw VideoDownloadStorageException("Unsupported managed Video Download schema version: $schema")
+}
 
 private fun <T, K> List<T>.associateUniqueBy(selector: (T) -> K): Map<K, T> {
     val result = linkedMapOf<K, T>()

@@ -15,6 +15,48 @@ class VideoDownloadCoordinator(
     private val publisher: VideoDownloadPublisher,
     private val publicationTokenFactory: () -> String = { UUID.randomUUID().toString().replace("-", "") },
 ) {
+    suspend fun completeDurableBytes(
+        managedVideoDownloadId: String,
+        nowEpochMillis: Long,
+    ): VideoDownloadCompletionResult {
+        val current = repository.getAttempt(managedVideoDownloadId)
+            ?: return VideoDownloadCompletionResult.Rejected("Unknown managed Video Download attempt.")
+        if (current.phase != VideoDownloadAttemptPhase.TransferBytesComplete) {
+            return VideoDownloadCompletionResult.Rejected("Durable Video Download state is not TransferBytesComplete.")
+        }
+        val expected = current.identity.expectedTotalBytes
+            ?: return VideoDownloadCompletionResult.Rejected("Durable expected Video byte size is unavailable.")
+        val checkpoint = current.partial
+            ?: return VideoDownloadCompletionResult.Rejected("Durable TransferBytesComplete checkpoint is missing.")
+        return complete(
+            managedVideoDownloadId = managedVideoDownloadId,
+            transferResult = VideoDownloadTransferResult.BytesComplete(
+                VideoDownloadTransferState(
+                    identity = current.identity,
+                    bytesTransferred = expected,
+                    expectedBytes = expected,
+                    partial = checkpoint,
+                ),
+            ),
+            privatePartial = File(current.partialPath),
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
+
+    suspend fun recoverPublication(
+        managedVideoDownloadId: String,
+        nowEpochMillis: Long,
+    ): VideoDownloadCompletionResult {
+        val current = repository.getAttempt(managedVideoDownloadId)
+            ?: return VideoDownloadCompletionResult.Rejected("Unknown managed Video Download attempt.")
+        return when (current.phase) {
+            VideoDownloadAttemptPhase.PublishingIntent -> recoverPublishingIntent(current, nowEpochMillis)
+            VideoDownloadAttemptPhase.MediaStorePending,
+            VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit,
+            -> recoverOwnedPublication(current, nowEpochMillis)
+            else -> VideoDownloadCompletionResult.Rejected("Durable Video Download state is not a recoverable publication phase.")
+        }
+    }
     suspend fun complete(
         managedVideoDownloadId: String,
         transferResult: VideoDownloadTransferResult,
@@ -100,7 +142,11 @@ class VideoDownloadCoordinator(
             failureDetail = null,
         )
         try {
-            repository.putAttempt(publishingIntent)
+            if (!repository.replaceAttemptIfCurrent(current, publishingIntent)) {
+                return VideoDownloadCompletionResult.Failed(
+                    "Video publication intent was superseded by newer durable operation state.",
+                )
+            }
         } catch (failure: Throwable) {
             if (failure is Error) throw failure
             return VideoDownloadCompletionResult.Failed("Unable to persist Video publication intent: ${failure.message}")
@@ -132,7 +178,11 @@ class VideoDownloadCoordinator(
                     failureDetail = detail,
                 )
                 try {
-                    repository.putAttempt(cleanup)
+                    if (!repository.replaceAttemptIfCurrent(current, cleanup)) {
+                        return VideoDownloadCompletionResult.Failed(
+                            "$detail Durable operation state changed before CleanupRequired could be committed.",
+                        )
+                    }
                 } catch (failure: Throwable) {
                     if (failure is Error) throw failure
                     return VideoDownloadCompletionResult.Failed("$detail Durable CleanupRequired write failed: ${failure.message}")
@@ -165,7 +215,6 @@ class VideoDownloadCoordinator(
         owned: VideoOwnedMediaStoreAsset,
         nowEpochMillis: Long,
     ): VideoDownloadCompletionResult {
-        val intent = requireNotNull(publishingIntent.publicationIntent)
         val pending = publishingIntent.copy(
             phase = VideoDownloadAttemptPhase.MediaStorePending,
             ownedMediaStoreAsset = owned,
@@ -174,14 +223,24 @@ class VideoDownloadCoordinator(
             failureDetail = null,
         )
         try {
-            repository.putAttempt(pending)
+            if (!repository.replaceAttemptIfCurrent(publishingIntent, pending)) {
+                val rollback = deleteOwned(owned)
+                return VideoDownloadCompletionResult.Failed(
+                    if (rollback.succeeded) {
+                        "Pending MediaStore.Video row was superseded before durable ownership commit and was rolled back."
+                    } else {
+                        "Pending MediaStore.Video row was superseded before durable ownership commit; cleanup was not proven: ${rollback.detail}"
+                    },
+                )
+            }
         } catch (failure: Throwable) {
             if (failure is Error) throw failure
             val rollback = deleteOwned(owned)
             if (rollback.succeeded) {
                 val detail = "Unable to durably track owned MediaStore.Video row: ${failure.message}. Pending row was rolled back."
                 try {
-                    repository.putAttempt(
+                    repository.replaceAttemptIfCurrent(
+                        publishingIntent,
                         publishingIntent.copy(
                             updatedAtEpochMillis = nowEpochMillis,
                             failureDetail = detail,
@@ -200,8 +259,9 @@ class VideoDownloadCoordinator(
                 failureDetail = detail,
             )
             val storageFailure = try {
-                repository.putAttempt(cleanup)
-                null
+                if (repository.replaceAttemptIfCurrent(publishingIntent, cleanup)) null else {
+                    IllegalStateException("Durable operation state changed before CleanupRequired could be committed.")
+                }
             } catch (storageFailure: Throwable) {
                 if (storageFailure is Error) throw storageFailure
                 storageFailure
@@ -211,6 +271,15 @@ class VideoDownloadCoordinator(
             )
         }
 
+        return continuePendingPublication(pending, owned, nowEpochMillis)
+    }
+
+    private fun continuePendingPublication(
+        pending: VideoDownloadAttempt,
+        owned: VideoOwnedMediaStoreAsset,
+        nowEpochMillis: Long,
+    ): VideoDownloadCompletionResult {
+        val intent = requireNotNull(pending.publicationIntent)
         val durablePartial = File(pending.partialPath)
         val expected = intent.expectedTotalBytes
         val copied = try {
@@ -233,7 +302,7 @@ class VideoDownloadCoordinator(
             publisher.finalizePending(owned, intent, copied)
         } catch (failure: Throwable) {
             if (failure is Error) throw failure
-            return settlePublicationFailure(pending, owned, null, nowEpochMillis, "Video publication finalization failed: ${failure.message}")
+            return recoverAfterIndeterminateFinalization(pending, owned, nowEpochMillis, failure)
         }
         if (!published.matches(owned) || published.byteSize != expected) {
             return settlePublicationFailure(
@@ -244,46 +313,251 @@ class VideoDownloadCoordinator(
                 "Finalized Video asset identity/size does not match the owned publication.",
             )
         }
+        return persistPublishedAwaitingCommit(pending, published, nowEpochMillis)
+    }
 
-        val awaitingCommit = pending.copy(
+    private fun recoverAfterIndeterminateFinalization(
+        pending: VideoDownloadAttempt,
+        owned: VideoOwnedMediaStoreAsset,
+        nowEpochMillis: Long,
+        failure: Throwable,
+    ): VideoDownloadCompletionResult {
+        val intent = requireNotNull(pending.publicationIntent)
+        val lookup = try {
+            publisher.inspectOwned(owned, intent)
+        } catch (inspectionFailure: Throwable) {
+            if (inspectionFailure is Error) throw inspectionFailure
+            return markCleanupRequired(
+                pending,
+                nowEpochMillis,
+                "Video publication finalization failed (${failure.message}) and exact owned state could not be inspected: ${inspectionFailure.message}",
+            )
+        }
+        return when (lookup) {
+            is VideoOwnedPublicationLookup.Published -> persistPublishedAwaitingCommit(pending, lookup.asset, nowEpochMillis)
+            is VideoOwnedPublicationLookup.Pending -> settlePublicationFailure(
+                pending,
+                owned,
+                null,
+                nowEpochMillis,
+                "Video publication finalization failed before authoritative finalization: ${failure.message}",
+            )
+            VideoOwnedPublicationLookup.Missing -> recordMissingOwnedPublication(pending, nowEpochMillis)
+            is VideoOwnedPublicationLookup.Inconsistent -> markCleanupRequired(
+                pending,
+                nowEpochMillis,
+                "Video publication finalization failed and owned publication is inconsistent: ${lookup.detail}",
+            )
+        }
+    }
+
+    private fun recoverOwnedPublication(
+        current: VideoDownloadAttempt,
+        nowEpochMillis: Long,
+    ): VideoDownloadCompletionResult {
+        val intent = current.publicationIntent
+            ?: return VideoDownloadCompletionResult.Rejected("Owned publication recovery is missing durable publication intent.")
+        val owned = current.ownedMediaStoreAsset
+            ?: return VideoDownloadCompletionResult.Rejected("Owned publication recovery is missing the exact MediaStore asset.")
+        val lookup = try {
+            publisher.inspectOwned(owned, intent)
+        } catch (failure: Throwable) {
+            if (failure is Error) throw failure
+            return VideoDownloadCompletionResult.Failed("Unable to inspect owned MediaStore.Video publication: ${failure.message}")
+        }
+        return when (lookup) {
+            VideoOwnedPublicationLookup.Missing -> recordMissingOwnedPublication(current, nowEpochMillis)
+            is VideoOwnedPublicationLookup.Inconsistent -> markCleanupRequired(
+                current,
+                nowEpochMillis,
+                "Owned MediaStore.Video publication is inconsistent: ${lookup.detail}",
+            )
+            is VideoOwnedPublicationLookup.Pending -> {
+                if (current.phase != VideoDownloadAttemptPhase.MediaStorePending) {
+                    markCleanupRequired(
+                        current,
+                        nowEpochMillis,
+                        "Durable publication claims finalization but the exact owned MediaStore.Video row is still pending.",
+                    )
+                } else if (lookup.asset != owned) {
+                    markCleanupRequired(current, nowEpochMillis, "Recovered pending MediaStore.Video identity changed.")
+                } else {
+                    continuePendingPublication(current, owned, nowEpochMillis)
+                }
+            }
+            is VideoOwnedPublicationLookup.Published -> persistPublishedAwaitingCommit(current, lookup.asset, nowEpochMillis)
+        }
+    }
+
+    private fun persistPublishedAwaitingCommit(
+        current: VideoDownloadAttempt,
+        published: VideoPublishedAsset,
+        nowEpochMillis: Long,
+    ): VideoDownloadCompletionResult {
+        val owned = current.ownedMediaStoreAsset
+            ?: return VideoDownloadCompletionResult.Rejected("Finalized publication recovery has no owned MediaStore asset.")
+        val expected = current.identity.expectedTotalBytes
+            ?: return VideoDownloadCompletionResult.Rejected("Finalized publication recovery has no durable expected byte size.")
+        if (!published.matches(owned) || published.byteSize != expected) {
+            return markCleanupRequired(current, nowEpochMillis, "Finalized owned Video publication identity/size is inconsistent.")
+        }
+        if (
+            current.phase == VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit &&
+            current.publishedAsset != null &&
+            current.publishedAsset != published
+        ) {
+            return markCleanupRequired(current, nowEpochMillis, "Authoritative finalized Video publication differs from durable finalized evidence.")
+        }
+        val awaitingCommit = current.copy(
             phase = VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit,
             publishedAsset = published,
             updatedAtEpochMillis = nowEpochMillis,
             failureDetail = null,
         )
-        try {
-            repository.putAttempt(awaitingCommit)
-        } catch (failure: Throwable) {
-            if (failure is Error) throw failure
-            return settlePublicationFailure(
-                pending,
-                owned,
-                published,
-                nowEpochMillis,
-                "Unable to durably record finalized Video publication: ${failure.message}",
-            )
+        if (awaitingCommit != current) {
+            try {
+                if (!repository.replaceAttemptIfCurrent(current, awaitingCommit)) {
+                    return VideoDownloadCompletionResult.Failed(
+                        "Finalized Video publication was superseded before durable commit state could advance.",
+                    )
+                }
+            } catch (failure: Throwable) {
+                if (failure is Error) throw failure
+                return VideoDownloadCompletionResult.Failed(
+                    "Unable to durably record finalized Video publication: ${failure.message}",
+                )
+            }
         }
-
         val completed = CompletedVideoDownload(
-            managedVideoDownloadId = pending.managedVideoDownloadId,
-            identity = pending.identity,
-            presentation = pending.presentation,
+            operationId = awaitingCommit.operationId,
+            managedVideoDownloadId = awaitingCommit.managedVideoDownloadId,
+            identity = awaitingCommit.identity,
+            presentation = awaitingCommit.presentation,
             asset = published,
             completedAtEpochMillis = nowEpochMillis,
         )
         return try {
-            repository.commitCompleted(pending.managedVideoDownloadId, completed)
+            if (!repository.commitCompletedIfCurrent(awaitingCommit, completed)) {
+                return VideoDownloadCompletionResult.Failed(
+                    "Completed Video publication was superseded before durable completion commit.",
+                )
+            }
+            val durablePartial = File(awaitingCommit.partialPath)
             runCatching { if (durablePartial.exists()) durablePartial.delete() }
             VideoDownloadCompletionResult.Completed(completed)
         } catch (failure: Throwable) {
             if (failure is Error) throw failure
-            settlePublicationFailure(
-                awaitingCommit,
-                owned,
-                published,
-                nowEpochMillis,
-                "Durable completion commit failed: ${failure.message}",
+            VideoDownloadCompletionResult.Failed("Durable completion commit failed: ${failure.message}")
+        }
+    }
+
+    private fun recordMissingOwnedPublication(
+        current: VideoDownloadAttempt,
+        nowEpochMillis: Long,
+    ): VideoDownloadCompletionResult.Failed {
+        val detail = "Exact owned MediaStore.Video publication no longer exists."
+        repository.replaceAttemptIfCurrent(
+            current,
+            current.copy(
+                phase = VideoDownloadAttemptPhase.FailedPublish,
+                publicationIntent = null,
+                ownedMediaStoreAsset = null,
+                publishedAsset = null,
+                updatedAtEpochMillis = nowEpochMillis,
+                failureDetail = detail,
+            ),
+        )
+        return VideoDownloadCompletionResult.Failed(detail)
+    }
+
+    private fun markCleanupRequired(
+        current: VideoDownloadAttempt,
+        nowEpochMillis: Long,
+        detail: String,
+    ): VideoDownloadCompletionResult.Failed {
+        repository.replaceAttemptIfCurrent(
+            current,
+            current.copy(
+                phase = VideoDownloadAttemptPhase.CleanupRequired,
+                updatedAtEpochMillis = nowEpochMillis,
+                failureDetail = detail,
+            ),
+        )
+        return VideoDownloadCompletionResult.Failed(detail)
+    }
+
+    fun prepareCancellation(
+        managedVideoDownloadId: String,
+        nowEpochMillis: Long,
+    ): VideoDownloadAttempt? {
+        val current = repository.getAttempt(managedVideoDownloadId) ?: return null
+        if (current.phase == VideoDownloadAttemptPhase.PublishingIntent && current.ownedMediaStoreAsset == null) {
+            val intent = current.publicationIntent ?: return current
+            val claimed = current.copy(
+                phase = VideoDownloadAttemptPhase.CleanupRequired,
+                updatedAtEpochMillis = nowEpochMillis,
+                failureDetail = "Cancellation claimed Video publication intent cleanup.",
             )
+            if (!repository.replaceAttemptIfCurrent(current, claimed)) {
+                return currentAttempt(current.operationId)
+            }
+            val lookup = try {
+                publisher.findPending(intent)
+            } catch (failure: Throwable) {
+                if (failure is Error) throw failure
+                val cleanup = claimed.copy(
+                    updatedAtEpochMillis = nowEpochMillis,
+                    failureDetail = "Cancellation could not prove publication-intent cleanup: ${failure.message}",
+                )
+                return if (repository.replaceAttemptIfCurrent(claimed, cleanup)) {
+                    cleanup
+                } else {
+                    currentAttempt(current.operationId)
+                }
+            }
+            val next = when (lookup) {
+                VideoDownloadPendingLookup.None -> claimed.copy(
+                    phase = VideoDownloadAttemptPhase.FailedPublish,
+                    publicationIntent = null,
+                    updatedAtEpochMillis = nowEpochMillis,
+                    failureDetail = "Cancellation proved no pending MediaStore.Video row remained.",
+                )
+                is VideoDownloadPendingLookup.One -> {
+                    val rollback = deleteOwned(lookup.asset)
+                    if (rollback.succeeded) {
+                        claimed.copy(
+                            phase = VideoDownloadAttemptPhase.FailedPublish,
+                            publicationIntent = null,
+                            ownedMediaStoreAsset = null,
+                            publishedAsset = null,
+                            updatedAtEpochMillis = nowEpochMillis,
+                            failureDetail = "Cancellation removed the pending MediaStore.Video row.",
+                        )
+                    } else {
+                        claimed.copy(
+                            phase = VideoDownloadAttemptPhase.CleanupRequired,
+                            ownedMediaStoreAsset = lookup.asset,
+                            updatedAtEpochMillis = nowEpochMillis,
+                            failureDetail = "Cancellation requires cleanup for ${lookup.asset.contentUri}: ${rollback.detail}",
+                        )
+                    }
+                }
+                is VideoDownloadPendingLookup.Ambiguous -> claimed.copy(
+                    phase = VideoDownloadAttemptPhase.CleanupRequired,
+                    updatedAtEpochMillis = nowEpochMillis,
+                    failureDetail = "Cancellation found ${lookup.matches} pending MediaStore.Video rows for one publication intent.",
+                )
+            }
+            return if (repository.replaceAttemptIfCurrent(claimed, next)) {
+                next
+            } else {
+                currentAttempt(current.operationId)
+            }
+        }
+        return if (current.ownedMediaStoreAsset != null) {
+            cleanupOwnedPublication(managedVideoDownloadId, nowEpochMillis)
+        } else {
+            current
         }
     }
 
@@ -293,9 +567,22 @@ class VideoDownloadCoordinator(
     ): VideoDownloadAttempt? {
         val current = repository.getAttempt(managedVideoDownloadId) ?: return null
         val owned = current.ownedMediaStoreAsset ?: return current
+        val claimed = if (current.phase == VideoDownloadAttemptPhase.CleanupRequired) {
+            current
+        } else {
+            val cleanup = current.copy(
+                phase = VideoDownloadAttemptPhase.CleanupRequired,
+                updatedAtEpochMillis = nowEpochMillis,
+                failureDetail = "Cancellation claimed exact owned Video publication cleanup.",
+            )
+            if (!repository.replaceAttemptIfCurrent(current, cleanup)) {
+                return currentAttempt(current.operationId)
+            }
+            cleanup
+        }
         val rollback = deleteOwned(owned)
         val next = if (rollback.succeeded) {
-            current.copy(
+            claimed.copy(
                 phase = VideoDownloadAttemptPhase.FailedPublish,
                 publicationIntent = null,
                 ownedMediaStoreAsset = null,
@@ -304,14 +591,17 @@ class VideoDownloadCoordinator(
                 failureDetail = "Recovered interrupted Video publication by deleting the owned MediaStore row.",
             )
         } else {
-            current.copy(
+            claimed.copy(
                 phase = VideoDownloadAttemptPhase.CleanupRequired,
                 updatedAtEpochMillis = nowEpochMillis,
                 failureDetail = "Interrupted Video publication still requires cleanup for ${owned.contentUri}: ${rollback.detail}",
             )
         }
-        repository.putAttempt(next)
-        return next
+        return if (repository.replaceAttemptIfCurrent(claimed, next)) {
+            next
+        } else {
+            currentAttempt(current.operationId)
+        }
     }
 
     private fun settlePublicationFailure(
@@ -321,9 +611,29 @@ class VideoDownloadCoordinator(
         nowEpochMillis: Long,
         detail: String,
     ): VideoDownloadCompletionResult.Failed {
+        val claimed = tracked.copy(
+            phase = VideoDownloadAttemptPhase.CleanupRequired,
+            ownedMediaStoreAsset = owned,
+            publishedAsset = published,
+            updatedAtEpochMillis = nowEpochMillis,
+            failureDetail = "$detail Exact owned Video publication cleanup claimed.",
+        )
+        val claimedDurably = try {
+            repository.replaceAttemptIfCurrent(tracked, claimed)
+        } catch (failure: Throwable) {
+            if (failure is Error) throw failure
+            return VideoDownloadCompletionResult.Failed(
+                "$detail Unable to durably claim exact owned publication cleanup: ${failure.message}",
+            )
+        }
+        if (!claimedDurably) {
+            return VideoDownloadCompletionResult.Failed(
+                "$detail Durable operation state changed before exact owned publication cleanup could be claimed.",
+            )
+        }
         val rollback = deleteOwned(owned)
         val next = if (rollback.succeeded) {
-            tracked.copy(
+            claimed.copy(
                 phase = VideoDownloadAttemptPhase.FailedPublish,
                 publicationIntent = null,
                 ownedMediaStoreAsset = null,
@@ -332,7 +642,7 @@ class VideoDownloadCoordinator(
                 failureDetail = detail,
             )
         } else {
-            tracked.copy(
+            claimed.copy(
                 phase = VideoDownloadAttemptPhase.CleanupRequired,
                 ownedMediaStoreAsset = owned,
                 publishedAsset = published,
@@ -341,8 +651,9 @@ class VideoDownloadCoordinator(
             )
         }
         val storageFailure = try {
-            repository.putAttempt(next)
-            null
+            if (repository.replaceAttemptIfCurrent(claimed, next)) null else {
+                IllegalStateException("Durable operation state changed before publication failure could be committed.")
+            }
         } catch (failure: Throwable) {
             if (failure is Error) throw failure
             failure
@@ -367,7 +678,8 @@ class VideoDownloadCoordinator(
         nowEpochMillis: Long,
         detail: String,
     ): VideoDownloadCompletionResult.Failed {
-        repository.putAttempt(
+        repository.replaceAttemptIfCurrent(
+            current,
             current.copy(
                 phase = VideoDownloadAttemptPhase.FailedTransfer,
                 updatedAtEpochMillis = nowEpochMillis,
@@ -383,16 +695,22 @@ class VideoDownloadCoordinator(
         detail: String,
     ): VideoDownloadCompletionResult.Failed {
         val durableFailure = try {
-            repository.putAttempt(
-                current.copy(
-                    phase = VideoDownloadAttemptPhase.PublishingIntent,
-                    ownedMediaStoreAsset = null,
-                    publishedAsset = null,
-                    updatedAtEpochMillis = nowEpochMillis,
-                    failureDetail = detail,
-                ),
-            )
-            null
+            if (
+                repository.replaceAttemptIfCurrent(
+                    current,
+                    current.copy(
+                        phase = VideoDownloadAttemptPhase.PublishingIntent,
+                        ownedMediaStoreAsset = null,
+                        publishedAsset = null,
+                        updatedAtEpochMillis = nowEpochMillis,
+                        failureDetail = detail,
+                    ),
+                )
+            ) {
+                null
+            } else {
+                IllegalStateException("Durable operation state changed before publication failure detail could be committed.")
+            }
         } catch (failure: Throwable) {
             if (failure is Error) throw failure
             failure
@@ -401,6 +719,14 @@ class VideoDownloadCoordinator(
             if (durableFailure == null) detail else "$detail Durable intent failure detail write also failed: ${durableFailure.message}",
         )
     }
+
+    private fun currentAttempt(operationId: VideoDownloadOperationId): VideoDownloadAttempt? =
+        when (val snapshot = repository.getOperationSnapshot(operationId)) {
+            is VideoDownloadOperationSnapshot.Active -> snapshot.attempt
+            is VideoDownloadOperationSnapshot.Completed,
+            VideoDownloadOperationSnapshot.Missing,
+            -> null
+        }
 
     private fun finalDisplayName(title: String, extension: String): String {
         val safeStem = title.trim()

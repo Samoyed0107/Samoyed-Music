@@ -274,6 +274,7 @@ sealed interface VideoDownloadTransferAttemptResult {
     data class Transfer(val result: VideoDownloadTransferResult) : VideoDownloadTransferAttemptResult
     data class SourceFailure(val failure: VideoSourceResolutionFailure) : VideoDownloadTransferAttemptResult
     data class InvalidResolvedSource(val detail: String) : VideoDownloadTransferAttemptResult
+    data object Superseded : VideoDownloadTransferAttemptResult
 }
 
 internal sealed interface VideoDownloadResolvedDescriptorResult {

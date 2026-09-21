@@ -143,7 +143,7 @@ class VideoDownloadLifecycleTest {
 
         assertEquals(4L, reconciled.partial?.bytesStored)
         assertEquals(4L, partialFile.length())
-        assertEquals(VideoDownloadAttemptPhase.Paused, reconciled.phase)
+        assertEquals(VideoDownloadAttemptPhase.Ready, reconciled.phase)
     }
 
     @Test
@@ -179,7 +179,7 @@ class VideoDownloadLifecycleTest {
     }
 
     @Test
-    fun staleTransferringReloadConvergesToPausedWhenVerifiedPartialMatches() {
+    fun staleTransferringReloadConvergesToReadyWhenVerifiedPartialMatches() {
         val fixture = fixture()
         val attempt = fixture.coordinator.admit(rendition(), presentation(), 1L)
         val partialFile = File(attempt.partialPath).apply {
@@ -195,7 +195,7 @@ class VideoDownloadLifecycleTest {
 
         val reconciled = requireNotNull(fixture.coordinator.reconcile(attempt.managedVideoDownloadId, 2L))
 
-        assertEquals(VideoDownloadAttemptPhase.Paused, reconciled.phase)
+        assertEquals(VideoDownloadAttemptPhase.Ready, reconciled.phase)
         assertEquals(4L, reconciled.partial?.bytesStored)
         assertEquals(4L, partialFile.length())
     }
@@ -243,6 +243,34 @@ class VideoDownloadLifecycleTest {
     }
 
     @Test
+    fun transferBytesCompleteCannotBeReenteredThroughLowerLevelTransferExecution() = runBlocking {
+        var resolutionCount = 0
+        val fixture = fixture(
+            sourceRepository = VideoSourceRepository { requested ->
+                resolutionCount += 1
+                successfulSourceRepository().resolve(requested)
+            },
+        )
+        val admitted = fixture.coordinator.admit(rendition(), presentation(), 1L)
+        val partialFile = File(admitted.partialPath).apply {
+            parentFile?.mkdirs()
+            writeText("abcdefgh")
+        }
+        val bytesComplete = admitted.copy(
+            phase = VideoDownloadAttemptPhase.TransferBytesComplete,
+            partial = VideoDownloadPartialDescriptor(admitted.identity, 8L, 8L),
+        )
+        fixture.repository.putAttempt(bytesComplete)
+
+        val result = fixture.coordinator.execute(admitted.managedVideoDownloadId, rendition(), 2L)
+
+        assertTrue(result is VideoDownloadTransferAttemptResult.InvalidResolvedSource)
+        assertEquals(0, resolutionCount)
+        assertEquals(bytesComplete, fixture.repository.getAttempt(admitted.managedVideoDownloadId))
+        assertEquals(8L, partialFile.length())
+    }
+
+    @Test
     fun resolvedExpectedTotalRekeysUnknownIdentityThroughExistingReplaceAttemptPath() = runBlocking {
         val fixture = fixture()
         val unresolvedRendition = rendition(filesize = null)
@@ -253,7 +281,7 @@ class VideoDownloadLifecycleTest {
         }
         fixture.repository.putAttempt(
             admitted.copy(
-                phase = VideoDownloadAttemptPhase.Paused,
+                phase = VideoDownloadAttemptPhase.Ready,
                 partial = VideoDownloadPartialDescriptor(admitted.identity, expectedTotalBytes = null, bytesStored = 4L),
             ),
         )
@@ -261,15 +289,167 @@ class VideoDownloadLifecycleTest {
         val result = fixture.coordinator.execute(admitted.managedVideoDownloadId, unresolvedRendition, 2L)
 
         assertTrue(result is VideoDownloadTransferAttemptResult.Transfer)
-        val resolvedIdentity = VideoDownloadIdentity.from(unresolvedRendition, expectedTotalBytes = 8L)
+        val resolvedIdentity = VideoDownloadIdentity.from(
+            unresolvedRendition.copy(containerFamily = "mp4"),
+            expectedTotalBytes = 8L,
+        )
         assertNotEquals(admitted.managedVideoDownloadId, resolvedIdentity.managedVideoDownloadId)
         assertNull(fixture.repository.getAttempt(admitted.managedVideoDownloadId))
         assertFalse(oldPartial.exists())
         val migrated = requireNotNull(fixture.repository.getAttempt(resolvedIdentity.managedVideoDownloadId))
+        assertEquals(admitted.operationId, migrated.operationId)
         assertEquals(resolvedIdentity, migrated.identity)
         assertEquals(VideoDownloadAttemptPhase.TransferBytesComplete, migrated.phase)
         assertEquals(resolvedIdentity.managedVideoDownloadId, File(migrated.partialPath).nameWithoutExtension)
         assertEquals(setOf(resolvedIdentity.managedVideoDownloadId), fixture.repository.loadState().activeAttemptsById.keys)
+    }
+
+    @Test
+    fun failedDurableRekeyPreservesOldVerifiedBytesAndRetryMovesExactCheckpoint() = runBlocking {
+        val fixture = fixture()
+        val unresolved = rendition(filesize = null, containerFamily = null)
+        val admitted = fixture.coordinator.admit(unresolved, presentation(), 1L)
+        val oldPartial = File(admitted.partialPath).apply {
+            parentFile?.mkdirs()
+            writeText("abcd")
+        }
+        fixture.repository.putAttempt(
+            admitted.copy(
+                partial = VideoDownloadPartialDescriptor(admitted.identity, null, 4L),
+            ),
+        )
+        fixture.stateFile.failOnWriteNumber = fixture.stateFile.writeCount + 2
+
+        val failed = runCatching {
+            fixture.coordinator.execute(
+                admitted.managedVideoDownloadId,
+                unresolved,
+                2L,
+                command = { ByteTransferCommand.Pause },
+            )
+        }
+
+        assertTrue(failed.exceptionOrNull() is VideoDownloadStorageException)
+        val reopenedAfterFailure = AtomicFileVideoDownloadRepository(fixture.stateFile)
+        val reopenedCoordinator = VideoDownloadLifecycleCoordinator(
+            repository = reopenedAfterFailure,
+            storageLayout = VideoDownloadStorageLayout(fixture.root),
+            sourceRepository = successfulSourceRepository(),
+            transferEngine = VideoDownloadTransferEngine(
+                object : ByteRangeTransferTransport {
+                    override fun open(url: String, startByte: Long): ByteRangeTransferResponse =
+                        response(
+                            status = if (startByte == 0L) 200 else 206,
+                            body = if (startByte == 0L) "abcdefgh" else "efgh",
+                            contentLength = if (startByte == 0L) 8L else 4L,
+                            rangeStart = startByte.takeIf { it > 0L },
+                            rangeEnd = 7L.takeIf { startByte > 0L },
+                            rangeTotal = 8L.takeIf { startByte > 0L },
+                        )
+                },
+            ),
+        )
+        val oldTruth = requireNotNull(reopenedAfterFailure.getAttemptByOperationId(admitted.operationId))
+        assertEquals(admitted.managedVideoDownloadId, oldTruth.managedVideoDownloadId)
+        assertEquals(4L, oldTruth.partial?.bytesStored)
+        assertEquals("abcd", oldPartial.readText())
+
+        fixture.stateFile.failOnWriteNumber = null
+        val recovered = requireNotNull(reopenedCoordinator.reconcile(admitted.managedVideoDownloadId, 3L))
+        assertEquals(VideoDownloadAttemptPhase.Ready, recovered.phase)
+        assertEquals(4L, recovered.partial?.bytesStored)
+        val retry = reopenedCoordinator.execute(
+            admitted.managedVideoDownloadId,
+            unresolved,
+            4L,
+            command = { ByteTransferCommand.Pause },
+        )
+        assertTrue(retry is VideoDownloadTransferAttemptResult.Transfer)
+
+        val resolvedIdentity = VideoDownloadIdentity.from(
+            unresolved.copy(containerFamily = "mp4"),
+            expectedTotalBytes = 8L,
+        )
+        val reopenedAfterRetry = AtomicFileVideoDownloadRepository(fixture.stateFile)
+        assertNull(reopenedAfterRetry.getAttempt(admitted.managedVideoDownloadId))
+        val migrated = requireNotNull(reopenedAfterRetry.getAttempt(resolvedIdentity.managedVideoDownloadId))
+        assertEquals(admitted.operationId, migrated.operationId)
+        assertEquals(VideoDownloadAttemptPhase.Paused, migrated.phase)
+        assertEquals(4L, migrated.partial?.bytesStored)
+        assertEquals("abcd", File(migrated.partialPath).readText())
+        assertFalse(oldPartial.exists())
+    }
+
+    @Test
+    fun existingPreparedTargetFailsClosedWithoutChangingM1OrTargetBytes() = runBlocking {
+        val fixture = fixture()
+        val unresolved = rendition(filesize = null, containerFamily = null)
+        val admitted = fixture.coordinator.admit(unresolved, presentation(), 1L)
+        val oldPartial = File(admitted.partialPath).apply {
+            parentFile?.mkdirs()
+            writeText("abcd")
+        }
+        fixture.repository.putAttempt(
+            admitted.copy(partial = VideoDownloadPartialDescriptor(admitted.identity, null, 4L)),
+        )
+        val resolvedIdentity = VideoDownloadIdentity.from(
+            unresolved.copy(containerFamily = "mp4"),
+            expectedTotalBytes = 8L,
+        )
+        val target = VideoDownloadStorageLayout(fixture.root).partialFile(resolvedIdentity.managedVideoDownloadId).apply {
+            parentFile?.mkdirs()
+            writeText("foreign-m2")
+        }
+
+        val result = fixture.coordinator.execute(
+            admitted.managedVideoDownloadId,
+            unresolved,
+            2L,
+            command = { ByteTransferCommand.Pause },
+        )
+
+        assertTrue(result is VideoDownloadTransferAttemptResult.InvalidResolvedSource)
+        val current = requireNotNull(fixture.repository.getAttemptByOperationId(admitted.operationId))
+        assertEquals(admitted.managedVideoDownloadId, current.managedVideoDownloadId)
+        assertEquals(VideoDownloadAttemptPhase.Resolving, current.phase)
+        assertEquals(4L, current.partial?.bytesStored)
+        assertEquals("abcd", oldPartial.readText())
+        assertEquals("foreign-m2", target.readText())
+        assertNull(fixture.repository.getAttempt(resolvedIdentity.managedVideoDownloadId))
+    }
+
+    @Test
+    fun successfulRekeyRetainsNewTruthWhenOldPhysicalCleanupFails() = runBlocking {
+        val partialStore = SelectiveFailDeletePartialStore()
+        val fixture = fixture(partialStore = partialStore)
+        val unresolved = rendition(filesize = null, containerFamily = null)
+        val admitted = fixture.coordinator.admit(unresolved, presentation(), 1L)
+        val oldPartial = File(admitted.partialPath).apply {
+            parentFile?.mkdirs()
+            writeText("abcd")
+        }
+        partialStore.failDeletePath = oldPartial.absolutePath
+        fixture.repository.putAttempt(
+            admitted.copy(partial = VideoDownloadPartialDescriptor(admitted.identity, null, 4L)),
+        )
+
+        val result = fixture.coordinator.execute(
+            admitted.managedVideoDownloadId,
+            unresolved,
+            2L,
+            command = { ByteTransferCommand.Pause },
+        )
+
+        assertTrue(result is VideoDownloadTransferAttemptResult.Transfer)
+        val snapshot = fixture.repository.getOperationSnapshot(admitted.operationId)
+        assertTrue(snapshot is VideoDownloadOperationSnapshot.Active)
+        val migrated = (snapshot as VideoDownloadOperationSnapshot.Active).attempt
+        assertNotEquals(admitted.managedVideoDownloadId, migrated.managedVideoDownloadId)
+        assertEquals(VideoDownloadAttemptPhase.Paused, migrated.phase)
+        assertEquals("abcd", File(migrated.partialPath).readText())
+        assertTrue(oldPartial.exists())
+        assertNull(fixture.repository.getAttempt(admitted.managedVideoDownloadId))
+        assertEquals(setOf(migrated.managedVideoDownloadId), fixture.repository.loadState().activeAttemptsById.keys)
     }
 
     private fun fixture(
@@ -298,7 +478,7 @@ class VideoDownloadLifecycleTest {
             ),
             partialStore = partialStore,
         )
-        return Fixture(stateFile, repository, coordinator)
+        return Fixture(root, stateFile, repository, coordinator)
     }
 
     private fun successfulSourceRepository() = VideoSourceRepository { requested ->
@@ -350,6 +530,7 @@ class VideoDownloadLifecycleTest {
     )
 
     private data class Fixture(
+        val root: File,
         val stateFile: MemoryVideoDownloadStateFile,
         val repository: AtomicFileVideoDownloadRepository,
         val coordinator: VideoDownloadLifecycleCoordinator,
@@ -357,5 +538,12 @@ class VideoDownloadLifecycleTest {
 
     private object FailingDeletePartialStore : VideoDownloadPartialStore by SystemVideoDownloadPartialStore {
         override fun delete(file: File): Boolean = false
+    }
+
+    private class SelectiveFailDeletePartialStore : VideoDownloadPartialStore by SystemVideoDownloadPartialStore {
+        var failDeletePath: String? = null
+
+        override fun delete(file: File): Boolean =
+            if (file.absolutePath == failDeletePath) false else SystemVideoDownloadPartialStore.delete(file)
     }
 }

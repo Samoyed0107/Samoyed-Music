@@ -10,6 +10,24 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
+
+@JvmInline
+value class VideoDownloadOperationId(val value: String) {
+    init {
+        require(value.matches(Regex("[A-Za-z0-9._-]{16,128}"))) {
+            "Video Download operation identity is not safe for durable/platform storage."
+        }
+    }
+
+    companion object {
+        fun new(): VideoDownloadOperationId =
+            VideoDownloadOperationId("vdo_${UUID.randomUUID().toString().replace("-", "")}")
+
+        internal fun legacyFromIdentity(identity: VideoDownloadIdentity): VideoDownloadOperationId =
+            VideoDownloadOperationId("vdo_legacy_${sha256Hex(identity.legacyOperationIdentityBytes()).take(32)}")
+    }
+}
 
 /** Immutable provider/rendition evidence used by managed Video Download. */
 data class VideoDownloadRenditionIdentity(
@@ -248,6 +266,7 @@ data class VideoPublishedAsset(
 }
 
 data class VideoDownloadAttempt(
+    val operationId: VideoDownloadOperationId,
     val managedVideoDownloadId: String,
     val identity: VideoDownloadIdentity,
     val presentation: VideoDownloadPresentation,
@@ -294,6 +313,7 @@ data class VideoDownloadAttempt(
 }
 
 data class CompletedVideoDownload(
+    val operationId: VideoDownloadOperationId,
     val managedVideoDownloadId: String,
     val identity: VideoDownloadIdentity,
     val presentation: VideoDownloadPresentation,
@@ -352,9 +372,26 @@ sealed interface VideoDownloadPendingLookup {
     }
 }
 
+sealed interface VideoOwnedPublicationLookup {
+    data object Missing : VideoOwnedPublicationLookup
+    data class Pending(val asset: VideoOwnedMediaStoreAsset) : VideoOwnedPublicationLookup
+    data class Published(val asset: VideoPublishedAsset) : VideoOwnedPublicationLookup
+    data class Inconsistent(val detail: String) : VideoOwnedPublicationLookup {
+        init {
+            require(detail.isNotBlank())
+        }
+    }
+}
+
 interface VideoDownloadPublisher {
     fun createPending(intent: VideoDownloadPublicationIntent): VideoOwnedMediaStoreAsset
     fun findPending(intent: VideoDownloadPublicationIntent): VideoDownloadPendingLookup
+    fun inspectOwned(
+        asset: VideoOwnedMediaStoreAsset,
+        intent: VideoDownloadPublicationIntent,
+    ): VideoOwnedPublicationLookup = VideoOwnedPublicationLookup.Inconsistent(
+        "Owned Video publication inspection is unavailable.",
+    )
     fun copyIntoPending(asset: VideoOwnedMediaStoreAsset, privatePartial: File): Long
     fun finalizePending(
         asset: VideoOwnedMediaStoreAsset,
@@ -380,6 +417,7 @@ internal fun VideoDownloadIdentity.publicationMimeType(): String? = when (rendit
 }
 
 private const val VIDEO_DOWNLOAD_IDENTITY_SCHEMA_VERSION = 2
+private const val VIDEO_DOWNLOAD_OPERATION_IDENTITY_SCHEMA_VERSION = 1
 private val HEX_DIGITS = "0123456789abcdef".toCharArray()
 
 private fun String.normalizedEvidence(): String = trim().lowercase(Locale.ROOT)
@@ -414,4 +452,22 @@ private fun sha256Hex(value: ByteArray): String {
             output[index * 2 + 1] = HEX_DIGITS[unsigned and 0x0f]
         }
     }.concatToString()
+}
+
+private fun VideoDownloadIdentity.legacyOperationIdentityBytes(): ByteArray {
+    val sink = ByteArrayOutputStream()
+    DataOutputStream(sink).use { output ->
+        output.writeCanonicalString("samoyed-video-download-operation-identity")
+        output.writeInt(VIDEO_DOWNLOAD_OPERATION_IDENTITY_SCHEMA_VERSION)
+        output.writeCanonicalString(videoRef.canonicalId())
+        output.writeCanonicalString(rendition.providerFamily.namespace)
+        output.writeNullableCanonicalString(rendition.codecFamily?.normalizedEvidence())
+        output.writeNullableCanonicalString(rendition.providerTier?.normalizedEvidence())
+        output.writeNullableInt(rendition.width)
+        output.writeNullableInt(rendition.height)
+        output.writeNullableLong(rendition.bitrate)
+        output.writeNullableLong(rendition.declaredFileSize)
+        output.writeNullableCanonicalString(rendition.providerHash?.normalizedEvidence())
+    }
+    return sink.toByteArray()
 }

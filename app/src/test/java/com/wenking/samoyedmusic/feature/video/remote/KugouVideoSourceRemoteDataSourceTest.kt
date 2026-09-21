@@ -4,11 +4,19 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.KugouVideoSourceRequestFactory
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRetryReason
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRetryScheduling
+import com.wenking.samoyedmusic.feature.video.download.executionRetryPolicy
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionFailure
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,6 +61,51 @@ class KugouVideoSourceRemoteDataSourceTest {
         assertTrue(missing is VideoSourceResolutionResult.Failure)
         assertTrue((missing as VideoSourceResolutionResult.Failure).reason is VideoSourceResolutionFailure.SourceUnavailable)
     }
+
+    @Test
+    fun sourceHttpStatusMappingPreservesTransientServerCodesAsTypedProviderFailures() = runBlocking {
+        listOf(500, 502, 503, 504).forEach { status ->
+            val result = dataSource(status).resolve(rendition())
+            val failure = result as VideoSourceResolutionResult.Failure
+            val transport = failure.reason as VideoSourceResolutionFailure.Transport
+            val provider = transport.error as RemoteDataError.ProviderFailure
+            val policy = failure.reason.executionRetryPolicy()
+
+            assertEquals(status, provider.code)
+            assertEquals(VideoDownloadRetryReason.TransientServerFailure, policy?.reason)
+            assertEquals(VideoDownloadRetryScheduling.ImmediateEligible, policy?.scheduling)
+        }
+    }
+
+    @Test
+    fun sourceHttpStatusMappingRetainsExplicitAuthAccessNotFoundAndRateLimitTruth() = runBlocking {
+        val expected = listOf(
+            401 to RemoteDataError.AuthRequired,
+            403 to RemoteDataError.AccessDenied,
+            404 to RemoteDataError.NotFound,
+            429 to RemoteDataError.RateLimited,
+        )
+
+        expected.forEach { (status, error) ->
+            val result = dataSource(status).resolve(rendition())
+            val failure = result as VideoSourceResolutionResult.Failure
+            val transport = failure.reason as VideoSourceResolutionFailure.Transport
+            assertEquals(error, transport.error)
+            val policy = failure.reason.executionRetryPolicy()
+            if (status == 429) {
+                assertEquals(VideoDownloadRetryReason.RateLimited, policy?.reason)
+                assertEquals(VideoDownloadRetryScheduling.DeferredBackoffRequired, policy?.scheduling)
+                assertNull(policy?.retryAfterMillis)
+            } else {
+                assertNull(policy)
+            }
+        }
+    }
+
+    private fun dataSource(statusCode: Int) = KugouVideoSourceRemoteDataSource(
+        requestFactory = KugouVideoSourceRequestFactory(KugouAnonymousContext()),
+        executeRequest = { RemoteDataResult.Success(KugouHttpResponse(statusCode, "")) },
+    )
 
     private fun rendition() = VideoRendition(
         videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "17737761"),

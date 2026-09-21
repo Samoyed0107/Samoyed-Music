@@ -95,6 +95,7 @@ class VideoDownloadDomainPersistenceTest {
         val repository = AtomicFileVideoDownloadRepository(stateFile)
         val identity = VideoDownloadIdentity.from(rendition(), expectedTotalBytes = 8L)
         val attempt = VideoDownloadAttempt(
+            operationId = VideoDownloadOperationId.new(),
             managedVideoDownloadId = identity.managedVideoDownloadId,
             identity = identity,
             presentation = VideoDownloadPresentation("Test MV", 120_000L),

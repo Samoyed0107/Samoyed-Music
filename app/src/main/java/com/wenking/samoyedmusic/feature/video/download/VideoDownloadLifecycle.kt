@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.video.download
 
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.transfer.ByteTransferCommand
 import com.wenking.samoyedmusic.core.transfer.ByteTransferControl
 import com.wenking.samoyedmusic.feature.video.VideoSourceRepository
@@ -13,6 +14,7 @@ interface VideoDownloadPartialStore {
     fun length(file: File): Long
     fun delete(file: File): Boolean
     fun truncate(file: File, length: Long): Boolean
+    fun copy(source: File, destination: File): Boolean
 }
 
 object SystemVideoDownloadPartialStore : VideoDownloadPartialStore {
@@ -41,6 +43,34 @@ object SystemVideoDownloadPartialStore : VideoDownloadPartialStore {
     } catch (_: Exception) {
         false
     }
+
+    override fun copy(source: File, destination: File): Boolean {
+        var createdDestination = false
+        return try {
+            destination.parentFile?.let { parent ->
+                if (!parent.exists() && !parent.mkdirs() && !parent.exists()) return false
+            }
+            if (!destination.createNewFile()) return false
+            createdDestination = true
+            source.inputStream().use { input ->
+                destination.outputStream().use { output -> input.copyTo(output) }
+            }
+            val verified = destination.exists() && destination.length() == source.length()
+            if (!verified) {
+                destination.delete()
+            }
+            verified
+        } catch (_: Exception) {
+            if (createdDestination) runCatching { destination.delete() }
+            false
+        }
+    }
+}
+
+sealed interface VideoDownloadCancellationResult {
+    data object Cancelled : VideoDownloadCancellationResult
+    data object NotFound : VideoDownloadCancellationResult
+    data class CleanupRequired(val attempt: VideoDownloadAttempt) : VideoDownloadCancellationResult
 }
 
 /** Feature/storage-local durable lifecycle owner. No UI/root/runtime authority lives here. */
@@ -60,6 +90,7 @@ class VideoDownloadLifecycleCoordinator(
     ): VideoDownloadAttempt {
         val identity = VideoDownloadIdentity.from(rendition, rendition.filesize)
         val attempt = VideoDownloadAttempt(
+            operationId = VideoDownloadOperationId.new(),
             managedVideoDownloadId = identity.managedVideoDownloadId,
             identity = identity,
             presentation = presentation,
@@ -71,7 +102,7 @@ class VideoDownloadLifecycleCoordinator(
         return attempt
     }
 
-    suspend fun execute(
+    internal suspend fun execute(
         managedVideoDownloadId: String,
         rendition: VideoRendition,
         nowEpochMillis: Long,
@@ -91,67 +122,117 @@ class VideoDownloadLifecycleCoordinator(
                 "Managed Video Download owns a MediaStore asset that must be reconciled before transfer retry.",
             )
         }
+        if (current.phase != VideoDownloadAttemptPhase.Ready) {
+            return VideoDownloadTransferAttemptResult.InvalidResolvedSource(
+                "Managed Video Download phase ${current.phase} is not transfer-executable; use phase-aware execution authority.",
+            )
+        }
 
-        current = current.copy(
+        val resolving = current.copy(
             phase = VideoDownloadAttemptPhase.Resolving,
             updatedAtEpochMillis = nowEpochMillis,
             failureDetail = null,
         )
-        repository.putAttempt(current)
+        if (!repository.replaceAttemptIfCurrent(current, resolving)) {
+            return VideoDownloadTransferAttemptResult.Superseded
+        }
+        current = resolving
 
         when (val resolution = transferRuntime.resolveDescriptor(rendition)) {
             is VideoDownloadResolvedDescriptorResult.SourceFailure -> {
-                repository.putAttempt(
-                    current.copy(
-                        phase = VideoDownloadAttemptPhase.FailedSource,
-                        updatedAtEpochMillis = nowEpochMillis,
-                        failureDetail = resolution.failure.toDurableDetail(),
-                    ),
+                val retryable = resolution.failure.isRetryableExecutionFailure()
+                val next = current.copy(
+                    phase = if (retryable) VideoDownloadAttemptPhase.Ready else VideoDownloadAttemptPhase.FailedSource,
+                    updatedAtEpochMillis = nowEpochMillis,
+                    failureDetail = resolution.failure.toDurableDetail(),
                 )
+                if (!repository.replaceAttemptIfCurrent(current, next)) {
+                    return VideoDownloadTransferAttemptResult.Superseded
+                }
                 return VideoDownloadTransferAttemptResult.SourceFailure(resolution.failure)
             }
             is VideoDownloadResolvedDescriptorResult.InvalidResolvedSource -> {
-                repository.putAttempt(
-                    current.copy(
-                        phase = VideoDownloadAttemptPhase.FailedSource,
-                        updatedAtEpochMillis = nowEpochMillis,
-                        failureDetail = resolution.detail,
-                    ),
+                val next = current.copy(
+                    phase = VideoDownloadAttemptPhase.FailedSource,
+                    updatedAtEpochMillis = nowEpochMillis,
+                    failureDetail = resolution.detail,
                 )
+                if (!repository.replaceAttemptIfCurrent(current, next)) {
+                    return VideoDownloadTransferAttemptResult.Superseded
+                }
                 return VideoDownloadTransferAttemptResult.InvalidResolvedSource(resolution.detail)
             }
             is VideoDownloadResolvedDescriptorResult.Success -> {
                 val source = resolution.source
                 if (source.identity != current.identity) {
                     val oldPartial = File(current.partialPath)
-                    val hasOwnedBytes = current.partial != null || partialStore.length(oldPartial) > 0L
-                    if (hasOwnedBytes && !partialStore.delete(oldPartial)) {
-                        val cleanup = current.copy(
-                            phase = VideoDownloadAttemptPhase.CleanupRequired,
-                            updatedAtEpochMillis = nowEpochMillis,
-                            failureDetail = "Unable to discard partial after resolved Video rendition identity changed.",
+                    val newPartial = storageLayout.partialFile(source.identity.managedVideoDownloadId)
+                    val checkpoint = current.partial
+                    var preparedTargetBytes = false
+                    val migratedCheckpoint = checkpoint?.takeIf { saved ->
+                        partialStore.exists(oldPartial) &&
+                            partialStore.length(oldPartial) == saved.bytesStored &&
+                            (source.expectedTotalBytes == null || saved.bytesStored <= source.expectedTotalBytes)
+                    }?.let { saved ->
+                        if (saved.bytesStored > 0L && !partialStore.copy(oldPartial, newPartial)) {
+                            return VideoDownloadTransferAttemptResult.InvalidResolvedSource(
+                                "Unable to prepare verified Video partial for managed identity rekey.",
+                            )
+                        }
+                        preparedTargetBytes = saved.bytesStored > 0L
+                        VideoDownloadPartialDescriptor(
+                            identity = source.identity,
+                            expectedTotalBytes = source.expectedTotalBytes,
+                            bytesStored = saved.bytesStored,
                         )
-                        repository.putAttempt(cleanup)
-                        return VideoDownloadTransferAttemptResult.InvalidResolvedSource(cleanup.failureDetail!!)
                     }
                     val migrated = current.copy(
                         managedVideoDownloadId = source.identity.managedVideoDownloadId,
                         identity = source.identity,
-                        partialPath = storageLayout.partialFile(source.identity.managedVideoDownloadId).absolutePath,
+                        partialPath = newPartial.absolutePath,
                         phase = VideoDownloadAttemptPhase.TransferInProgress,
-                        partial = null,
+                        partial = migratedCheckpoint,
                         updatedAtEpochMillis = nowEpochMillis,
                         failureDetail = null,
                     )
-                    repository.replaceAttempt(current.managedVideoDownloadId, migrated)
+                    val replaced = try {
+                        repository.replaceAttemptIfCurrent(current, migrated)
+                    } catch (failure: Throwable) {
+                        if (preparedTargetBytes) {
+                            cleanupPreparedRekeyPartial(
+                                current.operationId,
+                                oldPartial,
+                                newPartial,
+                                requireNotNull(migratedCheckpoint),
+                            )
+                        }
+                        throw failure
+                    }
+                    if (!replaced) {
+                        if (preparedTargetBytes) {
+                            cleanupPreparedRekeyPartial(
+                                current.operationId,
+                                oldPartial,
+                                newPartial,
+                                requireNotNull(migratedCheckpoint),
+                            )
+                        }
+                        return VideoDownloadTransferAttemptResult.Superseded
+                    }
+                    if (newPartial.absolutePath != oldPartial.absolutePath) {
+                        partialStore.delete(oldPartial)
+                    }
                     current = migrated
                 } else {
-                    current = current.copy(
+                    val transferring = current.copy(
                         phase = VideoDownloadAttemptPhase.TransferInProgress,
                         updatedAtEpochMillis = nowEpochMillis,
                         failureDetail = null,
                     )
-                    repository.putAttempt(current)
+                    if (!repository.replaceAttemptIfCurrent(current, transferring)) {
+                        return VideoDownloadTransferAttemptResult.Superseded
+                    }
+                    current = transferring
                 }
 
                 val partialFile = File(current.partialPath)
@@ -181,36 +262,40 @@ class VideoDownloadLifecycleCoordinator(
             }
             val phase = if (current.phase in STALE_ACTIVE_PHASES) VideoDownloadAttemptPhase.Ready else current.phase
             if (phase == current.phase) return current
-            return current.copy(
+            return transitionIfCurrent(current, current.copy(
                 phase = phase,
                 updatedAtEpochMillis = nowEpochMillis,
                 failureDetail = null,
-            ).also(repository::putAttempt)
+            ))
         }
 
         if (!partialStore.exists(file)) {
-            return current.copy(
+            return transitionIfCurrent(current, current.copy(
                 phase = VideoDownloadAttemptPhase.FailedTransfer,
                 partial = null,
                 updatedAtEpochMillis = nowEpochMillis,
                 failureDetail = "Verified Video partial is missing.",
-            ).also(repository::putAttempt)
+            ))
         }
         val actual = partialStore.length(file)
         if (actual < recorded.bytesStored) {
             if (!partialStore.delete(file)) {
-                return persistCleanupRequired(
-                    current.copy(partial = null),
-                    nowEpochMillis,
-                    "Video partial is shorter than durable verified bytes and could not be discarded.",
-                )
+                return transitionIfCurrent(
+                    current,
+                    current.copy(
+                        phase = VideoDownloadAttemptPhase.CleanupRequired,
+                        partial = null,
+                        updatedAtEpochMillis = nowEpochMillis,
+                        failureDetail = "Video partial is shorter than durable verified bytes and could not be discarded.",
+                    ),
+                ) ?: current
             }
-            return current.copy(
+            return transitionIfCurrent(current, current.copy(
                 phase = VideoDownloadAttemptPhase.FailedTransfer,
                 partial = null,
                 updatedAtEpochMillis = nowEpochMillis,
                 failureDetail = "Video partial is shorter than durable verified bytes.",
-            ).also(repository::putAttempt)
+            ))
         }
         if (actual > recorded.bytesStored && !partialStore.truncate(file, recorded.bytesStored)) {
             return persistCleanupRequired(
@@ -220,11 +305,11 @@ class VideoDownloadLifecycleCoordinator(
             )
         }
         if (current.phase in STALE_ACTIVE_PHASES) {
-            return current.copy(
-                phase = VideoDownloadAttemptPhase.Paused,
+            return transitionIfCurrent(current, current.copy(
+                phase = VideoDownloadAttemptPhase.Ready,
                 updatedAtEpochMillis = nowEpochMillis,
                 failureDetail = null,
-            ).also(repository::putAttempt)
+            ))
         }
         return current
     }
@@ -259,81 +344,232 @@ class VideoDownloadLifecycleCoordinator(
                             actual = actual ?: state.bytesTransferred,
                         ),
                     )
-                    repository.putAttempt(
-                        current.copy(
-                            phase = VideoDownloadAttemptPhase.FailedTransfer,
-                            partial = checkpoint,
-                            updatedAtEpochMillis = nowEpochMillis,
-                            failureDetail = "BytesComplete did not match durable/physical Video completion evidence.",
-                        ),
-                    )
-                    return VideoDownloadTransferAttemptResult.Transfer(failed)
-                }
-                repository.putAttempt(
-                    current.copy(
-                        phase = VideoDownloadAttemptPhase.TransferBytesComplete,
+                    val next = current.copy(
+                        phase = VideoDownloadAttemptPhase.FailedTransfer,
                         partial = checkpoint,
                         updatedAtEpochMillis = nowEpochMillis,
-                        failureDetail = null,
-                    ),
+                        failureDetail = "BytesComplete did not match durable/physical Video completion evidence.",
+                    )
+                    if (!repository.replaceAttemptIfCurrent(current, next)) {
+                        return VideoDownloadTransferAttemptResult.Superseded
+                    }
+                    return VideoDownloadTransferAttemptResult.Transfer(failed)
+                }
+                val next = current.copy(
+                    phase = VideoDownloadAttemptPhase.TransferBytesComplete,
+                    partial = checkpoint,
+                    updatedAtEpochMillis = nowEpochMillis,
+                    failureDetail = null,
                 )
+                if (!repository.replaceAttemptIfCurrent(current, next)) {
+                    return VideoDownloadTransferAttemptResult.Superseded
+                }
             }
-            is VideoDownloadTransferResult.AwaitingValidation -> repository.putAttempt(
-                current.copy(
+            is VideoDownloadTransferResult.AwaitingValidation -> {
+                val next = current.copy(
                     phase = VideoDownloadAttemptPhase.TransferInProgress,
                     partial = result.state.partial,
                     updatedAtEpochMillis = nowEpochMillis,
                     failureDetail = null,
-                ),
-            )
-            is VideoDownloadTransferResult.Paused -> repository.putAttempt(
-                current.copy(
+                )
+                if (!repository.replaceAttemptIfCurrent(current, next)) {
+                    return VideoDownloadTransferAttemptResult.Superseded
+                }
+            }
+            is VideoDownloadTransferResult.Paused -> {
+                val next = current.copy(
                     phase = VideoDownloadAttemptPhase.Paused,
                     partial = result.state.partial,
                     updatedAtEpochMillis = nowEpochMillis,
                     failureDetail = null,
-                ),
-            )
+                )
+                if (!repository.replaceAttemptIfCurrent(current, next)) {
+                    return VideoDownloadTransferAttemptResult.Superseded
+                }
+            }
             is VideoDownloadTransferResult.Cancelled -> {
+                val cleanup = current.copy(
+                    phase = VideoDownloadAttemptPhase.CleanupRequired,
+                    partial = result.state.partial ?: current.partial,
+                    updatedAtEpochMillis = nowEpochMillis,
+                    failureDetail = "Cancellation is removing the owned Video partial.",
+                )
+                if (!repository.replaceAttemptIfCurrent(current, cleanup)) {
+                    return settleConcurrentCancellation(current.operationId, partialFile, result)
+                }
                 if (partialStore.delete(partialFile)) {
-                    repository.removeAttempt(current.managedVideoDownloadId)
+                    if (!repository.removeAttemptIfCurrent(cleanup)) {
+                        return VideoDownloadTransferAttemptResult.Superseded
+                    }
                 } else {
-                    val cleanup = current.copy(
-                        phase = VideoDownloadAttemptPhase.CleanupRequired,
-                        partial = result.state.partial ?: current.partial,
-                        updatedAtEpochMillis = nowEpochMillis,
+                    val failedCleanup = cleanup.copy(
                         failureDetail = "Unable to delete cancelled Video partial.",
                     )
-                    repository.putAttempt(cleanup)
+                    repository.replaceAttemptIfCurrent(cleanup, failedCleanup)
                     return VideoDownloadTransferAttemptResult.Transfer(
                         VideoDownloadTransferResult.Failed(
                             result.state,
-                            VideoDownloadTransferFailure.Io(cleanup.failureDetail),
+                            VideoDownloadTransferFailure.Io(failedCleanup.failureDetail),
                         ),
                     )
                 }
             }
-            is VideoDownloadTransferResult.Failed -> repository.putAttempt(
-                current.copy(
-                    phase = VideoDownloadAttemptPhase.FailedTransfer,
+            is VideoDownloadTransferResult.Failed -> {
+                val next = current.copy(
+                    phase = if (result.failure.isRetryableExecutionFailure()) {
+                        VideoDownloadAttemptPhase.Ready
+                    } else {
+                        VideoDownloadAttemptPhase.FailedTransfer
+                    },
                     partial = result.state.partial,
                     updatedAtEpochMillis = nowEpochMillis,
                     failureDetail = result.failure.toString(),
-                ),
-            )
+                )
+                if (!repository.replaceAttemptIfCurrent(current, next)) {
+                    return VideoDownloadTransferAttemptResult.Superseded
+                }
+            }
         }
         return VideoDownloadTransferAttemptResult.Transfer(result)
+    }
+
+    fun pause(managedVideoDownloadId: String, nowEpochMillis: Long): VideoDownloadAttempt? {
+        val current = repository.getAttempt(managedVideoDownloadId) ?: return null
+        if (
+            current.phase == VideoDownloadAttemptPhase.Paused ||
+            current.phase == VideoDownloadAttemptPhase.FailedSource ||
+            current.phase == VideoDownloadAttemptPhase.FailedTransfer ||
+            current.phase == VideoDownloadAttemptPhase.FailedPublish ||
+            current.phase == VideoDownloadAttemptPhase.CleanupRequired
+        ) {
+            return current
+        }
+        return transitionIfCurrent(current, current.copy(
+            phase = VideoDownloadAttemptPhase.Paused,
+            updatedAtEpochMillis = nowEpochMillis,
+            failureDetail = null,
+        ))
+    }
+
+    fun resume(managedVideoDownloadId: String, nowEpochMillis: Long): VideoDownloadAttempt? {
+        val current = repository.getAttempt(managedVideoDownloadId) ?: return null
+        if (current.phase != VideoDownloadAttemptPhase.Paused) return current
+        val resumedPhase = when {
+            current.publishedAsset != null -> VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit
+            current.ownedMediaStoreAsset != null -> VideoDownloadAttemptPhase.MediaStorePending
+            current.publicationIntent != null -> VideoDownloadAttemptPhase.PublishingIntent
+            current.partial != null &&
+                current.identity.expectedTotalBytes != null &&
+                current.partial.bytesStored == current.identity.expectedTotalBytes &&
+                partialStore.exists(File(current.partialPath)) &&
+                partialStore.length(File(current.partialPath)) == current.identity.expectedTotalBytes ->
+                VideoDownloadAttemptPhase.TransferBytesComplete
+            else -> VideoDownloadAttemptPhase.Ready
+        }
+        return transitionIfCurrent(current, current.copy(
+            phase = resumedPhase,
+            updatedAtEpochMillis = nowEpochMillis,
+            failureDetail = null,
+        ))
+    }
+
+    fun cancel(managedVideoDownloadId: String, nowEpochMillis: Long): VideoDownloadCancellationResult {
+        val current = repository.getAttempt(managedVideoDownloadId) ?: return VideoDownloadCancellationResult.NotFound
+        require(current.ownedMediaStoreAsset == null) {
+            "Owned MediaStore publication must be reconciled before lifecycle cancellation."
+        }
+        val partialFile = File(current.partialPath)
+        val cleanup = current.copy(
+            phase = VideoDownloadAttemptPhase.CleanupRequired,
+            updatedAtEpochMillis = nowEpochMillis,
+            failureDetail = "Cancellation is removing the owned Video partial.",
+        )
+        if (!repository.replaceAttemptIfCurrent(current, cleanup)) {
+            return when (repository.getOperationSnapshot(current.operationId)) {
+                VideoDownloadOperationSnapshot.Missing -> VideoDownloadCancellationResult.Cancelled
+                is VideoDownloadOperationSnapshot.Completed -> VideoDownloadCancellationResult.NotFound
+                is VideoDownloadOperationSnapshot.Active -> VideoDownloadCancellationResult.NotFound
+            }
+        }
+        if (partialStore.delete(partialFile)) {
+            repository.removeAttemptIfCurrent(cleanup)
+            return VideoDownloadCancellationResult.Cancelled
+        }
+        val failedCleanup = cleanup.copy(
+            failureDetail = "Unable to delete cancelled Video partial.",
+        )
+        repository.replaceAttemptIfCurrent(cleanup, failedCleanup)
+        return VideoDownloadCancellationResult.CleanupRequired(failedCleanup)
     }
 
     private fun persistCleanupRequired(
         current: VideoDownloadAttempt,
         nowEpochMillis: Long,
         detail: String,
-    ): VideoDownloadAttempt = current.copy(
-        phase = VideoDownloadAttemptPhase.CleanupRequired,
-        updatedAtEpochMillis = nowEpochMillis,
-        failureDetail = detail,
-    ).also(repository::putAttempt)
+    ): VideoDownloadAttempt = transitionIfCurrent(
+        current,
+        current.copy(
+            phase = VideoDownloadAttemptPhase.CleanupRequired,
+            updatedAtEpochMillis = nowEpochMillis,
+            failureDetail = detail,
+        ),
+    ) ?: current
+
+    private fun transitionIfCurrent(
+        current: VideoDownloadAttempt,
+        replacement: VideoDownloadAttempt,
+    ): VideoDownloadAttempt? = if (repository.replaceAttemptIfCurrent(current, replacement)) {
+        replacement
+    } else {
+        when (val snapshot = repository.getOperationSnapshot(current.operationId)) {
+            is VideoDownloadOperationSnapshot.Active -> snapshot.attempt
+            is VideoDownloadOperationSnapshot.Completed,
+            VideoDownloadOperationSnapshot.Missing,
+            -> null
+        }
+    }
+
+    private fun cleanupPreparedRekeyPartial(
+        operationId: VideoDownloadOperationId,
+        oldPartial: File,
+        preparedPartial: File,
+        preparedCheckpoint: VideoDownloadPartialDescriptor,
+    ) {
+        if (preparedPartial.absolutePath == oldPartial.absolutePath) return
+        val targetAcceptsPreparedBytes = when (val snapshot = repository.getOperationSnapshot(operationId)) {
+            is VideoDownloadOperationSnapshot.Active ->
+                File(snapshot.attempt.partialPath).absolutePath == preparedPartial.absolutePath &&
+                    snapshot.attempt.partial == preparedCheckpoint
+            is VideoDownloadOperationSnapshot.Completed -> false
+            VideoDownloadOperationSnapshot.Missing -> false
+        }
+        if (!targetAcceptsPreparedBytes) partialStore.delete(preparedPartial)
+    }
+
+    private fun settleConcurrentCancellation(
+        operationId: VideoDownloadOperationId,
+        partialFile: File,
+        result: VideoDownloadTransferResult.Cancelled,
+    ): VideoDownloadTransferAttemptResult {
+        return when (val snapshot = repository.getOperationSnapshot(operationId)) {
+            VideoDownloadOperationSnapshot.Missing -> VideoDownloadTransferAttemptResult.Transfer(result)
+            is VideoDownloadOperationSnapshot.Completed -> VideoDownloadTransferAttemptResult.Superseded
+            is VideoDownloadOperationSnapshot.Active -> {
+                val cleanup = snapshot.attempt
+                if (cleanup.phase != VideoDownloadAttemptPhase.CleanupRequired) {
+                    return VideoDownloadTransferAttemptResult.Superseded
+                }
+                if (!partialStore.delete(partialFile)) {
+                    return VideoDownloadTransferAttemptResult.Superseded
+                }
+                if (repository.removeAttemptIfCurrent(cleanup)) {
+                    VideoDownloadTransferAttemptResult.Transfer(result)
+                } else {
+                    VideoDownloadTransferAttemptResult.Superseded
+                }
+            }
+        }
+    }
 
     private companion object {
         val STALE_ACTIVE_PHASES = setOf(
@@ -354,3 +590,58 @@ private fun VideoSourceResolutionFailure.toDurableDetail(): String = when (this)
         "Video source unavailable: code=${providerCode ?: "unknown"}, message=${providerMessage.orEmpty()}"
     VideoSourceResolutionFailure.InvalidResponse -> "Video source response is invalid."
 }
+
+internal fun VideoSourceResolutionFailure.executionRetryPolicy(): VideoDownloadRetryPolicy? = when (this) {
+    is VideoSourceResolutionFailure.Transport -> when (val remote = error) {
+        RemoteDataError.Network -> VideoDownloadRetryPolicy(
+            reason = VideoDownloadRetryReason.Network,
+            scheduling = VideoDownloadRetryScheduling.ImmediateEligible,
+        )
+        RemoteDataError.Timeout -> VideoDownloadRetryPolicy(
+            reason = VideoDownloadRetryReason.Timeout,
+            scheduling = VideoDownloadRetryScheduling.ImmediateEligible,
+        )
+        RemoteDataError.RateLimited -> VideoDownloadRetryPolicy(
+            reason = VideoDownloadRetryReason.RateLimited,
+            scheduling = VideoDownloadRetryScheduling.DeferredBackoffRequired,
+        )
+        is RemoteDataError.ProviderFailure -> if (
+            remote.code != null && remote.code in TRANSIENT_VIDEO_SERVER_STATUS_CODES
+        ) {
+            VideoDownloadRetryPolicy(
+                reason = VideoDownloadRetryReason.TransientServerFailure,
+                scheduling = VideoDownloadRetryScheduling.ImmediateEligible,
+            )
+        } else {
+            null
+        }
+        RemoteDataError.AuthRequired,
+        RemoteDataError.AccessDenied,
+        RemoteDataError.NotFound,
+        RemoteDataError.InvalidResponse,
+        is RemoteDataError.Unknown,
+        -> null
+    }
+    is VideoSourceResolutionFailure.SourceUnavailable,
+    VideoSourceResolutionFailure.InvalidResponse,
+    -> null
+}
+
+internal fun VideoSourceResolutionFailure.isRetryableExecutionFailure(): Boolean = executionRetryPolicy() != null
+
+internal fun VideoDownloadTransferFailure.executionRetryPolicy(): VideoDownloadRetryPolicy? = when (this) {
+    is VideoDownloadTransferFailure.Network -> VideoDownloadRetryPolicy(
+        reason = VideoDownloadRetryReason.Network,
+        scheduling = VideoDownloadRetryScheduling.ImmediateEligible,
+    )
+    is VideoDownloadTransferFailure.InvalidRange,
+    is VideoDownloadTransferFailure.PrematureEof,
+    is VideoDownloadTransferFailure.SizeMismatch,
+    is VideoDownloadTransferFailure.Io,
+    VideoDownloadTransferFailure.NoSourceCandidate,
+    -> null
+}
+
+internal fun VideoDownloadTransferFailure.isRetryableExecutionFailure(): Boolean = executionRetryPolicy() != null
+
+private val TRANSIENT_VIDEO_SERVER_STATUS_CODES = setOf(500, 502, 503, 504)
