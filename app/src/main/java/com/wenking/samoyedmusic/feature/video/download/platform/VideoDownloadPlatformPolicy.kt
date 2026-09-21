@@ -109,6 +109,9 @@ internal class VideoDownloadExecutionHost(
     suspend fun execute(operationId: VideoDownloadOperationId): VideoDownloadExecutionResult =
         authority.execute(operationId, nowEpochMillis())
 
+    suspend fun resume(operationId: VideoDownloadOperationId): VideoDownloadExecutionResult =
+        authority.resume(operationId, nowEpochMillis())
+
     fun onUidtStop(
         operationId: VideoDownloadOperationId,
         stopReason: Int,

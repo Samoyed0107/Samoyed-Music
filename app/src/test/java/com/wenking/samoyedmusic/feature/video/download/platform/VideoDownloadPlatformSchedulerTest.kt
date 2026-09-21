@@ -26,7 +26,14 @@ class VideoDownloadPlatformSchedulerTest {
     @Test
     @Config(sdk = [34])
     fun uidtJobInfoIsUserInitiatedPersistedNetworkedAndCarriesOnlyO1() {
-        val job = buildVideoDownloadUidtJobInfo(context, OPERATION_A, stableVideoDownloadJobId(OPERATION_A))
+        val jobId = stableVideoDownloadJobId(OPERATION_A)
+        val job = buildVideoDownloadUidtJobInfo(context, OPERATION_A, jobId)
+        val resumeJob = buildVideoDownloadUidtJobInfo(
+            context,
+            OPERATION_A,
+            jobId,
+            VideoDownloadUidtInvocation.Resume,
+        )
 
         assertTrue(job.isUserInitiated)
         assertTrue(job.isPersisted)
@@ -36,6 +43,12 @@ class VideoDownloadPlatformSchedulerTest {
         assertEquals(setOf(VIDEO_DOWNLOAD_OPERATION_ID_KEY), job.extras.keySet())
         assertEquals(OPERATION_A.value, job.extras.getString(VIDEO_DOWNLOAD_OPERATION_ID_KEY))
         assertEquals(VIDEO_DOWNLOAD_PLATFORM_FALLBACK_BACKOFF_MILLIS, job.initialBackoffMillis)
+        assertEquals(VideoDownloadUidtJobService::class.java.name, job.service.className)
+        assertEquals(VideoDownloadResumeUidtJobService::class.java.name, resumeJob.service.className)
+        assertEquals(setOf(VIDEO_DOWNLOAD_OPERATION_ID_KEY), resumeJob.extras.keySet())
+        assertEquals(OPERATION_A.value, resumeJob.extras.getString(VIDEO_DOWNLOAD_OPERATION_ID_KEY))
+        assertEquals(VideoDownloadUidtInvocation.Execute, videoDownloadUidtInvocationFromJob(job))
+        assertEquals(VideoDownloadUidtInvocation.Resume, videoDownloadUidtInvocationFromJob(resumeJob))
     }
 
     @Test
@@ -43,8 +56,53 @@ class VideoDownloadPlatformSchedulerTest {
         assertEquals(stableVideoDownloadJobId(OPERATION_A), stableVideoDownloadJobId(OPERATION_A))
         assertNotEquals(stableVideoDownloadJobId(OPERATION_A), stableVideoDownloadJobId(OPERATION_B))
         assertEquals("video-download:${OPERATION_A.value}", videoDownloadUniqueWorkName(OPERATION_A))
+        assertEquals("video-download-resume:${OPERATION_A.value}", videoDownloadResumeUniqueWorkName(OPERATION_A))
         assertEquals(OPERATION_A, videoDownloadOperationIdFromData(videoDownloadWorkerData(OPERATION_A)))
         assertEquals(setOf(VIDEO_DOWNLOAD_OPERATION_ID_KEY), videoDownloadWorkerData(OPERATION_A).keyValueMap.keys)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun sameO1ExecuteToResumeReplacesStructurallyAndRepeatedResumeIsIdempotent() {
+        val jobs = FakeUidtGateway()
+        val work = FakeWorkGateway()
+        val scheduler = AndroidVideoDownloadPlatformScheduler(
+            context = context,
+            sdkInt = 34,
+            uidtGateway = jobs,
+            workGateway = work,
+            jobIdFor = { 7010 },
+        )
+
+        assertTrue(scheduler.schedule(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
+        assertEquals(VideoDownloadUidtInvocation.Execute, videoDownloadUidtInvocationFromJob(requireNotNull(jobs.pending[7010])))
+
+        assertTrue(scheduler.scheduleResume(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
+        assertEquals(2, jobs.scheduleCalls)
+        val resumeJob = requireNotNull(jobs.pending[7010])
+        assertEquals(OPERATION_A, videoDownloadOperationIdFromJob(resumeJob))
+        assertEquals(VideoDownloadUidtInvocation.Resume, videoDownloadUidtInvocationFromJob(resumeJob))
+
+        assertTrue(scheduler.scheduleResume(OPERATION_A) is VideoDownloadScheduleResult.AlreadyScheduled)
+        assertEquals(2, jobs.scheduleCalls)
+        assertTrue(scheduler.schedule(OPERATION_A) is VideoDownloadScheduleResult.AlreadyScheduled)
+        assertEquals(2, jobs.scheduleCalls)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun resumeStillFailsClosedOnDifferentO1IntegerCollision() {
+        val jobs = FakeUidtGateway()
+        val work = FakeWorkGateway()
+        val scheduler = AndroidVideoDownloadPlatformScheduler(context, 34, jobs, work, jobIdFor = { 7011 })
+        jobs.pending[7011] = buildVideoDownloadUidtJobInfo(context, OPERATION_B, 7011, VideoDownloadUidtInvocation.Resume)
+
+        val collision = scheduler.scheduleResume(OPERATION_A)
+
+        assertTrue(collision is VideoDownloadScheduleResult.Rejected)
+        assertEquals(VideoDownloadScheduleRejection.JobIdCollision, (collision as VideoDownloadScheduleResult.Rejected).reason)
+        assertEquals(0, jobs.scheduleCalls)
+        assertEquals(OPERATION_B, videoDownloadOperationIdFromJob(requireNotNull(jobs.pending[7011])))
     }
 
     @Test
@@ -118,6 +176,38 @@ class VideoDownloadPlatformSchedulerTest {
     }
 
     @Test
+    @Config(sdk = [34])
+    fun rejectedUidtResumeNeverSilentlyFallsBackToWorkManager() {
+        val jobs = FakeUidtGateway(scheduleResult = JobScheduler.RESULT_FAILURE)
+        val work = FakeWorkGateway()
+        val scheduler = AndroidVideoDownloadPlatformScheduler(context, 34, jobs, work)
+
+        val result = scheduler.scheduleResume(OPERATION_A)
+
+        assertTrue(result is VideoDownloadScheduleResult.Rejected)
+        assertEquals(VideoDownloadScheduleRejection.PlatformRejected, (result as VideoDownloadScheduleResult.Rejected).reason)
+        assertEquals(0, work.enqueueCalls)
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun api34Through36ResumeAlwaysUsesResumeUidtEndpoint() {
+        listOf(34, 35, 36).forEach { sdk ->
+            val jobs = FakeUidtGateway()
+            val work = FakeWorkGateway()
+            val scheduler = AndroidVideoDownloadPlatformScheduler(context, sdk, jobs, work)
+
+            assertTrue(scheduler.scheduleResume(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
+            assertEquals(1, jobs.scheduleCalls)
+            assertEquals(0, work.enqueueCalls)
+            assertEquals(
+                VideoDownloadUidtInvocation.Resume,
+                videoDownloadUidtInvocationFromJob(requireNotNull(jobs.pending[stableVideoDownloadJobId(OPERATION_A)])),
+            )
+        }
+    }
+
+    @Test
     @Config(sdk = [33])
     fun api33UsesOneUniqueWorkIdentityWithKeepAndNeverTouchesUidt() {
         val jobs = FakeUidtGateway()
@@ -132,6 +222,34 @@ class VideoDownloadPlatformSchedulerTest {
         assertTrue(work.names.all { it == videoDownloadUniqueWorkName(OPERATION_A) })
         assertTrue(work.policies.all { it == ExistingWorkPolicy.KEEP })
         assertEquals(2, work.requests.size)
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun api33ResumeUsesSeparateBoundedUniqueWorkAndCancelsOnlyStaleNormalWork() {
+        val jobs = FakeUidtGateway()
+        val work = FakeWorkGateway()
+        val scheduler = AndroidVideoDownloadPlatformScheduler(context, 33, jobs, work)
+
+        assertTrue(scheduler.schedule(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
+        assertTrue(scheduler.scheduleResume(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
+        assertTrue(scheduler.scheduleResume(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
+
+        assertEquals(0, jobs.scheduleCalls)
+        assertEquals(
+            listOf(
+                videoDownloadUniqueWorkName(OPERATION_A),
+                videoDownloadResumeUniqueWorkName(OPERATION_A),
+                videoDownloadResumeUniqueWorkName(OPERATION_A),
+            ),
+            work.names,
+        )
+        assertTrue(work.policies.all { it == ExistingWorkPolicy.KEEP })
+        assertEquals(
+            listOf(videoDownloadUniqueWorkName(OPERATION_A), videoDownloadUniqueWorkName(OPERATION_A)),
+            work.cancelledNames,
+        )
+        assertEquals(setOf(VIDEO_DOWNLOAD_OPERATION_ID_KEY), videoDownloadWorkerData(OPERATION_A).keyValueMap.keys)
     }
 
     @Test
@@ -155,11 +273,20 @@ class VideoDownloadPlatformSchedulerTest {
         scheduler.cancelScheduledExecution(OPERATION_A)
         assertEquals(listOf(7002), jobs.cancelled)
         assertEquals(0, work.cancelCalls)
+
+        jobs.pending[7002] = buildVideoDownloadUidtJobInfo(
+            context,
+            OPERATION_A,
+            7002,
+            VideoDownloadUidtInvocation.Resume,
+        )
+        scheduler.cancelScheduledExecution(OPERATION_A)
+        assertEquals(listOf(7002, 7002), jobs.cancelled)
     }
 
     @Test
     @Config(sdk = [33])
-    fun api33CancelTargetsOnlyTheStableUniqueWorkIdentity() {
+    fun api33CancelTargetsBothBoundedStructuralWorkIdentities() {
         val jobs = FakeUidtGateway()
         val work = FakeWorkGateway()
         val scheduler = AndroidVideoDownloadPlatformScheduler(context, 33, jobs, work)
@@ -167,17 +294,32 @@ class VideoDownloadPlatformSchedulerTest {
         scheduler.cancelScheduledExecution(OPERATION_A)
 
         assertEquals(0, jobs.cancelled.size)
-        assertEquals(1, work.cancelCalls)
-        assertEquals(listOf(videoDownloadUniqueWorkName(OPERATION_A)), work.cancelledNames)
+        assertEquals(2, work.cancelCalls)
+        assertEquals(
+            listOf(videoDownloadUniqueWorkName(OPERATION_A), videoDownloadResumeUniqueWorkName(OPERATION_A)),
+            work.cancelledNames,
+        )
     }
 
     @Test
+    @Config(sdk = [34])
     fun schedulerPayloadContainsNoTransientProviderEvidence() {
         val payloadText = buildString {
             append(videoDownloadWorkerData(OPERATION_A).keyValueMap)
+            append(buildVideoDownloadUidtJobInfo(context, OPERATION_A, 7004, VideoDownloadUidtInvocation.Resume).extras)
             append(OPERATION_A.value)
         }
-        listOf("http://", "https://", "cookie", "authorization", "bearer", "token=").forEach { forbidden ->
+        listOf(
+            "http://",
+            "https://",
+            "cookie",
+            "authorization",
+            "bearer",
+            "token=",
+            "resume=true",
+            "invocation_kind",
+            "phase=paused",
+        ).forEach { forbidden ->
             assertFalse(payloadText.lowercase().contains(forbidden))
         }
     }

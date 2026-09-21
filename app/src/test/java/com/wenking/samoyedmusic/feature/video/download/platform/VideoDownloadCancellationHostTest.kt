@@ -13,6 +13,9 @@ class VideoDownloadCancellationHostTest {
             override suspend fun execute(operationId: VideoDownloadOperationId, nowEpochMillis: Long) =
                 error("not used")
 
+            override suspend fun resume(operationId: VideoDownloadOperationId, nowEpochMillis: Long) =
+                error("not used")
+
             override fun pause(operationId: VideoDownloadOperationId, nowEpochMillis: Long) =
                 error("not used")
 
@@ -23,6 +26,7 @@ class VideoDownloadCancellationHostTest {
         }
         val scheduler = object : VideoDownloadPlatformScheduler {
             override fun schedule(operationId: VideoDownloadOperationId) = error("not used")
+            override fun scheduleResume(operationId: VideoDownloadOperationId) = error("not used")
             override fun cancelScheduledExecution(operationId: VideoDownloadOperationId) {
                 events += "platform-cancel:${operationId.value}"
             }

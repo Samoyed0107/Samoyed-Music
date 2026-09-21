@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.video.download.platform
 import android.app.job.JobParameters
 import android.app.job.JobService
 import android.os.Build
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadExecutionResult
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -15,10 +16,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-/** API 34+ user-initiated data-transfer host. It owns scheduling lifetime, never download meaning. */
-class VideoDownloadUidtJobService : JobService() {
+/** Shared API 34+ UIDT lifetime. Concrete components structurally select the R1 entrypoint. */
+abstract class VideoDownloadBaseUidtJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = ConcurrentHashMap<Int, RunningUidtJob>()
+
+    protected abstract suspend fun invokeOperation(operationId: VideoDownloadOperationId): VideoDownloadExecutionResult
 
     override fun onStartJob(params: JobParameters): Boolean {
         val operationId = params.extras.getString(VIDEO_DOWNLOAD_OPERATION_ID_KEY)
@@ -44,7 +47,7 @@ class VideoDownloadUidtJobService : JobService() {
         lateinit var coroutine: Job
         coroutine = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val result = runtime.executionHost.execute(operationId)
+                val result = invokeOperation(operationId)
                 val reschedule = when (mapUidtFinish(result)) {
                     VideoDownloadUidtFinishDecision.FinishNoRetry -> false
                     VideoDownloadUidtFinishDecision.RescheduleImmediateEligible,
@@ -114,4 +117,16 @@ class VideoDownloadUidtJobService : JobService() {
         val terminal: AtomicBoolean,
         val coroutine: Job,
     )
+}
+
+/** API 34+ normal Video Download execution endpoint. */
+class VideoDownloadUidtJobService : VideoDownloadBaseUidtJobService() {
+    override suspend fun invokeOperation(operationId: VideoDownloadOperationId): VideoDownloadExecutionResult =
+        ProductionVideoDownloadGraph.get(this).executionHost.execute(operationId)
+}
+
+/** API 34+ structural Resume endpoint. Its JobInfo extras still contain only O1. */
+class VideoDownloadResumeUidtJobService : VideoDownloadBaseUidtJobService() {
+    override suspend fun invokeOperation(operationId: VideoDownloadOperationId): VideoDownloadExecutionResult =
+        ProductionVideoDownloadGraph.get(this).executionHost.resume(operationId)
 }

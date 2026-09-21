@@ -44,6 +44,10 @@
             android:name=".feature.video.download.platform.VideoDownloadUidtJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
+            android:name=".feature.video.download.platform.VideoDownloadResumeUidtJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".feature.video.download.platform.VideoDownloadCancelReceiver"
             android:exported="false" />

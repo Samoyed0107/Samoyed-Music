@@ -153,6 +153,98 @@ class VideoDownloadExecutionControllerTest {
     }
 
     @Test
+    fun resumeIsSafeToReenterAfterImmediateRetryAndControllerReconstruction() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        fixture.putAttempt(attempt.copy(phase = VideoDownloadAttemptPhase.Paused))
+        fixture.source.failure = VideoSourceResolutionFailure.Transport(RemoteDataError.Network)
+
+        val first = fixture.reopen().controller.resume(attempt.operationId, 41L)
+
+        assertTrue(first is VideoDownloadExecutionResult.Retryable)
+        first as VideoDownloadExecutionResult.Retryable
+        assertEquals(VideoDownloadRetryScheduling.ImmediateEligible, first.policy.scheduling)
+        assertEquals(
+            VideoDownloadAttemptPhase.Ready,
+            fixture.reopen().repository.getAttemptByOperationId(attempt.operationId)?.phase,
+        )
+
+        fixture.source.failure = null
+        val reconstructed = fixture.reopen()
+        val second = reconstructed.controller.resume(attempt.operationId, 42L)
+
+        assertTrue(second is VideoDownloadExecutionResult.Completed)
+        assertEquals(2, fixture.source.resolveCount)
+        assertEquals(1, fixture.publisher.createCount)
+    }
+
+    @Test
+    fun resumeIsSafeToReenterAfterDeferredRetryAndControllerReconstruction() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        fixture.putAttempt(attempt.copy(phase = VideoDownloadAttemptPhase.Paused))
+        fixture.source.failure = VideoSourceResolutionFailure.Transport(RemoteDataError.RateLimited)
+
+        val first = fixture.reopen().controller.resume(attempt.operationId, 43L)
+
+        assertTrue(first is VideoDownloadExecutionResult.Retryable)
+        first as VideoDownloadExecutionResult.Retryable
+        assertEquals(VideoDownloadRetryScheduling.DeferredBackoffRequired, first.policy.scheduling)
+        assertEquals(
+            VideoDownloadAttemptPhase.Ready,
+            fixture.reopen().repository.getAttemptByOperationId(attempt.operationId)?.phase,
+        )
+
+        fixture.source.failure = null
+        val second = fixture.reopen().controller.resume(attempt.operationId, 44L)
+
+        assertTrue(second is VideoDownloadExecutionResult.Completed)
+        assertEquals(2, fixture.source.resolveCount)
+        assertEquals(1, fixture.publisher.createCount)
+    }
+
+    @Test
+    fun staleExecuteAndResumeForPausedO1RemainSingleFlightInEitherOrdering() = runBlocking {
+        val executeFirstFixture = Fixture()
+        val executeFirstAttempt = executeFirstFixture.admit()
+        executeFirstFixture.putAttempt(executeFirstAttempt.copy(phase = VideoDownloadAttemptPhase.Paused))
+
+        val stale = executeFirstFixture.reopen().controller.execute(executeFirstAttempt.operationId, 45L)
+        val resumed = executeFirstFixture.reopen().controller.resume(executeFirstAttempt.operationId, 46L)
+
+        assertTrue(stale is VideoDownloadExecutionResult.RequiresExplicitResume)
+        assertTrue(resumed is VideoDownloadExecutionResult.Completed)
+        assertEquals(1, executeFirstFixture.source.resolveCount)
+        assertEquals(1, executeFirstFixture.publisher.createCount)
+
+        val resumeFirstFixture = Fixture()
+        val resumeFirstAttempt = resumeFirstFixture.admit()
+        resumeFirstFixture.putAttempt(resumeFirstAttempt.copy(phase = VideoDownloadAttemptPhase.Paused))
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        resumeFirstFixture.source.resolveEntered = entered
+        resumeFirstFixture.source.releaseResolve = release
+        val resumeRuntime = resumeFirstFixture.reopen()
+        val staleRuntime = resumeFirstFixture.reopen()
+
+        val resumeExecution = async(start = CoroutineStart.UNDISPATCHED) {
+            resumeRuntime.controller.resume(resumeFirstAttempt.operationId, 47L)
+        }
+        entered.await()
+        val staleExecution = async(start = CoroutineStart.UNDISPATCHED) {
+            staleRuntime.controller.execute(resumeFirstAttempt.operationId, 48L)
+        }
+        yield()
+        assertEquals(1, resumeFirstFixture.source.resolveCount)
+        release.complete(Unit)
+
+        assertTrue(resumeExecution.await() is VideoDownloadExecutionResult.Completed)
+        assertTrue(staleExecution.await() is VideoDownloadExecutionResult.Completed)
+        assertEquals(1, resumeFirstFixture.source.resolveCount)
+        assertEquals(1, resumeFirstFixture.publisher.createCount)
+    }
+
+    @Test
     fun explicitStopPausePreservesTransferBytesCompleteAcrossResumeWithoutNetwork() = runBlocking {
         val fixture = Fixture()
         val attempt = fixture.admit()

@@ -112,6 +112,8 @@ class VideoDownloadPlatformPolicyTest {
 
         assertEquals(VideoDownloadExecutionResult.Cancelled, host.execute(OPERATION))
         assertEquals(1, authority.executeCalls)
+        assertEquals(VideoDownloadExecutionResult.Cancelled, host.resume(OPERATION))
+        assertEquals(1, authority.resumeCalls)
 
         host.onUidtStop(OPERATION, JobParameters.STOP_REASON_CONSTRAINT_CONNECTIVITY, 34)
         assertEquals(0, authority.pauseCalls)
@@ -168,11 +170,17 @@ class VideoDownloadPlatformPolicyTest {
         private val executeResult: VideoDownloadExecutionResult,
     ) : VideoDownloadExecutionAuthority {
         var executeCalls = 0
+        var resumeCalls = 0
         var pauseCalls = 0
         var cancelCalls = 0
 
         override suspend fun execute(operationId: VideoDownloadOperationId, nowEpochMillis: Long): VideoDownloadExecutionResult {
             executeCalls += 1
+            return executeResult
+        }
+
+        override suspend fun resume(operationId: VideoDownloadOperationId, nowEpochMillis: Long): VideoDownloadExecutionResult {
+            resumeCalls += 1
             return executeResult
         }
 

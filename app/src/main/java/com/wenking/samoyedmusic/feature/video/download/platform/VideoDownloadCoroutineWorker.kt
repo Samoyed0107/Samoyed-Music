@@ -37,3 +37,32 @@ class VideoDownloadCoroutineWorker(
         }
     }
 }
+
+/** API 33 structural Resume host. Its WorkManager Data still contains only O1. */
+class VideoDownloadResumeCoroutineWorker(
+    appContext: Context,
+    workerParameters: WorkerParameters,
+) : CoroutineWorker(appContext, workerParameters) {
+    override suspend fun doWork(): Result {
+        val operationId = videoDownloadOperationIdFromData(inputData) ?: return Result.failure()
+        val runtime = ProductionVideoDownloadGraph.get(applicationContext)
+        val notificationId = runtime.notificationIds.acquire(operationId)
+        return try {
+            val notification = runtime.notificationFactory.running(operationId, runtime.presentationTitle(operationId))
+            setForeground(
+                ForegroundInfo(
+                    notificationId,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                ),
+            )
+            when (mapWorkerFinish(runtime.executionHost.resume(operationId))) {
+                VideoDownloadWorkerFinishDecision.Success -> Result.success()
+                VideoDownloadWorkerFinishDecision.Failure -> Result.failure()
+                VideoDownloadWorkerFinishDecision.Retry -> Result.retry()
+            }
+        } finally {
+            runtime.notificationIds.release(operationId)
+        }
+    }
+}

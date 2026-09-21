@@ -39,12 +39,14 @@ sealed interface VideoDownloadScheduleResult {
 /** Platform scheduling authority only. Durable Video Download meaning remains owned by R1. */
 interface VideoDownloadPlatformScheduler {
     fun schedule(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult
+    fun scheduleResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult
     fun cancelScheduledExecution(operationId: VideoDownloadOperationId)
 }
 
 /** Narrow adapter so Android hosts consume, rather than duplicate, the accepted R1 authority. */
 internal interface VideoDownloadExecutionAuthority {
     suspend fun execute(operationId: VideoDownloadOperationId, nowEpochMillis: Long): VideoDownloadExecutionResult
+    suspend fun resume(operationId: VideoDownloadOperationId, nowEpochMillis: Long): VideoDownloadExecutionResult
     fun pause(operationId: VideoDownloadOperationId, nowEpochMillis: Long): VideoDownloadExecutionResult
     fun cancel(operationId: VideoDownloadOperationId, nowEpochMillis: Long): VideoDownloadExecutionResult
 }
@@ -56,6 +58,11 @@ internal class R1VideoDownloadExecutionAuthority(
         operationId: VideoDownloadOperationId,
         nowEpochMillis: Long,
     ): VideoDownloadExecutionResult = controller.execute(operationId, nowEpochMillis)
+
+    override suspend fun resume(
+        operationId: VideoDownloadOperationId,
+        nowEpochMillis: Long,
+    ): VideoDownloadExecutionResult = controller.resume(operationId, nowEpochMillis)
 
     override fun pause(
         operationId: VideoDownloadOperationId,

@@ -16,6 +16,7 @@ class VideoDownloadPlatformArchitectureTest {
         assertTrue(manifest.contains("android.permission.POST_NOTIFICATIONS"))
         assertTrue(manifest.contains("android.permission.FOREGROUND_SERVICE_DATA_SYNC"))
         assertTrue(manifest.contains(".feature.video.download.platform.VideoDownloadUidtJobService"))
+        assertTrue(manifest.contains(".feature.video.download.platform.VideoDownloadResumeUidtJobService"))
         assertTrue(manifest.contains("android.permission.BIND_JOB_SERVICE"))
         assertTrue(manifest.contains("androidx.work.impl.foreground.SystemForegroundService"))
         assertTrue(manifest.contains("android:foregroundServiceType=\"dataSync\""))
@@ -24,6 +25,12 @@ class VideoDownloadPlatformArchitectureTest {
             .substringBefore("</service>")
         assertTrue(uidtService.contains("android:exported=\"false\""))
         assertFalse(uidtService.contains("android:process"))
+
+        val resumeUidtService = manifest.substringAfter(".feature.video.download.platform.VideoDownloadResumeUidtJobService")
+            .substringBefore("</service>")
+        assertTrue(resumeUidtService.contains("android:exported=\"false\""))
+        assertTrue(resumeUidtService.contains("android.permission.BIND_JOB_SERVICE"))
+        assertFalse(resumeUidtService.contains("android:process"))
 
         val cancelReceiver = manifest.substringAfter(".feature.video.download.platform.VideoDownloadCancelReceiver")
             .substringBefore("/>")
@@ -61,7 +68,7 @@ class VideoDownloadPlatformArchitectureTest {
     }
 
     @Test
-    fun api33WorkerIsForegroundAndApi34HostUsesJobServiceNotificationWithoutUiScopeCreep() {
+    fun executeAndResumeHostsEstablishPlatformLifetimeBeforeCallingTheirR1Entrypoints() {
         val worker = File(
             "src/main/java/com/wenking/samoyedmusic/feature/video/download/platform/VideoDownloadCoroutineWorker.kt",
         ).readText()
@@ -73,13 +80,32 @@ class VideoDownloadPlatformArchitectureTest {
         assertTrue(worker.contains("FOREGROUND_SERVICE_TYPE_DATA_SYNC"))
         assertTrue(job.contains("setNotification("))
         assertTrue(worker.indexOf("setForeground(") < worker.indexOf("executionHost.execute("))
-        assertTrue(job.indexOf("setNotification(") < job.indexOf("executionHost.execute("))
+        assertTrue(worker.lastIndexOf("setForeground(") < worker.indexOf("executionHost.resume("))
+        assertTrue(job.indexOf("setNotification(") < job.indexOf("invokeOperation(operationId)"))
         assertEquals(1, Regex("executionHost\\.execute\\(").findAll(worker).count())
+        assertEquals(1, Regex("executionHost\\.resume\\(").findAll(worker).count())
         assertEquals(1, Regex("executionHost\\.execute\\(").findAll(job).count())
+        assertEquals(1, Regex("executionHost\\.resume\\(").findAll(job).count())
         assertEquals(1, Regex("jobFinished\\(").findAll(job).count())
         assertTrue(job.contains("AtomicBoolean"))
         assertFalse(worker.contains("KcpNavHost"))
         assertFalse(job.contains("KcpNavHost"))
+    }
+
+    @Test
+    fun resumeSchedulingIsStructuralAndPayloadRemainsO1Only() {
+        val scheduler = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/video/download/platform/AndroidVideoDownloadPlatformScheduler.kt",
+        ).readText()
+
+        assertTrue(scheduler.contains("OneTimeWorkRequestBuilder<VideoDownloadResumeCoroutineWorker>()"))
+        assertTrue(scheduler.contains("VideoDownloadResumeUidtJobService::class.java"))
+        assertTrue(scheduler.contains("video-download-resume:"))
+        assertFalse(scheduler.contains("putBoolean"))
+        assertFalse(scheduler.contains("invocation_kind"))
+        assertFalse(scheduler.contains("resume=true"))
+        assertFalse(scheduler.contains("providerHash"))
+        assertFalse(scheduler.contains("Authorization"))
     }
 
     @Test

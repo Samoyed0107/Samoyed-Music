@@ -81,8 +81,17 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
     override fun schedule(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult = when (
         val route = videoDownloadPlatformRoute(sdkInt)
     ) {
-        VideoDownloadPlatformRoute.UserInitiatedJob -> scheduleUidt(operationId, route)
+        VideoDownloadPlatformRoute.UserInitiatedJob ->
+            scheduleUidt(operationId, route, VideoDownloadUidtInvocation.Execute)
         VideoDownloadPlatformRoute.WorkManagerApi33 -> scheduleWork(operationId, route)
+    }
+
+    override fun scheduleResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult = when (
+        val route = videoDownloadPlatformRoute(sdkInt)
+    ) {
+        VideoDownloadPlatformRoute.UserInitiatedJob ->
+            scheduleUidt(operationId, route, VideoDownloadUidtInvocation.Resume)
+        VideoDownloadPlatformRoute.WorkManagerApi33 -> scheduleResumeWork(operationId, route)
     }
 
     override fun cancelScheduledExecution(operationId: VideoDownloadOperationId) {
@@ -91,31 +100,49 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
                 synchronized(uidtJobOwnershipLock) {
                     val jobId = jobIdFor(operationId)
                     val existing = uidtGateway.getPendingJob(jobId) ?: return@synchronized
-                    if (videoDownloadOperationIdFromJob(existing) == operationId) uidtGateway.cancel(jobId)
+                    if (
+                        videoDownloadOperationIdFromJob(existing) == operationId &&
+                        videoDownloadUidtInvocationFromJob(existing) != null
+                    ) {
+                        uidtGateway.cancel(jobId)
+                    }
                 }
             }
-            VideoDownloadPlatformRoute.WorkManagerApi33 -> workGateway.cancelUniqueWork(videoDownloadUniqueWorkName(operationId))
+            VideoDownloadPlatformRoute.WorkManagerApi33 -> {
+                workGateway.cancelUniqueWork(videoDownloadUniqueWorkName(operationId))
+                workGateway.cancelUniqueWork(videoDownloadResumeUniqueWorkName(operationId))
+            }
         }
     }
 
     private fun scheduleUidt(
         operationId: VideoDownloadOperationId,
         route: VideoDownloadPlatformRoute,
+        invocation: VideoDownloadUidtInvocation,
     ): VideoDownloadScheduleResult = synchronized(uidtJobOwnershipLock) {
         val jobId = jobIdFor(operationId)
         val existing = uidtGateway.getPendingJob(jobId)
         if (existing != null) {
-            return@synchronized if (videoDownloadOperationIdFromJob(existing) == operationId) {
-                VideoDownloadScheduleResult.AlreadyScheduled(route)
-            } else {
-                VideoDownloadScheduleResult.Rejected(
+            if (videoDownloadOperationIdFromJob(existing) != operationId) {
+                return@synchronized VideoDownloadScheduleResult.Rejected(
                     route,
                     VideoDownloadScheduleRejection.JobIdCollision,
                     "UIDT integer job id is already owned by another operation.",
                 )
             }
+            val existingInvocation = videoDownloadUidtInvocationFromJob(existing)
+                ?: return@synchronized VideoDownloadScheduleResult.Rejected(
+                    route,
+                    VideoDownloadScheduleRejection.PlatformRejected,
+                    "UIDT integer job id is owned by an unexpected service component.",
+                )
+            if (existingInvocation == invocation || invocation == VideoDownloadUidtInvocation.Execute) {
+                return@synchronized VideoDownloadScheduleResult.AlreadyScheduled(route)
+            }
+            // The only remaining recognized pair is Execute -> Resume. Scheduling the same stable
+            // O1 job id with the Resume component deliberately replaces that platform invocation.
         }
-        val job = buildVideoDownloadUidtJobInfo(applicationContext, operationId, jobId)
+        val job = buildVideoDownloadUidtJobInfo(applicationContext, operationId, jobId, invocation)
         try {
             if (uidtGateway.schedule(job) == JobScheduler.RESULT_SUCCESS) {
                 VideoDownloadScheduleResult.Scheduled(route)
@@ -140,13 +167,34 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
     } catch (error: RuntimeException) {
         VideoDownloadScheduleResult.Rejected(route, VideoDownloadScheduleRejection.PlatformRejected, error.message)
     }
+
+    private fun scheduleResumeWork(
+        operationId: VideoDownloadOperationId,
+        route: VideoDownloadPlatformRoute,
+    ): VideoDownloadScheduleResult = try {
+        workGateway.cancelUniqueWork(videoDownloadUniqueWorkName(operationId))
+        workGateway.enqueueUniqueWork(
+            videoDownloadResumeUniqueWorkName(operationId),
+            ExistingWorkPolicy.KEEP,
+            buildVideoDownloadResumeWorkRequest(operationId),
+        )
+        VideoDownloadScheduleResult.Scheduled(route)
+    } catch (error: RuntimeException) {
+        VideoDownloadScheduleResult.Rejected(route, VideoDownloadScheduleRejection.PlatformRejected, error.message)
+    }
+}
+
+internal enum class VideoDownloadUidtInvocation {
+    Execute,
+    Resume,
 }
 
 internal fun buildVideoDownloadUidtJobInfo(
     context: Context,
     operationId: VideoDownloadOperationId,
     jobId: Int,
-): JobInfo = JobInfo.Builder(jobId, ComponentName(context.applicationContext, VideoDownloadUidtJobService::class.java))
+    invocation: VideoDownloadUidtInvocation = VideoDownloadUidtInvocation.Execute,
+): JobInfo = JobInfo.Builder(jobId, videoDownloadUidtComponent(context, invocation))
     .setRequiredNetwork(
         NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -161,6 +209,23 @@ internal fun buildVideoDownloadUidtJobInfo(
         },
     )
     .build()
+
+internal fun videoDownloadUidtInvocationFromJob(jobInfo: JobInfo): VideoDownloadUidtInvocation? = when (jobInfo.service.className) {
+    VideoDownloadUidtJobService::class.java.name -> VideoDownloadUidtInvocation.Execute
+    VideoDownloadResumeUidtJobService::class.java.name -> VideoDownloadUidtInvocation.Resume
+    else -> null
+}
+
+private fun videoDownloadUidtComponent(
+    context: Context,
+    invocation: VideoDownloadUidtInvocation,
+): ComponentName = ComponentName(
+    context.applicationContext,
+    when (invocation) {
+        VideoDownloadUidtInvocation.Execute -> VideoDownloadUidtJobService::class.java
+        VideoDownloadUidtInvocation.Resume -> VideoDownloadResumeUidtJobService::class.java
+    },
+)
 
 internal fun videoDownloadOperationIdFromJob(jobInfo: JobInfo): VideoDownloadOperationId? =
     jobInfo.extras.getString(VIDEO_DOWNLOAD_OPERATION_ID_KEY)?.toVideoDownloadOperationIdOrNull()
@@ -183,8 +248,22 @@ internal fun buildVideoDownloadWorkRequest(operationId: VideoDownloadOperationId
         )
         .build()
 
+internal fun buildVideoDownloadResumeWorkRequest(operationId: VideoDownloadOperationId): OneTimeWorkRequest =
+    OneTimeWorkRequestBuilder<VideoDownloadResumeCoroutineWorker>()
+        .setInputData(videoDownloadWorkerData(operationId))
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .setBackoffCriteria(
+            BackoffPolicy.EXPONENTIAL,
+            VIDEO_DOWNLOAD_PLATFORM_FALLBACK_BACKOFF_MILLIS,
+            TimeUnit.MILLISECONDS,
+        )
+        .build()
+
 internal fun videoDownloadUniqueWorkName(operationId: VideoDownloadOperationId): String =
     "video-download:${operationId.value}"
+
+internal fun videoDownloadResumeUniqueWorkName(operationId: VideoDownloadOperationId): String =
+    "video-download-resume:${operationId.value}"
 
 internal fun stableVideoDownloadJobId(operationId: VideoDownloadOperationId): Int =
     stablePositivePlatformId("samoyed-video-download-job", operationId)
