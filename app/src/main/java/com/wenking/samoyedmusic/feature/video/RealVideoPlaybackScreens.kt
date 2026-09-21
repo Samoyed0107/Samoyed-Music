@@ -34,6 +34,11 @@ import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductOwner
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductPhase
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductProgress
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRenditionChooser
+import java.util.Locale
 
 data class RemoteVideoRouteRequest(
     val videoRef: RemoteCatalogRef,
@@ -94,9 +99,11 @@ suspend fun resolveRemoteVideoEntry(
 fun RemoteSingleVideoPlaybackScreen(
     request: RemoteVideoRouteRequest?,
     owner: VideoPlaybackSessionOwner,
+    downloadOwner: VideoDownloadProductOwner,
     relationRepository: VideoRelationRepository,
     onBack: () -> Unit,
     onFullscreen: () -> Unit,
+    onVideoDownloadScheduled: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var resolution by remember(request) { mutableStateOf<RemoteVideoEntryResolution?>(null) }
@@ -122,6 +129,9 @@ fun RemoteSingleVideoPlaybackScreen(
                 )
             }
     }
+    LaunchedEffect(ready?.video?.remoteRef, request?.relationSongRef, downloadOwner) {
+        ready?.let { downloadOwner.open(it.video, request?.relationSongRef).join() }
+    }
     DisposableEffect(owner) {
         owner.enterSingle()
         onDispose { }
@@ -142,7 +152,10 @@ fun RemoteSingleVideoPlaybackScreen(
             is RemoteVideoEntryResolution.Ready -> {
                 Text(current.video.title, style = MaterialTheme.typography.titleLarge)
                 RemoteVideoSurface(owner, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                RemoteVideoControls(owner)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RemoteVideoControls(owner)
+                    VideoDownloadProductControls(downloadOwner, onVideoDownloadScheduled)
+                }
             }
         }
     }
@@ -151,12 +164,17 @@ fun RemoteSingleVideoPlaybackScreen(
 @Composable
 fun RemoteFullscreenVideoPlaybackScreen(
     owner: VideoPlaybackSessionOwner,
+    downloadOwner: VideoDownloadProductOwner,
     onBack: () -> Unit,
+    onVideoDownloadScheduled: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     DisposableEffect(owner) {
         owner.enterFullscreen()
         onDispose { owner.enterSingle() }
+    }
+    LaunchedEffect(downloadOwner, owner.state.video?.remoteRef) {
+        downloadOwner.refresh().join()
     }
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (owner.state.video == null) {
@@ -169,9 +187,90 @@ fun RemoteFullscreenVideoPlaybackScreen(
             ) {
                 Button(onClick = onBack) { Text("退出全屏") }
                 RemoteVideoControls(owner)
+                VideoDownloadProductControls(downloadOwner, onVideoDownloadScheduled)
             }
         }
     }
+}
+
+@Composable
+private fun VideoDownloadProductControls(
+    owner: VideoDownloadProductOwner,
+    onVideoDownloadScheduled: () -> Unit,
+) {
+    val state = owner.state
+    when (state.phase) {
+        VideoDownloadProductPhase.Unavailable -> Button(onClick = {}, enabled = false) { Text("不可下载") }
+        VideoDownloadProductPhase.Available -> Button(onClick = { owner.download(onVideoDownloadScheduled) }) { Text("下载") }
+        VideoDownloadProductPhase.ChoosingRendition -> {
+            Button(onClick = {}, enabled = false) { Text("选择清晰度") }
+            VideoDownloadRenditionChooser(
+                options = state.options,
+                onSelect = { owner.selectRendition(it, onVideoDownloadScheduled) },
+                onDismiss = owner::dismissRenditionChooser,
+            )
+        }
+        VideoDownloadProductPhase.Ready -> {
+            DownloadStatusText("等待系统下载", state.progress)
+            Button(onClick = { owner.pause() }) { Text("暂停下载") }
+            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.Resolving -> {
+            DownloadStatusText("正在准备下载", state.progress)
+            Button(onClick = { owner.pause() }) { Text("暂停下载") }
+            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.Downloading -> {
+            DownloadStatusText("下载中", state.progress)
+            Button(onClick = { owner.pause() }) { Text("暂停下载") }
+            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.Paused -> {
+            Text("已暂停")
+            Button(onClick = { owner.resume() }) { Text("恢复下载") }
+            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.ResumeScheduled -> {
+            Text("等待系统恢复下载")
+            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.StartRejected -> {
+            Text(state.detail ?: "系统暂时无法启动下载")
+            Button(onClick = { owner.retryStart(onVideoDownloadScheduled) }) { Text("重试开始") }
+            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.ResumeRejected -> {
+            Text(state.detail ?: "系统暂时无法恢复下载")
+            Button(onClick = { owner.resume() }) { Text("重试恢复") }
+            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.CleanupRequired -> {
+            Text(state.detail ?: "下载清理未完成")
+            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.Error -> {
+            Text(state.detail ?: "下载暂时不可用")
+            if (state.operationId != null) Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        }
+        VideoDownloadProductPhase.Ambiguous -> Text(state.detail ?: "无法确定当前下载操作")
+        VideoDownloadProductPhase.Downloaded -> Text("已下载")
+    }
+}
+
+@Composable
+private fun DownloadStatusText(label: String, progress: VideoDownloadProductProgress?) {
+    val suffix = when {
+        progress?.fraction != null -> " ${(progress.fraction * 100f).toInt().coerceIn(0, 100)}%"
+        progress?.bytesStored != null -> " ${formatDownloadedBytes(progress.bytesStored)}"
+        else -> ""
+    }
+    Text(label + suffix)
+}
+
+private fun formatDownloadedBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.core.navigation
 
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -36,6 +37,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -123,6 +125,8 @@ import com.wenking.samoyedmusic.feature.video.RemoteSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackSessionOwner
 import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductOwner
+import com.wenking.samoyedmusic.feature.video.download.tryAutoRequestVideoDownloadNotificationPermission
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
 import com.wenking.samoyedmusic.playback.AudioPlaybackCollectionContext
@@ -188,6 +192,25 @@ fun KcpNavHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    var videoDownloadNotificationPermissionAttempted by rememberSaveable { mutableStateOf(false) }
+    val videoDownloadNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        // Denial deliberately leaves the transient session guard attempted; Android remains grant truth.
+    }
+    val requestVideoDownloadNotificationPermission: () -> Unit = {
+        val permissionGranted =
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        tryAutoRequestVideoDownloadNotificationPermission(
+            permissionGranted = permissionGranted,
+            attemptedThisSession = videoDownloadNotificationPermissionAttempted,
+            setAttemptedThisSession = { videoDownloadNotificationPermissionAttempted = it },
+            launchRequest = {
+                videoDownloadNotificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            },
+        )
+    }
     val playbackQualityPreferenceOwner = remember(context.applicationContext) {
         GlobalPlaybackQualityPreferenceOwner.production(context.applicationContext)
     }
@@ -1040,6 +1063,13 @@ fun KcpNavHost(
                     factory = ownerFactory,
                 )
                 val relationRepository = remember(parentEntry) { defaultVideoRelationRepository() }
+                val downloadOwnerFactory = remember(parentEntry, context.applicationContext, relationRepository) {
+                    VideoDownloadProductOwner.productionFactory(context.applicationContext, relationRepository)
+                }
+                val downloadOwner: VideoDownloadProductOwner = viewModel(
+                    viewModelStoreOwner = parentEntry,
+                    factory = downloadOwnerFactory,
+                )
                 val request = parseRemoteVideoRouteRequest(
                     videoRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.videoRefArgument),
                     relationSongRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.relationSongRefArgument),
@@ -1047,11 +1077,13 @@ fun KcpNavHost(
                 RemoteSingleVideoPlaybackScreen(
                     request = request,
                     owner = videoOwner,
+                    downloadOwner = downloadOwner,
                     relationRepository = relationRepository,
                     onBack = navController::navigateUp,
                     onFullscreen = {
                         navController.navigate(AppDestination.RemoteFullscreenVideoPlayback.route)
                     },
+                    onVideoDownloadScheduled = requestVideoDownloadNotificationPermission,
                 )
             }
             composable(AppDestination.RemoteFullscreenVideoPlayback.route) { entry ->
@@ -1068,9 +1100,19 @@ fun KcpNavHost(
                     viewModelStoreOwner = parentEntry,
                     factory = ownerFactory,
                 )
+                val relationRepository = remember(parentEntry) { defaultVideoRelationRepository() }
+                val downloadOwnerFactory = remember(parentEntry, context.applicationContext, relationRepository) {
+                    VideoDownloadProductOwner.productionFactory(context.applicationContext, relationRepository)
+                }
+                val downloadOwner: VideoDownloadProductOwner = viewModel(
+                    viewModelStoreOwner = parentEntry,
+                    factory = downloadOwnerFactory,
+                )
                 RemoteFullscreenVideoPlaybackScreen(
                     owner = videoOwner,
+                    downloadOwner = downloadOwner,
                     onBack = navController::navigateUp,
+                    onVideoDownloadScheduled = requestVideoDownloadNotificationPermission,
                 )
             }
         }
