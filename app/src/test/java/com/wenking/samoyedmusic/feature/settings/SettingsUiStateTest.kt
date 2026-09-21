@@ -47,14 +47,51 @@ class SettingsUiStateTest {
         assertEquals("当前版本暂不支持", row.value)
     }
 
-    @Test fun downloadQuality_isPreferenceAndUnavailableSqCannotBeSelected() {
-        val changed = updateSettingsState(SettingsUiState(),
-            SettingsAction.SelectChoice(SettingsControl.DownloadQuality, DownloadQualityPreference.High.name))
-        assertEquals(DownloadQualityPreference.High, changed.downloadQuality)
-        val ignored = updateSettingsState(changed,
-            SettingsAction.SelectChoice(SettingsControl.DownloadQuality, "SuperQuality"))
-        assertEquals(changed, ignored)
-        assertFalse(choiceOptionsFor(SettingsControl.DownloadQuality).single { it.id == "SuperQuality" }.available)
+    @Test fun downloadQuality_isTruthfulPassiveAndCannotMutateDetachedState() {
+        val initial = SettingsUiState(
+            selectedCategory = SettingsCategory.DownloadsAndStorage,
+            playWithOtherApps = false,
+            downloadQuality = DownloadQualityPreference.High,
+            pageLyricsFont = LyricFontChoice.SystemSerif,
+            pageLyricsSize = LyricSizeLevel.VeryLarge,
+        ).projectPlaybackQualityPreference(GlobalPlaybackQualityPreference.SQ)
+        val row = rows(initial, SettingsCategory.DownloadsAndStorage)
+            .single { it.control == SettingsControl.DownloadQuality }
+
+        assertEquals(SettingsControlInteraction.Passive, row.interaction)
+        assertEquals("当前版本暂不支持", row.value)
+        assertTrue(row.supportingText?.contains("尚未连接生产下载行为") == true)
+        assertTrue(choiceOptionsFor(SettingsControl.DownloadQuality).isEmpty())
+        assertEquals(null, selectedChoiceId(initial, SettingsControl.DownloadQuality))
+
+        assertEquals(
+            initial,
+            updateSettingsState(
+                initial,
+                SettingsAction.SelectChoice(
+                    SettingsControl.DownloadQuality,
+                    DownloadQualityPreference.Standard.name,
+                ),
+            ),
+        )
+        val standardCompatibilityState = initial.copy(downloadQuality = DownloadQualityPreference.Standard)
+        assertEquals(
+            standardCompatibilityState,
+            updateSettingsState(
+                standardCompatibilityState,
+                SettingsAction.SelectChoice(
+                    SettingsControl.DownloadQuality,
+                    DownloadQualityPreference.High.name,
+                ),
+            ),
+        )
+        assertEquals(
+            initial,
+            updateSettingsState(
+                initial,
+                SettingsAction.SelectChoice(SettingsControl.DownloadQuality, "SuperQuality"),
+            ),
+        )
     }
 
     @Test fun onlinePlaybackQuality_projectsOwnerStateAndRoutesEditsWithoutBecomingLocalAuthority() {
@@ -63,6 +100,7 @@ class SettingsUiStateTest {
         val row = rows(projected, SettingsCategory.Playback)
             .single { it.control == SettingsControl.OnlinePlaybackQuality }
 
+        assertEquals(SettingsControlInteraction.Choice, SettingsControl.OnlinePlaybackQuality.interaction)
         assertEquals("无损 / SQ", row.value)
         assertEquals(GlobalPlaybackQualityPreference.SQ.name, selectedChoiceId(projected, SettingsControl.OnlinePlaybackQuality))
         assertEquals(GlobalPlaybackQualityPreference.entries.map { it.name }, choiceOptionsFor(SettingsControl.OnlinePlaybackQuality).map { it.id })
@@ -173,7 +211,7 @@ class SettingsUiStateTest {
             updateSettingsState(initial, SettingsAction.Toggle(SettingsControl.StatusBarLyrics)))
     }
 
-    @Test fun settingsSaver_roundtripPreservesOnlyTemporaryCompatibilityFields() {
+    @Test fun settingsSaver_doesNotPersistDetachedDownloadQualityCompatibilityField() {
         val original = SettingsUiState(
             selectedCategory = SettingsCategory.LyricsAndSystem,
             playWithOtherApps = false,
@@ -186,10 +224,51 @@ class SettingsUiStateTest {
         }
         val saved = with(SettingsUiStateSaver) { with(scope) { save(original) } }
 
+        assertEquals(4, (saved as List<*>).size)
         assertEquals(
-            original.projectPlaybackQualityPreference(GlobalPlaybackQualityPreference.Standard),
+            original
+                .copy(downloadQuality = DownloadQualityPreference.Standard)
+                .projectPlaybackQualityPreference(GlobalPlaybackQualityPreference.Standard),
             SettingsUiStateSaver.restore(requireNotNull(saved)),
         )
+    }
+
+    @Test fun settingsSaver_discardsLegacySavedDownloadQualityWithoutLosingOtherCompatibilityState() {
+        val legacySavedState = listOf<Any>(
+            SettingsCategory.DownloadsAndStorage.ordinal,
+            false,
+            DownloadQualityPreference.High.ordinal,
+            LyricFontChoice.SystemMonospace.ordinal,
+            LyricSizeLevel.Huge.ordinal,
+        )
+
+        assertEquals(
+            SettingsUiState(
+                selectedCategory = SettingsCategory.DownloadsAndStorage,
+                playWithOtherApps = false,
+                downloadQuality = DownloadQualityPreference.Standard,
+                pageLyricsFont = LyricFontChoice.SystemMonospace,
+                pageLyricsSize = LyricSizeLevel.Huge,
+            ),
+            SettingsUiStateSaver.restore(legacySavedState),
+        )
+    }
+
+    @Test fun downloadQualityPassiveSettingsPath_hasNoDownloadRuntimeOrRootDependency() {
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/settings").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .joinToString("\n") { it.readText() }
+
+        listOf(
+            "KugouDownloadSourceRepository",
+            "ProductionDownloadRootViewModel",
+            "ProductionDownloadRootController",
+            "ManagedDownloadCoordinator",
+            "KcpNavHost",
+            "PlaybackService",
+        ).forEach { forbiddenDependency ->
+            assertFalse(source.contains(forbiddenDependency))
+        }
     }
 
     @Test fun messageAndProjectSource_arePassiveWhileRealDocumentsRemainNavigation() {
