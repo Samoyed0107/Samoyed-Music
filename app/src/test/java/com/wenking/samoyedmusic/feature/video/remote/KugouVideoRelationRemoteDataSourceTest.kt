@@ -3,10 +3,12 @@ package com.wenking.samoyedmusic.feature.video.remote
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
 import com.wenking.samoyedmusic.data.remote.kugou.KugouVideoRelationRequestFactory
 import com.wenking.samoyedmusic.feature.video.VideoRelationBatch
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRenditionOptions
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -76,6 +78,97 @@ class KugouVideoRelationRemoteDataSourceTest {
         assertEquals(setOf("HASH-A", "HASH-B"), result.value.renditionsFor(relations.single().videoRef).mapNotNull { it.providerHash }.toSet())
         assertEquals("first", result.value.videoFor(relations.single().videoRef)?.title)
     }
+
+    @Test
+    fun structurallyExactDuplicateRenditionObservationsCollapseWithoutLosingEvidence() {
+        val body = """{"status":1,"error_code":0,"data":[[{"video_id":17737761,"h264":{"hd_hash":"HASH-A","hd_width":1280,"hd_height":720,"hd_bitrate":1000,"hd_filesize":2000}},{"video_id":17737761,"h264":{"hd_hash":"HASH-A","hd_width":1280,"hd_height":720,"hd_bitrate":1000,"hd_filesize":2000}}]]}"""
+
+        val result = KugouVideoRelationResponseParser().parse(body, listOf(songA)) as RemoteDataResult.Success<VideoRelationBatch>
+        val videoRef = result.value.relationsFor(songA).single().videoRef
+
+        assertEquals(1, result.value.renditionCandidatesFor(videoRef).size)
+    }
+
+    @Test
+    fun sameRawHashDimensionConflictReachesDownloadProjectorAndFailsClosed() {
+        val body = """{"status":1,"error_code":0,"data":[[{"video_id":17737761,"h264":{"hd_hash":"HASH-A","hd_width":1280,"hd_height":720}},{"video_id":17737761,"h264":{"hd_hash":"HASH-A","hd_width":1920,"hd_height":1080}}]]}"""
+
+        val result = KugouVideoRelationResponseParser().parse(body, listOf(songA)) as RemoteDataResult.Success<VideoRelationBatch>
+        val videoRef = result.value.relationsFor(songA).single().videoRef
+        val candidates = result.value.renditionCandidatesFor(videoRef)
+
+        assertEquals(listOf(720, 1080), candidates.map { it.height })
+        assertTrue(VideoDownloadRenditionOptions.project(videoRef, candidates).isEmpty())
+        assertEquals(listOf(720), result.value.renditionsFor(videoRef).map { it.height })
+    }
+
+    @Test
+    fun sameRawHashContainerConflictReachesDownloadProjectorAndFailsClosed() {
+        val videoRef = video("17737761")
+        val mp4 = rendition(videoRef, "HASH-A", width = 1280, height = 720, container = "mp4")
+        val m4v = mp4.copy(containerFamily = "m4v")
+        val batch = VideoRelationBatch(
+            relationsBySong = emptyMap(),
+            renditionsByVideo = mapOf(videoRef to listOf(mp4, m4v)),
+        )
+
+        val candidates = batch.renditionCandidatesFor(videoRef)
+
+        assertEquals(listOf("mp4", "m4v"), candidates.map { it.containerFamily })
+        assertTrue(VideoDownloadRenditionOptions.project(videoRef, candidates).isEmpty())
+        assertEquals(listOf(mp4), batch.renditionsFor(videoRef))
+    }
+
+    @Test
+    fun caseAndWhitespaceHashAliasesReachSemanticReconciliationUnchanged() {
+        val body = """{"status":1,"error_code":0,"data":[[{"video_id":17737761,"h264":{"hd_hash":" HASH-A ","hd_width":1280,"hd_height":720,"hd_bitrate":1000}},{"video_id":17737761,"h264":{"hd_hash":"HASH-A","hd_width":1280,"hd_height":720,"hd_bitrate":1500}},{"video_id":17737761,"h264":{"hd_hash":"hash-a","hd_width":1280,"hd_height":720,"hd_bitrate":2000}}]]}"""
+
+        val result = KugouVideoRelationResponseParser().parse(body, listOf(songA)) as RemoteDataResult.Success<VideoRelationBatch>
+        val videoRef = result.value.relationsFor(songA).single().videoRef
+        val candidates = result.value.renditionCandidatesFor(videoRef)
+
+        assertEquals(listOf(" HASH-A ", "HASH-A", "hash-a"), candidates.map { it.providerHash })
+        assertEquals(
+            listOf("hash-a"),
+            VideoDownloadRenditionOptions.project(videoRef, candidates).map { it.rendition.providerHash },
+        )
+        assertEquals(listOf("HASH-A", "hash-a"), result.value.renditionsFor(videoRef).map { it.providerHash })
+    }
+
+    @Test
+    fun unrelatedHashesAndCodecFamiliesRemainIndependent() {
+        val body = """{"status":1,"error_code":0,"data":[[{"video_id":17737761,"h264":{"hd_hash":"SHARED","hd_width":1280,"hd_height":720,"ld_hash":"OTHER","ld_width":480,"ld_height":270},"h265":{"hd_hash":"SHARED","hd_width":1280,"hd_height":720}}]]}"""
+
+        val result = KugouVideoRelationResponseParser().parse(body, listOf(songA)) as RemoteDataResult.Success<VideoRelationBatch>
+        val videoRef = result.value.relationsFor(songA).single().videoRef
+        val candidates = result.value.renditionCandidatesFor(videoRef)
+
+        assertEquals(3, candidates.size)
+        assertEquals(setOf("AVC_H264", "HEVC_H265"), candidates.mapNotNull { it.codecFamily }.toSet())
+        assertEquals(setOf("SHARED", "OTHER"), candidates.mapNotNull { it.providerHash }.toSet())
+        assertEquals(listOf("720p", "270p"), VideoDownloadRenditionOptions.project(videoRef, candidates).map { it.label })
+        assertEquals(3, result.value.renditionsFor(videoRef).size)
+    }
+
+    private fun video(nativeId: String) =
+        RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, nativeId)
+
+    private fun rendition(
+        videoRef: RemoteCatalogRef,
+        hash: String,
+        width: Int,
+        height: Int,
+        container: String,
+    ) = VideoRendition(
+        videoRef = videoRef,
+        providerFamily = RemoteCatalogProvider.Kugou,
+        codecFamily = "AVC_H264",
+        providerTier = "hd",
+        width = width,
+        height = height,
+        providerHash = hash,
+        containerFamily = container,
+    )
 
     private fun song(nativeId: String) = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, nativeId)
 }

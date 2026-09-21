@@ -15,9 +15,32 @@ data class VideoRelationBatch(
     val videosByRef: Map<RemoteCatalogRef, Video> = emptyMap(),
 ) {
     fun relationsFor(songRef: RemoteCatalogRef): List<SongVideoRelation> = relationsBySong[songRef].orEmpty()
-    fun renditionsFor(videoRef: RemoteCatalogRef): List<VideoRendition> = renditionsByVideo[videoRef].orEmpty()
+
+    /** Full provider evidence for consumers that own semantic reconciliation. */
+    fun renditionCandidatesFor(videoRef: RemoteCatalogRef): List<VideoRendition> =
+        renditionsByVideo[videoRef].orEmpty()
+
+    /** Playback-compatible presentation retaining the provider parser's former trimmed-hash view. */
+    fun renditionsFor(videoRef: RemoteCatalogRef): List<VideoRendition> =
+        renditionCandidatesFor(videoRef)
+            .map { rendition ->
+                val trimmedHash = rendition.providerHash?.trim()
+                if (trimmedHash == rendition.providerHash) rendition else rendition.copy(providerHash = trimmedHash)
+            }
+            .distinctBy { rendition ->
+                PlaybackRenditionPresentationKey(
+                    codecFamily = rendition.codecFamily,
+                    providerHash = rendition.providerHash,
+                )
+            }
+
     fun videoFor(videoRef: RemoteCatalogRef): Video? = videosByRef[videoRef]
 }
+
+private data class PlaybackRenditionPresentationKey(
+    val codecFamily: String?,
+    val providerHash: String?,
+)
 
 fun interface VideoRelationRepository {
     suspend fun loadRelations(songRefs: List<RemoteCatalogRef>): RemoteDataResult<VideoRelationBatch>

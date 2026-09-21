@@ -81,7 +81,7 @@ internal class KugouVideoRelationResponseParser {
         return RemoteDataResult.Success(
             VideoRelationBatch(
                 relationsBySong = relations,
-                renditionsByVideo = renditions.mapValues { (_, values) -> values.distinctBy { it.providerHash } },
+                renditionsByVideo = renditions.mapValues { (_, values) -> values.distinct() },
                 videosByRef = videos,
             ),
         )
@@ -101,7 +101,7 @@ internal class KugouVideoRelationResponseParser {
     ) {
         val family = item.get(familyKey)?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return
         for (tier in listOf("qhd", "fhd", "hd", "sd", "ld")) {
-            val hash = family.stringOrNull("${tier}_hash") ?: continue
+            val hash = family.rawNonBlankStringOrNull("${tier}_hash") ?: continue
             output += VideoRendition(
                 videoRef = videoRef,
                 providerFamily = RemoteCatalogProvider.Kugou,
@@ -224,6 +224,9 @@ private fun parseObject(body: String): JsonObject? = try {
 private fun JsonArray.getOrNull(index: Int): JsonElement? = if (index in 0 until size()) get(index) else null
 private fun JsonObject.stringOrNull(key: String): String? = try {
     get(key)?.takeUnless(JsonElement::isJsonNull)?.asString?.trim()?.takeIf(String::isNotEmpty)
+} catch (_: RuntimeException) { null }
+private fun JsonObject.rawNonBlankStringOrNull(key: String): String? = try {
+    get(key)?.takeUnless(JsonElement::isJsonNull)?.asString?.takeIf(String::isNotBlank)
 } catch (_: RuntimeException) { null }
 private fun JsonObject.intOrNull(key: String): Int? = try {
     get(key)?.takeUnless(JsonElement::isJsonNull)?.asInt
