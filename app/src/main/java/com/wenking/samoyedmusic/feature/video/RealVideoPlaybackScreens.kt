@@ -151,9 +151,9 @@ fun RemoteSingleVideoPlaybackScreen(
             RemoteVideoEntryResolution.Unavailable -> Text("该视频暂时无法播放。")
             is RemoteVideoEntryResolution.Ready -> {
                 Text(current.video.title, style = MaterialTheme.typography.titleLarge)
-                RemoteVideoSurface(owner, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                VideoPlaybackSurface(owner, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RemoteVideoControls(owner)
+                    VideoPlaybackControls(owner)
                     VideoDownloadProductControls(downloadOwner, onVideoDownloadScheduled)
                 }
             }
@@ -180,13 +180,13 @@ fun RemoteFullscreenVideoPlaybackScreen(
         if (owner.state.video == null) {
             Text("该视频暂时无法播放。", color = Color.White, modifier = Modifier.align(Alignment.Center))
         } else {
-            RemoteVideoSurface(owner, Modifier.fillMaxSize())
+            VideoPlaybackSurface(owner, Modifier.fillMaxSize())
             Row(
                 modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(onClick = onBack) { Text("退出全屏") }
-                RemoteVideoControls(owner)
+                VideoPlaybackControls(owner)
                 VideoDownloadProductControls(downloadOwner, onVideoDownloadScheduled)
             }
         }
@@ -274,20 +274,20 @@ private fun formatDownloadedBytes(bytes: Long): String = when {
 }
 
 @Composable
-private fun RemoteVideoControls(owner: VideoPlaybackSessionOwner) {
+internal fun VideoPlaybackControls(owner: VideoPlaybackSessionOwner) {
     val state = owner.state
     Button(
         onClick = {
             if (state.userPlayIntent) owner.pause() else owner.play()
         },
-        enabled = state.video != null && state.failure == null,
+        enabled = (state.video != null || state.downloadedOperationId != null) && state.failure == null,
     ) {
         Text(if (state.userPlayIntent) "暂停" else "播放")
     }
 }
 
 @Composable
-private fun RemoteVideoSurface(owner: VideoPlaybackSessionOwner, modifier: Modifier = Modifier) {
+internal fun VideoPlaybackSurface(owner: VideoPlaybackSessionOwner, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val surfaceView = remember(context) { SurfaceView(context) }
     DisposableEffect(owner, surfaceView) {

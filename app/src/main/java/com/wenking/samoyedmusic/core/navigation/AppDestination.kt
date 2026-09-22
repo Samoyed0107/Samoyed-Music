@@ -272,6 +272,39 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object DownloadedVideoGraph : AppDestination {
+        const val operationIdArgument = "operationId"
+        const val routePrefix = "video/downloaded/"
+        override val route = "$routePrefix{$operationIdArgument}"
+        override val label = "已下载视频播放"
+        override val isTopLevel = false
+
+        fun routeFor(operationId: String): String {
+            require(operationId.matches(VIDEO_DOWNLOAD_OPERATION_ROUTE_SEGMENT)) {
+                "Downloaded Video route requires one valid Video Download operation identity."
+            }
+            return "$routePrefix$operationId"
+        }
+
+        fun operationIdFromRoute(route: String?): String? {
+            if (route == null || !route.startsWith(routePrefix)) return null
+            return route.removePrefix(routePrefix)
+                .takeIf { it.matches(VIDEO_DOWNLOAD_OPERATION_ROUTE_SEGMENT) && it != "{$operationIdArgument}" }
+        }
+    }
+
+    data object DownloadedVideoPlayback : AppDestination {
+        override val route = "video/downloaded/presentation/single"
+        override val label = "已下载单视频播放"
+        override val isTopLevel = false
+    }
+
+    data object DownloadedFullscreenVideoPlayback : AppDestination {
+        override val route = "video/downloaded/presentation/fullscreen"
+        override val label = "已下载全屏视频播放"
+        override val isTopLevel = false
+    }
+
     data object LocalArtistSongs : AppDestination {
         const val artistIdArgument = "artistId"
         const val routePrefix = "local/artist/"
@@ -346,6 +379,8 @@ sealed interface AppDestination {
             FullscreenVideoPlayback,
             RemoteVideoPlayback,
             RemoteFullscreenVideoPlayback,
+            DownloadedVideoPlayback,
+            DownloadedFullscreenVideoPlayback,
             LocalArtistSongs,
             LocalAlbumSongs,
             DownloadArtistSongs,
@@ -385,6 +420,7 @@ private fun canonicalId(route: String?, prefix: String, argument: String): Strin
 }
 
 private val ROUTE_SAFE_SEGMENT = Regex("[A-Za-z0-9._~-]+")
+private val VIDEO_DOWNLOAD_OPERATION_ROUTE_SEGMENT = Regex("[A-Za-z0-9._-]{16,128}")
 
 private fun requireCanonicalRemoteRef(
     canonicalId: String,

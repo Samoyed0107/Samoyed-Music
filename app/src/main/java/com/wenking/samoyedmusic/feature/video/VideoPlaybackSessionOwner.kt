@@ -13,6 +13,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ContentDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -23,6 +25,8 @@ import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryRepository
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryVideo
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
+import com.wenking.samoyedmusic.feature.video.download.AtomicFileVideoDownloadRepository
+import com.wenking.samoyedmusic.feature.video.download.data.mediastore.MediaStoreVideoDownloadAssetInspector
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -33,6 +37,7 @@ enum class VideoPlaybackPhase { Idle, ResolvingSource, Ready, Playing, Paused, E
 sealed interface VideoPlaybackFailure {
     data class SourceResolution(val reason: VideoSourceResolutionFailure) : VideoPlaybackFailure
     data class PlayerFailure(val message: String?) : VideoPlaybackFailure
+    data class Downloaded(val reason: DownloadedVideoPlaybackFailure) : VideoPlaybackFailure
     data object NoSupportedRendition : VideoPlaybackFailure
     data object TransportPolicyRejected : VideoPlaybackFailure
 }
@@ -48,9 +53,11 @@ private class VideoRecentAdmissionSession(
 
 data class VideoPlaybackSessionState(
     val video: Video? = null,
+    val downloadedOperationId: com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId? = null,
+    val downloadedVideo: DownloadedVideoPlaybackPresentation? = null,
     val availableRenditions: List<VideoRendition> = emptyList(),
     val selectedRendition: VideoRendition? = null,
-    val preparedSource: ResolvedVideoSource? = null,
+    val preparedSource: VideoPlaybackPreparedSource? = null,
     val positionMs: Long = 0L,
     val userPlayIntent: Boolean = false,
     val presentation: VideoPresentation = VideoPresentation.Single,
@@ -65,7 +72,7 @@ interface VideoPlaybackEngineListener {
 
 interface VideoPlaybackEngine {
     val currentPositionMs: Long
-    fun prepare(source: ResolvedVideoSource, startPositionMs: Long, mediaGeneration: VideoPlaybackMediaGeneration)
+    fun prepare(source: VideoPlaybackPreparedSource, startPositionMs: Long, mediaGeneration: VideoPlaybackMediaGeneration)
     fun play()
     fun pause()
     fun seekTo(positionMs: Long)
@@ -74,6 +81,50 @@ interface VideoPlaybackEngine {
     fun detachVideoSurface(surfaceView: SurfaceView) = Unit
     fun release()
     fun setListener(listener: VideoPlaybackEngineListener) = Unit
+}
+
+internal enum class VideoPlaybackDataSourceKind { RemoteHttpFailover, LocalContent }
+
+internal data class VideoPlaybackMediaSourcePlan(
+    val mediaItem: MediaItem,
+    val dataSourceKind: VideoPlaybackDataSourceKind,
+    val remoteSource: ResolvedVideoSource? = null,
+)
+
+internal fun buildVideoPlaybackMediaSourcePlan(
+    source: VideoPlaybackPreparedSource,
+    mediaGeneration: VideoPlaybackMediaGeneration,
+): VideoPlaybackMediaSourcePlan {
+    require(mediaGeneration.videoRef == source.videoRef) {
+        "Playback media generation must belong to the prepared Video."
+    }
+    return when (source) {
+        is VideoPlaybackPreparedSource.Remote -> {
+            val remote = source.resolvedSource
+            val approvedUrls = VideoTransportPolicy.approvedUrls(remote)
+            require(approvedUrls.isNotEmpty()) { "Video transport source was not admitted by policy." }
+            VideoPlaybackMediaSourcePlan(
+                mediaItem = MediaItem.Builder()
+                    .setMediaId(remote.videoRef.canonicalId())
+                    .setUri(approvedUrls.first())
+                    .setTag(mediaGeneration)
+                    .build(),
+                dataSourceKind = VideoPlaybackDataSourceKind.RemoteHttpFailover,
+                remoteSource = remote,
+            )
+        }
+        is VideoPlaybackPreparedSource.Downloaded -> {
+            val builder = MediaItem.Builder()
+                .setMediaId(source.operationId.value)
+                .setUri(source.contentUri)
+                .setTag(mediaGeneration)
+            source.mimeType?.let { builder.setMimeType(it) }
+            VideoPlaybackMediaSourcePlan(
+                mediaItem = builder.build(),
+                dataSourceKind = VideoPlaybackDataSourceKind.LocalContent,
+            )
+        }
+    }
 }
 
 internal class VideoSurfaceAttachmentGate<T : Any> {
@@ -94,9 +145,13 @@ internal class VideoSurfaceAttachmentGate<T : Any> {
 
 @UnstableApi
 internal class Media3VideoPlaybackEngine(context: Context) : VideoPlaybackEngine {
-    private val player = ExoPlayer.Builder(context.applicationContext).build()
+    private val appContext = context.applicationContext
+    private val player = ExoPlayer.Builder(appContext).build()
     private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(false)
+    private val localContentDataSourceFactory = object : DataSource.Factory {
+        override fun createDataSource(): DataSource = ContentDataSource(appContext)
+    }
     private val surfaceGate = VideoSurfaceAttachmentGate<SurfaceView>()
     private var listener: VideoPlaybackEngineListener? = null
     private var released = false
@@ -137,24 +192,20 @@ internal class Media3VideoPlaybackEngine(context: Context) : VideoPlaybackEngine
         get() = player.currentPosition.coerceAtLeast(0L)
 
     override fun prepare(
-        source: ResolvedVideoSource,
+        source: VideoPlaybackPreparedSource,
         startPositionMs: Long,
         mediaGeneration: VideoPlaybackMediaGeneration,
     ) {
         check(!released) { "Released Video playback engine cannot prepare media." }
-        require(mediaGeneration.videoRef == source.videoRef) {
-            "Playback media generation must belong to the prepared Video."
+        val plan = buildVideoPlaybackMediaSourcePlan(source, mediaGeneration)
+        val dataSourceFactory = when (plan.dataSourceKind) {
+            VideoPlaybackDataSourceKind.RemoteHttpFailover -> videoFailoverDataSourceFactory(
+                requireNotNull(plan.remoteSource),
+                httpDataSourceFactory,
+            )
+            VideoPlaybackDataSourceKind.LocalContent -> localContentDataSourceFactory
         }
-        val approvedUrls = VideoTransportPolicy.approvedUrls(source)
-        require(approvedUrls.isNotEmpty()) { "Video transport source was not admitted by policy." }
-        val mediaItem = MediaItem.Builder()
-            .setMediaId(source.videoRef.canonicalId())
-            .setUri(approvedUrls.first())
-            .setTag(mediaGeneration)
-            .build()
-        val mediaSource = ProgressiveMediaSource.Factory(
-            videoFailoverDataSourceFactory(source, httpDataSourceFactory),
-        ).createMediaSource(mediaItem)
+        val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(plan.mediaItem)
         player.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0L))
         player.prepare()
     }
@@ -204,6 +255,7 @@ class VideoPlaybackSessionOwner internal constructor(
     private val pauseCanonicalAudio: () -> Unit,
     private val requestScope: CoroutineScope? = null,
     private val historyRepository: PlaybackHistoryRepository? = null,
+    private val downloadedResolver: DownloadedVideoPlaybackResolver? = null,
 ) : ViewModel() {
     private val requestGeneration = AtomicLong(0L)
     private val playbackGenerationSequence = AtomicLong(0L)
@@ -225,13 +277,16 @@ class VideoPlaybackSessionOwner internal constructor(
             ) {
                 if (mediaGeneration != activeMediaGeneration) return
                 val current = state
+                val prepared = current.preparedSource ?: return
                 if (
-                    current.video?.remoteRef != mediaGeneration.videoRef ||
-                    current.preparedSource == null ||
+                    prepared.videoRef != mediaGeneration.videoRef ||
                     current.phase == VideoPlaybackPhase.ResolvingSource
                 ) return
                 val recentAdmissionSession = activeRecentAdmissionSession
-                if (isPlaying && recentAdmissionSession != null && !recentAdmissionSession.admitted) {
+                if (
+                    prepared is VideoPlaybackPreparedSource.Remote &&
+                    isPlaying && recentAdmissionSession != null && !recentAdmissionSession.admitted
+                ) {
                     recentAdmissionSession.admitted = true
                     activeHistoryVideo?.let { historyRepository?.recordVideo(it) }
                 }
@@ -251,18 +306,31 @@ class VideoPlaybackSessionOwner internal constructor(
                 positionMs: Long,
             ) {
                 if (mediaGeneration != activeMediaGeneration) return
-                if (state.video?.remoteRef != mediaGeneration.videoRef || state.preparedSource == null) return
+                val prepared = state.preparedSource ?: return
+                if (prepared.videoRef != mediaGeneration.videoRef) return
                 state = state.copy(
                     positionMs = positionMs,
                     userPlayIntent = false,
                     phase = VideoPlaybackPhase.Error,
-                    failure = VideoPlaybackFailure.PlayerFailure(message),
+                    failure = when (prepared) {
+                        is VideoPlaybackPreparedSource.Remote -> VideoPlaybackFailure.PlayerFailure(message)
+                        is VideoPlaybackPreparedSource.Downloaded -> VideoPlaybackFailure.Downloaded(
+                            DownloadedVideoPlaybackFailure.PlayerFailure(message),
+                        )
+                    },
                 )
             }
         })
     }
 
     fun open(
+        video: Video,
+        renditions: List<VideoRendition>,
+        autoPlay: Boolean = false,
+        relationSongRef: RemoteCatalogRef? = null,
+    ) = openRemote(video, renditions, autoPlay, relationSongRef)
+
+    fun openRemote(
         video: Video,
         renditions: List<VideoRendition>,
         autoPlay: Boolean = false,
@@ -274,7 +342,11 @@ class VideoPlaybackSessionOwner internal constructor(
         val available = renditions.filter { !it.providerHash.isNullOrBlank() }
         val selected = selectInitialRendition(available)
         val current = state
-        if (current.video?.remoteRef == video.remoteRef && current.selectedRendition == selected && current.preparedSource != null) {
+        if (
+            current.video?.remoteRef == video.remoteRef &&
+            current.selectedRendition == selected &&
+            current.preparedSource is VideoPlaybackPreparedSource.Remote
+        ) {
             state = current.copy(video = video, availableRenditions = available, presentation = VideoPresentation.Single)
             if (autoPlay) play()
             return
@@ -301,6 +373,40 @@ class VideoPlaybackSessionOwner internal constructor(
         if (selected != null) resolveAndPrepare(selected, state.positionMs)
     }
 
+    fun openDownloaded(
+        request: DownloadedVideoPlaybackRequest,
+        autoPlay: Boolean = false,
+    ) {
+        val current = state
+        val sameOperation = current.downloadedOperationId == request.operationId
+        if (
+            sameOperation &&
+            (current.preparedSource is VideoPlaybackPreparedSource.Downloaded || current.phase == VideoPlaybackPhase.ResolvingSource)
+        ) {
+            state = current.copy(
+                presentation = VideoPresentation.Single,
+                userPlayIntent = current.userPlayIntent || autoPlay,
+            )
+            if (autoPlay && current.preparedSource != null) play()
+            return
+        }
+
+        activeRelationSongRef = null
+        activeHistoryVideo = null
+        activeRecentAdmissionSession = null
+        requestGeneration.incrementAndGet()
+        activeMediaGeneration = null
+        engine.pause()
+        state = VideoPlaybackSessionState(
+            downloadedOperationId = request.operationId,
+            positionMs = if (sameOperation) engine.currentPositionMs else 0L,
+            userPlayIntent = autoPlay,
+            presentation = VideoPresentation.Single,
+            phase = VideoPlaybackPhase.ResolvingSource,
+        )
+        resolveDownloadedAndPrepare(request, state.positionMs)
+    }
+
     fun selectRendition(rendition: VideoRendition) {
         val video = state.video ?: return
         if (rendition.videoRef != video.remoteRef || rendition !in state.availableRenditions) return
@@ -324,7 +430,7 @@ class VideoPlaybackSessionOwner internal constructor(
     }
 
     fun play() {
-        if (state.video == null) return
+        if (!state.hasPlaybackIdentity()) return
         if (state.preparedSource == null) {
             state = state.copy(userPlayIntent = true)
             return
@@ -336,7 +442,7 @@ class VideoPlaybackSessionOwner internal constructor(
     }
 
     fun pause() {
-        if (state.video == null) return
+        if (!state.hasPlaybackIdentity()) return
         engine.pause()
         state = state.copy(
             positionMs = engine.currentPositionMs,
@@ -361,12 +467,12 @@ class VideoPlaybackSessionOwner internal constructor(
     }
 
     fun enterFullscreen() {
-        if (state.video == null) return
+        if (!state.hasPlaybackIdentity()) return
         state = state.copy(positionMs = engine.currentPositionMs, presentation = VideoPresentation.Fullscreen)
     }
 
     fun enterSingle() {
-        if (state.video == null) return
+        if (!state.hasPlaybackIdentity()) return
         state = state.copy(positionMs = engine.currentPositionMs, presentation = VideoPresentation.Single)
     }
 
@@ -380,6 +486,98 @@ class VideoPlaybackSessionOwner internal constructor(
         engine.pause()
         engine.clear()
         state = VideoPlaybackSessionState()
+    }
+
+    private fun resolveDownloadedAndPrepare(
+        request: DownloadedVideoPlaybackRequest,
+        positionMs: Long,
+    ) {
+        val generation = requestGeneration.incrementAndGet()
+        scope.launch {
+            val result = try {
+                val resolver = downloadedResolver ?: return@launch applyDownloadedFailure(
+                    request,
+                    generation,
+                    DownloadedVideoPlaybackFailure.CompletedRecordFailure(
+                        "Downloaded Video playback runtime is not configured for this route owner.",
+                    ),
+                )
+                resolver.resolve(request)
+            } catch (failure: Throwable) {
+                if (failure is Error) throw failure
+                DownloadedVideoPlaybackResolution.Failure(
+                    DownloadedVideoPlaybackFailure.CompletedRecordFailure(
+                        failure.message?.takeIf(String::isNotBlank) ?: failure.javaClass.simpleName,
+                    ),
+                )
+            }
+            if (requestGeneration.get() != generation || state.downloadedOperationId != request.operationId) return@launch
+            when (result) {
+                is DownloadedVideoPlaybackResolution.Failure -> applyDownloadedFailure(request, generation, result.reason)
+                is DownloadedVideoPlaybackResolution.Ready -> {
+                    val source = result.source
+                    if (source.operationId != request.operationId) {
+                        applyDownloadedFailure(
+                            request,
+                            generation,
+                            DownloadedVideoPlaybackFailure.CompletedRecordFailure(
+                                "Downloaded playback resolution returned a different operation identity.",
+                            ),
+                        )
+                        return@launch
+                    }
+                    val shouldPlay = state.userPlayIntent
+                    val mediaGeneration = VideoPlaybackMediaGeneration(
+                        sequence = playbackGenerationSequence.incrementAndGet(),
+                        videoRef = source.videoRef,
+                    )
+                    activeMediaGeneration = mediaGeneration
+                    activeHistoryVideo = null
+                    activeRecentAdmissionSession = null
+                    state = state.copy(
+                        downloadedVideo = source.presentation,
+                        preparedSource = source,
+                        positionMs = positionMs,
+                        phase = VideoPlaybackPhase.Ready,
+                        failure = null,
+                    )
+                    try {
+                        engine.prepare(source, positionMs, mediaGeneration)
+                    } catch (failure: Throwable) {
+                        if (failure is Error) throw failure
+                        if (activeMediaGeneration != mediaGeneration || state.downloadedOperationId != request.operationId) return@launch
+                        activeMediaGeneration = null
+                        state = state.copy(
+                            userPlayIntent = false,
+                            phase = VideoPlaybackPhase.Error,
+                            failure = VideoPlaybackFailure.Downloaded(
+                                DownloadedVideoPlaybackFailure.PlayerFailure(failure.message),
+                            ),
+                        )
+                        return@launch
+                    }
+                    if (shouldPlay) {
+                        pauseCanonicalAudio()
+                        engine.play()
+                        state = state.copy(userPlayIntent = true, phase = VideoPlaybackPhase.Playing)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyDownloadedFailure(
+        request: DownloadedVideoPlaybackRequest,
+        generation: Long,
+        failure: DownloadedVideoPlaybackFailure,
+    ) {
+        if (requestGeneration.get() != generation || state.downloadedOperationId != request.operationId) return
+        activeMediaGeneration = null
+        state = state.copy(
+            userPlayIntent = false,
+            phase = VideoPlaybackPhase.Error,
+            failure = VideoPlaybackFailure.Downloaded(failure),
+        )
     }
 
     private fun resolveAndPrepare(rendition: VideoRendition, positionMs: Long) {
@@ -411,13 +609,14 @@ class VideoPlaybackSessionOwner internal constructor(
                     )
                     activeMediaGeneration = mediaGeneration
                     activeHistoryVideo = state.video?.toPlaybackHistoryVideoOrNull(activeRelationSongRef)
+                    val preparedSource = VideoPlaybackPreparedSource.Remote(result.source)
                     state = state.copy(
-                        preparedSource = result.source,
+                        preparedSource = preparedSource,
                         positionMs = positionMs,
                         phase = VideoPlaybackPhase.Ready,
                         failure = null,
                     )
-                    engine.prepare(result.source, positionMs, mediaGeneration)
+                    engine.prepare(preparedSource, positionMs, mediaGeneration)
                     if (shouldPlay) {
                         pauseCanonicalAudio()
                         engine.play()
@@ -465,8 +664,36 @@ class VideoPlaybackSessionOwner internal constructor(
                 }
             }
         }
+
+        fun downloadedProductionFactory(
+            context: Context,
+            pauseCanonicalAudio: () -> Unit,
+        ): ViewModelProvider.Factory {
+            val appContext = context.applicationContext
+            return object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    require(modelClass.isAssignableFrom(VideoPlaybackSessionOwner::class.java))
+                    val downloadedRuntime = DownloadedVideoPlaybackRuntime(
+                        repository = AtomicFileVideoDownloadRepository(appContext),
+                        assetInspector = MediaStoreVideoDownloadAssetInspector(appContext),
+                    )
+                    return VideoPlaybackSessionOwner(
+                        engine = Media3VideoPlaybackEngine(appContext),
+                        sourceRepository = VideoSourceRepository {
+                            error("Downloaded Video route must never invoke provider source resolution.")
+                        },
+                        pauseCanonicalAudio = pauseCanonicalAudio,
+                        downloadedResolver = downloadedRuntime,
+                    ) as T
+                }
+            }
+        }
     }
 }
+
+private fun VideoPlaybackSessionState.hasPlaybackIdentity(): Boolean =
+    video != null || downloadedOperationId != null
 
 private fun Video.toPlaybackHistoryVideoOrNull(relationSongRef: RemoteCatalogRef?): PlaybackHistoryVideo? {
     val relation = relationSongRef ?: return null

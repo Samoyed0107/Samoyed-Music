@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.core.navigation
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -142,6 +143,40 @@ class AppDestinationTest {
         assertNull(AppDestination.VideoPlayback.videoIdFromRoute(AppDestination.FullscreenVideoPlayback.routeFor(videoId)))
         assertEquals(AppDestination.PlaylistDetail, AppDestination.fromRoute("playlist/only-canonical-detail"))
         assertNull(AppDestination.fromRoute("recent/playlist/only-canonical-detail"))
+    }
+
+    @Test
+    fun downloadedVideoGraph_roundTripsOnlyStableOperationIdentity() {
+        val operationId = VideoDownloadOperationId("vdo_0123456789abcdef0123456789abcdef")
+        val route = AppDestination.DownloadedVideoGraph.routeFor(operationId.value)
+
+        assertEquals("video/downloaded/${operationId.value}", route)
+        assertEquals(operationId.value, AppDestination.DownloadedVideoGraph.operationIdFromRoute(route))
+        assertEquals(AppDestination.DownloadedVideoPlayback, AppDestination.fromRoute(AppDestination.DownloadedVideoPlayback.route))
+        assertEquals(
+            AppDestination.DownloadedFullscreenVideoPlayback,
+            AppDestination.fromRoute(AppDestination.DownloadedFullscreenVideoPlayback.route),
+        )
+        assertNull(AppDestination.DownloadedVideoGraph.operationIdFromRoute(AppDestination.DownloadedVideoPlayback.route))
+        assertNull(AppDestination.DownloadedVideoGraph.operationIdFromRoute(AppDestination.DownloadedFullscreenVideoPlayback.route))
+        assertNull(AppDestination.DownloadedVideoGraph.operationIdFromRoute("video/downloaded/"))
+        assertNull(AppDestination.DownloadedVideoGraph.operationIdFromRoute("video/downloaded/short"))
+        assertNull(AppDestination.DownloadedVideoGraph.operationIdFromRoute("video/downloaded/${operationId.value}/extra"))
+    }
+
+    @Test
+    fun downloadedVideoGraph_rejectsUriProviderAndMetadataMaterial() {
+        listOf(
+            "content://media/external_primary/video/media/42",
+            "https://fsmvpc.kugou.com/provider.mp4",
+            "{\"title\":\"MV\"}",
+            "kugou:video:17737761",
+            "bad/id",
+        ).forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                AppDestination.DownloadedVideoGraph.routeFor(invalid)
+            }
+        }
     }
 
     @Test

@@ -9,6 +9,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRenditionIdentity
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryAudioCommand
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryPersistentState
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryRepository
@@ -25,6 +27,7 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -474,6 +477,208 @@ class VideoPlaybackSessionOwnerTest {
         )
     }
 
+    @Test
+    fun downloadedOpenBypassesProviderResolverAndRemoteHistory_andUsesExactPreparedSource() = runBlocking {
+        val engine = FakeEngine()
+        val history = RecordingHistoryRepository()
+        var providerCalls = 0
+        var audioPauseRequests = 0
+        val source = downloadedSource(operationId("8888888888888888"), video("offline").remoteRef)
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository {
+                providerCalls += 1
+                error("Downloaded playback must never resolve a provider source")
+            },
+            pauseCanonicalAudio = { audioPauseRequests += 1 },
+            requestScope = this,
+            historyRepository = history,
+            downloadedResolver = DownloadedVideoPlaybackResolver { DownloadedVideoPlaybackResolution.Ready(source) },
+        )
+
+        owner.openDownloaded(DownloadedVideoPlaybackRequest(source.operationId), autoPlay = true)
+        yield()
+
+        assertEquals(0, providerCalls)
+        assertEquals(1, engine.prepareCount)
+        assertEquals(source, engine.preparedSources.single())
+        assertEquals(source.operationId, owner.state.downloadedOperationId)
+        assertEquals(source.presentation, owner.state.downloadedVideo)
+        assertEquals(1, audioPauseRequests)
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 500L)
+        assertTrue(history.videoWrites.isEmpty())
+    }
+
+    @Test
+    fun downloadedAssetFailureNeverPreparesAndNeverFallsBackToProvider() = runBlocking {
+        val engine = FakeEngine()
+        var providerCalls = 0
+        val operationId = operationId("9999999999999999")
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository {
+                providerCalls += 1
+                error("provider fallback forbidden")
+            },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+            downloadedResolver = DownloadedVideoPlaybackResolver {
+                DownloadedVideoPlaybackResolution.Failure(DownloadedVideoPlaybackFailure.AssetMissing)
+            },
+        )
+
+        owner.openDownloaded(DownloadedVideoPlaybackRequest(operationId))
+        yield()
+
+        assertEquals(0, providerCalls)
+        assertEquals(0, engine.prepareCount)
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+        val failure = owner.state.failure as VideoPlaybackFailure.Downloaded
+        assertEquals(DownloadedVideoPlaybackFailure.AssetMissing, failure.reason)
+    }
+
+    @Test
+    fun remoteGenerationCannotOverwriteNewDownloadedGeneration() = runBlocking {
+        val engine = FakeEngine()
+        val pendingRemote = CompletableDeferred<VideoSourceResolutionResult>()
+        val remote = video("remote-A")
+        val downloaded = downloadedSource(operationId("aaaaaaaaaaaaaaaa"), video("offline-B").remoteRef)
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { pendingRemote.await() },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+            downloadedResolver = DownloadedVideoPlaybackResolver { DownloadedVideoPlaybackResolution.Ready(downloaded) },
+        )
+
+        owner.openRemote(remote, listOf(rendition(remote.remoteRef).copy(providerHash = "REMOTE-A")))
+        yield()
+        owner.openDownloaded(DownloadedVideoPlaybackRequest(downloaded.operationId))
+        yield()
+        assertEquals(listOf(downloaded), engine.preparedSources)
+
+        pendingRemote.complete(resolved(rendition(remote.remoteRef).copy(providerHash = "REMOTE-A")))
+        yield()
+
+        assertEquals(downloaded.operationId, owner.state.downloadedOperationId)
+        assertEquals(listOf(downloaded), engine.preparedSources)
+    }
+
+    @Test
+    fun olderDownloadedOperationCannotOverwriteNewerOperationEvenForSameVideoRef() = runBlocking {
+        val engine = FakeEngine()
+        val videoRef = video("same-offline-video").remoteRef
+        val o1 = operationId("bbbbbbbbbbbbbbbb")
+        val o2 = operationId("cccccccccccccccc")
+        val pending1 = CompletableDeferred<DownloadedVideoPlaybackResolution>()
+        val pending2 = CompletableDeferred<DownloadedVideoPlaybackResolution>()
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { error("provider resolution forbidden") },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+            downloadedResolver = DownloadedVideoPlaybackResolver { request ->
+                when (request.operationId) {
+                    o1 -> pending1.await()
+                    o2 -> pending2.await()
+                    else -> error("unexpected operation")
+                }
+            },
+        )
+
+        owner.openDownloaded(DownloadedVideoPlaybackRequest(o1))
+        yield()
+        owner.openDownloaded(DownloadedVideoPlaybackRequest(o2))
+        yield()
+        val source2 = downloadedSource(o2, videoRef)
+        pending2.complete(DownloadedVideoPlaybackResolution.Ready(source2))
+        yield()
+        assertEquals(listOf(source2), engine.preparedSources)
+
+        pending1.complete(DownloadedVideoPlaybackResolution.Ready(downloadedSource(o1, videoRef)))
+        yield()
+        assertEquals(o2, owner.state.downloadedOperationId)
+        assertEquals(listOf(source2), engine.preparedSources)
+    }
+
+    @Test
+    fun downloadedSingleAndFullscreenReuseSameOwnerStateAndPrepareOnlyOnce() = runBlocking {
+        val engine = FakeEngine()
+        val source = downloadedSource(operationId("dddddddddddddddd"), video("continuity").remoteRef)
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { error("provider resolution forbidden") },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+            downloadedResolver = DownloadedVideoPlaybackResolver { DownloadedVideoPlaybackResolution.Ready(source) },
+        )
+
+        owner.openDownloaded(DownloadedVideoPlaybackRequest(source.operationId))
+        yield()
+        assertEquals(1, engine.prepareCount)
+        owner.seekTo(12_345L)
+        owner.enterFullscreen()
+        owner.play()
+        owner.pause()
+        assertEquals(VideoPresentation.Fullscreen, owner.state.presentation)
+        assertEquals(12_345L, owner.state.positionMs)
+        assertEquals(source.operationId, owner.state.downloadedOperationId)
+        assertEquals(1, engine.prepareCount)
+
+        owner.enterSingle()
+        owner.openDownloaded(DownloadedVideoPlaybackRequest(source.operationId))
+        yield()
+        assertEquals(VideoPresentation.Single, owner.state.presentation)
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
+    fun sameParentViewModelStoreReturnsSameDownloadedOwnerAndClearingStoreReleasesIt() {
+        val engine = FakeEngine()
+        val store = ViewModelStore()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = VideoPlaybackSessionOwner(
+                engine = engine,
+                sourceRepository = VideoSourceRepository { error("provider resolution forbidden") },
+                pauseCanonicalAudio = {},
+                downloadedResolver = DownloadedVideoPlaybackResolver {
+                    DownloadedVideoPlaybackResolution.Failure(DownloadedVideoPlaybackFailure.CompletedRecordMissing)
+                },
+            ) as T
+        }
+        val provider = ViewModelProvider(store, factory)
+        val singleSide = provider[VideoPlaybackSessionOwner::class.java]
+        val fullscreenSide = provider[VideoPlaybackSessionOwner::class.java]
+
+        assertSame(singleSide, fullscreenSide)
+        store.clear()
+        assertTrue(engine.released)
+    }
+
+    @Test
+    fun downloadedPlayerErrorStaysLocalAndDoesNotMutateRemoteHistory() = runBlocking {
+        val engine = FakeEngine()
+        val history = RecordingHistoryRepository()
+        val source = downloadedSource(operationId("eeeeeeeeeeeeeeee"), video("error").remoteRef)
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { error("provider resolution forbidden") },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+            historyRepository = history,
+            downloadedResolver = DownloadedVideoPlaybackResolver { DownloadedVideoPlaybackResolution.Ready(source) },
+        )
+
+        owner.openDownloaded(DownloadedVideoPlaybackRequest(source.operationId))
+        yield()
+        engine.emitPlayerErrorForPrepared(0, "corrupt local bytes")
+
+        val failure = owner.state.failure as VideoPlaybackFailure.Downloaded
+        assertEquals(DownloadedVideoPlaybackFailure.PlayerFailure("corrupt local bytes"), failure.reason)
+        assertTrue(history.videoWrites.isEmpty())
+    }
+
     private fun CoroutineScope.owner(
         engine: FakeEngine,
         historyRepository: PlaybackHistoryRepository? = null,
@@ -536,6 +741,35 @@ class VideoPlaybackSessionOwnerTest {
         ),
     )
 
+    private fun operationId(suffix: String) = VideoDownloadOperationId("vdo_$suffix")
+
+    private fun downloadedSource(
+        operationId: VideoDownloadOperationId,
+        videoRef: RemoteCatalogRef,
+    ) = VideoPlaybackPreparedSource.Downloaded(
+        operationId = operationId,
+        videoRef = videoRef,
+        contentUri = "content://media/external_primary/video/media/${operationId.value.hashCode().toLong().let { if (it < 0) -it else it }}",
+        mimeType = "video/mp4",
+        presentation = DownloadedVideoPlaybackPresentation(
+            operationId = operationId,
+            videoRef = videoRef,
+            title = "Downloaded-${operationId.value}",
+            durationMs = 120_000L,
+            rendition = VideoDownloadRenditionIdentity(
+                providerFamily = videoRef.provider,
+                codecFamily = "AVC_H264",
+                providerTier = "hd",
+                width = 1280,
+                height = 720,
+                bitrate = null,
+                declaredFileSize = 8_000L,
+                providerHash = "HASH-${operationId.value}",
+                containerFamily = "mp4",
+            ),
+        ),
+    )
+
     private fun timelineWithTag(tag: Any): Timeline = timelineWithMediaItem(
         MediaItem.Builder()
             .setMediaId("event-${tag.hashCode()}")
@@ -558,18 +792,20 @@ class VideoPlaybackSessionOwnerTest {
         var released = false
         var clearCount = 0
         val preparedVideoRefs = mutableListOf<RemoteCatalogRef>()
+        val preparedSources = mutableListOf<VideoPlaybackPreparedSource>()
         private val preparedGenerations = mutableListOf<VideoPlaybackMediaGeneration>()
         private var listener: VideoPlaybackEngineListener? = null
         override var currentPositionMs: Long = 0L
             private set
 
         override fun prepare(
-            source: ResolvedVideoSource,
+            source: VideoPlaybackPreparedSource,
             startPositionMs: Long,
             mediaGeneration: VideoPlaybackMediaGeneration,
         ) {
             prepareCount++
             preparedVideoRefs += source.videoRef
+            preparedSources += source
             preparedGenerations += mediaGeneration
             currentPositionMs = startPositionMs
         }
