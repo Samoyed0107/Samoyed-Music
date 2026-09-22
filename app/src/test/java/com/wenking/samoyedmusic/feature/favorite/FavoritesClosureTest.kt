@@ -9,6 +9,7 @@ import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
 import com.wenking.samoyedmusic.playback.FakePlayerController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -167,5 +168,38 @@ class FavoritesClosureTest {
             assertTrue(ids.all(String::isNotBlank))
             assertEquals(ids.size, ids.distinct().size)
         }
+    }
+
+    @Test
+    fun favoriteVideoRowPresentationKeepsCanonicalMetadataTruthfulAndNonClickable() {
+        val canonicalId = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Video,
+            "favorite-row-canonical",
+        ).canonicalId()
+        val canonical = FavoriteVideoRecord(
+            id = canonicalId,
+            title = "Canonical row",
+            artistDisplayName = null,
+            durationMs = null,
+            artworkIdentity = null,
+        )
+        val legacy = FavoriteVideoRecord(
+            id = "favorite-video-legacy-row",
+            title = "Legacy row",
+            artistDisplayName = "Legacy artist",
+            durationMs = 65_000L,
+            artworkIdentity = "legacy-artwork",
+        )
+
+        assertEquals("", favoriteVideoArtistLabel(canonical))
+        assertNull(favoriteVideoDurationLabel(canonical))
+        assertEquals(canonicalId, favoriteVideoArtworkPresentationSeed(canonical))
+        assertFalse(favoriteVideoRowCanNavigate(canonical))
+
+        assertEquals("Legacy artist", favoriteVideoArtistLabel(legacy))
+        assertEquals("1:05", favoriteVideoDurationLabel(legacy))
+        assertEquals("legacy-artwork", favoriteVideoArtworkPresentationSeed(legacy))
+        assertTrue(favoriteVideoRowCanNavigate(legacy))
     }
 }

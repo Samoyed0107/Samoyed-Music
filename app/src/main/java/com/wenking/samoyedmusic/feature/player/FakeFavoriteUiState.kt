@@ -8,9 +8,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
+import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.feature.favorite.FavoriteAlbum
 import com.wenking.samoyedmusic.feature.favorite.FavoriteArtist
 import com.wenking.samoyedmusic.feature.favorite.FavoriteVideo
+import com.wenking.samoyedmusic.feature.favorite.FavoriteVideoRecord
+import com.wenking.samoyedmusic.feature.favorite.toFavoriteVideoRecord
 
 @Stable
 class FakeFavoriteUiState(
@@ -20,6 +23,8 @@ class FakeFavoriteUiState(
     initialFavoriteVideos: List<FavoriteVideo> = emptyList(),
     initialSavedPlaylists: List<PlaylistSummary> = emptyList(),
 ) {
+    private val initialFavoriteVideoRecords = initialFavoriteVideos.map { it.toFavoriteVideoRecord() }
+
     var favoriteSongIds: Set<String> by mutableStateOf(initialFavoriteSongs.mapTo(linkedSetOf(), Song::id))
         private set
 
@@ -38,10 +43,10 @@ class FakeFavoriteUiState(
     var albumCatalog by mutableStateOf(initialFavoriteAlbums.associateBy(FavoriteAlbum::id))
         private set
 
-    var favoriteVideoIds: Set<String> by mutableStateOf(initialFavoriteVideos.mapTo(linkedSetOf(), FavoriteVideo::id))
+    var favoriteVideoIds: Set<String> by mutableStateOf(initialFavoriteVideoRecords.mapTo(linkedSetOf(), FavoriteVideoRecord::id))
         private set
 
-    var videoCatalog by mutableStateOf(initialFavoriteVideos.associateBy(FavoriteVideo::id))
+    internal var videoCatalog by mutableStateOf(initialFavoriteVideoRecords.associateBy(FavoriteVideoRecord::id))
         private set
 
     var savedPlaylistIds: Set<String> by mutableStateOf(initialSavedPlaylists.mapTo(linkedSetOf(), PlaylistSummary::id))
@@ -59,7 +64,7 @@ class FakeFavoriteUiState(
     val favoriteAlbums: List<FavoriteAlbum>
         get() = favoriteAlbumIds.mapNotNull(albumCatalog::get)
 
-    val favoriteVideos: List<FavoriteVideo>
+    internal val favoriteVideos: List<FavoriteVideoRecord>
         get() = favoriteVideoIds.mapNotNull(videoCatalog::get)
 
     val savedPlaylists: List<PlaylistSummary>
@@ -96,7 +101,17 @@ class FakeFavoriteUiState(
 
     fun isVideoFavorite(videoId: String): Boolean = videoId in favoriteVideoIds
 
+    fun isVideoFavorite(video: Video): Boolean = isVideoFavorite(video.id)
+
     fun toggleVideo(video: FavoriteVideo) {
+        toggleVideo(video.toFavoriteVideoRecord())
+    }
+
+    fun toggleVideo(video: Video) {
+        toggleVideo(video.toFavoriteVideoRecord())
+    }
+
+    private fun toggleVideo(video: FavoriteVideoRecord) {
         if (isVideoFavorite(video.id)) {
             favoriteVideoIds = favoriteVideoIds - video.id
         } else {

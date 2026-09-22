@@ -3,6 +3,10 @@ package com.wenking.samoyedmusic.feature.player
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.entitydetail.FakeVideoPlaybackController
@@ -14,6 +18,7 @@ import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
 import com.wenking.samoyedmusic.playback.FakePlayerController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -109,6 +114,10 @@ class FakeFavoriteEntityStateTest {
 
         state.toggleVideo(detail.asFavoriteVideo())
         assertTrue(state.favoriteVideos.any { it.id == initial.id })
+        assertEquals(initial.title, state.favoriteVideos.first { it.id == initial.id }.title)
+        assertEquals(initial.artist, state.favoriteVideos.first { it.id == initial.id }.artistDisplayName)
+        assertEquals(initial.durationMs, state.favoriteVideos.first { it.id == initial.id }.durationMs)
+        assertEquals(initial.artworkIdentity, state.favoriteVideos.first { it.id == initial.id }.artworkIdentity)
         assertEquals(playbackBefore, videoController.state)
 
         val recentId = FakeRecentPlaybackData.videoEntries.first().id
@@ -122,6 +131,110 @@ class FakeFavoriteEntityStateTest {
         state.toggleVideo(recent.asFavoriteVideo())
         assertFalse(state.favoriteVideos.any { it.id == recent.id })
         assertEquals(playbackBefore, videoController.state)
+    }
+
+    @Test
+    fun canonicalVideoFavorite_isBidirectionalAndProjectsTruthfulMetadata() {
+        val state = FakeFavoriteUiState()
+        val video = canonicalVideo(
+            nativeId = "favorite-canonical-1",
+            title = "Canonical MV",
+            durationMs = 184_000L,
+            artists = listOf("Canonical Artist"),
+        )
+
+        assertFalse(state.isVideoFavorite(video))
+
+        state.toggleVideo(video)
+
+        assertTrue(state.isVideoFavorite(video))
+        assertEquals(video.id, state.favoriteVideos.first().id)
+        assertEquals("Canonical MV", state.favoriteVideos.first().title)
+        assertEquals("Canonical Artist", state.favoriteVideos.first().artistDisplayName)
+        assertEquals(184_000L, state.favoriteVideos.first().durationMs)
+        assertNull(state.favoriteVideos.first().artworkIdentity)
+
+        state.toggleVideo(video)
+        assertFalse(state.isVideoFavorite(video))
+        assertFalse(state.favoriteVideoIds.contains(video.id))
+    }
+
+    @Test
+    fun canonicalVideoFavorite_sameRemoteRefSharesOneMembershipAndCatalogRecord() {
+        val state = FakeFavoriteUiState()
+        val ref = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Video,
+            "favorite-same-ref",
+        )
+        val first = Video(ref, "First title", 120_000L, artistDisplayNames = listOf("First artist"))
+        val second = Video(ref, "Second title", 121_000L, artistDisplayNames = listOf("Second artist"))
+
+        state.toggleVideo(first)
+
+        assertTrue(state.isVideoFavorite(second))
+        assertEquals(1, state.favoriteVideos.count { it.id == ref.canonicalId() })
+        assertEquals(1, state.videoCatalog.keys.count { it == ref.canonicalId() })
+
+        state.toggleVideo(second)
+        assertFalse(state.isVideoFavorite(first))
+
+        state.toggleVideo(second)
+        assertTrue(state.isVideoFavorite(first))
+        assertEquals(1, state.favoriteVideos.count { it.id == ref.canonicalId() })
+        assertEquals("Second title", state.videoCatalog.getValue(ref.canonicalId()).title)
+    }
+
+    @Test
+    fun canonicalVideoFavorite_differentRefsRemainIndependentEvenWithSameTitle() {
+        val state = FakeFavoriteUiState()
+        val first = canonicalVideo("favorite-independent-1", "Same title", 100_000L)
+        val second = canonicalVideo("favorite-independent-2", "Same title", 100_000L)
+
+        state.toggleVideo(first)
+        state.toggleVideo(second)
+
+        assertTrue(state.isVideoFavorite(first))
+        assertTrue(state.isVideoFavorite(second))
+        assertEquals(setOf(first.id, second.id), state.favoriteVideos.mapTo(linkedSetOf()) { it.id })
+    }
+
+    @Test
+    fun canonicalVideoFavorite_doesNotFabricateMissingMetadata() {
+        val state = FakeFavoriteUiState()
+        val video = canonicalVideo(
+            nativeId = "favorite-minimal-metadata",
+            title = "Minimal MV",
+            durationMs = null,
+        )
+
+        state.toggleVideo(video)
+
+        val record = state.videoCatalog.getValue(video.remoteRef.canonicalId())
+        assertEquals(video.remoteRef.canonicalId(), record.id)
+        assertEquals("Minimal MV", record.title)
+        assertNull(record.artistDisplayName)
+        assertNull(record.durationMs)
+        assertNull(record.artworkIdentity)
+    }
+
+    @Test
+    fun legacyAndCanonicalVideoTogglesShareExactlyOneMembershipAndCatalog() {
+        val state = favoriteState()
+        val legacy = FakeFavoritesData.videos.first()
+        val canonical = canonicalVideo("favorite-single-authority", "Remote MV", 90_000L)
+
+        state.toggleVideo(legacy)
+        state.toggleVideo(canonical)
+
+        assertFalse(legacy.id in state.favoriteVideoIds)
+        assertTrue(canonical.id in state.favoriteVideoIds)
+        assertEquals(state.favoriteVideoIds, state.favoriteVideos.mapTo(linkedSetOf()) { it.id })
+        assertEquals(state.favoriteVideoIds, state.videoCatalog.keys.filterTo(linkedSetOf()) { it in state.favoriteVideoIds })
+
+        state.toggleVideo(legacy)
+        assertTrue(legacy.id in state.favoriteVideoIds)
+        assertTrue(canonical.id in state.favoriteVideoIds)
     }
 
     @Test
@@ -185,5 +298,21 @@ class FakeFavoriteEntityStateTest {
         initialFavoriteArtists = FakeFavoritesData.artists,
         initialFavoriteAlbums = FakeFavoritesData.albums,
         initialFavoriteVideos = FakeFavoritesData.videos,
+    )
+
+    private fun canonicalVideo(
+        nativeId: String,
+        title: String,
+        durationMs: Long?,
+        artists: List<String> = emptyList(),
+    ) = Video(
+        remoteRef = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Video,
+            nativeId,
+        ),
+        title = title,
+        durationMs = durationMs,
+        artistDisplayNames = artists,
     )
 }

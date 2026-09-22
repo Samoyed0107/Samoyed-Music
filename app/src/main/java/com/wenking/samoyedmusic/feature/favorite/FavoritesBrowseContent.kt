@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.library.components.LibraryAlbumBrowseRow
 import com.wenking.samoyedmusic.feature.library.components.LibraryArtistBrowseRow
 import com.wenking.samoyedmusic.feature.library.components.LibraryBrowseCount
@@ -24,10 +25,10 @@ internal fun FavoriteBrowseContent(
     category: FavoriteContentCategory,
     artists: List<FavoriteArtist>,
     albums: List<FavoriteAlbum>,
-    videos: List<FavoriteVideo>,
+    videos: List<FavoriteVideoRecord>,
     onArtistSelected: ((FavoriteArtist) -> Unit)?,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)?,
-    onVideoSelected: ((FavoriteVideo) -> Unit)?,
+    onVideoSelected: ((FavoriteVideoRecord) -> Unit)?,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -70,13 +71,17 @@ internal fun FavoriteBrowseContent(
 
             FavoriteContentCategory.Videos -> {
                 item { LibraryBrowseCount("${videos.size}个视频") }
-                items(videos, key = FavoriteVideo::id) { video ->
+                items(videos, key = FavoriteVideoRecord::id) { video ->
                     LibraryVideoBrowseRow(
                         title = video.title,
-                        artist = video.artist,
-                        durationLabel = video.durationMs.takeIf { it > 0L }?.let(::formatLibraryDuration),
-                        artworkIdentity = video.artworkIdentity,
-                        onClick = onVideoSelected?.let { callback -> { callback(video) } },
+                        artist = favoriteVideoArtistLabel(video),
+                        durationLabel = favoriteVideoDurationLabel(video),
+                        artworkIdentity = favoriteVideoArtworkPresentationSeed(video),
+                        onClick = if (favoriteVideoRowCanNavigate(video)) {
+                            onVideoSelected?.let { callback -> { callback(video) } }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -86,3 +91,17 @@ internal fun FavoriteBrowseContent(
         item { Spacer(Modifier.height(KcpSpacing.sm)) }
     }
 }
+
+internal fun favoriteVideoArtistLabel(video: FavoriteVideoRecord): String =
+    video.artistDisplayName.orEmpty()
+
+internal fun favoriteVideoDurationLabel(video: FavoriteVideoRecord): String? =
+    video.durationMs?.takeIf { it > 0L }?.let(::formatLibraryDuration)
+
+// LibraryEntityArtwork consumes this only as a deterministic local gradient seed.
+// A canonical Video ID used here is not provider artwork identity.
+internal fun favoriteVideoArtworkPresentationSeed(video: FavoriteVideoRecord): String =
+    video.artworkIdentity ?: video.id
+
+internal fun favoriteVideoRowCanNavigate(video: FavoriteVideoRecord): Boolean =
+    RemoteCatalogRef.parseCanonicalId(video.id) == null

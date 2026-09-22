@@ -201,7 +201,13 @@ fun FavoritesScreen(
                     videos = favoriteState.favoriteVideos,
                     onArtistSelected = onArtistSelected,
                     onAlbumSelected = onAlbumSelected,
-                    onVideoSelected = onVideoSelected,
+                    onVideoSelected = onVideoSelected?.let { callback ->
+                        { record ->
+                            FakeEntityDetailCatalog.video(record.id)
+                                ?.asFavoriteVideo()
+                                ?.let(callback)
+                        }
+                    },
                     header = header,
                     categoryTabs = categoryTabs,
                     modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
