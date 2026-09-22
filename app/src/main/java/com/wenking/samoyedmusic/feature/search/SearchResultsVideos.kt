@@ -1,16 +1,19 @@
 package com.wenking.samoyedmusic.feature.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,13 +22,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.feature.search.remote.normalizeKugouArtwork
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 internal fun SearchResultsVideos(
@@ -56,57 +66,139 @@ internal fun SearchResultsVideos(
         return
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = KcpSpacing.md),
     ) {
-        items(results.videos, key = { it.video.id }) { result ->
-            val video = result.video
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(KcpRadii.md))
-                    .clickable(
-                        enabled = onCanonicalVideoClick != null,
-                        role = Role.Button,
-                    ) { onCanonicalVideoClick?.invoke(result) }
-                    .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-            ) {
-                Box(
-                    modifier = Modifier.size(width = 112.dp, height = 64.dp).clip(RoundedCornerShape(KcpRadii.sm)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("MV", color = KcpTheme.colors.accent, fontWeight = FontWeight.SemiBold)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = video.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = KcpTheme.colors.textPrimary,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val metadata = buildList {
-                        video.artistDisplayNames.takeIf(List<String>::isNotEmpty)?.joinToString("、")?.let(::add)
-                        video.durationMs?.takeIf { it > 0L }?.let(::formatVideoDuration)?.let(::add)
-                    }.joinToString(" · ")
-                    if (metadata.isNotEmpty()) {
-                        Text(
-                            text = metadata,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = KcpTheme.colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Spacer(Modifier.size(KcpSpacing.xxs))
+        val columnCount = when {
+            maxWidth >= 960.dp -> 4
+            maxWidth >= 680.dp -> 3
+            else -> 2
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columnCount),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = KcpSpacing.xl),
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xl),
+        ) {
+            items(
+                items = results.videos,
+                key = { result -> result.video.id },
+            ) { result ->
+                SearchVideoCard(
+                    result = result,
+                    onCanonicalVideoClick = onCanonicalVideoClick,
+                )
             }
         }
     }
+}
+
+@Composable
+private fun SearchVideoCard(
+    result: SearchVideoResult,
+    onCanonicalVideoClick: ((SearchVideoResult) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val video = result.video
+    val artworkModel = searchVideoArtworkModel(result.artworkToken)
+    val artistDisplay = video.artistDisplayNames.takeIf(List<String>::isNotEmpty)?.joinToString("、")
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(KcpRadii.md))
+            .background(KcpTheme.colors.surfaceElevated)
+            .clickable(
+                enabled = onCanonicalVideoClick != null,
+                role = Role.Button,
+            ) { onCanonicalVideoClick?.invoke(result) },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(4f / 3f)
+                .background(KcpTheme.colors.accentSoft)
+                .semantics {
+                    contentDescription = if (artworkModel != null) {
+                        "视频封面：${video.title}"
+                    } else {
+                        "视频封面不可用：${video.title}"
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (artworkModel != null) {
+                AsyncImage(
+                    model = artworkModel,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            } else {
+                Text(
+                    text = "暂无封面",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KcpTheme.colors.textSecondary,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+
+            video.durationMs
+                ?.takeIf { durationMs -> durationMs > 0L }
+                ?.let(::formatVideoDuration)
+                ?.let { duration ->
+                    Text(
+                        text = duration,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(KcpSpacing.xs)
+                            .clip(RoundedCornerShape(KcpRadii.sm))
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .padding(horizontal = KcpSpacing.xs, vertical = KcpSpacing.xxs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+        }
+
+        Column(
+            modifier = Modifier.padding(
+                start = KcpSpacing.sm,
+                top = KcpSpacing.sm,
+                end = KcpSpacing.sm,
+                bottom = KcpSpacing.md,
+            ),
+            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+        ) {
+            Text(
+                text = video.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            artistDisplay?.let { artist ->
+                Text(
+                    text = artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KcpTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+internal fun searchVideoArtworkModel(artworkToken: String?): String? {
+    val normalized = normalizeKugouArtwork(artworkToken) ?: return null
+    return normalized.takeIf { candidate -> candidate.toHttpUrlOrNull() != null }
 }
 
 @Composable

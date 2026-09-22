@@ -21,6 +21,12 @@ class SearchVideoClosureTest {
         assertFalse(resultsSource.contains("FakeSearchVideosData"))
         assertTrue(resultsSource.contains("onCanonicalVideoClick: ((SearchVideoResult) -> Unit)?"))
         assertTrue(resultsSource.contains("enabled = onCanonicalVideoClick != null"))
+        assertTrue(resultsSource.contains("LazyVerticalGrid"))
+        assertTrue(resultsSource.contains("aspectRatio(4f / 3f)"))
+        assertTrue(resultsSource.contains("model = artworkModel"))
+        assertFalse(resultsSource.contains("LazyColumn"))
+        assertFalse(resultsSource.contains("112.dp"))
+        assertFalse(resultsSource.contains("64.dp"))
 
         assertTrue(searchSource.contains("SearchResultCategory.Videos ->"))
         assertFalse(searchSource.contains("FakeSearchVideosData.resolve"))
