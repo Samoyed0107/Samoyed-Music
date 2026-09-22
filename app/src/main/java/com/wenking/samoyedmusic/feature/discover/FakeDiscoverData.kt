@@ -50,8 +50,10 @@ enum class DiscoverArtworkStyle {
 }
 
 object FakeDiscoverData {
-    // Legacy Stage-1 compatibility fixture only. Production Discover landing Hero
-    // is owned by DiscoverEditorialContent and must not read this list.
+    // P7 Discover landing Hero authority: primary Hero is DiscoverEditorialContent.playlistHero.
+    // Secondary local/static Hero cards are FakeDiscoverData.heroRecommendations[1] and
+    // FakeDiscoverData.heroRecommendations[2]. The real remote recommendation provider/repository
+    // remains separate and is not eagerly used by the Discover landing.
     val heroRecommendations = listOf(
         HeroRecommendation(
             id = "hero-legacy-playlist",

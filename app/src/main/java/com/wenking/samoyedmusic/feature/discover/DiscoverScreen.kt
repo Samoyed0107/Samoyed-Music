@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -26,6 +27,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +39,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -49,11 +56,18 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
+import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
+import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import coil3.compose.AsyncImage
+import kotlin.math.roundToInt
 
 private val HeroExpandedBreakpoint = 1_000.dp
 private val HeroMediumBreakpoint = 600.dp
+private val SongGridBreakpoint = 780.dp
 private val RecommendationSixColumnBreakpoint = 900.dp
 private val RecommendationFiveColumnBreakpoint = 720.dp
 private val RecommendationFourColumnBreakpoint = 560.dp
@@ -66,7 +80,13 @@ private object DiscoverDensity {
     val HeadingToContentGap = 2.dp
     val ExpandedHeroHeight = 160.dp
     val MediumDominantHeroHeight = 184.dp
+    val MediumSecondaryHeroHeight = 152.dp
     val CompactDominantHeroHeight = 176.dp
+    val CompactSecondaryHeroHeight = 144.dp
+    val SongRowHeight = 48.dp
+    val SongVisualHeight = 40.dp
+    val SongArtworkSize = 36.dp
+    val SongRowGap = 0.dp
     val RecommendationRowHeight = 104.dp
     val RecommendationGap = 8.dp
     val RecommendationContentPadding = 12.dp
@@ -75,8 +95,6 @@ private object DiscoverDensity {
 @Composable
 fun DiscoverScreen(
     modifier: Modifier = Modifier,
-    playlistRecommendationState: DiscoverPlaylistRecommendationState = DiscoverPlaylistRecommendationState.Idle,
-    onPlaylistRecommendationRetry: () -> Unit = {},
     onHeroClick: (DiscoverTarget) -> Unit = {},
     onRecommendedSongClick: (Int) -> Unit = {},
     onSongActionRequest: (SongActionRequest) -> Unit = {},
@@ -101,8 +119,23 @@ fun DiscoverScreen(
                 }
                 item(key = "discover-heroes") {
                     DiscoverHeroLayout(
-                        recommendation = DiscoverEditorialContent.playlistHero,
+                        recommendations = discoverLandingHeroes(),
                         onTarget = onHeroClick,
+                    )
+                }
+                item(key = "today-gap") {
+                    Spacer(modifier = Modifier.height(DiscoverDensity.SectionGap))
+                }
+                item(key = "today-header") {
+                    DiscoverSectionHeader(title = "今日推荐")
+                }
+                item(key = "today-content") {
+                    Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
+                    TodayRecommendations(
+                        songs = FakeDiscoverData.todaySongs,
+                        onSongClick = onRecommendedSongClick,
+                        onOverflow = onSongActionRequest,
+                        onVideoClick = onVideoClick,
                     )
                 }
                 item(key = "for-you-gap") {
@@ -117,29 +150,21 @@ fun DiscoverScreen(
                 }
                 item(key = "for-you-content") {
                     Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
-                    when (val state = playlistRecommendationState) {
-                        DiscoverPlaylistRecommendationState.Idle,
-                        DiscoverPlaylistRecommendationState.Loading -> DiscoverPlaylistRecommendationStatus(
-                            message = "正在加载歌单推荐…",
-                        )
-                        DiscoverPlaylistRecommendationState.Empty -> DiscoverPlaylistRecommendationStatus(
-                            message = "暂时没有可用的歌单推荐",
-                        )
-                        is DiscoverPlaylistRecommendationState.Error -> DiscoverPlaylistRecommendationStatus(
-                            message = "歌单推荐加载失败",
-                            actionLabel = "重试",
-                            onAction = onPlaylistRecommendationRetry,
-                        )
-                        is DiscoverPlaylistRecommendationState.Content -> RecommendationRow(
-                            recommendations = landingDiscoverPlaylistRecommendations(state.items),
-                            onPlaylistClick = onPlaylistClick,
-                        )
-                    }
+                    LocalRecommendationRow(
+                        recommendations = FakeDiscoverData.recommendations,
+                        onPlaylistClick = onPlaylistClick,
+                    )
                 }
             }
         }
     }
 }
+
+internal fun discoverLandingHeroes(): List<HeroRecommendation> = listOf(
+    DiscoverEditorialContent.playlistHero,
+    FakeDiscoverData.heroRecommendations[1],
+    FakeDiscoverData.heroRecommendations[2],
+)
 
 @Composable
 private fun DiscoverAmbientBackground() {
@@ -182,23 +207,90 @@ private fun DiscoverHeader() {
 
 @Composable
 private fun DiscoverHeroLayout(
-    recommendation: HeroRecommendation,
+    recommendations: List<HeroRecommendation>,
     onTarget: (DiscoverTarget) -> Unit,
 ) {
+    if (recommendations.size < 3) return
+
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val heroHeight = when {
-            maxWidth >= HeroExpandedBreakpoint -> DiscoverDensity.ExpandedHeroHeight
-            maxWidth >= HeroMediumBreakpoint -> DiscoverDensity.MediumDominantHeroHeight
-            else -> DiscoverDensity.CompactDominantHeroHeight
+        when {
+            maxWidth >= HeroExpandedBreakpoint -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(DiscoverDensity.ExpandedHeroHeight),
+                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                ) {
+                    DiscoverHeroCard(
+                        recommendation = recommendations[0],
+                        dominant = true,
+                        onTarget = onTarget,
+                        modifier = Modifier.weight(2.06f).fillMaxHeight(),
+                    )
+                    DiscoverHeroCard(
+                        recommendation = recommendations[1],
+                        dominant = false,
+                        onTarget = onTarget,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                    DiscoverHeroCard(
+                        recommendation = recommendations[2],
+                        dominant = false,
+                        onTarget = onTarget,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            }
+
+            maxWidth >= HeroMediumBreakpoint -> {
+                Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
+                    DiscoverHeroCard(
+                        recommendation = recommendations[0],
+                        dominant = true,
+                        onTarget = onTarget,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(DiscoverDensity.MediumDominantHeroHeight),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(DiscoverDensity.MediumSecondaryHeroHeight),
+                        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                    ) {
+                        recommendations.drop(1).take(2).forEach { recommendation ->
+                            DiscoverHeroCard(
+                                recommendation = recommendation,
+                                dominant = false,
+                                onTarget = onTarget,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
+                    recommendations.forEachIndexed { index, recommendation ->
+                        DiscoverHeroCard(
+                            recommendation = recommendation,
+                            dominant = index == 0,
+                            onTarget = onTarget,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(
+                                    if (index == 0) {
+                                        DiscoverDensity.CompactDominantHeroHeight
+                                    } else {
+                                        DiscoverDensity.CompactSecondaryHeroHeight
+                                    },
+                                ),
+                        )
+                    }
+                }
+            }
         }
-        DiscoverHeroCard(
-            recommendation = recommendation,
-            dominant = true,
-            onTarget = onTarget,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(heroHeight),
-        )
     }
 }
 
@@ -367,6 +459,312 @@ private fun DiscoverSectionHeader(
                     graphic = KcpIconGraphic.ChevronRight,
                     tint = KcpTheme.colors.textSecondary,
                     modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TodayRecommendations(
+    songs: List<Song>,
+    onSongClick: (Int) -> Unit,
+    onOverflow: (SongActionRequest) -> Unit,
+    onVideoClick: (String) -> Unit,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val indexedSongs = songs.withIndex().toList()
+        if (maxWidth >= SongGridBreakpoint) {
+            val splitIndex = (songs.size + 1) / 2
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxl),
+            ) {
+                listOf(indexedSongs.take(splitIndex), indexedSongs.drop(splitIndex)).forEach { columnSongs ->
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(DiscoverDensity.SongRowGap),
+                    ) {
+                        columnSongs.forEach { indexedSong ->
+                            RecommendedSongRow(
+                                song = indexedSong.value,
+                                onClick = { onSongClick(indexedSong.index) },
+                                onOverflow = onOverflow,
+                                onMv = FakeEntityDetailCatalog.videoForSong(indexedSong.value.id)
+                                    ?.let { video -> ({ onVideoClick(video.id) }) },
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(DiscoverDensity.SongRowGap)) {
+                indexedSongs.forEach { indexedSong ->
+                    RecommendedSongRow(
+                        song = indexedSong.value,
+                        onClick = { onSongClick(indexedSong.index) },
+                        onOverflow = onOverflow,
+                        onMv = FakeEntityDetailCatalog.videoForSong(indexedSong.value.id)
+                            ?.let { video -> ({ onVideoClick(video.id) }) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendedSongRow(
+    song: Song,
+    onClick: () -> Unit,
+    onOverflow: (SongActionRequest) -> Unit,
+    onMv: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    var overflowAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(DiscoverDensity.SongRowHeight)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "播放${song.title}，${song.artist}"
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(DiscoverDensity.SongVisualHeight)
+                .align(Alignment.Center)
+                .clip(RoundedCornerShape(KcpRadii.sm))
+                .background(KcpTheme.colors.surface.copy(alpha = 0.38f))
+                .padding(
+                    start = KcpSpacing.xxs,
+                    end = if (onMv == null) {
+                        KcpDimensions.minimumTouchTarget
+                    } else {
+                        KcpDimensions.minimumTouchTarget * 2
+                    },
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+        ) {
+            SongArtwork(song = song)
+            Text(
+                text = song.title,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = song.artist,
+                modifier = Modifier.widthIn(max = 88.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = KcpTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formatDuration(song.durationMs),
+                style = MaterialTheme.typography.bodyMedium,
+                color = KcpTheme.colors.textSecondary,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .height(KcpDimensions.minimumTouchTarget),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            onMv?.let { callback ->
+                Box(
+                    modifier = Modifier
+                        .size(KcpDimensions.minimumTouchTarget)
+                        .clickable(role = Role.Button, onClick = callback)
+                        .semantics { contentDescription = "播放${song.title}的MV" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "MV",
+                        color = KcpTheme.colors.accent,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(KcpDimensions.minimumTouchTarget)
+                    .clip(CircleShape)
+                    .onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.boundsInWindow()
+                        overflowAnchor = SongOverflowAnchor(
+                            bounds.left.roundToInt(),
+                            bounds.top.roundToInt(),
+                            bounds.right.roundToInt(),
+                            bounds.bottom.roundToInt(),
+                        )
+                    }
+                    .clickable(role = Role.Button) {
+                        onOverflow(
+                            remoteSongActionRequest(
+                                song = song,
+                                context = SongActionContext.RemoteCatalog,
+                                anchor = overflowAnchor,
+                            ),
+                        )
+                    }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "${song.title}的更多操作"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                KcpIcon(
+                    graphic = KcpIconGraphic.More,
+                    tint = KcpTheme.colors.textSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SongArtwork(song: Song) {
+    val palette = songArtworkPalettes[(song.id.hashCode() and Int.MAX_VALUE) % songArtworkPalettes.size]
+    Box(
+        modifier = Modifier
+            .size(DiscoverDensity.SongArtworkSize)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Brush.linearGradient(palette)),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                color = Color.White.copy(alpha = 0.24f),
+                radius = size.minDimension * 0.34f,
+                center = Offset(size.width * 0.72f, size.height * 0.25f),
+            )
+            drawPath(
+                path = Path().apply {
+                    moveTo(0f, size.height * 0.76f)
+                    lineTo(size.width * 0.34f, size.height * 0.48f)
+                    lineTo(size.width * 0.58f, size.height * 0.70f)
+                    lineTo(size.width, size.height * 0.39f)
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                },
+                color = Color(0xFF20304C).copy(alpha = 0.28f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocalRecommendationRow(
+    recommendations: List<DiscoverRecommendation>,
+    onPlaylistClick: (PlaylistSummary) -> Unit,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val visibleCardCount = when {
+            maxWidth >= RecommendationSixColumnBreakpoint -> 6
+            maxWidth >= RecommendationFiveColumnBreakpoint -> 5
+            maxWidth >= RecommendationFourColumnBreakpoint -> 4
+            else -> 2
+        }
+        val gap = DiscoverDensity.RecommendationGap
+        val cardWidth = (maxWidth - gap * (visibleCardCount - 1)) / visibleCardCount
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(DiscoverDensity.RecommendationRowHeight),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            items(items = recommendations, key = DiscoverRecommendation::id) { recommendation ->
+                LocalRecommendationCard(
+                    recommendation = recommendation,
+                    onClick = { onPlaylistClick(recommendation.playlist) },
+                    modifier = Modifier
+                        .width(cardWidth)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalRecommendationCard(
+    recommendation: DiscoverRecommendation,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = artworkPalette(recommendation.artworkStyle)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(KcpRadii.md))
+            .background(Brush.linearGradient(palette.gradient))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "打开歌单${recommendation.title}"
+            },
+    ) {
+        AtmosphericArtwork(
+            style = recommendation.artworkStyle,
+            palette = palette,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF0B1425).copy(alpha = 0.05f),
+                            Color(0xFF0B1425).copy(alpha = 0.58f),
+                        ),
+                    ),
+                ),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(DiscoverDensity.RecommendationContentPadding),
+        ) {
+            Text(
+                text = recommendation.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = recommendation.subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+            ) {
+                KcpIcon(
+                    graphic = KcpIconGraphic.Play,
+                    tint = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = recommendation.playCountLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.86f),
                 )
             }
         }
@@ -623,4 +1021,18 @@ private fun artworkPalette(style: DiscoverArtworkStyle): ArtworkPalette = when (
         glow = Color(0xFFF2E4C8),
         shadow = Color(0xFF4D655E),
     )
+}
+
+private val songArtworkPalettes = listOf(
+    listOf(Color(0xFF79A6D2), Color(0xFFD0E3F4)),
+    listOf(Color(0xFFE49BA8), Color(0xFFF3CCB9)),
+    listOf(Color(0xFF748F9F), Color(0xFFCAD7D6)),
+    listOf(Color(0xFFD3A758), Color(0xFFE5D4A5)),
+    listOf(Color(0xFF8D82B6), Color(0xFFD3CDEA)),
+    listOf(Color(0xFF6B9A8B), Color(0xFFBFD1B4)),
+)
+
+private fun formatDuration(durationMs: Long?): String {
+    val totalSeconds = (durationMs ?: 0L).coerceAtLeast(0L) / 1_000L
+    return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }

@@ -231,12 +231,12 @@ class Task22xArchitectureTest {
     }
 
     @Test
-    fun discoverLandingIsExcludedOnlyBecauseItsCurrentTodaySongRowPathIsAbsent() {
+    fun discoverLandingRestoresTodaySongRowsWithSharedLocalMvResolver() {
         val discover = source("DiscoverScreen.kt")
 
-        assertFalse(discover.contains("TodayRecommendations"))
-        assertFalse(discover.contains("RecommendedSongRow"))
-        assertFalse(discover.contains("FakeEntityDetailCatalog.videoForSong"))
+        assertTrue(discover.contains("TodayRecommendations"))
+        assertTrue(discover.contains("RecommendedSongRow"))
+        assertTrue(discover.contains("FakeEntityDetailCatalog.videoForSong"))
     }
 
     private data class SourceSpan(

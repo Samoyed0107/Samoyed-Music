@@ -296,10 +296,6 @@ fun KcpNavHost(
     val remotePlaylistArtworkHints = remember { mutableStateMapOf<String, String>() }
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
-    val discoverPlaylistRecommendationStateOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
-    LaunchedEffect(discoverPlaylistRecommendationStateOwner) {
-        discoverPlaylistRecommendationStateOwner.ensureLoaded()
-    }
     val myMusicSummary = MyMusicSummaryProjection(
         favoriteSongCount = favoriteState.favoriteSongs.size,
         recentSongCount = recentPlaybackStateOwner.recentSongCount,
@@ -374,8 +370,6 @@ fun KcpNavHost(
     ) {
         composable(AppDestination.Discover.route) {
             DiscoverScreen(
-                playlistRecommendationState = discoverPlaylistRecommendationStateOwner.state,
-                onPlaylistRecommendationRetry = discoverPlaylistRecommendationStateOwner::retry,
                 onHeroClick = { target ->
                     onDiscoverHeroTarget(target)
                     when (target) {
@@ -446,6 +440,10 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.DiscoverPlaylistRecommendations.route) {
+            val discoverPlaylistRecommendationStateOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
+            LaunchedEffect(discoverPlaylistRecommendationStateOwner) {
+                discoverPlaylistRecommendationStateOwner.ensureLoaded()
+            }
             PlaylistRecommendationScreen(
                 recommendationState = discoverPlaylistRecommendationStateOwner.state,
                 onRetry = discoverPlaylistRecommendationStateOwner::retry,

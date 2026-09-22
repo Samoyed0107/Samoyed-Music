@@ -8,7 +8,7 @@ import org.junit.Test
 
 class DiscoverRemainderFeatureLocalContractTest {
     @Test
-    fun landingHero_isSingleFrozenEditorialPlaylistHeroWithLocalCoastArtwork() {
+    fun landingEditorialHero_remainsPrimaryFrozenPlaylistHeroWithLocalCoastArtwork() {
         val editorialFile = discoverProductionFile("DiscoverEditorialContent.kt")
         assertTrue("Discover editorial authority must exist", editorialFile.isFile)
 
@@ -26,52 +26,63 @@ class DiscoverRemainderFeatureLocalContractTest {
     }
 
     @Test
-    fun landingScreen_usesEditorialHeroAndRemovesVisibleTodayAlbumAndNewSongRemainder() {
+    fun landingScreen_restoresP7LocalComposition() {
         val screen = discoverProductionFile("DiscoverScreen.kt").readText()
 
         assertTrue(screen.contains("DiscoverEditorialContent.playlistHero"))
-        assertFalse(screen.contains("FakeDiscoverData.heroRecommendations"))
-        assertFalse(screen.contains("FakeDiscoverData.todaySongs"))
-        assertFalse(screen.contains("title = \"今日推荐\""))
-        assertFalse(screen.contains("TodayRecommendations("))
-        assertFalse(screen.contains("recommendations[1]"))
-        assertFalse(screen.contains("recommendations[2]"))
-        assertFalse(screen.contains("recommendations.drop(1)"))
+        assertTrue(screen.contains("FakeDiscoverData.heroRecommendations[1]"))
+        assertTrue(screen.contains("FakeDiscoverData.heroRecommendations[2]"))
+        assertTrue(screen.contains("FakeDiscoverData.todaySongs"))
+        assertTrue(screen.contains("title = \"今日推荐\""))
+        assertTrue(screen.contains("TodayRecommendations("))
+        assertTrue(screen.contains("private val SongGridBreakpoint = 780.dp"))
+        assertTrue(screen.contains("listOf(indexedSongs.take(splitIndex), indexedSongs.drop(splitIndex))"))
+        assertTrue(screen.contains("FakeDiscoverData.recommendations"))
+        assertTrue(screen.contains("LocalRecommendationRow("))
     }
 
     @Test
-    fun landingHero_preservesFrozenDominantResponsiveHeights() {
+    fun landingHero_restoresFrozenThreeCardResponsiveHeights() {
         val screen = discoverProductionFile("DiscoverScreen.kt").readText()
 
         assertTrue(screen.contains("val ExpandedHeroHeight = 160.dp"))
         assertTrue(screen.contains("val MediumDominantHeroHeight = 184.dp"))
+        assertTrue(screen.contains("val MediumSecondaryHeroHeight = 152.dp"))
         assertTrue(screen.contains("val CompactDominantHeroHeight = 176.dp"))
-        assertFalse(screen.contains("MediumSecondaryHeroHeight"))
-        assertFalse(screen.contains("CompactSecondaryHeroHeight"))
+        assertTrue(screen.contains("val CompactSecondaryHeroHeight = 144.dp"))
     }
 
     @Test
-    fun a8ProviderSection_preservesTruthfulStateProjectionWithoutFakeFallback() {
+    fun landingForYou_usesLocalStaticDataInsteadOfRemoteRecommendationState() {
         val screen = discoverProductionFile("DiscoverScreen.kt").readText()
 
         assertTrue(screen.contains("title = \"为你推荐\""))
-        assertTrue(screen.contains("DiscoverPlaylistRecommendationState.Loading"))
-        assertTrue(screen.contains("DiscoverPlaylistRecommendationState.Empty"))
-        assertTrue(screen.contains("is DiscoverPlaylistRecommendationState.Error"))
-        assertTrue(screen.contains("is DiscoverPlaylistRecommendationState.Content"))
-        assertTrue(screen.contains("onAction = onPlaylistRecommendationRetry"))
-        assertTrue(screen.contains("landingDiscoverPlaylistRecommendations(state.items)"))
-        assertTrue(screen.contains("onPlaylistClick = onPlaylistClick"))
-        assertFalse(screen.contains("FakeDiscoverData"))
+        assertTrue(screen.contains("recommendations = FakeDiscoverData.recommendations"))
+        assertFalse(screen.contains("playlistRecommendationState:"))
+        assertFalse(screen.contains("onPlaylistRecommendationRetry:"))
     }
 
     @Test
-    fun deferredRemovedCallbacks_haveNoVisibleProductionIngress() {
-        val screen = discoverProductionFile("DiscoverScreen.kt").readText()
+    fun landingDoesNotTriggerRemoteRecommendationLoad_butDedicatedRouteStillCan() {
+        val navHost = navigationProductionFile("KcpNavHost.kt").readText()
+        val navHostSetup = navHost.substring(
+            navHost.indexOf("val remotePlaylistArtworkHints"),
+            navHost.indexOf("    NavHost("),
+        )
+        val landingRoute = navHost.substring(
+            navHost.indexOf("composable(AppDestination.Discover.route)"),
+            navHost.indexOf("composable(AppDestination.DiscoverMore.route)"),
+        )
+        val dedicatedRoute = navHost.substring(
+            navHost.indexOf("composable(AppDestination.DiscoverPlaylistRecommendations.route)"),
+            navHost.indexOf("composable(AppDestination.DiscoverAlbumRecommendations.route)"),
+        )
 
-        assertEquals(1, Regex("onRecommendedSongClick").findAll(screen).count())
-        assertEquals(1, Regex("onSongActionRequest").findAll(screen).count())
-        assertEquals(1, Regex("onVideoClick").findAll(screen).count())
+        assertFalse(navHostSetup.contains("DiscoverPlaylistRecommendationStateOwner"))
+        assertFalse(navHostSetup.contains("ensureLoaded()"))
+        assertFalse(landingRoute.contains("ensureLoaded()"))
+        assertTrue(dedicatedRoute.contains("DiscoverPlaylistRecommendationStateOwner"))
+        assertTrue(dedicatedRoute.contains("ensureLoaded()"))
     }
 
     @Test
