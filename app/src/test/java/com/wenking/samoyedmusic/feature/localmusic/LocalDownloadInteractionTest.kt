@@ -113,10 +113,13 @@ class LocalDownloadInteractionTest {
         assertFalse(screen.contains("groupDownloadedAlbums(downloadLibrary.downloadedTracks)"))
         assertFalse(screen.contains("onDownloadArtistSongs"))
         assertFalse(screen.contains("onDownloadAlbumSongs"))
-        assertTrue(screen.contains("videos = downloadLibrary.downloadedVideos"))
-        assertTrue(screen.contains("items(videos, key = VideoEntity::id)"))
-        assertTrue(screen.contains("onClick = { onVideoClick(video.id) }"))
+        assertFalse(screen.contains("videos = downloadLibrary.downloadedVideos"))
+        assertTrue(screen.contains("state = downloadedVideoLibraryState"))
+        assertTrue(screen.contains("items(state.rows, key = { it.operationId.value })"))
+        assertTrue(screen.contains("onVideoClick(item.operationId)"))
         assertTrue(navigation.contains("onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) }"))
+        assertTrue(navigation.contains("downloadedVideoLibraryState = downloadedVideoLibraryState"))
+        assertTrue(navigation.contains("AppDestination.DownloadedVideoGraph.routeFor(operationId.value)"))
     }
 
     @Test

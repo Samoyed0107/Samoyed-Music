@@ -98,8 +98,9 @@ class Wave2SemanticIntegrationTest {
         assertFalse(localDownload.contains("LocalMediaCategory.entries"))
         assertFalse(localDownload.contains("onDownloadArtistSongs"))
         assertFalse(localDownload.contains("onDownloadAlbumSongs"))
-        assertTrue(localDownload.contains("videos = downloadLibrary.downloadedVideos"))
-        assertTrue(localDownload.contains("onClick = { onVideoClick(video.id) }"))
+        assertFalse(localDownload.contains("videos = downloadLibrary.downloadedVideos"))
+        assertTrue(localDownload.contains("state = downloadedVideoLibraryState"))
+        assertTrue(localDownload.contains("onVideoClick(item.operationId)"))
 
         val combinedFeatureSources = featureSources.joinToString("\n")
         assertFalse(combinedFeatureSources.contains("AccountSessionController("))

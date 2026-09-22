@@ -27,7 +27,6 @@ import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.core.model.VideoEntity
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -41,6 +40,14 @@ import com.wenking.samoyedmusic.feature.download.ManagedDownloadActiveAction
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadActivePhase
 import com.wenking.samoyedmusic.feature.localmusic.domain.FolderPolicy
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
+import com.wenking.samoyedmusic.feature.video.download.library.DownloadedVideoLibraryItem
+import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadAssetAvailability
+import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryState
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -107,6 +114,60 @@ internal fun managedDownloadActiveRowPresentation(
     )
 }
 
+internal data class DownloadedVideoRowPresentation(
+    val title: String,
+    val metadataLabel: String,
+    val availabilityLabel: String?,
+    val isPlayable: Boolean,
+)
+
+internal fun downloadedVideoRowPresentation(
+    item: DownloadedVideoLibraryItem,
+): DownloadedVideoRowPresentation {
+    val currentMetadata = when (val availability = item.assetAvailability) {
+        is VideoDownloadAssetAvailability.Available -> availability.metadata
+        is VideoDownloadAssetAvailability.Unreadable -> availability.metadata
+        else -> null
+    }
+    val rendition = item.rendition
+    val metadataLabel = buildList {
+        add("O1 ${item.operationId.value}")
+        val width = rendition.width?.takeIf { it > 0 }
+        val height = rendition.height?.takeIf { it > 0 }
+        if (width != null && height != null) add("${width}×${height}")
+        rendition.codecFamily?.takeIf(String::isNotBlank)?.let(::add)
+        rendition.containerFamily?.takeIf(String::isNotBlank)?.let(::add)
+        val bytes = currentMetadata?.byteSize?.takeIf { it > 0L } ?: item.publishedAsset.byteSize
+        add(formatDownloadedVideoBytes(bytes))
+        add("完成 ${formatDownloadedVideoCompletionTime(item.completedAtEpochMillis)}")
+    }.joinToString(" · ")
+    val availabilityLabel = when (item.assetAvailability) {
+        is VideoDownloadAssetAvailability.Available -> null
+        VideoDownloadAssetAvailability.Missing -> "本地下载文件已不存在"
+        is VideoDownloadAssetAvailability.Unreadable -> "本地下载文件无法读取"
+        is VideoDownloadAssetAvailability.Inconsistent -> "本地下载文件状态不一致"
+        is VideoDownloadAssetAvailability.InspectionError -> "无法检查本地下载文件"
+    }
+    return DownloadedVideoRowPresentation(
+        title = item.title,
+        metadataLabel = metadataLabel,
+        availabilityLabel = availabilityLabel,
+        isPlayable = item.assetAvailability is VideoDownloadAssetAvailability.Available,
+    )
+}
+
+private fun formatDownloadedVideoBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+private fun formatDownloadedVideoCompletionTime(epochMillis: Long): String =
+    Instant.ofEpochMilli(epochMillis)
+        .atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault()))
+
 @Composable
 fun LocalDownloadScreen(
     playerState: PlayerUiState,
@@ -117,6 +178,7 @@ fun LocalDownloadScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     externalLibrary: Stage1ExternalLocalLibraryState,
     downloadLibrary: ProductionDownloadLibrary,
+    downloadedVideoLibraryState: VideoDownloadLibraryState = VideoDownloadLibraryState.Loading,
     mediaPermissionGranted: Boolean,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
         onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
@@ -128,6 +190,8 @@ fun LocalDownloadScreen(
     onLocalArtistSongs: ((LocalArtistCollection) -> Unit)? = null,
     onLocalAlbumSongs: ((LocalAlbumCollection) -> Unit)? = null,
     onVideoClick: (String) -> Unit = {},
+    onDownloadedVideoClick: (VideoDownloadOperationId) -> Unit = {},
+    onDownloadedVideosVisible: () -> Unit = {},
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     localImportStateOwner: LocalImportUiStateOwner? = null,
@@ -154,6 +218,12 @@ fun LocalDownloadScreen(
 
     val availableCategories = localMediaCategories(selectedSection)
     val activeCategory = normalizeLocalMediaCategory(selectedSection, selectedCategory)
+
+    LaunchedEffect(activeCategory) {
+        if (activeCategory == LocalMediaCategory.Videos) {
+            onDownloadedVideosVisible()
+        }
+    }
 
     val downloadSongs = downloadSongsPresentation(
         activeDownloads = downloadLibrary.activeDownloads,
@@ -363,8 +433,8 @@ fun LocalDownloadScreen(
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
                 )
                 LocalMediaCategory.Videos -> DownloadedVideosContent(
-                    videos = downloadLibrary.downloadedVideos,
-                    onVideoClick = onVideoClick,
+                    state = downloadedVideoLibraryState,
+                    onVideoClick = onDownloadedVideoClick,
                     header = header,
                     categoryTabs = categoryTabs,
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
@@ -712,8 +782,8 @@ private fun ManagedDownloadActiveRow(
 
 @Composable
 private fun DownloadedVideosContent(
-    videos: List<VideoEntity>,
-    onVideoClick: (String) -> Unit,
+    state: VideoDownloadLibraryState,
+    onVideoClick: (VideoDownloadOperationId) -> Unit,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -726,17 +796,99 @@ private fun DownloadedVideosContent(
         stickyHeader("download-video-categories") {
             Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
         }
-        item { LibraryBrowseCount("${videos.size}个视频") }
-        items(videos, key = VideoEntity::id) { video ->
-            LibraryVideoBrowseRow(
-                title = video.title,
-                artist = video.artist,
-                durationLabel = video.durationMs.takeIf { it > 0L }?.let(::formatLibraryDuration),
-                artworkIdentity = video.artworkIdentity,
-                onClick = { onVideoClick(video.id) },
-            )
+        when (state) {
+            VideoDownloadLibraryState.Loading -> item("download-video-loading") {
+                DownloadedVideoLibraryMessage("正在读取已下载视频…")
+            }
+            VideoDownloadLibraryState.Empty -> item("download-video-empty") {
+                DownloadedVideoLibraryMessage("暂无已下载视频")
+            }
+            is VideoDownloadLibraryState.RepositoryError -> item("download-video-error") {
+                DownloadedVideoLibraryMessage("已下载视频列表读取失败")
+            }
+            is VideoDownloadLibraryState.Content -> {
+                item("download-video-count") { LibraryBrowseCount("${state.rows.size}个视频") }
+                items(state.rows, key = { it.operationId.value }) { item ->
+                    DownloadedVideoRow(item = item, onVideoClick = onVideoClick)
+                }
+            }
         }
         item { Spacer(Modifier.height(KcpSpacing.sm)) }
+    }
+}
+
+@Composable
+private fun DownloadedVideoLibraryMessage(text: String) {
+    Text(
+        text = text,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.md),
+        style = MaterialTheme.typography.bodyMedium,
+        color = KcpTheme.colors.textSecondary,
+    )
+}
+
+@Composable
+private fun DownloadedVideoRow(
+    item: DownloadedVideoLibraryItem,
+    onVideoClick: (VideoDownloadOperationId) -> Unit,
+) {
+    val presentation = remember(item) { downloadedVideoRowPresentation(item) }
+    val interaction = Modifier.then(
+        if (presentation.isPlayable) {
+            Modifier.clickable(role = Role.Button) { onVideoClick(item.operationId) }
+        } else {
+            Modifier
+        },
+    )
+    Row(
+        modifier = interaction
+            .fillMaxWidth()
+            .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(96.dp)
+                .height(56.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(KcpTheme.colors.surfaceElevated),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "视频",
+                style = MaterialTheme.typography.labelLarge,
+                color = KcpTheme.colors.textSecondary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = presentation.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+            Text(
+                text = presentation.metadataLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = KcpTheme.colors.textSecondary,
+                maxLines = 2,
+            )
+            presentation.availabilityLabel?.let { unavailable ->
+                Text(
+                    text = unavailable,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        if (presentation.isPlayable) {
+            Text("›", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textSecondary)
+        } else {
+            Text("不可用", style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary)
+        }
     }
 }
 

@@ -120,12 +120,20 @@ import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import com.wenking.samoyedmusic.feature.video.DownloadedFullscreenVideoPlaybackScreen
+import com.wenking.samoyedmusic.feature.video.DownloadedSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.RemoteFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.RemoteSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackSessionOwner
 import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
+import com.wenking.samoyedmusic.feature.video.parseDownloadedVideoOperationId
 import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
+import com.wenking.samoyedmusic.feature.video.download.AtomicFileVideoDownloadRepository
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductOwner
+import com.wenking.samoyedmusic.feature.video.download.data.mediastore.MediaStoreVideoDownloadAssetInspector
+import com.wenking.samoyedmusic.feature.video.download.library.RepositoryVideoDownloadLibraryRuntime
+import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryOwner
+import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryProjector
 import com.wenking.samoyedmusic.feature.video.download.tryAutoRequestVideoDownloadNotificationPermission
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
@@ -136,6 +144,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackRecentContext
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreferenceOwner
+import kotlinx.coroutines.launch
 
 internal class LocalMediaPermissionRefreshState(
     private val permissionQuery: () -> Boolean,
@@ -648,6 +657,36 @@ fun KcpNavHost(
         composable(AppDestination.LocalDownload.route) {
             val activity = remember(context) { context.findActivity() }
             val lifecycleOwner = LocalLifecycleOwner.current
+            val downloadedVideoLibraryOwner = remember(context.applicationContext) {
+                VideoDownloadLibraryOwner(
+                    runtime = RepositoryVideoDownloadLibraryRuntime(
+                        AtomicFileVideoDownloadRepository(context.applicationContext),
+                    ),
+                    projector = VideoDownloadLibraryProjector(
+                        MediaStoreVideoDownloadAssetInspector(context.applicationContext),
+                    ),
+                )
+            }
+            var downloadedVideoLibraryState by remember(downloadedVideoLibraryOwner) {
+                mutableStateOf(downloadedVideoLibraryOwner.state)
+            }
+            val downloadedVideoRefreshScope = rememberCoroutineScope()
+            suspend fun refreshDownloadedVideoLibrary() {
+                downloadedVideoLibraryOwner.refresh()
+                downloadedVideoLibraryState = downloadedVideoLibraryOwner.state
+            }
+            LaunchedEffect(downloadedVideoLibraryOwner) {
+                refreshDownloadedVideoLibrary()
+            }
+            DisposableEffect(lifecycleOwner, downloadedVideoLibraryOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        downloadedVideoRefreshScope.launch { refreshDownloadedVideoLibrary() }
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
             val mediaPermissionRefreshState = remember(context) {
                 LocalMediaPermissionRefreshState {
                     MediaStoreAudioPermissionContract.isGranted(context)
@@ -697,6 +736,7 @@ fun KcpNavHost(
                 onSongActionRequest = resolvedSongActionRequest,
                 externalLibrary = externalLocalLibrary,
                 downloadLibrary = downloadLibrary,
+                downloadedVideoLibraryState = downloadedVideoLibraryState,
                 mediaPermissionGranted = mediaPermissionGranted,
                 onPlayQueueEntries = onLocalPlayQueue,
                 onQueueNextEntries = onLocalQueueNext,
@@ -707,6 +747,12 @@ fun KcpNavHost(
                     navController.navigate(AppDestination.LocalAlbumSongs.routeFor(album.id))
                 },
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onDownloadedVideoClick = { operationId ->
+                    navController.navigate(AppDestination.DownloadedVideoGraph.routeFor(operationId.value))
+                },
+                onDownloadedVideosVisible = {
+                    downloadedVideoRefreshScope.launch { refreshDownloadedVideoLibrary() }
+                },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,
                 localImportStateOwner = localImportCoordinator.uiStateOwner,
@@ -1113,6 +1159,65 @@ fun KcpNavHost(
                     downloadOwner = downloadOwner,
                     onBack = navController::navigateUp,
                     onVideoDownloadScheduled = requestVideoDownloadNotificationPermission,
+                )
+            }
+        }
+        navigation(
+            startDestination = AppDestination.DownloadedVideoPlayback.route,
+            route = AppDestination.DownloadedVideoGraph.route,
+            arguments = listOf(
+                navArgument(AppDestination.DownloadedVideoGraph.operationIdArgument) {
+                    type = NavType.StringType
+                },
+            ),
+        ) {
+            composable(AppDestination.DownloadedVideoPlayback.route) { entry ->
+                val parentEntry = remember(entry) {
+                    navController.getBackStackEntry(AppDestination.DownloadedVideoGraph.route)
+                }
+                val ownerFactory = remember(parentEntry, context.applicationContext, onPauseCanonicalAudio) {
+                    VideoPlaybackSessionOwner.downloadedProductionFactory(
+                        context = context.applicationContext,
+                        pauseCanonicalAudio = onPauseCanonicalAudio,
+                    )
+                }
+                val videoOwner: VideoPlaybackSessionOwner = viewModel(
+                    viewModelStoreOwner = parentEntry,
+                    factory = ownerFactory,
+                )
+                val operationId = parseDownloadedVideoOperationId(
+                    parentEntry.arguments?.getString(AppDestination.DownloadedVideoGraph.operationIdArgument),
+                )
+                DownloadedSingleVideoPlaybackScreen(
+                    operationId = operationId,
+                    owner = videoOwner,
+                    onBack = navController::navigateUp,
+                    onFullscreen = {
+                        navController.navigate(AppDestination.DownloadedFullscreenVideoPlayback.route)
+                    },
+                )
+            }
+            composable(AppDestination.DownloadedFullscreenVideoPlayback.route) { entry ->
+                val parentEntry = remember(entry) {
+                    navController.getBackStackEntry(AppDestination.DownloadedVideoGraph.route)
+                }
+                val ownerFactory = remember(parentEntry, context.applicationContext, onPauseCanonicalAudio) {
+                    VideoPlaybackSessionOwner.downloadedProductionFactory(
+                        context = context.applicationContext,
+                        pauseCanonicalAudio = onPauseCanonicalAudio,
+                    )
+                }
+                val videoOwner: VideoPlaybackSessionOwner = viewModel(
+                    viewModelStoreOwner = parentEntry,
+                    factory = ownerFactory,
+                )
+                val operationId = parseDownloadedVideoOperationId(
+                    parentEntry.arguments?.getString(AppDestination.DownloadedVideoGraph.operationIdArgument),
+                )
+                DownloadedFullscreenVideoPlaybackScreen(
+                    operationId = operationId,
+                    owner = videoOwner,
+                    onBack = navController::navigateUp,
                 )
             }
         }
