@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ContentDataSource
@@ -32,7 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 enum class VideoPresentation { Single, Fullscreen }
-enum class VideoPlaybackPhase { Idle, ResolvingSource, Ready, Playing, Paused, Error }
+enum class VideoPlaybackPhase { Idle, ResolvingSource, Ready, Buffering, Playing, Paused, Error }
 
 sealed interface VideoPlaybackFailure {
     data class SourceResolution(val reason: VideoSourceResolutionFailure) : VideoPlaybackFailure
@@ -67,6 +68,12 @@ data class VideoPlaybackSessionState(
 
 interface VideoPlaybackEngineListener {
     fun onPlaybackChanged(mediaGeneration: VideoPlaybackMediaGeneration, isPlaying: Boolean, positionMs: Long) = Unit
+    fun onPlaybackStateChanged(
+        mediaGeneration: VideoPlaybackMediaGeneration,
+        isPlaying: Boolean,
+        isBuffering: Boolean,
+        positionMs: Long,
+    ) = Unit
     fun onPlayerError(mediaGeneration: VideoPlaybackMediaGeneration, message: String?, positionMs: Long) = Unit
 }
 
@@ -167,10 +174,11 @@ internal class Media3VideoPlaybackEngine(context: Context) : VideoPlaybackEngine
 
         override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
             val mediaGeneration = eventTime.mediaGenerationOrNull() ?: return
-            listener?.onPlaybackChanged(
+            listener?.onPlaybackStateChanged(
                 mediaGeneration,
-                player.isPlaying,
-                eventTime.eventPlaybackPositionMs.coerceAtLeast(0L),
+                isPlaying = player.isPlaying,
+                isBuffering = state == Player.STATE_BUFFERING,
+                positionMs = eventTime.eventPlaybackPositionMs.coerceAtLeast(0L),
             )
         }
 
@@ -293,6 +301,31 @@ class VideoPlaybackSessionOwner internal constructor(
                 state = current.copy(
                     positionMs = positionMs,
                     phase = when {
+                        isPlaying -> VideoPlaybackPhase.Playing
+                        current.phase == VideoPlaybackPhase.Buffering && current.userPlayIntent -> VideoPlaybackPhase.Buffering
+                        current.userPlayIntent -> VideoPlaybackPhase.Ready
+                        else -> VideoPlaybackPhase.Paused
+                    },
+                )
+            }
+
+            override fun onPlaybackStateChanged(
+                mediaGeneration: VideoPlaybackMediaGeneration,
+                isPlaying: Boolean,
+                isBuffering: Boolean,
+                positionMs: Long,
+            ) {
+                if (mediaGeneration != activeMediaGeneration) return
+                val current = state
+                val prepared = current.preparedSource ?: return
+                if (
+                    prepared.videoRef != mediaGeneration.videoRef ||
+                    current.phase == VideoPlaybackPhase.ResolvingSource
+                ) return
+                state = current.copy(
+                    positionMs = positionMs,
+                    phase = when {
+                        isBuffering -> VideoPlaybackPhase.Buffering
                         isPlaying -> VideoPlaybackPhase.Playing
                         current.userPlayIntent -> VideoPlaybackPhase.Ready
                         else -> VideoPlaybackPhase.Paused

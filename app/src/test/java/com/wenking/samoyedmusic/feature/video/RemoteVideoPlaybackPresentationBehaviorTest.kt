@@ -1,0 +1,357 @@
+package com.wenking.samoyedmusic.feature.video
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Video
+import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.navigation.remoteVideoSharePayload
+import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w1280dp-h800dp")
+class RemoteVideoPlaybackPresentationBehaviorTest {
+    @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun metadataActionsKeepFavoriteDownloadShareOrderAndDispatchCanonicalActions() {
+        val video = video()
+        var favorite = 0
+        var download = 0
+        var share = 0
+        composeRule.setContent {
+            RemoteVideoMetadataActions(
+                video = video,
+                isFavorite = false,
+                onFavoriteToggle = { favorite++ },
+                downloadLabel = "下载",
+                downloadEnabled = true,
+                onDownload = { download++ },
+                onShare = { share++ },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNodeWithText("Canonical MV").assertExists()
+        composeRule.onNodeWithText("Canonical Artist").assertExists()
+        val favoriteBounds = composeRule.onNodeWithContentDescription("收藏视频").fetchSemanticsNode().boundsInRoot
+        val downloadBounds = composeRule.onNodeWithContentDescription("下载视频").fetchSemanticsNode().boundsInRoot
+        val shareBounds = composeRule.onNodeWithContentDescription("分享视频").fetchSemanticsNode().boundsInRoot
+        assertTrue(favoriteBounds.left < downloadBounds.left)
+        assertTrue(downloadBounds.left < shareBounds.left)
+
+        composeRule.onNodeWithContentDescription("收藏视频").performClick()
+        composeRule.onNodeWithContentDescription("下载视频").performClick()
+        composeRule.onNodeWithContentDescription("分享视频").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, favorite)
+            assertEquals(1, download)
+            assertEquals(1, share)
+        }
+    }
+
+    @Test
+    fun inFrameControlsDispatchPlaySeekAndFullscreenWithTruthfulTimeline() {
+        val video = video(durationMs = 120_000L)
+        val selected = rendition(video.remoteRef, 720, "hash-prepared")
+        var play = 0
+        var pause = 0
+        var seekTarget = -1L
+        var fullscreen = 0
+        var playIntent by mutableStateOf(false)
+        composeRule.setContent {
+            Box(Modifier.fillMaxSize()) {
+                RemoteVideoFrameControls(
+                    state = VideoPlaybackSessionState(
+                        video = video,
+                        availableRenditions = listOf(selected),
+                        selectedRendition = selected,
+                        preparedSource = VideoPlaybackPreparedSource.Remote(
+                            ResolvedVideoSource(
+                                videoRef = video.remoteRef,
+                                rendition = selected,
+                                primaryUrl = "https://example.invalid/video.mp4",
+                                backupUrls = emptyList(),
+                                expectedFileSize = null,
+                                containerFamily = "mp4",
+                            ),
+                        ),
+                        positionMs = 30_000L,
+                        userPlayIntent = playIntent,
+                        phase = VideoPlaybackPhase.Paused,
+                    ),
+                    onPlay = {
+                        play++
+                        playIntent = true
+                    },
+                    onPause = {
+                        pause++
+                        playIntent = false
+                    },
+                    onSeek = { seekTarget = it },
+                    onFullscreen = { fullscreen++ },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("播放视频").performClick()
+        composeRule.onNodeWithContentDescription("暂停视频").performClick()
+        composeRule.onNodeWithContentDescription("视频播放进度")
+            .performSemanticsAction(SemanticsActions.SetProgress) { setProgress -> setProgress(60_000f) }
+        composeRule.onNodeWithContentDescription("进入全屏").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, play)
+            assertEquals(1, pause)
+            assertEquals(60_000L, seekTarget)
+            assertEquals(1, fullscreen)
+        }
+        composeRule.onNodeWithText("0:30").assertExists()
+        composeRule.onNodeWithText("2:00").assertExists()
+    }
+
+    @Test
+    fun fullscreenChromeUsesRealFavoriteAndRenditionSelectionAuthority() {
+        val video = video()
+        val low = rendition(video.remoteRef, 720, "hash-720")
+        val high = rendition(video.remoteRef, 1080, "hash-1080")
+        val favoriteState = FakeFavoriteUiState().apply { toggleVideo(video) }
+        var back = 0
+        var playPause = 0
+        var selected: VideoRendition? = null
+        composeRule.setContent {
+            RemoteFullscreenChrome(
+                video = video,
+                state = VideoPlaybackSessionState(
+                    video = video,
+                    availableRenditions = listOf(low, high),
+                    selectedRendition = low,
+                    preparedSource = VideoPlaybackPreparedSource.Remote(
+                        ResolvedVideoSource(
+                            videoRef = video.remoteRef,
+                            rendition = low,
+                            primaryUrl = "https://fsmvpc.kugou.com/${low.providerHash}.mp4",
+                            backupUrls = emptyList(),
+                            expectedFileSize = null,
+                            containerFamily = "mp4",
+                        ),
+                    ),
+                    positionMs = 15_000L,
+                    userPlayIntent = true,
+                    phase = VideoPlaybackPhase.Playing,
+                ),
+                isFavorite = favoriteState.isVideoFavorite(video),
+                onBack = { back++ },
+                onFavoriteToggle = { favoriteState.toggleVideo(video) },
+                onPlayPause = { playPause++ },
+                onSeek = {},
+                onQualitySelected = { selected = it },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNodeWithText("Canonical MV").assertExists()
+        composeRule.onNodeWithText("Canonical Artist").assertExists()
+        composeRule.onNodeWithText("0:15").assertExists()
+        composeRule.onNodeWithText("3:04").assertExists()
+        composeRule.onNodeWithContentDescription("退出全屏").performClick()
+        composeRule.onNodeWithContentDescription("暂停视频").performClick()
+        composeRule.onNodeWithContentDescription("已收藏视频").performClick()
+        composeRule.onNodeWithText("720P").performClick()
+        composeRule.onNodeWithText("1080P").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, back)
+            assertEquals(1, playPause)
+            assertFalse(favoriteState.isVideoFavorite(video))
+            assertEquals(high, selected)
+        }
+    }
+
+    @Test
+    fun p5PlayerFrameShowsExplicitLoadingAndEntryErrorStates() {
+        val owner = VideoPlaybackSessionOwner(
+            engine = PresentationEngine(),
+            sourceRepository = VideoSourceRepository { error("not used") },
+            pauseCanonicalAudio = {},
+        )
+        var resolution by mutableStateOf<RemoteVideoEntryResolution?>(null)
+        composeRule.setContent {
+            RemoteVideoPlayerFrame(
+                owner = owner,
+                resolution = resolution,
+                displayVideo = null,
+                onFullscreen = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNodeWithText("正在加载视频…").assertExists()
+        composeRule.runOnIdle { resolution = RemoteVideoEntryResolution.Unavailable }
+        composeRule.onNodeWithText("该视频暂时无法播放。").assertExists()
+    }
+
+    @Test
+    fun playbackFailuresHaveExplicitTruthfulPresentationLabels() {
+        assertEquals(
+            "视频源暂时不可用。",
+            remoteVideoFailureLabel(
+                VideoPlaybackFailure.SourceResolution(
+                    VideoSourceResolutionFailure.SourceUnavailable(providerCode = null, providerMessage = null),
+                ),
+            ),
+        )
+        assertEquals("没有可播放的视频清晰度。", remoteVideoFailureLabel(VideoPlaybackFailure.NoSupportedRendition))
+        assertEquals("视频源未通过播放安全检查。", remoteVideoFailureLabel(VideoPlaybackFailure.TransportPolicyRejected))
+        assertEquals("视频播放失败。", remoteVideoFailureLabel(VideoPlaybackFailure.PlayerFailure("boom")))
+    }
+
+    @Test
+    fun canonicalFavoriteMembershipUsesVideoRefIdentityWithoutLegacyConversion() {
+        val video = video()
+        val sameIdentity = video.copy(title = "Same canonical identity")
+        val favoriteState = FakeFavoriteUiState()
+
+        favoriteState.toggleVideo(video)
+        assertTrue(favoriteState.isVideoFavorite(video))
+        assertTrue(favoriteState.isVideoFavorite(sameIdentity))
+
+        favoriteState.toggleVideo(sameIdentity)
+        assertFalse(favoriteState.isVideoFavorite(video))
+    }
+
+    @Test
+    fun fullscreenControlsAutoHideWhilePlayingAndTapRevealsThem() {
+        runBlocking {
+        val video = video()
+        val selected = rendition(video.remoteRef, 720, "hash-fullscreen")
+        val engine = PresentationEngine()
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { rendition ->
+                VideoSourceResolutionResult.Success(
+                    ResolvedVideoSource(
+                        videoRef = rendition.videoRef,
+                        rendition = rendition,
+                        primaryUrl = "https://fsmvpc.kugou.com/${rendition.providerHash}.mp4",
+                        backupUrls = emptyList(),
+                        expectedFileSize = null,
+                        containerFamily = "mp4",
+                    ),
+                )
+            },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+        )
+        owner.open(video, listOf(selected), autoPlay = true)
+        yield()
+        assertEquals(VideoPlaybackPhase.Playing, owner.state.phase)
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            RemoteFullscreenVideoPlaybackScreen(
+                owner = owner,
+                onBack = {},
+                isFavorite = false,
+                onFavoriteToggle = {},
+            )
+        }
+        composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+
+        composeRule.mainClock.advanceTimeBy(2_900L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("视频播放区域").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+        assertEquals(VideoPlaybackPhase.Playing, owner.state.phase)
+        }
+    }
+
+    @Test
+    fun presentationHelpersNeverFabricateUnknownDurationOrQuality() {
+        assertEquals(null, remoteVideoDurationLabel(null))
+        assertEquals("Canonical Artist", remoteVideoArtistLabel(video()))
+        assertEquals("720P", remoteVideoRenditionLabel(rendition(video().remoteRef, 720, "hash")))
+        assertEquals(null, remoteVideoRenditionLabel(rendition(video().remoteRef, null, "hash", tier = null)))
+        assertTrue(shouldAutoHideRemoteVideoControls(VideoPlaybackPhase.Playing, userPlayIntent = true))
+        assertTrue(!shouldAutoHideRemoteVideoControls(VideoPlaybackPhase.Buffering, userPlayIntent = true))
+    }
+
+    @Test
+    fun canonicalSharePayloadUsesOnlyRealVideoMetadataAndNoFabricatedUrl() {
+        val payload = remoteVideoSharePayload(video())
+
+        assertEquals("Canonical MV", payload.subject)
+        assertEquals("Canonical MV · Canonical Artist", payload.text)
+        assertEquals("分享视频", payload.chooserTitle)
+        assertTrue(!payload.text.contains("http://") && !payload.text.contains("https://"))
+    }
+
+    private fun video(durationMs: Long? = 184_000L) = Video(
+        remoteRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "canonical-video"),
+        title = "Canonical MV",
+        durationMs = durationMs,
+        artistDisplayNames = listOf("Canonical Artist"),
+    )
+
+    private fun rendition(
+        videoRef: RemoteCatalogRef,
+        height: Int?,
+        hash: String,
+        tier: String? = "hd",
+    ) = VideoRendition(
+        videoRef = videoRef,
+        providerFamily = RemoteCatalogProvider.Kugou,
+        codecFamily = "AVC_H264",
+        providerTier = tier,
+        width = height?.let { it * 16 / 9 },
+        height = height,
+        providerHash = hash,
+        containerFamily = "mp4",
+    )
+
+    private class PresentationEngine : VideoPlaybackEngine {
+        override var currentPositionMs: Long = 0L
+            private set
+
+        override fun prepare(
+            source: VideoPlaybackPreparedSource,
+            startPositionMs: Long,
+            mediaGeneration: VideoPlaybackMediaGeneration,
+        ) {
+            currentPositionMs = startPositionMs
+        }
+
+        override fun play() = Unit
+        override fun pause() = Unit
+        override fun seekTo(positionMs: Long) {
+            currentPositionMs = positionMs
+        }
+        override fun release() = Unit
+    }
+}

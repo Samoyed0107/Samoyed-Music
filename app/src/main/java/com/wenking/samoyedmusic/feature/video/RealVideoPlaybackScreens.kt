@@ -2,17 +2,30 @@ package com.wenking.samoyedmusic.feature.video
 
 import android.view.SurfaceView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -23,10 +36,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.KcpContentLane
+import com.wenking.samoyedmusic.core.design.KcpRadii
+import com.wenking.samoyedmusic.core.design.KcpSpacing
+import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -34,11 +60,13 @@ import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
+import com.wenking.samoyedmusic.feature.library.components.LibraryIcon
+import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductOwner
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductPhase
-import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductProgress
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRenditionChooser
-import java.util.Locale
+import kotlinx.coroutines.delay
 
 data class RemoteVideoRouteRequest(
     val videoRef: RemoteCatalogRef,
@@ -103,6 +131,9 @@ fun RemoteSingleVideoPlaybackScreen(
     relationRepository: VideoRelationRepository,
     onBack: () -> Unit,
     onFullscreen: () -> Unit,
+    isFavorite: Boolean,
+    onFavoriteToggle: () -> Unit,
+    onShare: () -> Unit,
     onVideoDownloadScheduled: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -137,24 +168,57 @@ fun RemoteSingleVideoPlaybackScreen(
         onDispose { }
     }
 
-    Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onBack) { Text("返回") }
-            if (ready != null) Button(onClick = onFullscreen) { Text("全屏") }
-        }
-        when (val current = resolution) {
-            null -> CircularProgressIndicator()
-            is RemoteVideoEntryResolution.Failure -> Text("视频加载失败：${current.error}")
-            RemoteVideoEntryResolution.Unavailable -> Text("该视频暂时无法播放。")
-            is RemoteVideoEntryResolution.Ready -> {
-                Text(current.video.title, style = MaterialTheme.typography.titleLarge)
-                VideoPlaybackSurface(owner, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    VideoPlaybackControls(owner)
-                    VideoDownloadProductControls(downloadOwner, onVideoDownloadScheduled)
+    val displayVideo = ready?.video ?: owner.state.video?.takeIf { it.remoteRef == request?.videoRef }
+    KcpPage(modifier, KcpContentLane.Default) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+        ) {
+            LibraryCircleAction(
+                graphic = LibraryIconGraphic.Back,
+                contentDescription = "返回",
+                onClick = onBack,
+                glass = false,
+            )
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val preferredFrameHeight = maxWidth / REMOTE_VIDEO_ASPECT_RATIO
+                val verticalBudget = maxHeight * 0.70f
+                val frameHeight = minOf(preferredFrameHeight, verticalBudget)
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+                ) {
+                    RemoteVideoPlayerFrame(
+                        owner = owner,
+                        resolution = resolution,
+                        displayVideo = displayVideo,
+                        onFullscreen = onFullscreen,
+                        modifier = Modifier.fillMaxWidth().height(frameHeight),
+                    )
+                    if (displayVideo != null) {
+                        val downloadAction = compactDownloadAction(downloadOwner.state.phase)
+                        RemoteVideoMetadataActions(
+                            video = displayVideo,
+                            isFavorite = isFavorite,
+                            onFavoriteToggle = onFavoriteToggle,
+                            downloadLabel = downloadAction.label,
+                            downloadEnabled = downloadAction.enabled,
+                            onDownload = {
+                                if (downloadOwner.state.phase == VideoDownloadProductPhase.Available) {
+                                    downloadOwner.download(onVideoDownloadScheduled)
+                                }
+                            },
+                            onShare = onShare,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (downloadOwner.state.phase == VideoDownloadProductPhase.ChoosingRendition) {
+                            VideoDownloadRenditionChooser(
+                                options = downloadOwner.state.options,
+                                onSelect = { downloadOwner.selectRendition(it, onVideoDownloadScheduled) },
+                                onDismiss = downloadOwner::dismissRenditionChooser,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -164,114 +228,560 @@ fun RemoteSingleVideoPlaybackScreen(
 @Composable
 fun RemoteFullscreenVideoPlaybackScreen(
     owner: VideoPlaybackSessionOwner,
-    downloadOwner: VideoDownloadProductOwner,
     onBack: () -> Unit,
-    onVideoDownloadScheduled: () -> Unit,
+    isFavorite: Boolean,
+    onFavoriteToggle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     DisposableEffect(owner) {
         owner.enterFullscreen()
         onDispose { owner.enterSingle() }
     }
-    LaunchedEffect(downloadOwner, owner.state.video?.remoteRef) {
-        downloadOwner.refresh().join()
+    var controlsVisible by remember(owner) { mutableStateOf(true) }
+    val state = owner.state
+    val forceControlsVisible = !shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent)
+    LaunchedEffect(controlsVisible, state.phase, state.userPlayIntent) {
+        if (controlsVisible && shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent)) {
+            delay(FULLSCREEN_CONTROLS_AUTO_HIDE_MS)
+            controlsVisible = false
+        }
     }
-    Box(modifier.fillMaxSize().background(Color.Black)) {
-        if (owner.state.video == null) {
+    Box(
+        modifier.fillMaxSize().background(Color.Black).clickable { controlsVisible = true }
+            .semantics { contentDescription = "视频播放区域" },
+    ) {
+        val video = state.video
+        if (video == null) {
             Text("该视频暂时无法播放。", color = Color.White, modifier = Modifier.align(Alignment.Center))
         } else {
-            VideoPlaybackSurface(owner, Modifier.fillMaxSize())
-            Row(
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Button(onClick = onBack) { Text("退出全屏") }
-                VideoPlaybackControls(owner)
-                VideoDownloadProductControls(downloadOwner, onVideoDownloadScheduled)
+            RemoteVideoAspectSurface(owner, Modifier.matchParentSize())
+            if (controlsVisible || forceControlsVisible) {
+                RemoteFullscreenChrome(
+                    video = video,
+                    state = state,
+                    isFavorite = isFavorite,
+                    onBack = onBack,
+                    onFavoriteToggle = onFavoriteToggle,
+                    onPlayPause = { if (state.userPlayIntent) owner.pause() else owner.play() },
+                    onSeek = owner::seekTo,
+                    onQualitySelected = owner::selectRendition,
+                    modifier = Modifier.matchParentSize(),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun VideoDownloadProductControls(
-    owner: VideoDownloadProductOwner,
-    onVideoDownloadScheduled: () -> Unit,
+internal fun RemoteVideoPlayerFrame(
+    owner: VideoPlaybackSessionOwner,
+    resolution: RemoteVideoEntryResolution?,
+    displayVideo: Video?,
+    onFullscreen: () -> Unit,
+    modifier: Modifier,
 ) {
+    val shape = RoundedCornerShape(KcpRadii.lg)
     val state = owner.state
-    when (state.phase) {
-        VideoDownloadProductPhase.Unavailable -> Button(onClick = {}, enabled = false) { Text("不可下载") }
-        VideoDownloadProductPhase.Available -> Button(onClick = { owner.download(onVideoDownloadScheduled) }) { Text("下载") }
-        VideoDownloadProductPhase.ChoosingRendition -> {
-            Button(onClick = {}, enabled = false) { Text("选择清晰度") }
-            VideoDownloadRenditionChooser(
-                options = state.options,
-                onSelect = { owner.selectRendition(it, onVideoDownloadScheduled) },
-                onDismiss = owner::dismissRenditionChooser,
+    Box(modifier.clip(shape).background(Color(0xFF09121C))) {
+        if (displayVideo != null && state.video?.remoteRef == displayVideo.remoteRef) {
+            RemoteVideoAspectSurface(owner, Modifier.matchParentSize())
+        }
+        val resolutionFailure = when (resolution) {
+            is RemoteVideoEntryResolution.Failure -> "视频加载失败"
+            RemoteVideoEntryResolution.Unavailable -> "该视频暂时无法播放。"
+            else -> null
+        }
+        val playbackFailure = state.failure?.let(::remoteVideoFailureLabel)
+        val statusText = resolutionFailure ?: playbackFailure
+        when {
+            resolution == null || (displayVideo != null && state.phase == VideoPlaybackPhase.ResolvingSource) ->
+                RemoteVideoLoadingOverlay("正在加载视频…")
+            state.phase == VideoPlaybackPhase.Buffering -> RemoteVideoLoadingOverlay("缓冲中…")
+            statusText != null -> Text(
+                text = statusText,
+                color = Color.White,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.align(Alignment.Center).padding(KcpSpacing.xl),
             )
         }
-        VideoDownloadProductPhase.Ready -> {
-            DownloadStatusText("等待系统下载", state.progress)
-            Button(onClick = { owner.pause() }) { Text("暂停下载") }
-            Button(onClick = { owner.cancel() }) { Text("取消下载") }
+        if (displayVideo != null) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(104.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))),
+            )
+            RemoteVideoFrameControls(
+                state = state,
+                onPlay = owner::play,
+                onPause = owner::pause,
+                onSeek = owner::seekTo,
+                onFullscreen = onFullscreen,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
+            )
         }
-        VideoDownloadProductPhase.Resolving -> {
-            DownloadStatusText("正在准备下载", state.progress)
-            Button(onClick = { owner.pause() }) { Text("暂停下载") }
-            Button(onClick = { owner.cancel() }) { Text("取消下载") }
-        }
-        VideoDownloadProductPhase.Downloading -> {
-            DownloadStatusText("下载中", state.progress)
-            Button(onClick = { owner.pause() }) { Text("暂停下载") }
-            Button(onClick = { owner.cancel() }) { Text("取消下载") }
-        }
-        VideoDownloadProductPhase.Paused -> {
-            Text("已暂停")
-            Button(onClick = { owner.resume() }) { Text("恢复下载") }
-            Button(onClick = { owner.cancel() }) { Text("取消下载") }
-        }
-        VideoDownloadProductPhase.ResumeScheduled -> {
-            Text("等待系统恢复下载")
-            Button(onClick = { owner.cancel() }) { Text("取消下载") }
-        }
-        VideoDownloadProductPhase.StartRejected -> {
-            Text(state.detail ?: "系统暂时无法启动下载")
-            Button(onClick = { owner.retryStart(onVideoDownloadScheduled) }) { Text("重试开始") }
-            Button(onClick = { owner.cancel() }) { Text("取消下载") }
-        }
-        VideoDownloadProductPhase.ResumeRejected -> {
-            Text(state.detail ?: "系统暂时无法恢复下载")
-            Button(onClick = { owner.resume() }) { Text("重试恢复") }
-            Button(onClick = { owner.cancel() }) { Text("取消下载") }
-        }
-        VideoDownloadProductPhase.CleanupRequired -> {
-            Text(state.detail ?: "下载清理未完成")
-            Button(onClick = { owner.cancel() }) { Text("取消下载") }
-        }
-        VideoDownloadProductPhase.Error -> {
-            Text(state.detail ?: "下载暂时不可用")
-            if (state.operationId != null) Button(onClick = { owner.cancel() }) { Text("取消下载") }
-        }
-        VideoDownloadProductPhase.Ambiguous -> Text(state.detail ?: "无法确定当前下载操作")
-        VideoDownloadProductPhase.Downloaded -> Text("已下载")
     }
 }
 
 @Composable
-private fun DownloadStatusText(label: String, progress: VideoDownloadProductProgress?) {
-    val suffix = when {
-        progress?.fraction != null -> " ${(progress.fraction * 100f).toInt().coerceIn(0, 100)}%"
-        progress?.bytesStored != null -> " ${formatDownloadedBytes(progress.bytesStored)}"
-        else -> ""
+private fun RemoteVideoLoadingOverlay(label: String) {
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CircularProgressIndicator(color = Color.White)
+        Spacer(Modifier.height(KcpSpacing.sm))
+        Text(label, color = Color.White.copy(alpha = .86f), style = MaterialTheme.typography.bodyMedium)
     }
-    Text(label + suffix)
 }
 
-private fun formatDownloadedBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-    bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
-    else -> "$bytes B"
+@Composable
+internal fun RemoteVideoMetadataActions(
+    video: Video,
+    isFavorite: Boolean,
+    onFavoriteToggle: () -> Unit,
+    downloadLabel: String,
+    downloadEnabled: Boolean,
+    onDownload: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier) {
+        val compact = maxWidth < 820.dp
+        val metadata: @Composable () -> Unit = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(72.dp).clip(RoundedCornerShape(KcpRadii.md))
+                        .background(KcpTheme.colors.glassStrong.copy(alpha = .78f))
+                        .semantics { contentDescription = "视频封面不可用：${video.title}" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("MV", color = KcpTheme.colors.textSecondary, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.width(KcpSpacing.md))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = video.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = KcpTheme.colors.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Spacer(Modifier.width(KcpSpacing.xs))
+                        Text(
+                            text = "MV",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = KcpTheme.colors.accent,
+                            modifier = Modifier.clip(RoundedCornerShape(KcpRadii.sm))
+                                .background(KcpTheme.colors.accentSoft)
+                                .padding(horizontal = KcpSpacing.xs, vertical = KcpSpacing.xxs),
+                        )
+                    }
+                    remoteVideoArtistLabel(video)?.let { artist ->
+                        Text(
+                            artist,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = KcpTheme.colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        val actions: @Composable () -> Unit = {
+            Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+                RemoteVideoCompactAction(
+                    label = if (isFavorite) "已收藏" else "收藏",
+                    contentDescription = if (isFavorite) "已收藏视频" else "收藏视频",
+                    graphic = LibraryIconGraphic.EmptyCollection,
+                    emphasized = isFavorite,
+                    onClick = onFavoriteToggle,
+                )
+                RemoteVideoCompactAction(
+                    label = downloadLabel,
+                    contentDescription = "下载视频",
+                    graphic = LibraryIconGraphic.Download,
+                    enabled = downloadEnabled,
+                    onClick = onDownload,
+                )
+                RemoteVideoCompactAction(
+                    label = "分享",
+                    contentDescription = "分享视频",
+                    graphic = LibraryIconGraphic.Share,
+                    onClick = onShare,
+                )
+            }
+        }
+        if (compact) {
+            Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
+                metadata()
+                actions()
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { metadata() }
+                Spacer(Modifier.width(KcpSpacing.lg))
+                actions()
+            }
+        }
+    }
 }
+
+@Composable
+private fun RemoteVideoCompactAction(
+    label: String,
+    contentDescription: String,
+    graphic: LibraryIconGraphic,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    emphasized: Boolean = false,
+) {
+    val foreground = when {
+        !enabled -> KcpTheme.colors.textSecondary.copy(alpha = .52f)
+        emphasized -> KcpTheme.colors.accent
+        else -> KcpTheme.colors.textPrimary
+    }
+    Row(
+        modifier = Modifier.height(44.dp).clip(RoundedCornerShape(KcpRadii.md))
+            .background(if (emphasized) KcpTheme.colors.accentSoft else KcpTheme.colors.glassStrong.copy(alpha = .74f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .padding(horizontal = KcpSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+    ) {
+        LibraryIcon(graphic, foreground, Modifier.size(19.dp))
+        Text(label, color = foreground, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+internal fun RemoteVideoFrameControls(
+    state: VideoPlaybackSessionState,
+    onPlay: () -> Unit,
+    onPause: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onFullscreen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        RemoteVideoPlayPauseAction(
+            state = state,
+            onPlayPause = if (state.userPlayIntent) onPause else onPlay,
+        )
+        Spacer(Modifier.width(KcpSpacing.md))
+        RemoteVideoTimeline(state, onSeek, Modifier.weight(1f), Color.White)
+        Spacer(Modifier.width(KcpSpacing.md))
+        Box(
+            Modifier.size(44.dp).clickable(role = Role.Button, onClick = onFullscreen)
+                .semantics { role = Role.Button; contentDescription = "进入全屏" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("⛶", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+        }
+    }
+}
+
+@Composable
+private fun RemoteVideoPlayPauseAction(state: VideoPlaybackSessionState, onPlayPause: () -> Unit) {
+    val enabled = state.preparedSource != null && state.failure == null && state.phase != VideoPlaybackPhase.ResolvingSource
+    val playingIntent = state.userPlayIntent
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = .24f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onPlayPause)
+            .semantics {
+                role = Role.Button
+                contentDescription = if (playingIntent) "暂停视频" else "播放视频"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        LibraryIcon(
+            if (playingIntent) LibraryIconGraphic.Pause else LibraryIconGraphic.Play,
+            Color.White.copy(alpha = if (enabled) 1f else .48f),
+            Modifier.size(26.dp),
+        )
+    }
+}
+
+@Composable
+private fun RemoteVideoTimeline(
+    state: VideoPlaybackSessionState,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier,
+    tint: Color,
+) {
+    val duration = state.video?.durationMs
+    val current = duration?.let { state.positionMs.coerceIn(0L, it) } ?: state.positionMs.coerceAtLeast(0L)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(formatRemotePlaybackTime(current), color = tint, style = MaterialTheme.typography.bodyMedium)
+        if (duration != null) {
+            Spacer(Modifier.width(KcpSpacing.sm))
+            Slider(
+                value = current.toFloat(),
+                onValueChange = { onSeek(it.toLong().coerceIn(0L, duration)) },
+                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                enabled = state.preparedSource != null && state.failure == null,
+                modifier = Modifier.weight(1f).semantics { contentDescription = "视频播放进度" },
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = KcpTheme.colors.accent,
+                    inactiveTrackColor = tint.copy(alpha = .35f),
+                ),
+            )
+            Spacer(Modifier.width(KcpSpacing.sm))
+            Text(requireNotNull(remoteVideoDurationLabel(duration)), color = tint, style = MaterialTheme.typography.bodyMedium)
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun RemoteVideoAspectSurface(owner: VideoPlaybackSessionOwner, modifier: Modifier = Modifier) {
+    BoxWithConstraints(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+        val videoAspect = remoteVideoAspectRatio(owner.state)
+        val windowAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else videoAspect
+        val surfaceModifier = if (windowAspect >= videoAspect) {
+            Modifier.fillMaxHeight().aspectRatio(videoAspect)
+        } else {
+            Modifier.fillMaxWidth().aspectRatio(videoAspect)
+        }
+        VideoPlaybackSurface(owner, surfaceModifier)
+    }
+}
+
+@Composable
+internal fun RemoteFullscreenChrome(
+    video: Video,
+    state: VideoPlaybackSessionState,
+    isFavorite: Boolean,
+    onBack: () -> Unit,
+    onFavoriteToggle: () -> Unit,
+    onPlayPause: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onQualitySelected: (VideoRendition) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val playbackActionEnabled =
+        state.preparedSource != null && state.failure == null && state.phase != VideoPlaybackPhase.ResolvingSource
+    Box(modifier) {
+        Box(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .72f), Color.Transparent))),
+        )
+        Row(
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(KcpSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RemoteFullscreenCircleAction(LibraryIconGraphic.Back, "退出全屏", onBack)
+            Spacer(Modifier.width(KcpSpacing.sm))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    video.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                remoteVideoArtistLabel(video)?.let { artist ->
+                    Text(
+                        artist,
+                        color = Color.White.copy(alpha = .78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(KcpSpacing.sm))
+            RemoteFullscreenCircleAction(
+                graphic = LibraryIconGraphic.EmptyCollection,
+                contentDescription = if (isFavorite) "已收藏视频" else "收藏视频",
+                onClick = onFavoriteToggle,
+                selected = isFavorite,
+            )
+            Spacer(Modifier.width(KcpSpacing.sm))
+            RemoteVideoQualityControl(
+                renditions = state.availableRenditions,
+                selectedRendition = state.selectedRendition,
+                onQualitySelected = onQualitySelected,
+            )
+        }
+        Box(
+            Modifier.align(Alignment.Center).size(96.dp).clip(CircleShape)
+                .background(Color.Black.copy(alpha = .28f))
+                .clickable(enabled = playbackActionEnabled, role = Role.Button, onClick = onPlayPause)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = if (state.userPlayIntent) "暂停视频" else "播放视频"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            LibraryIcon(
+                if (state.userPlayIntent) LibraryIconGraphic.Pause else LibraryIconGraphic.Play,
+                Color.White.copy(alpha = if (playbackActionEnabled) 1f else .48f),
+                Modifier.size(42.dp),
+            )
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(128.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .78f)))),
+        )
+        RemoteVideoTimeline(
+            state = state,
+            onSeek = onSeek,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .padding(horizontal = KcpSpacing.xxl, vertical = KcpSpacing.lg),
+            tint = Color.White,
+        )
+        if (state.phase == VideoPlaybackPhase.Buffering || state.phase == VideoPlaybackPhase.ResolvingSource) {
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(top = 148.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                CircularProgressIndicator(color = Color.White)
+                Spacer(Modifier.height(KcpSpacing.xs))
+                Text(
+                    if (state.phase == VideoPlaybackPhase.Buffering) "缓冲中…" else "正在加载视频…",
+                    color = Color.White.copy(alpha = .86f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        state.failure?.let { failure ->
+            Text(
+                remoteVideoFailureLabel(failure),
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center).padding(top = 144.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemoteFullscreenCircleAction(
+    graphic: LibraryIconGraphic,
+    contentDescription: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+) {
+    Box(
+        Modifier.size(48.dp).clip(CircleShape)
+            .background(if (selected) KcpTheme.colors.accent.copy(alpha = .32f) else Color.White.copy(alpha = .12f))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { role = Role.Button; this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        LibraryIcon(graphic, Color.White, Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun RemoteVideoQualityControl(
+    renditions: List<VideoRendition>,
+    selectedRendition: VideoRendition?,
+    onQualitySelected: (VideoRendition) -> Unit,
+) {
+    val meaningful = renditions.mapNotNull { rendition ->
+        remoteVideoRenditionLabel(rendition)?.let { label -> rendition to label }
+    }
+    if (meaningful.isEmpty()) return
+    val selected = meaningful.firstOrNull { it.first == selectedRendition } ?: meaningful.first()
+    var expanded by remember(renditions, selectedRendition) { mutableStateOf(false) }
+    Box {
+        val selectable = meaningful.size > 1
+        Box(
+            Modifier.height(40.dp).clip(RoundedCornerShape(KcpRadii.md))
+                .background(Color.White.copy(alpha = .12f))
+                .clickable(enabled = selectable, role = Role.Button) { expanded = true }
+                .padding(horizontal = KcpSpacing.sm),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(selected.second, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+        }
+        DropdownMenu(expanded = expanded && selectable, onDismissRequest = { expanded = false }) {
+            meaningful.forEach { (rendition, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    onClick = {
+                        expanded = false
+                        onQualitySelected(rendition)
+                    },
+                )
+            }
+        }
+    }
+}
+
+internal fun remoteVideoArtistLabel(video: Video): String? =
+    video.artistDisplayNames.filter(String::isNotBlank).joinToString(" / ").ifBlank {
+        video.artistRefs.map { it.name }.filter(String::isNotBlank).joinToString(" / ")
+    }.takeIf(String::isNotBlank)
+
+internal fun remoteVideoDurationLabel(durationMs: Long?): String? =
+    durationMs?.coerceAtLeast(0L)?.let(::formatRemotePlaybackTime)
+
+internal fun remoteVideoRenditionLabel(rendition: VideoRendition): String? = when {
+    rendition.height != null && rendition.height > 0 -> "${rendition.height}P"
+    !rendition.providerTier.isNullOrBlank() -> rendition.providerTier
+    else -> null
+}
+
+internal fun shouldAutoHideRemoteVideoControls(phase: VideoPlaybackPhase, userPlayIntent: Boolean): Boolean =
+    phase == VideoPlaybackPhase.Playing && userPlayIntent
+
+private fun formatRemotePlaybackTime(positionMs: Long): String {
+    val totalSeconds = positionMs.coerceAtLeast(0L) / 1_000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
+}
+
+private fun remoteVideoAspectRatio(state: VideoPlaybackSessionState): Float {
+    val rendition = state.selectedRendition
+    val width = rendition?.width?.takeIf { it > 0 }
+    val height = rendition?.height?.takeIf { it > 0 }
+    return if (width != null && height != null) width.toFloat() / height.toFloat() else REMOTE_VIDEO_ASPECT_RATIO
+}
+
+internal fun remoteVideoFailureLabel(failure: VideoPlaybackFailure): String = when (failure) {
+    is VideoPlaybackFailure.SourceResolution -> "视频源暂时不可用。"
+    is VideoPlaybackFailure.PlayerFailure -> "视频播放失败。"
+    is VideoPlaybackFailure.Downloaded -> "已下载视频播放失败。"
+    VideoPlaybackFailure.NoSupportedRendition -> "没有可播放的视频清晰度。"
+    VideoPlaybackFailure.TransportPolicyRejected -> "视频源未通过播放安全检查。"
+}
+
+private data class CompactDownloadAction(val label: String, val enabled: Boolean)
+
+private fun compactDownloadAction(phase: VideoDownloadProductPhase): CompactDownloadAction = when (phase) {
+    VideoDownloadProductPhase.Available -> CompactDownloadAction("下载", true)
+    VideoDownloadProductPhase.ChoosingRendition -> CompactDownloadAction("选择清晰度", false)
+    VideoDownloadProductPhase.Downloaded -> CompactDownloadAction("已下载", false)
+    VideoDownloadProductPhase.Ready,
+    VideoDownloadProductPhase.Resolving,
+    VideoDownloadProductPhase.Downloading,
+    VideoDownloadProductPhase.ResumeScheduled,
+    -> CompactDownloadAction("下载中", false)
+    VideoDownloadProductPhase.Paused -> CompactDownloadAction("已暂停", false)
+    VideoDownloadProductPhase.Unavailable -> CompactDownloadAction("不可下载", false)
+    VideoDownloadProductPhase.StartRejected,
+    VideoDownloadProductPhase.ResumeRejected,
+    VideoDownloadProductPhase.CleanupRequired,
+    VideoDownloadProductPhase.Error,
+    VideoDownloadProductPhase.Ambiguous,
+    -> CompactDownloadAction("下载不可用", false)
+}
+
+private const val REMOTE_VIDEO_ASPECT_RATIO = 16f / 9f
+private const val FULLSCREEN_CONTROLS_AUTO_HIDE_MS = 2_800L
 
 @Composable
 internal fun VideoPlaybackControls(owner: VideoPlaybackSessionOwner) {

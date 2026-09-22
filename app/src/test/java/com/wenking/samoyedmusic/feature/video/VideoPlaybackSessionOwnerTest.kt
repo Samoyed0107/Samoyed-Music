@@ -85,6 +85,42 @@ class VideoPlaybackSessionOwnerTest {
     }
 
     @Test
+    fun bufferingPreservesPlayIntentPositionAndPreparedGenerationWithoutReprepare() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine) {}
+        val video = video()
+
+        owner.open(video, listOf(rendition(video.remoteRef)), autoPlay = true)
+        yield()
+        assertEquals(1, engine.prepareCount)
+
+        engine.emitPlaybackStateChangedForPrepared(
+            index = 0,
+            isPlaying = false,
+            isBuffering = true,
+            positionMs = 37_000L,
+        )
+
+        assertEquals(VideoPlaybackPhase.Buffering, owner.state.phase)
+        assertTrue(owner.state.userPlayIntent)
+        assertEquals(37_000L, owner.state.positionMs)
+        assertEquals(1, engine.prepareCount)
+
+        engine.emitPlaybackChangedForPrepared(index = 0, isPlaying = false, positionMs = 37_000L)
+        assertEquals(VideoPlaybackPhase.Buffering, owner.state.phase)
+
+        engine.emitPlaybackStateChangedForPrepared(
+            index = 0,
+            isPlaying = false,
+            isBuffering = false,
+            positionMs = 37_000L,
+        )
+        assertEquals(VideoPlaybackPhase.Ready, owner.state.phase)
+        assertTrue(owner.state.userPlayIntent)
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
     fun videoPlayPausesAudioButPauseAndExitNeverRequestResumeOrQueueMutation() = runBlocking {
         val engine = FakeEngine()
         var audioPauseRequests = 0
@@ -834,6 +870,22 @@ class VideoPlaybackSessionOwnerTest {
         fun emitPlaybackChangedForPrepared(index: Int, isPlaying: Boolean, positionMs: Long) {
             require(index in preparedVideoRefs.indices)
             emitPlaybackChanged(preparedGenerations[index], isPlaying, positionMs)
+        }
+
+        fun emitPlaybackStateChangedForPrepared(
+            index: Int,
+            isPlaying: Boolean,
+            isBuffering: Boolean,
+            positionMs: Long,
+        ) {
+            require(index in preparedVideoRefs.indices)
+            currentPositionMs = positionMs
+            listener?.onPlaybackStateChanged(
+                preparedGenerations[index],
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                positionMs = positionMs,
+            )
         }
 
         fun emitPlayerErrorForPrepared(index: Int, message: String) {

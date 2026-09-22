@@ -42,6 +42,9 @@ import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.model.Video
+import com.wenking.samoyedmusic.core.sharing.launchSystemShare
+import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
@@ -128,6 +131,7 @@ import com.wenking.samoyedmusic.feature.video.VideoPlaybackSessionOwner
 import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import com.wenking.samoyedmusic.feature.video.parseDownloadedVideoOperationId
 import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
+import com.wenking.samoyedmusic.feature.video.remoteVideoArtistLabel
 import com.wenking.samoyedmusic.feature.video.download.AtomicFileVideoDownloadRepository
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductOwner
 import com.wenking.samoyedmusic.feature.video.download.data.mediastore.MediaStoreVideoDownloadAssetInspector
@@ -1118,6 +1122,7 @@ fun KcpNavHost(
                     videoRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.videoRefArgument),
                     relationSongRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.relationSongRefArgument),
                 )
+                val remoteVideo = videoOwner.state.video?.takeIf { it.remoteRef == request?.videoRef }
                 RemoteSingleVideoPlaybackScreen(
                     request = request,
                     owner = videoOwner,
@@ -1126,6 +1131,13 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     onFullscreen = {
                         navController.navigate(AppDestination.RemoteFullscreenVideoPlayback.route)
+                    },
+                    isFavorite = remoteVideo?.let { favoriteState.isVideoFavorite(it) } == true,
+                    onFavoriteToggle = { remoteVideo?.let { favoriteState.toggleVideo(it) } },
+                    onShare = {
+                        remoteVideo?.let { video ->
+                            context.launchSystemShare(remoteVideoSharePayload(video))
+                        }
                     },
                     onVideoDownloadScheduled = requestVideoDownloadNotificationPermission,
                 )
@@ -1144,19 +1156,12 @@ fun KcpNavHost(
                     viewModelStoreOwner = parentEntry,
                     factory = ownerFactory,
                 )
-                val relationRepository = remember(parentEntry) { defaultVideoRelationRepository() }
-                val downloadOwnerFactory = remember(parentEntry, context.applicationContext, relationRepository) {
-                    VideoDownloadProductOwner.productionFactory(context.applicationContext, relationRepository)
-                }
-                val downloadOwner: VideoDownloadProductOwner = viewModel(
-                    viewModelStoreOwner = parentEntry,
-                    factory = downloadOwnerFactory,
-                )
+                val remoteVideo = videoOwner.state.video
                 RemoteFullscreenVideoPlaybackScreen(
                     owner = videoOwner,
-                    downloadOwner = downloadOwner,
                     onBack = navController::navigateUp,
-                    onVideoDownloadScheduled = requestVideoDownloadNotificationPermission,
+                    isFavorite = remoteVideo?.let { favoriteState.isVideoFavorite(it) } == true,
+                    onFavoriteToggle = { remoteVideo?.let { favoriteState.toggleVideo(it) } },
                 )
             }
         }
@@ -1451,3 +1456,9 @@ fun NavHostController.navigateToTopLevel(destination: AppDestination) {
         restoreState = true
     }
 }
+
+internal fun remoteVideoSharePayload(video: Video) = textSharePayload(
+    title = video.title,
+    creator = remoteVideoArtistLabel(video).orEmpty(),
+    chooserTitle = "分享视频",
+)
