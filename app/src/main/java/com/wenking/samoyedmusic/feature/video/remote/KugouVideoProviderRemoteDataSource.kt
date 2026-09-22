@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.SongVideoRelation
+import com.wenking.samoyedmusic.core.model.SongVideoRelationIdentity
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
@@ -39,6 +40,7 @@ internal class KugouVideoRelationResponseParser {
         val relations = linkedMapOf<RemoteCatalogRef, List<SongVideoRelation>>()
         val renditions = linkedMapOf<RemoteCatalogRef, MutableList<VideoRendition>>()
         val videos = linkedMapOf<RemoteCatalogRef, Video>()
+        val rawArtworkByRelation = linkedMapOf<SongVideoRelationIdentity, String>()
         requestedSongs.forEachIndexed { songIndex, songRef ->
             val slot = data.getOrNull(songIndex)
             val entries = slot?.takeIf(JsonElement::isJsonArray)?.asJsonArray ?: JsonArray()
@@ -50,12 +52,16 @@ internal class KugouVideoRelationResponseParser {
                 val recommendation = item.booleanFlagOrNull("is_recommend")
                 val existingRelation = relationsByVideo[videoRef]
                 relationsByVideo[videoRef] = if (existingRelation == null) {
-                    SongVideoRelation(
+                    val relation = SongVideoRelation(
                         songRef = songRef,
                         videoRef = videoRef,
                         isRecommend = recommendation,
                         providerOrder = providerOrder,
                     )
+                    item.stringOrNull("hdpic")?.let { hdpic ->
+                        rawArtworkByRelation[relation.identity] = hdpic
+                    }
+                    relation
                 } else {
                     existingRelation.copy(
                         isRecommend = mergeRecommendationTruth(existingRelation.isRecommend, recommendation),
@@ -83,6 +89,7 @@ internal class KugouVideoRelationResponseParser {
                 relationsBySong = relations,
                 renditionsByVideo = renditions.mapValues { (_, values) -> values.distinct() },
                 videosByRef = videos,
+                rawArtworkByRelation = rawArtworkByRelation,
             ),
         )
     }

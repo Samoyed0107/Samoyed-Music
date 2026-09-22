@@ -30,20 +30,21 @@ class SearchResultsVideosBehaviorTest {
 
     @Test
     @Config(qualifiers = "w1200dp-h1600dp")
-    fun multipleResultsRenderAsIndependentFourThreeGridCardsWithRealMetadata() {
+    fun multipleResultsRenderAsIndependentFourThreeGridCardsWithRelationAuthorizedArtworkAndRealMetadata() {
         val resultA = result(
             id = "video-a",
             title = "西西里",
             artist = "周杰伦",
             durationMs = 233_000L,
-            artworkToken = "https://imge.kugou.com/stdmusic/400/video-a.jpg",
+            artworkToken = "raw-search-pic-a",
+            relationArtworkUrl = "https://imge.kugou.com/stdmusic/400/video-a.jpg",
         )
         val resultB = result(
             id = "video-b",
             title = "海阔天空",
             artist = "Beyond",
             durationMs = 329_000L,
-            artworkToken = null,
+            artworkToken = "https://imge.kugou.com/stdmusic/400/raw-search-pic-b.jpg",
         )
 
         render(listOf(resultA, resultB))
@@ -101,20 +102,22 @@ class SearchResultsVideosBehaviorTest {
     }
 
     @Test
-    fun providerRelativeAndMalformedAbsoluteLookingArtworkUseTruthfulFallback() {
+    fun providerRelativeAndMalformedRelationArtworkUseTruthfulFallback() {
         val relativeResult = result(
             id = "video-relative-artwork",
             title = "相对封面不可用",
             artist = "真实歌手",
             durationMs = 61_000L,
-            artworkToken = "cover.jpg",
+            artworkToken = "https://imge.kugou.com/stdmusic/400/raw-relative.jpg",
+            relationArtworkUrl = "cover.jpg",
         )
         val malformedResult = result(
             id = "video-malformed-artwork",
             title = "畸形封面不可用",
             artist = "真实歌手",
             durationMs = 62_000L,
-            artworkToken = "https://",
+            artworkToken = "https://imge.kugou.com/stdmusic/400/raw-malformed.jpg",
+            relationArtworkUrl = "https://",
         )
 
         render(listOf(relativeResult, malformedResult))
@@ -129,19 +132,35 @@ class SearchResultsVideosBehaviorTest {
     }
 
     @Test
-    fun artworkTokenUsesExistingKugouPresentationNormalization_withoutFabricatingRelativeUrl() {
+    fun relationArtworkRequiresUsableHttpUrlAndLoadFailureFallsBack() {
         assertEquals(
             "https://imge.kugou.com/stdmusic/400/video.jpg",
-            searchVideoArtworkModel("http://imge.kugou.com/stdmusic/{size}/video.jpg"),
-        )
-        assertEquals(
-            "https://imge.kugou.com/stdmusic/400/video.jpg",
-            searchVideoArtworkModel("https://imge.kugou.com/stdmusic/{size}/video.jpg"),
+            searchVideoArtworkModel(" https://imge.kugou.com/stdmusic/400/video.jpg "),
         )
         assertNull(searchVideoArtworkModel("cover.jpg"))
         assertNull(searchVideoArtworkModel("https://"))
         assertNull(searchVideoArtworkModel("https://[malformed"))
         assertNull(searchVideoArtworkModel(null))
+        assertNull(searchVideoArtworkModel("https://imge.kugou.com/stdmusic/400/video.jpg", loadFailed = true))
+    }
+
+    @Test
+    fun rawSearchArtworkTokenAloneIsNotDisplayAuthority() {
+        val result = result(
+            id = "raw-only",
+            title = "仅原始 Pic",
+            artist = "真实歌手",
+            durationMs = 63_000L,
+            artworkToken = "https://imge.kugou.com/stdmusic/400/raw-only.jpg",
+            relationArtworkUrl = null,
+        )
+
+        render(listOf(result))
+
+        composeRule
+            .onNodeWithContentDescription("视频封面不可用：仅原始 Pic", useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText("暂无封面", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -184,6 +203,7 @@ class SearchResultsVideosBehaviorTest {
         artist: String,
         durationMs: Long,
         artworkToken: String?,
+        relationArtworkUrl: String? = null,
     ): SearchVideoResult {
         val videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, id)
         val artistRef = ArtistRef(
@@ -201,6 +221,7 @@ class SearchResultsVideosBehaviorTest {
             relatedSongRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-$id"),
             artworkToken = artworkToken,
             searchMvHash = "hash-$id",
+            relationArtworkUrl = relationArtworkUrl,
         )
     }
 }

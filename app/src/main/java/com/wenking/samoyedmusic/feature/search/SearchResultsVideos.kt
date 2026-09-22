@@ -19,6 +19,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,7 +38,6 @@ import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.feature.search.remote.normalizeKugouArtwork
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
@@ -104,7 +107,8 @@ private fun SearchVideoCard(
     modifier: Modifier = Modifier,
 ) {
     val video = result.video
-    val artworkModel = searchVideoArtworkModel(result.artworkToken)
+    var artworkLoadFailed by remember(result.relationArtworkUrl) { mutableStateOf(false) }
+    val artworkModel = searchVideoArtworkModel(result.relationArtworkUrl, artworkLoadFailed)
     val artistDisplay = video.artistDisplayNames.takeIf(List<String>::isNotEmpty)?.joinToString("、")
 
     Column(
@@ -137,6 +141,7 @@ private fun SearchVideoCard(
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
+                    onError = { artworkLoadFailed = true },
                 )
             } else {
                 Text(
@@ -196,9 +201,13 @@ private fun SearchVideoCard(
     }
 }
 
-internal fun searchVideoArtworkModel(artworkToken: String?): String? {
-    val normalized = normalizeKugouArtwork(artworkToken) ?: return null
-    return normalized.takeIf { candidate -> candidate.toHttpUrlOrNull() != null }
+internal fun searchVideoArtworkModel(
+    relationArtworkUrl: String?,
+    loadFailed: Boolean = false,
+): String? {
+    if (loadFailed) return null
+    val candidate = relationArtworkUrl?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return candidate.takeIf { it.toHttpUrlOrNull() != null }
 }
 
 @Composable

@@ -24,10 +24,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -35,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -54,6 +60,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 internal fun SearchResultTabs(
@@ -336,10 +343,7 @@ private fun SearchSongRow(
         onOverflow = onOverflow,
         onMv = onMv,
         artwork = {
-            SearchResultArtwork(
-                identity = result.artworkIdentity,
-                modifier = Modifier.size(LibraryDensity.songArtworkSize),
-            )
+            SearchSongArtwork(result)
         },
         metadata = {
             SearchArtistMetadataCell(
@@ -360,6 +364,37 @@ private fun SearchSongRow(
             LibraryMetadataCell(formatSearchDuration(result.song.durationMs), Modifier.weight(0.72f))
         },
     )
+}
+
+@Composable
+private fun SearchSongArtwork(result: SearchSongResult) {
+    var artworkLoadFailed by remember(result.song.artworkUrl) { mutableStateOf(false) }
+    val artworkModel = searchSongArtworkModel(result.song.artworkUrl, artworkLoadFailed)
+    if (artworkModel != null) {
+        AsyncImage(
+            model = artworkModel,
+            contentDescription = null,
+            modifier = Modifier
+                .size(LibraryDensity.songArtworkSize)
+                .clip(RoundedCornerShape(9.dp)),
+            contentScale = ContentScale.Crop,
+            onError = { artworkLoadFailed = true },
+        )
+    } else {
+        SearchResultArtwork(
+            identity = result.artworkIdentity,
+            modifier = Modifier.size(LibraryDensity.songArtworkSize),
+        )
+    }
+}
+
+internal fun searchSongArtworkModel(
+    artworkUrl: String?,
+    loadFailed: Boolean = false,
+): String? {
+    if (loadFailed) return null
+    val candidate = artworkUrl?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return candidate.takeIf { it.toHttpUrlOrNull() != null }
 }
 
 @Composable

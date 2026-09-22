@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.video
 
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.SongVideoRelation
+import com.wenking.samoyedmusic.core.model.SongVideoRelationIdentity
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
@@ -13,8 +14,12 @@ data class VideoRelationBatch(
     val relationsBySong: Map<RemoteCatalogRef, List<SongVideoRelation>>,
     val renditionsByVideo: Map<RemoteCatalogRef, List<VideoRendition>>,
     val videosByRef: Map<RemoteCatalogRef, Video> = emptyMap(),
+    /** Raw provider artwork evidence keyed by exact Song+Video relation identity. */
+    val rawArtworkByRelation: Map<SongVideoRelationIdentity, String> = emptyMap(),
 ) {
     fun relationsFor(songRef: RemoteCatalogRef): List<SongVideoRelation> = relationsBySong[songRef].orEmpty()
+
+    fun rawArtworkFor(relation: SongVideoRelation): String? = rawArtworkByRelation[relation.identity]
 
     /** Full provider evidence for consumers that own semantic reconciliation. */
     fun renditionCandidatesFor(videoRef: RemoteCatalogRef): List<VideoRendition> =

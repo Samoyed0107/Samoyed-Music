@@ -6,9 +6,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.KugouVideoRelationRequestFactory
 import com.wenking.samoyedmusic.feature.video.VideoRelationBatch
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRenditionOptions
+import kotlinx.coroutines.runBlocking
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -34,6 +36,64 @@ class KugouVideoRelationRemoteDataSourceTest {
         assertTrue(body.contains("\"album_audio_id\":\"433157310\""))
         assertTrue(body.contains("\"fields\":\"h264,h265\""))
         assertTrue(request.url.queryParameter("signature")?.isNotBlank() == true)
+    }
+
+    @Test
+    fun multipleSongRefsRemainOneProviderRequest() = runBlocking {
+        var requestCount = 0
+        var requestBody = ""
+        val dataSource = KugouVideoRelationRemoteDataSource(
+            requestFactory = KugouVideoRelationRequestFactory(
+                context = KugouAnonymousContext(mid = "123"),
+                clockSeconds = { 1_760_000_000L },
+            ),
+            executeRequest = { request ->
+                requestCount += 1
+                requestBody = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
+                RemoteDataResult.Success(
+                    KugouHttpResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":[[],[]]}""",
+                    ),
+                )
+            },
+        )
+
+        val result = dataSource.loadRelations(listOf(songA, songB))
+
+        assertTrue(result is RemoteDataResult.Success)
+        assertEquals(1, requestCount)
+        assertTrue(requestBody.contains("\"album_audio_id\":\"855700298\""))
+        assertTrue(requestBody.contains("\"album_audio_id\":\"433157310\""))
+    }
+
+    @Test
+    fun parserKeepsRawHdpicBoundToExactSongAndVideoRelationWithoutChangingIdentityOrRenditions() {
+        val body = """{"status":1,"error_code":0,"data":[[{"video_id":17737761,"hdpic":"http://imge.kugou.com/stdmusic/{size}/song-a.jpg","h264":{"hd_hash":"HASH-A"}},{"video_id":99,"h264":{"ld_hash":"HASH-MISSING-ART"}}],[{"video_id":17737761,"hdpic":"https://imge.kugou.com/stdmusic/{size}/song-b.jpg","h264":{"hd_hash":"HASH-B"}}]]}"""
+
+        val result = KugouVideoRelationResponseParser().parse(body, listOf(songA, songB)) as RemoteDataResult.Success<VideoRelationBatch>
+        val relationA = result.value.relationsFor(songA).first { it.videoRef.nativeId == "17737761" }
+        val relationMissing = result.value.relationsFor(songA).first { it.videoRef.nativeId == "99" }
+        val relationB = result.value.relationsFor(songB).single()
+
+        assertEquals(relationA.videoRef, relationB.videoRef)
+        assertEquals("http://imge.kugou.com/stdmusic/{size}/song-a.jpg", result.value.rawArtworkFor(relationA))
+        assertEquals("https://imge.kugou.com/stdmusic/{size}/song-b.jpg", result.value.rawArtworkFor(relationB))
+        assertNull(result.value.rawArtworkFor(relationMissing))
+        assertEquals(setOf("HASH-A", "HASH-B"), result.value.renditionsFor(relationA.videoRef).mapNotNull { it.providerHash }.toSet())
+        assertEquals(listOf("HASH-MISSING-ART"), result.value.renditionsFor(relationMissing.videoRef).mapNotNull { it.providerHash })
+    }
+
+    @Test
+    fun duplicateCanonicalRelationKeepsArtworkFromItsFirstProviderRowOnly() {
+        val body = """{"status":1,"error_code":0,"data":[[{"video_id":17737761,"hdpic":"https://imge.kugou.com/stdmusic/{size}/first.jpg","h264":{"hd_hash":"HASH-A"}},{"video_id":17737761,"hdpic":"https://imge.kugou.com/stdmusic/{size}/later.jpg","h264":{"ld_hash":"HASH-B"}}]]}"""
+
+        val result = KugouVideoRelationResponseParser().parse(body, listOf(songA)) as RemoteDataResult.Success<VideoRelationBatch>
+        val relation = result.value.relationsFor(songA).single()
+
+        assertEquals(0, relation.providerOrder)
+        assertEquals("https://imge.kugou.com/stdmusic/{size}/first.jpg", result.value.rawArtworkFor(relation))
+        assertEquals(setOf("HASH-A", "HASH-B"), result.value.renditionsFor(relation.videoRef).mapNotNull { it.providerHash }.toSet())
     }
 
     @Test

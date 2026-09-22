@@ -8,9 +8,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.feature.search.remote.normalizeKugouArtwork
+import com.wenking.samoyedmusic.feature.video.VideoRelationBatch
+import com.wenking.samoyedmusic.feature.video.VideoRelationRepository
+import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 sealed interface SearchVideoRemoteState {
     val query: String?
@@ -25,6 +30,7 @@ sealed interface SearchVideoRemoteState {
 @Stable
 class SearchVideoStateOwner(
     private val repository: SearchVideoRepository = defaultSearchVideoRepository(),
+    private val videoRelationRepository: VideoRelationRepository = defaultVideoRelationRepository(),
     private val requestScope: CoroutineScope? = null,
 ) : ViewModel() {
     private val generation = AtomicLong(0L)
@@ -62,14 +68,47 @@ class SearchVideoStateOwner(
         (requestScope ?: viewModelScope).launch {
             val result = repository.searchVideos(normalized)
             if (generation.get() != requestGeneration || acceptedQuery != normalized) return@launch
-            state = when (result) {
-                is RemoteDataResult.Failure -> SearchVideoRemoteState.Error(normalized, result.error)
-                is RemoteDataResult.Success -> if (result.value.videos.isEmpty()) {
-                    SearchVideoRemoteState.Empty(normalized)
-                } else {
-                    SearchVideoRemoteState.Content(normalized, result.value)
+            when (result) {
+                is RemoteDataResult.Failure -> {
+                    state = SearchVideoRemoteState.Error(normalized, result.error)
+                }
+                is RemoteDataResult.Success -> {
+                    val searchResults = result.value
+                    if (searchResults.videos.isEmpty()) {
+                        state = SearchVideoRemoteState.Empty(normalized)
+                        return@launch
+                    }
+
+                    state = SearchVideoRemoteState.Content(normalized, searchResults)
+                    val relatedSongRefs = searchResults.videos
+                        .mapNotNull { searchResult -> searchResult.relatedSongRef }
+                        .distinct()
+                    if (relatedSongRefs.isEmpty()) return@launch
+
+                    val relationResult = videoRelationRepository.loadRelations(relatedSongRefs)
+                    if (generation.get() != requestGeneration || acceptedQuery != normalized) return@launch
+                    if (relationResult is RemoteDataResult.Success) {
+                        state = SearchVideoRemoteState.Content(
+                            query = normalized,
+                            results = searchResults.copy(
+                                videos = searchResults.videos.map { searchResult ->
+                                    searchResult.withRelationArtwork(relationResult.value)
+                                },
+                            ),
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private fun SearchVideoResult.withRelationArtwork(batch: VideoRelationBatch): SearchVideoResult {
+    val songRef = relatedSongRef ?: return copy(relationArtworkUrl = null)
+    val relation = batch.relationsFor(songRef)
+        .firstOrNull { candidate -> candidate.videoRef == video.remoteRef }
+        ?: return copy(relationArtworkUrl = null)
+    val normalized = normalizeKugouArtwork(batch.rawArtworkFor(relation))
+    val usableArtwork = normalized?.takeIf { candidate -> candidate.toHttpUrlOrNull() != null }
+    return copy(relationArtworkUrl = usableArtwork)
 }
