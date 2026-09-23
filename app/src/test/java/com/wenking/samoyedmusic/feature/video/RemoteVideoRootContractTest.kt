@@ -86,31 +86,46 @@ class RemoteVideoRootContractTest {
     }
 
     @Test
-    fun activityStopPolicyIgnoresPauseAndNeverAutoResumes() {
-        var pauses = 0
+    fun activityLifecyclePolicyHandlesOnlyStartAndStop() {
+        var suspends = 0
+        var resumes = 0
         val lifecycleOwner = object : LifecycleOwner {
             override val lifecycle: Lifecycle
                 get() = error("The observer must react only to the delivered Activity event.")
         }
-        val observer = remoteVideoActivityLifecycleObserver { pauses += 1 }
+        val observer = remoteVideoActivityLifecycleObserver(
+            onStop = { suspends += 1 },
+            onStart = { resumes += 1 },
+        )
 
         observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_PAUSE)
-        assertEquals(0, pauses)
+        assertEquals(0, suspends)
+        assertEquals(0, resumes)
 
         observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_STOP)
-        assertEquals(1, pauses)
+        assertEquals(1, suspends)
+        assertEquals(0, resumes)
 
         observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_START)
         observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_RESUME)
-        assertEquals(1, pauses)
+        assertEquals(1, suspends)
+        assertEquals(1, resumes)
     }
 
     @Test
-    fun remoteGraphBindsHostingActivityStopToGraphScopedOwnerPause() {
+    fun remoteGraphBindsHostingActivityLifecycleToGraphScopedOwner() {
         val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
         assertTrue(nav.contains("RemoteVideoActivityStopPolicy(videoOwner)"))
-        assertTrue(nav.contains("remoteVideoActivityLifecycleObserver(owner::pause)"))
+        assertTrue(nav.contains("onStop = owner::suspendForLifecycle"))
+        assertTrue(nav.contains("onStart = owner::resumeFromLifecycle"))
         assertTrue(nav.contains("activity.lifecycle.addObserver(observer)"))
         assertTrue(nav.contains("activity.lifecycle.removeObserver(observer)"))
+        val policy = nav.substringAfter("private fun RemoteVideoActivityStopPolicy")
+            .substringBefore("private fun Context.findActivity")
+        assertTrue(policy.contains("as? LifecycleOwner"))
+        assertTrue(!policy.contains(" as LifecycleOwner"))
+        assertEquals(1, policy.split("activity.lifecycle.addObserver(observer)").size - 1)
+        assertEquals(1, policy.split("activity.lifecycle.removeObserver(observer)").size - 1)
+        assertTrue(!policy.contains("entry.lifecycle"))
     }
 }

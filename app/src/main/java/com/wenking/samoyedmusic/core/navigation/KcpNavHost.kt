@@ -1396,9 +1396,16 @@ private fun List<Song>.asRemotePlaybackEntries(
     )
 }
 
-internal fun remoteVideoActivityLifecycleObserver(onStop: () -> Unit): LifecycleEventObserver =
+internal fun remoteVideoActivityLifecycleObserver(
+    onStop: () -> Unit,
+    onStart: () -> Unit,
+): LifecycleEventObserver =
     LifecycleEventObserver { _, event ->
-        if (event == Lifecycle.Event.ON_STOP) onStop()
+        when (event) {
+            Lifecycle.Event.ON_STOP -> onStop()
+            Lifecycle.Event.ON_START -> onStart()
+            else -> Unit
+        }
     }
 
 @Composable
@@ -1406,7 +1413,10 @@ private fun RemoteVideoActivityStopPolicy(owner: VideoPlaybackSessionOwner) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() } as? LifecycleOwner ?: return
     DisposableEffect(activity, owner) {
-        val observer = remoteVideoActivityLifecycleObserver(owner::pause)
+        val observer = remoteVideoActivityLifecycleObserver(
+            onStop = owner::suspendForLifecycle,
+            onStart = owner::resumeFromLifecycle,
+        )
         activity.lifecycle.addObserver(observer)
         onDispose { activity.lifecycle.removeObserver(observer) }
     }

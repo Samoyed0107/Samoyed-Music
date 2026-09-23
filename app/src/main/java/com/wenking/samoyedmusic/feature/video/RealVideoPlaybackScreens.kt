@@ -552,7 +552,7 @@ internal fun RemoteVideoFrameControls(
 
 @Composable
 private fun RemoteVideoPlayPauseAction(state: VideoPlaybackSessionState, onPlayPause: () -> Unit) {
-    val enabled = state.preparedSource != null && state.failure == null && state.phase != VideoPlaybackPhase.ResolvingSource
+    val enabled = isRemoteVideoTransportActionEnabled(state)
     val playingIntent = state.userPlayIntent
     Box(
         Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = .24f))
@@ -776,8 +776,7 @@ internal fun RemoteFullscreenChrome(
     onTimelineInteractionActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val playbackActionEnabled =
-        state.preparedSource != null && state.failure == null && state.phase != VideoPlaybackPhase.ResolvingSource
+    val playbackActionEnabled = isRemoteVideoTransportActionEnabled(state)
     Box(modifier) {
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
@@ -946,6 +945,12 @@ internal fun remoteVideoRenditionLabel(rendition: VideoRendition): String? = whe
     !rendition.providerTier.isNullOrBlank() -> rendition.providerTier
     else -> null
 }
+
+internal fun isRemoteVideoTransportActionEnabled(state: VideoPlaybackSessionState): Boolean =
+    state.preparedSource != null &&
+        state.failure == null &&
+        state.phase != VideoPlaybackPhase.ResolvingSource &&
+        state.phase != VideoPlaybackPhase.Ended
 
 internal fun shouldAutoHideRemoteVideoControls(phase: VideoPlaybackPhase, userPlayIntent: Boolean): Boolean =
     phase == VideoPlaybackPhase.Playing && userPlayIntent

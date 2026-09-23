@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -273,6 +275,49 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
     }
 
     @Test
+    fun p5EndedPlayIsDisabledWhilePausedPlayRemainsActionable() {
+        val video = video(durationMs = 120_000L)
+        val selected = rendition(video.remoteRef, 720, "hash-ended-p5")
+        val prepared = VideoPlaybackPreparedSource.Remote(
+            ResolvedVideoSource(
+                videoRef = video.remoteRef,
+                rendition = selected,
+                primaryUrl = "https://example.invalid/video.mp4",
+                backupUrls = emptyList(),
+                expectedFileSize = null,
+                containerFamily = "mp4",
+            ),
+        )
+        var phase by mutableStateOf(VideoPlaybackPhase.Ended)
+        var play = 0
+        composeRule.setContent {
+            RemoteVideoFrameControls(
+                state = VideoPlaybackSessionState(
+                    video = video,
+                    availableRenditions = listOf(selected),
+                    selectedRendition = selected,
+                    preparedSource = prepared,
+                    userPlayIntent = false,
+                    phase = phase,
+                ),
+                onPlay = { play++ },
+                onPause = {},
+                onSeek = {},
+                onFullscreen = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNodeWithContentDescription("播放视频").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(0, play)
+            phase = VideoPlaybackPhase.Paused
+        }
+        composeRule.onNodeWithContentDescription("播放视频").assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(1, play) }
+    }
+
+    @Test
     fun fullscreenChromeUsesRealFavoriteAndRenditionSelectionAuthority() {
         val video = video()
         val low = rendition(video.remoteRef, 720, "hash-720")
@@ -327,6 +372,52 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             assertFalse(favoriteState.isVideoFavorite(video))
             assertEquals(high, selected)
         }
+    }
+
+    @Test
+    fun p6EndedPlayIsDisabledWhilePausedPlayRemainsActionable() {
+        val video = video()
+        val selected = rendition(video.remoteRef, 720, "hash-ended-p6")
+        val prepared = VideoPlaybackPreparedSource.Remote(
+            ResolvedVideoSource(
+                videoRef = video.remoteRef,
+                rendition = selected,
+                primaryUrl = "https://example.invalid/video.mp4",
+                backupUrls = emptyList(),
+                expectedFileSize = null,
+                containerFamily = "mp4",
+            ),
+        )
+        var phase by mutableStateOf(VideoPlaybackPhase.Ended)
+        var playPause = 0
+        composeRule.setContent {
+            RemoteFullscreenChrome(
+                video = video,
+                state = VideoPlaybackSessionState(
+                    video = video,
+                    availableRenditions = listOf(selected),
+                    selectedRendition = selected,
+                    preparedSource = prepared,
+                    userPlayIntent = false,
+                    phase = phase,
+                ),
+                isFavorite = false,
+                onBack = {},
+                onFavoriteToggle = {},
+                onPlayPause = { playPause++ },
+                onSeek = {},
+                onQualitySelected = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNodeWithContentDescription("播放视频").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals(0, playPause)
+            phase = VideoPlaybackPhase.Paused
+        }
+        composeRule.onNodeWithContentDescription("播放视频").assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(1, playPause) }
     }
 
     @Test
