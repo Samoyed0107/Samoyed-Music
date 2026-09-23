@@ -33,10 +33,13 @@ import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.feature.video.DownloadedVideoPlaybackPresentation
+import com.wenking.samoyedmusic.feature.video.DownloadedVideoPlaybackFailure
 import com.wenking.samoyedmusic.feature.video.DownloadedVideoPlaybackResolution
 import com.wenking.samoyedmusic.feature.video.DownloadedVideoPlaybackResolver
+import com.wenking.samoyedmusic.feature.video.DownloadedSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackEngine
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackEngineListener
+import com.wenking.samoyedmusic.feature.video.VideoPlaybackFailure
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackMediaGeneration
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackPreparedSource
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackSessionOwner
@@ -77,12 +80,13 @@ class DownloadedVideoGraphBehaviorTest {
     @Test
     fun productionDownloadedGraphKeepsOneParentOwnerAndOnePrepareThroughFullscreen() {
         val operationId = VideoDownloadOperationId("vdo_r43_graph_owner_0001")
+        val redraw = mutableIntStateOf(0)
         val engine = RecordingEngine()
         val owner = owner(engine)
         lateinit var navController: NavHostController
         composeRule.setContent {
             navController = rememberNavController()
-            host(navController)
+            host(navController, Modifier.testTag("downloaded-host-${redraw.intValue}"))
         }
 
         composeRule.runOnIdle {
@@ -95,6 +99,28 @@ class DownloadedVideoGraphBehaviorTest {
             assertSame(owner, parentOwner(navController))
             assertEquals(operationId, owner.state.downloadedOperationId)
             assertEquals(1, engine.prepareCount)
+            assertEquals(1, engine.playCount)
+            assertEquals(true, owner.state.userPlayIntent)
+            val prepared = engine.preparedSources.single() as VideoPlaybackPreparedSource.Downloaded
+            assertEquals(operationId, prepared.operationId)
+            assertEquals("content://media/external_primary/video/media/41", prepared.contentUri)
+        }
+
+        composeRule.runOnIdle { redraw.intValue++ }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals(1, engine.prepareCount)
+            assertEquals(1, engine.playCount)
+            owner.pause()
+            assertEquals(false, owner.state.userPlayIntent)
+        }
+
+        composeRule.runOnIdle { redraw.intValue++ }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals(1, engine.prepareCount)
+            assertEquals(1, engine.playCount)
+            assertEquals(false, owner.state.userPlayIntent)
         }
 
         composeRule.onNodeWithText("全屏").performClick()
@@ -104,7 +130,49 @@ class DownloadedVideoGraphBehaviorTest {
             assertEquals(operationId, owner.state.downloadedOperationId)
             assertEquals(VideoPresentation.Fullscreen, owner.state.presentation)
             assertEquals(1, engine.prepareCount)
+            assertEquals(1, engine.playCount)
+            assertEquals(false, owner.state.userPlayIntent)
         }
+
+        composeRule.onNodeWithText("退出全屏").performClick()
+        composeRule.runOnIdle {
+            assertEquals(AppDestination.DownloadedVideoPlayback.route, navController.currentDestination?.route)
+            assertSame(owner, parentOwner(navController))
+            assertEquals(operationId, owner.state.downloadedOperationId)
+            assertEquals(VideoPresentation.Single, owner.state.presentation)
+            assertEquals(1, engine.prepareCount)
+            assertEquals(1, engine.playCount)
+            assertEquals(false, owner.state.userPlayIntent)
+        }
+    }
+
+    @Test
+    fun missingDownloadedAssetFailsClosedWithoutPreparePlayOrRemoteFallback() {
+        val operationId = VideoDownloadOperationId("vdo_r43_missing_asset_0001")
+        val engine = RecordingEngine()
+        val owner = owner(engine, downloadedFailure = DownloadedVideoPlaybackFailure.AssetMissing)
+
+        composeRule.setContent {
+            DownloadedSingleVideoPlaybackScreen(
+                operationId = operationId,
+                owner = owner,
+                onBack = {},
+                onFullscreen = {},
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            assertEquals(operationId, owner.state.downloadedOperationId)
+            assertEquals(
+                VideoPlaybackFailure.Downloaded(DownloadedVideoPlaybackFailure.AssetMissing),
+                owner.state.failure,
+            )
+            assertEquals(false, owner.state.userPlayIntent)
+            assertEquals(0, engine.prepareCount)
+            assertEquals(0, engine.playCount)
+        }
+        composeRule.onNodeWithText("本地视频文件已不存在。").assertExists()
     }
 
     @Test
@@ -254,7 +322,10 @@ class DownloadedVideoGraphBehaviorTest {
         return ViewModelProvider(parent)[VideoPlaybackSessionOwner::class.java]
     }
 
-    private fun owner(engine: RecordingEngine): VideoPlaybackSessionOwner {
+    private fun owner(
+        engine: RecordingEngine,
+        downloadedFailure: DownloadedVideoPlaybackFailure? = null,
+    ): VideoPlaybackSessionOwner {
         val videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "same-video")
         val rendition = VideoDownloadRenditionIdentity(
             providerFamily = RemoteCatalogProvider.Kugou,
@@ -273,6 +344,9 @@ class DownloadedVideoGraphBehaviorTest {
             pauseCanonicalAudio = {},
             requestScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             downloadedResolver = DownloadedVideoPlaybackResolver { request ->
+                if (downloadedFailure != null) {
+                    return@DownloadedVideoPlaybackResolver DownloadedVideoPlaybackResolution.Failure(downloadedFailure)
+                }
                 val operationId = request.operationId
                 DownloadedVideoPlaybackResolution.Ready(
                     VideoPlaybackPreparedSource.Downloaded(
@@ -381,11 +455,14 @@ class DownloadedVideoGraphBehaviorTest {
 
     private class RecordingEngine : VideoPlaybackEngine {
         var prepareCount = 0
+        var playCount = 0
+        val preparedSources = mutableListOf<VideoPlaybackPreparedSource>()
         override val currentPositionMs: Long = 0L
         override fun prepare(source: VideoPlaybackPreparedSource, startPositionMs: Long, mediaGeneration: VideoPlaybackMediaGeneration) {
             prepareCount++
+            preparedSources += source
         }
-        override fun play() = Unit
+        override fun play() { playCount++ }
         override fun pause() = Unit
         override fun seekTo(positionMs: Long) = Unit
         override fun clear() = Unit

@@ -640,6 +640,8 @@ internal fun shouldShowMiniPlayer(
     destination != AppDestination.FullscreenVideoPlayback &&
     destination != AppDestination.RemoteVideoPlayback &&
     destination != AppDestination.RemoteFullscreenVideoPlayback &&
+    destination != AppDestination.DownloadedVideoPlayback &&
+    destination != AppDestination.DownloadedFullscreenVideoPlayback &&
     !isCollectionSearchActive &&
     !(destination in setOf(AppDestination.Search, AppDestination.PrivateMusicCloudSearch) && isImeVisible)
 

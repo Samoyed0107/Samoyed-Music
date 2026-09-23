@@ -36,7 +36,7 @@ fun DownloadedSingleVideoPlaybackScreen(
 ) {
     LaunchedEffect(operationId, owner) {
         if (operationId != null && owner.state.downloadedOperationId != operationId) {
-            owner.openDownloaded(DownloadedVideoPlaybackRequest(operationId))
+            owner.openDownloaded(DownloadedVideoPlaybackRequest(operationId), autoPlay = true)
         }
         owner.enterSingle()
     }

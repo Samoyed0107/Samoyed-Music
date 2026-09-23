@@ -175,12 +175,22 @@ class MiniPlayerVisibilityTest {
     }
 
     @Test
-    fun dedicatedVideoRoutes_suppressMiniPlayerWithoutMutatingAudioState() {
+    fun remoteAndDownloadedVideoRoutes_suppressMiniPlayerWithoutMutatingAudioState() {
         val audioController = FakePlayerController(FakeMusicData.songs, initialQueueIndex = 2, initiallyPlaying = true)
         val before = audioController.state
 
         assertFalse(shouldShowMiniPlayer(AppDestination.VideoPlayback.route, AppDestination.VideoPlayback, false))
         assertFalse(shouldShowMiniPlayer(AppDestination.FullscreenVideoPlayback.route, AppDestination.FullscreenVideoPlayback, false))
+        assertFalse(shouldShowMiniPlayer(AppDestination.RemoteVideoPlayback.route, AppDestination.RemoteVideoPlayback, false))
+        assertFalse(shouldShowMiniPlayer(AppDestination.RemoteFullscreenVideoPlayback.route, AppDestination.RemoteFullscreenVideoPlayback, false))
+        assertFalse(shouldShowMiniPlayer(AppDestination.DownloadedVideoPlayback.route, AppDestination.DownloadedVideoPlayback, false))
+        assertFalse(
+            shouldShowMiniPlayer(
+                AppDestination.DownloadedFullscreenVideoPlayback.route,
+                AppDestination.DownloadedFullscreenVideoPlayback,
+                false,
+            ),
+        )
         assertEquals(before, audioController.state)
     }
 
