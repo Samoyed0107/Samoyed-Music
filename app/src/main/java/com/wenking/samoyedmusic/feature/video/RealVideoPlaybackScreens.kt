@@ -239,85 +239,75 @@ fun RemoteFullscreenVideoPlaybackScreen(
         owner.enterFullscreen()
         onDispose { owner.enterSingle() }
     }
-    var controlsVisible by remember(owner) { mutableStateOf(true) }
-    var controlsInteractionEpoch by remember(owner) { mutableStateOf(0L) }
-    var timelineInteractionActive by remember(owner) { mutableStateOf(false) }
     val state = owner.state
-    val forceControlsVisible = !shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent)
-    val restartControlsInactivity = {
-        controlsVisible = true
-        controlsInteractionEpoch += 1L
-    }
-    LaunchedEffect(
-        controlsVisible,
-        state.phase,
-        state.userPlayIntent,
-        controlsInteractionEpoch,
-        timelineInteractionActive,
-    ) {
-        if (
-            shouldRunRemoteVideoControlsAutoHideTimer(
-                phase = state.phase,
-                userPlayIntent = state.userPlayIntent,
-                controlsVisible = controlsVisible,
-                timelineInteractionActive = timelineInteractionActive,
-            )
-        ) {
-            delay(REMOTE_VIDEO_CONTROLS_AUTO_HIDE_MS)
-            controlsVisible = false
-        }
-    }
-    Box(
-        modifier.fillMaxSize().background(Color.Black).clickable {
-            when {
-                timelineInteractionActive -> restartControlsInactivity()
-                shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent) && controlsVisible ->
-                    controlsVisible = false
-                shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent) -> restartControlsInactivity()
-                else -> controlsVisible = true
-            }
-        }
-            .semantics { contentDescription = "视频播放区域" },
-    ) {
-        val video = state.video
-        if (video == null) {
+    val video = state.video
+    if (video == null) {
+        Box(modifier.fillMaxSize().background(Color.Black)) {
             Text("该视频暂时无法播放。", color = Color.White, modifier = Modifier.align(Alignment.Center))
-        } else {
-            RemoteVideoAspectSurface(owner, Modifier.matchParentSize())
-            if (controlsVisible || forceControlsVisible) {
-                RemoteFullscreenChrome(
-                    video = video,
-                    state = state,
-                    isFavorite = isFavorite,
-                    onBack = onBack,
-                    onFavoriteToggle = {
-                        restartControlsInactivity()
-                        onFavoriteToggle()
-                    },
-                    onPlayPause = {
-                        restartControlsInactivity()
-                        if (state.userPlayIntent) owner.pause() else owner.play()
-                    },
-                    onSeek = { positionMs ->
-                        restartControlsInactivity()
-                        owner.seekTo(positionMs)
-                    },
-                    onQualitySelected = { rendition ->
-                        restartControlsInactivity()
-                        owner.selectRendition(rendition)
-                    },
-                    onQualityMenuOpen = restartControlsInactivity,
-                    onTimelineInteractionActiveChanged = { active ->
-                        if (timelineInteractionActive != active) {
-                            timelineInteractionActive = active
-                            restartControlsInactivity()
-                        }
-                    },
-                    modifier = Modifier.matchParentSize(),
+        }
+        return
+    }
+    VideoPlaybackFullscreenPresentation(
+        title = video.title,
+        subtitle = remoteVideoArtistLabel(video),
+        positionMs = state.positionMs,
+        durationMs = video.durationMs,
+        phase = state.phase,
+        userPlayIntent = state.userPlayIntent,
+        transportEnabled = isRemoteVideoTransportActionEnabled(state),
+        aspectRatio = remoteVideoAspectRatio(state),
+        showTransport = true,
+        onBack = onBack,
+        onPlay = owner::play,
+        onPause = owner::pause,
+        onSeek = owner::seekTo,
+        surface = { surfaceModifier -> VideoPlaybackSurface(owner, surfaceModifier) },
+        modifier = modifier,
+        topActions = { restartControlsInactivity ->
+            VideoFullscreenCircleAction(
+                graphic = LibraryIconGraphic.EmptyCollection,
+                contentDescription = if (isFavorite) "已收藏视频" else "收藏视频",
+                onClick = {
+                    restartControlsInactivity()
+                    onFavoriteToggle()
+                },
+                selected = isFavorite,
+            )
+            Spacer(Modifier.width(KcpSpacing.sm))
+            RemoteVideoQualityControl(
+                renditions = state.availableRenditions,
+                selectedRendition = state.selectedRendition,
+                onQualitySelected = { rendition ->
+                    restartControlsInactivity()
+                    owner.selectRendition(rendition)
+                },
+                onMenuOpen = restartControlsInactivity,
+            )
+        },
+        overlay = {
+            if (state.phase == VideoPlaybackPhase.Buffering || state.phase == VideoPlaybackPhase.ResolvingSource) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(top = 148.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(color = Color.White)
+                    Spacer(Modifier.height(KcpSpacing.xs))
+                    Text(
+                        if (state.phase == VideoPlaybackPhase.Buffering) "缓冲中…" else "正在加载视频…",
+                        color = Color.White.copy(alpha = .86f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            state.failure?.let { failure ->
+                Text(
+                    remoteVideoFailureLabel(failure),
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.Center).padding(top = 144.dp),
                 )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -328,101 +318,45 @@ internal fun RemoteVideoPlayerFrame(
     onFullscreen: () -> Unit,
     modifier: Modifier,
 ) {
-    val shape = RoundedCornerShape(KcpRadii.lg)
     val state = owner.state
-    var controlsVisible by remember(owner) { mutableStateOf(true) }
-    var controlsInteractionEpoch by remember(owner) { mutableStateOf(0L) }
-    var timelineInteractionActive by remember(owner) { mutableStateOf(false) }
-    val forceControlsVisible = !shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent)
-    val restartControlsInactivity = {
-        controlsVisible = true
-        controlsInteractionEpoch += 1L
-    }
-    LaunchedEffect(
-        controlsVisible,
-        state.phase,
-        state.userPlayIntent,
-        controlsInteractionEpoch,
-        timelineInteractionActive,
-    ) {
-        if (
-            shouldRunRemoteVideoControlsAutoHideTimer(
-                phase = state.phase,
-                userPlayIntent = state.userPlayIntent,
-                controlsVisible = controlsVisible,
-                timelineInteractionActive = timelineInteractionActive,
-            )
-        ) {
-            delay(REMOTE_VIDEO_CONTROLS_AUTO_HIDE_MS)
-            controlsVisible = false
-        }
-    }
-    Box(
-        modifier.clip(shape).background(Color(0xFF09121C)).clickable {
-            when {
-                timelineInteractionActive -> restartControlsInactivity()
-                shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent) && controlsVisible ->
-                    controlsVisible = false
-                shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent) -> restartControlsInactivity()
-                else -> controlsVisible = true
+    val hasSurface = displayVideo != null && state.video?.remoteRef == displayVideo.remoteRef
+    VideoPlaybackFramePresentation(
+        positionMs = state.positionMs,
+        durationMs = displayVideo?.durationMs,
+        phase = state.phase,
+        userPlayIntent = state.userPlayIntent,
+        transportEnabled = isRemoteVideoTransportActionEnabled(state),
+        aspectRatio = remoteVideoAspectRatio(state),
+        showTransport = displayVideo != null,
+        onPlay = owner::play,
+        onPause = owner::pause,
+        onSeek = owner::seekTo,
+        onFullscreen = onFullscreen,
+        surface = { surfaceModifier ->
+            if (hasSurface) VideoPlaybackSurface(owner, surfaceModifier)
+        },
+        modifier = modifier,
+        overlay = {
+            val resolutionFailure = when (resolution) {
+                is RemoteVideoEntryResolution.Failure -> "视频加载失败"
+                RemoteVideoEntryResolution.Unavailable -> "该视频暂时无法播放。"
+                else -> null
             }
-        }.semantics { contentDescription = "视频播放区域" },
-    ) {
-        if (displayVideo != null && state.video?.remoteRef == displayVideo.remoteRef) {
-            RemoteVideoAspectSurface(owner, Modifier.matchParentSize())
-        }
-        val resolutionFailure = when (resolution) {
-            is RemoteVideoEntryResolution.Failure -> "视频加载失败"
-            RemoteVideoEntryResolution.Unavailable -> "该视频暂时无法播放。"
-            else -> null
-        }
-        val playbackFailure = state.failure?.let(::remoteVideoFailureLabel)
-        val statusText = resolutionFailure ?: playbackFailure
-        when {
-            resolution == null || (displayVideo != null && state.phase == VideoPlaybackPhase.ResolvingSource) ->
-                RemoteVideoLoadingOverlay("正在加载视频…")
-            state.phase == VideoPlaybackPhase.Buffering -> RemoteVideoLoadingOverlay("缓冲中…")
-            statusText != null -> Text(
-                text = statusText,
-                color = Color.White,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.align(Alignment.Center).padding(KcpSpacing.xl),
-            )
-        }
-        if (displayVideo != null && (controlsVisible || forceControlsVisible)) {
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(104.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))),
-            )
-            RemoteVideoFrameControls(
-                state = state,
-                onPlay = {
-                    restartControlsInactivity()
-                    owner.play()
-                },
-                onPause = {
-                    restartControlsInactivity()
-                    owner.pause()
-                },
-                onSeek = { positionMs ->
-                    restartControlsInactivity()
-                    owner.seekTo(positionMs)
-                },
-                onFullscreen = {
-                    restartControlsInactivity()
-                    onFullscreen()
-                },
-                onTimelineInteractionActiveChanged = { active ->
-                    if (timelineInteractionActive != active) {
-                        timelineInteractionActive = active
-                        restartControlsInactivity()
-                    }
-                },
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
-            )
-        }
-    }
+            val playbackFailure = state.failure?.let(::remoteVideoFailureLabel)
+            val statusText = resolutionFailure ?: playbackFailure
+            when {
+                resolution == null || (displayVideo != null && state.phase == VideoPlaybackPhase.ResolvingSource) ->
+                    RemoteVideoLoadingOverlay("正在加载视频…")
+                state.phase == VideoPlaybackPhase.Buffering -> RemoteVideoLoadingOverlay("缓冲中…")
+                statusText != null -> Text(
+                    text = statusText,
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.align(Alignment.Center).padding(KcpSpacing.xl),
+                )
+            }
+        },
+    )
 }
 
 @Composable
@@ -575,64 +509,21 @@ internal fun RemoteVideoFrameControls(
     modifier: Modifier = Modifier,
     onTimelineInteractionActiveChanged: (Boolean) -> Unit = {},
 ) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        RemoteVideoPlayPauseAction(
-            state = state,
-            onPlayPause = if (state.userPlayIntent) onPause else onPlay,
-        )
-        Spacer(Modifier.width(KcpSpacing.md))
-        RemoteVideoTimeline(
-            state,
-            onSeek,
-            Modifier.weight(1f),
-            Color.White,
-            onInteractionActiveChanged = onTimelineInteractionActiveChanged,
-        )
-        Spacer(Modifier.width(KcpSpacing.md))
-        Box(
-            Modifier.size(44.dp).clickable(role = Role.Button, onClick = onFullscreen)
-                .semantics { role = Role.Button; contentDescription = "进入全屏" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("⛶", color = Color.White, style = MaterialTheme.typography.headlineSmall)
-        }
-    }
+    VideoPlaybackFrameControls(
+        positionMs = state.positionMs,
+        durationMs = state.video?.durationMs,
+        userPlayIntent = state.userPlayIntent,
+        transportEnabled = isRemoteVideoTransportActionEnabled(state),
+        onPlay = onPlay,
+        onPause = onPause,
+        onSeek = onSeek,
+        onFullscreen = onFullscreen,
+        modifier = modifier,
+        onTimelineInteractionActiveChanged = onTimelineInteractionActiveChanged,
+    )
 }
 
-@Composable
-private fun RemoteVideoPlayPauseAction(state: VideoPlaybackSessionState, onPlayPause: () -> Unit) {
-    val enabled = isRemoteVideoTransportActionEnabled(state)
-    val playingIntent = state.userPlayIntent
-    Box(
-        Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = .24f))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onPlayPause)
-            .semantics {
-                role = Role.Button
-                contentDescription = if (playingIntent) "暂停视频" else "播放视频"
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        LibraryIcon(
-            if (playingIntent) LibraryIconGraphic.Pause else LibraryIconGraphic.Play,
-            Color.White.copy(alpha = if (enabled) 1f else .48f),
-            Modifier.size(26.dp),
-        )
-    }
-}
-
-internal class RemoteVideoTimelineDragState {
-    private var dragPositionMs by mutableStateOf<Long?>(null)
-
-    fun displayedPosition(ownerPositionMs: Long): Long = dragPositionMs ?: ownerPositionMs
-
-    fun onDragValue(positionMs: Long) {
-        dragPositionMs = positionMs
-    }
-
-    fun finishDrag() {
-        dragPositionMs = null
-    }
-}
+internal typealias RemoteVideoTimelineDragState = VideoPlaybackTimelineDragState
 
 @Composable
 internal fun RemoteVideoTimeline(
@@ -642,57 +533,15 @@ internal fun RemoteVideoTimeline(
     tint: Color,
     onInteractionActiveChanged: (Boolean) -> Unit = {},
 ) {
-    val duration = state.video?.durationMs
-    val current = duration?.let { state.positionMs.coerceIn(0L, it) } ?: state.positionMs.coerceAtLeast(0L)
-    val dragState = remember(duration) { RemoteVideoTimelineDragState() }
-    val sliderInteractionSource = remember(duration) { MutableInteractionSource() }
-    val sliderDragging by sliderInteractionSource.collectIsDraggedAsState()
-    LaunchedEffect(sliderDragging) {
-        onInteractionActiveChanged(sliderDragging)
-    }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(formatRemotePlaybackTime(current), color = tint, style = MaterialTheme.typography.bodyMedium)
-        if (duration != null) {
-            val displayedSliderPosition = dragState.displayedPosition(current).coerceIn(0L, duration)
-            Spacer(Modifier.width(KcpSpacing.sm))
-            Slider(
-                value = displayedSliderPosition.toFloat(),
-                onValueChange = {
-                    val target = it.toLong().coerceIn(0L, duration)
-                    dragState.onDragValue(target)
-                    onSeek(target)
-                },
-                onValueChangeFinished = dragState::finishDrag,
-                valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-                enabled = state.preparedSource != null && state.failure == null,
-                interactionSource = sliderInteractionSource,
-                modifier = Modifier.weight(1f).semantics { contentDescription = "视频播放进度" },
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = KcpTheme.colors.accent,
-                    inactiveTrackColor = tint.copy(alpha = .35f),
-                ),
-            )
-            Spacer(Modifier.width(KcpSpacing.sm))
-            Text(requireNotNull(remoteVideoDurationLabel(duration)), color = tint, style = MaterialTheme.typography.bodyMedium)
-        } else {
-            Spacer(Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun RemoteVideoAspectSurface(owner: VideoPlaybackSessionOwner, modifier: Modifier = Modifier) {
-    BoxWithConstraints(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
-        val videoAspect = remoteVideoAspectRatio(owner.state)
-        val windowAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else videoAspect
-        val surfaceModifier = if (windowAspect >= videoAspect) {
-            Modifier.fillMaxHeight().aspectRatio(videoAspect)
-        } else {
-            Modifier.fillMaxWidth().aspectRatio(videoAspect)
-        }
-        VideoPlaybackSurface(owner, surfaceModifier)
-    }
+    VideoPlaybackTimeline(
+        positionMs = state.positionMs,
+        durationMs = state.video?.durationMs,
+        transportEnabled = isRemoteVideoTransportActionEnabled(state),
+        onSeek = onSeek,
+        modifier = modifier,
+        tint = tint,
+        onInteractionActiveChanged = onInteractionActiveChanged,
+    )
 }
 
 @Composable
@@ -709,119 +558,44 @@ internal fun RemoteFullscreenChrome(
     onTimelineInteractionActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val playbackActionEnabled = isRemoteVideoTransportActionEnabled(state)
-    Box(modifier) {
-        Box(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .72f), Color.Transparent))),
-        )
-        Row(
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(KcpSpacing.lg),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RemoteFullscreenCircleAction(LibraryIconGraphic.Back, "退出全屏", onBack)
-            Spacer(Modifier.width(KcpSpacing.sm))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    video.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                remoteVideoArtistLabel(video)?.let { artist ->
-                    Text(
-                        artist,
-                        color = Color.White.copy(alpha = .78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            Spacer(Modifier.width(KcpSpacing.sm))
-            RemoteFullscreenCircleAction(
+    VideoPlaybackFullscreenChrome(
+        title = video.title,
+        subtitle = remoteVideoArtistLabel(video),
+        positionMs = state.positionMs,
+        durationMs = video.durationMs,
+        userPlayIntent = state.userPlayIntent,
+        transportEnabled = isRemoteVideoTransportActionEnabled(state),
+        showTransport = true,
+        onBack = onBack,
+        onPlayPause = onPlayPause,
+        onSeek = onSeek,
+        onTimelineInteractionActiveChanged = onTimelineInteractionActiveChanged,
+        topActions = { restartControlsInactivity ->
+            VideoFullscreenCircleAction(
                 graphic = LibraryIconGraphic.EmptyCollection,
                 contentDescription = if (isFavorite) "已收藏视频" else "收藏视频",
-                onClick = onFavoriteToggle,
+                onClick = {
+                    restartControlsInactivity()
+                    onFavoriteToggle()
+                },
                 selected = isFavorite,
             )
             Spacer(Modifier.width(KcpSpacing.sm))
             RemoteVideoQualityControl(
                 renditions = state.availableRenditions,
                 selectedRendition = state.selectedRendition,
-                onQualitySelected = onQualitySelected,
-                onMenuOpen = onQualityMenuOpen,
-            )
-        }
-        Box(
-            Modifier.align(Alignment.Center).size(96.dp).clip(CircleShape)
-                .background(Color.Black.copy(alpha = .28f))
-                .clickable(enabled = playbackActionEnabled, role = Role.Button, onClick = onPlayPause)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = if (state.userPlayIntent) "暂停视频" else "播放视频"
+                onQualitySelected = { rendition ->
+                    restartControlsInactivity()
+                    onQualitySelected(rendition)
                 },
-            contentAlignment = Alignment.Center,
-        ) {
-            LibraryIcon(
-                if (state.userPlayIntent) LibraryIconGraphic.Pause else LibraryIconGraphic.Play,
-                Color.White.copy(alpha = if (playbackActionEnabled) 1f else .48f),
-                Modifier.size(42.dp),
+                onMenuOpen = {
+                    restartControlsInactivity()
+                    onQualityMenuOpen()
+                },
             )
-        }
-        Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(128.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .78f)))),
-        )
-        RemoteVideoTimeline(
-            state = state,
-            onSeek = onSeek,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal = KcpSpacing.xxl, vertical = KcpSpacing.lg),
-            tint = Color.White,
-            onInteractionActiveChanged = onTimelineInteractionActiveChanged,
-        )
-        if (state.phase == VideoPlaybackPhase.Buffering || state.phase == VideoPlaybackPhase.ResolvingSource) {
-            Column(
-                modifier = Modifier.align(Alignment.Center).padding(top = 148.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CircularProgressIndicator(color = Color.White)
-                Spacer(Modifier.height(KcpSpacing.xs))
-                Text(
-                    if (state.phase == VideoPlaybackPhase.Buffering) "缓冲中…" else "正在加载视频…",
-                    color = Color.White.copy(alpha = .86f),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
-        state.failure?.let { failure ->
-            Text(
-                remoteVideoFailureLabel(failure),
-                color = Color.White,
-                modifier = Modifier.align(Alignment.Center).padding(top = 144.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun RemoteFullscreenCircleAction(
-    graphic: LibraryIconGraphic,
-    contentDescription: String,
-    onClick: () -> Unit,
-    selected: Boolean = false,
-) {
-    Box(
-        Modifier.size(48.dp).clip(CircleShape)
-            .background(if (selected) KcpTheme.colors.accent.copy(alpha = .32f) else Color.White.copy(alpha = .12f))
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { role = Role.Button; this.contentDescription = contentDescription },
-        contentAlignment = Alignment.Center,
-    ) {
-        LibraryIcon(graphic, Color.White, Modifier.size(22.dp))
-    }
+        },
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -871,7 +645,7 @@ internal fun remoteVideoArtistLabel(video: Video): String? =
     }.takeIf(String::isNotBlank)
 
 internal fun remoteVideoDurationLabel(durationMs: Long?): String? =
-    durationMs?.coerceAtLeast(0L)?.let(::formatRemotePlaybackTime)
+    durationMs?.coerceAtLeast(0L)?.let(::formatVideoPlaybackTime)
 
 internal fun remoteVideoRenditionLabel(rendition: VideoRendition): String? = when {
     rendition.height != null && rendition.height > 0 -> "${rendition.height}P"
@@ -880,30 +654,26 @@ internal fun remoteVideoRenditionLabel(rendition: VideoRendition): String? = whe
 }
 
 internal fun isRemoteVideoTransportActionEnabled(state: VideoPlaybackSessionState): Boolean =
-    state.preparedSource != null &&
-        state.failure == null &&
-        state.phase != VideoPlaybackPhase.ResolvingSource &&
-        state.phase != VideoPlaybackPhase.Ended
+    videoPlaybackTransportEnabled(
+        prepared = state.preparedSource != null,
+        hasFailure = state.failure != null,
+        phase = state.phase,
+    )
 
 internal fun shouldAutoHideRemoteVideoControls(phase: VideoPlaybackPhase, userPlayIntent: Boolean): Boolean =
-    phase == VideoPlaybackPhase.Playing && userPlayIntent
+    shouldAutoHideVideoControls(phase, userPlayIntent)
 
 internal fun shouldRunRemoteVideoControlsAutoHideTimer(
     phase: VideoPlaybackPhase,
     userPlayIntent: Boolean,
     controlsVisible: Boolean,
     timelineInteractionActive: Boolean,
-): Boolean =
-    controlsVisible &&
-        !timelineInteractionActive &&
-        shouldAutoHideRemoteVideoControls(phase, userPlayIntent)
-
-private fun formatRemotePlaybackTime(positionMs: Long): String {
-    val totalSeconds = positionMs.coerceAtLeast(0L) / 1_000L
-    val minutes = totalSeconds / 60L
-    val seconds = totalSeconds % 60L
-    return "$minutes:${seconds.toString().padStart(2, '0')}"
-}
+): Boolean = shouldRunVideoControlsAutoHideTimer(
+    phase = phase,
+    userPlayIntent = userPlayIntent,
+    controlsVisible = controlsVisible,
+    timelineInteractionActive = timelineInteractionActive,
+)
 
 private fun remoteVideoAspectRatio(state: VideoPlaybackSessionState): Float {
     val rendition = state.selectedRendition
@@ -942,28 +712,3 @@ private fun compactDownloadAction(phase: VideoDownloadProductPhase): CompactDown
 }
 
 private const val REMOTE_VIDEO_ASPECT_RATIO = 16f / 9f
-private const val REMOTE_VIDEO_CONTROLS_AUTO_HIDE_MS = 2_800L
-
-@Composable
-internal fun VideoPlaybackControls(owner: VideoPlaybackSessionOwner) {
-    val state = owner.state
-    Button(
-        onClick = {
-            if (state.userPlayIntent) owner.pause() else owner.play()
-        },
-        enabled = (state.video != null || state.downloadedOperationId != null) && state.failure == null,
-    ) {
-        Text(if (state.userPlayIntent) "暂停" else "播放")
-    }
-}
-
-@Composable
-internal fun VideoPlaybackSurface(owner: VideoPlaybackSessionOwner, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val surfaceView = remember(context) { SurfaceView(context) }
-    DisposableEffect(owner, surfaceView) {
-        owner.attachVideoSurface(surfaceView)
-        onDispose { owner.detachVideoSurface(surfaceView) }
-    }
-    AndroidView(factory = { surfaceView }, modifier = modifier)
-}

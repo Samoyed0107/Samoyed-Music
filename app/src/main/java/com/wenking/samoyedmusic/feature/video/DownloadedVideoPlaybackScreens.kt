@@ -1,15 +1,14 @@
 package com.wenking.samoyedmusic.feature.video
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,8 +19,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.KcpContentLane
+import com.wenking.samoyedmusic.core.design.KcpSpacing
+import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
+import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
-import java.util.Locale
 
 fun parseDownloadedVideoOperationId(rawOperationId: String?): VideoDownloadOperationId? =
     rawOperationId?.let { runCatching { VideoDownloadOperationId(it) }.getOrNull() }
@@ -41,18 +45,51 @@ fun DownloadedSingleVideoPlaybackScreen(
         owner.enterSingle()
     }
 
-    Column(
-        modifier = modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onBack) { Text("返回") }
-            Button(
-                onClick = onFullscreen,
-                enabled = operationId != null && owner.state.preparedSource is VideoPlaybackPreparedSource.Downloaded,
-            ) { Text("全屏") }
+    val state = owner.state
+    val presentation = state.downloadedVideo
+    KcpPage(modifier, KcpContentLane.Default) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+        ) {
+            LibraryCircleAction(
+                graphic = LibraryIconGraphic.Back,
+                contentDescription = "返回",
+                onClick = onBack,
+                glass = false,
+            )
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val aspectRatio = downloadedVideoAspectRatio(presentation)
+                val preferredFrameHeight = maxWidth / aspectRatio
+                val verticalBudget = maxHeight * 0.70f
+                val frameHeight = minOf(preferredFrameHeight, verticalBudget)
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+                ) {
+                    DownloadedVideoPlayerFrame(
+                        operationId = operationId,
+                        owner = owner,
+                        onFullscreen = onFullscreen,
+                        modifier = Modifier.fillMaxWidth().height(frameHeight),
+                    )
+                    presentation?.let { downloaded ->
+                        Text(
+                            downloaded.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = KcpTheme.colors.textPrimary,
+                        )
+                        downloadedVideoRenditionLabel(downloaded)?.let { label ->
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                    }
+                }
+            }
         }
-        DownloadedVideoPlaybackBody(operationId, owner)
     }
 }
 
@@ -73,95 +110,72 @@ fun DownloadedFullscreenVideoPlaybackScreen(
         onDispose { owner.enterSingle() }
     }
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
-        if (
-            operationId != null &&
-            owner.state.downloadedOperationId == operationId &&
-            owner.state.preparedSource is VideoPlaybackPreparedSource.Downloaded
-        ) {
-            VideoPlaybackSurface(owner, Modifier.fillMaxSize())
-            Column(
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = onBack) { Text("退出全屏") }
-                    VideoPlaybackControls(owner)
-                    DownloadedSeekControls(owner)
-                }
-                DownloadedProgress(owner, color = Color.White)
-            }
-        } else {
-            Column(
+    val state = owner.state
+    val presentation = state.downloadedVideo
+    val ready = downloadedVideoReady(operationId, state)
+    VideoPlaybackFullscreenPresentation(
+        title = presentation?.title ?: "已下载视频",
+        subtitle = presentation?.let(::downloadedVideoRenditionLabel),
+        positionMs = state.positionMs,
+        durationMs = presentation?.durationMs,
+        phase = state.phase,
+        userPlayIntent = state.userPlayIntent,
+        transportEnabled = downloadedVideoTransportEnabled(state),
+        aspectRatio = downloadedVideoAspectRatio(presentation),
+        showTransport = ready,
+        onBack = onBack,
+        onPlay = owner::play,
+        onPause = owner::pause,
+        onSeek = owner::seekTo,
+        surface = { surfaceModifier ->
+            if (ready) VideoPlaybackSurface(owner, surfaceModifier)
+        },
+        modifier = modifier,
+        overlay = {
+            DownloadedVideoStatus(
+                operationId = operationId,
+                owner = owner,
+                color = Color.White,
                 modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                DownloadedVideoStatus(operationId, owner, color = Color.White)
-                Button(onClick = onBack) { Text("退出全屏") }
-            }
-        }
-    }
+            )
+        },
+    )
 }
 
 @Composable
-private fun DownloadedVideoPlaybackBody(
+private fun DownloadedVideoPlayerFrame(
     operationId: VideoDownloadOperationId?,
     owner: VideoPlaybackSessionOwner,
+    onFullscreen: () -> Unit,
+    modifier: Modifier,
 ) {
     val state = owner.state
-    when {
-        operationId == null -> Text("下载视频标识无效。")
-        state.downloadedOperationId != operationId || state.phase == VideoPlaybackPhase.ResolvingSource ->
-            CircularProgressIndicator()
-        state.failure != null -> DownloadedVideoStatus(operationId, owner)
-        state.downloadedVideo == null || state.preparedSource !is VideoPlaybackPreparedSource.Downloaded ->
-            Text("已下载视频暂时无法播放。")
-        else -> {
-            Text(state.downloadedVideo.title, style = MaterialTheme.typography.titleLarge)
-            VideoPlaybackSurface(owner, Modifier.fillMaxWidth().aspectRatio(16f / 9f))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                VideoPlaybackControls(owner)
-                DownloadedSeekControls(owner)
-            }
-            DownloadedProgress(owner)
-        }
-    }
-}
-
-@Composable
-private fun DownloadedSeekControls(owner: VideoPlaybackSessionOwner) {
-    val state = owner.state
-    val durationMs = state.downloadedVideo?.durationMs
-    Button(
-        onClick = { owner.seekTo((state.positionMs - SEEK_STEP_MS).coerceAtLeast(0L)) },
-        enabled = state.preparedSource is VideoPlaybackPreparedSource.Downloaded && state.failure == null,
-    ) { Text("-10 秒") }
-    Button(
-        onClick = {
-            val target = state.positionMs + SEEK_STEP_MS
-            owner.seekTo(durationMs?.let { target.coerceAtMost(it) } ?: target)
+    val presentation = state.downloadedVideo
+    val ready = downloadedVideoReady(operationId, state)
+    VideoPlaybackFramePresentation(
+        positionMs = state.positionMs,
+        durationMs = presentation?.durationMs,
+        phase = state.phase,
+        userPlayIntent = state.userPlayIntent,
+        transportEnabled = downloadedVideoTransportEnabled(state),
+        aspectRatio = downloadedVideoAspectRatio(presentation),
+        showTransport = ready,
+        onPlay = owner::play,
+        onPause = owner::pause,
+        onSeek = owner::seekTo,
+        onFullscreen = onFullscreen,
+        surface = { surfaceModifier ->
+            if (ready) VideoPlaybackSurface(owner, surfaceModifier)
         },
-        enabled = state.preparedSource is VideoPlaybackPreparedSource.Downloaded && state.failure == null,
-    ) { Text("+10 秒") }
-}
-
-@Composable
-private fun DownloadedProgress(
-    owner: VideoPlaybackSessionOwner,
-    color: Color = Color.Unspecified,
-) {
-    val state = owner.state
-    val duration = state.downloadedVideo?.durationMs
-    Text(
-        text = buildString {
-            append(formatPlaybackTime(state.positionMs))
-            duration?.let {
-                append(" / ")
-                append(formatPlaybackTime(it))
-            }
+        modifier = modifier,
+        overlay = {
+            DownloadedVideoStatus(
+                operationId = operationId,
+                owner = owner,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center),
+            )
         },
-        color = color,
     )
 }
 
@@ -170,18 +184,70 @@ private fun DownloadedVideoStatus(
     operationId: VideoDownloadOperationId?,
     owner: VideoPlaybackSessionOwner,
     color: Color = Color.Unspecified,
+    modifier: Modifier = Modifier,
 ) {
-    val text = when {
-        operationId == null -> "下载视频标识无效。"
-        owner.state.downloadedOperationId != operationId -> "正在打开已下载视频…"
-        owner.state.phase == VideoPlaybackPhase.ResolvingSource -> "正在检查本地视频…"
-        else -> when (val failure = owner.state.failure) {
-            is VideoPlaybackFailure.Downloaded -> failure.reason.userMessage()
-            null -> "已下载视频暂时无法播放。"
-            else -> "已下载视频暂时无法播放。"
-        }
+    val text = downloadedVideoStatusText(operationId, owner.state) ?: return
+    val loading = owner.state.phase == VideoPlaybackPhase.ResolvingSource ||
+        owner.state.phase == VideoPlaybackPhase.Buffering
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+    ) {
+        if (loading) CircularProgressIndicator(color = color)
+        Text(text, color = color)
     }
-    Text(text, color = color)
+}
+
+private fun downloadedVideoStatusText(
+    operationId: VideoDownloadOperationId?,
+    state: VideoPlaybackSessionState,
+): String? {
+    val failure = state.failure
+    return when {
+        operationId == null -> "下载视频标识无效。"
+        state.downloadedOperationId != operationId -> "正在打开已下载视频…"
+        state.phase == VideoPlaybackPhase.ResolvingSource -> "正在检查本地视频…"
+        failure is VideoPlaybackFailure.Downloaded -> failure.reason.userMessage()
+        failure != null -> "已下载视频暂时无法播放。"
+        state.downloadedVideo == null || state.preparedSource !is VideoPlaybackPreparedSource.Downloaded ->
+            "已下载视频暂时无法播放。"
+        state.phase == VideoPlaybackPhase.Buffering -> "缓冲中…"
+        state.phase == VideoPlaybackPhase.Error -> "已下载视频暂时无法播放。"
+        else -> null
+    }
+}
+
+private fun downloadedVideoReady(
+    operationId: VideoDownloadOperationId?,
+    state: VideoPlaybackSessionState,
+): Boolean =
+    operationId != null &&
+        state.downloadedOperationId == operationId &&
+        state.downloadedVideo != null &&
+        state.preparedSource is VideoPlaybackPreparedSource.Downloaded &&
+        state.failure == null
+
+private fun downloadedVideoTransportEnabled(state: VideoPlaybackSessionState): Boolean =
+    videoPlaybackTransportEnabled(
+        prepared = state.preparedSource is VideoPlaybackPreparedSource.Downloaded,
+        hasFailure = state.failure != null,
+        phase = state.phase,
+    )
+
+private fun downloadedVideoAspectRatio(presentation: DownloadedVideoPlaybackPresentation?): Float {
+    val width = presentation?.rendition?.width?.takeIf { it > 0 }
+    val height = presentation?.rendition?.height?.takeIf { it > 0 }
+    return if (width != null && height != null) {
+        width.toFloat() / height.toFloat()
+    } else {
+        VIDEO_PLAYBACK_DEFAULT_ASPECT_RATIO
+    }
+}
+
+private fun downloadedVideoRenditionLabel(presentation: DownloadedVideoPlaybackPresentation): String? {
+    val rendition = presentation.rendition
+    return rendition.height?.takeIf { it > 0 }?.let { "${it}P" }
 }
 
 private fun DownloadedVideoPlaybackFailure.userMessage(): String = when (this) {
@@ -194,12 +260,3 @@ private fun DownloadedVideoPlaybackFailure.userMessage(): String = when (this) {
     is DownloadedVideoPlaybackFailure.UnsupportedOrCorruptMedia -> "本地视频格式不受支持或文件已损坏。"
     is DownloadedVideoPlaybackFailure.PlayerFailure -> "本地视频播放失败。"
 }
-
-private fun formatPlaybackTime(positionMs: Long): String {
-    val totalSeconds = positionMs.coerceAtLeast(0L) / 1_000L
-    val minutes = totalSeconds / 60L
-    val seconds = totalSeconds % 60L
-    return String.format(Locale.US, "%d:%02d", minutes, seconds)
-}
-
-private const val SEEK_STEP_MS = 10_000L

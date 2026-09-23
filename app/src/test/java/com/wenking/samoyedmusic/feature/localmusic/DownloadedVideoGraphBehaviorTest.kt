@@ -4,12 +4,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.Lifecycle
@@ -36,6 +42,7 @@ import com.wenking.samoyedmusic.feature.video.DownloadedVideoPlaybackPresentatio
 import com.wenking.samoyedmusic.feature.video.DownloadedVideoPlaybackFailure
 import com.wenking.samoyedmusic.feature.video.DownloadedVideoPlaybackResolution
 import com.wenking.samoyedmusic.feature.video.DownloadedVideoPlaybackResolver
+import com.wenking.samoyedmusic.feature.video.DownloadedFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.DownloadedSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackEngine
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackEngineListener
@@ -123,7 +130,7 @@ class DownloadedVideoGraphBehaviorTest {
             assertEquals(false, owner.state.userPlayIntent)
         }
 
-        composeRule.onNodeWithText("全屏").performClick()
+        composeRule.onNodeWithContentDescription("进入全屏").performClick()
         composeRule.runOnIdle {
             assertEquals(AppDestination.DownloadedFullscreenVideoPlayback.route, navController.currentDestination?.route)
             assertSame(owner, parentOwner(navController))
@@ -134,7 +141,7 @@ class DownloadedVideoGraphBehaviorTest {
             assertEquals(false, owner.state.userPlayIntent)
         }
 
-        composeRule.onNodeWithText("退出全屏").performClick()
+        composeRule.onNodeWithContentDescription("退出全屏").performClick()
         composeRule.runOnIdle {
             assertEquals(AppDestination.DownloadedVideoPlayback.route, navController.currentDestination?.route)
             assertSame(owner, parentOwner(navController))
@@ -144,6 +151,139 @@ class DownloadedVideoGraphBehaviorTest {
             assertEquals(1, engine.playCount)
             assertEquals(false, owner.state.userPlayIntent)
         }
+    }
+
+    @Test
+    fun downloadedSingleUsesSharedTimelineSeekAndFullscreenAffordance_withoutLegacySeekRow() {
+        val operationId = VideoDownloadOperationId("vdo_r43_shared_single_0001")
+        val engine = RecordingEngine()
+        val owner = owner(engine)
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            DownloadedSingleVideoPlaybackScreen(
+                operationId = operationId,
+                owner = owner,
+                onBack = {},
+                onFullscreen = {},
+            )
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+        composeRule.onNodeWithContentDescription("视频播放进度").assertExists()
+        composeRule.onNodeWithContentDescription("进入全屏").assertExists()
+        composeRule.onNodeWithText("0:00").assertExists()
+        composeRule.onNodeWithText("2:03").assertExists()
+        composeRule.onNodeWithText("-10 秒").assertDoesNotExist()
+        composeRule.onNodeWithText("+10 秒").assertDoesNotExist()
+
+        composeRule.onNodeWithContentDescription("视频播放进度")
+            .performSemanticsAction(SemanticsActions.SetProgress) { setProgress -> setProgress(60_000f) }
+        composeRule.runOnIdle { assertEquals(60_000L, owner.state.positionMs) }
+        settleComposeFrame()
+        composeRule.onNodeWithText("1:00").assertExists()
+    }
+
+    @Test
+    fun downloadedSinglePlayingAutoHidesAndBareTapRevealsForFreshInterval() {
+        val operationId = VideoDownloadOperationId("vdo_r43_shared_single_hide_0001")
+        val owner = owner(RecordingEngine())
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            DownloadedSingleVideoPlaybackScreen(
+                operationId = operationId,
+                owner = owner,
+                onBack = {},
+                onFullscreen = {},
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+
+        composeRule.mainClock.advanceTimeBy(2_900L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+
+        tapBarePlaybackArea()
+        settleComposeFrame()
+        composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+        composeRule.mainClock.advanceTimeBy(2_700L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+        composeRule.mainClock.advanceTimeBy(200L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+    }
+
+    @Test
+    fun downloadedPausedSingleControlsStayVisibleAcrossBareTapAndInactivity() {
+        val operationId = VideoDownloadOperationId("vdo_r43_shared_single_pause_0001")
+        val owner = owner(RecordingEngine())
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            DownloadedSingleVideoPlaybackScreen(
+                operationId = operationId,
+                owner = owner,
+                onBack = {},
+                onFullscreen = {},
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { owner.pause() }
+        settleComposeFrame()
+        composeRule.onNodeWithContentDescription("播放视频").assertExists()
+
+        composeRule.mainClock.advanceTimeBy(4_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("播放视频").assertExists()
+        tapBarePlaybackArea()
+        settleComposeFrame()
+        composeRule.mainClock.advanceTimeBy(4_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("播放视频").assertExists()
+        composeRule.runOnIdle { assertEquals(false, owner.state.userPlayIntent) }
+    }
+
+    @Test
+    fun downloadedFullscreenUsesSharedChromeTimelineAndAutoHide_withoutLegacyTransportRow() {
+        val operationId = VideoDownloadOperationId("vdo_r43_shared_fullscreen_0001")
+        val owner = owner(RecordingEngine())
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            DownloadedFullscreenVideoPlaybackScreen(
+                operationId = operationId,
+                owner = owner,
+                onBack = {},
+            )
+        }
+        composeRule.waitForIdle()
+        settleComposeFrame()
+        composeRule.runOnIdle { owner.play() }
+        settleComposeFrame()
+
+        composeRule.onNodeWithText("Offline MV").assertExists()
+        composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+        composeRule.onNodeWithContentDescription("视频播放进度").assertExists()
+        composeRule.onNodeWithText("-10 秒").assertDoesNotExist()
+        composeRule.onNodeWithText("+10 秒").assertDoesNotExist()
+
+        composeRule.mainClock.advanceTimeBy(2_900L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("视频播放区域").performClick()
+        settleComposeFrame()
+        composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+
+        composeRule.onNodeWithContentDescription("暂停视频").performClick()
+        settleComposeFrame()
+        composeRule.onNodeWithContentDescription("播放视频").assertExists()
+        composeRule.mainClock.advanceTimeBy(4_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("播放视频").assertExists()
     }
 
     @Test
@@ -254,6 +394,18 @@ class DownloadedVideoGraphBehaviorTest {
         composeRule.onNodeWithText("MV-4").assertDoesNotExist()
         composeRule.mainClock.advanceTimeBy(60_000L)
         composeRule.onNodeWithText("MV-4").assertDoesNotExist()
+    }
+
+    private fun tapBarePlaybackArea() {
+        val playbackArea = composeRule.onNodeWithContentDescription("视频播放区域")
+        val bounds = playbackArea.fetchSemanticsNode().boundsInRoot
+        playbackArea.performTouchInput { click(Offset(bounds.width * 0.18f, bounds.height * 0.35f)) }
+    }
+
+    private fun settleComposeFrame() {
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
     }
 
     private fun awaitText(text: String) {
