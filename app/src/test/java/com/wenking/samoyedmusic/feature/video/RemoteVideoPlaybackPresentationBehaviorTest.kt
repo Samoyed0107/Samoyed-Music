@@ -275,6 +275,144 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
     }
 
     @Test
+    fun singleFrameAutoHidesAndBareTapRevealsForAFreshInterval() {
+        runBlocking {
+            val fixture = fullscreenFixture(this)
+            yield()
+            composeRule.mainClock.autoAdvance = false
+            showSingleFrame(fixture)
+            composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+
+            composeRule.mainClock.advanceTimeBy(2_900L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+            val before = fixture.owner.state
+            tapSingleBarePlaybackArea()
+            settleComposeFrame()
+            composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+            assertPlaybackAuthorityUnchanged(before, fixture.owner.state)
+
+            composeRule.mainClock.advanceTimeBy(2_700L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+            composeRule.mainClock.advanceTimeBy(200L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun singleFrameVisibleBareTapHidesWithoutChangingPlaybackAuthority() {
+        runBlocking {
+            val fixture = fullscreenFixture(this)
+            yield()
+            composeRule.mainClock.autoAdvance = false
+            showSingleFrame(fixture)
+            val before = fixture.owner.state
+            tapSingleBarePlaybackArea()
+            settleComposeFrame()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+            assertPlaybackAuthorityUnchanged(before, fixture.owner.state)
+        }
+    }
+
+    @Test
+    fun singleFramePausedControlsStayVisibleAcrossBareTapAndInactivity() {
+        runBlocking {
+            val fixture = fullscreenFixture(this)
+            yield()
+            fixture.owner.pause()
+            composeRule.mainClock.autoAdvance = false
+            showSingleFrame(fixture)
+            composeRule.onNodeWithContentDescription("播放视频").assertExists()
+            composeRule.mainClock.advanceTimeBy(4_000L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("播放视频").assertExists()
+            tapSingleBarePlaybackArea()
+            settleComposeFrame()
+            composeRule.mainClock.advanceTimeBy(4_000L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("播放视频").assertExists()
+            assertEquals(VideoPlaybackPhase.Paused, fixture.owner.state.phase)
+            assertFalse(fixture.owner.state.userPlayIntent)
+        }
+    }
+
+    @Test
+    fun singleFramePlayPauseChildrenDispatchOnceAndRestartVisibleInterval() {
+        runBlocking {
+            val fixture = fullscreenFixture(this)
+            yield()
+            composeRule.mainClock.autoAdvance = false
+            showSingleFrame(fixture)
+            val pauseBefore = fixture.engine.pauseCalls
+            composeRule.onNodeWithContentDescription("暂停视频").performClick()
+            settleComposeFrame()
+            assertEquals(pauseBefore + 1, fixture.engine.pauseCalls)
+            composeRule.onNodeWithContentDescription("播放视频").assertExists()
+            composeRule.mainClock.advanceTimeBy(4_000L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("播放视频").assertExists()
+
+            val playBefore = fixture.engine.playCalls
+            composeRule.onNodeWithContentDescription("播放视频").performClick()
+            settleComposeFrame()
+            assertEquals(playBefore + 1, fixture.engine.playCalls)
+            composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+            composeRule.mainClock.advanceTimeBy(2_700L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+            composeRule.mainClock.advanceTimeBy(200L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun singleFrameSliderSeekKeepsOwnerTruthAndRestartsInactivity() {
+        runBlocking {
+            val fixture = fullscreenFixture(this)
+            yield()
+            composeRule.mainClock.autoAdvance = false
+            showSingleFrame(fixture)
+            val preparedBefore = fixture.owner.state.preparedSource
+            composeRule.mainClock.advanceTimeBy(2_600L)
+            composeRule.onNodeWithContentDescription("视频播放进度")
+                .performSemanticsAction(SemanticsActions.SetProgress) { it(60_000f) }
+            settleComposeFrame()
+            assertEquals(60_000L, fixture.owner.state.positionMs)
+            assertEquals(60_000L, fixture.engine.currentPositionMs)
+            assertEquals(preparedBefore, fixture.owner.state.preparedSource)
+            composeRule.onNodeWithText("1:00").assertExists()
+            composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+            composeRule.mainClock.advanceTimeBy(400L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+            composeRule.mainClock.advanceTimeBy(2_500L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun singleFrameFullscreenChildDispatchesOnceWithoutBareToggle() {
+        runBlocking {
+            val fixture = fullscreenFixture(this)
+            yield()
+            var fullscreen = 0
+            composeRule.mainClock.autoAdvance = false
+            showSingleFrame(fixture) { fullscreen++ }
+            composeRule.onNodeWithContentDescription("进入全屏").performClick()
+            settleComposeFrame()
+            assertEquals(1, fullscreen)
+            composeRule.onNodeWithContentDescription("暂停视频").assertExists()
+            composeRule.mainClock.advanceTimeBy(2_900L)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun p5EndedPlayIsDisabledWhilePausedPlayRemainsActionable() {
         val video = video(durationMs = 120_000L)
         val selected = rendition(video.remoteRef, 720, "hash-ended-p5")
@@ -805,6 +943,32 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
         composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.waitForIdle()
+    }
+
+    private fun showSingleFrame(fixture: FullscreenFixture, onFullscreen: () -> Unit = {}) {
+        composeRule.setContent {
+            RemoteVideoPlayerFrame(
+                owner = fixture.owner,
+                resolution = RemoteVideoEntryResolution.Ready(fixture.video, listOf(fixture.high)),
+                displayVideo = fixture.video,
+                onFullscreen = onFullscreen,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+
+    private fun tapSingleBarePlaybackArea() {
+        val playbackArea = composeRule.onNodeWithContentDescription("视频播放区域")
+        val bounds = playbackArea.fetchSemanticsNode().boundsInRoot
+        playbackArea.performTouchInput { click(Offset(bounds.width * 0.18f, bounds.height * 0.35f)) }
+    }
+
+    private fun assertPlaybackAuthorityUnchanged(before: VideoPlaybackSessionState, after: VideoPlaybackSessionState) {
+        assertEquals(before.phase, after.phase)
+        assertEquals(before.userPlayIntent, after.userPlayIntent)
+        assertEquals(before.positionMs, after.positionMs)
+        assertEquals(before.preparedSource, after.preparedSource)
+        assertEquals(before.selectedRendition, after.selectedRendition)
     }
 
     private fun tapFullscreenBarePlaybackArea() {

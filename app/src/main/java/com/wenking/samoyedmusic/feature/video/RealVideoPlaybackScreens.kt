@@ -276,7 +276,7 @@ fun RemoteFullscreenVideoPlaybackScreen(
                 timelineInteractionActive = timelineInteractionActive,
             )
         ) {
-            delay(FULLSCREEN_CONTROLS_AUTO_HIDE_MS)
+            delay(REMOTE_VIDEO_CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
         }
     }
@@ -343,7 +343,44 @@ internal fun RemoteVideoPlayerFrame(
 ) {
     val shape = RoundedCornerShape(KcpRadii.lg)
     val state = owner.state
-    Box(modifier.clip(shape).background(Color(0xFF09121C))) {
+    var controlsVisible by remember(owner) { mutableStateOf(true) }
+    var controlsInteractionEpoch by remember(owner) { mutableStateOf(0L) }
+    var timelineInteractionActive by remember(owner) { mutableStateOf(false) }
+    val forceControlsVisible = !shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent)
+    val restartControlsInactivity = {
+        controlsVisible = true
+        controlsInteractionEpoch += 1L
+    }
+    LaunchedEffect(
+        controlsVisible,
+        state.phase,
+        state.userPlayIntent,
+        controlsInteractionEpoch,
+        timelineInteractionActive,
+    ) {
+        if (
+            shouldRunRemoteVideoControlsAutoHideTimer(
+                phase = state.phase,
+                userPlayIntent = state.userPlayIntent,
+                controlsVisible = controlsVisible,
+                timelineInteractionActive = timelineInteractionActive,
+            )
+        ) {
+            delay(REMOTE_VIDEO_CONTROLS_AUTO_HIDE_MS)
+            controlsVisible = false
+        }
+    }
+    Box(
+        modifier.clip(shape).background(Color(0xFF09121C)).clickable {
+            when {
+                timelineInteractionActive -> restartControlsInactivity()
+                shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent) && controlsVisible ->
+                    controlsVisible = false
+                shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent) -> restartControlsInactivity()
+                else -> controlsVisible = true
+            }
+        }.semantics { contentDescription = "视频播放区域" },
+    ) {
         if (displayVideo != null && state.video?.remoteRef == displayVideo.remoteRef) {
             RemoteVideoAspectSurface(owner, Modifier.matchParentSize())
         }
@@ -365,17 +402,35 @@ internal fun RemoteVideoPlayerFrame(
                 modifier = Modifier.align(Alignment.Center).padding(KcpSpacing.xl),
             )
         }
-        if (displayVideo != null) {
+        if (displayVideo != null && (controlsVisible || forceControlsVisible)) {
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(104.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))),
             )
             RemoteVideoFrameControls(
                 state = state,
-                onPlay = owner::play,
-                onPause = owner::pause,
-                onSeek = owner::seekTo,
-                onFullscreen = onFullscreen,
+                onPlay = {
+                    restartControlsInactivity()
+                    owner.play()
+                },
+                onPause = {
+                    restartControlsInactivity()
+                    owner.pause()
+                },
+                onSeek = { positionMs ->
+                    restartControlsInactivity()
+                    owner.seekTo(positionMs)
+                },
+                onFullscreen = {
+                    restartControlsInactivity()
+                    onFullscreen()
+                },
+                onTimelineInteractionActiveChanged = { active ->
+                    if (timelineInteractionActive != active) {
+                        timelineInteractionActive = active
+                        restartControlsInactivity()
+                    }
+                },
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
             )
@@ -531,6 +586,7 @@ internal fun RemoteVideoFrameControls(
     onSeek: (Long) -> Unit,
     onFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
+    onTimelineInteractionActiveChanged: (Boolean) -> Unit = {},
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         RemoteVideoPlayPauseAction(
@@ -538,7 +594,13 @@ internal fun RemoteVideoFrameControls(
             onPlayPause = if (state.userPlayIntent) onPause else onPlay,
         )
         Spacer(Modifier.width(KcpSpacing.md))
-        RemoteVideoTimeline(state, onSeek, Modifier.weight(1f), Color.White)
+        RemoteVideoTimeline(
+            state,
+            onSeek,
+            Modifier.weight(1f),
+            Color.White,
+            onInteractionActiveChanged = onTimelineInteractionActiveChanged,
+        )
         Spacer(Modifier.width(KcpSpacing.md))
         Box(
             Modifier.size(44.dp).clickable(role = Role.Button, onClick = onFullscreen)
@@ -1009,7 +1071,7 @@ private fun compactDownloadAction(phase: VideoDownloadProductPhase): CompactDown
 }
 
 private const val REMOTE_VIDEO_ASPECT_RATIO = 16f / 9f
-private const val FULLSCREEN_CONTROLS_AUTO_HIDE_MS = 2_800L
+private const val REMOTE_VIDEO_CONTROLS_AUTO_HIDE_MS = 2_800L
 
 @Composable
 internal fun VideoPlaybackControls(owner: VideoPlaybackSessionOwner) {
