@@ -8,6 +8,14 @@ import com.wenking.samoyedmusic.feature.video.VideoSourceRepository
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionFailure
 import java.io.File
 import java.io.RandomAccessFile
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 interface VideoDownloadPartialStore {
     fun exists(file: File): Boolean
@@ -80,6 +88,8 @@ class VideoDownloadLifecycleCoordinator(
     sourceRepository: VideoSourceRepository,
     transferEngine: VideoDownloadTransferEngine,
     private val partialStore: VideoDownloadPartialStore = SystemVideoDownloadPartialStore,
+    private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val checkpointDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val transferRuntime = VideoDownloadTransferRuntime(sourceRepository, transferEngine)
 
@@ -236,15 +246,112 @@ class VideoDownloadLifecycleCoordinator(
                 }
 
                 val partialFile = File(current.partialPath)
-                val result = transferRuntime.transferResolved(
-                    source = source,
-                    partialFile = partialFile,
-                    recordedPartial = current.partial,
-                    command = command,
-                    onProgress = onProgress,
-                    control = control,
-                )
-                return persistTransferResult(current, partialFile, result, nowEpochMillis)
+                return coroutineScope {
+                    val checkpointLock = Any()
+                    var lastCheckpointMillis: Long? = null
+                    var pendingProgress: VideoDownloadTransferState? = null
+                    var delayedCheckpointJob: Job? = null
+                    var terminalSettlementStarted = false
+
+                    fun flushPendingCheckpoint(now: Long): Boolean {
+                        val candidate = pendingProgress ?: return false
+                        if (!checkpointTransferProgress(current, partialFile, candidate, nowEpochMillis)) return false
+                        lastCheckpointMillis = now
+                        val checkpointBytes = candidate.partial?.bytesStored ?: -1L
+                        if ((pendingProgress?.partial?.bytesStored ?: -1L) <= checkpointBytes) {
+                            pendingProgress = null
+                        }
+                        return true
+                    }
+
+                    fun ensureDelayedCheckpoint(deadlineMillis: Long) {
+                        if (delayedCheckpointJob?.isActive == true) return
+                        delayedCheckpointJob = launch(checkpointDispatcher, start = CoroutineStart.UNDISPATCHED) {
+                            while (true) {
+                                val remainingMillis = synchronized(checkpointLock) {
+                                    if (
+                                        terminalSettlementStarted ||
+                                        pendingProgress == null ||
+                                        lastCheckpointMillis?.plus(PROGRESS_CHECKPOINT_INTERVAL_MS) != deadlineMillis
+                                    ) {
+                                        null
+                                    } else {
+                                        (deadlineMillis - monotonicMillis()).coerceAtLeast(0L)
+                                    }
+                                } ?: return@launch
+                                if (remainingMillis > 0L) {
+                                    delay(remainingMillis)
+                                    continue
+                                }
+                                val flushedOrObsolete = synchronized(checkpointLock) {
+                                    if (
+                                        terminalSettlementStarted ||
+                                        lastCheckpointMillis?.plus(PROGRESS_CHECKPOINT_INTERVAL_MS) != deadlineMillis
+                                    ) {
+                                        true
+                                    } else {
+                                        val now = monotonicMillis()
+                                        if (now < deadlineMillis) {
+                                            false
+                                        } else {
+                                            flushPendingCheckpoint(now)
+                                            delayedCheckpointJob = null
+                                            true
+                                        }
+                                    }
+                                }
+                                if (flushedOrObsolete) return@launch
+                            }
+                        }
+                    }
+
+                    try {
+                        val result = transferRuntime.transferResolved(
+                            source = source,
+                            partialFile = partialFile,
+                            recordedPartial = current.partial,
+                            command = command,
+                            onProgress = { state ->
+                                synchronized(checkpointLock) {
+                                    if (!terminalSettlementStarted) {
+                                        val pendingBytes = pendingProgress?.partial?.bytesStored ?: -1L
+                                        if (state.partial != null && state.partial.bytesStored > pendingBytes) {
+                                            pendingProgress = state
+                                        }
+                                        val now = monotonicMillis()
+                                        val previousCheckpointMillis = lastCheckpointMillis
+                                        if (
+                                            previousCheckpointMillis == null ||
+                                            now - previousCheckpointMillis >= PROGRESS_CHECKPOINT_INTERVAL_MS
+                                        ) {
+                                            delayedCheckpointJob?.cancel()
+                                            delayedCheckpointJob = null
+                                            flushPendingCheckpoint(now)
+                                        } else if (pendingProgress != null) {
+                                            ensureDelayedCheckpoint(
+                                                previousCheckpointMillis + PROGRESS_CHECKPOINT_INTERVAL_MS,
+                                            )
+                                        }
+                                    }
+                                }
+                                onProgress(state)
+                            },
+                            control = control,
+                        )
+                        val pendingJob = synchronized(checkpointLock) {
+                            terminalSettlementStarted = true
+                            delayedCheckpointJob.also { delayedCheckpointJob = null }
+                        }
+                        pendingJob?.cancelAndJoin()
+                        persistTransferResult(current, partialFile, result, nowEpochMillis)
+                    } finally {
+                        val orphanedJob = synchronized(checkpointLock) {
+                            terminalSettlementStarted = true
+                            delayedCheckpointJob.also { delayedCheckpointJob = null }
+                        }
+                        orphanedJob?.cancel()
+                    }
+                }
             }
         }
     }
@@ -314,12 +421,37 @@ class VideoDownloadLifecycleCoordinator(
         return current
     }
 
-    private fun persistTransferResult(
-        current: VideoDownloadAttempt,
+    internal fun persistTransferResult(
+        initial: VideoDownloadAttempt,
         partialFile: File,
         result: VideoDownloadTransferResult,
         nowEpochMillis: Long,
     ): VideoDownloadTransferAttemptResult {
+        val current = when (val snapshot = repository.getOperationSnapshot(initial.operationId)) {
+            is VideoDownloadOperationSnapshot.Active -> {
+                if (result is VideoDownloadTransferResult.Cancelled &&
+                    snapshot.attempt.phase == VideoDownloadAttemptPhase.CleanupRequired
+                ) return settleConcurrentCancellation(initial.operationId, partialFile, result)
+                snapshot.attempt.takeIf { attempt ->
+                    attempt.managedVideoDownloadId == initial.managedVideoDownloadId &&
+                        attempt.identity == initial.identity &&
+                        attempt.partialPath == initial.partialPath &&
+                        (attempt.phase == VideoDownloadAttemptPhase.TransferInProgress ||
+                            (result is VideoDownloadTransferResult.Paused && attempt.phase == VideoDownloadAttemptPhase.Paused) ||
+                            (result is VideoDownloadTransferResult.Cancelled && attempt.phase == VideoDownloadAttemptPhase.Paused))
+                } ?: return VideoDownloadTransferAttemptResult.Superseded
+            }
+            is VideoDownloadOperationSnapshot.Completed -> return VideoDownloadTransferAttemptResult.Superseded
+            VideoDownloadOperationSnapshot.Missing -> return if (result is VideoDownloadTransferResult.Cancelled) {
+                settleConcurrentCancellation(initial.operationId, partialFile, result)
+            } else {
+                VideoDownloadTransferAttemptResult.Superseded
+            }
+        }
+        val terminalPartial = result.state.partial
+        if (terminalPartial != null && !validTransferProgress(current, partialFile, result.state)) {
+            return VideoDownloadTransferAttemptResult.Superseded
+        }
         when (result) {
             is VideoDownloadTransferResult.BytesComplete -> {
                 val state = result.state
@@ -377,6 +509,12 @@ class VideoDownloadLifecycleCoordinator(
                 }
             }
             is VideoDownloadTransferResult.Paused -> {
+                val bytes = terminalPartial?.bytesStored ?: 0L
+                if (result.state.identity != current.identity ||
+                    result.state.expectedBytes != current.identity.expectedTotalBytes ||
+                    result.state.bytesTransferred != bytes ||
+                    partialStore.length(partialFile) != bytes
+                ) return VideoDownloadTransferAttemptResult.Superseded
                 val next = current.copy(
                     phase = VideoDownloadAttemptPhase.Paused,
                     partial = result.state.partial,
@@ -399,19 +537,14 @@ class VideoDownloadLifecycleCoordinator(
                 }
                 if (partialStore.delete(partialFile)) {
                     if (!repository.removeAttemptIfCurrent(cleanup)) {
-                        return VideoDownloadTransferAttemptResult.Superseded
+                        return settleConcurrentCancellation(current.operationId, partialFile, result)
                     }
                 } else {
                     val failedCleanup = cleanup.copy(
                         failureDetail = "Unable to delete cancelled Video partial.",
                     )
                     repository.replaceAttemptIfCurrent(cleanup, failedCleanup)
-                    return VideoDownloadTransferAttemptResult.Transfer(
-                        VideoDownloadTransferResult.Failed(
-                            result.state,
-                            VideoDownloadTransferFailure.Io(failedCleanup.failureDetail),
-                        ),
-                    )
+                    return VideoDownloadTransferAttemptResult.Superseded
                 }
             }
             is VideoDownloadTransferResult.Failed -> {
@@ -431,6 +564,43 @@ class VideoDownloadLifecycleCoordinator(
             }
         }
         return VideoDownloadTransferAttemptResult.Transfer(result)
+    }
+
+    private fun checkpointTransferProgress(
+        initial: VideoDownloadAttempt,
+        partialFile: File,
+        state: VideoDownloadTransferState,
+        nowEpochMillis: Long,
+    ): Boolean {
+        val current = (repository.getOperationSnapshot(initial.operationId) as? VideoDownloadOperationSnapshot.Active)
+            ?.attempt ?: return false
+        if (current.phase != VideoDownloadAttemptPhase.TransferInProgress ||
+            current.managedVideoDownloadId != initial.managedVideoDownloadId ||
+            current.identity != initial.identity ||
+            current.partialPath != initial.partialPath ||
+            !validTransferProgress(current, partialFile, state)
+        ) return false
+        val partial = requireNotNull(state.partial)
+        if (partial.bytesStored == (current.partial?.bytesStored ?: 0L)) return true
+        return repository.replaceAttemptIfCurrent(current, current.copy(
+            partial = partial,
+            updatedAtEpochMillis = nowEpochMillis,
+        ))
+    }
+
+    private fun validTransferProgress(
+        current: VideoDownloadAttempt,
+        partialFile: File,
+        state: VideoDownloadTransferState,
+    ): Boolean {
+        val partial = state.partial ?: return false
+        return state.identity == current.identity &&
+            state.expectedBytes == current.identity.expectedTotalBytes &&
+            state.bytesTransferred == partial.bytesStored &&
+            partial.identity == current.identity &&
+            partial.expectedTotalBytes == current.identity.expectedTotalBytes &&
+            partial.bytesStored >= (current.partial?.bytesStored ?: 0L) &&
+            partialStore.length(partialFile) >= partial.bytesStored
     }
 
     fun pause(managedVideoDownloadId: String, nowEpochMillis: Long): VideoDownloadAttempt? {
@@ -474,32 +644,58 @@ class VideoDownloadLifecycleCoordinator(
     }
 
     fun cancel(managedVideoDownloadId: String, nowEpochMillis: Long): VideoDownloadCancellationResult {
-        val current = repository.getAttempt(managedVideoDownloadId) ?: return VideoDownloadCancellationResult.NotFound
-        require(current.ownedMediaStoreAsset == null) {
-            "Owned MediaStore publication must be reconciled before lifecycle cancellation."
-        }
-        val partialFile = File(current.partialPath)
-        val cleanup = current.copy(
-            phase = VideoDownloadAttemptPhase.CleanupRequired,
-            updatedAtEpochMillis = nowEpochMillis,
-            failureDetail = "Cancellation is removing the owned Video partial.",
-        )
-        if (!repository.replaceAttemptIfCurrent(current, cleanup)) {
-            return when (repository.getOperationSnapshot(current.operationId)) {
-                VideoDownloadOperationSnapshot.Missing -> VideoDownloadCancellationResult.Cancelled
-                is VideoDownloadOperationSnapshot.Completed -> VideoDownloadCancellationResult.NotFound
-                is VideoDownloadOperationSnapshot.Active -> VideoDownloadCancellationResult.NotFound
+        var current = repository.getAttempt(managedVideoDownloadId) ?: return VideoDownloadCancellationResult.NotFound
+        while (true) {
+            require(current.ownedMediaStoreAsset == null) {
+                "Owned MediaStore publication must be reconciled before lifecycle cancellation."
+            }
+            val cleanup = current.copy(
+                phase = VideoDownloadAttemptPhase.CleanupRequired,
+                updatedAtEpochMillis = nowEpochMillis,
+                failureDetail = "Cancellation is removing the owned Video partial.",
+            )
+            if (repository.replaceAttemptIfCurrent(current, cleanup)) {
+                if (partialStore.delete(File(current.partialPath))) {
+                    repository.removeAttemptIfCurrent(cleanup)
+                    return VideoDownloadCancellationResult.Cancelled
+                }
+                val failedCleanup = cleanup.copy(
+                    failureDetail = "Unable to delete cancelled Video partial.",
+                )
+                repository.replaceAttemptIfCurrent(cleanup, failedCleanup)
+                return VideoDownloadCancellationResult.CleanupRequired(failedCleanup)
+            }
+            when (val snapshot = repository.getOperationSnapshot(current.operationId)) {
+                VideoDownloadOperationSnapshot.Missing -> return VideoDownloadCancellationResult.Cancelled
+                is VideoDownloadOperationSnapshot.Completed -> return VideoDownloadCancellationResult.NotFound
+                is VideoDownloadOperationSnapshot.Active -> {
+                    if (!isCompatibleCancellationProgressRefinement(current, snapshot.attempt)) {
+                        return VideoDownloadCancellationResult.NotFound
+                    }
+                    current = snapshot.attempt
+                }
             }
         }
-        if (partialStore.delete(partialFile)) {
-            repository.removeAttemptIfCurrent(cleanup)
-            return VideoDownloadCancellationResult.Cancelled
-        }
-        val failedCleanup = cleanup.copy(
-            failureDetail = "Unable to delete cancelled Video partial.",
-        )
-        repository.replaceAttemptIfCurrent(cleanup, failedCleanup)
-        return VideoDownloadCancellationResult.CleanupRequired(failedCleanup)
+    }
+
+    private fun isCompatibleCancellationProgressRefinement(
+        previous: VideoDownloadAttempt,
+        current: VideoDownloadAttempt,
+    ): Boolean {
+        val checkpoint = current.partial ?: return false
+        return previous.phase == VideoDownloadAttemptPhase.TransferInProgress &&
+            current.phase == VideoDownloadAttemptPhase.TransferInProgress &&
+            current.operationId == previous.operationId &&
+            current.managedVideoDownloadId == previous.managedVideoDownloadId &&
+            current.identity == previous.identity &&
+            current.partialPath == previous.partialPath &&
+            checkpoint.identity == previous.identity &&
+            checkpoint.expectedTotalBytes == previous.identity.expectedTotalBytes &&
+            checkpoint.bytesStored > (previous.partial?.bytesStored ?: 0L) &&
+            current.copy(
+                partial = previous.partial,
+                updatedAtEpochMillis = previous.updatedAtEpochMillis,
+            ) == previous
     }
 
     private fun persistCleanupRequired(
@@ -551,27 +747,29 @@ class VideoDownloadLifecycleCoordinator(
         partialFile: File,
         result: VideoDownloadTransferResult.Cancelled,
     ): VideoDownloadTransferAttemptResult {
-        return when (val snapshot = repository.getOperationSnapshot(operationId)) {
-            VideoDownloadOperationSnapshot.Missing -> VideoDownloadTransferAttemptResult.Transfer(result)
-            is VideoDownloadOperationSnapshot.Completed -> VideoDownloadTransferAttemptResult.Superseded
-            is VideoDownloadOperationSnapshot.Active -> {
-                val cleanup = snapshot.attempt
-                if (cleanup.phase != VideoDownloadAttemptPhase.CleanupRequired) {
-                    return VideoDownloadTransferAttemptResult.Superseded
-                }
-                if (!partialStore.delete(partialFile)) {
-                    return VideoDownloadTransferAttemptResult.Superseded
-                }
-                if (repository.removeAttemptIfCurrent(cleanup)) {
-                    VideoDownloadTransferAttemptResult.Transfer(result)
-                } else {
-                    VideoDownloadTransferAttemptResult.Superseded
+        while (true) {
+            when (val snapshot = repository.getOperationSnapshot(operationId)) {
+                VideoDownloadOperationSnapshot.Missing -> return VideoDownloadTransferAttemptResult.Transfer(result)
+                is VideoDownloadOperationSnapshot.Completed -> return VideoDownloadTransferAttemptResult.Superseded
+                is VideoDownloadOperationSnapshot.Active -> {
+                    val cleanup = snapshot.attempt
+                    if (cleanup.phase != VideoDownloadAttemptPhase.CleanupRequired ||
+                        cleanup.identity != result.state.identity ||
+                        File(cleanup.partialPath).absolutePath != partialFile.absolutePath
+                    ) return VideoDownloadTransferAttemptResult.Superseded
+                    if (!partialStore.delete(partialFile)) {
+                        return VideoDownloadTransferAttemptResult.Superseded
+                    }
+                    if (repository.removeAttemptIfCurrent(cleanup)) {
+                        return VideoDownloadTransferAttemptResult.Transfer(result)
+                    }
                 }
             }
         }
     }
 
     private companion object {
+        const val PROGRESS_CHECKPOINT_INTERVAL_MS = 1_000L
         val STALE_ACTIVE_PHASES = setOf(
             VideoDownloadAttemptPhase.Resolving,
             VideoDownloadAttemptPhase.TransferInProgress,

@@ -16,6 +16,7 @@ import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -529,7 +530,7 @@ class VideoDownloadExecutionControllerTest {
         val late = execution.await()
 
         assertTrue(cancelled is VideoDownloadExecutionResult.Cancelled)
-        assertTrue(late is VideoDownloadExecutionResult.Cancelled)
+        assertTrue("late execution was $late", late is VideoDownloadExecutionResult.Cancelled)
         assertEquals(VideoDownloadOperationSnapshot.Missing, runtime.repository.getOperationSnapshot(attempt.operationId))
         assertEquals(1, fixture.source.resolveCount)
     }
@@ -571,15 +572,192 @@ class VideoDownloadExecutionControllerTest {
         check(input.entered.await(3, TimeUnit.SECONDS)) { "Transfer never reached blocking read." }
         val cancelled = runtime.controller.cancel(attempt.operationId, 171L)
         val late = execution.await()
+        val durable = runtime.repository.getOperationSnapshot(attempt.operationId)
+        val partialExists = File(attempt.partialPath).exists()
+        val finalState = runtime.repository.loadState()
+        val activeForOperation = finalState.activeAttemptsById.values.any { it.operationId == attempt.operationId }
+        val completedForOperation = finalState.completedById.values.any { it.operationId == attempt.operationId }
+        val diagnostic = "late=${late::class.qualifiedName} $late; cancelResult=${cancelled::class.qualifiedName} $cancelled; " +
+            "durableSnapshot=$durable; partialExists=$partialExists; activeForOperation=$activeForOperation; " +
+            "completedForOperation=$completedForOperation"
 
-        assertEquals(ByteTransferCommand.Cancel, fixture.transport.lastControl?.requestedCommand())
-        assertTrue(input.closed)
+        assertEquals(diagnostic, ByteTransferCommand.Cancel, fixture.transport.lastControl?.requestedCommand())
+        assertTrue(diagnostic, input.closed)
         assertTrue(
+            diagnostic,
             cancelled is VideoDownloadExecutionResult.Cancelled ||
                 cancelled is VideoDownloadExecutionResult.CleanupRequired,
         )
-        assertTrue(late is VideoDownloadExecutionResult.Cancelled)
-        assertEquals(VideoDownloadOperationSnapshot.Missing, runtime.repository.getOperationSnapshot(attempt.operationId))
+        assertTrue(diagnostic,
+            late is VideoDownloadExecutionResult.Cancelled ||
+                (late is VideoDownloadExecutionResult.CleanupRequired &&
+                    cancelled is VideoDownloadExecutionResult.Cancelled))
+        assertEquals(diagnostic, VideoDownloadOperationSnapshot.Missing, durable)
+        assertFalse(diagnostic, partialExists)
+        assertFalse(diagnostic, activeForOperation)
+        assertFalse(diagnostic, completedForOperation)
+    }
+
+    @Test
+    fun physicalCancellationSettlesBeforeExternalDurableCancellation() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        fixture.transport.blockTransfer = true
+        val gate = CancelSnapshotBarrierRepository(AtomicFileVideoDownloadRepository(fixture.stateFile))
+        val runtime = fixture.runtime(gate)
+
+        val execution = async(Dispatchers.IO) { runtime.controller.execute(attempt.operationId, 172L) }
+        val input = fixture.transport.blockingOpened.await()
+        check(input.entered.await(3, TimeUnit.SECONDS)) { "Transfer never reached blocking read." }
+        val cancellation = async(Dispatchers.IO) {
+            gate.cancelThread = Thread.currentThread()
+            runtime.controller.cancel(attempt.operationId, 173L)
+        }
+        gate.awaitCancelSnapshot()
+        val beforeTerminal = gate.currentSnapshot(attempt.operationId)
+        val late = try {
+            execution.await()
+        } finally {
+            gate.releaseCancelSnapshot()
+        }
+        val cancelled = cancellation.await()
+        val durable = gate.currentSnapshot(attempt.operationId)
+        val diagnostic = "late=${late::class.qualifiedName} $late; cancelResult=${cancelled::class.qualifiedName} $cancelled; beforeTerminal=$beforeTerminal; durable=$durable"
+
+        assertEquals(diagnostic, VideoDownloadAttemptPhase.TransferInProgress,
+            (beforeTerminal as VideoDownloadOperationSnapshot.Active).attempt.phase)
+        assertTrue(diagnostic, input.closed)
+        assertTrue(diagnostic, late is VideoDownloadExecutionResult.Cancelled)
+        assertTrue(diagnostic, cancelled is VideoDownloadExecutionResult.Cancelled)
+        assertEquals(diagnostic, VideoDownloadOperationSnapshot.Missing, durable)
+    }
+
+    @Test
+    fun terminalCancellationConvergesWhenExternalCleanupFailureChangesClaim() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        fixture.transport.blockTransfer = true
+        fixture.transport.holdAfterClose = true
+        val store = ExternalDeleteFailureStore()
+        val repository = TerminalRemovalBarrierRepository(AtomicFileVideoDownloadRepository(fixture.stateFile))
+        val runtime = fixture.runtime(repository, store)
+
+        val execution = async(Dispatchers.IO) { runtime.controller.execute(attempt.operationId, 174L) }
+        val input = fixture.transport.blockingOpened.await()
+        check(input.entered.await(3, TimeUnit.SECONDS)) { "Transfer never reached blocking read." }
+        val cancellation = async(Dispatchers.IO) {
+            store.externalThread = Thread.currentThread()
+            repository.externalThread = Thread.currentThread()
+            runtime.controller.cancel(attempt.operationId, 175L)
+        }
+        store.awaitExternalDelete()
+        input.releaseRead()
+        repository.awaitTerminalRemoval()
+        store.releaseExternalDelete()
+        val cancelled = cancellation.await()
+        val failedClaim = repository.getOperationSnapshot(attempt.operationId)
+        repository.releaseTerminalRemoval()
+        val late = execution.await()
+        val durable = repository.getOperationSnapshot(attempt.operationId)
+        val diagnostic = "late=${late::class.qualifiedName} $late; cancelResult=${cancelled::class.qualifiedName} $cancelled; failedClaim=$failedClaim; durable=$durable"
+
+        assertTrue(diagnostic, cancelled is VideoDownloadExecutionResult.CleanupRequired)
+        assertEquals(diagnostic, VideoDownloadAttemptPhase.CleanupRequired,
+            (failedClaim as VideoDownloadOperationSnapshot.Active).attempt.phase)
+        assertTrue(diagnostic, late is VideoDownloadExecutionResult.Cancelled)
+        assertEquals(diagnostic, VideoDownloadOperationSnapshot.Missing, durable)
+        assertFalse(diagnostic, File(attempt.partialPath).exists())
+    }
+
+    @Test
+    fun externalDurableCancellationSettlesBeforePhysicalTransfer() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        fixture.transport.blockTransfer = true
+        fixture.transport.holdAfterClose = true
+        val runtime = fixture.reopen()
+
+        val execution = async(Dispatchers.IO) { runtime.controller.execute(attempt.operationId, 176L) }
+        val input = fixture.transport.blockingOpened.await()
+        check(input.entered.await(3, TimeUnit.SECONDS)) { "Transfer never reached blocking read." }
+        val cancelled = runtime.controller.cancel(attempt.operationId, 177L)
+        val afterExternal = runtime.repository.getOperationSnapshot(attempt.operationId)
+        input.releaseRead()
+        val late = execution.await()
+        val durable = runtime.repository.getOperationSnapshot(attempt.operationId)
+        val diagnostic = "late=${late::class.qualifiedName} $late; cancelResult=${cancelled::class.qualifiedName} $cancelled; afterExternal=$afterExternal; durable=$durable"
+
+        assertTrue(diagnostic, cancelled is VideoDownloadExecutionResult.Cancelled ||
+            cancelled is VideoDownloadExecutionResult.CleanupRequired)
+        assertTrue(diagnostic, afterExternal == VideoDownloadOperationSnapshot.Missing ||
+            (afterExternal as? VideoDownloadOperationSnapshot.Active)?.attempt?.phase ==
+                VideoDownloadAttemptPhase.CleanupRequired)
+        assertTrue(diagnostic, late is VideoDownloadExecutionResult.Cancelled)
+        assertEquals(diagnostic, VideoDownloadOperationSnapshot.Missing, durable)
+    }
+
+    @Test
+    fun failedCleanupStaysDurableAndExecutionReportsCleanupRequired() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        fixture.transport.blockTransfer = true
+        fixture.transport.holdAfterClose = true
+        val refusingStore = object : VideoDownloadPartialStore by SystemVideoDownloadPartialStore {
+            override fun delete(file: File): Boolean = false
+        }
+        val runtime = fixture.runtime(AtomicFileVideoDownloadRepository(fixture.stateFile), refusingStore)
+
+        val execution = async(Dispatchers.IO) { runtime.controller.execute(attempt.operationId, 178L) }
+        val input = fixture.transport.blockingOpened.await()
+        check(input.entered.await(3, TimeUnit.SECONDS)) { "Transfer never reached blocking read." }
+        val cancelled = runtime.controller.cancel(attempt.operationId, 179L)
+        input.releaseRead()
+        val late = execution.await()
+        val durable = runtime.repository.getOperationSnapshot(attempt.operationId)
+        val diagnostic = "late=${late::class.qualifiedName} $late; cancelResult=${cancelled::class.qualifiedName} $cancelled; durable=$durable"
+
+        assertTrue(diagnostic, cancelled is VideoDownloadExecutionResult.CleanupRequired)
+        assertTrue(diagnostic, late is VideoDownloadExecutionResult.CleanupRequired)
+        assertEquals(diagnostic, VideoDownloadAttemptPhase.CleanupRequired,
+            (durable as VideoDownloadOperationSnapshot.Active).attempt.phase)
+        assertTrue(diagnostic, File(attempt.partialPath).exists())
+    }
+
+    @Test
+    fun cancelAfterDurablePauseOverridesPausedTerminalMapping() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        fixture.transport.blockTransfer = true
+        fixture.transport.holdAfterClose = true
+        val gate = CancelSnapshotBarrierRepository(AtomicFileVideoDownloadRepository(fixture.stateFile))
+        val runtime = fixture.runtime(gate)
+
+        val execution = async(Dispatchers.IO) { runtime.controller.execute(attempt.operationId, 180L) }
+        val input = fixture.transport.blockingOpened.await()
+        check(input.entered.await(3, TimeUnit.SECONDS)) { "Transfer never reached blocking read." }
+        val paused = runtime.controller.pause(attempt.operationId, 181L)
+        val cancellation = async(Dispatchers.IO) {
+            gate.cancelThread = Thread.currentThread()
+            runtime.controller.cancel(attempt.operationId, 182L)
+        }
+        gate.awaitCancelSnapshot()
+        val beforeTerminal = gate.currentSnapshot(attempt.operationId)
+        input.releaseRead()
+        val late = try {
+            execution.await()
+        } finally {
+            gate.releaseCancelSnapshot()
+        }
+        val cancelled = cancellation.await()
+        val durable = gate.currentSnapshot(attempt.operationId)
+        val diagnostic = "late=${late::class.qualifiedName} $late; pause=$paused; cancelResult=$cancelled; beforeTerminal=$beforeTerminal; durable=$durable"
+
+        assertTrue(diagnostic, paused is VideoDownloadExecutionResult.RequiresExplicitResume)
+        assertEquals(diagnostic, VideoDownloadAttemptPhase.Paused,
+            (beforeTerminal as VideoDownloadOperationSnapshot.Active).attempt.phase)
+        assertTrue(diagnostic, late is VideoDownloadExecutionResult.Cancelled)
+        assertTrue(diagnostic, cancelled is VideoDownloadExecutionResult.Cancelled)
+        assertEquals(diagnostic, VideoDownloadOperationSnapshot.Missing, durable)
     }
 
     @Test
@@ -601,6 +779,70 @@ class VideoDownloadExecutionControllerTest {
         assertTrue(late is VideoDownloadExecutionResult.RequiresExplicitResume)
         val durable = (runtime.repository.getOperationSnapshot(attempt.operationId) as VideoDownloadOperationSnapshot.Active).attempt
         assertEquals(VideoDownloadAttemptPhase.Paused, durable.phase)
+    }
+
+    @Test
+    fun activePauseRefinesDurableCheckpointWithBytesWrittenBeforePauseSettlement() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        fixture.transport.blockTransfer = true
+        fixture.transport.prefixBeforeBlock = "ab"
+        fixture.transport.holdAfterClose = true
+        val runtime = fixture.reopen()
+
+        val execution = async(Dispatchers.IO) { runtime.controller.execute(attempt.operationId, 180L) }
+        val input = fixture.transport.blockingOpened.await()
+        check(input.entered.await(3, TimeUnit.SECONDS)) { "Transfer never reached blocking read." }
+        assertEquals(2L, File(attempt.partialPath).length())
+        val paused = runtime.controller.pause(attempt.operationId, 181L)
+        val beforeSettlement = (runtime.repository.getOperationSnapshot(attempt.operationId) as VideoDownloadOperationSnapshot.Active).attempt
+        assertEquals(VideoDownloadAttemptPhase.Paused, beforeSettlement.phase)
+        assertTrue((beforeSettlement.partial?.bytesStored ?: 0L) < 2L)
+        input.releaseRead()
+        val late = execution.await()
+
+        assertTrue(paused is VideoDownloadExecutionResult.RequiresExplicitResume)
+        assertTrue(late is VideoDownloadExecutionResult.RequiresExplicitResume)
+        val durable = (runtime.repository.getOperationSnapshot(attempt.operationId) as VideoDownloadOperationSnapshot.Active).attempt
+        assertEquals(attempt.operationId, durable.operationId)
+        assertEquals(VideoDownloadAttemptPhase.Paused, durable.phase)
+        assertEquals(2L, durable.partial?.bytesStored)
+    }
+
+    @Test
+    fun resumedSameOperationPublishesRealProgressBeforeCompletion() = runBlocking {
+        val fixture = Fixture()
+        val attempt = fixture.admit()
+        val runtime = fixture.reopen()
+        val first = runtime.controller.execute(attempt.operationId, 190L,
+            command = {
+                if (File(attempt.partialPath).length() >= 4L) ByteTransferCommand.Pause else ByteTransferCommand.Continue
+            })
+        assertTrue(first is VideoDownloadExecutionResult.RequiresExplicitResume)
+        val paused = (runtime.repository.getOperationSnapshot(attempt.operationId) as VideoDownloadOperationSnapshot.Active).attempt
+        assertEquals(VideoDownloadAttemptPhase.Paused, paused.phase)
+        assertEquals(4L, paused.partial?.bytesStored)
+
+        var observedResumedProgress = false
+        val resumed = runtime.controller.resume(attempt.operationId, 191L,
+            onProgress = { state ->
+                if (!observedResumedProgress) {
+                    val active = (runtime.repository.getOperationSnapshot(attempt.operationId) as VideoDownloadOperationSnapshot.Active).attempt
+                    assertEquals(VideoDownloadAttemptPhase.TransferInProgress, active.phase)
+                    assertEquals(attempt.operationId, active.operationId)
+                    assertTrue((active.partial?.bytesStored ?: 0L) > 4L)
+                    assertEquals(state.partial?.bytesStored, active.partial?.bytesStored)
+                    observedResumedProgress = true
+                }
+            })
+
+        assertTrue(observedResumedProgress)
+        assertTrue(resumed is VideoDownloadExecutionResult.Completed)
+        assertEquals(VideoDownloadOperationSnapshot.Completed(
+            (resumed as VideoDownloadExecutionResult.Completed).completed),
+            runtime.repository.getOperationSnapshot(attempt.operationId))
+        assertEquals(1, runtime.repository.loadState().completedById.size)
+        assertTrue(runtime.repository.loadState().activeAttemptsById.isEmpty())
     }
 
     @Test
@@ -1058,12 +1300,16 @@ class VideoDownloadExecutionControllerTest {
             return runtime(repository)
         }
 
-        fun runtime(repository: VideoDownloadRepository): Runtime {
+        fun runtime(
+            repository: VideoDownloadRepository,
+            partialStore: VideoDownloadPartialStore = SystemVideoDownloadPartialStore,
+        ): Runtime {
             val lifecycle = VideoDownloadLifecycleCoordinator(
                 repository = repository,
                 storageLayout = VideoDownloadStorageLayout(root),
                 sourceRepository = source,
-                transferEngine = VideoDownloadTransferEngine(transport),
+                transferEngine = VideoDownloadTransferEngine(transport, bufferSize = 1),
+                partialStore = partialStore,
             )
             val completion = VideoDownloadCoordinator(repository, publisher) { PUBLICATION_TOKEN }
             return Runtime(
@@ -1111,6 +1357,8 @@ class VideoDownloadExecutionControllerTest {
         val urls = mutableListOf<String>()
         val openCount: Int get() = startBytes.size
         var blockTransfer: Boolean = false
+        var prefixBeforeBlock: String = ""
+        var holdAfterClose: Boolean = false
         var blockingInput: BlockingInputStream? = null
         var lastControl: ByteTransferControl? = null
         val blockingOpened = CompletableDeferred<BlockingInputStream>()
@@ -1119,7 +1367,7 @@ class VideoDownloadExecutionControllerTest {
             urls += url
             startBytes += startByte
             if (blockTransfer) {
-                val input = BlockingInputStream().also { blockingInput = it }
+                val input = BlockingInputStream(prefixBeforeBlock, holdAfterClose).also { blockingInput = it }
                 blockingOpened.complete(input)
                 return ByteRangeTransferResponse(
                     statusCode = 200,
@@ -1152,9 +1400,13 @@ class VideoDownloadExecutionControllerTest {
         }
     }
 
-    private class BlockingInputStream : InputStream() {
+    private class BlockingInputStream(
+        private val prefix: String = "",
+        private val holdAfterClose: Boolean = false,
+    ) : InputStream() {
         val entered = CountDownLatch(1)
         private val release = CountDownLatch(1)
+        private var prefixOffset = 0
         @Volatile var closed: Boolean = false
             private set
 
@@ -1165,15 +1417,22 @@ class VideoDownloadExecutionControllerTest {
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            if (prefixOffset < prefix.length) {
+                buffer[offset] = prefix[prefixOffset++].code.toByte()
+                return 1
+            }
             entered.countDown()
             check(release.await(3, TimeUnit.SECONDS)) { "Timed out waiting for transfer control." }
+            if (closed) throw IOException("transfer cancelled")
             return -1
         }
 
         override fun close() {
             closed = true
-            release.countDown()
+            if (!holdAfterClose) releaseRead()
         }
+
+        fun releaseRead() { release.countDown() }
     }
 
     private class SnapshotBarrierRepository(
@@ -1199,6 +1458,72 @@ class VideoDownloadExecutionControllerTest {
         fun releaseFirstSnapshot() {
             releaseFirst.countDown()
         }
+    }
+
+    private class CancelSnapshotBarrierRepository(
+        private val delegate: VideoDownloadRepository,
+    ) : VideoDownloadRepository by delegate {
+        @Volatile var cancelThread: Thread? = null
+        private val captured = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+
+        override fun getOperationSnapshot(operationId: VideoDownloadOperationId): VideoDownloadOperationSnapshot {
+            val snapshot = delegate.getOperationSnapshot(operationId)
+            if (Thread.currentThread() == cancelThread) {
+                captured.countDown()
+                check(release.await(3, TimeUnit.SECONDS)) { "Timed out waiting to release external cancellation." }
+            }
+            return snapshot
+        }
+
+        fun currentSnapshot(operationId: VideoDownloadOperationId) = delegate.getOperationSnapshot(operationId)
+        fun awaitCancelSnapshot() {
+            check(captured.await(3, TimeUnit.SECONDS)) { "Controller did not capture cancellation snapshot." }
+        }
+        fun releaseCancelSnapshot() { release.countDown() }
+    }
+
+    private class ExternalDeleteFailureStore : VideoDownloadPartialStore by SystemVideoDownloadPartialStore {
+        @Volatile var externalThread: Thread? = null
+        private val entered = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+
+        override fun delete(file: File): Boolean {
+            if (Thread.currentThread() == externalThread) {
+                entered.countDown()
+                check(release.await(3, TimeUnit.SECONDS)) { "Timed out waiting to release external delete." }
+                return false
+            }
+            return SystemVideoDownloadPartialStore.delete(file)
+        }
+
+        fun awaitExternalDelete() {
+            check(entered.await(3, TimeUnit.SECONDS)) { "External cleanup did not reach delete." }
+        }
+        fun releaseExternalDelete() { release.countDown() }
+    }
+
+    private class TerminalRemovalBarrierRepository(
+        private val delegate: VideoDownloadRepository,
+    ) : VideoDownloadRepository by delegate {
+        @Volatile var externalThread: Thread? = null
+        private val entered = CountDownLatch(1)
+        private val release = CountDownLatch(1)
+
+        override fun removeAttemptIfCurrent(expected: VideoDownloadAttempt): Boolean {
+            if (expected.phase == VideoDownloadAttemptPhase.CleanupRequired &&
+                Thread.currentThread() != externalThread
+            ) {
+                entered.countDown()
+                check(release.await(3, TimeUnit.SECONDS)) { "Timed out waiting to release terminal removal." }
+            }
+            return delegate.removeAttemptIfCurrent(expected)
+        }
+
+        fun awaitTerminalRemoval() {
+            check(entered.await(3, TimeUnit.SECONDS)) { "Terminal cleanup did not reach removal." }
+        }
+        fun releaseTerminalRemoval() { release.countDown() }
     }
 
     private class RekeyAdoptingRepository(
