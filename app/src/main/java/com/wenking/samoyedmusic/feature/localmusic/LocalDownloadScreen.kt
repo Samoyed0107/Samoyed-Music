@@ -41,7 +41,9 @@ import com.wenking.samoyedmusic.feature.download.ManagedDownloadActivePhase
 import com.wenking.samoyedmusic.feature.localmusic.domain.FolderPolicy
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadAttemptPhase
 import com.wenking.samoyedmusic.feature.video.download.library.DownloadedVideoLibraryItem
+import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadActiveItem
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadAssetAvailability
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryState
 import java.time.Instant
@@ -192,6 +194,10 @@ fun LocalDownloadScreen(
     onVideoClick: (String) -> Unit = {},
     onDownloadedVideoClick: (VideoDownloadOperationId) -> Unit = {},
     onDownloadedVideosVisible: () -> Unit = {},
+    onDownloadedVideosHidden: () -> Unit = {},
+    onVideoDownloadPause: (VideoDownloadOperationId) -> Unit = {},
+    onVideoDownloadResume: (VideoDownloadOperationId) -> Unit = {},
+    onVideoDownloadCancel: (VideoDownloadOperationId) -> Unit = {},
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     localImportStateOwner: LocalImportUiStateOwner? = null,
@@ -222,6 +228,8 @@ fun LocalDownloadScreen(
     LaunchedEffect(activeCategory) {
         if (activeCategory == LocalMediaCategory.Videos) {
             onDownloadedVideosVisible()
+        } else {
+            onDownloadedVideosHidden()
         }
     }
 
@@ -435,6 +443,9 @@ fun LocalDownloadScreen(
                 LocalMediaCategory.Videos -> DownloadedVideosContent(
                     state = downloadedVideoLibraryState,
                     onVideoClick = onDownloadedVideoClick,
+                    onPause = onVideoDownloadPause,
+                    onResume = onVideoDownloadResume,
+                    onCancel = onVideoDownloadCancel,
                     header = header,
                     categoryTabs = categoryTabs,
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
@@ -784,6 +795,9 @@ private fun ManagedDownloadActiveRow(
 private fun DownloadedVideosContent(
     state: VideoDownloadLibraryState,
     onVideoClick: (VideoDownloadOperationId) -> Unit,
+    onPause: (VideoDownloadOperationId) -> Unit,
+    onResume: (VideoDownloadOperationId) -> Unit,
+    onCancel: (VideoDownloadOperationId) -> Unit,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -807,13 +821,99 @@ private fun DownloadedVideosContent(
                 DownloadedVideoLibraryMessage("已下载视频列表读取失败")
             }
             is VideoDownloadLibraryState.Content -> {
-                item("download-video-count") { LibraryBrowseCount("${state.rows.size}个视频") }
+                if (state.activeRows.isNotEmpty()) {
+                    item("download-video-active-heading") { DownloadedVideoLibraryMessage("正在下载") }
+                    items(state.activeRows, key = { "active:${it.operationId.value}" }) { item ->
+                        ActiveVideoDownloadRow(item, onPause, onResume, onCancel)
+                    }
+                }
+                if (state.rows.isNotEmpty()) {
+                    item("download-video-completed-heading") { DownloadedVideoLibraryMessage("已下载") }
+                    item("download-video-count") { LibraryBrowseCount("${state.rows.size}个视频") }
+                }
                 items(state.rows, key = { it.operationId.value }) { item ->
                     DownloadedVideoRow(item = item, onVideoClick = onVideoClick)
                 }
             }
         }
         item { Spacer(Modifier.height(KcpSpacing.sm)) }
+    }
+}
+
+@Composable
+private fun ActiveVideoDownloadRow(
+    item: VideoDownloadActiveItem,
+    onPause: (VideoDownloadOperationId) -> Unit,
+    onResume: (VideoDownloadOperationId) -> Unit,
+    onCancel: (VideoDownloadOperationId) -> Unit,
+) {
+    val phaseLabel = when (item.phase) {
+        VideoDownloadAttemptPhase.Ready -> "等待下载"
+        VideoDownloadAttemptPhase.Resolving -> "正在准备下载"
+        VideoDownloadAttemptPhase.TransferInProgress -> "下载中"
+        VideoDownloadAttemptPhase.Paused -> "已暂停"
+        VideoDownloadAttemptPhase.TransferBytesComplete,
+        VideoDownloadAttemptPhase.PublishingIntent,
+        VideoDownloadAttemptPhase.MediaStorePending,
+        VideoDownloadAttemptPhase.PublishedAwaitingDurableCommit -> "正在完成下载"
+        VideoDownloadAttemptPhase.FailedSource -> "视频来源失败"
+        VideoDownloadAttemptPhase.FailedTransfer -> "下载失败"
+        VideoDownloadAttemptPhase.FailedPublish -> "保存视频失败"
+        VideoDownloadAttemptPhase.CleanupRequired -> "下载需要清理"
+    }
+    val bytesLabel = item.bytesStored?.let { stored ->
+        val total = item.totalBytes
+        if (total == null) formatDownloadedVideoBytes(stored)
+        else "${formatDownloadedVideoBytes(stored)} / ${formatDownloadedVideoBytes(total)}"
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+    ) {
+        Text(item.title, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textPrimary)
+        Text(
+            buildList {
+                add("O1 ${item.operationId.value}")
+                val width = item.rendition.width?.takeIf { it > 0 }
+                val height = item.rendition.height?.takeIf { it > 0 }
+                if (width != null && height != null) add("${width}×${height}")
+                item.rendition.codecFamily?.let(::add)
+            }.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = KcpTheme.colors.textSecondary,
+        )
+        Text(phaseLabel, style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary)
+        bytesLabel?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary) }
+        item.failureDetail?.takeIf(String::isNotBlank)?.let {
+            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+        }
+        item.commandNotice?.let {
+            Text(it, style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary)
+        }
+        val fraction = item.fraction
+        when {
+            fraction != null -> LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth().height(3.dp),
+            )
+            item.phase in setOf(VideoDownloadAttemptPhase.Resolving, VideoDownloadAttemptPhase.TransferInProgress) ->
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+            when (item.phase) {
+                VideoDownloadAttemptPhase.Ready,
+                VideoDownloadAttemptPhase.Resolving,
+                VideoDownloadAttemptPhase.TransferInProgress ->
+                    TextButton(onClick = { onPause(item.operationId) }) { Text("暂停") }
+                VideoDownloadAttemptPhase.Paused ->
+                    TextButton(
+                        onClick = { onResume(item.operationId) },
+                        enabled = item.commandNotice != "已安排恢复",
+                    ) { Text("继续") }
+                else -> Unit
+            }
+            TextButton(onClick = { onCancel(item.operationId) }) { Text("取消") }
+        }
     }
 }
 

@@ -2,9 +2,13 @@ package com.wenking.samoyedmusic.feature.video.download
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -12,7 +16,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -30,17 +40,25 @@ fun VideoDownloadRenditionChooser(
     onSelect: (ExactRenditionOption) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var selected by remember(options) { mutableStateOf<ExactRenditionOption?>(null) }
+    var submitted by remember(options) { mutableStateOf(false) }
     val content: @Composable () -> Unit = {
         Column(
             Modifier.fillMaxWidth().padding(KcpSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
         ) {
             Text("选择下载清晰度", style = MaterialTheme.typography.titleLarge)
-            options.forEach { option ->
-                TextButton(
-                    onClick = { onSelect(option) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            Column(Modifier.selectableGroup()) {
+                options.forEach { option ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectable(
+                            selected = selected == option,
+                            role = Role.RadioButton,
+                            onClick = { selected = option },
+                        ).padding(vertical = KcpSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                    RadioButton(selected = selected == option, onClick = null)
                     Column(Modifier.fillMaxWidth()) {
                         Text(option.label, style = MaterialTheme.typography.titleMedium)
                         option.truthfulMetadataLine()?.let { metadata ->
@@ -49,6 +67,18 @@ fun VideoDownloadRenditionChooser(
                     }
                 }
             }
+            }
+            TextButton(
+                onClick = {
+                    val exact = selected ?: return@TextButton
+                    if (!submitted) {
+                        submitted = true
+                        onSelect(exact)
+                    }
+                },
+                enabled = selected != null && !submitted,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("下载") }
         }
     }
     if (LocalConfiguration.current.screenWidthDp < 600) {

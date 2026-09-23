@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.video.download.library
 
 import com.wenking.samoyedmusic.feature.video.download.CompletedVideoDownload
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadAttempt
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPersistentState
 import com.wenking.samoyedmusic.feature.video.download.publicationMimeType
 
@@ -100,7 +101,11 @@ class VideoDownloadLibraryProjector(
     private val assetInspector: VideoDownloadAssetInspector,
 ) {
     fun project(state: VideoDownloadPersistentState): VideoDownloadLibraryState {
-        if (state.completedById.isEmpty()) return VideoDownloadLibraryState.Empty
+        if (state.activeAttemptsById.isEmpty() && state.completedById.isEmpty()) return VideoDownloadLibraryState.Empty
+
+        val activeRows = state.activeAttemptsById.values
+            .map(::projectActive)
+            .sortedWith(compareByDescending<VideoDownloadActiveItem> { it.updatedAtEpochMillis }.thenBy { it.operationId.value })
 
         val rows = state.completedById.values
             .map(::projectCompleted)
@@ -108,8 +113,20 @@ class VideoDownloadLibraryProjector(
                 compareByDescending<DownloadedVideoLibraryItem> { it.completedAtEpochMillis }
                     .thenBy { it.operationId.value },
             )
-        return VideoDownloadLibraryState.Content(rows)
+        return VideoDownloadLibraryState.Content(rows, activeRows)
     }
+
+    private fun projectActive(attempt: VideoDownloadAttempt): VideoDownloadActiveItem =
+        VideoDownloadActiveItem(
+            operationId = attempt.operationId,
+            title = attempt.presentation.title,
+            rendition = attempt.identity.rendition,
+            phase = attempt.phase,
+            bytesStored = attempt.partial?.bytesStored,
+            totalBytes = attempt.identity.expectedTotalBytes?.takeIf { it > 0L },
+            updatedAtEpochMillis = attempt.updatedAtEpochMillis,
+            failureDetail = attempt.failureDetail,
+        )
 
     private fun projectCompleted(completed: CompletedVideoDownload): DownloadedVideoLibraryItem =
         DownloadedVideoLibraryItem(

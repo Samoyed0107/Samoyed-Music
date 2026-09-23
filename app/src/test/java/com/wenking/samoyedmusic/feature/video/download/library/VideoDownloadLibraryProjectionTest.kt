@@ -5,6 +5,9 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.feature.video.download.CompletedVideoDownload
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadAttempt
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadAttemptPhase
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPartialDescriptor
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadIdentity
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPersistentState
@@ -16,6 +19,80 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VideoDownloadLibraryProjectionTest {
+    @Test
+    fun activeO1ProjectsWithoutCompletedRecordAndUsesOnlyCheckpointProgress() {
+        val base = completed(operation = "vdo_library_active_0001", videoId = "active", expectedTotalBytes = 8L)
+        val attempt = VideoDownloadAttempt(
+            operationId = base.operationId,
+            managedVideoDownloadId = base.managedVideoDownloadId,
+            identity = base.identity,
+            presentation = base.presentation,
+            partialPath = "/private/active.part",
+            phase = VideoDownloadAttemptPhase.TransferInProgress,
+            partial = VideoDownloadPartialDescriptor(base.identity, 8L, 3L),
+            updatedAtEpochMillis = 11L,
+        )
+        val content = projector().project(VideoDownloadPersistentState(
+            activeAttemptsById = mapOf(attempt.managedVideoDownloadId to attempt),
+        )) as VideoDownloadLibraryState.Content
+
+        assertEquals(emptyList<DownloadedVideoLibraryItem>(), content.rows)
+        assertEquals(base.operationId, content.activeRows.single().operationId)
+        assertEquals(3L, content.activeRows.single().bytesStored)
+        assertEquals(8L, content.activeRows.single().totalBytes)
+        assertEquals(3f / 8f, content.activeRows.single().fraction)
+    }
+
+    @Test
+    fun unknownTotalAndAbsentCheckpointNeverFabricateProgress() {
+        val base = completed(operation = "vdo_library_active_0002", videoId = "unknown", expectedTotalBytes = null)
+        val attempt = VideoDownloadAttempt(
+            operationId = base.operationId,
+            managedVideoDownloadId = base.managedVideoDownloadId,
+            identity = base.identity,
+            presentation = base.presentation,
+            partialPath = "/private/unknown.part",
+            phase = VideoDownloadAttemptPhase.Ready,
+            updatedAtEpochMillis = 12L,
+        )
+        val bytesOnly = (projector().project(VideoDownloadPersistentState(
+            activeAttemptsById = mapOf(attempt.managedVideoDownloadId to attempt.copy(
+                partial = VideoDownloadPartialDescriptor(base.identity, null, 3L),
+            )),
+        )) as VideoDownloadLibraryState.Content).activeRows.single()
+        val row = (projector().project(VideoDownloadPersistentState(
+            activeAttemptsById = mapOf(attempt.managedVideoDownloadId to attempt),
+        )) as VideoDownloadLibraryState.Content).activeRows.single()
+
+        assertEquals(3L, bytesOnly.bytesStored)
+        assertEquals(null, bytesOnly.fraction)
+        assertEquals(null, row.bytesStored)
+        assertEquals(null, row.totalBytes)
+        assertEquals(null, row.fraction)
+    }
+
+    @Test
+    fun durableCompletionMovesSameO1BetweenSections() {
+        val base = completed(operation = "vdo_library_transition_0001", videoId = "transition")
+        val attempt = VideoDownloadAttempt(
+            operationId = base.operationId,
+            managedVideoDownloadId = base.managedVideoDownloadId,
+            identity = base.identity,
+            presentation = base.presentation,
+            partialPath = "/private/transition.part",
+            phase = VideoDownloadAttemptPhase.Ready,
+            updatedAtEpochMillis = 1L,
+        )
+        val before = projector().project(VideoDownloadPersistentState(
+            activeAttemptsById = mapOf(attempt.managedVideoDownloadId to attempt),
+        )) as VideoDownloadLibraryState.Content
+        val after = projector().project(stateOf(base)) as VideoDownloadLibraryState.Content
+
+        assertEquals(listOf(base.operationId), before.activeRows.map { it.operationId })
+        assertEquals(emptyList<DownloadedVideoLibraryItem>(), before.rows)
+        assertEquals(emptyList<VideoDownloadActiveItem>(), after.activeRows)
+        assertEquals(listOf(base.operationId), after.rows.map { it.operationId })
+    }
     @Test
     fun zeroCompletedProjectsEmpty() {
         val result = projector().project(VideoDownloadPersistentState())

@@ -1,5 +1,11 @@
 package com.wenking.samoyedmusic.feature.video.download
 
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -9,6 +15,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Rule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 class VideoDownloadRenditionOptionsTest {
     private val videoRef = RemoteCatalogRef(
@@ -390,5 +400,54 @@ class VideoDownloadRenditionOptionsTest {
         filesize = filesize,
         providerHash = providerHash,
         containerFamily = containerFamily,
+    )
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class VideoDownloadRenditionChooserBehaviorTest {
+    @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun selectionIsExclusiveAndOnlyExplicitConfirmSubmitsExactRenditionOnce() {
+        val ref = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "chooser-video")
+        val options = VideoDownloadRenditionOptions.project(ref, listOf(
+            rendition(ref, 1920, 1080, "hash-1080"),
+            rendition(ref, 1280, 720, "hash-720"),
+        ))
+        val submitted = mutableListOf<ExactRenditionOption>()
+        composeRule.setContent {
+            VideoDownloadRenditionChooser(options = options, onSelect = { submitted += it }, onDismiss = {})
+        }
+
+        composeRule.onNodeWithText("下载").assertIsNotEnabled()
+        composeRule.onNodeWithText("1080p").assertIsNotSelected()
+        composeRule.onNodeWithText("720p").assertIsNotSelected()
+
+        composeRule.onNodeWithText("1080p").performClick()
+        composeRule.onNodeWithText("1080p").assertIsSelected()
+        composeRule.onNodeWithText("720p").assertIsNotSelected()
+        assertEquals(emptyList<ExactRenditionOption>(), submitted)
+
+        composeRule.onNodeWithText("720p").performClick()
+        composeRule.onNodeWithText("1080p").assertIsNotSelected()
+        composeRule.onNodeWithText("720p").assertIsSelected()
+        assertEquals(emptyList<ExactRenditionOption>(), submitted)
+
+        composeRule.onNodeWithText("下载").performClick()
+        assertEquals(listOf(options.single { it.label == "720p" }), submitted)
+    }
+
+    private fun rendition(ref: RemoteCatalogRef, width: Int, height: Int, hash: String) = VideoRendition(
+        videoRef = ref,
+        providerFamily = RemoteCatalogProvider.Kugou,
+        codecFamily = "AVC_H264",
+        providerTier = "hd",
+        width = width,
+        height = height,
+        bitrate = 1_000_000L,
+        filesize = 8L,
+        providerHash = hash,
+        containerFamily = "mp4",
     )
 }

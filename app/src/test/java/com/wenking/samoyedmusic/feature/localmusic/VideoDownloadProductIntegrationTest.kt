@@ -87,7 +87,7 @@ class VideoDownloadProductIntegrationTest {
     }
 
     @Test
-    fun productSourceWiresLibraryLifecycleExactO1AndDownloadedGraphWithoutPollingOrRemoteFallback() {
+    fun productSourceWiresSharedManagerActiveRefreshAndDownloadedGraphWithoutRemoteFallback() {
         val screen = source("feature/localmusic/LocalDownloadScreen.kt")
         val nav = source("core/navigation/KcpNavHost.kt")
         val localDownloadRoute = section(
@@ -104,6 +104,7 @@ class VideoDownloadProductIntegrationTest {
         assertTrue(screen.contains("VideoDownloadLibraryState.Loading"))
         assertTrue(screen.contains("VideoDownloadLibraryState.Empty"))
         assertTrue(screen.contains("is VideoDownloadLibraryState.Content"))
+        assertTrue(screen.contains("items(state.activeRows"))
         assertTrue(screen.contains("is VideoDownloadLibraryState.RepositoryError"))
         assertTrue(screen.contains("items(state.rows, key = { it.operationId.value })"))
         assertTrue(screen.contains("if (presentation.isPlayable)"))
@@ -114,11 +115,16 @@ class VideoDownloadProductIntegrationTest {
 
         assertTrue(localDownloadRoute.contains("VideoDownloadLibraryOwner("))
         assertTrue(localDownloadRoute.contains("RepositoryVideoDownloadLibraryRuntime("))
-        assertTrue(localDownloadRoute.contains("AtomicFileVideoDownloadRepository(context.applicationContext)"))
+        assertTrue(localDownloadRoute.contains("ProductionVideoDownloadGraph.get(context.applicationContext)"))
+        assertTrue(localDownloadRoute.contains("videoDownloadGraph.repository"))
+        assertTrue(localDownloadRoute.contains("ProductionVideoDownloadLibraryCommands(videoDownloadGraph)"))
         assertTrue(localDownloadRoute.contains("MediaStoreVideoDownloadAssetInspector(context.applicationContext)"))
         assertTrue(localDownloadRoute.contains("LaunchedEffect(downloadedVideoLibraryOwner)"))
         assertTrue(localDownloadRoute.contains("Lifecycle.Event.ON_RESUME"))
-        assertTrue(localDownloadRoute.contains("downloadedVideoLibraryState = downloadedVideoLibraryOwner.state"))
+        assertTrue(localDownloadRoute.contains("Lifecycle.Event.ON_STOP"))
+        assertTrue(localDownloadRoute.contains("val downloadedVideoLibraryState = downloadedVideoLibraryOwner.state"))
+        assertTrue(localDownloadRoute.contains("downloadedVideoLibraryOwner.startVisibleRefresh("))
+        assertTrue(localDownloadRoute.contains("downloadedVideoLibraryOwner.stopVisibleRefresh()"))
         assertTrue(localDownloadRoute.contains("AppDestination.DownloadedVideoGraph.routeFor(operationId.value)"))
         assertFalse(localDownloadRoute.contains("delay("))
         assertFalse(localDownloadRoute.contains("while ("))

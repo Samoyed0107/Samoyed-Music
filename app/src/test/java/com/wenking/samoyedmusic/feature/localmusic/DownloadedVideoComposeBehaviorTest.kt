@@ -1,6 +1,8 @@
 package com.wenking.samoyedmusic.feature.localmusic
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -15,9 +17,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadAttemptPhase
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRenditionIdentity
 import com.wenking.samoyedmusic.feature.video.download.VideoPublishedAsset
 import com.wenking.samoyedmusic.feature.video.download.library.DownloadedVideoLibraryItem
+import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadActiveItem
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadAssetAvailability
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadCurrentAssetMetadata
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryState
@@ -33,10 +37,68 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class DownloadedVideoComposeBehaviorTest {
+    @Test
+    fun activeToCompletedTransitionKeepsSameO1AndOnlyCompletedRowNavigates() {
+        val operationId = VideoDownloadOperationId("vdo_manager_compose_transition_0001")
+        var state by mutableStateOf<VideoDownloadLibraryState>(VideoDownloadLibraryState.Content(
+            rows = emptyList(),
+            activeRows = listOf(activeItem(operationId, VideoDownloadAttemptPhase.TransferInProgress)),
+        ))
+        val clicks = mutableListOf<VideoDownloadOperationId>()
+        composeRule.setContent { screen(state, onVideoClick = { clicks += it }) }
+        openDownloadedVideos()
+        composeRule.onNodeWithText("Active MV").assertExists()
+        assertEquals(emptyList<VideoDownloadOperationId>(), clicks)
+
+        composeRule.runOnIdle {
+            state = VideoDownloadLibraryState.Content(rows = listOf(item(operationId, available())))
+        }
+        composeRule.onNodeWithText("Active MV").assertDoesNotExist()
+        composeRule.onNode(hasText(operationId.value, substring = true) and hasClickAction()).performClick()
+        assertEquals(listOf(operationId), clicks)
+    }
+
     @get:Rule val composeRule = createComposeRule()
     private val playerState = FakePlayerController(emptyList()).state
     private val externalLibrary = Stage1ExternalLocalLibraryState()
     private val downloadLibrary = emptyDownloadLibrary()
+
+    @Test
+    fun activeOnlyManagerIsNotEmptyAndDispatchesExactPauseResumeCancelO1() {
+        val operationId = VideoDownloadOperationId("vdo_manager_compose_active_0001")
+        var state by mutableStateOf<VideoDownloadLibraryState>(VideoDownloadLibraryState.Content(
+            rows = emptyList(),
+            activeRows = listOf(activeItem(operationId, VideoDownloadAttemptPhase.TransferInProgress)),
+        ))
+        val pauses = mutableListOf<VideoDownloadOperationId>()
+        val resumes = mutableListOf<VideoDownloadOperationId>()
+        val cancels = mutableListOf<VideoDownloadOperationId>()
+        composeRule.setContent {
+            screen(
+                state = state,
+                onVideoClick = {},
+                onPause = { pauses += it },
+                onResume = { resumes += it },
+                onCancel = { cancels += it },
+            )
+        }
+        openDownloadedVideos()
+        composeRule.onNodeWithText("正在下载").assertExists()
+        composeRule.onNodeWithText("暂无已下载视频").assertDoesNotExist()
+        composeRule.onNodeWithText("3 B / 8 B").assertExists()
+        composeRule.onNodeWithText("暂停").performClick()
+        assertEquals(listOf(operationId), pauses)
+        composeRule.runOnIdle {
+            state = VideoDownloadLibraryState.Content(
+                rows = emptyList(),
+                activeRows = listOf(activeItem(operationId, VideoDownloadAttemptPhase.Paused)),
+            )
+        }
+        composeRule.onNodeWithText("继续").performClick()
+        composeRule.onNodeWithText("取消").performClick()
+        assertEquals(listOf(operationId), resumes)
+        assertEquals(listOf(operationId), cancels)
+    }
 
     @Test
     fun availableRowTapDispatchesItsExactOperationOnce() {
@@ -130,6 +192,9 @@ class DownloadedVideoComposeBehaviorTest {
         state: VideoDownloadLibraryState,
         onVideoClick: (VideoDownloadOperationId) -> Unit,
         onVisible: () -> Unit = {},
+        onPause: (VideoDownloadOperationId) -> Unit = {},
+        onResume: (VideoDownloadOperationId) -> Unit = {},
+        onCancel: (VideoDownloadOperationId) -> Unit = {},
     ) {
         LocalDownloadScreen(
             playerState = playerState,
@@ -144,8 +209,33 @@ class DownloadedVideoComposeBehaviorTest {
             mediaPermissionGranted = true,
             onDownloadedVideoClick = onVideoClick,
             onDownloadedVideosVisible = onVisible,
+            onVideoDownloadPause = onPause,
+            onVideoDownloadResume = onResume,
+            onVideoDownloadCancel = onCancel,
         )
     }
+
+    private fun activeItem(operationId: VideoDownloadOperationId, phase: VideoDownloadAttemptPhase) =
+        VideoDownloadActiveItem(
+            operationId = operationId,
+            title = "Active MV",
+            rendition = VideoDownloadRenditionIdentity(
+                providerFamily = RemoteCatalogProvider.Kugou,
+                codecFamily = "AVC_H264",
+                providerTier = "hd",
+                width = 1280,
+                height = 720,
+                bitrate = 1_000_000L,
+                declaredFileSize = 8L,
+                providerHash = "compose-active-hash",
+                containerFamily = "mp4",
+            ),
+            phase = phase,
+            bytesStored = 3L,
+            totalBytes = 8L,
+            updatedAtEpochMillis = 1L,
+            failureDetail = null,
+        )
 
     private fun openDownloadedVideos() {
         composeRule.onNodeWithText("下载").performClick()

@@ -25,12 +25,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,10 +67,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryIcon
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductOwner
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductPhase
-import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductProgress
-import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductState
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRenditionChooser
-import java.util.Locale
 import kotlinx.coroutines.delay
 
 data class RemoteVideoRouteRequest(
@@ -225,14 +220,6 @@ fun RemoteSingleVideoPlaybackScreen(
                                 onDismiss = downloadOwner::dismissRenditionChooser,
                             )
                         }
-                        RemoteVideoDownloadStatusSurface(
-                            state = downloadOwner.state,
-                            onPause = { downloadOwner.pause() },
-                            onResume = { downloadOwner.resume() },
-                            onRetryStart = { downloadOwner.retryStart(onVideoDownloadScheduled) },
-                            onCancel = { downloadOwner.cancel() },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                     }
                 }
             }
@@ -692,122 +679,6 @@ internal fun RemoteVideoTimeline(
             Spacer(Modifier.weight(1f))
         }
     }
-}
-
-@Composable
-internal fun RemoteVideoDownloadStatusSurface(
-    state: VideoDownloadProductState,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onRetryStart: () -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val title = when (state.phase) {
-        VideoDownloadProductPhase.Unavailable,
-        VideoDownloadProductPhase.Available,
-        VideoDownloadProductPhase.ChoosingRendition,
-        -> null
-        VideoDownloadProductPhase.Ready -> "等待下载"
-        VideoDownloadProductPhase.Resolving -> "正在准备下载…"
-        VideoDownloadProductPhase.Downloading -> "正在下载"
-        VideoDownloadProductPhase.Paused -> "下载已暂停"
-        VideoDownloadProductPhase.ResumeScheduled -> "正在恢复下载…"
-        VideoDownloadProductPhase.StartRejected -> "下载未启动"
-        VideoDownloadProductPhase.ResumeRejected -> "恢复下载失败"
-        VideoDownloadProductPhase.CleanupRequired -> "下载需要清理"
-        VideoDownloadProductPhase.Error -> "下载遇到问题"
-        VideoDownloadProductPhase.Ambiguous -> "下载状态不可用"
-        VideoDownloadProductPhase.Downloaded -> "已下载"
-    } ?: return
-
-    Column(
-        modifier = modifier.clip(RoundedCornerShape(KcpRadii.md))
-            .background(KcpTheme.colors.glassStrong.copy(alpha = .62f))
-            .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title,
-                color = KcpTheme.colors.textPrimary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.weight(1f))
-            if (state.phase != VideoDownloadProductPhase.Downloaded) {
-                remoteVideoDownloadProgressLabel(state.progress)?.let { progressLabel ->
-                    Text(progressLabel, color = KcpTheme.colors.textSecondary, style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-        state.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-            Text(detail, color = KcpTheme.colors.textSecondary, style = MaterialTheme.typography.labelMedium)
-        }
-
-        val fraction = state.progress?.fraction
-        when {
-            state.phase == VideoDownloadProductPhase.Downloaded -> Unit
-            fraction != null -> LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(3.dp),
-                color = KcpTheme.colors.accent,
-                trackColor = KcpTheme.colors.divider,
-            )
-            state.phase == VideoDownloadProductPhase.Downloading -> LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(3.dp),
-                color = KcpTheme.colors.accent,
-                trackColor = KcpTheme.colors.divider,
-            )
-        }
-
-        val showCancel = state.operationId != null && state.phase in setOf(
-            VideoDownloadProductPhase.Downloading,
-            VideoDownloadProductPhase.Paused,
-            VideoDownloadProductPhase.ResumeScheduled,
-            VideoDownloadProductPhase.StartRejected,
-            VideoDownloadProductPhase.ResumeRejected,
-        )
-        val hasPrimaryControl = state.phase == VideoDownloadProductPhase.Downloading ||
-            state.phase == VideoDownloadProductPhase.Paused ||
-            state.phase == VideoDownloadProductPhase.StartRejected ||
-            state.phase == VideoDownloadProductPhase.ResumeRejected
-        if (hasPrimaryControl || showCancel) {
-            Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
-                when (state.phase) {
-                    VideoDownloadProductPhase.Downloading -> TextButton(onClick = onPause) { Text("暂停") }
-                    VideoDownloadProductPhase.Paused,
-                    VideoDownloadProductPhase.ResumeRejected,
-                    -> TextButton(onClick = onResume) { Text("继续") }
-                    VideoDownloadProductPhase.StartRejected -> TextButton(onClick = onRetryStart) { Text("重试") }
-                    else -> Unit
-                }
-                if (showCancel) TextButton(onClick = onCancel) { Text("取消") }
-            }
-        }
-    }
-}
-
-internal fun remoteVideoDownloadProgressLabel(progress: VideoDownloadProductProgress?): String? {
-    val stored = progress?.bytesStored ?: return null
-    val total = progress.expectedTotalBytes
-    return if (total != null) {
-        "${formatVideoDownloadBytes(stored)} / ${formatVideoDownloadBytes(total)}"
-    } else {
-        formatVideoDownloadBytes(stored)
-    }
-}
-
-private fun formatVideoDownloadBytes(bytes: Long): String {
-    val safe = bytes.coerceAtLeast(0L)
-    val units = listOf(
-        1024L * 1024L * 1024L to "GB",
-        1024L * 1024L to "MB",
-        1024L to "KB",
-    )
-    val unit = units.firstOrNull { safe >= it.first } ?: return "$safe B"
-    val value = String.format(Locale.ROOT, "%.1f", safe.toDouble() / unit.first.toDouble()).removeSuffix(".0")
-    return "$value ${unit.second}"
 }
 
 @Composable

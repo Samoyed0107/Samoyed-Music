@@ -133,10 +133,11 @@ import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import com.wenking.samoyedmusic.feature.video.parseDownloadedVideoOperationId
 import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
 import com.wenking.samoyedmusic.feature.video.remoteVideoArtistLabel
-import com.wenking.samoyedmusic.feature.video.download.AtomicFileVideoDownloadRepository
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductOwner
+import com.wenking.samoyedmusic.feature.video.download.platform.ProductionVideoDownloadGraph
 import com.wenking.samoyedmusic.feature.video.download.data.mediastore.MediaStoreVideoDownloadAssetInspector
 import com.wenking.samoyedmusic.feature.video.download.library.RepositoryVideoDownloadLibraryRuntime
+import com.wenking.samoyedmusic.feature.video.download.library.ProductionVideoDownloadLibraryCommands
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryOwner
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryProjector
 import com.wenking.samoyedmusic.feature.video.download.tryAutoRequestVideoDownloadNotificationPermission
@@ -660,23 +661,25 @@ fun KcpNavHost(
         composable(AppDestination.LocalDownload.route) {
             val activity = remember(context) { context.findActivity() }
             val lifecycleOwner = LocalLifecycleOwner.current
+            val videoDownloadGraph = remember(context.applicationContext) {
+                ProductionVideoDownloadGraph.get(context.applicationContext)
+            }
             val downloadedVideoLibraryOwner = remember(context.applicationContext) {
                 VideoDownloadLibraryOwner(
                     runtime = RepositoryVideoDownloadLibraryRuntime(
-                        AtomicFileVideoDownloadRepository(context.applicationContext),
+                        videoDownloadGraph.repository,
                     ),
                     projector = VideoDownloadLibraryProjector(
                         MediaStoreVideoDownloadAssetInspector(context.applicationContext),
                     ),
+                    commands = ProductionVideoDownloadLibraryCommands(videoDownloadGraph),
                 )
             }
-            var downloadedVideoLibraryState by remember(downloadedVideoLibraryOwner) {
-                mutableStateOf(downloadedVideoLibraryOwner.state)
-            }
+            val downloadedVideoLibraryState = downloadedVideoLibraryOwner.state
             val downloadedVideoRefreshScope = rememberCoroutineScope()
+            var downloadedVideosVisible by remember { mutableStateOf(false) }
             suspend fun refreshDownloadedVideoLibrary() {
                 downloadedVideoLibraryOwner.refresh()
-                downloadedVideoLibraryState = downloadedVideoLibraryOwner.state
             }
             LaunchedEffect(downloadedVideoLibraryOwner) {
                 refreshDownloadedVideoLibrary()
@@ -684,11 +687,19 @@ fun KcpNavHost(
             DisposableEffect(lifecycleOwner, downloadedVideoLibraryOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
+                        if (downloadedVideosVisible) {
+                            downloadedVideoLibraryOwner.startVisibleRefresh(downloadedVideoRefreshScope)
+                        }
                         downloadedVideoRefreshScope.launch { refreshDownloadedVideoLibrary() }
+                    } else if (event == Lifecycle.Event.ON_STOP) {
+                        downloadedVideoLibraryOwner.stopVisibleRefresh()
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
-                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                    downloadedVideoLibraryOwner.stopVisibleRefresh()
+                }
             }
             val mediaPermissionRefreshState = remember(context) {
                 LocalMediaPermissionRefreshState {
@@ -754,7 +765,24 @@ fun KcpNavHost(
                     navController.navigate(AppDestination.DownloadedVideoGraph.routeFor(operationId.value))
                 },
                 onDownloadedVideosVisible = {
+                    downloadedVideosVisible = true
+                    if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        downloadedVideoLibraryOwner.startVisibleRefresh(downloadedVideoRefreshScope)
+                    }
                     downloadedVideoRefreshScope.launch { refreshDownloadedVideoLibrary() }
+                },
+                onDownloadedVideosHidden = {
+                    downloadedVideosVisible = false
+                    downloadedVideoLibraryOwner.stopVisibleRefresh()
+                },
+                onVideoDownloadPause = { operationId ->
+                    downloadedVideoRefreshScope.launch { downloadedVideoLibraryOwner.pause(operationId) }
+                },
+                onVideoDownloadResume = { operationId ->
+                    downloadedVideoRefreshScope.launch { downloadedVideoLibraryOwner.resume(operationId) }
+                },
+                onVideoDownloadCancel = { operationId ->
+                    downloadedVideoRefreshScope.launch { downloadedVideoLibraryOwner.cancel(operationId) }
                 },
                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                 onAddToPlaylist = onAddToPlaylist,

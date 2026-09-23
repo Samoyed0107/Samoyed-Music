@@ -51,7 +51,12 @@ class VideoDownloadProductArchitectureTest {
         assertTrue(nav.contains("videoDownloadNotificationPermissionAttempted by rememberSaveable"))
         assertTrue(nav.contains("tryAutoRequestVideoDownloadNotificationPermission("))
         assertTrue(screens.contains("RemoteVideoMetadataActions"))
-        assertTrue(screens.contains("RemoteVideoDownloadStatusSurface"))
+        val remoteSingle = screens.substring(
+            screens.indexOf("fun RemoteSingleVideoPlaybackScreen"),
+            screens.indexOf("fun RemoteFullscreenVideoPlaybackScreen"),
+        )
+        assertFalse(remoteSingle.contains("RemoteVideoDownloadStatusSurface("))
+        assertTrue(remoteSingle.contains("VideoDownloadRenditionChooser("))
         assertTrue(screens.indexOf("onFavoriteToggle = onFavoriteToggle") < screens.indexOf("downloadLabel = downloadAction.label"))
         assertTrue(screens.indexOf("downloadLabel = downloadAction.label") < screens.indexOf("onShare = onShare"))
         assertTrue(screens.contains("VideoDownloadProductPhase.Downloading"))
@@ -65,5 +70,33 @@ class VideoDownloadProductArchitectureTest {
         assertFalse(screens.contains("Redownload"))
         assertFalse(screens.contains("Delete Download"))
         assertFalse(screens.contains("Play offline"))
+    }
+
+    @Test
+    fun downloadVideosRouteUsesOneSharedGraphManagerAndDurableRepositoryTruth() {
+        val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+        val manager = File("src/main/java/com/wenking/samoyedmusic/feature/video/download/library/VideoDownloadLibraryOwner.kt").readText()
+        val projector = File("src/main/java/com/wenking/samoyedmusic/feature/video/download/library/VideoDownloadAssetInspector.kt").readText()
+        val screen = File("src/main/java/com/wenking/samoyedmusic/feature/localmusic/LocalDownloadScreen.kt").readText()
+        val route = nav.substring(
+            nav.indexOf("composable(AppDestination.LocalDownload.route)"),
+            nav.indexOf("composable(AppDestination.Login.route)"),
+        )
+
+        assertTrue(route.contains("val videoDownloadGraph = remember(context.applicationContext)"))
+        assertTrue(route.contains("ProductionVideoDownloadGraph.get(context.applicationContext)"))
+        assertTrue(route.contains("videoDownloadGraph.repository"))
+        assertTrue(route.contains("ProductionVideoDownloadLibraryCommands(videoDownloadGraph)"))
+        assertTrue(route.contains("downloadedVideoLibraryOwner.startVisibleRefresh("))
+        assertTrue(route.contains("downloadedVideoLibraryOwner.stopVisibleRefresh()"))
+        assertFalse(route.contains("VideoDownloadProductOwner("))
+        assertTrue(manager.contains("graph.executionAuthority.pause(operationId, nowEpochMillis)"))
+        assertTrue(manager.contains("graph.scheduler.scheduleResume(operationId)"))
+        assertTrue(manager.contains("graph.cancellationHost.cancel(operationId)"))
+        assertTrue(projector.contains("state.activeAttemptsById.values"))
+        assertTrue(projector.contains("state.completedById.values"))
+        assertFalse(screen.contains("VideoDownloadProductOwner("))
+        assertFalse(manager.contains("WorkManager"))
+        assertFalse(manager.contains("JobScheduler"))
     }
 }
