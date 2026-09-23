@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.feature.video
 import android.view.SurfaceView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -251,16 +253,43 @@ fun RemoteFullscreenVideoPlaybackScreen(
         onDispose { owner.enterSingle() }
     }
     var controlsVisible by remember(owner) { mutableStateOf(true) }
+    var controlsInteractionEpoch by remember(owner) { mutableStateOf(0L) }
+    var timelineInteractionActive by remember(owner) { mutableStateOf(false) }
     val state = owner.state
     val forceControlsVisible = !shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent)
-    LaunchedEffect(controlsVisible, state.phase, state.userPlayIntent) {
-        if (controlsVisible && shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent)) {
+    val restartControlsInactivity = {
+        controlsVisible = true
+        controlsInteractionEpoch += 1L
+    }
+    LaunchedEffect(
+        controlsVisible,
+        state.phase,
+        state.userPlayIntent,
+        controlsInteractionEpoch,
+        timelineInteractionActive,
+    ) {
+        if (
+            shouldRunRemoteVideoControlsAutoHideTimer(
+                phase = state.phase,
+                userPlayIntent = state.userPlayIntent,
+                controlsVisible = controlsVisible,
+                timelineInteractionActive = timelineInteractionActive,
+            )
+        ) {
             delay(FULLSCREEN_CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
         }
     }
     Box(
-        modifier.fillMaxSize().background(Color.Black).clickable { controlsVisible = true }
+        modifier.fillMaxSize().background(Color.Black).clickable {
+            when {
+                timelineInteractionActive -> restartControlsInactivity()
+                shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent) && controlsVisible ->
+                    controlsVisible = false
+                shouldAutoHideRemoteVideoControls(state.phase, state.userPlayIntent) -> restartControlsInactivity()
+                else -> controlsVisible = true
+            }
+        }
             .semantics { contentDescription = "视频播放区域" },
     ) {
         val video = state.video
@@ -274,10 +303,29 @@ fun RemoteFullscreenVideoPlaybackScreen(
                     state = state,
                     isFavorite = isFavorite,
                     onBack = onBack,
-                    onFavoriteToggle = onFavoriteToggle,
-                    onPlayPause = { if (state.userPlayIntent) owner.pause() else owner.play() },
-                    onSeek = owner::seekTo,
-                    onQualitySelected = owner::selectRendition,
+                    onFavoriteToggle = {
+                        restartControlsInactivity()
+                        onFavoriteToggle()
+                    },
+                    onPlayPause = {
+                        restartControlsInactivity()
+                        if (state.userPlayIntent) owner.pause() else owner.play()
+                    },
+                    onSeek = { positionMs ->
+                        restartControlsInactivity()
+                        owner.seekTo(positionMs)
+                    },
+                    onQualitySelected = { rendition ->
+                        restartControlsInactivity()
+                        owner.selectRendition(rendition)
+                    },
+                    onQualityMenuOpen = restartControlsInactivity,
+                    onTimelineInteractionActiveChanged = { active ->
+                        if (timelineInteractionActive != active) {
+                            timelineInteractionActive = active
+                            restartControlsInactivity()
+                        }
+                    },
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -543,10 +591,16 @@ internal fun RemoteVideoTimeline(
     onSeek: (Long) -> Unit,
     modifier: Modifier,
     tint: Color,
+    onInteractionActiveChanged: (Boolean) -> Unit = {},
 ) {
     val duration = state.video?.durationMs
     val current = duration?.let { state.positionMs.coerceIn(0L, it) } ?: state.positionMs.coerceAtLeast(0L)
     val dragState = remember(duration) { RemoteVideoTimelineDragState() }
+    val sliderInteractionSource = remember(duration) { MutableInteractionSource() }
+    val sliderDragging by sliderInteractionSource.collectIsDraggedAsState()
+    LaunchedEffect(sliderDragging) {
+        onInteractionActiveChanged(sliderDragging)
+    }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(formatRemotePlaybackTime(current), color = tint, style = MaterialTheme.typography.bodyMedium)
         if (duration != null) {
@@ -562,6 +616,7 @@ internal fun RemoteVideoTimeline(
                 onValueChangeFinished = dragState::finishDrag,
                 valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
                 enabled = state.preparedSource != null && state.failure == null,
+                interactionSource = sliderInteractionSource,
                 modifier = Modifier.weight(1f).semantics { contentDescription = "视频播放进度" },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
@@ -717,6 +772,8 @@ internal fun RemoteFullscreenChrome(
     onPlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onQualitySelected: (VideoRendition) -> Unit,
+    onQualityMenuOpen: () -> Unit = {},
+    onTimelineInteractionActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val playbackActionEnabled =
@@ -762,6 +819,7 @@ internal fun RemoteFullscreenChrome(
                 renditions = state.availableRenditions,
                 selectedRendition = state.selectedRendition,
                 onQualitySelected = onQualitySelected,
+                onMenuOpen = onQualityMenuOpen,
             )
         }
         Box(
@@ -790,6 +848,7 @@ internal fun RemoteFullscreenChrome(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .padding(horizontal = KcpSpacing.xxl, vertical = KcpSpacing.lg),
             tint = Color.White,
+            onInteractionActiveChanged = onTimelineInteractionActiveChanged,
         )
         if (state.phase == VideoPlaybackPhase.Buffering || state.phase == VideoPlaybackPhase.ResolvingSource) {
             Column(
@@ -838,6 +897,7 @@ private fun RemoteVideoQualityControl(
     renditions: List<VideoRendition>,
     selectedRendition: VideoRendition?,
     onQualitySelected: (VideoRendition) -> Unit,
+    onMenuOpen: () -> Unit = {},
 ) {
     val meaningful = renditions.mapNotNull { rendition ->
         remoteVideoRenditionLabel(rendition)?.let { label -> rendition to label }
@@ -850,7 +910,10 @@ private fun RemoteVideoQualityControl(
         Box(
             Modifier.height(40.dp).clip(RoundedCornerShape(KcpRadii.md))
                 .background(Color.White.copy(alpha = .12f))
-                .clickable(enabled = selectable, role = Role.Button) { expanded = true }
+                .clickable(enabled = selectable, role = Role.Button) {
+                    onMenuOpen()
+                    expanded = true
+                }
                 .padding(horizontal = KcpSpacing.sm),
             contentAlignment = Alignment.Center,
         ) {
@@ -886,6 +949,16 @@ internal fun remoteVideoRenditionLabel(rendition: VideoRendition): String? = whe
 
 internal fun shouldAutoHideRemoteVideoControls(phase: VideoPlaybackPhase, userPlayIntent: Boolean): Boolean =
     phase == VideoPlaybackPhase.Playing && userPlayIntent
+
+internal fun shouldRunRemoteVideoControlsAutoHideTimer(
+    phase: VideoPlaybackPhase,
+    userPlayIntent: Boolean,
+    controlsVisible: Boolean,
+    timelineInteractionActive: Boolean,
+): Boolean =
+    controlsVisible &&
+        !timelineInteractionActive &&
+        shouldAutoHideRemoteVideoControls(phase, userPlayIntent)
 
 private fun formatRemotePlaybackTime(positionMs: Long): String {
     val totalSeconds = positionMs.coerceAtLeast(0L) / 1_000L
