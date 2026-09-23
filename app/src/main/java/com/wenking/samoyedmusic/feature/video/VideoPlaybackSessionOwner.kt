@@ -30,6 +30,9 @@ import com.wenking.samoyedmusic.feature.video.download.AtomicFileVideoDownloadRe
 import com.wenking.samoyedmusic.feature.video.download.data.mediastore.MediaStoreVideoDownloadAssetInspector
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 enum class VideoPresentation { Single, Fullscreen }
@@ -65,6 +68,8 @@ data class VideoPlaybackSessionState(
     val phase: VideoPlaybackPhase = VideoPlaybackPhase.Idle,
     val failure: VideoPlaybackFailure? = null,
 )
+
+internal const val VIDEO_PLAYBACK_POSITION_PROJECTION_INTERVAL_MS = 350L
 
 interface VideoPlaybackEngineListener {
     fun onPlaybackChanged(mediaGeneration: VideoPlaybackMediaGeneration, isPlaying: Boolean, positionMs: Long) = Unit
@@ -262,16 +267,21 @@ class VideoPlaybackSessionOwner internal constructor(
     private val sourceRepository: VideoSourceRepository,
     private val pauseCanonicalAudio: () -> Unit,
     private val requestScope: CoroutineScope? = null,
+    private val positionProjectionScope: CoroutineScope? = null,
     private val historyRepository: PlaybackHistoryRepository? = null,
     private val downloadedResolver: DownloadedVideoPlaybackResolver? = null,
 ) : ViewModel() {
     private val requestGeneration = AtomicLong(0L)
     private val playbackGenerationSequence = AtomicLong(0L)
     private val scope: CoroutineScope get() = requestScope ?: viewModelScope
+    private val projectionScope: CoroutineScope get() = positionProjectionScope ?: viewModelScope
     private var activeMediaGeneration: VideoPlaybackMediaGeneration? = null
     private var activeRelationSongRef: RemoteCatalogRef? = null
     private var activeHistoryVideo: PlaybackHistoryVideo? = null
     private var activeRecentAdmissionSession: VideoRecentAdmissionSession? = null
+    private var engineReportedPlaying = false
+    private var positionProjectionJob: Job? = null
+    private var positionProjectionGeneration: VideoPlaybackMediaGeneration? = null
 
     var state: VideoPlaybackSessionState by mutableStateOf(VideoPlaybackSessionState())
         private set
@@ -307,6 +317,8 @@ class VideoPlaybackSessionOwner internal constructor(
                         else -> VideoPlaybackPhase.Paused
                     },
                 )
+                engineReportedPlaying = isPlaying
+                syncPositionProjection()
             }
 
             override fun onPlaybackStateChanged(
@@ -331,6 +343,8 @@ class VideoPlaybackSessionOwner internal constructor(
                         else -> VideoPlaybackPhase.Paused
                     },
                 )
+                engineReportedPlaying = isPlaying && !isBuffering
+                syncPositionProjection()
             }
 
             override fun onPlayerError(
@@ -341,6 +355,8 @@ class VideoPlaybackSessionOwner internal constructor(
                 if (mediaGeneration != activeMediaGeneration) return
                 val prepared = state.preparedSource ?: return
                 if (prepared.videoRef != mediaGeneration.videoRef) return
+                engineReportedPlaying = false
+                stopPositionProjection()
                 state = state.copy(
                     positionMs = positionMs,
                     userPlayIntent = false,
@@ -390,6 +406,8 @@ class VideoPlaybackSessionOwner internal constructor(
         }
 
         requestGeneration.incrementAndGet()
+        engineReportedPlaying = false
+        stopPositionProjection()
         activeMediaGeneration = null
         activeHistoryVideo = null
         engine.pause()
@@ -428,6 +446,8 @@ class VideoPlaybackSessionOwner internal constructor(
         activeHistoryVideo = null
         activeRecentAdmissionSession = null
         requestGeneration.incrementAndGet()
+        engineReportedPlaying = false
+        stopPositionProjection()
         activeMediaGeneration = null
         engine.pause()
         state = VideoPlaybackSessionState(
@@ -448,6 +468,8 @@ class VideoPlaybackSessionOwner internal constructor(
         val position = engine.currentPositionMs
         val intent = state.userPlayIntent
         requestGeneration.incrementAndGet()
+        engineReportedPlaying = false
+        stopPositionProjection()
         activeMediaGeneration = null
         activeHistoryVideo = null
         engine.pause()
@@ -472,10 +494,13 @@ class VideoPlaybackSessionOwner internal constructor(
         pauseCanonicalAudio()
         engine.play()
         state = state.copy(userPlayIntent = true, phase = VideoPlaybackPhase.Playing, failure = null)
+        syncPositionProjection()
     }
 
     fun pause() {
         if (!state.hasPlaybackIdentity()) return
+        engineReportedPlaying = false
+        stopPositionProjection()
         engine.pause()
         state = state.copy(
             positionMs = engine.currentPositionMs,
@@ -512,6 +537,8 @@ class VideoPlaybackSessionOwner internal constructor(
     /** Ends the feature-local Video session only; canonical audio is never resumed implicitly. */
     fun leaveVideoRouteFamily() {
         requestGeneration.incrementAndGet()
+        engineReportedPlaying = false
+        stopPositionProjection()
         activeMediaGeneration = null
         activeRelationSongRef = null
         activeHistoryVideo = null
@@ -658,6 +685,47 @@ class VideoPlaybackSessionOwner internal constructor(
                 }
             }
         }
+    }
+
+    private fun syncPositionProjection() {
+        val mediaGeneration = activeMediaGeneration
+        val prepared = state.preparedSource
+        val shouldProject =
+            engineReportedPlaying &&
+                state.phase == VideoPlaybackPhase.Playing &&
+                state.userPlayIntent &&
+                mediaGeneration != null &&
+                prepared?.videoRef == mediaGeneration.videoRef
+        if (!shouldProject) {
+            stopPositionProjection()
+            return
+        }
+        if (positionProjectionJob?.isActive == true && positionProjectionGeneration == mediaGeneration) return
+
+        stopPositionProjection()
+        positionProjectionGeneration = mediaGeneration
+        positionProjectionJob = projectionScope.launch {
+            while (isActive) {
+                delay(VIDEO_PLAYBACK_POSITION_PROJECTION_INTERVAL_MS)
+                if (
+                    positionProjectionGeneration != mediaGeneration ||
+                    activeMediaGeneration != mediaGeneration ||
+                    !engineReportedPlaying ||
+                    state.phase != VideoPlaybackPhase.Playing ||
+                    !state.userPlayIntent ||
+                    state.preparedSource?.videoRef != mediaGeneration.videoRef
+                ) {
+                    break
+                }
+                state = state.copy(positionMs = engine.currentPositionMs)
+            }
+        }
+    }
+
+    private fun stopPositionProjection() {
+        positionProjectionJob?.cancel()
+        positionProjectionJob = null
+        positionProjectionGeneration = null
     }
 
     private fun selectInitialRendition(renditions: List<VideoRendition>): VideoRendition? {

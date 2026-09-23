@@ -1,11 +1,14 @@
 package com.wenking.samoyedmusic.feature.video
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.SongVideoRelation
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.navigation.remoteVideoActivityLifecycleObserver
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -80,5 +83,34 @@ class RemoteVideoRootContractTest {
         assertTrue(nav.contains("RemoteVideoGraph"))
         assertTrue(nav.contains("VideoPlaybackSessionOwner"))
         assertTrue(nav.contains("defaultVideoRelationRepository"))
+    }
+
+    @Test
+    fun activityStopPolicyIgnoresPauseAndNeverAutoResumes() {
+        var pauses = 0
+        val lifecycleOwner = object : LifecycleOwner {
+            override val lifecycle: Lifecycle
+                get() = error("The observer must react only to the delivered Activity event.")
+        }
+        val observer = remoteVideoActivityLifecycleObserver { pauses += 1 }
+
+        observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_PAUSE)
+        assertEquals(0, pauses)
+
+        observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_STOP)
+        assertEquals(1, pauses)
+
+        observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_START)
+        observer.onStateChanged(lifecycleOwner, Lifecycle.Event.ON_RESUME)
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun remoteGraphBindsHostingActivityStopToGraphScopedOwnerPause() {
+        val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+        assertTrue(nav.contains("RemoteVideoActivityStopPolicy(videoOwner)"))
+        assertTrue(nav.contains("remoteVideoActivityLifecycleObserver(owner::pause)"))
+        assertTrue(nav.contains("activity.lifecycle.addObserver(observer)"))
+        assertTrue(nav.contains("activity.lifecycle.removeObserver(observer)"))
     }
 }

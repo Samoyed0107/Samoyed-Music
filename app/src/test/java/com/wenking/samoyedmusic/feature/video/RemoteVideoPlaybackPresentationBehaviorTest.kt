@@ -19,6 +19,10 @@ import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.navigation.remoteVideoSharePayload
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductPhase
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductProgress
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductState
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
@@ -70,6 +74,138 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             assertEquals(1, download)
             assertEquals(1, share)
         }
+    }
+
+    @Test
+    fun timelineDragStateShieldsActiveThumbFromOwnerTicks_thenReturnsToOwnerTruth() {
+        val drag = RemoteVideoTimelineDragState()
+
+        assertEquals(10_000L, drag.displayedPosition(ownerPositionMs = 10_000L))
+        drag.onDragValue(60_000L)
+        assertEquals(60_000L, drag.displayedPosition(ownerPositionMs = 10_000L))
+        assertEquals(60_000L, drag.displayedPosition(ownerPositionMs = 35_000L))
+
+        drag.finishDrag()
+        assertEquals(35_000L, drag.displayedPosition(ownerPositionMs = 35_000L))
+    }
+
+    @Test
+    fun p5DownloadStatusSurfaceMapsProductStatesToOnlyValidControls() {
+        var state by mutableStateOf(
+            VideoDownloadProductState(
+                phase = VideoDownloadProductPhase.Downloading,
+                operationId = VideoDownloadOperationId("vdo_1234567890123456"),
+                progress = VideoDownloadProductProgress(
+                    bytesStored = 25L,
+                    expectedTotalBytes = 100L,
+                    fraction = 0.25f,
+                ),
+            ),
+        )
+        var pause = 0
+        var resume = 0
+        var retryStart = 0
+        var cancel = 0
+        composeRule.setContent {
+            RemoteVideoDownloadStatusSurface(
+                state = state,
+                onPause = { pause++ },
+                onResume = { resume++ },
+                onRetryStart = { retryStart++ },
+                onCancel = { cancel++ },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNodeWithText("正在下载").assertExists()
+        composeRule.onNodeWithText("25 B / 100 B").assertExists()
+        composeRule.onNodeWithText("暂停").performClick()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, pause)
+            assertEquals(1, cancel)
+            state = state.copy(phase = VideoDownloadProductPhase.Paused)
+        }
+
+        composeRule.onNodeWithText("下载已暂停").assertExists()
+        composeRule.onNodeWithText("继续").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, resume)
+            state = state.copy(phase = VideoDownloadProductPhase.ResumeScheduled)
+        }
+        composeRule.onNodeWithText("正在恢复下载…").assertExists()
+        composeRule.onNodeWithText("继续").assertDoesNotExist()
+        composeRule.onNodeWithText("取消").assertExists()
+        composeRule.runOnIdle {
+            state = state.copy(phase = VideoDownloadProductPhase.StartRejected, detail = "系统暂时无法启动下载，请重试。")
+        }
+
+        composeRule.onNodeWithText("重试").performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, retryStart)
+            state = state.copy(phase = VideoDownloadProductPhase.ResumeRejected, detail = "系统暂时无法恢复下载，请重试。")
+        }
+        composeRule.onNodeWithText("继续").performClick()
+        composeRule.runOnIdle {
+            assertEquals(2, resume)
+            state = state.copy(phase = VideoDownloadProductPhase.CleanupRequired, detail = "下载清理尚未完成。")
+        }
+        composeRule.onNodeWithText("下载需要清理").assertExists()
+        composeRule.onNodeWithText("继续").assertDoesNotExist()
+        composeRule.onNodeWithText("取消").assertDoesNotExist()
+        composeRule.runOnIdle {
+            state = state.copy(phase = VideoDownloadProductPhase.Error, detail = "视频下载遇到错误。")
+        }
+        composeRule.onNodeWithText("下载遇到问题").assertExists()
+        composeRule.onNodeWithText("取消").assertDoesNotExist()
+        composeRule.runOnIdle {
+            state = state.copy(phase = VideoDownloadProductPhase.Ambiguous, detail = "发现多个当前视频下载操作，已停止自动选择。")
+        }
+
+        composeRule.onNodeWithText("下载状态不可用").assertExists()
+        composeRule.onNodeWithText("暂停").assertDoesNotExist()
+        composeRule.onNodeWithText("继续").assertDoesNotExist()
+        composeRule.onNodeWithText("取消").assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            state = state.copy(phase = VideoDownloadProductPhase.Downloaded, detail = null)
+        }
+        composeRule.onNodeWithText("已下载").assertExists()
+        composeRule.onNodeWithText("离线播放").assertDoesNotExist()
+        composeRule.onNodeWithText("25 B / 100 B").assertDoesNotExist()
+        composeRule.runOnIdle {
+            state = state.copy(phase = VideoDownloadProductPhase.Available, progress = null)
+        }
+        composeRule.onNodeWithText("已下载").assertDoesNotExist()
+    }
+
+    @Test
+    fun p5DownloadStatusSurfaceKeepsPendingAndUnknownProgressTruthful() {
+        var state by mutableStateOf(VideoDownloadProductState(phase = VideoDownloadProductPhase.Ready))
+        composeRule.setContent {
+            RemoteVideoDownloadStatusSurface(
+                state = state,
+                onPause = {},
+                onResume = {},
+                onRetryStart = {},
+                onCancel = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNodeWithText("等待下载").assertExists()
+        composeRule.runOnIdle {
+            state = state.copy(phase = VideoDownloadProductPhase.Resolving)
+        }
+        composeRule.onNodeWithText("正在准备下载…").assertExists()
+        composeRule.runOnIdle {
+            state = state.copy(
+                phase = VideoDownloadProductPhase.Downloading,
+                progress = VideoDownloadProductProgress(bytesStored = 2_048L),
+            )
+        }
+        composeRule.onNodeWithText("2 KB").assertExists()
+        composeRule.onNodeWithText("%", substring = true).assertDoesNotExist()
     }
 
     @Test

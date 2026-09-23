@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -1110,6 +1111,7 @@ fun KcpNavHost(
                     viewModelStoreOwner = parentEntry,
                     factory = ownerFactory,
                 )
+                RemoteVideoActivityStopPolicy(videoOwner)
                 val relationRepository = remember(parentEntry) { defaultVideoRelationRepository() }
                 val downloadOwnerFactory = remember(parentEntry, context.applicationContext, relationRepository) {
                     VideoDownloadProductOwner.productionFactory(context.applicationContext, relationRepository)
@@ -1156,6 +1158,7 @@ fun KcpNavHost(
                     viewModelStoreOwner = parentEntry,
                     factory = ownerFactory,
                 )
+                RemoteVideoActivityStopPolicy(videoOwner)
                 val remoteVideo = videoOwner.state.video
                 RemoteFullscreenVideoPlaybackScreen(
                     owner = videoOwner,
@@ -1391,6 +1394,22 @@ private fun List<Song>.asRemotePlaybackEntries(
         sourceContext = PlaybackSourceContext.RemoteResolution,
         recentContext = PlaybackRecentContext(collection = collection),
     )
+}
+
+internal fun remoteVideoActivityLifecycleObserver(onStop: () -> Unit): LifecycleEventObserver =
+    LifecycleEventObserver { _, event ->
+        if (event == Lifecycle.Event.ON_STOP) onStop()
+    }
+
+@Composable
+private fun RemoteVideoActivityStopPolicy(owner: VideoPlaybackSessionOwner) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() } as? LifecycleOwner ?: return
+    DisposableEffect(activity, owner) {
+        val observer = remoteVideoActivityLifecycleObserver(owner::pause)
+        activity.lifecycle.addObserver(observer)
+        onDispose { activity.lifecycle.removeObserver(observer) }
+    }
 }
 
 private fun Context.findActivity(): Activity? {

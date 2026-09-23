@@ -22,7 +22,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +42,164 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class VideoPlaybackSessionOwnerTest {
+    @Test
+    fun freshAutoplayWaitsForResolution_thenPlaysOnlyAfterPreparation() = runBlocking {
+        val engine = FakeEngine()
+        val pending = CompletableDeferred<VideoSourceResolutionResult>()
+        val video = video("fresh-autoplay")
+        val rendition = rendition(video.remoteRef)
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { pending.await() },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+        )
+
+        owner.open(video, listOf(rendition), autoPlay = true)
+        yield()
+
+        assertEquals(VideoPlaybackPhase.ResolvingSource, owner.state.phase)
+        assertTrue(owner.state.userPlayIntent)
+        assertEquals(0, engine.prepareCount)
+        assertEquals(0, engine.playCount)
+
+        pending.complete(resolved(rendition))
+        yield()
+
+        assertEquals(1, engine.prepareCount)
+        assertEquals(1, engine.playCount)
+        assertEquals(VideoPlaybackPhase.Playing, owner.state.phase)
+        assertTrue(owner.state.userPlayIntent)
+    }
+
+    @Test
+    fun manualPauseSurvivesSingleFullscreenTransitions_withoutReprepareOrAutoplay() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine) {}
+        val video = video("pause-continuity")
+
+        owner.open(video, listOf(rendition(video.remoteRef)), autoPlay = true)
+        yield()
+        assertEquals(1, engine.playCount)
+
+        owner.pause()
+        owner.enterFullscreen()
+        owner.enterSingle()
+
+        assertFalse(owner.state.userPlayIntent)
+        assertEquals(VideoPlaybackPhase.Paused, owner.state.phase)
+        assertEquals(1, engine.playCount)
+        assertEquals(1, engine.prepareCount)
+    }
+
+    @Test
+    fun backgroundPauseWhileFreshSourceResolves_preventsLateAutoplay() = runBlocking {
+        val engine = FakeEngine()
+        val pending = CompletableDeferred<VideoSourceResolutionResult>()
+        val video = video("background-race")
+        val rendition = rendition(video.remoteRef)
+        val owner = VideoPlaybackSessionOwner(
+            engine = engine,
+            sourceRepository = VideoSourceRepository { pending.await() },
+            pauseCanonicalAudio = {},
+            requestScope = this,
+        )
+
+        owner.open(video, listOf(rendition), autoPlay = true)
+        yield()
+        owner.pause()
+        assertFalse(owner.state.userPlayIntent)
+
+        pending.complete(resolved(rendition))
+        yield()
+
+        assertEquals(1, engine.prepareCount)
+        assertEquals(0, engine.playCount)
+        assertFalse(owner.state.userPlayIntent)
+        assertEquals(VideoPlaybackPhase.Ready, owner.state.phase)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun playingPositionProjectionUses350msEngineTruth_andNeverCreatesDuplicateLoop() = runTest {
+        val engine = FakeEngine()
+        val owner = owner(engine, positionProjectionScope = this) {}
+        val video = video("position-projection")
+
+        owner.open(video, listOf(rendition(video.remoteRef)), autoPlay = true)
+        runCurrent()
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 1_000L)
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 1_000L)
+        engine.advanceRealPositionTo(4_000L)
+        val readsBeforeTick = engine.currentPositionReadCount
+        val preparesBeforeTick = engine.prepareCount
+        val playsBeforeTick = engine.playCount
+        val renditionBeforeTick = owner.state.selectedRendition
+
+        advanceTimeBy(VIDEO_PLAYBACK_POSITION_PROJECTION_INTERVAL_MS - 1L)
+        runCurrent()
+        assertEquals(1_000L, owner.state.positionMs)
+
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(4_000L, owner.state.positionMs)
+        assertEquals(readsBeforeTick + 1, engine.currentPositionReadCount)
+        assertEquals(preparesBeforeTick, engine.prepareCount)
+        assertEquals(playsBeforeTick, engine.playCount)
+        assertEquals(renditionBeforeTick, owner.state.selectedRendition)
+
+        owner.pause()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun pauseFailureClearAndGenerationReplacementStopPositionProjection() = runTest {
+        val engine = FakeEngine()
+        val owner = owner(engine, positionProjectionScope = this) {}
+        val first = video("sampler-first")
+
+        owner.open(first, listOf(rendition(first.remoteRef).copy(providerHash = "FIRST")), autoPlay = true)
+        runCurrent()
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 2_000L)
+        engine.advanceRealPositionTo(5_000L)
+        advanceTimeBy(VIDEO_PLAYBACK_POSITION_PROJECTION_INTERVAL_MS)
+        runCurrent()
+        assertEquals(5_000L, owner.state.positionMs)
+
+        owner.pause()
+        val pausedPosition = owner.state.positionMs
+        engine.advanceRealPositionTo(9_000L)
+        advanceTimeBy(VIDEO_PLAYBACK_POSITION_PROJECTION_INTERVAL_MS * 2)
+        runCurrent()
+        assertEquals(pausedPosition, owner.state.positionMs)
+
+        owner.play()
+        engine.emitPlaybackChangedForPrepared(0, isPlaying = true, positionMs = 9_000L)
+        engine.emitPlayerErrorForPrepared(0, "terminal")
+        engine.advanceRealPositionTo(12_000L)
+        advanceTimeBy(VIDEO_PLAYBACK_POSITION_PROJECTION_INTERVAL_MS * 2)
+        runCurrent()
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+        assertFalse(owner.state.positionMs == 12_000L)
+
+        val second = video("sampler-second")
+        owner.open(second, listOf(rendition(second.remoteRef).copy(providerHash = "SECOND")), autoPlay = false)
+        runCurrent()
+        assertEquals(second.remoteRef, owner.state.video?.remoteRef)
+        engine.advanceRealPositionTo(19_000L)
+        advanceTimeBy(VIDEO_PLAYBACK_POSITION_PROJECTION_INTERVAL_MS * 2)
+        runCurrent()
+        assertEquals(0L, owner.state.positionMs)
+
+        owner.leaveVideoRouteFamily()
+        val readsAfterClear = engine.currentPositionReadCount
+        engine.advanceRealPositionTo(25_000L)
+        advanceTimeBy(VIDEO_PLAYBACK_POSITION_PROJECTION_INTERVAL_MS * 2)
+        runCurrent()
+        assertEquals(VideoPlaybackSessionState(), owner.state)
+        assertEquals(readsAfterClear, engine.currentPositionReadCount)
+    }
+
     @Test
     fun singleFullscreenShareOneLogicalRuntime_withoutReprepareOrPositionReset() = runBlocking {
         val engine = FakeEngine()
@@ -718,6 +880,7 @@ class VideoPlaybackSessionOwnerTest {
     private fun CoroutineScope.owner(
         engine: FakeEngine,
         historyRepository: PlaybackHistoryRepository? = null,
+        positionProjectionScope: CoroutineScope? = null,
         pauseAudio: () -> Unit,
     ) = VideoPlaybackSessionOwner(
         engine = engine,
@@ -735,6 +898,7 @@ class VideoPlaybackSessionOwnerTest {
         },
         pauseCanonicalAudio = pauseAudio,
         requestScope = this,
+        positionProjectionScope = positionProjectionScope,
         historyRepository = historyRepository,
     )
 
@@ -825,14 +989,22 @@ class VideoPlaybackSessionOwnerTest {
 
     private class FakeEngine : VideoPlaybackEngine {
         var prepareCount = 0
+        var playCount = 0
+        var pauseCount = 0
         var released = false
         var clearCount = 0
+        var currentPositionReadCount = 0
+            private set
         val preparedVideoRefs = mutableListOf<RemoteCatalogRef>()
         val preparedSources = mutableListOf<VideoPlaybackPreparedSource>()
         private val preparedGenerations = mutableListOf<VideoPlaybackMediaGeneration>()
         private var listener: VideoPlaybackEngineListener? = null
-        override var currentPositionMs: Long = 0L
-            private set
+        private var realPositionMs: Long = 0L
+        override val currentPositionMs: Long
+            get() {
+                currentPositionReadCount += 1
+                return realPositionMs
+            }
 
         override fun prepare(
             source: VideoPlaybackPreparedSource,
@@ -843,12 +1015,12 @@ class VideoPlaybackSessionOwnerTest {
             preparedVideoRefs += source.videoRef
             preparedSources += source
             preparedGenerations += mediaGeneration
-            currentPositionMs = startPositionMs
+            realPositionMs = startPositionMs
         }
 
-        override fun play() = Unit
-        override fun pause() = Unit
-        override fun seekTo(positionMs: Long) { currentPositionMs = positionMs }
+        override fun play() { playCount += 1 }
+        override fun pause() { pauseCount += 1 }
+        override fun seekTo(positionMs: Long) { realPositionMs = positionMs }
         override fun clear() { clearCount++ }
         override fun release() {
             released = true
@@ -863,8 +1035,12 @@ class VideoPlaybackSessionOwnerTest {
             isPlaying: Boolean,
             positionMs: Long,
         ) {
-            currentPositionMs = positionMs
+            realPositionMs = positionMs
             listener?.onPlaybackChanged(mediaGeneration, isPlaying, positionMs)
+        }
+
+        fun advanceRealPositionTo(positionMs: Long) {
+            realPositionMs = positionMs
         }
 
         fun emitPlaybackChangedForPrepared(index: Int, isPlaying: Boolean, positionMs: Long) {
@@ -879,7 +1055,7 @@ class VideoPlaybackSessionOwnerTest {
             positionMs: Long,
         ) {
             require(index in preparedVideoRefs.indices)
-            currentPositionMs = positionMs
+            realPositionMs = positionMs
             listener?.onPlaybackStateChanged(
                 preparedGenerations[index],
                 isPlaying = isPlaying,
@@ -890,7 +1066,7 @@ class VideoPlaybackSessionOwnerTest {
 
         fun emitPlayerErrorForPrepared(index: Int, message: String) {
             require(index in preparedVideoRefs.indices)
-            listener?.onPlayerError(preparedGenerations[index], message, currentPositionMs)
+            listener?.onPlayerError(preparedGenerations[index], message, realPositionMs)
         }
     }
 
