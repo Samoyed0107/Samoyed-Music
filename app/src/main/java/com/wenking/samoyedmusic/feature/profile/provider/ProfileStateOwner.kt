@@ -1,0 +1,64 @@
+package com.wenking.samoyedmusic.feature.profile.provider
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileRepository
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+sealed interface ProfileState {
+    data object LoggedOut : ProfileState
+    data class Loading(val accountIdentity: AccountIdentity) : ProfileState
+    data class Content(val snapshot: ProfileProviderSnapshot) : ProfileState
+    data class Error(val accountIdentity: AccountIdentity, val error: ProfileFailure) : ProfileState
+}
+
+@Stable
+class ProfileStateOwner(
+    private val repository: ProfileRepository = KugouProfileRepository(),
+    private val currentContext: () -> AuthenticatedRequestContext?,
+    private val requestScope: CoroutineScope? = null,
+) : ViewModel() {
+    private var requestGeneration = 0L
+
+    var state: ProfileState by mutableStateOf(ProfileState.LoggedOut)
+        private set
+
+    fun refresh() {
+        val context = currentContext()
+        val localGeneration = ++requestGeneration
+        if (context == null) {
+            state = ProfileState.LoggedOut
+            return
+        }
+        val accountIdentity = context.accountIdentity
+        val sessionGeneration = context.sessionGeneration
+        state = ProfileState.Loading(accountIdentity)
+        (requestScope ?: viewModelScope).launch {
+            val result = repository.load(context)
+            if (!isCurrent(localGeneration, accountIdentity, sessionGeneration)) return@launch
+            state = when (result) {
+                is ProfileResult.Success -> ProfileState.Content(result.snapshot)
+                is ProfileResult.Failure -> ProfileState.Error(accountIdentity, result.error)
+            }
+        }
+    }
+
+    private fun isCurrent(
+        localGeneration: Long,
+        accountIdentity: AccountIdentity,
+        sessionGeneration: SessionGeneration,
+    ): Boolean {
+        val current = currentContext() ?: return false
+        return requestGeneration == localGeneration &&
+            current.accountIdentity == accountIdentity &&
+            current.sessionGeneration == sessionGeneration
+    }
+}
