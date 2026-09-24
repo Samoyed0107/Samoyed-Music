@@ -9,15 +9,6 @@ import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.recent.FakeRecentPlaybackData
 import com.wenking.samoyedmusic.feature.recent.RecentAlbumEntry
 
-sealed interface DiscoverTarget {
-    data class Song(val songId: String) : DiscoverTarget
-    data class Playlist(val playlistId: String) : DiscoverTarget
-    data object PlaylistRecommendations : DiscoverTarget
-    data object AlbumRecommendations : DiscoverTarget
-    data object NewSongRecommendations : DiscoverTarget
-    data object None : DiscoverTarget
-}
-
 data class HeroRecommendation(
     val id: String,
     val category: String,
@@ -25,6 +16,7 @@ data class HeroRecommendation(
     val subtitle: String,
     val artworkStyle: DiscoverArtworkStyle,
     val target: DiscoverTarget,
+    val artworkUrl: String? = null,
 )
 
 data class DiscoverRecommendation(

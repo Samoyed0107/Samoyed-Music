@@ -21,6 +21,7 @@ class DiscoverTargetTest {
                 title = "海风与日落漫游指南",
             ),
         )
+        assertEquals("打开专辑真实专辑", heroActionContentDescription(DiscoverTarget.Album("kugou:album:7"), "真实专辑"))
         assertEquals("打开歌单推荐", heroActionContentDescription(DiscoverTarget.PlaylistRecommendations, "忽略"))
         assertEquals("打开专辑推荐", heroActionContentDescription(DiscoverTarget.AlbumRecommendations, "忽略"))
         assertEquals("打开新歌推荐", heroActionContentDescription(DiscoverTarget.NewSongRecommendations, "忽略"))

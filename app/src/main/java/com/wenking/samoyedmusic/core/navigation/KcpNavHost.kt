@@ -39,7 +39,6 @@ import androidx.navigation.compose.navigation
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
@@ -51,9 +50,14 @@ import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.discover.DiscoverScreen
+import com.wenking.samoyedmusic.feature.discover.DiscoverLandingProviderStateOwner
+import com.wenking.samoyedmusic.feature.discover.DiscoverLandingProviderState
+import com.wenking.samoyedmusic.feature.discover.DiscoverPlaylistRecommendationState
+import com.wenking.samoyedmusic.feature.discover.discoverLandingPresentation
+import com.wenking.samoyedmusic.feature.discover.discoverLandingHeroSongQueue
+import com.wenking.samoyedmusic.feature.discover.discoverLandingTodayQueue
 import com.wenking.samoyedmusic.feature.discover.DiscoverPlaylistRecommendationStateOwner
 import com.wenking.samoyedmusic.feature.discover.DailyRecommendationScreen
-import com.wenking.samoyedmusic.feature.discover.FakeDiscoverData
 import com.wenking.samoyedmusic.feature.discover.MoreRecommendationsScreen
 import com.wenking.samoyedmusic.feature.discover.RankingScreen
 import com.wenking.samoyedmusic.feature.discover.RecognitionScreen
@@ -375,7 +379,25 @@ fun KcpNavHost(
         modifier = modifier,
     ) {
         composable(AppDestination.Discover.route) {
+            val landingOwner: DiscoverLandingProviderStateOwner = viewModel()
+            val playlistOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
+            LaunchedEffect(landingOwner) { landingOwner.ensureLoaded() }
+            LaunchedEffect(playlistOwner) { playlistOwner.ensureLoaded() }
+            val presentationState = discoverLandingPresentation(landingOwner.state, playlistOwner.state)
             DiscoverScreen(
+                presentationState = presentationState,
+                onRetry = {
+                    if (landingOwner.state is DiscoverLandingProviderState.Empty) {
+                        landingOwner.refresh()
+                    } else {
+                        landingOwner.retry()
+                    }
+                    if (playlistOwner.state is DiscoverPlaylistRecommendationState.Empty) {
+                        playlistOwner.refresh()
+                    } else {
+                        playlistOwner.retry()
+                    }
+                },
                 onHeroClick = { target ->
                     onDiscoverHeroTarget(target)
                     when (target) {
@@ -391,18 +413,19 @@ fun KcpNavHost(
                         is DiscoverTarget.Playlist -> navController.navigate(
                             AppDestination.PlaylistDetail.routeFor(target.playlistId),
                         )
-                        is DiscoverTarget.Song -> FakeMusicData.songs
-                            .indexOfFirst { it.id == target.songId }
-                            .takeIf { it >= 0 }
-                            ?.let { onPlayerPlayQueue(FakeMusicData.songs, it) }
+                        is DiscoverTarget.Album -> navController.navigate(
+                            AppDestination.AlbumDetail.routeFor(target.albumId),
+                        )
+                        is DiscoverTarget.Song -> discoverLandingHeroSongQueue(presentationState, target)
+                            ?.let { onPlayerPlayQueue(it, 0) }
                         DiscoverTarget.None -> Unit
                     }
                 },
                 onRecommendedSongClick = { startIndex ->
-                    onPlayerPlayQueue(FakeDiscoverData.todaySongs, startIndex)
+                    discoverLandingTodayQueue(presentationState, startIndex)
+                        ?.let { (queue, index) -> onPlayerPlayQueue(queue, index) }
                 },
                 onSongActionRequest = resolvedSongActionRequest,
-                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },

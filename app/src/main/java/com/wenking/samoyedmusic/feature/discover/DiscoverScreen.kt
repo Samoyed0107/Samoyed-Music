@@ -57,7 +57,6 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -92,13 +91,100 @@ private object DiscoverDensity {
     val RecommendationContentPadding = 12.dp
 }
 
+sealed interface DiscoverLandingPresentationState {
+    data object Loading : DiscoverLandingPresentationState
+    data class Empty(val message: String) : DiscoverLandingPresentationState
+    data class Error(val message: String) : DiscoverLandingPresentationState
+    data class Content(
+        val heroes: List<HeroRecommendation>,
+        val todaySongs: List<Song>,
+        val recommendations: List<DiscoverPlaylistRecommendation>,
+        val newSong: Song,
+    ) : DiscoverLandingPresentationState
+}
+
+fun discoverLandingPresentation(
+    provider: DiscoverLandingProviderState,
+    playlists: DiscoverPlaylistRecommendationState,
+): DiscoverLandingPresentationState {
+    if (provider is DiscoverLandingProviderState.Error) {
+        return DiscoverLandingPresentationState.Error("发现内容加载失败")
+    }
+    if (playlists is DiscoverPlaylistRecommendationState.Error) {
+        return DiscoverLandingPresentationState.Error("歌单推荐加载失败")
+    }
+    if (provider is DiscoverLandingProviderState.Empty) {
+        return DiscoverLandingPresentationState.Empty("暂时没有可用的发现内容")
+    }
+    if (playlists is DiscoverPlaylistRecommendationState.Empty) {
+        return DiscoverLandingPresentationState.Empty("暂时没有可用的歌单推荐")
+    }
+    if (provider !is DiscoverLandingProviderState.Content || playlists !is DiscoverPlaylistRecommendationState.Content) {
+        return DiscoverLandingPresentationState.Loading
+    }
+    val content = provider.value
+    val firstPlaylist = playlists.items.firstOrNull()
+        ?: return DiscoverLandingPresentationState.Empty("暂时没有可用的歌单推荐")
+    return DiscoverLandingPresentationState.Content(
+        heroes = listOf(
+            HeroRecommendation(
+                id = firstPlaylist.id,
+                category = "歌单推荐",
+                title = firstPlaylist.title,
+                subtitle = firstPlaylist.subtitle,
+                artworkStyle = DiscoverArtworkStyle.Coast,
+                target = DiscoverTarget.Playlist(firstPlaylist.id),
+                artworkUrl = firstPlaylist.artworkUrl,
+            ),
+            HeroRecommendation(
+                id = content.albumHero.id,
+                category = "专辑推荐",
+                title = content.albumHero.title,
+                subtitle = content.albumHero.artist.orEmpty(),
+                artworkStyle = DiscoverArtworkStyle.BlueHour,
+                target = DiscoverTarget.Album(content.albumHero.id),
+                artworkUrl = content.albumHero.artworkUrl,
+            ),
+            HeroRecommendation(
+                id = content.newSongHero.song.id,
+                category = "新歌推荐",
+                title = content.newSongHero.song.title,
+                subtitle = content.newSongHero.song.artist,
+                artworkStyle = DiscoverArtworkStyle.Lotus,
+                target = DiscoverTarget.Song(content.newSongHero.song.id),
+                artworkUrl = content.newSongHero.song.artworkUrl,
+            ),
+        ),
+        todaySongs = content.todaySongs,
+        recommendations = playlists.items,
+        newSong = content.newSongHero.song,
+    )
+}
+
+fun discoverLandingHeroSongQueue(
+    state: DiscoverLandingPresentationState,
+    target: DiscoverTarget.Song,
+): List<Song>? = (state as? DiscoverLandingPresentationState.Content)
+    ?.newSong
+    ?.takeIf { it.id == target.songId }
+    ?.let(::listOf)
+
+fun discoverLandingTodayQueue(
+    state: DiscoverLandingPresentationState,
+    startIndex: Int,
+): Pair<List<Song>, Int>? = (state as? DiscoverLandingPresentationState.Content)
+    ?.todaySongs
+    ?.takeIf { startIndex in it.indices }
+    ?.let { it to startIndex }
+
 @Composable
 fun DiscoverScreen(
     modifier: Modifier = Modifier,
+    presentationState: DiscoverLandingPresentationState,
+    onRetry: () -> Unit = {},
     onHeroClick: (DiscoverTarget) -> Unit = {},
     onRecommendedSongClick: (Int) -> Unit = {},
     onSongActionRequest: (SongActionRequest) -> Unit = {},
-    onVideoClick: (String) -> Unit = {},
     onPlaylistClick: (PlaylistSummary) -> Unit = {},
     onSeeMore: () -> Unit = {},
 ) {
@@ -117,54 +203,60 @@ fun DiscoverScreen(
                 item(key = "discover-header-gap") {
                     Spacer(modifier = Modifier.height(DiscoverDensity.HeaderToHeroGap))
                 }
-                item(key = "discover-heroes") {
-                    DiscoverHeroLayout(
-                        recommendations = discoverLandingHeroes(),
-                        onTarget = onHeroClick,
-                    )
-                }
-                item(key = "today-gap") {
-                    Spacer(modifier = Modifier.height(DiscoverDensity.SectionGap))
-                }
-                item(key = "today-header") {
-                    DiscoverSectionHeader(title = "今日推荐")
-                }
-                item(key = "today-content") {
-                    Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
-                    TodayRecommendations(
-                        songs = FakeDiscoverData.todaySongs,
-                        onSongClick = onRecommendedSongClick,
-                        onOverflow = onSongActionRequest,
-                        onVideoClick = onVideoClick,
-                    )
-                }
-                item(key = "for-you-gap") {
-                    Spacer(modifier = Modifier.height(DiscoverDensity.SectionGap))
-                }
-                item(key = "for-you-header") {
-                    DiscoverSectionHeader(
-                        title = "为你推荐",
-                        actionLabel = "查看更多",
-                        onAction = onSeeMore,
-                    )
-                }
-                item(key = "for-you-content") {
-                    Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
-                    LocalRecommendationRow(
-                        recommendations = FakeDiscoverData.recommendations,
-                        onPlaylistClick = onPlaylistClick,
-                    )
+                when (val state = presentationState) {
+                    DiscoverLandingPresentationState.Loading -> item(key = "discover-loading") {
+                        DiscoverPlaylistRecommendationStatus("正在加载发现内容…")
+                    }
+                    is DiscoverLandingPresentationState.Empty -> item(key = "discover-empty") {
+                        DiscoverPlaylistRecommendationStatus(state.message, "重试", onRetry)
+                    }
+                    is DiscoverLandingPresentationState.Error -> item(key = "discover-error") {
+                        DiscoverPlaylistRecommendationStatus(state.message, "重试", onRetry)
+                    }
+                    is DiscoverLandingPresentationState.Content -> {
+                        item(key = "discover-heroes") {
+                            DiscoverHeroLayout(
+                                recommendations = state.heroes,
+                                onTarget = onHeroClick,
+                            )
+                        }
+                        item(key = "today-gap") {
+                            Spacer(modifier = Modifier.height(DiscoverDensity.SectionGap))
+                        }
+                        item(key = "today-header") {
+                            DiscoverSectionHeader(title = "今日推荐")
+                        }
+                        item(key = "today-content") {
+                            Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
+                            TodayRecommendations(
+                                songs = state.todaySongs,
+                                onSongClick = onRecommendedSongClick,
+                                onOverflow = onSongActionRequest,
+                            )
+                        }
+                        item(key = "for-you-gap") {
+                            Spacer(modifier = Modifier.height(DiscoverDensity.SectionGap))
+                        }
+                        item(key = "for-you-header") {
+                            DiscoverSectionHeader(
+                                title = "为你推荐",
+                                actionLabel = "查看更多",
+                                onAction = onSeeMore,
+                            )
+                        }
+                        item(key = "for-you-content") {
+                            Spacer(modifier = Modifier.height(DiscoverDensity.HeadingToContentGap))
+                            RecommendationRow(
+                                recommendations = landingDiscoverPlaylistRecommendations(state.recommendations),
+                                onPlaylistClick = onPlaylistClick,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
-
-internal fun discoverLandingHeroes(): List<HeroRecommendation> = listOf(
-    DiscoverEditorialContent.playlistHero,
-    FakeDiscoverData.heroRecommendations[1],
-    FakeDiscoverData.heroRecommendations[2],
-)
 
 @Composable
 private fun DiscoverAmbientBackground() {
@@ -329,6 +421,14 @@ private fun DiscoverHeroCard(
             palette = palette,
             modifier = Modifier.fillMaxSize(),
         )
+        recommendation.artworkUrl?.let { artworkUrl ->
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -413,6 +513,7 @@ internal fun heroActionContentDescription(
 ): String? = when (target) {
     is DiscoverTarget.Song -> "播放$title"
     is DiscoverTarget.Playlist -> "打开歌单$title"
+    is DiscoverTarget.Album -> "打开专辑$title"
     DiscoverTarget.PlaylistRecommendations -> DiscoverEditorialContent.PLAYLIST_HERO_ACTION
     DiscoverTarget.AlbumRecommendations -> "打开专辑推荐"
     DiscoverTarget.NewSongRecommendations -> "打开新歌推荐"
@@ -470,7 +571,6 @@ private fun TodayRecommendations(
     songs: List<Song>,
     onSongClick: (Int) -> Unit,
     onOverflow: (SongActionRequest) -> Unit,
-    onVideoClick: (String) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val indexedSongs = songs.withIndex().toList()
@@ -490,8 +590,7 @@ private fun TodayRecommendations(
                                 song = indexedSong.value,
                                 onClick = { onSongClick(indexedSong.index) },
                                 onOverflow = onOverflow,
-                                onMv = FakeEntityDetailCatalog.videoForSong(indexedSong.value.id)
-                                    ?.let { video -> ({ onVideoClick(video.id) }) },
+                                onMv = null,
                             )
                         }
                     }
@@ -504,8 +603,7 @@ private fun TodayRecommendations(
                         song = indexedSong.value,
                         onClick = { onSongClick(indexedSong.index) },
                         onOverflow = onOverflow,
-                        onMv = FakeEntityDetailCatalog.videoForSong(indexedSong.value.id)
-                            ?.let { video -> ({ onVideoClick(video.id) }) },
+                        onMv = null,
                     )
                 }
             }

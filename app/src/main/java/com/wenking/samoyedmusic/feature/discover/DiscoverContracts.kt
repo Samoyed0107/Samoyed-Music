@@ -9,6 +9,16 @@ import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionPo
 const val RECOGNITION_DEMO_DISCLOSURE = "演示模式"
 const val RECOGNITION_ORB_START_DESCRIPTION = "开始听歌识曲"
 
+sealed interface DiscoverTarget {
+    data class Song(val songId: String) : DiscoverTarget
+    data class Playlist(val playlistId: String) : DiscoverTarget
+    data class Album(val albumId: String) : DiscoverTarget
+    data object PlaylistRecommendations : DiscoverTarget
+    data object AlbumRecommendations : DiscoverTarget
+    data object NewSongRecommendations : DiscoverTarget
+    data object None : DiscoverTarget
+}
+
 enum class DiscoverMoreEntry(
     val label: String,
     val subtitle: String,

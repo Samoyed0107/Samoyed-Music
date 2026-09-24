@@ -26,19 +26,20 @@ class DiscoverRemainderFeatureLocalContractTest {
     }
 
     @Test
-    fun landingScreen_restoresP7LocalComposition() {
+    fun landingScreen_usesProviderCompositionWithoutFakeData() {
         val screen = discoverProductionFile("DiscoverScreen.kt").readText()
 
-        assertTrue(screen.contains("DiscoverEditorialContent.playlistHero"))
-        assertTrue(screen.contains("FakeDiscoverData.heroRecommendations[1]"))
-        assertTrue(screen.contains("FakeDiscoverData.heroRecommendations[2]"))
-        assertTrue(screen.contains("FakeDiscoverData.todaySongs"))
+        assertTrue(screen.contains("discoverLandingPresentation("))
+        assertTrue(screen.contains("content.albumHero"))
+        assertTrue(screen.contains("content.newSongHero.song"))
+        assertTrue(screen.contains("content.todaySongs"))
+        assertTrue(screen.contains("playlists.items"))
+        assertFalse(screen.contains("FakeDiscoverData."))
         assertTrue(screen.contains("title = \"今日推荐\""))
         assertTrue(screen.contains("TodayRecommendations("))
         assertTrue(screen.contains("private val SongGridBreakpoint = 780.dp"))
         assertTrue(screen.contains("listOf(indexedSongs.take(splitIndex), indexedSongs.drop(splitIndex))"))
-        assertTrue(screen.contains("FakeDiscoverData.recommendations"))
-        assertTrue(screen.contains("LocalRecommendationRow("))
+        assertTrue(screen.contains("RecommendationRow("))
     }
 
     @Test
@@ -53,17 +54,16 @@ class DiscoverRemainderFeatureLocalContractTest {
     }
 
     @Test
-    fun landingForYou_usesLocalStaticDataInsteadOfRemoteRecommendationState() {
+    fun landingForYou_usesRealRecommendationState() {
         val screen = discoverProductionFile("DiscoverScreen.kt").readText()
 
         assertTrue(screen.contains("title = \"为你推荐\""))
-        assertTrue(screen.contains("recommendations = FakeDiscoverData.recommendations"))
-        assertFalse(screen.contains("playlistRecommendationState:"))
-        assertFalse(screen.contains("onPlaylistRecommendationRetry:"))
+        assertTrue(screen.contains("landingDiscoverPlaylistRecommendations(state.recommendations)"))
+        assertFalse(screen.contains("FakeDiscoverData.recommendations"))
     }
 
     @Test
-    fun landingDoesNotTriggerRemoteRecommendationLoad_butDedicatedRouteStillCan() {
+    fun landingLoadsBothExistingOwners() {
         val navHost = navigationProductionFile("KcpNavHost.kt").readText()
         val navHostSetup = navHost.substring(
             navHost.indexOf("val remotePlaylistArtworkHints"),
@@ -80,7 +80,11 @@ class DiscoverRemainderFeatureLocalContractTest {
 
         assertFalse(navHostSetup.contains("DiscoverPlaylistRecommendationStateOwner"))
         assertFalse(navHostSetup.contains("ensureLoaded()"))
-        assertFalse(landingRoute.contains("ensureLoaded()"))
+        assertTrue(landingRoute.contains("DiscoverLandingProviderStateOwner"))
+        assertTrue(landingRoute.contains("DiscoverPlaylistRecommendationStateOwner"))
+        assertEquals(2, Regex("ensureLoaded\\(\\)").findAll(landingRoute).count())
+        assertFalse(landingRoute.contains("FakeDiscoverData"))
+        assertFalse(landingRoute.contains("FakeMusicData"))
         assertTrue(dedicatedRoute.contains("DiscoverPlaylistRecommendationStateOwner"))
         assertTrue(dedicatedRoute.contains("ensureLoaded()"))
     }
