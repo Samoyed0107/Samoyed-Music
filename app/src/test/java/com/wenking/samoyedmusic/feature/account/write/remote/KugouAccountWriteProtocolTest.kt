@@ -1,0 +1,141 @@
+package com.wenking.samoyedmusic.feature.account.write.remote
+
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
+import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+
+class KugouAccountWriteProtocolTest {
+    @Test
+    fun logicalRequests_useFourNarrowPurposesExactStandardEndpointsAndNoCredentials() {
+        val factory = KugouAccountWriteRequestFactory()
+        val create = factory.createPlaylist(CreatePlaylistCommand("Road", providerPrivateFlag = 1))
+        val save = factory.savePlaylist(SavePlaylistCommand(playlist("global-9"), "Public List", providerPrivateFlag = 0))
+        val delete = factory.deletePlaylist("owned-list")
+        val unsave = factory.unsavePlaylist("saved-list")
+        val add = factory.addSong("owned-list", song("song-1", "hash-1"))
+        val remove = factory.deleteSong("owned-list", "file-1")
+
+        assertEquals("account-write-cloudlist-add-list", create.purpose.value)
+        assertEquals(create.purpose, save.purpose)
+        assertEquals("/cloudlist.service/v5/add_list", create.endpoint)
+        assertEquals("/cloudlist.service/v5/add_list", save.endpoint)
+
+        assertEquals("account-write-cloudlist-delete-list", delete.purpose.value)
+        assertEquals(delete.purpose, unsave.purpose)
+        assertEquals("/cloudlist.service/v3/delete_list", delete.endpoint)
+        assertEquals("/cloudlist.service/v3/delete_list", unsave.endpoint)
+
+        assertEquals("account-write-cloudlist-add-songs", add.purpose.value)
+        assertEquals("/cloudlist.service/v6/add_song", add.endpoint)
+        assertEquals("account-write-cloudlist-delete-songs", remove.purpose.value)
+        assertEquals("/cloudlist.service/v4/delete_songs", remove.endpoint)
+
+        listOf(create, save, delete, unsave, add, remove).forEach { request ->
+            assertEquals("POST", request.method)
+            val requestBody = requireNotNull(request.body)
+            listOf("token", "userid", "mid", "uuid", "dfid").forEach { secret ->
+                assertFalse(
+                    "logical ACCOUNT-W query leaked $secret",
+                    request.query.keys.any { it.equals(secret, ignoreCase = true) },
+                )
+                assertFalse(
+                    "logical ACCOUNT-W body leaked $secret",
+                    requestBody.contains("\"$secret\"", ignoreCase = true),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun requestBodies_preserveIdentityVersionAndOneItemWireCaps() {
+        val factory = KugouAccountWriteRequestFactory()
+
+        val create = json(factory.createPlaylist(CreatePlaylistCommand("Road", 1)).body)
+        assertEquals(setOf("total_ver", "name", "type", "source", "is_pri", "list_create_userid", "list_create_listid", "list_create_gid", "from_shupinmv"), create.keySet())
+        assertEquals(0L, create["total_ver"].asLong)
+        assertEquals(0, create["type"].asInt)
+        assertEquals(1, create["source"].asInt)
+        assertEquals(1, create["is_pri"].asInt)
+        assertEquals("", create["list_create_gid"].asString)
+
+        val save = json(factory.savePlaylist(SavePlaylistCommand(playlist("global-9"), "Public List", 0)).body)
+        assertEquals(1, save["type"].asInt)
+        assertEquals(0L, save["total_ver"].asLong)
+        assertEquals("global-9", save["list_create_gid"].asString)
+        assertEquals(0L, save["list_create_listid"].asLong)
+
+        val delete = json(factory.deletePlaylist("owned-list").body)
+        assertEquals("owned-list", delete["listid"].asString)
+        assertEquals(0L, delete["total_ver"].asLong)
+        assertEquals(0, delete["type"].asInt)
+        val unsave = json(factory.unsavePlaylist("saved-list").body)
+        assertEquals(1, unsave["type"].asInt)
+
+        val add = json(factory.addSong("owned-list", song("song-1", "hash-1")).body)
+        assertEquals(0L, add["list_ver"].asLong)
+        assertEquals(1, add["data"].asJsonArray.size())
+        val addItem = add["data"].asJsonArray[0].asJsonObject
+        assertEquals(setOf("name", "hash", "mixsongid"), addItem.keySet())
+        assertEquals("song-1", addItem["mixsongid"].asString)
+        assertEquals("hash-1", addItem["hash"].asString)
+
+        val remove = json(factory.deleteSong("owned-list", "file-1").body)
+        assertEquals(0L, remove["list_ver"].asLong)
+        assertEquals(1, remove["data"].asJsonArray.size())
+        assertEquals(setOf("fileid"), remove["data"].asJsonArray[0].asJsonObject.keySet())
+        assertEquals("file-1", remove["data"].asJsonArray[0].asJsonObject["fileid"].asString)
+    }
+
+    @Test
+    fun responseParser_requiresProviderSuccessEnvelope_andNewListIdForCreateOrSave() {
+        val parser = KugouAccountWriteResponseParser()
+
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parse(AuthenticatedResponse(200, "{}"), requireProviderListId = false),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parse(AuthenticatedResponse(200, "{\"status\":0,\"code\":42}"), requireProviderListId = false),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parse(AuthenticatedResponse(200, "{\"status\":1,\"code\":0}"), requireProviderListId = true),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parse(AuthenticatedResponse(200, "{\"status\":1,\"code\":0,\"listid\":\"0\"}"), requireProviderListId = true),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parse(AuthenticatedResponse(200, "{\"status\":1,\"code\":0,\"listid\":\"00\"}"), requireProviderListId = true),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Accepted("provider-row-9"),
+            parser.parse(
+                AuthenticatedResponse(200, "{\"status\":1,\"code\":0,\"data\":{\"list_id\":\"provider-row-9\"}}"),
+                requireProviderListId = true,
+            ),
+        )
+    }
+
+    private fun json(body: String?) = JsonParser.parseString(requireNotNull(body)).asJsonObject
+
+    private fun song(id: String, hash: String) = AccountWriteSong(
+        canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, id),
+        providerHash = hash,
+        name = "Song $id",
+    )
+
+    private fun playlist(id: String) =
+        RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, id)
+}

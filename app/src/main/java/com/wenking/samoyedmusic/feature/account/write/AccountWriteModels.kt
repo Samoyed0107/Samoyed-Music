@@ -1,0 +1,101 @@
+package com.wenking.samoyedmusic.feature.account.write
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
+
+data class AccountWriteSong(
+    val canonicalSong: RemoteCatalogRef,
+    val providerHash: String,
+    val name: String,
+) {
+    init {
+        require(canonicalSong.provider == RemoteCatalogProvider.Kugou)
+        require(canonicalSong.entityKind == RemoteCatalogEntityKind.Song)
+        require(providerHash.isNotBlank())
+        require(name.isNotBlank())
+    }
+}
+
+data class CreatePlaylistCommand(
+    val name: String,
+    /** Raw accepted provider privacy semantic. PRE established only the bounded 0|1 domain. */
+    val providerPrivateFlag: Int,
+) {
+    init {
+        require(name.isNotBlank())
+        require(providerPrivateFlag in 0..1)
+    }
+}
+
+data class SavePlaylistCommand(
+    val canonicalPlaylist: RemoteCatalogRef,
+    val name: String,
+    /** Raw accepted provider privacy semantic. PRE established only the bounded 0|1 domain. */
+    val providerPrivateFlag: Int,
+) {
+    init {
+        require(canonicalPlaylist.provider == RemoteCatalogProvider.Kugou)
+        require(canonicalPlaylist.entityKind == RemoteCatalogEntityKind.Playlist)
+        require(name.isNotBlank())
+        require(providerPrivateFlag in 0..1)
+    }
+}
+
+sealed interface AccountWriteFailure {
+    data class ReadFailure(val failure: AccountReadFailure) : AccountWriteFailure
+    data object InvalidResponse : AccountWriteFailure
+    data object GenericProviderFailure : AccountWriteFailure
+    data object TransportNotConfirmed : AccountWriteFailure
+    data object StaleSession : AccountWriteFailure
+    data object FavoritesUnavailable : AccountWriteFailure
+    data object TargetNotOwned : AccountWriteFailure
+    data object TargetMissing : AccountWriteFailure
+    data object MissingMembershipFileId : AccountWriteFailure
+    data object InvalidAuthoritativeState : AccountWriteFailure
+}
+
+sealed interface AccountWriteOutcome {
+    data object NoOpAlreadySatisfied : AccountWriteOutcome
+
+    data class Succeeded(
+        val providerListId: String? = null,
+    ) : AccountWriteOutcome {
+        init {
+            require(providerListId == null || providerListId.isNotBlank())
+        }
+    }
+
+    data class Partial(
+        val satisfied: Set<RemoteCatalogRef>,
+        val unsatisfied: Set<RemoteCatalogRef>,
+    ) : AccountWriteOutcome {
+        init {
+            require(satisfied.isNotEmpty())
+            require(unsatisfied.isNotEmpty())
+            require(satisfied.intersect(unsatisfied).isEmpty())
+        }
+    }
+
+    data class Failed(val failure: AccountWriteFailure) : AccountWriteOutcome
+    data object Ambiguous : AccountWriteOutcome
+    data object AmbiguousCreateOutcome : AccountWriteOutcome
+}
+
+data class AccountWriteTargetResult(
+    val providerListId: String,
+    val outcome: AccountWriteOutcome,
+) {
+    init {
+        require(providerListId.isNotBlank())
+    }
+}
+
+data class AccountWriteMultiTargetResult(
+    val targets: List<AccountWriteTargetResult>,
+) {
+    init {
+        require(targets.map { it.providerListId }.distinct().size == targets.size)
+    }
+}

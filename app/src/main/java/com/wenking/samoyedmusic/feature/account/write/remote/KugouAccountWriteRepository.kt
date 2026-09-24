@@ -1,0 +1,396 @@
+package com.wenking.samoyedmusic.feature.account.write.remote
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
+import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
+import com.wenking.samoyedmusic.feature.account.library.AccountReadRepository
+import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
+import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteMultiTargetResult
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteRepository
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteTargetResult
+import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
+import kotlinx.coroutines.CancellationException
+
+internal class KugouAccountWriteRepository(
+    private val readRepository: AccountReadRepository = KugouAccountReadRepository(),
+    private val requestFactory: KugouAccountWriteRequestFactory = KugouAccountWriteRequestFactory(),
+    private val responseParser: KugouAccountWriteResponseParser = KugouAccountWriteResponseParser(),
+) : AccountWriteRepository {
+    override suspend fun favoriteSong(
+        context: AuthenticatedRequestContext,
+        song: AccountWriteSong,
+    ): AccountWriteOutcome {
+        val libraryRead = readLibrary(context)
+        val library = libraryRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(libraryRead.failure))
+        val favorites = library.favorites ?: return AccountWriteOutcome.Failed(AccountWriteFailure.FavoritesUnavailable)
+        val pre = readMembership(context, favorites.providerListId)
+        val preSnapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
+        if (preSnapshot.contains(song.canonicalSong)) return AccountWriteOutcome.NoOpAlreadySatisfied
+
+        val write = execute(context, requestFactory.addSong(favorites.providerListId, song), requireProviderListId = false)
+        val post = readMembership(context, favorites.providerListId)
+        val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
+        return if (postSnapshot.contains(song.canonicalSong)) {
+            AccountWriteOutcome.Succeeded()
+        } else {
+            AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
+        }
+    }
+
+    override suspend fun unfavoriteSong(
+        context: AuthenticatedRequestContext,
+        song: RemoteCatalogRef,
+    ): AccountWriteOutcome {
+        requireSong(song)
+        val libraryRead = readLibrary(context)
+        val library = libraryRead.value ?: return AccountWriteOutcome.Failed(libraryRead.failure!!)
+        val favorites = library.favorites ?: return AccountWriteOutcome.NoOpAlreadySatisfied
+        val pre = readMembership(context, favorites.providerListId)
+        val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
+        val matches = snapshot.items.filter { it.canonicalSong == song }
+        if (matches.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (matches.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val fileId = matches.single().providerFileId?.takeIf(String::isNotBlank)
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.MissingMembershipFileId)
+
+        val write = execute(context, requestFactory.deleteSong(favorites.providerListId, fileId), false)
+        val post = readMembership(context, favorites.providerListId)
+        val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
+        return if (!postSnapshot.contains(song)) AccountWriteOutcome.Succeeded()
+        else AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
+    }
+
+    override suspend fun createPlaylist(
+        context: AuthenticatedRequestContext,
+        command: CreatePlaylistCommand,
+    ): AccountWriteOutcome {
+        val write = execute(context, requestFactory.createPlaylist(command), requireProviderListId = true)
+        if (write is WriteAttempt.TransportAmbiguous) {
+            readRepository.readPlaylists(context)
+            return AccountWriteOutcome.AmbiguousCreateOutcome
+        }
+        if (write is WriteAttempt.Rejected) return AccountWriteOutcome.Failed(write.failure)
+        val assigned = (write as WriteAttempt.Accepted).providerListId
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse)
+        val post = readLibrary(context)
+        val snapshot = post.value ?: return AccountWriteOutcome.AmbiguousCreateOutcome
+        val exact = snapshot.playlists.singleOrNull { it.providerListId == assigned }
+        return if (exact?.relationship == AccountPlaylistRelationship.Owned) {
+            AccountWriteOutcome.Succeeded(providerListId = assigned)
+        } else {
+            AccountWriteOutcome.AmbiguousCreateOutcome
+        }
+    }
+
+    override suspend fun deletePlaylist(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+    ): AccountWriteOutcome {
+        if (providerListId.isBlank()) return AccountWriteOutcome.Failed(AccountWriteFailure.TargetMissing)
+        val pre = readLibrary(context)
+        val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
+        val matches = snapshot.playlists.filter { it.providerListId == providerListId }
+        if (matches.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (matches.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        if (matches.single().relationship != AccountPlaylistRelationship.Owned) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.TargetNotOwned)
+        }
+
+        val write = execute(context, requestFactory.deletePlaylist(providerListId), false)
+        val post = readLibrary(context)
+        val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
+        return if (postSnapshot.playlists.none { it.providerListId == providerListId }) {
+            AccountWriteOutcome.Succeeded()
+        } else {
+            AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
+        }
+    }
+
+    override suspend fun savePlaylist(
+        context: AuthenticatedRequestContext,
+        command: SavePlaylistCommand,
+    ): AccountWriteOutcome {
+        val pre = readLibrary(context)
+        val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
+        val existing = snapshot.savedRows(command.canonicalPlaylist)
+        if (existing.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        if (existing.size == 1) return AccountWriteOutcome.NoOpAlreadySatisfied
+
+        val write = execute(context, requestFactory.savePlaylist(command), requireProviderListId = true)
+        val post = readLibrary(context)
+        val rows = post.value?.savedRows(command.canonicalPlaylist) ?: return AccountWriteOutcome.Ambiguous
+        return when {
+            rows.size > 1 -> AccountWriteOutcome.Ambiguous
+            rows.size == 1 -> {
+                val reconciled = rows.single()
+                val assigned = (write as? WriteAttempt.Accepted)?.providerListId
+                if (assigned != null && assigned != reconciled.providerListId) {
+                    AccountWriteOutcome.Ambiguous
+                } else {
+                    AccountWriteOutcome.Succeeded(providerListId = reconciled.providerListId)
+                }
+            }
+            else -> AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
+        }
+    }
+
+    override suspend fun unsavePlaylist(
+        context: AuthenticatedRequestContext,
+        canonicalPlaylist: RemoteCatalogRef,
+    ): AccountWriteOutcome {
+        requirePlaylist(canonicalPlaylist)
+        val pre = readLibrary(context)
+        val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
+        val existing = snapshot.savedRows(canonicalPlaylist)
+        if (existing.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (existing.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val target = existing.single()
+
+        val write = execute(context, requestFactory.unsavePlaylist(target.providerListId), false)
+        val post = readLibrary(context)
+        val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
+        return if (postSnapshot.savedRows(canonicalPlaylist).isEmpty()) {
+            AccountWriteOutcome.Succeeded()
+        } else {
+            AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
+        }
+    }
+
+    override suspend fun addTracksToOwnedPlaylists(
+        context: AuthenticatedRequestContext,
+        destinationProviderListIds: List<String>,
+        songs: List<AccountWriteSong>,
+    ): AccountWriteMultiTargetResult {
+        val requestedSongs = songs.distinctBy { it.canonicalSong }
+        val destinations = destinationProviderListIds.distinct()
+        return AccountWriteMultiTargetResult(destinations.map { providerListId ->
+            AccountWriteTargetResult(providerListId, addTracksToOwnedPlaylist(context, providerListId, requestedSongs))
+        })
+    }
+
+    override suspend fun removeTracksFromOwnedPlaylists(
+        context: AuthenticatedRequestContext,
+        destinationProviderListIds: List<String>,
+        songs: List<RemoteCatalogRef>,
+    ): AccountWriteMultiTargetResult {
+        val requestedSongs = songs.onEach(::requireSong).distinct()
+        val destinations = destinationProviderListIds.distinct()
+        return AccountWriteMultiTargetResult(destinations.map { providerListId ->
+            AccountWriteTargetResult(providerListId, removeTracksFromOwnedPlaylist(context, providerListId, requestedSongs))
+        })
+    }
+
+    private suspend fun addTracksToOwnedPlaylist(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+        songs: List<AccountWriteSong>,
+    ): AccountWriteOutcome {
+        if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        val targetFailure = requireOwnedTarget(context, providerListId)
+        if (targetFailure != null) return AccountWriteOutcome.Failed(targetFailure)
+        val pre = readMembership(context, providerListId)
+        val preSnapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
+        val requested = songs.map { it.canonicalSong }.toSet()
+        val preSatisfied = requested.filterTo(linkedSetOf()) { preSnapshot.contains(it) }
+        val missing = songs.filter { it.canonicalSong !in preSatisfied }
+        if (missing.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+
+        missing.forEach { song -> execute(context, requestFactory.addSong(providerListId, song), false) }
+        val post = readMembership(context, providerListId)
+        val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
+        return deriveAddOutcome(
+            requested = requested,
+            preSatisfied = preSatisfied,
+            presentAfter = postSnapshot.items.mapTo(linkedSetOf()) { it.canonicalSong },
+        )
+    }
+
+    private suspend fun removeTracksFromOwnedPlaylist(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+        songs: List<RemoteCatalogRef>,
+    ): AccountWriteOutcome {
+        if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        val targetFailure = requireOwnedTarget(context, providerListId)
+        if (targetFailure != null) return AccountWriteOutcome.Failed(targetFailure)
+        val requested = songs.toSet()
+        val preSatisfied = linkedSetOf<RemoteCatalogRef>()
+        val previouslyUnsatisfied = linkedSetOf<RemoteCatalogRef>()
+        var writeAttempted = false
+        var identityFailure: AccountWriteFailure? = null
+        requested.forEach { song ->
+            val pre = readMembership(context, providerListId)
+            val preSnapshot = pre.value ?: return if (writeAttempted) {
+                AccountWriteOutcome.Ambiguous
+            } else {
+                AccountWriteOutcome.Failed(requireNotNull(pre.failure))
+            }
+            val matches = preSnapshot.items.filter { it.canonicalSong == song }
+            when {
+                matches.isEmpty() -> preSatisfied += song
+                matches.size != 1 -> {
+                    previouslyUnsatisfied += song
+                    identityFailure = AccountWriteFailure.InvalidAuthoritativeState
+                }
+                matches.single().providerFileId.isNullOrBlank() -> {
+                    previouslyUnsatisfied += song
+                    identityFailure = AccountWriteFailure.MissingMembershipFileId
+                }
+                else -> {
+                    previouslyUnsatisfied += song
+                    writeAttempted = true
+                    execute(
+                        context,
+                        requestFactory.deleteSong(providerListId, requireNotNull(matches.single().providerFileId)),
+                        false,
+                    )
+                }
+            }
+        }
+        if (preSatisfied.size == requested.size) return AccountWriteOutcome.NoOpAlreadySatisfied
+
+        val post = readMembership(context, providerListId)
+        val postSnapshot = post.value ?: return if (writeAttempted) {
+            AccountWriteOutcome.Ambiguous
+        } else {
+            AccountWriteOutcome.Failed(requireNotNull(post.failure))
+        }
+        val present = postSnapshot.items.mapTo(linkedSetOf()) { it.canonicalSong }
+        val satisfied = requested - present
+        val unsatisfied = requested - satisfied
+        val newlySatisfied = previouslyUnsatisfied.intersect(satisfied)
+        return when {
+            unsatisfied.isEmpty() && writeAttempted -> AccountWriteOutcome.Succeeded()
+            unsatisfied.isEmpty() -> AccountWriteOutcome.NoOpAlreadySatisfied
+            newlySatisfied.isNotEmpty() -> AccountWriteOutcome.Partial(satisfied, unsatisfied)
+            else -> AccountWriteOutcome.Failed(identityFailure ?: AccountWriteFailure.GenericProviderFailure)
+        }
+    }
+
+    private suspend fun requireOwnedTarget(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+    ): AccountWriteFailure? {
+        if (providerListId.isBlank()) return AccountWriteFailure.TargetMissing
+        val read = readLibrary(context)
+        val snapshot = read.value ?: return read.failure
+        val matches = snapshot.playlists.filter { it.providerListId == providerListId }
+        return when {
+            matches.isEmpty() -> AccountWriteFailure.TargetMissing
+            matches.size != 1 -> AccountWriteFailure.InvalidAuthoritativeState
+            matches.single().relationship != AccountPlaylistRelationship.Owned -> AccountWriteFailure.TargetNotOwned
+            else -> null
+        }
+    }
+
+    private suspend fun readLibrary(context: AuthenticatedRequestContext): ReadValue<AccountLibrarySnapshot> {
+        return when (val result = readRepository.readPlaylists(context)) {
+            is AccountReadResult.Failure -> ReadValue(failure = mapReadFailure(result.failure))
+            is AccountReadResult.Success -> {
+                val value = result.value
+                if (value.accountIdentity != context.accountIdentity || value.sessionGeneration != context.sessionGeneration) {
+                    ReadValue(failure = AccountWriteFailure.InvalidAuthoritativeState)
+                } else {
+                    ReadValue(value = value)
+                }
+            }
+        }
+    }
+
+    private suspend fun readMembership(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+    ): ReadValue<AccountPlaylistTrackSnapshot> = when (val result = readRepository.readPlaylistMembership(context, providerListId)) {
+        is AccountReadResult.Failure -> ReadValue(failure = mapReadFailure(result.failure))
+        is AccountReadResult.Success -> if (result.value.providerListId == providerListId) {
+            ReadValue(value = result.value)
+        } else {
+            ReadValue(failure = AccountWriteFailure.InvalidAuthoritativeState)
+        }
+    }
+
+    private suspend fun execute(
+        context: AuthenticatedRequestContext,
+        request: AuthenticatedRequest,
+        requireProviderListId: Boolean,
+    ): WriteAttempt = try {
+        val response = context.executor.execute(request)
+        if (response.statusCode == 599) {
+            WriteAttempt.TransportAmbiguous
+        } else {
+            when (val parsed = responseParser.parse(response, requireProviderListId)) {
+                is KugouWriteResponseResult.Accepted -> WriteAttempt.Accepted(parsed.providerListId)
+                is KugouWriteResponseResult.Rejected -> WriteAttempt.Rejected(parsed.failure)
+            }
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        WriteAttempt.TransportAmbiguous
+    }
+
+    private fun mapReadFailure(failure: AccountReadFailure): AccountWriteFailure = when (failure) {
+        AccountReadFailure.StaleSession -> AccountWriteFailure.StaleSession
+        else -> AccountWriteFailure.ReadFailure(failure)
+    }
+
+    private fun deriveAddOutcome(
+        requested: Set<RemoteCatalogRef>,
+        preSatisfied: Set<RemoteCatalogRef>,
+        presentAfter: Set<RemoteCatalogRef>,
+    ): AccountWriteOutcome {
+        val satisfied = requested.intersect(presentAfter)
+        val unsatisfied = requested - satisfied
+        val previouslyUnsatisfied = requested - preSatisfied
+        val newlySatisfied = previouslyUnsatisfied.intersect(satisfied)
+        return when {
+            unsatisfied.isEmpty() -> AccountWriteOutcome.Succeeded()
+            newlySatisfied.isNotEmpty() -> AccountWriteOutcome.Partial(satisfied, unsatisfied)
+            else -> AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure)
+        }
+    }
+
+    private fun AccountPlaylistTrackSnapshot.contains(song: RemoteCatalogRef): Boolean = items.any { it.canonicalSong == song }
+
+    private fun AccountLibrarySnapshot.savedRows(canonicalPlaylist: RemoteCatalogRef): List<AccountPlaylistMembership> =
+        playlists.filter { it.relationship == AccountPlaylistRelationship.Saved && it.canonicalPlaylist == canonicalPlaylist }
+
+    private fun requireSong(song: RemoteCatalogRef) {
+        require(song.provider == RemoteCatalogProvider.Kugou)
+        require(song.entityKind == RemoteCatalogEntityKind.Song)
+    }
+
+    private fun requirePlaylist(playlist: RemoteCatalogRef) {
+        require(playlist.provider == RemoteCatalogProvider.Kugou)
+        require(playlist.entityKind == RemoteCatalogEntityKind.Playlist)
+    }
+
+    private data class ReadValue<T>(
+        val value: T? = null,
+        val failure: AccountWriteFailure? = null,
+    )
+
+    private sealed interface WriteAttempt {
+        data class Accepted(val providerListId: String?) : WriteAttempt
+        data class Rejected(val failure: AccountWriteFailure) : WriteAttempt
+        data object TransportAmbiguous : WriteAttempt
+    }
+
+    private fun WriteAttempt.failureWhenNotReconciled(): AccountWriteFailure = when (this) {
+        is WriteAttempt.Accepted -> AccountWriteFailure.GenericProviderFailure
+        is WriteAttempt.Rejected -> failure
+        WriteAttempt.TransportAmbiguous -> AccountWriteFailure.TransportNotConfirmed
+    }
+}
