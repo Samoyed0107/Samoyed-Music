@@ -14,6 +14,18 @@ sealed interface DownloadAccess {
     data object Unresolved : DownloadAccess
 }
 
+/** Provider-advertised truth for one concrete audio Download rendition. */
+data class DownloadQualityCapability(
+    val quality: AudioQuality,
+    val providerRenditionHash: String,
+    val access: DownloadAccess,
+) {
+    init {
+        require(quality.isProviderRequestable) { "A Download quality capability requires a provider-requestable tier." }
+        require(providerRenditionHash.isNotBlank()) { "A Download quality capability requires a rendition hash." }
+    }
+}
+
 /** Stable request identity. Ephemeral source URLs never participate in this identity. */
 class DownloadRequestIdentity(
     val songRef: RemoteCatalogRef,

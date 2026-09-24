@@ -43,8 +43,9 @@ internal class KugouDownloadSourceRepository(
             is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
             is RemoteDataResult.Success -> result.value
         }
-        if (privilege.downloadAccess != DownloadAccess.Free) {
-            return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(privilege.downloadAccess))
+        val requestedCapability = privilege.capabilities[request.requestedQuality]
+        if (requestedCapability != null && requestedCapability.access != DownloadAccess.Free) {
+            return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(requestedCapability.access))
         }
 
         val source = when (val result = sourceDataSource.fetch(contentKey, request.requestedQuality)) {
@@ -71,7 +72,17 @@ internal class KugouDownloadSourceRepository(
             return DownloadSourceResult.Failure(DownloadSourceFailure.SourceMissing)
         }
 
-        val resolvedQuality = resolveDownloadQuality(source, privilege)
+        val resolvedCapability = privilege.capabilities.values.firstOrNull { capability ->
+            capability.providerRenditionHash.equals(renditionHash, ignoreCase = true)
+        } ?: return DownloadSourceResult.Failure(
+            DownloadSourceFailure.InvalidSource(
+                "Resolved provider rendition is not advertised by Download privilege.",
+            ),
+        )
+        val resolvedQuality = resolvedCapability.quality
+        if (resolvedCapability.access != DownloadAccess.Free) {
+            return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(resolvedCapability.access))
+        }
         val container = when (extension) {
             "mp3" -> DownloadContainerFamily.Mp3
             "flac" -> DownloadContainerFamily.Flac
@@ -103,8 +114,9 @@ internal fun resolveDownloadQuality(
 ): AudioQuality {
     val sourceHash = source.hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
     if (sourceHash != null) {
-        privilege.qualityHashes.entries.firstOrNull { (_, hash) -> hash.equals(sourceHash, ignoreCase = true) }
-            ?.let { return it.key }
+        privilege.capabilities.entries.firstOrNull { (_, capability) ->
+            capability.providerRenditionHash.equals(sourceHash, ignoreCase = true)
+        }?.let { return it.key }
     }
     val extension = source.extName?.trim()?.lowercase()?.removePrefix(".")
     return when {

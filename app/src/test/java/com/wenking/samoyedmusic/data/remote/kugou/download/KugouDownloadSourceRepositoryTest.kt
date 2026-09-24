@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
+import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
 import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
 import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
 import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
@@ -23,9 +24,8 @@ class KugouDownloadSourceRepositoryTest {
     fun hiResRequest_canTruthfullyResolveToStandardMp3Fallback() = runBlocking {
         val request = request(AudioQuality.HiRes)
         val repository = repository(
-            privilege = KugouDownloadPrivilegeEvidence(
-                downloadAccess = DownloadAccess.Free,
-                qualityHashes = mapOf(AudioQuality.Standard to BASE_HASH),
+            privilege = privilegeEvidence(
+                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
             ),
             source = sourceEvidence(
                 hash = BASE_HASH,
@@ -56,9 +56,8 @@ class KugouDownloadSourceRepositoryTest {
             Triple(AudioQuality.HighQuality, HIGH_HASH, 320_000),
         ).forEach { (quality, hash, bitrate) ->
             val descriptor = (repository(
-                privilege = KugouDownloadPrivilegeEvidence(
-                    DownloadAccess.Free,
-                    mapOf(quality to hash),
+                privilege = privilegeEvidence(
+                    capability(quality, hash, DownloadAccess.Free),
                 ),
                 source = sourceEvidence(
                     hash = hash,
@@ -78,12 +77,9 @@ class KugouDownloadSourceRepositoryTest {
     fun flacRequest_resolvesActualFlacContainerFromProviderMetadata() = runBlocking {
         val request = request(AudioQuality.SuperQuality)
         val repository = repository(
-            privilege = KugouDownloadPrivilegeEvidence(
-                downloadAccess = DownloadAccess.Free,
-                qualityHashes = mapOf(
-                    AudioQuality.Standard to BASE_HASH,
-                    AudioQuality.SuperQuality to FLAC_HASH,
-                ),
+            privilege = privilegeEvidence(
+                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
+                capability(AudioQuality.SuperQuality, FLAC_HASH, DownloadAccess.Free),
             ),
             source = sourceEvidence(
                 hash = FLAC_HASH,
@@ -108,7 +104,9 @@ class KugouDownloadSourceRepositoryTest {
         var sourceFetched = false
         val restrictedRepository = KugouDownloadSourceRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource {
-                RemoteDataResult.Success(KugouDownloadPrivilegeEvidence(DownloadAccess.VipRequired, emptyMap()))
+                RemoteDataResult.Success(
+                    privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.VipRequired)),
+                )
             },
             sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
                 sourceFetched = true
@@ -136,9 +134,94 @@ class KugouDownloadSourceRepositoryTest {
     }
 
     @Test
+    fun requestedRestrictedTier_cannotInheritBaseFreeAccess() = runBlocking {
+        var sourceFetched = false
+        val repository = KugouDownloadSourceRepository(
+            privilegeDataSource = KugouDownloadPrivilegeDataSource {
+                RemoteDataResult.Success(
+                    privilegeEvidence(
+                        capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
+                        capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.VipRequired),
+                    ),
+                )
+            },
+            sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
+                sourceFetched = true
+                RemoteDataResult.Success(sourceEvidence(hash = HIGH_HASH, bitrate = 320_000, q = "320"))
+            },
+        )
+
+        val result = repository.resolve(request(AudioQuality.HighQuality))
+
+        assertEquals(
+            DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired)),
+            result,
+        )
+        assertFalse(sourceFetched)
+    }
+
+    @Test
+    fun requestedFreeTier_cannotInheritUnrelatedRestrictedTier() = runBlocking {
+        val descriptor = (repository(
+            privilege = privilegeEvidence(
+                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.VipRequired),
+                capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.Free),
+            ),
+            source = sourceEvidence(hash = HIGH_HASH, bitrate = 320_000, q = "320"),
+        ).resolve(request(AudioQuality.HighQuality)) as DownloadSourceResult.Success).descriptor
+
+        assertEquals(AudioQuality.HighQuality, descriptor.requestedQuality)
+        assertEquals(AudioQuality.HighQuality, descriptor.resolvedQuality)
+        assertEquals(HIGH_HASH, descriptor.providerRenditionHash)
+        assertFalse(descriptor.providerFallback)
+    }
+
+    @Test
+    fun unadvertisedHiResFallback_isGatedByResolvedStandardAccess() = runBlocking {
+        val result = repository(
+            privilege = privilegeEvidence(
+                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.VipRequired),
+                capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.Free),
+            ),
+            source = sourceEvidence(
+                hash = BASE_HASH,
+                bitrate = 128_000,
+                q = "128",
+                isHashBackup = 1,
+            ),
+        ).resolve(request(AudioQuality.HiRes))
+
+        assertEquals(
+            DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired)),
+            result,
+        )
+    }
+
+    @Test
+    fun unadvertisedHiResFallback_preservesRequestedResolvedAndHashTruthWhenStandardIsFree() = runBlocking {
+        val descriptor = (repository(
+            privilege = privilegeEvidence(
+                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
+                capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.VipRequired),
+            ),
+            source = sourceEvidence(
+                hash = BASE_HASH,
+                bitrate = 128_000,
+                q = "128",
+                isHashBackup = 1,
+            ),
+        ).resolve(request(AudioQuality.HiRes)) as DownloadSourceResult.Success).descriptor
+
+        assertEquals(AudioQuality.HiRes, descriptor.requestedQuality)
+        assertEquals(AudioQuality.Standard, descriptor.resolvedQuality)
+        assertEquals(BASE_HASH, descriptor.providerRenditionHash)
+        assertTrue(descriptor.providerFallback)
+    }
+
+    @Test
     fun providerRisk20028_mapsToRiskVerificationInsteadOfDeviceSpecificAccessRestriction() = runBlocking {
         val result = repository(
-            privilege = KugouDownloadPrivilegeEvidence(DownloadAccess.Free, emptyMap()),
+            privilege = privilegeEvidence(),
             source = sourceEvidence(
                 status = 2,
                 errcode = 20028,
@@ -153,11 +236,11 @@ class KugouDownloadSourceRepositoryTest {
     @Test
     fun otherProviderAndSourceErrors_retainTheirExistingMappings() = runBlocking {
         val providerFailure = repository(
-            privilege = KugouDownloadPrivilegeEvidence(DownloadAccess.Free, emptyMap()),
+            privilege = privilegeEvidence(),
             source = sourceEvidence(status = 2, errcode = 20006, error = "illegal key"),
         ).resolve(request(AudioQuality.Standard))
         val sourceMissing = repository(
-            privilege = KugouDownloadPrivilegeEvidence(DownloadAccess.Free, emptyMap()),
+            privilege = privilegeEvidence(),
             source = sourceEvidence(status = 2, errcode = 40002),
         ).resolve(request(AudioQuality.Standard))
 
@@ -185,9 +268,8 @@ class KugouDownloadSourceRepositoryTest {
     @Test
     fun providerHash_isRenditionIdentityNotContentChecksumClaim() = runBlocking {
         val descriptor = (repository(
-            privilege = KugouDownloadPrivilegeEvidence(
-                DownloadAccess.Free,
-                mapOf(AudioQuality.Standard to BASE_HASH),
+            privilege = privilegeEvidence(
+                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
             ),
             source = sourceEvidence(hash = BASE_HASH),
         ).resolve(request(AudioQuality.Standard)) as DownloadSourceResult.Success).descriptor
@@ -197,30 +279,34 @@ class KugouDownloadSourceRepositoryTest {
     }
 
     @Test
-    fun contradictoryQualityMarker_doesNotOverrideActualMp3BitrateEvidence() = runBlocking {
-        val descriptor = (repository(
-            privilege = KugouDownloadPrivilegeEvidence(
-                DownloadAccess.Free,
-                emptyMap(),
+    fun unadvertisedStandardLikeSourceHash_failsClosedInsteadOfInheritingStandardFreeAccess() = runBlocking {
+        val result = repository(
+            privilege = privilegeEvidence(
+                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
             ),
             source = sourceEvidence(
                 hash = HIGH_HASH,
                 ext = "mp3",
                 bitrate = 128_000,
-                q = "high",
+                q = "128",
                 isHashBackup = 1,
             ),
-        ).resolve(request(AudioQuality.HiRes)) as DownloadSourceResult.Success).descriptor
+        ).resolve(request(AudioQuality.HiRes))
 
-        assertEquals(AudioQuality.HiRes, descriptor.requestedQuality)
-        assertEquals(AudioQuality.Standard, descriptor.resolvedQuality)
-        assertTrue(descriptor.providerFallback)
+        assertEquals(
+            DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource(
+                    "Resolved provider rendition is not advertised by Download privilege.",
+                ),
+            ),
+            result,
+        )
     }
 
     @Test
-    fun uncorrelatedMarkerWithoutActualRenditionEvidence_resolvesUnknownNotRequestedTier() = runBlocking {
-        val descriptor = (repository(
-            privilege = KugouDownloadPrivilegeEvidence(DownloadAccess.Free, emptyMap()),
+    fun unadvertisedAacSourceHash_failsClosedInsteadOfResolvingUnknown() = runBlocking {
+        val result = repository(
+            privilege = privilegeEvidence(),
             source = sourceEvidence(
                 hash = HIGH_HASH,
                 ext = "aac",
@@ -228,18 +314,23 @@ class KugouDownloadSourceRepositoryTest {
                 q = "high",
                 isHashBackup = 1,
             ),
-        ).resolve(request(AudioQuality.HiRes)) as DownloadSourceResult.Success).descriptor
+        ).resolve(request(AudioQuality.HiRes))
 
-        assertEquals(AudioQuality.Unknown, descriptor.resolvedQuality)
-        assertTrue(descriptor.providerFallback)
+        assertEquals(
+            DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource(
+                    "Resolved provider rendition is not advertised by Download privilege.",
+                ),
+            ),
+            result,
+        )
     }
 
     @Test
-    fun hiResMarkerAndUncorrelatedFlacContainer_resolveUnknown() = runBlocking {
-        val descriptor = (repository(
-            privilege = KugouDownloadPrivilegeEvidence(
-                DownloadAccess.Free,
-                mapOf(AudioQuality.HiRes to HIGH_HASH),
+    fun hiResMarkerWithDifferentAdvertisedFlacHash_failsClosed() = runBlocking {
+        val result = repository(
+            privilege = privilegeEvidence(
+                capability(AudioQuality.HiRes, HIGH_HASH, DownloadAccess.Free),
             ),
             source = sourceEvidence(
                 hash = FLAC_HASH,
@@ -248,18 +339,23 @@ class KugouDownloadSourceRepositoryTest {
                 q = "high",
                 isHashBackup = 1,
             ),
-        ).resolve(request(AudioQuality.HiRes)) as DownloadSourceResult.Success).descriptor
+        ).resolve(request(AudioQuality.HiRes))
 
-        assertEquals(AudioQuality.Unknown, descriptor.resolvedQuality)
-        assertTrue(descriptor.providerFallback)
+        assertEquals(
+            DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource(
+                    "Resolved provider rendition is not advertised by Download privilege.",
+                ),
+            ),
+            result,
+        )
     }
 
     @Test
-    fun superQualityMarkerAndUncorrelatedFlacContainer_resolveUnknown() = runBlocking {
-        val descriptor = (repository(
-            privilege = KugouDownloadPrivilegeEvidence(
-                DownloadAccess.Free,
-                mapOf(AudioQuality.SuperQuality to HIGH_HASH),
+    fun superQualityMarkerWithDifferentAdvertisedFlacHash_failsClosed() = runBlocking {
+        val result = repository(
+            privilege = privilegeEvidence(
+                capability(AudioQuality.SuperQuality, HIGH_HASH, DownloadAccess.Free),
             ),
             source = sourceEvidence(
                 hash = FLAC_HASH,
@@ -268,18 +364,23 @@ class KugouDownloadSourceRepositoryTest {
                 q = "flac",
                 isHashBackup = 1,
             ),
-        ).resolve(request(AudioQuality.SuperQuality)) as DownloadSourceResult.Success).descriptor
+        ).resolve(request(AudioQuality.SuperQuality))
 
-        assertEquals(AudioQuality.Unknown, descriptor.resolvedQuality)
-        assertTrue(descriptor.providerFallback)
+        assertEquals(
+            DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource(
+                    "Resolved provider rendition is not advertised by Download privilege.",
+                ),
+            ),
+            result,
+        )
     }
 
     @Test
     fun correlatedFlacHash_usesCorrelatedTierRatherThanContainerGuess() = runBlocking {
         val descriptor = (repository(
-            privilege = KugouDownloadPrivilegeEvidence(
-                DownloadAccess.Free,
-                mapOf(AudioQuality.HiRes to FLAC_HASH),
+            privilege = privilegeEvidence(
+                capability(AudioQuality.HiRes, FLAC_HASH, DownloadAccess.Free),
             ),
             source = sourceEvidence(
                 hash = FLAC_HASH,
@@ -333,6 +434,30 @@ class KugouDownloadSourceRepositoryTest {
     ) = KugouDownloadSourceRepository(
         privilegeDataSource = KugouDownloadPrivilegeDataSource { RemoteDataResult.Success(privilege) },
         sourceDataSource = KugouDownloadSourceDataSource { _, _ -> RemoteDataResult.Success(source) },
+    )
+
+    private fun privilegeEvidence(
+        vararg renditions: KugouDownloadRenditionEvidence,
+    ) = KugouDownloadPrivilegeEvidence(
+        renditions = renditions.associateBy { it.capability.quality },
+    )
+
+    private fun capability(
+        quality: AudioQuality,
+        hash: String,
+        access: DownloadAccess,
+    ) = KugouDownloadRenditionEvidence(
+        capability = DownloadQualityCapability(
+            quality = quality,
+            providerRenditionHash = hash,
+            access = access,
+        ),
+        providerPrivilege = KugouDownloadProviderPrivilege(
+            status = null,
+            privilege = null,
+            failProcess = null,
+            payType = null,
+        ),
     )
 
     private fun request(quality: AudioQuality) = DownloadRequestIdentity(

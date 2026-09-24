@@ -36,6 +36,8 @@ import com.wenking.samoyedmusic.core.model.PlaylistOrigin
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadBatchResult
+import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.library.components.CollectionAccess
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchState
@@ -93,6 +95,7 @@ fun PlaylistDetailScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onRemoveFromPlaylist: (Collection<String>) -> Int = { 0 },
     isDownloadRootReady: Boolean = false,
+    downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository = remember { KugouDownloadQualityCapabilityRepository() },
     onDownloadsAdmitted: suspend (
         Collection<Song>,
         com.wenking.samoyedmusic.core.model.AudioQuality?,
@@ -116,6 +119,26 @@ fun PlaylistDetailScreen(
     var sortPickerOpen by remember(detail.id) { mutableStateOf(false) }
     var selectionState by remember(detail.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var interactionState by remember(detail.id) { mutableStateOf(PlaylistInteractionState()) }
+    val downloadQualityOwner = remember(detail.id, downloadQualityCapabilityRepository) {
+        PlaylistDownloadQualityStateOwner(downloadQualityCapabilityRepository)
+    }
+    var downloadQualityRetry by remember(detail.id) { mutableStateOf(0) }
+
+    LaunchedEffect(
+        downloadQualityOwner,
+        interactionState.surface,
+        interactionState.downloadRequest,
+        detail.tracks,
+        isDownloadRootReady,
+        downloadQualityRetry,
+    ) {
+        val request = interactionState.downloadRequest
+        if (interactionState.surface == PlaylistInteractionSurface.DownloadQuality && request != null && isDownloadRootReady) {
+            downloadQualityOwner.load(request, detail.tracks)
+        } else {
+            downloadQualityOwner.invalidate()
+        }
+    }
 
     LaunchedEffect(detail.tracks) {
         selectionState = selectionState.reconcile(detail.tracks.map(Song::id))
@@ -140,8 +163,14 @@ fun PlaylistDetailScreen(
 
     fun openDownload(scope: PlaylistDownloadScope, tracks: List<Song>) {
         val request = PlaylistDownloadRequest(scope, tracks.map(Song::id))
-        val options = playlistDownloadOptions(detail, request.trackIds, isDownloadRootReady)
-        interactionState = interactionState.openDownloadWhenReady(request, options, isDownloadRootReady)
+        if (!isDownloadRootReady) {
+            interactionState = interactionState.complete("正在恢复下载状态，请稍候")
+        } else if (request.trackIds.isEmpty()) {
+            interactionState = interactionState.complete("当前歌曲暂无可下载音质")
+        } else {
+            downloadQualityOwner.invalidate()
+            interactionState = interactionState.openDownload(request)
+        }
     }
 
     LibraryCollectionBackHandler(
@@ -380,24 +409,42 @@ fun PlaylistDetailScreen(
 
             val request = interactionState.downloadRequest
             if (interactionState.surface == PlaylistInteractionSurface.DownloadQuality && request != null) {
-                val options = playlistDownloadOptions(detail, request.trackIds, isDownloadRootReady)
+                val currentState = downloadQualityOwner.state
+                val selectedTracksForRequest = request.trackIds.distinct().mapNotNull { id ->
+                    detail.tracks.firstOrNull { it.id == id }
+                }
+                val qualityState = if (currentState is PlaylistDownloadQualityState.Content &&
+                    currentState.request == request && currentState.tracks == selectedTracksForRequest
+                ) currentState else if (currentState is PlaylistDownloadQualityState.Content) {
+                    PlaylistDownloadQualityState.Loading
+                } else currentState
+                LaunchedEffect(qualityState) {
+                    if (qualityState is PlaylistDownloadQualityState.Content &&
+                        qualityState.options.none { it.quality == interactionState.selectedDownloadQuality }
+                    ) {
+                        interactionState = interactionState.selectDownloadQuality(qualityState.options.first().quality)
+                    }
+                }
                 PlaylistDownloadQualitySurface(
                     request = request,
-                    options = options,
+                    state = qualityState,
                     selectedQuality = interactionState.selectedDownloadQuality,
                     windowWidthDp = windowWidthDp,
                     onQualitySelected = { quality ->
-                        interactionState = interactionState.selectDownloadQuality(quality)
+                        if (qualityState is PlaylistDownloadQualityState.Content && qualityState.options.any { it.quality == quality }) {
+                            interactionState = interactionState.selectDownloadQuality(quality)
+                        }
                     },
+                    onRetry = { downloadQualityRetry++ },
                     onConfirm = {
                         if (!isDownloadRootReady) {
                             interactionState = interactionState.complete("正在恢复下载状态，请稍候")
                             return@PlaylistDownloadQualitySurface
                         }
-                        val quality = interactionState.selectedDownloadQuality
-                            ?: return@PlaylistDownloadQualitySurface
-                        if (options.none { it.quality == quality }) return@PlaylistDownloadQualitySurface
-                        val songs = detail.tracks.filter { it.id in request.trackIds }
+                        val (songs, quality) = playlistDownloadConfirmation(
+                            request, qualityState, interactionState.selectedDownloadQuality, detail.tracks,
+                        ) ?: return@PlaylistDownloadQualitySurface
+                        downloadQualityOwner.invalidate()
                         interactionState = interactionState.dismissSurface()
                         selectionState = selectionState.exit()
                         scope.launch {
@@ -407,7 +454,10 @@ fun PlaylistDetailScreen(
                             )
                         }
                     },
-                    onDismiss = { interactionState = interactionState.dismissSurface() },
+                    onDismiss = {
+                        downloadQualityOwner.invalidate()
+                        interactionState = interactionState.dismissSurface()
+                    },
                 )
             }
 

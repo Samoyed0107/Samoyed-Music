@@ -87,9 +87,53 @@ class KugouDownloadProtocolTest {
         val vip = parser.parse(privilegeEnvelope(status = 0, privilege = 10, failProcess = 4, payType = 3))
         val playbackStyle = parser.parse(privilegeEnvelope(status = 0, privilege = 10, failProcess = 12, payType = 3))
 
-        assertEquals(DownloadAccess.Free, (free as RemoteDataResult.Success).value.downloadAccess)
-        assertEquals(DownloadAccess.VipRequired, (vip as RemoteDataResult.Success).value.downloadAccess)
-        assertFalse((playbackStyle as RemoteDataResult.Success).value.downloadAccess is DownloadAccess.VipRequired)
+        assertEquals(
+            DownloadAccess.Free,
+            (free as RemoteDataResult.Success).value.capabilities.getValue(AudioQuality.Standard).access,
+        )
+        assertEquals(
+            DownloadAccess.VipRequired,
+            (vip as RemoteDataResult.Success).value.capabilities.getValue(AudioQuality.Standard).access,
+        )
+        assertFalse(
+            (playbackStyle as RemoteDataResult.Success)
+                .value.capabilities.getValue(AudioQuality.Standard).access is DownloadAccess.VipRequired,
+        )
+    }
+
+    @Test
+    fun privilegeParser_preservesPerRenditionAccessHashAndProviderTuple() {
+        val result = KugouDownloadPrivilegeResponseParser().parse(
+            privilegeEnvelope(
+                status = 1,
+                privilege = 0,
+                failProcess = 0,
+                payType = 0,
+                related = """[
+                  {"quality":"320","hash":"$HIGH_HASH","status":0,"privilege":10,"fail_process":4,"pay_type":3},
+                  {"quality":"flac","hash":"$FLAC_HASH","status":0,"privilege":0,"fail_process":0,"pay_type":0}
+                ]""".trimIndent(),
+            ),
+        )
+
+        val evidence = (result as RemoteDataResult.Success).value
+        val standard = evidence.renditions.getValue(AudioQuality.Standard)
+        val high = evidence.renditions.getValue(AudioQuality.HighQuality)
+        val superQuality = evidence.renditions.getValue(AudioQuality.SuperQuality)
+
+        assertEquals(FIXED_HASH, standard.capability.providerRenditionHash)
+        assertEquals(DownloadAccess.Free, standard.capability.access)
+        assertEquals(KugouDownloadProviderPrivilege(1, 0, 0, 0), standard.providerPrivilege)
+
+        assertEquals(HIGH_HASH, high.capability.providerRenditionHash)
+        assertEquals(DownloadAccess.VipRequired, high.capability.access)
+        assertEquals(KugouDownloadProviderPrivilege(0, 10, 4, 3), high.providerPrivilege)
+
+        assertEquals(FLAC_HASH, superQuality.capability.providerRenditionHash)
+        assertTrue(superQuality.capability.access is DownloadAccess.Unavailable)
+        assertEquals(KugouDownloadProviderPrivilege(0, 0, 0, 0), superQuality.providerPrivilege)
+
+        assertFalse(evidence.capabilities.containsKey(AudioQuality.HiRes))
     }
 
     @Test
@@ -102,7 +146,10 @@ class KugouDownloadProtocolTest {
         )
 
         val unresolved = parser.parse(privilegeEnvelope(status = null, privilege = null, failProcess = null, payType = null))
-        assertEquals(DownloadAccess.Unresolved, (unresolved as RemoteDataResult.Success).value.downloadAccess)
+        assertEquals(
+            DownloadAccess.Unresolved,
+            (unresolved as RemoteDataResult.Success).value.capabilities.getValue(AudioQuality.Standard).access,
+        )
 
         assertEquals(
             RemoteDataResult.Failure(RemoteDataError.ProviderFailure(45123, "provider denied")),
@@ -142,6 +189,7 @@ class KugouDownloadProtocolTest {
         privilege: Int?,
         failProcess: Int?,
         payType: Int?,
+        related: String = "[]",
     ): String = """{
       "status":1,
       "error_code":0,
@@ -152,12 +200,14 @@ class KugouDownloadProtocolTest {
         "privilege":${privilege ?: "null"},
         "fail_process":${failProcess ?: "null"},
         "pay_type":${payType ?: "null"},
-        "relate_goods":[]
+        "relate_goods":$related
       }]
     }""".trimIndent()
 
     private companion object {
         const val FIXED_HASH = "e255c7511aed08294d531664b0be6805"
+        const val HIGH_HASH = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        const val FLAC_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val FIXED_MID = "0123456789abcdef0123456789abcdef"
     }
 }

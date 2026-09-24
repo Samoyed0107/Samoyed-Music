@@ -13,6 +13,15 @@ import com.wenking.samoyedmusic.feature.library.components.CollectionSortOption
 import com.wenking.samoyedmusic.feature.library.components.SongCollectionSortContext
 import com.wenking.samoyedmusic.feature.library.components.collectionSongSortSpec
 import com.wenking.samoyedmusic.feature.library.components.deterministicStage1PlayCount
+import com.wenking.samoyedmusic.feature.download.DownloadAccess
+import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
+import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
+import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
+import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 
 enum class PlaylistInteractionSurface {
     None,
@@ -165,27 +174,86 @@ fun playlistCollectionCapabilities(playlist: PlaylistSummary): CollectionCapabil
         -> CollectionCapabilities.ReadOnly
     }
 
+sealed interface PlaylistDownloadQualityState {
+    data object Idle : PlaylistDownloadQualityState
+    data object Loading : PlaylistDownloadQualityState
+    data class Content(
+        val request: PlaylistDownloadRequest,
+        val tracks: List<Song>,
+        val options: List<PlaylistDownloadOption>,
+    ) : PlaylistDownloadQualityState
+    data object Empty : PlaylistDownloadQualityState
+    data object Error : PlaylistDownloadQualityState
+}
+
+/** One selector session. Generation fencing also covers repositories that ignore cancellation. */
+class PlaylistDownloadQualityStateOwner(
+    private val repository: DownloadQualityCapabilityRepository,
+) {
+    var state: PlaylistDownloadQualityState by mutableStateOf(PlaylistDownloadQualityState.Idle)
+        private set
+    private var generation = 0L
+
+    fun invalidate() {
+        generation++
+        state = PlaylistDownloadQualityState.Idle
+    }
+
+    suspend fun load(request: PlaylistDownloadRequest, tracks: List<Song>) {
+        val currentGeneration = ++generation
+        state = PlaylistDownloadQualityState.Loading
+        val ids = request.trackIds.distinct()
+        val byId = tracks.associateBy(Song::id)
+        val selected = ids.mapNotNull(byId::get)
+        if (ids.isEmpty()) {
+            if (currentGeneration == generation) state = PlaylistDownloadQualityState.Empty
+            return
+        }
+        val queries = selected.map { song -> song.id to DownloadCapabilityQuery.fromSong(song) }
+        val capabilitiesById = linkedMapOf<String, List<DownloadQualityCapability>>()
+        var failed = false
+        try {
+            for ((id, query) in queries) {
+                if (query == null) continue
+                when (val result = repository.query(query)) {
+                    is DownloadCapabilityResult.Success -> capabilitiesById[id] = result.capabilities
+                    is DownloadCapabilityResult.Failure -> failed = true
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
+        if (currentGeneration != generation) return
+        state = when {
+            failed -> PlaylistDownloadQualityState.Error
+            selected.size != ids.size || queries.any { it.second == null } -> PlaylistDownloadQualityState.Empty
+            else -> {
+                val options = playlistDownloadOptions(selected, capabilitiesById)
+                if (options.isEmpty()) PlaylistDownloadQualityState.Empty
+                else PlaylistDownloadQualityState.Content(request, selected, options)
+            }
+        }
+    }
+}
+
 fun playlistDownloadOptions(
-    detail: PlaylistDetail,
-    trackIds: List<String>,
-    isRootReady: Boolean,
+    tracks: List<Song>,
+    capabilitiesByTrackId: Map<String, List<DownloadQualityCapability>>,
 ): List<PlaylistDownloadOption> {
-    if (!isRootReady) return emptyList()
-    val ids = trackIds.distinct()
-    if (ids.isEmpty()) return emptyList()
-
-    val tracksById = detail.tracks.associateBy(Song::id)
-    val capabilities = ids.mapNotNull(detail::downloadCapabilityFor)
-    if (capabilities.size != ids.size) return emptyList()
-
-    val commonQualities = capabilities
-        .map(PlaylistTrackDownloadCapability::availableQualities)
-        .reduce { common, next -> common intersect next }
-    val durations = ids.mapNotNull { id -> tracksById[id]?.durationMs }
-    val hasCompleteDuration = durations.size == ids.size
-
+    if (tracks.isEmpty() || tracks.any { it.id !in capabilitiesByTrackId }) return emptyList()
+    val durations = tracks.mapNotNull(Song::durationMs)
+    val hasCompleteDuration = durations.size == tracks.size
     return AudioQuality.providerRequestable.mapNotNull { quality ->
-        if (quality !in commonQualities) return@mapNotNull null
+        val access = tracks.map { song ->
+            capabilitiesByTrackId.getValue(song.id)
+                .firstOrNull { capability -> capability.quality == quality }
+                ?.access
+        }
+        if (access.any { it != DownloadAccess.Free && it != DownloadAccess.VipRequired }) {
+            return@mapNotNull null
+        }
         PlaylistDownloadOption(
             quality = quality,
             label = playlistDownloadQualityLabel(quality),
@@ -194,9 +262,25 @@ fun playlistDownloadOptions(
             } else {
                 null
             },
-            requiresPrivilege = capabilities.any(PlaylistTrackDownloadCapability::requiresPrivilege),
+            requiresPrivilege = access.any { it == DownloadAccess.VipRequired },
         )
     }
+}
+
+fun playlistDownloadConfirmation(
+    request: PlaylistDownloadRequest,
+    state: PlaylistDownloadQualityState,
+    chosenQuality: AudioQuality?,
+    tracks: List<Song>,
+): Pair<List<Song>, AudioQuality>? {
+    val content = state as? PlaylistDownloadQualityState.Content ?: return null
+    val quality = chosenQuality ?: return null
+    val ids = request.trackIds.distinct()
+    val byId = tracks.associateBy(Song::id)
+    val selected = ids.mapNotNull(byId::get)
+    if (ids.isEmpty() || selected.size != ids.size || content.request != request || content.tracks != selected) return null
+    if (content.options.none { it.quality == quality }) return null
+    return selected to quality
 }
 
 fun playlistSharePayload(detail: PlaylistDetail): PlaylistSharePayload {

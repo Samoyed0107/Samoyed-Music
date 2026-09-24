@@ -16,15 +16,36 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestSigner
 import com.wenking.samoyedmusic.data.remote.kugou.kugouAndroidHeaders
 import com.wenking.samoyedmusic.data.remote.kugou.md5Hex
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
+import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-internal data class KugouDownloadPrivilegeEvidence(
-    val downloadAccess: DownloadAccess,
-    val qualityHashes: Map<AudioQuality, String>,
+internal data class KugouDownloadProviderPrivilege(
+    val status: Int?,
+    val privilege: Int?,
+    val failProcess: Int?,
+    val payType: Int?,
 )
+
+internal data class KugouDownloadRenditionEvidence(
+    val capability: DownloadQualityCapability,
+    val providerPrivilege: KugouDownloadProviderPrivilege,
+)
+
+internal data class KugouDownloadPrivilegeEvidence(
+    val renditions: Map<AudioQuality, KugouDownloadRenditionEvidence>,
+) {
+    val capabilities: Map<AudioQuality, DownloadQualityCapability> =
+        renditions.mapValues { (_, rendition) -> rendition.capability }
+
+    init {
+        require(renditions.all { (quality, rendition) -> quality == rendition.capability.quality }) {
+            "Download privilege rendition keys must match their capability quality."
+        }
+    }
+}
 
 internal data class KugouDownloadSourceEvidence(
     val status: Int,
@@ -202,18 +223,34 @@ internal class KugouDownloadPrivilegeResponseParser(
         if (envelope.status != 1) return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         val resource = envelope.data?.singleOrNull()
             ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
-        val hashes = linkedMapOf<AudioQuality, String>()
-        addQualityHash(hashes, resource.quality, resource.hash)
-        resource.relateGoods.orEmpty().forEach { good -> addQualityHash(hashes, good.quality, good.hash) }
+        val renditions = linkedMapOf<AudioQuality, KugouDownloadRenditionEvidence>()
+        addRenditionEvidence(
+            destination = renditions,
+            providerQuality = resource.quality,
+            hash = resource.hash,
+            providerPrivilege = KugouDownloadProviderPrivilege(
+                status = resource.status,
+                privilege = resource.privilege,
+                failProcess = resource.failProcess,
+                payType = resource.payType,
+            ),
+        )
+        resource.relateGoods.orEmpty().forEach { good ->
+            addRenditionEvidence(
+                destination = renditions,
+                providerQuality = good.quality,
+                hash = good.hash,
+                providerPrivilege = KugouDownloadProviderPrivilege(
+                    status = good.status,
+                    privilege = good.privilege,
+                    failProcess = good.failProcess,
+                    payType = good.payType,
+                ),
+            )
+        }
         return RemoteDataResult.Success(
             KugouDownloadPrivilegeEvidence(
-                downloadAccess = mapDownloadAccess(
-                    resource.status,
-                    resource.privilege,
-                    resource.failProcess,
-                    resource.payType,
-                ),
-                qualityHashes = hashes,
+                renditions = renditions,
             ),
         )
     }
@@ -289,14 +326,27 @@ internal fun downloadProviderQuality(value: String?): AudioQuality? = when (valu
     else -> null
 }
 
-private fun addQualityHash(
-    destination: MutableMap<AudioQuality, String>,
+private fun addRenditionEvidence(
+    destination: MutableMap<AudioQuality, KugouDownloadRenditionEvidence>,
     providerQuality: String?,
     hash: String?,
+    providerPrivilege: KugouDownloadProviderPrivilege,
 ) {
     val quality = downloadProviderQuality(providerQuality) ?: return
     val normalizedHash = hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty) ?: return
-    destination[quality] = normalizedHash
+    destination[quality] = KugouDownloadRenditionEvidence(
+        capability = DownloadQualityCapability(
+            quality = quality,
+            providerRenditionHash = normalizedHash,
+            access = mapDownloadAccess(
+                providerPrivilege.status,
+                providerPrivilege.privilege,
+                providerPrivilege.failProcess,
+                providerPrivilege.payType,
+            ),
+        ),
+        providerPrivilege = providerPrivilege,
+    )
 }
 
 private fun <T> parseDownloadHttp(
@@ -364,6 +414,10 @@ private data class DownloadPrivilegeResourceDto(
 private data class DownloadPrivilegeGoodDto(
     val quality: String?,
     val hash: String?,
+    val status: Int?,
+    val privilege: Int?,
+    @SerializedName("fail_process") val failProcess: Int?,
+    @SerializedName("pay_type") val payType: Int?,
 )
 
 private data class DownloadSourceEnvelopeDto(

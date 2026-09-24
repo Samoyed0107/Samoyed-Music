@@ -10,6 +10,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.download.DownloadAccess
+import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
 import com.wenking.samoyedmusic.feature.library.components.CollectionAccess
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
@@ -185,7 +187,7 @@ class PlaylistDetailInteractionsTest {
     }
 
     @Test
-    fun downloadSurfaceTracksScopeAndOnlyOffersCommonModeledQualities() {
+    fun downloadSurfaceTracksScopeAndOnlyOffersProviderCapabilities() {
         val canonicalTrack = detail.tracks.first().copy(
             id = RemoteCatalogRef(
                 RemoteCatalogProvider.Kugou,
@@ -198,30 +200,17 @@ class PlaylistDetailInteractionsTest {
         )
         val canonicalDetail = FakePlaylistDetailData.ownedDetail(detail.playlist, listOf(canonicalTrack))
         val ids = canonicalDetail.tracks.map(Song::id)
-        val restoringOptions = playlistDownloadOptions(canonicalDetail, ids, isRootReady = false)
-        assertTrue(restoringOptions.isEmpty())
-
-        val options = playlistDownloadOptions(canonicalDetail, ids, isRootReady = true)
+        val advertised = mapOf(canonicalTrack.id to listOf(
+            DownloadQualityCapability(AudioQuality.Standard, canonicalTrack.hash!!, DownloadAccess.Free),
+            DownloadQualityCapability(AudioQuality.HighQuality, canonicalTrack.hash, DownloadAccess.VipRequired),
+        ))
+        val options = playlistDownloadOptions(canonicalDetail.tracks, advertised)
         assertTrue(options.isNotEmpty())
         assertFalse(options.any { it.quality == AudioQuality.Unknown })
-        options.forEach { option ->
-            assertTrue(
-                canonicalDetail.downloadCapabilities
-                    .filter { capability -> capability.trackId in ids }
-                    .all { capability -> option.quality in capability.availableQualities },
-            )
-            assertTrue((option.estimatedBytes ?: 0L) > 0L)
-            assertFalse(option.requiresPrivilege)
-        }
-        AudioQuality.values()
-            .filterNot { quality -> options.any { option -> option.quality == quality } }
-            .forEach { unsupported ->
-                assertTrue(
-                    canonicalDetail.downloadCapabilities.any { capability ->
-                        capability.trackId in ids && unsupported !in capability.availableQualities
-                    },
-                )
-            }
+        assertEquals(listOf(AudioQuality.Standard, AudioQuality.HighQuality), options.map { it.quality })
+        assertTrue(options.all { (it.estimatedBytes ?: 0L) > 0L })
+        assertFalse(options.first().requiresPrivilege)
+        assertTrue(options.last().requiresPrivilege)
 
         val vipPlaybackDetail = FakePlaylistDetailData.ownedDetail(
             detail.playlist,
@@ -229,11 +218,7 @@ class PlaylistDetailInteractionsTest {
         )
         assertEquals(
             options.map(PlaylistDownloadOption::quality),
-            playlistDownloadOptions(vipPlaybackDetail, ids, isRootReady = true).map(PlaylistDownloadOption::quality),
-        )
-        assertTrue(
-            playlistDownloadOptions(vipPlaybackDetail, ids, isRootReady = true)
-                .none(PlaylistDownloadOption::requiresPrivilege),
+            playlistDownloadOptions(vipPlaybackDetail.tracks, advertised).map(PlaylistDownloadOption::quality),
         )
 
         assertEquals(null, AudioQuality.Unknown.estimatedDownloadBitrateKbps())
@@ -243,11 +228,7 @@ class PlaylistDetailInteractionsTest {
         assertEquals(1_800L, AudioQuality.HiRes.estimatedDownloadBitrateKbps())
 
         val request = PlaylistDownloadRequest(PlaylistDownloadScope.WholePlaylist, ids)
-        val restoringState = PlaylistInteractionState().openDownloadWhenReady(
-            request = request,
-            options = restoringOptions,
-            isRootReady = false,
-        )
+        val restoringState = PlaylistInteractionState().openDownloadWhenReady(request, options, isRootReady = false)
         assertEquals(PlaylistInteractionSurface.None, restoringState.surface)
         assertEquals("正在恢复下载状态，请稍候", restoringState.feedback)
 

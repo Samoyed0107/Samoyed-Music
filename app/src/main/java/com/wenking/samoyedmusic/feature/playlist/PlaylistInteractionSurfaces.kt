@@ -51,13 +51,15 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 @Composable
 internal fun PlaylistDownloadQualitySurface(
     request: PlaylistDownloadRequest,
-    options: List<PlaylistDownloadOption>,
+    state: PlaylistDownloadQualityState,
     selectedQuality: AudioQuality?,
     windowWidthDp: Int,
     onQualitySelected: (AudioQuality) -> Unit,
+    onRetry: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val options = (state as? PlaylistDownloadQualityState.Content)?.options.orEmpty()
     PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
         PanelHeader("选择下载音质", onDismiss)
         Text(
@@ -69,13 +71,22 @@ internal fun PlaylistDownloadQualitySurface(
             style = MaterialTheme.typography.bodyMedium,
             color = KcpTheme.colors.textSecondary,
         )
-        if (options.isEmpty()) {
+        if (state !is PlaylistDownloadQualityState.Content) {
             Text(
-                text = "当前歌曲没有共同可用的下载音质",
+                text = when (state) {
+                    PlaylistDownloadQualityState.Idle,
+                    PlaylistDownloadQualityState.Loading -> "正在查询可下载音质…"
+                    PlaylistDownloadQualityState.Empty -> "当前歌曲没有共同可用的下载音质"
+                    PlaylistDownloadQualityState.Error -> "下载音质查询失败，请重试"
+                    is PlaylistDownloadQualityState.Content -> error("Handled above")
+                },
                 modifier = Modifier.padding(KcpSpacing.lg),
                 style = MaterialTheme.typography.bodyLarge,
                 color = KcpTheme.colors.textSecondary,
             )
+            if (state == PlaylistDownloadQualityState.Error) {
+                TextButton(onClick = onRetry) { Text("重试") }
+            }
         } else {
             options.forEach { option ->
                 val selected = option.quality == selectedQuality
