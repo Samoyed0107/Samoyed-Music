@@ -141,7 +141,19 @@ class KugouAuthGatewayTest {
     @Test
     fun authenticatedExecutor_keepsCredentialInsideAuthPolicy_andRejectsUnregisteredPurpose() = runTest {
         val capturedTokens = mutableListOf<String>()
-        val transport = RecordingTransport(KugouAuthHttpResponse(200, "authenticated-ok"))
+        val transport = RecordingTransport(
+            KugouAuthHttpResponse(
+                200,
+                "authenticated-ok",
+                headers = mapOf(
+                    "ssa-code" to "ssa-1",
+                    "eventid" to "event-1",
+                    "x-debug" to "not-safe",
+                    "Authorization" to "not-safe",
+                    "Set-Cookie" to "session=not-safe",
+                ),
+            ),
+        )
         val purpose = AuthenticatedRequestPurpose("vip-display")
         val gateway = KugouAuthProviderGateway(
             requestFactory = requests,
@@ -183,9 +195,12 @@ class KugouAuthGatewayTest {
 
         assertEquals(200, accepted.statusCode)
         assertEquals("authenticated-ok", accepted.body)
+        assertEquals(mapOf("ssa-code" to "ssa-1", "eventid" to "event-1"), accepted.safeProviderHeaders)
         assertEquals(listOf("secret-token"), capturedTokens)
         assertEquals(1, transport.requests.size)
         assertEquals(501, rejected.statusCode)
+        assertTrue(rejected.safeProviderHeaders.isEmpty())
+        assertEquals(1, transport.requests.size)
     }
 
     @Test

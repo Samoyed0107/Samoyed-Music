@@ -34,6 +34,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
+private val SAFE_PROVIDER_RESPONSE_HEADER_NAMES = setOf("ssa-code", "ssaCode", "eventid", "event-id")
+
 data class KugouAuthHttpResponse(
     val statusCode: Int,
     val body: String,
@@ -80,7 +82,7 @@ class OkHttpKugouAuthTransport(
                                         body = String(bodyBytes, StandardCharsets.UTF_8),
                                         bodyBytes = bodyBytes,
                                         headers = buildMap {
-                                            listOf("ssa-code", "ssaCode", "eventid", "event-id").forEach { name ->
+                                            SAFE_PROVIDER_RESPONSE_HEADER_NAMES.forEach { name ->
                                                 response.header(name)?.takeIf(String::isNotBlank)?.let { put(name, it) }
                                             }
                                         },
@@ -205,7 +207,13 @@ class KugouAuthProviderGateway(
             )
         }
         when (val result = transport.execute(providerRequest)) {
-            is AuthGatewayResult.Success -> AuthenticatedResponse(result.value.statusCode, result.value.body)
+            is AuthGatewayResult.Success -> AuthenticatedResponse(
+                statusCode = result.value.statusCode,
+                body = result.value.body,
+                safeProviderHeaders = result.value.headers
+                    .filterKeys(SAFE_PROVIDER_RESPONSE_HEADER_NAMES::contains)
+                    .filterValues(String::isNotBlank),
+            )
             is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
         }
     }

@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
+import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone
@@ -150,17 +151,7 @@ class JcaKugouAuthCrypto(
         doFinal(input)
     }
 
-    private fun rsaNoPadding(input: ByteArray): ByteArray {
-        val rsaKey = publicKey as RSAPublicKey
-        val keyLength = (rsaKey.modulus.bitLength() + 7) / 8
-        require(input.size <= keyLength) { "Login PK payload exceeds RSA block size." }
-        val padded = ByteArray(keyLength)
-        input.copyInto(padded, destinationOffset = 0)
-        return Cipher.getInstance("RSA/ECB/NoPadding").run {
-            init(Cipher.ENCRYPT_MODE, publicKey)
-            doFinal(padded)
-        }
-    }
+    private fun rsaNoPadding(input: ByteArray): ByteArray = rawRsaNoPaddingProof(input, publicKey)
 
     private fun ByteArray.base64(): String = toByteString().base64()
     private fun ByteArray.hexLower(): String = toByteString().hex()
@@ -178,10 +169,27 @@ internal fun standardSignParamsKey(
     data: String,
 ): String = md5Hex("$appId$STANDARD_ANDROID_SIGNATURE_SALT$clientVersion$data")
 
-internal fun standardAndroidSignature(params: Map<String, String>, body: String): String {
-    val canonical = params.toSortedMap().entries.joinToString(separator = "") { (key, value) -> "$key=$value" }
-    return md5Hex(STANDARD_ANDROID_SIGNATURE_SALT + canonical + body + STANDARD_ANDROID_SIGNATURE_SALT)
+internal fun standardRawRsaNoPaddingProof(input: ByteArray): ByteArray =
+    rawRsaNoPaddingProof(input, standardRsaPublicKey())
+
+private fun rawRsaNoPaddingProof(input: ByteArray, publicKey: PublicKey): ByteArray {
+    val rsaKey = publicKey as RSAPublicKey
+    val keyLength = (rsaKey.modulus.bitLength() + 7) / 8
+    require(input.size <= keyLength) { "Standard raw RSA proof payload exceeds RSA block size." }
+    val padded = ByteArray(keyLength)
+    input.copyInto(padded, destinationOffset = 0)
+    return Cipher.getInstance("RSA/ECB/NoPadding").run {
+        init(Cipher.ENCRYPT_MODE, publicKey)
+        doFinal(padded)
+    }
 }
+
+private fun standardRsaPublicKey(): PublicKey = KeyFactory.getInstance("RSA").generatePublic(
+    X509EncodedKeySpec(
+        requireNotNull(STANDARD_RSA_PUBLIC_KEY_BASE64.decodeBase64()) { "Invalid Standard RSA public key material." }
+            .toByteArray(),
+    ),
+)
 
 internal fun webAuthSignature(params: Map<String, String>, body: String = ""): String {
     val canonical = params.entries.map { (key, value) -> "$key=$value" }.sorted().joinToString(separator = "")

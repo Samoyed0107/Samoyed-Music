@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou.auth
 
+import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -80,6 +81,24 @@ class KugouAuthProtocolTest {
         assertEquals("abcdefghijklmnop", encrypted.responseDecryptToken)
         assertEquals(256, encrypted.pk.length)
         assertTrue(encrypted.pk.all { it in '0'..'9' || it in 'A'..'F' })
+    }
+
+    @Test
+    fun standardRawRsaNoPaddingProof_zeroPadsTail_isDeterministic_andFixedWidth() {
+        val proof = standardRawRsaNoPaddingProof("standard-proof".toByteArray())
+
+        assertEquals(128, proof.size)
+        assertEquals(
+            "0e0cbe833100d0de335097fb25b3de66e05c5718774860bfbd75ea23a6b36154377d8b5fce7da2b3d3e7ddc4919721a09760566803ce54efe72eea5d69553e6209d1a4a4f14b5415b25195722336bd6e2af197ba441467a796ffc81839c00928bfc5b45c7408449b3dc64931ae22cf68f1c86a5727791229bf56e57bc0b92776",
+            proof.joinToString("") { "%02x".format(it.toInt() and 0xff) },
+        )
+        assertTrue(proof.contentEquals(standardRawRsaNoPaddingProof("standard-proof".toByteArray())))
+    }
+
+    @Test
+    fun standardRawRsaNoPaddingProof_oversizeFailsClosed() {
+        val failure = runCatching { standardRawRsaNoPaddingProof(ByteArray(129) { 1 }) }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
     }
 
     @Test
@@ -193,6 +212,13 @@ class KugouAuthProtocolTest {
         assertTrue(!request.url.queryParameter("signature").isNullOrBlank())
         assertEquals("text/plain; charset=utf-8", request.body?.contentType()?.toString())
         assertEquals("encrypted-device", request.bodyTextForTest())
+        val unsigned = request.url.queryParameterNames
+            .filterNot { it == "signature" }
+            .associateWith { requireNotNull(request.url.queryParameter(it)) }
+        assertEquals(
+            standardAndroidSignature(unsigned, request.bodyTextForTest()),
+            request.url.queryParameter("signature"),
+        )
         assertFalse(request.url.toString().contains("secret-token"))
         assertFalse(request.bodyTextForTest().contains("secret-token"))
         assertEquals("device-response-key", prepared.responseDecryptToken)

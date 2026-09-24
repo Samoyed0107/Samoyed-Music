@@ -26,6 +26,7 @@ internal const val KUGOU_SOURCE_CLIENT_VERSION = "11430"
 
 private const val KUGOU_USER_AGENT = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
 private const val KUGOU_KG_RF = "B9EDA08A64250DEFFBCADDEE00F8F25F"
+private const val STANDARD_ANDROID_SIGNATURE_SALT = "OIlwieks28dk2k092lksi2UIkp"
 
 internal data class KugouAnonymousContext(
     val mid: String = createAnonymousMid(),
@@ -39,15 +40,17 @@ internal data class KugouAnonymousContext(
 }
 
 internal object KugouRequestSigner {
-    private const val ANDROID_SIGNATURE_SALT = "OIlwieks28dk2k092lksi2UIkp"
-
     fun sign(parameters: Map<String, String>, body: String = ""): String {
         require("signature" !in parameters) { "Signature input must not already contain signature." }
-        val canonical = parameters.entries
-            .sortedBy(Map.Entry<String, String>::key)
-            .joinToString(separator = "") { (key, value) -> "$key=$value" }
-        return md5Hex("$ANDROID_SIGNATURE_SALT$canonical$body$ANDROID_SIGNATURE_SALT")
+        return standardAndroidSignature(parameters, body)
     }
+}
+
+internal fun standardAndroidSignature(params: Map<String, String>, body: String = ""): String {
+    val canonical = params.entries
+        .sortedBy(Map.Entry<String, String>::key)
+        .joinToString(separator = "") { (key, value) -> "$key=$value" }
+    return md5Hex("$STANDARD_ANDROID_SIGNATURE_SALT$canonical$body$STANDARD_ANDROID_SIGNATURE_SALT")
 }
 
 internal class KugouSearchRequestFactory(

@@ -178,6 +178,7 @@ data class AuthenticatedRequest(
 data class AuthenticatedResponse(
     val statusCode: Int,
     val body: String,
+    val safeProviderHeaders: Map<String, String> = emptyMap(),
 )
 
 const val AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS = 409

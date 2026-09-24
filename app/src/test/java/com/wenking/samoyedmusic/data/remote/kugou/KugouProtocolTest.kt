@@ -57,6 +57,16 @@ class KugouProtocolTest {
     }
 
     @Test
+    fun standardSigner_usesRawValuesExactBody_andMatchesLegacyFacade() {
+        val parameters = linkedMapOf("z" to "last", "a" to "raw value +&/=?")
+        val body = "{\"body\":\"x+y&z\"}"
+
+        assertEquals("2a0618bd1484556988f7a801f3a86232", standardAndroidSignature(parameters, body))
+        assertEquals(standardAndroidSignature(parameters, body), KugouRequestSigner.sign(parameters, body))
+        assertTrue(standardAndroidSignature(parameters, body) != standardAndroidSignature(parameters, body + " "))
+    }
+
+    @Test
     fun transport_mapsDeterministicNetworkFailure() = runBlocking {
         val client = OkHttpClient.Builder()
             .addInterceptor { throw IOException("offline") }
