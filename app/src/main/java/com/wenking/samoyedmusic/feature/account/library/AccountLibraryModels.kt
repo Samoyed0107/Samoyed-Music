@@ -1,0 +1,107 @@
+package com.wenking.samoyedmusic.feature.account.library
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+
+enum class AccountPlaylistRelationship {
+    Owned,
+    Saved,
+    Unknown,
+}
+
+enum class AccountPlaylistSystemKind {
+    Regular,
+    DefaultCollection,
+    Favorites,
+}
+
+data class AccountPlaylistCreatorIdentity(
+    val providerUserId: String?,
+    val displayName: String?,
+    val providerListId: String?,
+    val providerGid: String?,
+)
+
+data class AccountPlaylistMembership(
+    val providerListId: String,
+    val canonicalPlaylist: RemoteCatalogRef?,
+    val relationship: AccountPlaylistRelationship,
+    val providerType: Int?,
+    val title: String,
+    val description: String?,
+    val artworkUrl: String?,
+    val creator: AccountPlaylistCreatorIdentity?,
+    val providerPrivateFlag: Int?,
+    val providerPublishFlag: Int?,
+    val trackCount: Int?,
+    val providerSort: Long?,
+    val createdAt: Long?,
+    val updatedAt: Long?,
+    val systemKind: AccountPlaylistSystemKind,
+    val providerDefaultFlag: Int?,
+    val tags: List<String>,
+) {
+    init {
+        require(providerListId.isNotBlank())
+        require(title.isNotBlank())
+        require(trackCount == null || trackCount >= 0)
+    }
+}
+
+data class AccountLibrarySnapshot(
+    val accountIdentity: AccountIdentity,
+    val sessionGeneration: SessionGeneration,
+    val totalVersion: Long,
+    val playlists: List<AccountPlaylistMembership>,
+    val favorites: AccountPlaylistMembership?,
+) {
+    init {
+        require(totalVersion >= 0L)
+        require(favorites == null || favorites.systemKind == AccountPlaylistSystemKind.Favorites)
+    }
+}
+
+data class AccountPlaylistTrackMembership(
+    val canonicalSong: RemoteCatalogRef,
+    val providerFileId: String?,
+    val listSort: Long?,
+    val collectTime: Long?,
+    val providerPosition: Int,
+) {
+    init {
+        require(providerPosition >= 0)
+    }
+}
+
+data class AccountPlaylistTrackSnapshot(
+    val providerListId: String,
+    val providerTotalCount: Int,
+    val rawRowCount: Int,
+    val unresolvedRowCount: Int,
+    val items: List<AccountPlaylistTrackMembership>,
+    val listName: String? = null,
+) {
+    init {
+        require(providerListId.isNotBlank())
+        require(providerTotalCount >= 0)
+        require(rawRowCount >= 0)
+        require(unresolvedRowCount >= 0)
+        require(unresolvedRowCount <= rawRowCount)
+    }
+}
+
+sealed interface AccountReadFailure {
+    data object Transport : AccountReadFailure
+    data object RateLimited : AccountReadFailure
+    data object InvalidResponse : AccountReadFailure
+    data class ProviderFailure(val code: Int?, val message: String?) : AccountReadFailure
+    data object SessionExpired : AccountReadFailure
+    data class RiskVerificationRequired(val eventId: String) : AccountReadFailure
+    data object StaleSession : AccountReadFailure
+}
+
+sealed interface AccountReadResult<out T> {
+    data class Success<T>(val value: T) : AccountReadResult<T>
+    data class Failure(val failure: AccountReadFailure) : AccountReadResult<Nothing>
+}

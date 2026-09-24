@@ -1,0 +1,279 @@
+package com.wenking.samoyedmusic.feature.account.library
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AccountLibraryStateOwnerTest {
+    @Test
+    fun suspendedResultCannotCommitAfterAccountIdentityChanges() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val first = context("user-a", generation = 1)
+        var current: AuthenticatedRequestContext? = first
+        val pending = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        val repository = FakeRepository(readPlaylists = { pending.await() })
+        val owner = AccountLibraryStateOwner(repository, currentContext = { current }, requestScope = scope)
+
+        owner.load(first)
+        scope.advanceUntilIdle()
+        assertEquals(AccountLibraryState.Loading, owner.state)
+
+        current = context("user-b", generation = 1)
+        pending.complete(AccountReadResult.Success(snapshot(first, "stale")))
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountLibraryState.Loading, owner.state)
+    }
+
+    @Test
+    fun suspendedResultCannotCommitAfterSessionGenerationChanges_butCurrentResultCanCommitEmpty() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val first = context("user-a", generation = 1)
+        var current: AuthenticatedRequestContext? = first
+        val pending = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        val repository = FakeRepository(readPlaylists = { pending.await() })
+        val owner = AccountLibraryStateOwner(repository, currentContext = { current }, requestScope = scope)
+
+        owner.load(first)
+        scope.advanceUntilIdle()
+        current = context("user-a", generation = 2)
+        pending.complete(AccountReadResult.Success(snapshot(first, "stale")))
+        scope.advanceUntilIdle()
+        assertEquals(AccountLibraryState.Loading, owner.state)
+
+        val currentRepository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(AccountLibrarySnapshot(current!!.accountIdentity, current!!.sessionGeneration, 9, emptyList(), null)) },
+        )
+        val currentOwner = AccountLibraryStateOwner(currentRepository, currentContext = { current }, requestScope = scope)
+        currentOwner.load(requireNotNull(current))
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountLibraryState.Empty, currentOwner.state)
+    }
+
+    @Test
+    fun onDemandMembershipIsCachedOnlyForCurrentAccountAndSession() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val currentContext = context("user-a", generation = 4)
+        var current: AuthenticatedRequestContext? = currentContext
+        val membershipPending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(snapshot(currentContext, "list-1")) },
+            readMembership = { _, _ -> membershipPending.await() },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { current }, requestScope = scope)
+        owner.load(currentContext)
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountLibraryState.Content)
+
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        val loading = owner.state as AccountLibraryState.Content
+        assertEquals(AccountPlaylistMembershipState.Loading, loading.memberships["list-1"])
+
+        current = context("user-a", generation = 5)
+        membershipPending.complete(
+            AccountReadResult.Success(AccountPlaylistTrackSnapshot("list-1", 0, 0, 0, emptyList())),
+        )
+        scope.advanceUntilIdle()
+
+        val afterStale = owner.state as AccountLibraryState.Content
+        assertEquals(AccountPlaylistMembershipState.Loading, afterStale.memberships["list-1"])
+    }
+
+    @Test
+    fun oldMembershipCannotCommitIntoNewSnapshotThatRemovedItsList() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 4)
+        var librarySnapshot = snapshot(context, "list-1")
+        val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(librarySnapshot) },
+            readMembership = { _, _ -> pending.await() },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
+        owner.load(context)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+
+        librarySnapshot = snapshot(context, "list-2").copy(totalVersion = 6)
+        owner.load(context)
+        scope.advanceUntilIdle()
+        val replacement = owner.state
+        assertTrue(replacement is AccountLibraryState.Content)
+        pending.complete(AccountReadResult.Success(AccountPlaylistTrackSnapshot(
+            "list-1", 1, 1, 0,
+            listOf(AccountPlaylistTrackMembership(
+                RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "old-song"),
+                "old-file", null, null, 0,
+            )),
+        )))
+        scope.advanceUntilIdle()
+
+        assertEquals(replacement, owner.state)
+        assertEquals(emptyMap<String, AccountPlaylistMembershipState>(),
+            (owner.state as AccountLibraryState.Content).memberships)
+    }
+
+    @Test
+    fun oldMembershipCannotCommitIntoNewSnapshotThatStillContainsItsList_butNewRequestCan() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 4)
+        var librarySnapshot = snapshot(context, "list-1")
+        val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        var membershipReads = 0
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(librarySnapshot) },
+            readMembership = { _, _ ->
+                membershipReads += 1
+                if (membershipReads == 1) pending.await()
+                else AccountReadResult.Success(AccountPlaylistTrackSnapshot("list-1", 0, 0, 0, emptyList()))
+            },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
+        owner.load(context)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+
+        librarySnapshot = snapshot(context, "list-1").copy(totalVersion = 6)
+        owner.load(context)
+        scope.advanceUntilIdle()
+        val replacement = owner.state
+        assertTrue(replacement is AccountLibraryState.Content)
+        pending.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        scope.advanceUntilIdle()
+        assertEquals(replacement, owner.state)
+
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        val current = owner.state as AccountLibraryState.Content
+        assertEquals(6L, current.snapshot.totalVersion)
+        assertEquals(AccountPlaylistMembershipState.Empty, current.memberships["list-1"])
+    }
+
+    @Test
+    fun membershipResultCannotCommitAfterAccountIdentityChanges() {
+        val scope = TestScope(StandardTestDispatcher())
+        val first = context("user-a", generation = 4)
+        var current = first
+        val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(snapshot(first, "list-1")) },
+            readMembership = { _, _ -> pending.await() },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { current }, requestScope = scope)
+        owner.load(first)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+
+        current = context("user-b", generation = 4)
+        pending.complete(AccountReadResult.Success(AccountPlaylistTrackSnapshot("list-1", 0, 0, 0, emptyList())))
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountPlaylistMembershipState.Loading,
+            (owner.state as AccountLibraryState.Content).memberships["list-1"])
+    }
+
+    @Test
+    fun executorLocal409NeverCommitsAsLibraryOrMembershipState() {
+        val dispatcher = StandardTestDispatcher()
+        val scope = TestScope(dispatcher)
+        val context = context("user-a", generation = 9)
+        var current: AuthenticatedRequestContext? = context
+        val staleLibrary = FakeRepository(
+            readPlaylists = { AccountReadResult.Failure(AccountReadFailure.StaleSession) },
+        )
+        val libraryOwner = AccountLibraryStateOwner(staleLibrary, currentContext = { current }, requestScope = scope)
+
+        libraryOwner.load(context)
+        scope.advanceUntilIdle()
+        assertEquals(AccountLibraryState.Loading, libraryOwner.state)
+
+        val staleMembership = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
+            readMembership = { _, _ -> AccountReadResult.Failure(AccountReadFailure.StaleSession) },
+        )
+        val membershipOwner = AccountLibraryStateOwner(staleMembership, currentContext = { current }, requestScope = scope)
+        membershipOwner.load(context)
+        scope.advanceUntilIdle()
+        membershipOwner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+
+        val content = membershipOwner.state as AccountLibraryState.Content
+        assertEquals(AccountPlaylistMembershipState.Loading, content.memberships["list-1"])
+    }
+
+    private fun snapshot(context: AuthenticatedRequestContext, listId: String): AccountLibrarySnapshot =
+        AccountLibrarySnapshot(
+            accountIdentity = context.accountIdentity,
+            sessionGeneration = context.sessionGeneration,
+            totalVersion = 5,
+            playlists = listOf(
+                AccountPlaylistMembership(
+                    providerListId = listId,
+                    canonicalPlaylist = null,
+                    relationship = AccountPlaylistRelationship.Unknown,
+                    providerType = null,
+                    title = "List",
+                    description = null,
+                    artworkUrl = null,
+                    creator = null,
+                    providerPrivateFlag = null,
+                    providerPublishFlag = null,
+                    providerDefaultFlag = null,
+                    trackCount = 0,
+                    providerSort = null,
+                    createdAt = null,
+                    updatedAt = null,
+                    systemKind = AccountPlaylistSystemKind.Regular,
+                    tags = emptyList(),
+                ),
+            ),
+            favorites = null,
+        )
+
+    private fun context(user: String, generation: Long): AuthenticatedRequestContext = AuthenticatedRequestContext(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, user),
+        sessionGeneration = SessionGeneration(generation),
+        provider = AccountProvider.KUGOU,
+        deviceContext = AuthenticatedDeviceContext("mid", "uuid", null, "android"),
+        executor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
+    )
+
+    private class FakeRepository(
+        private val readPlaylists: suspend (AuthenticatedRequestContext) -> AccountReadResult<AccountLibrarySnapshot>,
+        private val readMembership: suspend (AuthenticatedRequestContext, String) -> AccountReadResult<AccountPlaylistTrackSnapshot> = { _, _ ->
+            error("Unexpected membership read")
+        },
+    ) : AccountReadRepository {
+        override suspend fun readPlaylists(context: AuthenticatedRequestContext): AccountReadResult<AccountLibrarySnapshot> =
+            readPlaylists.invoke(context)
+
+        override suspend fun readPlaylistMembership(
+            context: AuthenticatedRequestContext,
+            providerListId: String,
+        ): AccountReadResult<AccountPlaylistTrackSnapshot> = readMembership(context, providerListId)
+    }
+}
