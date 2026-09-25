@@ -13,7 +13,9 @@ import com.wenking.samoyedmusic.playback.PlaybackConnectionViewModel
 
 class MainActivity : ComponentActivity() {
     private val playbackConnectionViewModel: PlaybackConnectionViewModel by viewModels()
-    private val searchHistoryStateOwner: SearchHistoryStateOwner by viewModels()
+    private val searchHistoryStateOwner: SearchHistoryStateOwner by viewModels {
+        SearchHistoryStateOwner.factory(applicationContext)
+    }
     private val productionAuthRootViewModel: ProductionAuthRootViewModel by viewModels()
     private val productionDownloadRootViewModel: ProductionDownloadRootViewModel by viewModels()
 
