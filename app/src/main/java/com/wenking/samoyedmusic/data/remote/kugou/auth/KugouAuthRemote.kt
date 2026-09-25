@@ -52,9 +52,22 @@ fun interface KugouAuthTransport {
 class OkHttpKugouAuthTransport(
     private val client: OkHttpClient = defaultAuthClient(),
 ) : KugouAuthTransport {
+    private val noAutomaticReplayClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .retryOnConnectionFailure(false)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
     override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> =
         suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
+            val effectiveClient = if (request.tag(KugouNoAutomaticReplay::class.java) != null) {
+                noAutomaticReplayClient
+            } else {
+                client
+            }
+            val call = effectiveClient.newCall(request)
             val completionClaimed = AtomicBoolean(false)
             continuation.invokeOnCancellation {
                 completionClaimed.set(true)

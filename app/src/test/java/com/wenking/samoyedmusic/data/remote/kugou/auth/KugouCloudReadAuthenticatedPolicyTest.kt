@@ -323,12 +323,24 @@ class KugouCloudReadAuthenticatedPolicyTest {
     }
 
     @Test
-    fun productionRegistry_registersOnlyCloudRead() {
+    fun productionRegistry_keepsCloudReadAndOnlyEvidenceCompleteCloudWritePolicies() {
         val policies = productionAuthenticatedRequestPolicies()
-        assertEquals(setOf(AuthenticatedRequestPurpose("cloud-read")), policies.keys)
+        assertEquals(
+            setOf(
+                AuthenticatedRequestPurpose("cloud-read"),
+                AuthenticatedRequestPurpose("cloud-write-upload-auth"),
+                AuthenticatedRequestPurpose("cloud-write-upload-initiate"),
+                AuthenticatedRequestPurpose("cloud-write-upload-part"),
+                AuthenticatedRequestPurpose("cloud-write-upload-complete"),
+                AuthenticatedRequestPurpose("cloud-write-add-files"),
+                AuthenticatedRequestPurpose("cloud-write-delete"),
+            ),
+            policies.keys,
+        )
         assertFalse(policies.containsKey(AuthenticatedRequestPurpose("account-read")))
         assertFalse(policies.containsKey(AuthenticatedRequestPurpose("profile-read")))
         assertFalse(policies.containsKey(AuthenticatedRequestPurpose("listening-rank-read")))
+        assertFalse(policies.containsKey(AuthenticatedRequestPurpose("cloud-write")))
     }
 
     private fun deterministicPolicy(): KugouCloudReadAuthenticatedPolicy =

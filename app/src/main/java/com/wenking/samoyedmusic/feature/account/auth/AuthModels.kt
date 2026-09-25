@@ -173,6 +173,7 @@ data class AuthenticatedRequest(
     val method: String = "GET",
     val query: Map<String, String> = emptyMap(),
     val body: String? = null,
+    val binaryBody: ByteArray? = null,
 )
 
 data class AuthenticatedResponse(

@@ -26,7 +26,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
 internal val CLOUD_READ_AUTHENTICATED_PURPOSE = AuthenticatedRequestPurpose("cloud-read")
 
 internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
-    mapOf(CLOUD_READ_AUTHENTICATED_PURPOSE to KugouCloudReadAuthenticatedPolicy())
+    mapOf(
+        CLOUD_READ_AUTHENTICATED_PURPOSE to KugouCloudReadAuthenticatedPolicy(),
+        CLOUD_WRITE_UPLOAD_AUTH_PURPOSE to KugouCloudWriteUploadAuthPolicy(),
+        CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE to KugouCloudWriteUploadInitiatePolicy(),
+        CLOUD_WRITE_UPLOAD_PART_PURPOSE to KugouCloudWriteUploadPartPolicy(),
+        CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE to KugouCloudWriteUploadCompletePolicy(),
+        CLOUD_WRITE_ADD_FILES_PURPOSE to KugouCloudWriteAddFilesPolicy(),
+        CLOUD_WRITE_DELETE_PURPOSE to KugouCloudWriteDeletePolicy(),
+    )
 
 internal class KugouCloudReadAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
@@ -34,46 +42,19 @@ internal class KugouCloudReadAuthenticatedPolicy(
         { randomLowercaseLetters(random, CLOUD_AES_SEED_LENGTH) }
     },
 ) : KugouAuthenticatedRequestPolicy {
+    private val cloudWireFactory = KugouCloudEncryptedWireFactory(clockSeconds, seedProvider)
+
     override fun prepare(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
     ): KugouPreparedAuthenticatedRequest {
         val logicalBody = validateLogicalRequest(request)
-        if (credential.accountIdentity.provider != AccountProvider.KUGOU) reject("Cloud-R requires a KuGou credential.")
-        val uid = credential.accountIdentity.nativeUserId.toLongOrNull()
-            ?: reject("Cloud-R authenticated userid must use the accepted numeric provider representation.")
-        val seed = seedProvider().also(::requireCloudSeed)
-        val clientTime = clockSeconds().also {
-            if (it < 0L) reject("Cloud-R clienttime must be non-negative Unix seconds.")
-        }.toString()
-        val proofPlaintext = buildCloudProofPlaintext(seed, uid, credential.token)
-        val proofBytes = standardRsaPkcs1Encrypt(proofPlaintext.toByteArray(StandardCharsets.UTF_8))
-        if (proofBytes.size != STANDARD_RSA_CIPHERTEXT_BYTES) {
-            reject("Cloud-R PKCS#1 proof did not produce the accepted Standard RSA ciphertext width.")
-        }
-        val encryptedBody = standardCloudAesEncrypt(logicalBody.toByteArray(StandardCharsets.UTF_8), seed)
-        val query = linkedMapOf(
-            "clienttime" to clientTime,
-            "mid" to device.mid,
-            "key" to standardSignParamsKey(KUGOU_APP_ID, KUGOU_CLIENT_VERSION, clientTime),
-            "clientver" to KUGOU_CLIENT_VERSION,
-            "appid" to KUGOU_APP_ID,
-            "p" to proofBytes.hexUpper(),
-        )
-        val providerUrl = CLOUD_READ_URL.toHttpUrl().newBuilder().apply {
-            query.forEach { (name, value) -> addQueryParameter(name, value) }
-        }.build()
-        return KugouPreparedAuthenticatedRequest(
-            request = Request.Builder()
-                .url(providerUrl)
-                .post(encryptedBody.toRequestBody())
-                .build(),
-            responseBodyTransformer = { response ->
-                response.bodyBytes
-                    ?.let { standardCloudAesDecrypt(it, seed) }
-                    ?.let { String(it, StandardCharsets.UTF_8) }
-            },
+        return cloudWireFactory.prepare(
+            operation = KugouCloudEncryptedOperation.CloudRead,
+            logicalBody = logicalBody,
+            credential = credential,
+            device = device,
         )
     }
 
@@ -81,6 +62,7 @@ internal class KugouCloudReadAuthenticatedPolicy(
         if (request.purpose != CLOUD_READ_AUTHENTICATED_PURPOSE) reject("Cloud-R purpose mismatch.")
         if (request.method != "POST") reject("Cloud-R accepts only POST.")
         if (request.query.isNotEmpty()) reject("Cloud-R logical request must not contain query parameters.")
+        if (request.binaryBody != null) reject("Cloud-R logical request must not contain a binary body.")
         val endpoint = request.endpoint.toHttpUrlOrNull() ?: reject("Cloud-R endpoint is invalid.")
         if (endpoint.scheme != "https" || endpoint.host != CLOUD_READ_HOST || endpoint.port != 443 ||
             endpoint.encodedPath != CLOUD_READ_PATH || endpoint.querySize != 0 || endpoint.fragment != null ||
@@ -98,6 +80,69 @@ internal class KugouCloudReadAuthenticatedPolicy(
         if (pageSize !in 1..100) reject("Cloud-R pagesize is outside the accepted bound.")
         if (getKmr != 1) reject("Cloud-R getkmr must equal 1.")
         return body
+    }
+}
+
+internal enum class KugouCloudEncryptedOperation(
+    val url: String,
+    val automaticReplayAllowed: Boolean,
+) {
+    CloudRead(CLOUD_READ_URL, true),
+    AddFiles("https://mcloudservice.kugou.com/v1/add_files", false),
+    Delete("https://mcloudservice.kugou.com/v1/del_files", false),
+}
+
+/** Shared, closed Cloud AES + RSAES-PKCS1-v1_5 wire mechanics. */
+internal class KugouCloudEncryptedWireFactory(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+    private val seedProvider: () -> String = SecureRandom().let { random ->
+        { randomLowercaseLetters(random, CLOUD_AES_SEED_LENGTH) }
+    },
+) {
+    fun prepare(
+        operation: KugouCloudEncryptedOperation,
+        logicalBody: String,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest {
+        if (credential.accountIdentity.provider != AccountProvider.KUGOU) reject("Cloud authenticated wire requires a KuGou credential.")
+        val uid = credential.accountIdentity.nativeUserId.toLongOrNull()
+            ?: reject("Cloud authenticated userid must use the accepted numeric provider representation.")
+        val seed = seedProvider().also(::requireCloudSeed)
+        val clientTime = clockSeconds().also {
+            if (it < 0L) reject("Cloud clienttime must be non-negative Unix seconds.")
+        }.toString()
+        val proofPlaintext = buildCloudProofPlaintext(seed, uid, credential.token)
+        val proofBytes = standardRsaPkcs1Encrypt(proofPlaintext.toByteArray(StandardCharsets.UTF_8))
+        if (proofBytes.size != STANDARD_RSA_CIPHERTEXT_BYTES) {
+            reject("Cloud PKCS#1 proof did not produce the accepted Standard RSA ciphertext width.")
+        }
+        val encryptedBody = standardCloudAesEncrypt(logicalBody.toByteArray(StandardCharsets.UTF_8), seed)
+        val query = linkedMapOf(
+            "clienttime" to clientTime,
+            "mid" to device.mid,
+            "key" to standardSignParamsKey(KUGOU_APP_ID, KUGOU_CLIENT_VERSION, clientTime),
+            "clientver" to KUGOU_CLIENT_VERSION,
+            "appid" to KUGOU_APP_ID,
+            "p" to proofBytes.hexUpper(),
+        )
+        val providerUrl = operation.url.toHttpUrl().newBuilder().apply {
+            query.forEach { (name, value) -> addQueryParameter(name, value) }
+        }.build()
+        val requestBuilder = Request.Builder()
+            .url(providerUrl)
+            .post(encryptedBody.toRequestBody())
+        if (!operation.automaticReplayAllowed) {
+            requestBuilder.tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+        }
+        return KugouPreparedAuthenticatedRequest(
+            request = requestBuilder.build(),
+            responseBodyTransformer = { response ->
+                response.bodyBytes
+                    ?.let { standardCloudAesDecrypt(it, seed) }
+                    ?.let { String(it, StandardCharsets.UTF_8) }
+            },
+        )
     }
 }
 
