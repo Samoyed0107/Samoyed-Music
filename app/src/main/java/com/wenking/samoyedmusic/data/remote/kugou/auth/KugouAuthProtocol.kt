@@ -82,7 +82,7 @@ class JcaKugouAuthCrypto(
     ): KugouEncryptedLoginPayload {
         val tempKey = loginTempKeyProvider().also(::requireLoginTempKey)
         val (key, iv) = loginAesMaterial(tempKey)
-        val params = aesCbc(plaintextJson.toByteArray(StandardCharsets.UTF_8), key, iv).hexLower()
+        val params = aesCbcEncrypt(plaintextJson.toByteArray(StandardCharsets.UTF_8), key, iv).hexLower()
         val pkJson = gson.toJson(
             linkedMapOf<String, Any>(
                 "clienttime_ms" to clientTimeMillis,
@@ -103,7 +103,7 @@ class JcaKugouAuthCrypto(
     ): KugouEncryptedDeviceRegistration {
         val aesSeed = deviceAesKeyProvider().also(::requireDeviceAesSeed)
         val (deviceKey, deviceIv) = playlistAesMaterial(aesSeed)
-        val body = aesCbc(plaintextJson.toByteArray(StandardCharsets.UTF_8), deviceKey, deviceIv).base64()
+        val body = aesCbcEncrypt(plaintextJson.toByteArray(StandardCharsets.UTF_8), deviceKey, deviceIv).base64()
         val pJson = gson.toJson(
             linkedMapOf<String, Any>(
                 "aes" to aesSeed,
@@ -113,7 +113,7 @@ class JcaKugouAuthCrypto(
         )
         return KugouEncryptedDeviceRegistration(
             body = body,
-            p = rsaPkcs1(pJson.toByteArray(StandardCharsets.UTF_8)).hexLower(),
+            p = rsaPkcs1Encrypt(pJson.toByteArray(StandardCharsets.UTF_8), publicKey).hexLower(),
             responseDecryptToken = aesSeed,
         )
     }
@@ -133,23 +133,6 @@ class JcaKugouAuthCrypto(
         val (key, iv) = playlistAesMaterial(responseDecryptToken)
         String(aesCbcDecrypt(ciphertext, key, iv), StandardCharsets.UTF_8)
     }.getOrNull()
-
-    private fun aesCbc(input: ByteArray, key: ByteArray, iv: ByteArray): ByteArray =
-        Cipher.getInstance("AES/CBC/PKCS5Padding").run {
-            init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
-            doFinal(input)
-        }
-
-    private fun aesCbcDecrypt(input: ByteArray, key: ByteArray, iv: ByteArray): ByteArray =
-        Cipher.getInstance("AES/CBC/PKCS5Padding").run {
-            init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
-            doFinal(input)
-        }
-
-    private fun rsaPkcs1(input: ByteArray): ByteArray = Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
-        init(Cipher.ENCRYPT_MODE, publicKey)
-        doFinal(input)
-    }
 
     private fun rsaNoPadding(input: ByteArray): ByteArray = rawRsaNoPaddingProof(input, publicKey)
 
@@ -171,6 +154,39 @@ internal fun standardSignParamsKey(
 
 internal fun standardRawRsaNoPaddingProof(input: ByteArray): ByteArray =
     rawRsaNoPaddingProof(input, standardRsaPublicKey())
+
+internal fun standardRsaPkcs1Encrypt(input: ByteArray): ByteArray =
+    rsaPkcs1Encrypt(input, standardRsaPublicKey())
+
+internal fun standardCloudAesEncrypt(input: ByteArray, seed: String): ByteArray {
+    requireCloudAesSeed(seed)
+    val (key, iv) = playlistAesMaterial(seed)
+    return aesCbcEncrypt(input, key, iv)
+}
+
+internal fun standardCloudAesDecrypt(input: ByteArray, seed: String): ByteArray? = runCatching {
+    requireCloudAesSeed(seed)
+    val (key, iv) = playlistAesMaterial(seed)
+    aesCbcDecrypt(input, key, iv)
+}.getOrNull()
+
+private fun rsaPkcs1Encrypt(input: ByteArray, publicKey: PublicKey): ByteArray =
+    Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
+        init(Cipher.ENCRYPT_MODE, publicKey)
+        doFinal(input)
+    }
+
+private fun aesCbcEncrypt(input: ByteArray, key: ByteArray, iv: ByteArray): ByteArray =
+    Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+        init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        doFinal(input)
+    }
+
+private fun aesCbcDecrypt(input: ByteArray, key: ByteArray, iv: ByteArray): ByteArray =
+    Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+        init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        doFinal(input)
+    }
 
 private fun rawRsaNoPaddingProof(input: ByteArray, publicKey: PublicKey): ByteArray {
     val rsaKey = publicKey as RSAPublicKey
@@ -216,6 +232,10 @@ private fun requireLoginTempKey(value: String) {
 
 private fun requireDeviceAesSeed(value: String) {
     require(value.length == 6 && value.all { it in 'a'..'z' || it in '0'..'9' })
+}
+
+private fun requireCloudAesSeed(value: String) {
+    require(value.length == 6 && value.all { it in 'a'..'z' }) { "Cloud AES seed must be six lowercase letters." }
 }
 
 private fun randomLowercaseAlphaNumeric(random: SecureRandom, length: Int): String {

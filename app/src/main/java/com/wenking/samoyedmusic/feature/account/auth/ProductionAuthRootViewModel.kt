@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
+import com.wenking.samoyedmusic.data.remote.kugou.auth.productionAuthenticatedRequestPolicies
 import com.wenking.samoyedmusic.feature.account.login.ProductionAuthLoginOperations
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
@@ -28,6 +29,7 @@ class ProductionAuthRootViewModel(application: Application) : AndroidViewModel(a
     private val gateway = KugouAuthProviderGateway(
         requestFactory = KugouAuthRequestFactory(crypto),
         crypto = crypto,
+        authenticatedRequestPolicies = productionAuthenticatedRequestPolicies(),
     )
     private val controller = ProductionAuthController(
         installIdentityOwner = installIdentityOwner,

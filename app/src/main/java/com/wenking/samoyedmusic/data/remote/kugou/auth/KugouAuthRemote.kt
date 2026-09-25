@@ -199,7 +199,15 @@ class KugouAuthProviderGateway(
                 statusCode = 501,
                 body = "No accepted authenticated request policy is configured for ${request.purpose.value}.",
             )
-        val providerRequest = policy.prepare(request, credential, device)
+        val prepared = try {
+            policy.prepare(request, credential, device)
+        } catch (error: UnacceptedAuthProviderWireException) {
+            return@AuthenticatedRequestExecutor AuthenticatedResponse(
+                statusCode = 400,
+                body = error.message ?: "Authenticated request rejected by provider policy.",
+            )
+        }
+        val providerRequest = prepared.request
         if (!providerRequest.url.isHttps) {
             return@AuthenticatedRequestExecutor AuthenticatedResponse(
                 statusCode = 400,
@@ -207,13 +215,18 @@ class KugouAuthProviderGateway(
             )
         }
         when (val result = transport.execute(providerRequest)) {
-            is AuthGatewayResult.Success -> AuthenticatedResponse(
-                statusCode = result.value.statusCode,
-                body = result.value.body,
-                safeProviderHeaders = result.value.headers
-                    .filterKeys(SAFE_PROVIDER_RESPONSE_HEADER_NAMES::contains)
-                    .filterValues(String::isNotBlank),
-            )
+            is AuthGatewayResult.Success -> {
+                val transformedBody = runCatching {
+                    prepared.responseBodyTransformer(result.value)
+                }.getOrNull().orEmpty()
+                AuthenticatedResponse(
+                    statusCode = result.value.statusCode,
+                    body = transformedBody,
+                    safeProviderHeaders = result.value.headers
+                        .filterKeys(SAFE_PROVIDER_RESPONSE_HEADER_NAMES::contains)
+                        .filterValues(String::isNotBlank),
+                )
+            }
             is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
         }
     }
@@ -406,12 +419,17 @@ class KugouAuthResponseParser(
     }.getOrNull()
 }
 
+data class KugouPreparedAuthenticatedRequest(
+    val request: Request,
+    val responseBodyTransformer: (KugouAuthHttpResponse) -> String? = { response -> response.body },
+)
+
 fun interface KugouAuthenticatedRequestPolicy {
     fun prepare(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
-    ): Request
+    ): KugouPreparedAuthenticatedRequest
 }
 
 private fun JsonObject.objectOrNull(name: String): JsonObject? =

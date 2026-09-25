@@ -162,12 +162,14 @@ class KugouAuthGatewayTest {
             authenticatedRequestPolicies = mapOf(
                 purpose to KugouAuthenticatedRequestPolicy { request, credential, requestDevice ->
                     capturedTokens += credential.token
-                    Request.Builder()
-                        .url(request.endpoint)
-                        .post((request.body ?: "").toRequestBody())
-                        .header("mid", requestDevice.mid)
-                        .header("Authorization", "Bearer ${credential.token}")
-                        .build()
+                    KugouPreparedAuthenticatedRequest(
+                        Request.Builder()
+                            .url(request.endpoint)
+                            .post((request.body ?: "").toRequestBody())
+                            .header("mid", requestDevice.mid)
+                            .header("Authorization", "Bearer ${credential.token}")
+                            .build(),
+                    )
                 },
             ),
         )
