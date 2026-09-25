@@ -57,7 +57,8 @@ class Wave2SemanticIntegrationTest {
             )
         }
         assertEquals(1, Regex("val listeningRankState = remember \\{ Stage1ListeningRankState\\(\\) }").findAll(nav).count())
-        assertEquals(1, Regex("val cloudLibrary = remember \\{ defaultStage1CloudLibraryState\\(localTracks\\) }").findAll(nav).count())
+        assertTrue(nav.contains("cloudReadState: CloudReadState"))
+        assertFalse(nav.contains("defaultStage1CloudLibraryState"))
         assertEquals(1, Regex("val recentPlaybackStateOwner = remember\\(context\\.applicationContext\\)").findAll(nav).count())
         assertTrue(nav.contains("RecentPlaybackStateOwner(ProductionPlaybackHistoryRepositoryProvider.get(context.applicationContext))"))
         assertTrue(nav.contains("projection = recentProjection"))

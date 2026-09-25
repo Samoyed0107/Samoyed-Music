@@ -73,7 +73,9 @@ import com.wenking.samoyedmusic.feature.account.session.authenticatedAccountIden
 import com.wenking.samoyedmusic.feature.cloud.CloudSearchScreen
 import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerScreen
 import com.wenking.samoyedmusic.feature.cloud.PrivateMusicCloudScreen
-import com.wenking.samoyedmusic.feature.cloud.defaultStage1CloudLibraryState
+import com.wenking.samoyedmusic.feature.cloud.Stage1CloudLibraryState
+import com.wenking.samoyedmusic.feature.cloud.cloudMembershipCount
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.comments.CommentSortMode
 import com.wenking.samoyedmusic.feature.comments.CommentsEligibility
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsOverlay
@@ -175,6 +177,8 @@ fun KcpNavHost(
     searchHistoryStateOwner: SearchHistoryStateOwner,
     accountSessionState: AccountSessionState,
     authState: ProductionAuthState,
+    cloudReadState: CloudReadState,
+    onCloudRefresh: () -> Unit,
     productionLoginStateOwner: ProductionLoginStateOwner,
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
@@ -305,12 +309,12 @@ fun KcpNavHost(
     }
     val remotePlaylistArtworkHints = remember { mutableStateMapOf<String, String>() }
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
-    val cloudLibrary = remember { defaultStage1CloudLibraryState(localTracks) }
+    val cloudUploadPickerState = remember { Stage1CloudLibraryState(emptyList()) }
     val myMusicSummary = MyMusicSummaryProjection(
         favoriteSongCount = favoriteState.favoriteSongs.size,
         recentSongCount = recentPlaybackStateOwner.recentSongCount,
         localTrackCount = localTracks.size,
-        cloudUploadedCount = cloudLibrary.uploadedMembership.size,
+        cloudUploadedCount = cloudMembershipCount(cloudReadState),
     )
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
         onSongActionRequest(
@@ -943,7 +947,7 @@ fun KcpNavHost(
         composable(AppDestination.PrivateMusicCloud.route) {
             PrivateMusicCloudScreen(
                 sessionState = accountSessionState,
-                state = cloudLibrary,
+                state = cloudReadState,
                 localTracks = localTracks,
                 playerState = playerState,
                 onLogin = {
@@ -951,12 +955,13 @@ fun KcpNavHost(
                 },
                 onBack = navController::navigateUp,
                 onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
+                onRetry = onCloudRefresh,
                 onUpload = {
-                    cloudLibrary.openUploadPicker(localTracks, preselectAllEligible = false)
+                    cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = false)
                     navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
                 },
                 onUploadAll = {
-                    cloudLibrary.openUploadPicker(localTracks, preselectAllEligible = true)
+                    cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = true)
                     navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
                 },
                 onPlayQueue = onCloudPlayQueue,
@@ -971,7 +976,7 @@ fun KcpNavHost(
         composable(AppDestination.PrivateMusicCloudSearch.route) {
             CloudSearchScreen(
                 sessionState = accountSessionState,
-                state = cloudLibrary,
+                state = cloudReadState,
                 localTracks = localTracks,
                 playerState = playerState,
                 onLogin = {
@@ -986,7 +991,7 @@ fun KcpNavHost(
         composable(AppDestination.PrivateMusicCloudUpload.route) {
             CloudUploadPickerScreen(
                 sessionState = accountSessionState,
-                state = cloudLibrary,
+                pickerStateOwner = cloudUploadPickerState,
                 onLogin = {
                     onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                 },

@@ -14,14 +14,23 @@ class CloudArchitectureContractTest {
     }
 
     @Test
-    fun cloudHasOnePresentationOwnerAndConsumesExistingRootOwnersThroughCallbacks() {
+    fun cloudReadUsesProductionOwnerAndNoStage1OrLocalMembershipAuthority() {
         val all = productionSources.values.joinToString("\n")
         val nav = source("KcpNavHost.kt")
+        val app = source("SamoyedMusicApp.kt")
         val screens = source("CloudScreens.kt")
 
-        assertEquals(1, Regex("class Stage1CloudLibraryState\\(").findAll(all).count())
-        assertEquals(1, Regex("remember \\{ defaultStage1CloudLibraryState\\(localTracks\\) }").findAll(nav).count())
+        assertTrue(all.contains("class CloudReadStateOwner("))
+        assertTrue(app.contains("CloudReadStateOwner.productionFactory"))
+        assertTrue(app.contains("authRootViewModel.authenticatedRequestContext"))
+        assertTrue(app.contains("cloudReadStateOwner.refreshAuthBinding()"))
+        assertTrue(app.contains("cloudReadStateOwner.refresh()"))
+        assertTrue(nav.contains("cloudReadState: CloudReadState"))
+        assertFalse(nav.contains("defaultStage1CloudLibraryState(localTracks)"))
+        assertFalse(nav.contains("Stage1CloudDemoData"))
         assertTrue(nav.contains("val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)"))
+        assertFalse(screens.contains("state: Stage1CloudLibraryState"))
+        assertTrue(screens.contains("state: CloudReadState"))
         assertFalse(source("CloudModels.kt").contains("LocalImportRepository"))
         assertFalse(source("CloudModels.kt").contains("LocalLibraryProjectionOwner"))
         assertFalse(screens.contains("LocalImportRepository"))
@@ -38,28 +47,32 @@ class CloudArchitectureContractTest {
     }
 
     @Test
-    fun routesAreDedicatedAndUploadButtonsShareOnePickerImplementation() {
+    fun uploadPickerRouteRemainsButReadSurfaceCannotFabricateUploadSuccess() {
         val nav = source("KcpNavHost.kt")
         val destinations = source("AppDestination.kt")
+        val screens = source("CloudScreens.kt")
 
         assertTrue(destinations.contains("my/cloud/search"))
         assertTrue(destinations.contains("my/cloud/upload"))
-        assertEquals(2, Regex("cloudLibrary.openUploadPicker\\(localTracks, preselectAllEligible = ").findAll(nav).count())
-        assertTrue(nav.contains("preselectAllEligible = false"))
-        assertTrue(nav.contains("preselectAllEligible = true"))
         assertEquals(1, Regex("CloudUploadPickerScreen\\(").findAll(nav).count())
+        assertEquals(2, Regex("cloudUploadPickerState\\.openUploadPicker\\(").findAll(nav).count())
+        assertFalse(nav.contains("cloudReadState.openUploadPicker"))
+        assertFalse(screens.contains("state.confirmUpload()"))
+        assertTrue(screens.contains("上传功能暂不可用"))
     }
 
     @Test
-    fun productionCloudUiUsesProductDisclosureAndNoDeveloperFakeOrBackendClaims() {
+    fun productionCloudUiRemovesDemoCapacityAndUsesProviderMembershipTruth() {
         val screens = source("CloudScreens.kt")
         val models = source("CloudModels.kt")
 
-        assertTrue(screens.contains("演示数据"))
-        assertTrue(screens.contains("cloudDemoDisclosure"))
-        assertTrue(screens.contains("本次新增"))
-        assertTrue(screens.contains("云盘当前共"))
-        assertTrue(models.contains("演示模式"))
+        assertFalse(screens.contains("CloudCapacityCard"))
+        assertFalse(screens.contains("state.capacity"))
+        assertFalse(screens.contains("60 GB"))
+        assertTrue(screens.contains("容量信息暂不可用"))
+        assertTrue(screens.contains("item.membershipId"))
+        assertTrue(screens.contains("item.canonicalSong"))
+        assertTrue(screens.contains("cloudProviderDisplayName(item)"))
         assertFalse(screens.contains("Fake"))
         assertFalse(screens.contains("Mock"))
         assertFalse(models.contains("endpoint"))
@@ -70,15 +83,19 @@ class CloudArchitectureContractTest {
     }
 
     @Test
-    fun accountLoadingEmptyErrorAndLoggedOutAreSeparateUiBranches() {
+    fun cloudReadStateVariantsRemainSeparateAndRefreshUsesOwnerCallback() {
         val screens = source("CloudScreens.kt")
 
-        assertTrue(screens.contains("AccountSessionState.LoggedOut"))
-        assertTrue(screens.contains("CloudContentPresentation.Loading"))
-        assertTrue(screens.contains("CloudContentPresentation.Empty"))
-        assertTrue(screens.contains("CloudContentPresentation.Error"))
+        assertTrue(screens.contains("CloudReadState.LoginRequired"))
+        assertTrue(screens.contains("CloudReadState.Loading"))
+        assertTrue(screens.contains("is CloudReadState.Content"))
+        assertTrue(screens.contains("is CloudReadState.Empty"))
+        assertTrue(screens.contains("is CloudReadState.Error"))
+        assertTrue(screens.contains("is CloudReadState.RiskVerificationRequired"))
+        assertTrue(screens.contains("is CloudReadState.ReAuthRequired"))
         assertTrue(screens.contains("CloudLoggedOutGate"))
         assertTrue(screens.contains("AccountCapabilityGate"))
+        assertTrue(screens.contains("onRetry"))
     }
 
     private fun source(fileName: String): String = productionSources

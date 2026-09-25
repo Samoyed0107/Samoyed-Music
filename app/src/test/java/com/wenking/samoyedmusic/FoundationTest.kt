@@ -87,13 +87,13 @@ class FoundationTest {
         val external = defaultStage1ExternalLocalLibraryState()
         val downloads = defaultStage1DownloadLibraryState()
         val localTracks = derivedLocalTracks(external.externalTracks, downloads.downloadedTracks)
-        val cloud = defaultStage1CloudLibraryState(localTracks)
+        val providerCloudMembershipCount = 3
         val recentHistory = defaultStage1RecentPlaybackHistoryState()
         val projection = MyMusicSummaryProjection(
             favoriteSongCount = favorites.favoriteSongs.size,
             recentSongCount = recentHistory.entries.size,
             localTrackCount = localTracks.size,
-            cloudUploadedCount = cloud.uploadedMembership.size,
+            cloudUploadedCount = providerCloudMembershipCount,
         )
         val entries = projection.entries
 
@@ -113,7 +113,7 @@ class FoundationTest {
             entries.single { it.source == MyMusicSource.DeviceLocalMedia }.countLabel,
         )
         assertEquals(
-            "${cloud.uploadedMembership.size}首",
+            "${providerCloudMembershipCount}首",
             entries.single { it.source == MyMusicSource.AccountPrivateCloud }.countLabel,
         )
     }

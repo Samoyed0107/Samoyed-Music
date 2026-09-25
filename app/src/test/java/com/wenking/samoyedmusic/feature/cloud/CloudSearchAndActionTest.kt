@@ -4,6 +4,13 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadSnapshot
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.library.MyCapability
 import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
 import com.wenking.samoyedmusic.feature.library.resolveMyCapability
@@ -32,21 +39,36 @@ class CloudSearchAndActionTest {
     }
 
     @Test
-    fun dedicatedSearchScopesNeverLeakLocalCandidateStatusIntoUploadedResults() {
-        val uploaded = song("uploaded", "Shared title")
-        val local = local("local", "Shared title", LocalBackingFileAvailability.Missing)
-        val state = Stage1CloudLibraryState(
-            listOf(CloudSongMembership("cloud-seed:uploaded", uploaded, null)),
+    fun cloudSearchUsesOnlyProviderBackedMetadataAndPreservesIdentitylessRows() {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "u")
+        val canonical = song("uploaded", "Shared title")
+        val identityless = CloudProviderItem(
+            membershipId = CloudMembershipId(identity, "kv-file"),
+            canonicalSong = null,
+            providerHash = "SHOULD-NOT-BE-SEARCHED",
+            providerStandardHash = null,
+            audioId = "12345",
+            albumAudioId = null,
+            rawFlag = "Shared raw flag",
+            sizeBytes = null,
+            fileName = "Shared recording.m4a",
+        )
+        val canonicalItem = identityless.copy(
+            membershipId = CloudMembershipId(identity, "kv-song"),
+            canonicalSong = canonical,
+            providerHash = null,
+            audioId = null,
+            rawFlag = null,
+            fileName = null,
+        )
+        val state = CloudReadState.Content(
+            CloudReadSnapshot(identity, SessionGeneration(2), 2, listOf(identityless, canonicalItem)),
         )
 
-        val cloudResults = cloudSearchResults("Shared", CloudSearchScope.UploadedCloud, state, listOf(local))
-        val localResults = cloudSearchResults("Shared", CloudSearchScope.LocalBackupCandidates, state, listOf(local))
-
-        assertEquals(listOf(uploaded.id), cloudResults.map { it.song.id })
-        assertTrue(cloudResults.all { it.isUploadedCloudResult && it.candidateStatus == null })
-        assertEquals(listOf(local.asPlaybackSong().id), localResults.map { it.song.id })
-        assertEquals(CloudUploadCandidateStatus.MissingFile, localResults.single().candidateStatus)
-        assertFalse(localResults.single().isUploadedCloudResult)
+        assertEquals(listOf("kv-file", "kv-song"), cloudReadSearchResults("Shared", state).map { it.membershipId.providerKvId })
+        assertTrue(cloudReadSearchResults("SHOULD-NOT-BE-SEARCHED", state).isEmpty())
+        assertTrue(cloudReadSearchResults("12345", state).isEmpty())
+        assertTrue(cloudReadSearchResults("raw flag", state).isEmpty())
     }
 
     @Test

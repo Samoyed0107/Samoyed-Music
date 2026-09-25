@@ -46,6 +46,7 @@ import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionController
@@ -241,6 +242,21 @@ fun SamoyedMusicApp(
     }
     val authState = authRootViewModel.authState
     val accountSessionState = authState.toAccountSessionState()
+    val authenticatedRequestContext = authRootViewModel.authenticatedRequestContext
+    val cloudReadStateOwner: CloudReadStateOwner = viewModel(
+        factory = remember(authRootViewModel) {
+            CloudReadStateOwner.productionFactory {
+                authRootViewModel.authenticatedRequestContext
+            }
+        },
+    )
+    LaunchedEffect(
+        authenticatedRequestContext?.accountIdentity,
+        authenticatedRequestContext?.sessionGeneration,
+    ) {
+        cloudReadStateOwner.refreshAuthBinding()
+        if (authenticatedRequestContext != null) cloudReadStateOwner.refresh()
+    }
     var wasAuthenticated by remember(authRootViewModel) {
         mutableStateOf(authState is ProductionAuthState.LoggedIn)
     }
@@ -351,6 +367,8 @@ fun SamoyedMusicApp(
                     searchHistoryStateOwner = searchHistoryStateOwner,
                     accountSessionState = accountSessionState,
                     authState = authState,
+                    cloudReadState = cloudReadStateOwner.state,
+                    onCloudRefresh = cloudReadStateOwner::refresh,
                     productionLoginStateOwner = authRootViewModel.loginStateOwner,
                     playerState = playerState,
                     lyricsState = lyricsState,

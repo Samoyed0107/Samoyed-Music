@@ -530,6 +530,8 @@ class DownloadedVideoGraphBehaviorTest {
             searchHistoryStateOwner = searchHistory,
             accountSessionState = AccountSessionState.LoggedOut,
             authState = ProductionAuthState.LoggedOut,
+            cloudReadState = com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState.LoginRequired,
+            onCloudRefresh = {},
             productionLoginStateOwner = loginOwner,
             playerState = playerState,
             lyricsState = PlayerLyricsLoadState.Idle,

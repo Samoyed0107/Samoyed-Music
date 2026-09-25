@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
@@ -97,5 +98,17 @@ class CloudReadStateOwner(
             current.sessionGeneration == sessionGeneration &&
             boundIdentity == accountIdentity &&
             boundSession == sessionGeneration
+    }
+
+    companion object {
+        fun productionFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(CloudReadStateOwner::class.java))
+                return CloudReadStateOwner(currentContext = currentContext) as T
+            }
+        }
     }
 }

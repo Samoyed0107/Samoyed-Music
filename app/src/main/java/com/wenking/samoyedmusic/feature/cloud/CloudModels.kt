@@ -13,6 +13,8 @@ import com.wenking.samoyedmusic.feature.localmusic.LocalCloudUploadRestriction
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadTrack
 import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
 import com.wenking.samoyedmusic.feature.localmusic.sourceAwareAssetId
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 
 const val cloudDemoDisclosure = "演示模式"
 const val cloudCapacityDisclosure = "演示数据"
@@ -23,6 +25,33 @@ enum class CloudContentPresentation {
     Content,
     Empty,
     Error,
+}
+
+fun cloudReadItems(state: CloudReadState): List<CloudProviderItem> =
+    (state as? CloudReadState.Content)?.snapshot?.orderedItems.orEmpty()
+
+fun cloudMembershipCount(state: CloudReadState): Int? {
+    val providerTotal = when (state) {
+        is CloudReadState.Content -> state.snapshot.providerTotal
+        is CloudReadState.Empty -> state.snapshot.providerTotal
+        else -> return null
+    }
+    return providerTotal.takeIf { it <= Int.MAX_VALUE.toLong() }?.toInt()
+}
+
+fun cloudProviderDisplayName(item: CloudProviderItem): String =
+    item.canonicalSong?.title?.takeIf(String::isNotBlank)
+        ?: item.fileName?.takeIf(String::isNotBlank)
+        ?: ""
+
+fun cloudReadSearchResults(query: String, state: CloudReadState): List<CloudProviderItem> {
+    val normalized = query.trim()
+    if (normalized.isEmpty()) return emptyList()
+    return cloudReadItems(state).filter { item ->
+        val song = item.canonicalSong
+        listOfNotNull(item.fileName, song?.title, song?.artist, song?.album)
+            .any { metadata -> metadata.contains(normalized, ignoreCase = true) }
+    }
 }
 
 data class CloudSongMembership(

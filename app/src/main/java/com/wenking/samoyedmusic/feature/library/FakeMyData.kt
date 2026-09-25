@@ -36,13 +36,13 @@ data class MyMusicSummaryProjection(
     val favoriteSongCount: Int,
     val recentSongCount: Int,
     val localTrackCount: Int,
-    val cloudUploadedCount: Int,
+    val cloudUploadedCount: Int?,
 ) {
     init {
         require(favoriteSongCount >= 0)
         require(recentSongCount >= 0)
         require(localTrackCount >= 0)
-        require(cloudUploadedCount >= 0)
+        require(cloudUploadedCount == null || cloudUploadedCount >= 0)
     }
 
     val entries: List<MyMusicEntry> = listOf(
@@ -70,7 +70,7 @@ data class MyMusicSummaryProjection(
         MyMusicEntry(
             id = "cloud",
             title = "云盘",
-            countLabel = "${cloudUploadedCount}首",
+            countLabel = cloudUploadedCount?.let { "${it}首" } ?: "—",
             source = MyMusicSource.AccountPrivateCloud,
             artworkStyle = MyArtworkStyle.Sky,
         ),
