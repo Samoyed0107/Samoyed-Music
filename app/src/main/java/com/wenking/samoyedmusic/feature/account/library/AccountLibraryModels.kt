@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.account.library
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistTrackPresentation
 
 enum class AccountPlaylistRelationship {
     Owned,
@@ -28,6 +29,7 @@ data class AccountPlaylistMembership(
     val canonicalPlaylist: RemoteCatalogRef?,
     val relationship: AccountPlaylistRelationship,
     val providerType: Int?,
+    val providerListVersion: Int?,
     val title: String,
     val description: String?,
     val artworkUrl: String?,
@@ -65,12 +67,13 @@ data class AccountLibrarySnapshot(
 data class AccountPlaylistTrackMembership(
     val canonicalSong: RemoteCatalogRef,
     val providerFileId: String?,
-    val listSort: Long?,
+    val providerFsort: Double?,
     val collectTime: Long?,
     val providerPosition: Int,
 ) {
     init {
         require(providerPosition >= 0)
+        require(providerFsort == null || providerFsort.isFinite())
     }
 }
 
@@ -81,6 +84,9 @@ data class AccountPlaylistTrackSnapshot(
     val unresolvedRowCount: Int,
     val items: List<AccountPlaylistTrackMembership>,
     val listName: String? = null,
+    val presentations: List<AccountPlaylistTrackPresentation> = items.map { membership ->
+        AccountPlaylistTrackPresentation(membership, null)
+    },
 ) {
     init {
         require(providerListId.isNotBlank())
@@ -88,6 +94,8 @@ data class AccountPlaylistTrackSnapshot(
         require(rawRowCount >= 0)
         require(unresolvedRowCount >= 0)
         require(unresolvedRowCount <= rawRowCount)
+        require(presentations.size == items.size)
+        require(presentations.map { it.membership } == items)
     }
 }
 

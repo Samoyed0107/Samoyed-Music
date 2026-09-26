@@ -72,6 +72,7 @@ class PlaylistRouteAuthorityTest {
             canonicalPlaylist = null,
             relationship = AccountPlaylistRelationship.Owned,
             providerType = null,
+            providerListVersion = null,
             title = "Account playlist",
             description = null,
             artworkUrl = null,

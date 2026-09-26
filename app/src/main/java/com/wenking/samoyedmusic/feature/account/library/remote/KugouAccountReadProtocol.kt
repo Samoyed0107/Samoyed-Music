@@ -28,24 +28,21 @@ internal class KugouAccountReadRequestFactory(
         )
     }
 
-    fun membership(providerListId: String, page: Int, pageSize: Int): AuthenticatedRequest {
+    fun membership(providerListId: String, page: Int, pageSize: Int, snap: String? = null): AuthenticatedRequest {
         require(providerListId.isNotBlank())
         requirePage(page, pageSize)
         return AuthenticatedRequest(
             purpose = ACCOUNT_READ_PURPOSE,
-            endpoint = "/cloudlist.service/v4/get_list_all_file",
+            endpoint = "/cloudlist.service/v5/get_list_all_file",
             method = "POST",
             query = mapOf("plat" to "1"),
             body = gson.toJson(
                 JsonObject().apply {
                     addProperty("listid", providerListId)
-                    addProperty("area_code", 1)
-                    addProperty("show_relate_goods", 0)
                     addProperty("pagesize", pageSize)
-                    addProperty("allplatform", 1)
-                    addProperty("show_cover", 1)
                     addProperty("type", 0)
                     addProperty("page", page)
+                    snap?.let { addProperty("snap", it) }
                 },
             ),
         )

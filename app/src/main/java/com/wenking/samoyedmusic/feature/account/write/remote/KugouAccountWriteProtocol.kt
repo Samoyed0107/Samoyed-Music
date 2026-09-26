@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteSongProvenance
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 
@@ -18,6 +19,17 @@ internal val ACCOUNT_WRITE_ADD_LIST_PURPOSE = AuthenticatedRequestPurpose("accou
 internal val ACCOUNT_WRITE_DELETE_LIST_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-delete-list")
 internal val ACCOUNT_WRITE_ADD_SONGS_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-add-songs")
 internal val ACCOUNT_WRITE_DELETE_SONGS_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs")
+
+internal data class AccountWriteDestinationContext(
+    val providerListId: String,
+    val providerListVersion: Int,
+    val providerType: Int,
+) {
+    init {
+        require(providerListId.isNotBlank())
+        require(providerListVersion >= 0)
+    }
+}
 
 internal class KugouAccountWriteRequestFactory(
     private val gson: Gson = Gson(),
@@ -50,44 +62,58 @@ internal class KugouAccountWriteRequestFactory(
 
     fun unsavePlaylist(providerListId: String): AuthenticatedRequest = deleteList(providerListId, type = 1)
 
-    fun addSong(providerListId: String, song: AccountWriteSong): AuthenticatedRequest {
-        require(providerListId.isNotBlank())
+    fun addSong(
+        destination: AccountWriteDestinationContext,
+        song: AccountWriteSong,
+        providerFsort: Double,
+    ): AuthenticatedRequest {
+        require(providerFsort.isFinite())
+        val timelen = requireNotNull(song.timelenMs) { "ACCOUNT-W add_song requires provider timelen." }
+        val size = requireNotNull(song.sizeBytes) { "ACCOUNT-W add_song requires provider size." }
+        val rawBitrate = requireNotNull(song.providerBitrate) { "ACCOUNT-W add_song requires provider bitrate." }
         val data = JsonArray().apply {
             add(JsonObject().apply {
                 addProperty("name", song.name)
                 addProperty("hash", song.providerHash)
                 addProperty("mixsongid", song.canonicalSong.nativeId)
+                addProperty("timelen", timelen)
+                addProperty("size", size)
+                addProperty("fsort", providerFsort)
+                addProperty("bitrate", normalizeAccountAddBitrate(rawBitrate))
             })
         }
         return AuthenticatedRequest(
             purpose = ACCOUNT_WRITE_ADD_SONGS_PURPOSE,
-            endpoint = "/cloudlist.service/v6/add_song",
+            endpoint = "/cloudlist.service/v7/add_song",
             method = "POST",
             body = gson.toJson(JsonObject().apply {
-                addProperty("listid", providerListId)
-                addProperty("list_ver", 0)
-                addProperty("type", 0)
+                addProperty("listid", destination.providerListId)
+                addProperty("list_ver", destination.providerListVersion)
+                addProperty("type", destination.providerType)
+                addProperty("mode", 1)
                 addProperty("slow_upload", 1)
-                addProperty("scene", "false;null")
+                addProperty("scene", deriveAccountAddScene(song.provenance))
                 add("data", data)
             }),
         )
     }
 
-    fun deleteSong(providerListId: String, providerFileId: String): AuthenticatedRequest {
-        require(providerListId.isNotBlank())
-        require(providerFileId.isNotBlank())
+    fun deleteSongs(destination: AccountWriteDestinationContext, providerFileIds: List<String>): AuthenticatedRequest {
+        require(providerFileIds.isNotEmpty())
+        require(providerFileIds.all(String::isNotBlank))
         val data = JsonArray().apply {
-            add(JsonObject().apply { addProperty("fileid", providerFileId) })
+            providerFileIds.forEach { providerFileId ->
+                add(JsonObject().apply { addProperty("fileid", providerFileId) })
+            }
         }
         return AuthenticatedRequest(
             purpose = ACCOUNT_WRITE_DELETE_SONGS_PURPOSE,
-            endpoint = "/cloudlist.service/v4/delete_songs",
+            endpoint = "/cloudlist.service/v5/delete_songs",
             method = "POST",
             body = gson.toJson(JsonObject().apply {
-                addProperty("listid", providerListId)
-                addProperty("type", 0)
-                addProperty("list_ver", 0)
+                addProperty("listid", destination.providerListId)
+                addProperty("type", destination.providerType)
+                addProperty("list_ver", destination.providerListVersion)
                 add("data", data)
             }),
         )
@@ -123,6 +149,16 @@ internal class KugouAccountWriteRequestFactory(
             }),
         )
     }
+}
+
+internal fun normalizeAccountAddBitrate(rawBitrate: Int): Int {
+    val normalized = if (rawBitrate > Short.MAX_VALUE.toInt()) rawBitrate / 1_000 else rawBitrate
+    return normalized.takeIf { it in 1..Short.MAX_VALUE.toInt() } ?: 128
+}
+
+internal fun deriveAccountAddScene(provenance: AccountWriteSongProvenance?): String {
+    val source = provenance?.globalCollectionId ?: provenance?.source
+    return "false;${source ?: "null"}"
 }
 
 internal sealed interface KugouWriteResponseResult {

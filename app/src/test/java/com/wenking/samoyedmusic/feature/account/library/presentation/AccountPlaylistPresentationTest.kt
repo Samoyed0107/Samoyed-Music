@@ -141,12 +141,21 @@ class AccountPlaylistPresentationTest {
 
     @Test fun trackPresentationRetainsProviderFileIdBesideRealSong() {
         val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-7")
-        val membership = AccountPlaylistTrackMembership(songRef, "provider-file/7", 4L, 5L, 0)
+        val membership = AccountPlaylistTrackMembership(songRef, "provider-file/7", 4.25, 5L, 0)
         val song = song(songRef)
         val projected = AccountPlaylistTrackPresentation(membership, song)
         assertSame(membership, projected.membership)
         assertSame(song, projected.song)
         assertEquals("provider-file/7", projected.membership.providerFileId)
+        assertEquals(4.25, requireNotNull(projected.membership.providerFsort), 0.0)
+    }
+
+    @Test fun unresolvedTrackPresentationRetainsMembershipOccurrenceWithoutFabricatingSong() {
+        val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-8")
+        val membership = AccountPlaylistTrackMembership(songRef, "provider-file/8", 9.5, null, 3)
+        val projected = AccountPlaylistTrackPresentation(membership, null)
+        assertSame(membership, projected.membership)
+        assertNull(projected.song)
     }
 
     private fun membership(relationship: AccountPlaylistRelationship) = AccountPlaylistMembership(
@@ -154,6 +163,7 @@ class AccountPlaylistPresentationTest {
         canonicalPlaylist = canonical,
         relationship = relationship,
         providerType = 0,
+        providerListVersion = 17,
         title = "Account title",
         description = "Account description",
         artworkUrl = "https://account/art",

@@ -39,10 +39,10 @@ class AccountPlaylistPresentation private constructor(
 
 data class AccountPlaylistTrackPresentation(
     val membership: AccountPlaylistTrackMembership,
-    val song: Song,
+    val song: Song?,
 ) {
     init {
-        require(song.id == membership.canonicalSong.canonicalId())
+        require(song == null || song.id == membership.canonicalSong.canonicalId())
     }
 }
 

@@ -9,12 +9,28 @@ data class AccountWriteSong(
     val canonicalSong: RemoteCatalogRef,
     val providerHash: String,
     val name: String,
+    val timelenMs: Long?,
+    val sizeBytes: Long?,
+    val providerBitrate: Int?,
+    val provenance: AccountWriteSongProvenance? = null,
 ) {
     init {
         require(canonicalSong.provider == RemoteCatalogProvider.Kugou)
         require(canonicalSong.entityKind == RemoteCatalogEntityKind.Song)
         require(providerHash.isNotBlank())
         require(name.isNotBlank())
+        require(timelenMs == null || timelenMs >= 0L)
+        require(sizeBytes == null || sizeBytes >= 0L)
+    }
+}
+
+data class AccountWriteSongProvenance(
+    val globalCollectionId: String? = null,
+    val source: String? = null,
+) {
+    init {
+        require(globalCollectionId == null || globalCollectionId.isNotBlank())
+        require(source == null || source.isNotBlank())
     }
 }
 

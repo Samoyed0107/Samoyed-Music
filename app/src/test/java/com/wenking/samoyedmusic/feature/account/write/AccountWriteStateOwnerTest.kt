@@ -78,9 +78,12 @@ class AccountWriteStateOwnerTest {
     }
 
     private fun song() = AccountWriteSong(
-        RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1"),
-        "hash",
-        "Song",
+        canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1"),
+        providerHash = "hash",
+        name = "Song",
+        timelenMs = 210_000L,
+        sizeBytes = 123_456L,
+        providerBitrate = 320_000,
     )
 
     private fun context(user: String, generation: Long) = AuthenticatedRequestContext(

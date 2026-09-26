@@ -5,6 +5,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteSongProvenance
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
@@ -21,8 +22,9 @@ class KugouAccountWriteProtocolTest {
         val save = factory.savePlaylist(SavePlaylistCommand(playlist("global-9"), "Public List", providerPrivateFlag = 0))
         val delete = factory.deletePlaylist("owned-list")
         val unsave = factory.unsavePlaylist("saved-list")
-        val add = factory.addSong("owned-list", song("song-1", "hash-1"))
-        val remove = factory.deleteSong("owned-list", "file-1")
+        val destination = AccountWriteDestinationContext("owned-list", providerListVersion = 17, providerType = 3)
+        val add = factory.addSong(destination, song("song-1", "hash-1"), providerFsort = 12.5)
+        val remove = factory.deleteSongs(destination, listOf("file-1"))
 
         assertEquals("account-write-cloudlist-add-list", create.purpose.value)
         assertEquals(create.purpose, save.purpose)
@@ -35,9 +37,9 @@ class KugouAccountWriteProtocolTest {
         assertEquals("/cloudlist.service/v3/delete_list", unsave.endpoint)
 
         assertEquals("account-write-cloudlist-add-songs", add.purpose.value)
-        assertEquals("/cloudlist.service/v6/add_song", add.endpoint)
+        assertEquals("/cloudlist.service/v7/add_song", add.endpoint)
         assertEquals("account-write-cloudlist-delete-songs", remove.purpose.value)
-        assertEquals("/cloudlist.service/v4/delete_songs", remove.endpoint)
+        assertEquals("/cloudlist.service/v5/delete_songs", remove.endpoint)
 
         listOf(create, save, delete, unsave, add, remove).forEach { request ->
             assertEquals("POST", request.method)
@@ -80,19 +82,46 @@ class KugouAccountWriteProtocolTest {
         val unsave = json(factory.unsavePlaylist("saved-list").body)
         assertEquals(1, unsave["type"].asInt)
 
-        val add = json(factory.addSong("owned-list", song("song-1", "hash-1")).body)
-        assertEquals(0L, add["list_ver"].asLong)
+        val destination = AccountWriteDestinationContext("owned-list", providerListVersion = 17, providerType = 3)
+        val add = json(factory.addSong(destination, song("song-1", "hash-1"), providerFsort = 12.5).body)
+        assertEquals(17, add["list_ver"].asInt)
+        assertEquals(3, add["type"].asInt)
+        assertEquals(1, add["mode"].asInt)
+        assertEquals(1, add["slow_upload"].asInt)
+        assertEquals("false;null", add["scene"].asString)
         assertEquals(1, add["data"].asJsonArray.size())
         val addItem = add["data"].asJsonArray[0].asJsonObject
-        assertEquals(setOf("name", "hash", "mixsongid"), addItem.keySet())
+        assertEquals(setOf("name", "hash", "mixsongid", "timelen", "size", "fsort", "bitrate"), addItem.keySet())
         assertEquals("song-1", addItem["mixsongid"].asString)
         assertEquals("hash-1", addItem["hash"].asString)
+        assertEquals(210000L, addItem["timelen"].asLong)
+        assertEquals(123456L, addItem["size"].asLong)
+        assertEquals(12.5, addItem["fsort"].asDouble, 0.0)
+        assertEquals(320, addItem["bitrate"].asInt)
 
-        val remove = json(factory.deleteSong("owned-list", "file-1").body)
-        assertEquals(0L, remove["list_ver"].asLong)
+        val remove = json(factory.deleteSongs(destination, listOf("file-1")).body)
+        assertEquals(17, remove["list_ver"].asInt)
+        assertEquals(3, remove["type"].asInt)
         assertEquals(1, remove["data"].asJsonArray.size())
         assertEquals(setOf("fileid"), remove["data"].asJsonArray[0].asJsonObject.keySet())
         assertEquals("file-1", remove["data"].asJsonArray[0].asJsonObject["fileid"].asString)
+    }
+
+    @Test
+    fun bitrateNormalization_andSceneDerivation_followAcceptedProviderRules() {
+        assertEquals(320, normalizeAccountAddBitrate(320_000))
+        assertEquals(32_000, normalizeAccountAddBitrate(32_000))
+        assertEquals(128, normalizeAccountAddBitrate(40_000_000))
+        assertEquals(128, normalizeAccountAddBitrate(-1))
+        assertEquals("false;null", deriveAccountAddScene(null))
+        assertEquals(
+            "false;global-7",
+            deriveAccountAddScene(AccountWriteSongProvenance(globalCollectionId = "global-7")),
+        )
+        assertEquals(
+            "false;source-x",
+            deriveAccountAddScene(AccountWriteSongProvenance(source = "source-x")),
+        )
     }
 
     @Test
@@ -134,6 +163,9 @@ class KugouAccountWriteProtocolTest {
         canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, id),
         providerHash = hash,
         name = "Song $id",
+        timelenMs = 210000L,
+        sizeBytes = 123456L,
+        providerBitrate = 320_000,
     )
 
     private fun playlist(id: String) =

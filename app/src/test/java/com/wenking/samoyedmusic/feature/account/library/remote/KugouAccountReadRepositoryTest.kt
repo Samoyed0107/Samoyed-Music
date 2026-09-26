@@ -40,22 +40,18 @@ class KugouAccountReadRepositoryTest {
         assertEquals(2, playlistBody["page"].asInt)
         assertEquals(30, playlistBody["pagesize"].asInt)
 
-        val membership = factory.membership(providerListId = "account-list-9", page = 3, pageSize = 20)
+        val membership = factory.membership(providerListId = "account-list-9", page = 3, pageSize = 20, snap = "snap-a")
         assertEquals(ACCOUNT_READ_PURPOSE, membership.purpose)
-        assertEquals("/cloudlist.service/v4/get_list_all_file", membership.endpoint)
+        assertEquals("/cloudlist.service/v5/get_list_all_file", membership.endpoint)
         assertEquals("POST", membership.method)
         assertEquals(mapOf("plat" to "1"), membership.query)
         val membershipBody = JsonParser.parseString(requireNotNull(membership.body)).asJsonObject
-        assertEquals(
-            setOf("listid", "area_code", "show_relate_goods", "pagesize", "allplatform", "show_cover", "type", "page"),
-            membershipBody.keySet(),
-        )
+        assertEquals(setOf("listid", "pagesize", "type", "page", "snap"), membershipBody.keySet())
         assertEquals("account-list-9", membershipBody["listid"].asString)
-        assertEquals(1, membershipBody["area_code"].asInt)
-        assertEquals(0, membershipBody["show_relate_goods"].asInt)
-        assertEquals(1, membershipBody["allplatform"].asInt)
-        assertEquals(1, membershipBody["show_cover"].asInt)
         assertEquals(0, membershipBody["type"].asInt)
+        assertEquals("snap-a", membershipBody["snap"].asString)
+        val freshMembership = factory.membership("account-list-9", page = 1, pageSize = 20, snap = null)
+        assertFalse(JsonParser.parseString(requireNotNull(freshMembership.body)).asJsonObject.has("snap"))
         assertFalse(requireNotNull(playlists.body).contains("token", ignoreCase = true))
         assertFalse(requireNotNull(playlists.body).contains("userid", ignoreCase = true))
         assertFalse(requireNotNull(membership.body).contains("token", ignoreCase = true))
@@ -117,6 +113,9 @@ class KugouAccountReadRepositoryTest {
         assertEquals(listOf(1, 2), requests.map { requestPage(it) })
         assertEquals(77L, result.value.totalVersion)
         assertEquals(3, result.value.playlists.size)
+        assertEquals(11, result.value.playlists[0].providerListVersion)
+        assertEquals(22, result.value.playlists[1].providerListVersion)
+        assertEquals(33, result.value.playlists[2].providerListVersion)
         assertEquals(AccountPlaylistRelationship.Owned, result.value.playlists[0].relationship)
         assertEquals(0, result.value.playlists[0].providerType)
         assertEquals(AccountPlaylistSystemKind.DefaultCollection, result.value.playlists[0].systemKind)
@@ -273,7 +272,7 @@ class KugouAccountReadRepositoryTest {
         assertEquals(1, result.value.unresolvedRowCount)
         assertEquals(listOf("song-1", "song-2"), result.value.items.map { it.canonicalSong.nativeId })
         assertEquals(listOf("file-1", "file-2"), result.value.items.map { it.providerFileId })
-        assertEquals(listOf(1L, 2L), result.value.items.map { it.listSort })
+        assertEquals(listOf(1.0, 2.0), result.value.items.map { it.providerFsort })
         assertEquals(listOf(100L, 200L), result.value.items.map { it.collectTime })
         assertEquals(listOf(2, 0), result.value.items.map { it.providerPosition })
         assertTrue(result.value.items.none { it.canonicalSong.nativeId == "identityless" })
@@ -297,6 +296,97 @@ class KugouAccountReadRepositoryTest {
 
         assertEquals(listOf("song-a", "song-b"), result.value.items.map { it.canonicalSong.nativeId })
         assertEquals(listOf(100L, 300L), result.value.items.map { it.collectTime })
+    }
+
+    @Test
+    fun membership_v5ChainsSnapPreservesFractionalFsortAndRichSong_thenFreshReadResetsSnap() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                AuthenticatedResponse(
+                    200,
+                    membershipEnvelopeV5(
+                        count = 2,
+                        listVersion = 41,
+                        page = 1,
+                        pageSize = 1,
+                        snap = "snap-a",
+                        info = listOf(
+                            """{"fileid":"file-a","mixsongid":"song-a","hash":"row-hash-a","fsort":1.25,"collecttime":100,"song":{"base":{"songname":"Title A","author_name":"Artist A","album_name":"Album A"},"authors":[{"author_id":"artist-a","author_name":"Artist A"}],"album_info":{"cover":"https://imge.kugou.com/stdmusic/400/cover.jpg","album_name":"Album A"},"quality_infos":[{"hash":"quality-hash-a","timelen":210000,"size":123456,"bitrate":320000}]}}""",
+                        ),
+                    ),
+                ),
+                AuthenticatedResponse(
+                    200,
+                    membershipEnvelopeV5(
+                        count = 2,
+                        listVersion = 41,
+                        page = 2,
+                        pageSize = 1,
+                        snap = "snap-b",
+                        info = listOf(
+                            """{"fileid":"file-b","mixsongid":"song-b","hash":"row-hash-b","fsort":2.75,"collecttime":200,"song":{"base":{"songname":"Title B","author_name":"Artist B"}}}""",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val repository = KugouAccountReadRepository(pageSize = 1, maxPages = 4)
+        val result = repository.readPlaylistMembership(context(responses, requests), "list-9") as AccountReadResult.Success
+
+        assertEquals(2, requests.size)
+        assertFalse(JsonParser.parseString(requireNotNull(requests[0].body)).asJsonObject.has("snap"))
+        assertEquals("snap-a", JsonParser.parseString(requireNotNull(requests[1].body)).asJsonObject["snap"].asString)
+        assertEquals(listOf(1.25, 2.75), result.value.items.map { it.providerFsort })
+        assertEquals(listOf(0, 1), result.value.items.map { it.providerPosition })
+        assertEquals("file-a", result.value.presentations[0].membership.providerFileId)
+        assertEquals("Title A", result.value.presentations[0].song?.title)
+        assertEquals("Artist A", result.value.presentations[0].song?.artist)
+        assertEquals("quality-hash-a", result.value.presentations[0].song?.hash)
+        assertEquals(210000L, result.value.presentations[0].song?.durationMs)
+
+        val freshRequests = mutableListOf<AuthenticatedRequest>()
+        repository.readPlaylistMembership(
+            context(
+                ArrayDeque(
+                    listOf(
+                        AuthenticatedResponse(
+                            200,
+                            membershipEnvelopeV5(0, 42, 1, 1, "0", emptyList()),
+                        ),
+                    ),
+                ),
+                freshRequests,
+            ),
+            "list-9",
+        )
+        assertFalse(JsonParser.parseString(requireNotNull(freshRequests.single().body)).asJsonObject.has("snap"))
+    }
+
+    @Test
+    fun membership_v5MalformedEmbeddedSongKeepsAuthoritativeMembershipWithNullPresentationSong() = runBlocking {
+        val response = AuthenticatedResponse(
+            200,
+            membershipEnvelopeV5(
+                count = 1,
+                listVersion = 9,
+                page = 1,
+                pageSize = 30,
+                snap = "0",
+                info = listOf(
+                    """{"fileid":"file-a","mixsongid":"song-a","fsort":3.5,"song":{"base":{"songname":""}}}""",
+                ),
+            ),
+        )
+        val result = KugouAccountReadRepository().readPlaylistMembership(
+            context(ArrayDeque(listOf(response))),
+            "list",
+        ) as AccountReadResult.Success
+
+        assertEquals(1, result.value.items.size)
+        assertEquals("song-a", result.value.items.single().canonicalSong.nativeId)
+        assertEquals(3.5, requireNotNull(result.value.items.single().providerFsort), 0.0)
+        assertNull(result.value.presentations.single().song)
     }
 
     @Test
@@ -449,6 +539,13 @@ class KugouAccountReadRepositoryTest {
         append(",\"type\":").append(type)
         append(",\"list_create_userid\":\"owner-42\",\"list_create_username\":\"Creator\"")
         append(",\"list_create_listid\":\"creator-list\",\"list_create_gid\":\"creator-gid\"")
+        append(",\"list_ver\":").append(
+            when (listId) {
+                "local-owned" -> 11
+                "local-favorites" -> 22
+                else -> 33
+            },
+        )
         append(",\"is_pri\":1,\"is_publish\":0,\"is_def\":").append(isDef)
         append(",\"tags\":[\"流行\",{\"name\":\"夜晚\"}],\"create_time\":123,\"update_time\":456,\"sort\":7}")
     }
@@ -458,4 +555,14 @@ class KugouAccountReadRepositoryTest {
         beginIndex?.let { append(",\"begin_idx\":").append(it) }
         append(",\"list_name\":\"List\",\"items\":[").append(items.joinToString()).append("]}}")
     }
+
+    private fun membershipEnvelopeV5(
+        count: Int,
+        listVersion: Int,
+        page: Int,
+        pageSize: Int,
+        snap: String,
+        info: List<String>,
+    ): String =
+        """{"status":1,"error_code":0,"data":{"userid":"provider-user-42","listid":"list-9","list_ver":$listVersion,"cursor":0,"count":$count,"page":$page,"pagesize":$pageSize,"snap":"$snap","info":[${info.joinToString()}]}}"""
 }

@@ -236,6 +236,7 @@ class AccountLibraryStateOwnerTest {
                     canonicalPlaylist = null,
                     relationship = AccountPlaylistRelationship.Unknown,
                     providerType = null,
+                    providerListVersion = null,
                     title = "List",
                     description = null,
                     artworkUrl = null,
