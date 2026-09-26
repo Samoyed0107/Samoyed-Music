@@ -38,23 +38,63 @@ class CollectionSortTest {
     }
 
     @Test
-    fun oneTypedSpecOwnsTheExactFrozenMatrixForEverySongCollectionContext() {
+    fun missingPlayCountProjectionOmitsPlayCountEvenWhenContextPermitsIt() {
+        val projection = CollectionSongSortProjection(Item::id, Item::title, Item::artist)
+        val spec = collectionSongSortSpec(SongCollectionSortContext.Favorites, projection)
+
+        assertEquals(
+            listOf("source_order", "song_name", "artist_name", "custom"),
+            spec.options.map { it.id },
+        )
+        assertFalse(spec.options.any { it.label == "播放次数" })
+    }
+
+    @Test
+    fun restoredPlayCountSelectionFallsBackToSourceOrder() {
+        val spec = collectionSongSortSpec(
+            SongCollectionSortContext.Favorites,
+            CollectionSongSortProjection(Item::id, Item::title, Item::artist),
+        )
+        val source = listOf(Item("2", "Z", "B"), Item("1", "A", "A"))
+        val state = spec.state("play_count")
+
+        assertEquals("source_order", state.selectedOptionId)
+        assertEquals(source, spec.sort(source, state))
+        assertEquals("source_order", state.select("play_count", spec.options).selectedOptionId)
+    }
+
+    @Test
+    fun selectionFromOldOptionMatrixFallsBackWhenPlayCountDisappears() {
+        val counted = collectionSongSortSpec(
+            SongCollectionSortContext.Favorites,
+            CollectionSongSortProjection(Item::id, Item::title, Item::artist, Item::playCount),
+        )
+        val withoutCount = collectionSongSortSpec(
+            SongCollectionSortContext.Favorites,
+            CollectionSongSortProjection(Item::id, Item::title, Item::artist),
+        )
+        val previouslySelected = counted.state("play_count")
+
+        assertEquals("source_order", previouslySelected.select("play_count", withoutCount.options).selectedOptionId)
+    }
+
+    @Test
+    fun contextsWithoutCountProjectionKeepTruthfulSortDimensions() {
         val projection = CollectionSongSortProjection<Item>(
             stableId = Item::id,
             title = Item::title,
             artist = Item::artist,
-            playCount = Item::playCount,
         )
         val expectedLabels = mapOf(
-            SongCollectionSortContext.Favorites to listOf("收藏时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.Favorites to listOf("收藏时间", "歌曲名", "歌手名", "自定义排序"),
             SongCollectionSortContext.Recent to listOf("最近播放顺序", "歌曲名", "歌手名"),
-            SongCollectionSortContext.LocalSongs to listOf("添加时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
-            SongCollectionSortContext.DownloadSongs to listOf("下载时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
-            SongCollectionSortContext.OwnedPlaylist to listOf("歌单顺序", "歌曲名", "歌手名", "播放次数", "自定义排序"),
-            SongCollectionSortContext.LocalArtistSongs to listOf("添加时间", "歌曲名", "播放次数", "自定义排序"),
-            SongCollectionSortContext.DownloadArtistSongs to listOf("下载时间", "歌曲名", "播放次数", "自定义排序"),
-            SongCollectionSortContext.LocalAlbumSongs to listOf("添加时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
-            SongCollectionSortContext.DownloadAlbumSongs to listOf("下载时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            SongCollectionSortContext.LocalSongs to listOf("添加时间", "歌曲名", "歌手名", "自定义排序"),
+            SongCollectionSortContext.DownloadSongs to listOf("下载时间", "歌曲名", "歌手名", "自定义排序"),
+            SongCollectionSortContext.OwnedPlaylist to listOf("歌单顺序", "歌曲名", "歌手名", "自定义排序"),
+            SongCollectionSortContext.LocalArtistSongs to listOf("添加时间", "歌曲名", "自定义排序"),
+            SongCollectionSortContext.DownloadArtistSongs to listOf("下载时间", "歌曲名", "自定义排序"),
+            SongCollectionSortContext.LocalAlbumSongs to listOf("添加时间", "歌曲名", "歌手名", "自定义排序"),
+            SongCollectionSortContext.DownloadAlbumSongs to listOf("下载时间", "歌曲名", "歌手名", "自定义排序"),
         )
 
         SongCollectionSortContext.entries.forEach { context ->
@@ -71,6 +111,38 @@ class CollectionSortTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun explicitPlayCountsRemainAvailableAndSortDescendingWhenContextPermits() {
+        val spec = collectionSongSortSpec(
+            SongCollectionSortContext.Favorites,
+            CollectionSongSortProjection(Item::id, Item::title, Item::artist, Item::playCount),
+        )
+        val source = listOf(
+            Item("low", "A", "Artist", 2),
+            Item("high", "Z", "Artist", 19),
+            Item("middle", "M", "Artist", 7),
+        )
+
+        assertTrue(spec.options.any { it.id == "play_count" && it.label == "播放次数" && it.isSelectable })
+        assertEquals(
+            listOf("high", "middle", "low"),
+            spec.sort(source, spec.state("play_count")).map { it.id },
+        )
+    }
+
+    @Test
+    fun recentContextDoesNotOfferPlayCountEvenWithExplicitCounts() {
+        val spec = collectionSongSortSpec(
+            SongCollectionSortContext.Recent,
+            CollectionSongSortProjection(Item::id, Item::title, Item::artist, Item::playCount),
+        )
+
+        assertEquals(
+            listOf("source_order", "song_name", "artist_name"),
+            spec.options.map { it.id },
+        )
     }
 
     @Test

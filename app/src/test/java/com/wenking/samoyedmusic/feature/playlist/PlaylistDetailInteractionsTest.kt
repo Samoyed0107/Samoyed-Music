@@ -79,7 +79,7 @@ class PlaylistDetailInteractionsTest {
     fun playlistSortOptionsUseCanonicalOwnedMatrixAndFutureOnlyCustomSort() {
         val options = playlistSortOptions(detail.tracks)
         assertEquals(
-            listOf("歌单顺序", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            listOf("歌单顺序", "歌曲名", "歌手名", "自定义排序"),
             options.map { option -> option.label },
         )
         assertFalse(options.last().isSelectable)

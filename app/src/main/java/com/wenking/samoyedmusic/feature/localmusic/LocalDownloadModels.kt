@@ -18,7 +18,6 @@ import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionAc
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionPolicy
 import com.wenking.samoyedmusic.feature.library.components.filterCollectionSearchItems
 import com.wenking.samoyedmusic.feature.library.components.collectionSongSortSpec
-import com.wenking.samoyedmusic.feature.library.components.deterministicStage1PlayCount
 import com.wenking.samoyedmusic.feature.library.components.sortCollectionItems
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.nio.charset.StandardCharsets
@@ -399,7 +398,6 @@ fun localTrackSortSpec(context: SongCollectionSortContext) = collectionSongSortS
         stableId = LocalDownloadTrack::id,
         title = LocalDownloadTrack::title,
         artist = LocalDownloadTrack::artist,
-        playCount = { track -> deterministicStage1PlayCount(track.id) },
     ),
 )
 

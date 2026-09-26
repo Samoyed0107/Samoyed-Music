@@ -45,7 +45,7 @@ data class CollectionSongSortProjection<T>(
     val stableId: (T) -> String,
     val title: (T) -> String,
     val artist: (T) -> String,
-    val playCount: (T) -> Long,
+    val playCount: ((T) -> Long)? = null,
 )
 
 data class CollectionSortSpec<T>(
@@ -95,13 +95,14 @@ fun <T> collectionSongSortSpec(
                 ),
             )
         }
-        if (context.includesPlayCount) {
+        val playCount = projection.playCount
+        if (context.includesPlayCount && playCount != null) {
             add(
                 CollectionSortOption(
                     id = CollectionSortDimension.PlayCount.optionId,
                     label = "播放次数",
                     comparator = Comparator { left, right ->
-                        projection.playCount(right).compareTo(projection.playCount(left))
+                        playCount(right).compareTo(playCount(left))
                             .takeUnless { it == 0 }
                             ?: String.CASE_INSENSITIVE_ORDER.compare(projection.title(left), projection.title(right))
                                 .takeUnless { it == 0 }
@@ -127,9 +128,6 @@ fun <T> collectionSongSortSpec(
     return CollectionSortSpec(context, options)
 }
 
-fun deterministicStage1PlayCount(stableId: String): Long =
-    (stableId.hashCode().ushr(1) % 1_000).toLong()
-
 private fun <T> stableTextComparator(
     primary: (T) -> String,
     secondary: (T) -> String,
@@ -150,8 +148,10 @@ class CollectionSortState private constructor(
         availableOptions: List<CollectionSortOption<T>>,
     ): CollectionSortState = if (availableOptions.any { it.id == optionId && it.isSelectable }) {
         CollectionSortState(selectedOptionId = optionId)
-    } else {
+    } else if (availableOptions.any { it.id == selectedOptionId && it.isSelectable }) {
         this
+    } else {
+        create(availableOptions)
     }
 
     companion object {

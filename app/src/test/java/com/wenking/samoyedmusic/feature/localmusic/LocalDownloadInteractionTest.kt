@@ -57,9 +57,9 @@ class LocalDownloadInteractionTest {
             sorted.tracks.map { it.title }.sortedWith(String.CASE_INSENSITIVE_ORDER),
             sorted.tracks.map { it.title },
         )
-        assertEquals(listOf("source_order", "song_name", "artist_name", "play_count", "custom"), localOptions.map { it.id })
-        assertEquals(listOf("添加时间", "歌曲名", "歌手名", "播放次数", "自定义排序"), localOptions.map { it.label })
-        assertEquals(listOf("下载时间", "歌曲名", "歌手名", "播放次数", "自定义排序"), downloadOptions.map { it.label })
+        assertEquals(listOf("source_order", "song_name", "artist_name", "custom"), localOptions.map { it.id })
+        assertEquals(listOf("添加时间", "歌曲名", "歌手名", "自定义排序"), localOptions.map { it.label })
+        assertEquals(listOf("下载时间", "歌曲名", "歌手名", "自定义排序"), downloadOptions.map { it.label })
         assertTrue((localOptions + downloadOptions).filter { it.id == "custom" }.all { !it.isSelectable })
     }
 

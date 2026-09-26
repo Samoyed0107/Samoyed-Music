@@ -10,7 +10,6 @@ import com.wenking.samoyedmusic.feature.library.components.CollectionSortOption
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortState
 import com.wenking.samoyedmusic.feature.library.components.SongCollectionSortContext
 import com.wenking.samoyedmusic.feature.library.components.collectionSongSortSpec
-import com.wenking.samoyedmusic.feature.library.components.deterministicStage1PlayCount
 import com.wenking.samoyedmusic.feature.library.components.filterCollectionSearchItems
 import com.wenking.samoyedmusic.feature.library.components.sortCollectionItems
 
@@ -20,7 +19,6 @@ internal val favoriteSongSortSpec = collectionSongSortSpec(
         stableId = Song::id,
         title = Song::title,
         artist = Song::artist,
-        playCount = { song -> deterministicStage1PlayCount(song.id) },
     ),
 )
 

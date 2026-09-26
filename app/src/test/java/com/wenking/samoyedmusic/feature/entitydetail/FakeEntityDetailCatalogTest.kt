@@ -219,13 +219,13 @@ class FakeEntityDetailCatalogTest {
     fun groupedArtistAndAlbumSortSpecsMatchTheirSourceSpecificFrozenMatrices() {
         val expected = mapOf(
             (LocalDownloadSection.Local to LocalGroupedDetailKind.Artist) to
-                listOf("添加时间", "歌曲名", "播放次数", "自定义排序"),
+                listOf("添加时间", "歌曲名", "自定义排序"),
             (LocalDownloadSection.Downloaded to LocalGroupedDetailKind.Artist) to
-                listOf("下载时间", "歌曲名", "播放次数", "自定义排序"),
+                listOf("下载时间", "歌曲名", "自定义排序"),
             (LocalDownloadSection.Local to LocalGroupedDetailKind.Album) to
-                listOf("添加时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+                listOf("添加时间", "歌曲名", "歌手名", "自定义排序"),
             (LocalDownloadSection.Downloaded to LocalGroupedDetailKind.Album) to
-                listOf("下载时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+                listOf("下载时间", "歌曲名", "歌手名", "自定义排序"),
         )
 
         expected.forEach { (surface, labels) ->

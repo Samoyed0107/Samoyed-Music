@@ -12,7 +12,6 @@ import com.wenking.samoyedmusic.feature.library.components.CollectionSongSortPro
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortOption
 import com.wenking.samoyedmusic.feature.library.components.SongCollectionSortContext
 import com.wenking.samoyedmusic.feature.library.components.collectionSongSortSpec
-import com.wenking.samoyedmusic.feature.library.components.deterministicStage1PlayCount
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
@@ -151,7 +150,6 @@ private val playlistSongSortSpec = collectionSongSortSpec(
         stableId = Song::id,
         title = Song::title,
         artist = Song::artist,
-        playCount = { song -> deterministicStage1PlayCount(song.id) },
     ),
 )
 

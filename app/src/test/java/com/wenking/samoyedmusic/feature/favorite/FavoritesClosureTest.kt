@@ -44,11 +44,11 @@ class FavoritesClosureTest {
     @Test
     fun songsSortOptionsMatchFrozenFavoriteDimensionsWithUnavailableCustomSort() {
         assertEquals(
-            listOf("source_order", "song_name", "artist_name", "play_count", "custom"),
+            listOf("source_order", "song_name", "artist_name", "custom"),
             favoriteSongSortOptions.map { it.id },
         )
         assertEquals(
-            listOf("收藏时间", "歌曲名", "歌手名", "播放次数", "自定义排序"),
+            listOf("收藏时间", "歌曲名", "歌手名", "自定义排序"),
             favoriteSongSortOptions.map { it.label },
         )
         val custom = favoriteSongSortOptions.last()
