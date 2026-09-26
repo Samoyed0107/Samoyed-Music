@@ -48,6 +48,8 @@ class KugouCloudWriteAuthenticatedPolicyTest {
                 "cloud-write-upload-complete",
                 "cloud-write-add-files",
                 "cloud-write-delete",
+                "profile-read",
+                "listening-rank-read",
             ),
             keys,
         )

@@ -52,7 +52,7 @@ internal object KugouProfileProtocol {
         if (code != null && code != 0) {
             return ProfileResult.Failure(when (code) {
                 20017 -> ProfileFailure.SessionExpired
-                20028 -> riskEventId?.let(ProfileFailure::RiskVerificationRequired)
+                20028, 34139 -> riskEventId?.let(ProfileFailure::RiskVerificationRequired)
                     ?: ProfileFailure.ProviderFailure(code, message)
                 else -> ProfileFailure.ProviderFailure(code, message)
             })

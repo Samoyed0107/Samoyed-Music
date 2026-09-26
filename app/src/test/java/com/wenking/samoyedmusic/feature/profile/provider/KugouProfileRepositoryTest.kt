@@ -119,6 +119,8 @@ class KugouProfileRepositoryTest {
         assertEquals(ProfileFailure.SessionExpired, failure("""{"status":0,"errcode":20017}"""))
         assertEquals(ProfileFailure.ProviderFailure(20028, "risk"), failure("""{"status":0,"errcode":20028,"errmsg":"risk"}"""))
         assertEquals(ProfileFailure.RiskVerificationRequired("event-1"), failure("""{"status":0,"errcode":20028,"ssa_code":"event-1"}"""))
+        assertEquals(ProfileFailure.ProviderFailure(34139, "risk"), failure("""{"status":0,"errcode":34139,"errmsg":"risk"}"""))
+        assertEquals(ProfileFailure.RiskVerificationRequired("event-2"), failure("""{"status":0,"errcode":34139,"ssa_code":"event-2"}"""))
     }
 
     @Test fun httpAndExecutorFailuresDoNotCreateProfile() = runBlocking {

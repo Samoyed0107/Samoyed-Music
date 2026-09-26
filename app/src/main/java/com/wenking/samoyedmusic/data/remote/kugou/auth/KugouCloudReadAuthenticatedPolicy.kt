@@ -34,6 +34,8 @@ internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestP
         CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE to KugouCloudWriteUploadCompletePolicy(),
         CLOUD_WRITE_ADD_FILES_PURPOSE to KugouCloudWriteAddFilesPolicy(),
         CLOUD_WRITE_DELETE_PURPOSE to KugouCloudWriteDeletePolicy(),
+        PROFILE_READ_AUTHENTICATED_PURPOSE to KugouProfileReadAuthenticatedPolicy(),
+        LISTENING_RANK_READ_AUTHENTICATED_PURPOSE to KugouListeningRankReadAuthenticatedPolicy(),
     )
 
 internal class KugouCloudReadAuthenticatedPolicy(
