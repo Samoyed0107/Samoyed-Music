@@ -56,7 +56,8 @@ class Wave2SemanticIntegrationTest {
                 Regex("composable\\(\\s*(?:route = )?AppDestination\\.$destination\\.route").findAll(nav).count(),
             )
         }
-        assertEquals(1, Regex("val listeningRankState = remember \\{ Stage1ListeningRankState\\(\\) }").findAll(nav).count())
+        assertEquals(0, Regex("val listeningRankState = remember \\{ Stage1ListeningRankState\\(\\) }").findAll(nav).count())
+        assertTrue(nav.contains("listeningRankState: ListeningRankState"))
         assertTrue(nav.contains("cloudReadState: CloudReadState"))
         assertFalse(nav.contains("defaultStage1CloudLibraryState"))
         assertEquals(1, Regex("val recentPlaybackStateOwner = remember\\(context\\.applicationContext\\)").findAll(nav).count())

@@ -48,6 +48,8 @@ import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as ProviderListeningRankPeriod
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.discover.DiscoverScreen
 import com.wenking.samoyedmusic.feature.discover.DiscoverLandingProviderStateOwner
@@ -93,7 +95,6 @@ import com.wenking.samoyedmusic.feature.library.LibraryScreen
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
 import com.wenking.samoyedmusic.feature.library.MySecondaryPlaceholderScreen
 import com.wenking.samoyedmusic.feature.listeningrank.ListeningRankScreen
-import com.wenking.samoyedmusic.feature.listeningrank.Stage1ListeningRankState
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadScreen
 import com.wenking.samoyedmusic.feature.localmusic.LocalImportCoordinator
 import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
@@ -119,6 +120,7 @@ import com.wenking.samoyedmusic.feature.playlist.Stage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.profile.ProfileScreen
 import com.wenking.samoyedmusic.feature.profile.profilePublicPlaylists
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryAlbumRouteKind
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
 import com.wenking.samoyedmusic.feature.recent.ProductionRecentSongEntry
@@ -181,6 +183,9 @@ fun KcpNavHost(
     searchHistoryStateOwner: SearchHistoryStateOwner,
     accountSessionState: AccountSessionState,
     authState: ProductionAuthState,
+    profileState: ProfileState = ProfileState.LoggedOut,
+    listeningRankState: ListeningRankState = ListeningRankState.LoginRequired,
+    onListeningRankLoad: (ProviderListeningRankPeriod) -> Unit = {},
     cloudReadState: CloudReadState,
     cloudWriteState: CloudWriteState = CloudWriteState.Idle,
     onCloudRefresh: () -> Unit,
@@ -278,7 +283,6 @@ fun KcpNavHost(
     }
     val projectedSettingsUiState = settingsUiState.projectPlaybackQualityPreference(globalPlaybackQualityPreference)
     val messageCenterState = remember { Stage1MessageCenterState() }
-    val listeningRankState = remember { Stage1ListeningRankState() }
     val recentPlaybackStateOwner = remember(context.applicationContext) {
         RecentPlaybackStateOwner(ProductionPlaybackHistoryRepositoryProvider.get(context.applicationContext))
     }
@@ -531,6 +535,7 @@ fun KcpNavHost(
             LibraryScreen(
                 sessionState = accountSessionState,
                 accountIdentity = authenticatedAccountIdentity,
+                profileSnapshot = (profileState as? ProfileState.Content)?.snapshot,
                 musicSummary = myMusicSummary,
                 onProfileClick = { navController.navigate(AppDestination.Profile.route) },
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
@@ -927,6 +932,7 @@ fun KcpNavHost(
             ProfileScreen(
                 sessionState = accountSessionState,
                 accountIdentity = authenticatedAccountIdentity,
+                profileState = profileState,
                 listeningRankState = listeningRankState,
                 publicPlaylists = profilePublicPlaylists(playlistLibrary),
                 onBack = navController::navigateUp,
@@ -943,6 +949,7 @@ fun KcpNavHost(
             ListeningRankScreen(
                 sessionState = accountSessionState,
                 state = listeningRankState,
+                onLoadPeriod = onListeningRankLoad,
                 playerState = playerState,
                 onBack = navController::navigateUp,
                 onLoginRequested = onLoginRequested,

@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -63,11 +64,13 @@ import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortOption
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortState
 import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.playlist.OwnedPlaylistSort
+import coil3.compose.AsyncImage
 
 private val FourColumnBreakpoint = 960.dp
 private val TwoColumnBreakpoint = 560.dp
@@ -118,6 +121,7 @@ internal object MyDensity {
 fun LibraryScreen(
     sessionState: AccountSessionState,
     accountIdentity: AccountIdentity?,
+    profileSnapshot: ProfileProviderSnapshot? = null,
     musicSummary: MyMusicSummaryProjection,
     modifier: Modifier = Modifier,
     onProfileClick: () -> Unit = {},
@@ -151,12 +155,17 @@ fun LibraryScreen(
             ) {
                 if (sessionState == AccountSessionState.LoggedIn) {
                     item(key = "my-identity") {
+                        val verifiedAccountIdentity = checkNotNull(accountIdentity) {
+                            "LoggedIn account projection requires a verified provider identity."
+                        }
                         MyIdentityHeader(
                             identity = verifiedMyIdentity(
-                                checkNotNull(accountIdentity) {
-                                    "LoggedIn account projection requires a verified provider identity."
-                                },
+                                verifiedAccountIdentity,
+                                profileSnapshot?.takeIf { it.accountIdentity == verifiedAccountIdentity },
                             ),
+                            avatarUrl = profileSnapshot
+                                ?.takeIf { it.accountIdentity == verifiedAccountIdentity }
+                                ?.avatarUrl,
                             onClick = onProfileClick,
                         )
                     }
@@ -255,8 +264,11 @@ fun LibraryScreen(
     }
 }
 
-internal fun verifiedMyIdentity(accountIdentity: AccountIdentity): MyIdentity = MyIdentity(
-    nickname = "酷狗账号",
+internal fun verifiedMyIdentity(
+    accountIdentity: AccountIdentity,
+    profileSnapshot: ProfileProviderSnapshot? = null,
+): MyIdentity = MyIdentity(
+    nickname = profileSnapshot?.nickname?.takeIf(String::isNotBlank) ?: "酷狗账号",
     levelLabel = "账号 ID ${accountIdentity.nativeUserId}",
     vipLabel = "会员状态未接入",
 )
@@ -292,6 +304,7 @@ private fun MyAmbientBackground() {
 @Composable
 private fun MyIdentityHeader(
     identity: MyIdentity,
+    avatarUrl: String?,
     onClick: () -> Unit,
 ) {
     Row(
@@ -308,7 +321,7 @@ private fun MyIdentityHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
     ) {
-        MyIdentityAvatar()
+        MyIdentityAvatar(avatarUrl = avatarUrl)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
@@ -349,7 +362,10 @@ private fun MyIdentityHeader(
 }
 
 @Composable
-internal fun MyIdentityAvatar(modifier: Modifier = Modifier) {
+internal fun MyIdentityAvatar(
+    modifier: Modifier = Modifier,
+    avatarUrl: String? = null,
+) {
     Box(
         modifier = modifier
             .size(MyDensity.IdentityAvatarSize)
@@ -375,6 +391,14 @@ internal fun MyIdentityAvatar(modifier: Modifier = Modifier) {
                 color = Color(0xFF9C7790),
                 topLeft = Offset(size.width * 0.25f, size.height * 0.58f),
                 size = Size(size.width * 0.54f, size.height * 0.42f),
+            )
+        }
+        avatarUrl?.takeIf(String::isNotBlank)?.let { url ->
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
             )
         }
     }

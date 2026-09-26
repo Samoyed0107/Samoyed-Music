@@ -81,7 +81,7 @@ class AuthRootConvergenceContractTest {
         assertFalse(settings.contains("138****0000"))
         assertFalse(settings.contains("概念版用户"))
         assertFalse(library.contains("identity = FakeMyData.identity"))
-        val verifiedProfileProjection = profileModels.substringAfter("fun verifiedProfileIdentity")
+        val verifiedProfileProjection = profileModels.substringAfter("fun profileIdentityProjection")
             .substringBefore("fun profilePublicPlaylists")
         assertFalse(verifiedProfileProjection.contains("FakeMyData.identity"))
         assertFalse(profile.contains("Stage1ProfileData.identity"))

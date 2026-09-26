@@ -9,6 +9,9 @@ import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry as ProviderListeningRankEntry
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as ProviderListeningRankPeriod
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState as ProviderListeningRankState
 
 enum class ListeningRankPeriod(val label: String) {
     Recent7Days("近7天"),
@@ -84,3 +87,32 @@ class Stage1ListeningRankState(
 
 fun listeningRankQueue(entries: List<ListeningRankEntry>): List<Song> =
     entries.map(ListeningRankEntry::song)
+
+internal fun ListeningRankPeriod.toProviderPeriod(): ProviderListeningRankPeriod = when (this) {
+    ListeningRankPeriod.Recent7Days -> ProviderListeningRankPeriod.RecentWeek
+    ListeningRankPeriod.AllTime -> ProviderListeningRankPeriod.Cumulative
+}
+
+internal fun ProviderListeningRankState.entriesFor(period: ProviderListeningRankPeriod): List<ProviderListeningRankEntry> =
+    when (this) {
+        is ProviderListeningRankState.Content -> snapshot.takeIf { it.period == period }?.entries.orEmpty()
+        is ProviderListeningRankState.Empty -> snapshot.takeIf { it.period == period }?.entries.orEmpty()
+        else -> emptyList()
+    }
+
+internal fun ProviderListeningRankState.accountPlayTotalFor(period: ProviderListeningRankPeriod): Long? =
+    when (this) {
+        is ProviderListeningRankState.Content -> snapshot.takeIf { it.period == period }?.accountPlayTotal
+        is ProviderListeningRankState.Empty -> snapshot.takeIf { it.period == period }?.accountPlayTotal
+        else -> null
+    }
+
+internal fun ProviderListeningRankState.dataDateFor(period: ProviderListeningRankPeriod): String? =
+    when (this) {
+        is ProviderListeningRankState.Content -> snapshot.takeIf { it.period == period }?.dataDate
+        is ProviderListeningRankState.Empty -> snapshot.takeIf { it.period == period }?.dataDate
+        else -> null
+    }
+
+internal fun providerListeningRankQueue(entries: List<ProviderListeningRankEntry>): List<Song> =
+    entries.map(ProviderListeningRankEntry::song)

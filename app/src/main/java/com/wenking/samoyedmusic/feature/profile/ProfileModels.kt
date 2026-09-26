@@ -10,6 +10,9 @@ import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.library.FakeMyData
 import com.wenking.samoyedmusic.feature.library.MyIdentity
 import com.wenking.samoyedmusic.feature.playlist.Stage1PlaylistLibraryState
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileGender
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 
 enum class ProfileTab(val label: String) {
     Music("音乐"),
@@ -48,19 +51,70 @@ object Stage1ProfileData {
     )
 }
 
-fun verifiedProfileIdentity(accountIdentity: AccountIdentity): MyIdentity = MyIdentity(
-    nickname = "酷狗账号",
-    levelLabel = "账号 ID ${accountIdentity.nativeUserId}",
-    vipLabel = "会员状态未接入",
+data class ProfileIdentityProjection(
+    val identity: MyIdentity,
+    val avatarUrl: String?,
+    val statusMessage: String,
 )
 
-fun verifiedProfileInformation(accountIdentity: AccountIdentity): List<ProfileInformationField> = listOf(
-    ProfileInformationField("账号提供方", "酷狗音乐"),
-    ProfileInformationField("账号 ID", accountIdentity.nativeUserId),
-    ProfileInformationField("昵称", "未接入"),
-    ProfileInformationField("账号等级", "未接入"),
-    ProfileInformationField("会员状态", "未接入"),
-)
+fun profileIdentityProjection(
+    accountIdentity: AccountIdentity,
+    state: ProfileState,
+): ProfileIdentityProjection {
+    val snapshot = (state as? ProfileState.Content)?.snapshot
+        ?.takeIf { it.accountIdentity == accountIdentity }
+    val status = when {
+        snapshot != null -> "个人资料已同步；会员状态尚未接入"
+        state is ProfileState.Loading && state.accountIdentity == accountIdentity -> "正在加载个人资料"
+        else -> "个人资料暂时不可用；账号身份仍已验证"
+    }
+    return ProfileIdentityProjection(
+        identity = MyIdentity(
+            nickname = snapshot?.nickname?.takeIf(String::isNotBlank) ?: "酷狗账号",
+            levelLabel = "账号 ID ${accountIdentity.nativeUserId}",
+            vipLabel = "会员状态未接入",
+        ),
+        avatarUrl = snapshot?.avatarUrl?.takeIf(String::isNotBlank),
+        statusMessage = status,
+    )
+}
+
+fun profileInformationProjection(
+    accountIdentity: AccountIdentity,
+    state: ProfileState,
+): List<ProfileInformationField> {
+    val snapshot = (state as? ProfileState.Content)?.snapshot
+        ?.takeIf { it.accountIdentity == accountIdentity }
+    return buildList {
+        add(ProfileInformationField("账号提供方", "酷狗音乐"))
+        add(ProfileInformationField("账号 ID", accountIdentity.nativeUserId))
+        snapshot?.nickname?.takeIf(String::isNotBlank)?.let { add(ProfileInformationField("昵称", it)) }
+        snapshot?.username?.takeIf(String::isNotBlank)?.let { add(ProfileInformationField("用户名", it)) }
+        snapshot?.signature?.takeIf(String::isNotBlank)?.let { add(ProfileInformationField("个性签名", it)) }
+        snapshot?.gender?.let { gender ->
+            add(
+                ProfileInformationField(
+                    "性别",
+                    when (gender) {
+                        ProfileGender.Female -> "女"
+                        ProfileGender.Male -> "男"
+                        ProfileGender.Unknown -> "未设置"
+                    },
+                ),
+            )
+        }
+        snapshot?.birthday?.takeIf(String::isNotBlank)?.let { add(ProfileInformationField("生日", it)) }
+        listOfNotNull(
+            snapshot?.province?.takeIf(String::isNotBlank),
+            snapshot?.city?.takeIf(String::isNotBlank),
+        ).joinToString(" ").takeIf(String::isNotBlank)?.let { add(ProfileInformationField("地区", it)) }
+        snapshot?.registrationTime?.takeIf(String::isNotBlank)?.let { add(ProfileInformationField("注册时间", it)) }
+        snapshot?.followingCount?.let { add(ProfileInformationField("关注", it.toString())) }
+        snapshot?.followerCount?.let { add(ProfileInformationField("粉丝", it.toString())) }
+        snapshot?.visitorCount?.let { add(ProfileInformationField("访客", it.toString())) }
+        add(ProfileInformationField("会员状态", "未接入"))
+    }
+}
 
 fun profilePublicPlaylists(library: Stage1PlaylistLibraryState): List<PlaylistSummary> =
     Stage1ProfileData.publicPlaylistIds.mapNotNull(library::summary)

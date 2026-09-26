@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileRepository
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
@@ -60,5 +61,17 @@ class ProfileStateOwner(
         return requestGeneration == localGeneration &&
             current.accountIdentity == accountIdentity &&
             current.sessionGeneration == sessionGeneration
+    }
+
+    companion object {
+        fun productionFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(ProfileStateOwner::class.java))
+                return ProfileStateOwner(currentContext = currentContext) as T
+            }
+        }
     }
 }

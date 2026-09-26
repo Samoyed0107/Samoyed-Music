@@ -53,6 +53,8 @@ import com.wenking.samoyedmusic.feature.cloud.provider.cloudDeleteAuthBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankStateOwner
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as ProviderListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionController
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionControllerSaver
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
@@ -66,6 +68,7 @@ import com.wenking.samoyedmusic.feature.favorite.FakeFavoritesData
 import com.wenking.samoyedmusic.feature.player.queue.PlaybackQueueOverlay
 import com.wenking.samoyedmusic.feature.player.rememberFakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileStateOwner
 import com.wenking.samoyedmusic.feature.songaction.SongAction
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
@@ -262,13 +265,34 @@ fun SamoyedMusicApp(
             }
         },
     )
+    val profileStateOwner: ProfileStateOwner = viewModel(
+        factory = remember(authRootViewModel) {
+            ProfileStateOwner.productionFactory {
+                authRootViewModel.authenticatedRequestContext
+            }
+        },
+    )
+    val listeningRankStateOwner = remember(authRootViewModel, uiScope) {
+        ListeningRankStateOwner(
+            currentContext = { authRootViewModel.authenticatedRequestContext },
+            requestScope = uiScope,
+        )
+    }
+    DisposableEffect(listeningRankStateOwner) {
+        onDispose { listeningRankStateOwner.close() }
+    }
     LaunchedEffect(
         authenticatedRequestContext?.accountIdentity,
         authenticatedRequestContext?.sessionGeneration,
     ) {
         cloudReadStateOwner.refreshAuthBinding()
         cloudWriteStateOwner.refreshAuthBinding()
-        if (authenticatedRequestContext != null) cloudReadStateOwner.refresh()
+        listeningRankStateOwner.refreshAuthBinding()
+        profileStateOwner.refresh()
+        if (authenticatedRequestContext != null) {
+            cloudReadStateOwner.refresh()
+            listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)
+        }
     }
     LaunchedEffect(cloudWriteStateOwner.state, cloudDeleteAuthBinding) {
         val currentBinding = authRootViewModel.authenticatedRequestContext?.cloudDeleteAuthBinding()
@@ -387,6 +411,9 @@ fun SamoyedMusicApp(
                     searchHistoryStateOwner = searchHistoryStateOwner,
                     accountSessionState = accountSessionState,
                     authState = authState,
+                    profileState = profileStateOwner.state,
+                    listeningRankState = listeningRankStateOwner.state,
+                    onListeningRankLoad = listeningRankStateOwner::load,
                     cloudReadState = cloudReadStateOwner.state,
                     cloudWriteState = cloudWriteStateOwner.state,
                     onCloudRefresh = cloudReadStateOwner::refresh,

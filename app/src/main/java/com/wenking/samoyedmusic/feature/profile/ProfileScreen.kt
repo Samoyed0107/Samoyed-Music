@@ -59,15 +59,18 @@ import com.wenking.samoyedmusic.feature.library.MyIdentityAvatar
 import com.wenking.samoyedmusic.feature.library.components.LibraryCategoryTabs
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
-import com.wenking.samoyedmusic.feature.listeningrank.ListeningRankEntry
-import com.wenking.samoyedmusic.feature.listeningrank.ListeningRankPeriod
-import com.wenking.samoyedmusic.feature.listeningrank.Stage1ListeningRankState
+import com.wenking.samoyedmusic.feature.listeningrank.entriesFor
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod
+import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
 
 @Composable
 fun ProfileScreen(
     sessionState: AccountSessionState,
     accountIdentity: AccountIdentity?,
-    listeningRankState: Stage1ListeningRankState,
+    profileState: ProfileState,
+    listeningRankState: ListeningRankState,
     publicPlaylists: List<PlaylistSummary>,
     onBack: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
@@ -89,7 +92,8 @@ fun ProfileScreen(
                     val verifiedIdentity = checkNotNull(accountIdentity) {
                         "LoggedIn profile projection requires a verified provider identity."
                     }
-                    ProfileIdentityHeader(verifiedIdentity)
+                    val identityProjection = profileIdentityProjection(verifiedIdentity, profileState)
+                    ProfileIdentityHeader(identityProjection)
                     Spacer(modifier = Modifier.height(KcpSpacing.md))
                     LibraryCategoryTabs(
                         items = ProfileTab.entries,
@@ -103,7 +107,7 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(KcpSpacing.sm))
                     when (selectedTab) {
                         ProfileTab.Music -> ProfileMusicContent(
-                            rankPreview = listeningRankState.entriesForProfilePreview(),
+                            rankPreview = listeningRankState.entriesFor(ListeningRankPeriod.RecentWeek).take(3),
                             publicPlaylists = publicPlaylists,
                             onListeningRankClick = onListeningRankClick,
                             onPlaylistClick = onPlaylistClick,
@@ -111,7 +115,7 @@ fun ProfileScreen(
                         )
 
                         ProfileTab.Information -> ProfileInformationContent(
-                            fields = verifiedProfileInformation(verifiedIdentity),
+                            fields = profileInformationProjection(verifiedIdentity, profileState),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -157,8 +161,8 @@ private fun ProfilePageHeader(onBack: () -> Unit) {
 }
 
 @Composable
-private fun ProfileIdentityHeader(accountIdentity: AccountIdentity) {
-    val identity = verifiedProfileIdentity(accountIdentity)
+private fun ProfileIdentityHeader(projection: ProfileIdentityProjection) {
+    val identity = projection.identity
     KcpGlassSurface(
         level = GlassLevel.Level1,
         shape = RoundedCornerShape(KcpRadii.xl),
@@ -169,7 +173,10 @@ private fun ProfileIdentityHeader(accountIdentity: AccountIdentity) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
         ) {
-            MyIdentityAvatar(modifier = Modifier.size(72.dp))
+            MyIdentityAvatar(
+                modifier = Modifier.size(72.dp),
+                avatarUrl = projection.avatarUrl,
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
@@ -188,7 +195,7 @@ private fun ProfileIdentityHeader(accountIdentity: AccountIdentity) {
                     ProfileBadge(identity.levelLabel)
                 }
                 Text(
-                    text = "昵称、等级与会员状态尚未接入；音乐内容仍为演示数据",
+                    text = projection.statusMessage,
                     style = MaterialTheme.typography.bodyLarge,
                     color = KcpTheme.colors.textSecondary,
                 )
@@ -288,7 +295,7 @@ private fun ListeningRankPreviewCard(
                 entries.forEach { entry ->
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${entry.rank}  ${entry.song.title}",
+                            text = "${entry.ordinal}  ${entry.song.title}",
                             style = MaterialTheme.typography.bodyLarge,
                             color = KcpTheme.colors.textPrimary,
                             fontWeight = FontWeight.Medium,
@@ -296,7 +303,7 @@ private fun ListeningRankPreviewCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${entry.song.artist} · ${entry.listenCount}次",
+                            text = entry.song.artist.ifBlank { "未知歌手" },
                             style = MaterialTheme.typography.bodySmall,
                             color = KcpTheme.colors.textSecondary,
                             maxLines = 1,
@@ -442,7 +449,3 @@ private fun ProfileInformationContent(
         }
     }
 }
-
-private fun Stage1ListeningRankState.entriesForProfilePreview(): List<ListeningRankEntry> =
-    entries(ListeningRankPeriod.Recent7Days)
-        .take(3)
