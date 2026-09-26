@@ -44,6 +44,7 @@ import com.wenking.samoyedmusic.core.navigation.navigateToTopLevel
 import com.wenking.samoyedmusic.core.navigation.restoreAfterLogin
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
@@ -53,12 +54,20 @@ import com.wenking.samoyedmusic.feature.cloud.provider.cloudDeleteAuthBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
+import com.wenking.samoyedmusic.feature.account.library.AccountLibraryStateOwner
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankStateOwner
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as ProviderListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionController
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionControllerSaver
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.account.session.toAccountSessionState
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteStateOwner
+import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.player.CanonicalMiniPlayer
 import com.wenking.samoyedmusic.feature.player.PlayerLyrics
 import com.wenking.samoyedmusic.feature.player.PlayerQualityInformationSurface
@@ -83,8 +92,6 @@ import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.playerMoreActionsFor
 import com.wenking.samoyedmusic.feature.songaction.songActionsFor
 import com.wenking.samoyedmusic.feature.playlist.NewPlaylistSurface
-import com.wenking.samoyedmusic.feature.playlist.PlaylistAddCoordinator
-import com.wenking.samoyedmusic.feature.playlist.PlaylistAddToSurface
 import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.download.ManagedLocalPlaybackPreparation
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
@@ -103,6 +110,21 @@ import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
 
 internal const val MISSING_MANAGED_LOCAL_PLAYBACK_MESSAGE = "本地文件已不存在，无法播放"
+
+internal fun accountLibraryStateForCurrentContext(
+    state: AccountLibraryState,
+    currentContext: AuthenticatedRequestContext?,
+): AccountLibraryState {
+    if (currentContext == null) return AccountLibraryState.Idle
+    val content = state as? AccountLibraryState.Content ?: return state
+    return if (content.snapshot.accountIdentity == currentContext.accountIdentity &&
+        content.snapshot.sessionGeneration == currentContext.sessionGeneration
+    ) {
+        content
+    } else {
+        AccountLibraryState.Idle
+    }
+}
 
 internal suspend fun dispatchLocalPlaybackWithManagedTruth(
     entries: List<PlaybackQueueEntry>,
@@ -265,6 +287,21 @@ fun SamoyedMusicApp(
             }
         },
     )
+    val accountLibraryStateOwner: AccountLibraryStateOwner = viewModel(
+        factory = remember(authRootViewModel) {
+            AccountLibraryStateOwner.productionFactory {
+                authRootViewModel.authenticatedRequestContext
+            }
+        },
+    )
+    val accountWriteStateOwner: AccountWriteStateOwner = viewModel(
+        factory = remember(authRootViewModel, accountLibraryStateOwner) {
+            AccountWriteStateOwner.productionFactory(
+                currentContext = { authRootViewModel.authenticatedRequestContext },
+                onReconciledSuccess = accountLibraryStateOwner::refresh,
+            )
+        },
+    )
     val profileStateOwner: ProfileStateOwner = viewModel(
         factory = remember(authRootViewModel) {
             ProfileStateOwner.productionFactory {
@@ -287,9 +324,12 @@ fun SamoyedMusicApp(
     ) {
         cloudReadStateOwner.refreshAuthBinding()
         cloudWriteStateOwner.refreshAuthBinding()
+        accountLibraryStateOwner.refreshAuthBinding()
+        accountWriteStateOwner.refreshAuthBinding()
         listeningRankStateOwner.refreshAuthBinding()
         profileStateOwner.refresh()
         if (authenticatedRequestContext != null) {
+            accountLibraryStateOwner.refresh()
             cloudReadStateOwner.refresh()
             listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)
         }
@@ -319,7 +359,7 @@ fun SamoyedMusicApp(
         onQueueRequested()
     }
     val favoriteState = rememberFakeFavoriteUiState(
-        initialFavoriteSongs = FakeFavoritesData.songs,
+        initialFavoriteSongs = emptyList(),
         initialFavoriteArtists = FakeFavoritesData.artists,
         initialFavoriteAlbums = FakeFavoritesData.albums,
         initialFavoriteVideos = FakeFavoritesData.videos,
@@ -330,7 +370,6 @@ fun SamoyedMusicApp(
     var activeQualityInformation by remember { mutableStateOf<PlayerQualitySelectorContext?>(null) }
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
     val playlistLibrary = remember { defaultStage1PlaylistLibraryState() }
-    val playlistAddCoordinator = remember { PlaylistAddCoordinator(playlistLibrary) }
     val localLibraryProjectionOwner: LocalLibraryProjectionOwner = viewModel(
         factory = remember(context.applicationContext) {
             LocalLibraryProjectionOwner.productionFactory(context.applicationContext)
@@ -344,6 +383,49 @@ fun SamoyedMusicApp(
     val currentRoute = backStackEntry?.destination?.route
     val currentDestination = AppDestination.fromRoute(currentRoute)
     val collectionSearchPresentation = remember { CollectionSearchPresentationState() }
+    val presentedAccountLibraryState = accountLibraryStateForCurrentContext(
+        accountLibraryStateOwner.state,
+        authenticatedRequestContext,
+    )
+    val accountLibraryPresentation = AccountLibraryPresentationState.from(presentedAccountLibraryState)
+    val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
+    val accountFavoritesMembership = accountLibraryContent?.favorites?.let { favorites ->
+        accountLibraryContent.membership(favorites.routeRef.providerListId)
+            as? AccountPlaylistMembershipPresentationState.Content
+    }
+    LaunchedEffect(accountLibraryStateOwner.state) {
+        val content = AccountLibraryPresentationState.from(accountLibraryStateOwner.state)
+            as? AccountLibraryPresentationState.Content ?: return@LaunchedEffect
+        val favorites = content.favorites ?: return@LaunchedEffect
+        if (content.membership(favorites.routeRef.providerListId) ==
+            com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState.NotLoaded
+        ) {
+            accountLibraryStateOwner.loadMembership(favorites.routeRef.providerListId)
+        }
+    }
+    fun accountFavoriteRefOrNull(songId: String): RemoteCatalogRef? = accountFavoritesMembership
+        ?.snapshot
+        ?.presentations
+        ?.singleOrNull { occurrence ->
+            occurrence.membership.canonicalSong.canonicalId() == songId &&
+                !occurrence.membership.providerFileId.isNullOrBlank()
+        }
+        ?.membership
+        ?.canonicalSong
+    fun isAccountFavorite(songId: String): Boolean = accountFavoriteRefOrNull(songId) != null
+    fun favoriteUnavailableReason(songId: String): String? = when {
+        isAccountFavorite(songId) -> null
+        authenticatedRequestContext == null -> "登录后可管理账号收藏"
+        accountFavoritesMembership == null -> "账号收藏状态尚未就绪"
+        else -> "新增收藏暂不可用"
+    }
+    fun productionSongActionRequest(request: SongActionRequest): SongActionRequest = request.copy(
+        capabilities = request.capabilities.copy(
+            favoriteUnavailableReason = favoriteUnavailableReason(request.song.id),
+            canAddToPlaylist = false,
+            addToPlaylistUnavailableReason = "添加到歌单暂不可用",
+        ),
+    )
     LaunchedEffect(authState, currentRoute) {
         val isAuthenticated = authState is ProductionAuthState.LoggedIn
         val becameAuthenticated = isAuthenticated && !wasAuthenticated
@@ -411,6 +493,30 @@ fun SamoyedMusicApp(
                     searchHistoryStateOwner = searchHistoryStateOwner,
                     accountSessionState = accountSessionState,
                     authState = authState,
+                    accountLibraryState = presentedAccountLibraryState,
+                    onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
+                    onAccountSavePlaylist = { canonicalPlaylist, name ->
+                        authRootViewModel.authenticatedRequestContext?.let { current ->
+                            accountWriteStateOwner.savePlaylist(
+                                current,
+                                SavePlaylistCommand(canonicalPlaylist, name, providerPrivateFlag = 0),
+                            )
+                        }
+                    },
+                    onAccountRemoveFromOwned = { providerListId, songs ->
+                        authRootViewModel.authenticatedRequestContext?.let { current ->
+                            accountWriteStateOwner.removeTracksFromOwnedPlaylists(
+                                current,
+                                listOf(providerListId),
+                                songs,
+                            )
+                        }
+                    },
+                    onAccountUnfavorite = { song ->
+                        authRootViewModel.authenticatedRequestContext?.let { current ->
+                            accountWriteStateOwner.unfavoriteSong(current, song)
+                        }
+                    },
                     profileState = profileStateOwner.state,
                     listeningRankState = listeningRankStateOwner.state,
                     onListeningRankLoad = listeningRankStateOwner::load,
@@ -490,8 +596,10 @@ fun SamoyedMusicApp(
                         ) ?: return@KcpNavHost
                         onPlayerMoreRequested()
                     },
-                    onSongActionRequest = { request -> activeSongActionRequest = request },
-                    onAddToPlaylist = playlistAddCoordinator::open,
+                    onSongActionRequest = { request -> activeSongActionRequest = productionSongActionRequest(request) },
+                    onAddToPlaylist = {
+                        uiScope.launch { snackbarHostState.showSnackbar("添加到歌单暂不可用") }
+                    },
                     onCreatePlaylist = {
                         newPlaylistName = ""
                         newPlaylistContext = NewPlaylistContext.My
@@ -527,7 +635,7 @@ fun SamoyedMusicApp(
             )
 
             activePlayerMoreRequest?.let { pendingRequest ->
-                val request = downloadLibrary.resolve(pendingRequest)
+                val request = downloadLibrary.resolve(productionSongActionRequest(pendingRequest))
                 SongOverflowSurface(
                     request = request,
                     actions = playerMoreActionsFor(request),
@@ -548,8 +656,16 @@ fun SamoyedMusicApp(
                                 request = request,
                                 handlers = SongActionHandlers(
                                     onPlayNext = { enqueueSongActionNext(playerController, it) },
-                                    onToggleFavorite = favoriteState::toggle,
-                                    onAddToPlaylist = playlistAddCoordinator::open,
+                                    onToggleFavorite = { song ->
+                                        accountFavoriteRefOrNull(song.id)?.let { ref ->
+                                            authRootViewModel.authenticatedRequestContext?.let { current ->
+                                                accountWriteStateOwner.unfavoriteSong(current, ref)
+                                            }
+                                        }
+                                    },
+                                    onAddToPlaylist = {
+                                        uiScope.launch { snackbarHostState.showSnackbar("添加到歌单暂不可用") }
+                                    },
                                     onDownload = downloadLibrary::admit,
                                     onShare = { song ->
                                         context.launchSystemShare(
@@ -577,13 +693,12 @@ fun SamoyedMusicApp(
             }
 
             activeSongActionRequest?.let { pendingRequest ->
-                val request = downloadLibrary.resolve(pendingRequest)
-                val favoriteTarget = request.capabilities.favoriteSong
+                val request = downloadLibrary.resolve(productionSongActionRequest(pendingRequest))
                 SongOverflowSurface(
                     request = request,
                     actions = songActionsFor(
                         request = request,
-                        isFavorite = favoriteTarget?.let { favoriteState.isFavorite(it.id) } == true,
+                        isFavorite = isAccountFavorite(request.song.id),
                     ),
                     onAction = { action ->
                         activeSongActionRequest = null
@@ -592,8 +707,16 @@ fun SamoyedMusicApp(
                             request = request,
                             handlers = SongActionHandlers(
                                 onPlayNext = { enqueueSongActionNext(playerController, it) },
-                                onToggleFavorite = favoriteState::toggle,
-                                onAddToPlaylist = playlistAddCoordinator::open,
+                                onToggleFavorite = { song ->
+                                    accountFavoriteRefOrNull(song.id)?.let { ref ->
+                                        authRootViewModel.authenticatedRequestContext?.let { current ->
+                                            accountWriteStateOwner.unfavoriteSong(current, ref)
+                                        }
+                                    }
+                                },
+                                onAddToPlaylist = {
+                                    uiScope.launch { snackbarHostState.showSnackbar("添加到歌单暂不可用") }
+                                },
                                 onDownload = downloadLibrary::admit,
                                 onShare = { song ->
                                     context.launchSystemShare(
@@ -650,35 +773,20 @@ fun SamoyedMusicApp(
             }
 
             val windowWidthDp = LocalConfiguration.current.screenWidthDp
-            if (playlistAddCoordinator.isOpen && newPlaylistContext == null) {
-                val request = playlistAddCoordinator.activeRequest
-                if (request != null) {
-                    PlaylistAddToSurface(
-                        targets = playlistAddCoordinator.targets,
-                        selectedSongCount = request.songs.size,
-                        windowWidthDp = windowWidthDp,
-                        onTargetToggled = playlistAddCoordinator::toggleTarget,
-                        onCreatePlaylist = {
-                            newPlaylistName = ""
-                            newPlaylistContext = NewPlaylistContext.AddToPicker
-                        },
-                        onConfirm = { playlistAddCoordinator.submit() },
-                        onDismiss = playlistAddCoordinator::dismiss,
-                    )
-                }
-            }
-
             newPlaylistContext?.let { context ->
                 NewPlaylistSurface(
                     name = newPlaylistName,
                     windowWidthDp = windowWidthDp,
                     onNameChange = { newPlaylistName = it },
                     onConfirm = {
-                        val created = playlistLibrary.createPlaylist(newPlaylistName)
+                        val current = authRootViewModel.authenticatedRequestContext
                             ?: return@NewPlaylistSurface
-                        if (context == NewPlaylistContext.AddToPicker) {
-                            playlistAddCoordinator.selectCreatedPlaylist(created.id)
-                        }
+                        val name = newPlaylistName.trim()
+                        if (name.isBlank()) return@NewPlaylistSurface
+                        accountWriteStateOwner.createPlaylist(
+                            current,
+                            CreatePlaylistCommand(name, providerPrivateFlag = 0),
+                        )
                         newPlaylistContext = null
                         newPlaylistName = ""
                     },
@@ -694,7 +802,6 @@ fun SamoyedMusicApp(
 
 private enum class NewPlaylistContext {
     My,
-    AddToPicker,
 }
 
 internal fun shouldShowMiniPlayer(

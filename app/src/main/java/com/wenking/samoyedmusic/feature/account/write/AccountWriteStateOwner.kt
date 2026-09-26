@@ -5,9 +5,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.write.remote.KugouAccountWriteRepository
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -33,11 +36,23 @@ class AccountWriteStateOwner(
     private val repository: AccountWriteRepository = KugouAccountWriteRepository(),
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
+    private val onReconciledSuccess: () -> Unit = {},
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
+    private var boundIdentity: AccountIdentity? = null
+    private var boundSession: SessionGeneration? = null
 
     var state: AccountWriteState by mutableStateOf(AccountWriteState.Idle)
         private set
+
+    fun refreshAuthBinding() {
+        val context = currentContext()
+        if (context?.accountIdentity == boundIdentity && context?.sessionGeneration == boundSession) return
+        operationGeneration.incrementAndGet()
+        boundIdentity = context?.accountIdentity
+        boundSession = context?.sessionGeneration
+        state = AccountWriteState.Idle
+    }
 
     fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong) =
         launchSingle(context) { repository.favoriteSong(context, song) }
@@ -117,6 +132,9 @@ class AccountWriteStateOwner(
 
     private fun beginOperation(): Long {
         val generation = operationGeneration.incrementAndGet()
+        val context = currentContext()
+        boundIdentity = context?.accountIdentity
+        boundSession = context?.sessionGeneration
         state = AccountWriteState.Pending(generation)
         return generation
     }
@@ -129,11 +147,31 @@ class AccountWriteStateOwner(
     }
 
     private fun publish(result: AccountWritePublishedResult) {
-        state = when (result.classification()) {
+        val classification = result.classification()
+        state = when (classification) {
             ResultClassification.Succeeded -> AccountWriteState.Succeeded(result)
             ResultClassification.Partial -> AccountWriteState.Partial(result)
             ResultClassification.Failed -> AccountWriteState.Failed(result)
             ResultClassification.Ambiguous -> AccountWriteState.Ambiguous(result)
+        }
+        if (classification == ResultClassification.Succeeded || classification == ResultClassification.Partial) {
+            onReconciledSuccess()
+        }
+    }
+
+    companion object {
+        fun productionFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+            onReconciledSuccess: () -> Unit = {},
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(AccountWriteStateOwner::class.java))
+                return AccountWriteStateOwner(
+                    currentContext = currentContext,
+                    onReconciledSuccess = onReconciledSuccess,
+                ) as T
+            }
         }
     }
 }

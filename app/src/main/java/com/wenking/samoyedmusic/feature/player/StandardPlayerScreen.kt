@@ -63,7 +63,9 @@ import kotlin.math.roundToInt
 fun StandardPlayerScreen(
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
-    favoriteState: FakeFavoriteUiState,
+    isFavorite: (Song) -> Boolean,
+    isFavoriteActionEnabled: (Song) -> Boolean,
+    onFavorite: (Song) -> Unit,
     lyricTypography: PageLyricsTypographyPreference,
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
@@ -158,12 +160,13 @@ fun StandardPlayerScreen(
                         Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.xs else KcpSpacing.md))
                         StandardPlayerControls(
                             state = playerState,
-                            isFavorite = favoriteState.isFavorite(song.id),
+                            isFavorite = isFavorite(song),
+                            favoriteEnabled = isFavoriteActionEnabled(song),
                             onRepeat = onRepeat,
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
-                            onFavorite = { favoriteState.toggle(song) },
+                            onFavorite = { onFavorite(song) },
                             onQueue = onQueue,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )

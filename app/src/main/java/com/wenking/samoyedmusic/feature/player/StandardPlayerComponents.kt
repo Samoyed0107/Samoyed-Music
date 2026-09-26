@@ -265,6 +265,7 @@ internal fun StandardPlayerProgress(
 internal fun StandardPlayerControls(
     state: PlayerUiState,
     isFavorite: Boolean,
+    favoriteEnabled: Boolean = true,
     onRepeat: () -> Unit,
     onPrevious: () -> Unit,
     onPlayPause: () -> Unit,
@@ -311,6 +312,7 @@ internal fun StandardPlayerControls(
             contentDescription = if (isFavorite) "取消收藏" else "收藏",
             stateDescription = if (isFavorite) "已收藏" else "未收藏",
             selectedState = isFavorite,
+            enabled = favoriteEnabled,
             onClick = onFavorite,
         )
         StandardPlayerControlButton(

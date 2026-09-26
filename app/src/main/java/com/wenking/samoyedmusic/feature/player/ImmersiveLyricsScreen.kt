@@ -73,7 +73,9 @@ import kotlin.math.roundToInt
 fun ImmersiveLyricsScreen(
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
-    favoriteState: FakeFavoriteUiState,
+    isFavorite: (Song) -> Boolean,
+    isFavoriteActionEnabled: (Song) -> Boolean,
+    onFavorite: (Song) -> Unit,
     lyricTypography: PageLyricsTypographyPreference,
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
@@ -146,12 +148,13 @@ fun ImmersiveLyricsScreen(
                         )
                         StandardPlayerControls(
                             state = playerState,
-                            isFavorite = favoriteState.isFavorite(song.id),
+                            isFavorite = isFavorite(song),
+                            favoriteEnabled = isFavoriteActionEnabled(song),
                             onRepeat = onRepeat,
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
-                            onFavorite = { favoriteState.toggle(song) },
+                            onFavorite = { onFavorite(song) },
                             onQueue = onQueue,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )

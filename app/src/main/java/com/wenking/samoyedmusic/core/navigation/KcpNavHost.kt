@@ -46,6 +46,11 @@ import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
+import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
+import com.wenking.samoyedmusic.feature.account.library.presentation.accountPlaylistDetailProjection
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
@@ -89,7 +94,6 @@ import com.wenking.samoyedmusic.feature.comments.PlayerCommentsState
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsStateOwner
 import com.wenking.samoyedmusic.feature.comments.commentsEligibility
 import com.wenking.samoyedmusic.feature.comments.remote.defaultKugouSongCommentsRepository
-import com.wenking.samoyedmusic.feature.favorite.FavoritesScreen
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.LibraryScreen
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
@@ -111,16 +115,16 @@ import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
 import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
-import com.wenking.samoyedmusic.feature.playlist.FakePlaylistDetailData
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailScreen
+import com.wenking.samoyedmusic.feature.playlist.PlaylistRouteAuthority
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.playlist.RemotePlaylistDetailDestination
 import com.wenking.samoyedmusic.feature.playlist.Stage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistDetailRouteSource
+import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistRouteAuthority
 import com.wenking.samoyedmusic.feature.profile.ProfileScreen
-import com.wenking.samoyedmusic.feature.profile.profilePublicPlaylists
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryAlbumRouteKind
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
@@ -185,6 +189,11 @@ fun KcpNavHost(
     searchHistoryStateOwner: SearchHistoryStateOwner,
     accountSessionState: AccountSessionState,
     authState: ProductionAuthState,
+    accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
+    onAccountMembershipLoad: (String) -> Unit = {},
+    onAccountSavePlaylist: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
+    onAccountRemoveFromOwned: (String, List<RemoteCatalogRef>) -> Unit = { _, _ -> },
+    onAccountUnfavorite: (RemoteCatalogRef) -> Unit = {},
     profileState: ProfileState = ProfileState.LoggedOut,
     listeningRankState: ListeningRankState = ListeningRankState.LoginRequired,
     onListeningRankLoad: (ProviderListeningRankPeriod) -> Unit = {},
@@ -264,6 +273,22 @@ fun KcpNavHost(
         mutableStateOf(pageLyricsPresentationPreferenceStore.read())
     }
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
+    val accountLibraryPresentation = AccountLibraryPresentationState.from(accountLibraryState)
+    val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
+    val accountFavoritesMembership = accountLibraryContent?.favorites?.let { favorites ->
+        accountLibraryContent.membership(favorites.routeRef.providerListId)
+            as? AccountPlaylistMembershipPresentationState.Content
+    }
+    fun accountFavoriteRefOrNull(songId: String): RemoteCatalogRef? = accountFavoritesMembership
+        ?.snapshot
+        ?.presentations
+        ?.singleOrNull { occurrence ->
+            occurrence.membership.canonicalSong.canonicalId() == songId &&
+                !occurrence.membership.providerFileId.isNullOrBlank()
+        }
+        ?.membership
+        ?.canonicalSong
+    fun isAccountFavorite(song: Song): Boolean = accountFavoriteRefOrNull(song.id) != null
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
     val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
         LocalImportCoordinator.productionFactory(
@@ -338,7 +363,11 @@ fun KcpNavHost(
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudUploadPickerState = remember { Stage1CloudLibraryState(emptyList()) }
     val myMusicSummary = MyMusicSummaryProjection(
-        favoriteSongCount = favoriteState.favoriteSongs.size,
+        favoriteSongCount = when (accountLibraryPresentation) {
+            AccountLibraryPresentationState.Empty -> 0
+            is AccountLibraryPresentationState.Content -> accountLibraryPresentation.favorites?.membership?.trackCount
+            else -> null
+        },
         recentSongCount = recentPlaybackStateOwner.recentSongCount,
         localTrackCount = localTracks.size,
         cloudUploadedCount = cloudMembershipCount(cloudReadState),
@@ -558,10 +587,10 @@ fun KcpNavHost(
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
-                ownedPlaylists = playlistLibrary.ownedPlaylistSummaries,
-                savedPlaylists = favoriteState.savedPlaylists,
-                ownedPlaylistSort = playlistLibrary.selectedSort,
-                onOwnedPlaylistSortSelected = playlistLibrary::selectSort,
+                ownedPlaylists = accountLibraryContent?.owned?.map { it.summary }.orEmpty(),
+                savedPlaylists = accountLibraryContent?.saved?.map { it.summary }.orEmpty(),
+                accountLibraryPresentation = accountLibraryPresentation,
+                allowOwnedPlaylistSort = false,
                 onCreatePlaylist = onCreatePlaylist,
                 onLoginRequested = onLoginRequested,
             )
@@ -608,7 +637,9 @@ fun KcpNavHost(
             StandardPlayerScreen(
                 playerState = playerState,
                 lyricsState = lyricsState,
-                favoriteState = favoriteState,
+                isFavorite = ::isAccountFavorite,
+                isFavoriteActionEnabled = { song -> accountFavoriteRefOrNull(song.id) != null },
+                onFavorite = { song -> accountFavoriteRefOrNull(song.id)?.let(onAccountUnfavorite) },
                 lyricTypography = projectedSettingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = navController::navigateUp,
@@ -637,7 +668,9 @@ fun KcpNavHost(
             ImmersiveLyricsScreen(
                 playerState = playerState,
                 lyricsState = lyricsState,
-                favoriteState = favoriteState,
+                isFavorite = ::isAccountFavorite,
+                isFavoriteActionEnabled = { song -> accountFavoriteRefOrNull(song.id) != null },
+                onFavorite = { song -> accountFavoriteRefOrNull(song.id)?.let(onAccountUnfavorite) },
                 lyricTypography = projectedSettingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = {
@@ -691,27 +724,71 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Favorites.route) {
-            FavoritesScreen(
-                playerState = playerState,
-                favoriteState = favoriteState,
-                onBack = navController::navigateUp,
-                onPlayQueue = onPlayerPlayQueue,
-                onQueueNext = onPlayerQueueNext,
-                onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
-                downloadLibrary = downloadLibrary,
-                onArtistSelected = { artist ->
-                    navController.navigate(AppDestination.ArtistDetail.routeFor(artist.id))
-                },
-                onAlbumSelected = { album ->
-                    navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
-                },
-                onVideoSelected = { video ->
-                    navController.navigate(AppDestination.VideoPlayback.routeFor(video.id))
-                },
-                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
-                onAddToPlaylist = onAddToPlaylist,
-            )
+            val favorites = accountLibraryContent?.favorites
+            if (favorites == null) {
+                MySecondaryPlaceholderScreen(
+                    title = AppDestination.Favorites.label,
+                    message = when (accountLibraryPresentation) {
+                        AccountLibraryPresentationState.Idle,
+                        AccountLibraryPresentationState.Loading,
+                        -> "正在加载账号收藏。"
+                        AccountLibraryPresentationState.Empty -> "账号收藏为空。"
+                        is AccountLibraryPresentationState.Error,
+                        AccountLibraryPresentationState.InvalidSnapshot,
+                        -> "账号收藏暂时无法加载。"
+                        is AccountLibraryPresentationState.Content -> "账号未返回可用的收藏歌单。"
+                    },
+                    onBack = navController::navigateUp,
+                )
+            } else {
+                val membershipState = accountLibraryContent.membership(favorites.routeRef.providerListId)
+                LaunchedEffect(favorites.routeRef.segment, accountLibraryContent.sessionGeneration) {
+                    if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
+                        onAccountMembershipLoad(favorites.routeRef.providerListId)
+                    }
+                }
+                when (membershipState) {
+                    is AccountPlaylistMembershipPresentationState.Content -> {
+                        val projection = accountPlaylistDetailProjection(favorites, membershipState.snapshot)
+                        PlaylistDetailScreen(
+                            detail = projection.detail,
+                            playerState = playerState,
+                            onBack = navController::navigateUp,
+                            onPlayQueue = onPlayerPlayQueue,
+                            onEnqueueNext = onPlayerQueueNext,
+                            onPlayPause = onPlayerPlayPause,
+                            onSongActionRequest = resolvedSongActionRequest,
+                            onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                            onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                            onAddToPlaylist = {},
+                            canAddToPlaylist = false,
+                            canRemoveFromSource = false,
+                            canRemoveTrack = { false },
+                            showSaveAction = false,
+                            isDownloadRootReady = downloadLibrary.isRootReady,
+                            onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                        )
+                    }
+                    AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
+                        title = AppDestination.Favorites.label,
+                        message = "账号收藏为空。",
+                        onBack = navController::navigateUp,
+                    )
+                    is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
+                        title = AppDestination.Favorites.label,
+                        message = "账号收藏暂时无法加载。",
+                        onBack = navController::navigateUp,
+                    )
+                    AccountPlaylistMembershipPresentationState.Loading,
+                    AccountPlaylistMembershipPresentationState.NotLoaded,
+                    null,
+                    -> MySecondaryPlaceholderScreen(
+                        title = AppDestination.Favorites.label,
+                        message = "正在加载账号收藏。",
+                        onBack = navController::navigateUp,
+                    )
+                }
+            }
         }
         composable(AppDestination.LocalDownload.route) {
             val activity = remember(context) { context.findActivity() }
@@ -964,7 +1041,7 @@ fun KcpNavHost(
                 accountIdentity = authenticatedAccountIdentity,
                 profileState = profileState,
                 listeningRankState = listeningRankState,
-                publicPlaylists = profilePublicPlaylists(playlistLibrary),
+                publicPlaylists = null,
                 onBack = navController::navigateUp,
                 onLoginRequested = onLoginRequested,
                 onListeningRankClick = {
@@ -1055,22 +1132,20 @@ fun KcpNavHost(
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
-            val source = resolvePlaylistDetailRouteSource(playlistId, playlistLibrary)
-            val playlistContent: @Composable (PlaylistDetail) -> Unit = { detail ->
+            val authority = resolvePlaylistRouteAuthority(
+                playlistId = playlistId,
+                playlistLibrary = playlistLibrary,
+                accountSnapshot = accountLibraryContent?.snapshot,
+            )
+            val legacyPlaylistContent: @Composable (PlaylistDetail) -> Unit = { detail ->
                 val collectionContext = detail.toPlaybackCollectionContextOrNull()
                 val playPlaylistQueue: (List<Song>, Int) -> Unit = { songs, startIndex ->
-                    if (collectionContext == null) {
-                        onPlayerPlayQueue(songs, startIndex)
-                    } else {
-                        onPlayerPlayQueueEntries(songs.asRemotePlaybackEntries(collectionContext), startIndex)
-                    }
+                    if (collectionContext == null) onPlayerPlayQueue(songs, startIndex)
+                    else onPlayerPlayQueueEntries(songs.asRemotePlaybackEntries(collectionContext), startIndex)
                 }
                 val enqueuePlaylistNext: (List<Song>) -> Unit = { songs ->
-                    if (collectionContext == null) {
-                        onPlayerQueueNext(songs)
-                    } else {
-                        onPlayerQueueNextEntries(songs.asRemotePlaybackEntries(collectionContext))
-                    }
+                    if (collectionContext == null) onPlayerQueueNext(songs)
+                    else onPlayerQueueNextEntries(songs.asRemotePlaybackEntries(collectionContext))
                 }
                 PlaylistDetailScreen(
                     detail = detail,
@@ -1083,27 +1158,148 @@ fun KcpNavHost(
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                     onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                     onAddToPlaylist = onAddToPlaylist,
-                    onRemoveFromPlaylist = { trackIds ->
-                        playlistLibrary.removeFromPlaylist(detail.id, trackIds)
-                    },
+                    onRemoveFromPlaylist = { trackIds -> playlistLibrary.removeFromPlaylist(detail.id, trackIds) },
                     isDownloadRootReady = downloadLibrary.isRootReady,
                     onDownloadsAdmitted = downloadLibrary::admitDownloads,
                     isSaved = favoriteState.isPlaylistSaved(detail.id),
                     onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
                 )
             }
-            when (source) {
-                is PlaylistDetailRouteSource.Owned -> playlistContent(source.detail)
-                is PlaylistDetailRouteSource.DeferredFake -> playlistContent(source.detail)
-                is PlaylistDetailRouteSource.Remote -> RemotePlaylistDetailDestination(
-                    canonicalPlaylistId = source.canonicalPlaylistId,
-                    onBack = navController::navigateUp,
-                    artworkUrlHint = remotePlaylistArtworkHints[source.canonicalPlaylistId],
-                    content = playlistContent,
-                )
-                PlaylistDetailRouteSource.Missing -> MySecondaryPlaceholderScreen(
+            when (authority) {
+                is PlaylistRouteAuthority.Account -> {
+                    val presentation = authority.presentation
+                    val providerListId = presentation.routeRef.providerListId
+                    val membershipState = accountLibraryContent?.membership(providerListId)
+                    LaunchedEffect(presentation.routeRef.segment, accountLibraryContent?.sessionGeneration) {
+                        if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
+                            onAccountMembershipLoad(providerListId)
+                        }
+                    }
+                    when (membershipState) {
+                        is AccountPlaylistMembershipPresentationState.Content -> {
+                            val projection = accountPlaylistDetailProjection(presentation, membershipState.snapshot)
+                            val canRemoveOwned = presentation.membership.relationship == AccountPlaylistRelationship.Owned &&
+                                presentation.membership.providerListVersion != null &&
+                                presentation.membership.providerType != null
+                            PlaylistDetailScreen(
+                                detail = projection.detail,
+                                playerState = playerState,
+                                onBack = navController::navigateUp,
+                                onPlayQueue = onPlayerPlayQueue,
+                                onEnqueueNext = onPlayerQueueNext,
+                                onPlayPause = onPlayerPlayPause,
+                                onSongActionRequest = resolvedSongActionRequest,
+                                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                                onAddToPlaylist = {},
+                                canAddToPlaylist = false,
+                                canRemoveFromSource = canRemoveOwned,
+                                canRemoveTrack = { song ->
+                                    canRemoveOwned && projection.renderedOccurrences.count { occurrence ->
+                                        occurrence.membership.canonicalSong.canonicalId() == song.id &&
+                                            !occurrence.membership.providerFileId.isNullOrBlank()
+                                    } == 1
+                                },
+                                onRemoveFromPlaylist = { trackIds ->
+                                    val uniqueIds = trackIds.distinct()
+                                    val refs = uniqueIds.mapNotNull { id -> RemoteCatalogRef.parseCanonicalId(id) }
+                                    if (canRemoveOwned && refs.isNotEmpty() && refs.size == uniqueIds.size) {
+                                        onAccountRemoveFromOwned(providerListId, refs)
+                                        refs.size
+                                    } else {
+                                        0
+                                    }
+                                },
+                                showSaveAction = false,
+                                optimisticRemovalFeedbackEnabled = false,
+                                isDownloadRootReady = downloadLibrary.isRootReady,
+                                onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                            )
+                        }
+                        AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
+                            title = presentation.summary.title,
+                            message = "歌单为空。",
+                            onBack = navController::navigateUp,
+                        )
+                        is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
+                            title = presentation.summary.title,
+                            message = "歌单暂时无法加载。",
+                            onBack = navController::navigateUp,
+                        )
+                        AccountPlaylistMembershipPresentationState.Loading,
+                        AccountPlaylistMembershipPresentationState.NotLoaded,
+                        null,
+                        -> MySecondaryPlaceholderScreen(
+                            title = presentation.summary.title,
+                            message = "正在加载歌单。",
+                            onBack = navController::navigateUp,
+                        )
+                    }
+                }
+                is PlaylistRouteAuthority.CanonicalRemote -> {
+                    val saved = accountLibraryContent?.saved?.any { savedPlaylist ->
+                        savedPlaylist.membership.canonicalPlaylist == authority.ref
+                    } == true
+                    RemotePlaylistDetailDestination(
+                        canonicalPlaylistId = authority.ref.canonicalId(),
+                        onBack = navController::navigateUp,
+                        artworkUrlHint = remotePlaylistArtworkHints[authority.ref.canonicalId()],
+                        content = { detail ->
+                            val collectionContext = detail.toPlaybackCollectionContextOrNull()
+                            PlaylistDetailScreen(
+                                detail = detail,
+                                playerState = playerState,
+                                onBack = navController::navigateUp,
+                                onPlayQueue = { songs, startIndex ->
+                                    if (collectionContext == null) onPlayerPlayQueue(songs, startIndex)
+                                    else onPlayerPlayQueueEntries(songs.asRemotePlaybackEntries(collectionContext), startIndex)
+                                },
+                                onEnqueueNext = { songs ->
+                                    if (collectionContext == null) onPlayerQueueNext(songs)
+                                    else onPlayerQueueNextEntries(songs.asRemotePlaybackEntries(collectionContext))
+                                },
+                                onPlayPause = onPlayerPlayPause,
+                                onSongActionRequest = resolvedSongActionRequest,
+                                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                                onAddToPlaylist = {},
+                                canAddToPlaylist = false,
+                                canRemoveFromSource = false,
+                                canRemoveTrack = { false },
+                                showSaveAction = !saved && (
+                                    accountLibraryPresentation is AccountLibraryPresentationState.Content ||
+                                        accountLibraryPresentation == AccountLibraryPresentationState.Empty
+                                ),
+                                isSaved = saved,
+                                onToggleSaved = {
+                                    if (!saved) onAccountSavePlaylist(authority.ref, detail.title)
+                                },
+                                isDownloadRootReady = downloadLibrary.isRootReady,
+                                onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                            )
+                        },
+                    )
+                }
+                is PlaylistRouteAuthority.HistoricalStage1 -> when (
+                    val source = resolvePlaylistDetailRouteSource(authority.playlistId, playlistLibrary)
+                ) {
+                    is PlaylistDetailRouteSource.Owned -> legacyPlaylistContent(source.detail)
+                    is PlaylistDetailRouteSource.DeferredFake -> legacyPlaylistContent(source.detail)
+                    is PlaylistDetailRouteSource.Remote -> RemotePlaylistDetailDestination(
+                        canonicalPlaylistId = source.canonicalPlaylistId,
+                        onBack = navController::navigateUp,
+                        artworkUrlHint = remotePlaylistArtworkHints[source.canonicalPlaylistId],
+                        content = legacyPlaylistContent,
+                    )
+                    PlaylistDetailRouteSource.Missing -> MySecondaryPlaceholderScreen(
+                        title = AppDestination.PlaylistDetail.label,
+                        message = "歌单不存在或暂时无法访问。",
+                        onBack = navController::navigateUp,
+                    )
+                }
+                PlaylistRouteAuthority.Missing -> MySecondaryPlaceholderScreen(
                     title = AppDestination.PlaylistDetail.label,
-                    message = "歌单不存在或暂时无法访问。",
+                    message = "歌单不存在或当前账号无权访问。",
                     onBack = navController::navigateUp,
                 )
             }

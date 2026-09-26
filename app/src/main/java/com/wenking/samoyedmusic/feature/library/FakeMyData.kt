@@ -33,13 +33,13 @@ data class MyMusicEntry(
 )
 
 data class MyMusicSummaryProjection(
-    val favoriteSongCount: Int,
+    val favoriteSongCount: Int?,
     val recentSongCount: Int,
     val localTrackCount: Int,
     val cloudUploadedCount: Int?,
 ) {
     init {
-        require(favoriteSongCount >= 0)
+        require(favoriteSongCount == null || favoriteSongCount >= 0)
         require(recentSongCount >= 0)
         require(localTrackCount >= 0)
         require(cloudUploadedCount == null || cloudUploadedCount >= 0)
@@ -49,7 +49,7 @@ data class MyMusicSummaryProjection(
         MyMusicEntry(
             id = "favorites",
             title = "收藏",
-            countLabel = "${favoriteSongCount}首",
+            countLabel = favoriteSongCount?.let { "${it}首" } ?: "—",
             source = MyMusicSource.AccountCollection,
             artworkStyle = MyArtworkStyle.CloudDay,
         ),

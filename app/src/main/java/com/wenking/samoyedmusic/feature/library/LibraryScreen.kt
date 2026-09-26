@@ -62,6 +62,7 @@ import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.PlaylistWriteOwnership
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
@@ -130,6 +131,8 @@ fun LibraryScreen(
     onPlaylistClick: (PlaylistSummary) -> Unit = {},
     ownedPlaylists: List<PlaylistSummary> = emptyList(),
     savedPlaylists: List<PlaylistSummary> = emptyList(),
+    accountLibraryPresentation: AccountLibraryPresentationState? = null,
+    allowOwnedPlaylistSort: Boolean = true,
     ownedPlaylistSort: OwnedPlaylistSort = OwnedPlaylistSort.RecentlyUpdated,
     onOwnedPlaylistSortSelected: (OwnedPlaylistSort) -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
@@ -142,6 +145,18 @@ fun LibraryScreen(
     }
     val pickerPresentation = collectionPickerPresentation(LocalConfiguration.current.screenWidthDp)
     val sections = myPlaylistSections(ownedPlaylists, savedPlaylists)
+    val accountPlaylistStatusMessage = when (accountLibraryPresentation) {
+        null,
+        AccountLibraryPresentationState.Empty,
+        is AccountLibraryPresentationState.Content,
+        -> null
+        AccountLibraryPresentationState.Idle,
+        AccountLibraryPresentationState.Loading,
+        -> "正在加载账号歌单"
+        is AccountLibraryPresentationState.Error,
+        AccountLibraryPresentationState.InvalidSnapshot,
+        -> "账号歌单暂时无法加载"
+    }
     Box(modifier = modifier.fillMaxSize()) {
         MyAmbientBackground()
 
@@ -187,6 +202,18 @@ fun LibraryScreen(
                             onClick = onListeningRankClick,
                         )
                     }
+                    if (accountPlaylistStatusMessage != null) {
+                        item(key = "account-playlists-status") {
+                            Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                            MySectionHeading(title = "我的歌单")
+                            Spacer(modifier = Modifier.height(MyDensity.HeadingToContentGap))
+                            Text(
+                                text = accountPlaylistStatusMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                    } else {
                     item(key = "owned-playlists-heading") {
                         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
                         MySectionHeading(
@@ -197,26 +224,28 @@ fun LibraryScreen(
                                     graphic = MyGraphic.Add,
                                     onClick = onCreatePlaylist,
                                 )
-                                PlaylistAction(
-                                    label = "排序",
-                                    graphic = MyGraphic.Sort,
-                                    onClick = { sortExpanded = !sortExpanded },
-                                    anchoredContent = {
-                                        LibrarySortPicker(
-                                            expanded = sortExpanded,
-                                            presentation = pickerPresentation,
-                                            state = sortState,
-                                            options = sortOptions,
-                                            onOptionSelected = { option ->
-                                                OwnedPlaylistSort.entries
-                                                    .firstOrNull { it.optionId == option.id }
-                                                    ?.let(onOwnedPlaylistSortSelected)
-                                                sortExpanded = false
-                                            },
-                                            onDismissRequest = { sortExpanded = false },
-                                        )
-                                    },
-                                )
+                                if (allowOwnedPlaylistSort) {
+                                    PlaylistAction(
+                                        label = "排序",
+                                        graphic = MyGraphic.Sort,
+                                        onClick = { sortExpanded = !sortExpanded },
+                                        anchoredContent = {
+                                            LibrarySortPicker(
+                                                expanded = sortExpanded,
+                                                presentation = pickerPresentation,
+                                                state = sortState,
+                                                options = sortOptions,
+                                                onOptionSelected = { option ->
+                                                    OwnedPlaylistSort.entries
+                                                        .firstOrNull { it.optionId == option.id }
+                                                        ?.let(onOwnedPlaylistSortSelected)
+                                                    sortExpanded = false
+                                                },
+                                                onDismissRequest = { sortExpanded = false },
+                                            )
+                                        },
+                                    )
+                                }
                             },
                         )
                         Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
@@ -239,6 +268,7 @@ fun LibraryScreen(
                             onPlaylistClick = onPlaylistClick,
                             emptyMessage = "还没有收藏歌单",
                         )
+                    }
                     }
                 } else {
                     loggedOutLibraryItems(

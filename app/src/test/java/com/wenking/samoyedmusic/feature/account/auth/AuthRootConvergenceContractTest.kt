@@ -82,7 +82,7 @@ class AuthRootConvergenceContractTest {
         assertFalse(settings.contains("概念版用户"))
         assertFalse(library.contains("identity = FakeMyData.identity"))
         val verifiedProfileProjection = profileModels.substringAfter("fun profileIdentityProjection")
-            .substringBefore("fun profilePublicPlaylists")
+            .substringBefore("fun profileListeningRankDestination")
         assertFalse(verifiedProfileProjection.contains("FakeMyData.identity"))
         assertFalse(profile.contains("Stage1ProfileData.identity"))
         assertTrue(settings.contains("会员状态尚未接入"))

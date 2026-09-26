@@ -94,6 +94,11 @@ fun PlaylistDetailScreen(
     onToggleSaved: () -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onRemoveFromPlaylist: (Collection<String>) -> Int = { 0 },
+    showSaveAction: Boolean? = null,
+    canAddToPlaylist: Boolean = true,
+    canRemoveFromSource: Boolean? = null,
+    canRemoveTrack: (Song) -> Boolean = { true },
+    optimisticRemovalFeedbackEnabled: Boolean = true,
     isDownloadRootReady: Boolean = false,
     downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository = remember { KugouDownloadQualityCapabilityRepository() },
     onDownloadsAdmitted: suspend (
@@ -108,8 +113,19 @@ fun PlaylistDetailScreen(
     val capabilities = remember(detail.id, detail.playlist.writeOwnership) {
         playlistCollectionCapabilities(detail.playlist)
     }
+    val effectiveCanRemoveFromSource = canRemoveFromSource ?: capabilities.canRemoveFromSource
     val sortOptions = remember(detail.id) { playlistSortOptions(detail.tracks) }
-    val selectionPolicy = remember(detail.id) { playlistSelectionPolicy(detail.playlist) }
+    val selectionPolicy = remember(detail.id, canAddToPlaylist, effectiveCanRemoveFromSource) {
+        playlistSelectionPolicy(detail.playlist).copy(
+            actions = playlistSelectionPolicy(detail.playlist).actions.map { action ->
+                when (action.id) {
+                    CollectionSelectionActionId.AddTo -> action.copy(available = canAddToPlaylist)
+                    CollectionSelectionActionId.RemoveFromPlaylist -> action.copy(available = effectiveCanRemoveFromSource)
+                    else -> action
+                }
+            },
+        )
+    }
     val displayedTracks = detail.tracks
     val playlistIndexWidth = remember(detail.sourceTrackCount, displayedTracks.size) {
         songIndexColumnWidthForTotal(maxOf(detail.sourceTrackCount, displayedTracks.size))
@@ -197,7 +213,7 @@ fun PlaylistDetailScreen(
                     },
                     onDownload = { openDownload(PlaylistDownloadScope.WholePlaylist, displayedTracks) },
                     onShare = { interactionState = interactionState.openShare() },
-                    showSaveAction = capabilities.access == CollectionAccess.READ_ONLY,
+                    showSaveAction = showSaveAction ?: (capabilities.access == CollectionAccess.READ_ONLY),
                     isSaved = isSaved,
                     onToggleSaved = onToggleSaved,
                 )
@@ -304,7 +320,7 @@ fun PlaylistDetailScreen(
                                     )
                                 },
                                 onOverflow = { anchor ->
-                                    val access = if (capabilities.canRemoveFromSource) {
+                                    val access = if (effectiveCanRemoveFromSource && canRemoveTrack(track)) {
                                         SongCollectionAccess.OwnedWritable
                                     } else {
                                         SongCollectionAccess.ReadOnly
@@ -396,7 +412,10 @@ fun PlaylistDetailScreen(
                                     selectionState = selectionState.exit()
                                 }
                                 CollectionSelectionActionId.RemoveFromPlaylist -> {
-                                    if (capabilities.canRemoveFromSource) {
+                                    if (effectiveCanRemoveFromSource &&
+                                        selectedTracks.isNotEmpty() &&
+                                        selectedTracks.all(canRemoveTrack)
+                                    ) {
                                         interactionState = interactionState.openRemovalConfirmation(selectionState.selectedIds)
                                     }
                                 }
@@ -494,7 +513,11 @@ fun PlaylistDetailScreen(
                         val removedCount = onRemoveFromPlaylist(removedIds)
                         selectionState = selectionState.exit()
                         interactionState = interactionState.complete(
-                            "已从当前歌单移除 $removedCount 首；全局播放队列保持不变",
+                            if (optimisticRemovalFeedbackEnabled) {
+                                "已从当前歌单移除 $removedCount 首；全局播放队列保持不变"
+                            } else {
+                                "已提交移除请求，正在刷新账号歌单"
+                            },
                         )
                     },
                     onDismiss = { interactionState = interactionState.dismissSurface() },

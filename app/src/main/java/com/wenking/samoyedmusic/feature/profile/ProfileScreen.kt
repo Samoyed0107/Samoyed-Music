@@ -71,7 +71,7 @@ fun ProfileScreen(
     accountIdentity: AccountIdentity?,
     profileState: ProfileState,
     listeningRankState: ListeningRankState,
-    publicPlaylists: List<PlaylistSummary>,
+    publicPlaylists: List<PlaylistSummary>?,
     onBack: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
     onListeningRankClick: () -> Unit,
@@ -221,7 +221,7 @@ private fun ProfileBadge(label: String) {
 @Composable
 private fun ProfileMusicContent(
     rankPreview: List<ListeningRankEntry>,
-    publicPlaylists: List<PlaylistSummary>,
+    publicPlaylists: List<PlaylistSummary>?,
     onListeningRankClick: () -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
     modifier: Modifier = Modifier,
@@ -234,16 +234,18 @@ private fun ProfileMusicContent(
         item(key = "profile-rank") {
             ListeningRankPreviewCard(rankPreview, onListeningRankClick)
         }
-        item(key = "profile-playlist-heading") {
-            Text(
-                text = "我的公开歌单",
-                style = MaterialTheme.typography.titleLarge,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        items(publicPlaylists, key = PlaylistSummary::id) { playlist ->
-            ProfilePlaylistRow(playlist = playlist, onClick = { onPlaylistClick(playlist) })
+        if (publicPlaylists != null) {
+            item(key = "profile-playlist-heading") {
+                Text(
+                    text = "我的公开歌单",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            items(publicPlaylists, key = PlaylistSummary::id) { playlist ->
+                ProfilePlaylistRow(playlist = playlist, onClick = { onPlaylistClick(playlist) })
+            }
         }
     }
 }

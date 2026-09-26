@@ -106,8 +106,10 @@ sealed interface SongDownloadState {
 data class SongActionCapabilities(
     val canPlayNext: Boolean = true,
     val favoriteSong: Song? = null,
+    val favoriteUnavailableReason: String? = null,
     val playlistSong: Song? = null,
     val canAddToPlaylist: Boolean = false,
+    val addToPlaylistUnavailableReason: String? = null,
     val canDownload: Boolean = false,
     val cloudDownloadToLocalUnavailableReason: String? = null,
     val downloadState: SongDownloadState = SongDownloadState.Unsupported,
@@ -215,11 +217,23 @@ fun songActionsFor(
                 SongActionId.Favorite,
                 if (isFavorite) "已收藏" else "收藏",
                 group = SongActionGroup.PersonalLibrary,
+                enabled = isFavorite || request.capabilities.favoriteUnavailableReason == null,
+                supportingText = if (isFavorite) null else request.capabilities.favoriteUnavailableReason,
             ),
         )
     }
     if (request.capabilities.canAddToPlaylist && request.capabilities.playlistSong != null) {
         add(SongAction(SongActionId.AddToPlaylist, "添加到歌单", group = SongActionGroup.PersonalLibrary))
+    } else if (request.capabilities.playlistSong != null && request.capabilities.addToPlaylistUnavailableReason != null) {
+        add(
+            SongAction(
+                SongActionId.AddToPlaylist,
+                "添加到歌单",
+                group = SongActionGroup.PersonalLibrary,
+                enabled = false,
+                supportingText = request.capabilities.addToPlaylistUnavailableReason,
+            ),
+        )
     }
     when (request.capabilities.downloadState) {
         SongDownloadState.Available -> add(
@@ -508,6 +522,7 @@ fun dispatchSongAction(
     request: SongActionRequest,
     handlers: SongActionHandlers,
 ) {
+    if (!action.enabled) return
     when (action.id) {
         SongActionId.PlayNext -> handlers.onPlayNext(request)
         SongActionId.Favorite -> request.capabilities.favoriteSong?.let(handlers.onToggleFavorite)

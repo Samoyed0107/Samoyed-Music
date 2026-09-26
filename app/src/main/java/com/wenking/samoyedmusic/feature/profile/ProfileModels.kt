@@ -9,7 +9,6 @@ import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.library.FakeMyData
 import com.wenking.samoyedmusic.feature.library.MyIdentity
-import com.wenking.samoyedmusic.feature.playlist.Stage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileGender
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
@@ -115,9 +114,6 @@ fun profileInformationProjection(
         add(ProfileInformationField("会员状态", "未接入"))
     }
 }
-
-fun profilePublicPlaylists(library: Stage1PlaylistLibraryState): List<PlaylistSummary> =
-    Stage1ProfileData.publicPlaylistIds.mapNotNull(library::summary)
 
 fun profileListeningRankDestination(): AppDestination = AppDestination.ListeningRank
 

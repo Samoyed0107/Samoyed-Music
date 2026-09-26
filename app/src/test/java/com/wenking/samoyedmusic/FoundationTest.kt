@@ -133,8 +133,8 @@ class FoundationTest {
         favorites.toggle(candidate)
         val after = projection()
 
-        assertEquals(before.favoriteSongCount + 1, after.favoriteSongCount)
-        assertEquals("${after.favoriteSongCount}首", after.entries.first().countLabel)
+        assertEquals(requireNotNull(before.favoriteSongCount) + 1, after.favoriteSongCount)
+        assertEquals("${requireNotNull(after.favoriteSongCount)}首", after.entries.first().countLabel)
     }
 
     @Test

@@ -22,6 +22,124 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountWriteStateOwnerTest {
     @Test
+    fun reconciledPartialRemovePublishesPartialAndRefreshesAuthoritativeLibraryOnce() {
+        val scope = TestScope(StandardTestDispatcher())
+        val ctx = context("user-a", 1)
+        val removed = song().canonicalSong
+        val stillPresent = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-2")
+        val partial = AccountWriteOutcome.Partial(setOf(removed), setOf(stillPresent))
+        var refreshes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                remove = { _, _, _ -> AccountWriteMultiTargetResult(listOf(AccountWriteTargetResult("owned", partial))) },
+            ),
+            currentContext = { ctx },
+            requestScope = scope,
+            onReconciledSuccess = { refreshes += 1 },
+        )
+
+        owner.removeTracksFromOwnedPlaylists(ctx, listOf("owned"), listOf(removed, stillPresent))
+        scope.advanceUntilIdle()
+
+        val state = owner.state as AccountWriteState.Partial
+        assertEquals(partial, (state.result as AccountWritePublishedResult.Multi).result.targets.single().outcome)
+        assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun succeededRefreshesOnceWhileFailedAndAmbiguousDoNotRefresh() {
+        val scope = TestScope(StandardTestDispatcher())
+        val ctx = context("user-a", 1)
+        val outcomes = ArrayDeque<AccountWriteOutcome>().apply {
+            add(AccountWriteOutcome.Succeeded())
+            add(AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure))
+            add(AccountWriteOutcome.Ambiguous)
+        }
+        var refreshes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(favorite = { _, _ -> outcomes.removeFirst() }),
+            currentContext = { ctx },
+            requestScope = scope,
+            onReconciledSuccess = { refreshes += 1 },
+        )
+
+        owner.favoriteSong(ctx, song())
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Succeeded)
+        assertEquals(1, refreshes)
+
+        owner.favoriteSong(ctx, song())
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Failed)
+        assertEquals(1, refreshes)
+
+        owner.favoriteSong(ctx, song())
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Ambiguous)
+        assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun authBindingChangeClearsPendingWriteStateWithoutPublishingOldSessionResult() {
+        val scope = TestScope(StandardTestDispatcher())
+        val first = context("user-a", 1)
+        var current: AuthenticatedRequestContext? = first
+        val pending = CompletableDeferred<AccountWriteOutcome>()
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(favorite = { _, _ -> pending.await() }),
+            currentContext = { current },
+            requestScope = scope,
+        )
+
+        owner.refreshAuthBinding()
+        owner.favoriteSong(first, song())
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Pending)
+
+        current = context("user-a", 2)
+        owner.refreshAuthBinding()
+        assertEquals(AccountWriteState.Idle, owner.state)
+        pending.complete(AccountWriteOutcome.Succeeded())
+        scope.advanceUntilIdle()
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
+    fun stalePartialRemoveAfterAccountAndSessionChangeDoesNotPublishOrRefresh() {
+        val scope = TestScope(StandardTestDispatcher())
+        val original = context("user-a", 1)
+        var current = original
+        val pending = CompletableDeferred<AccountWriteMultiTargetResult>()
+        val removed = song().canonicalSong
+        val stillPresent = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-2")
+        val partial = AccountWriteOutcome.Partial(setOf(removed), setOf(stillPresent))
+        var refreshes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                remove = { _, _, _ -> pending.await() },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+            onReconciledSuccess = { refreshes += 1 },
+        )
+
+        owner.removeTracksFromOwnedPlaylists(original, listOf("owned"), listOf(removed, stillPresent))
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Pending)
+
+        current = context("user-b", 2)
+        owner.refreshAuthBinding()
+        assertEquals(AccountWriteState.Idle, owner.state)
+        pending.complete(AccountWriteMultiTargetResult(listOf(AccountWriteTargetResult("owned", partial))))
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountWriteState.Idle, owner.state)
+        assertEquals(0, refreshes)
+    }
+
+    @Test
     fun staleOperationGenerationCannotPublishAfterNewerOperation() {
         val scope = TestScope(StandardTestDispatcher())
         val ctx = context("user-a", 1)
@@ -96,6 +214,7 @@ class AccountWriteStateOwnerTest {
 
     private class FakeWriteRepository(
         private val favorite: suspend (AuthenticatedRequestContext, AccountWriteSong) -> AccountWriteOutcome,
+        private val remove: suspend (AuthenticatedRequestContext, List<String>, List<RemoteCatalogRef>) -> AccountWriteMultiTargetResult = { _, _, _ -> error("unexpected") },
     ) : AccountWriteRepository {
         override suspend fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong) = favorite(context, song)
         override suspend fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef) = unexpected()
@@ -104,7 +223,7 @@ class AccountWriteStateOwnerTest {
         override suspend fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) = unexpected()
         override suspend fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) = unexpected()
         override suspend fun addTracksToOwnedPlaylists(context: AuthenticatedRequestContext, destinationProviderListIds: List<String>, songs: List<AccountWriteSong>) = unexpectedTargets()
-        override suspend fun removeTracksFromOwnedPlaylists(context: AuthenticatedRequestContext, destinationProviderListIds: List<String>, songs: List<RemoteCatalogRef>) = unexpectedTargets()
+        override suspend fun removeTracksFromOwnedPlaylists(context: AuthenticatedRequestContext, destinationProviderListIds: List<String>, songs: List<RemoteCatalogRef>) = remove(context, destinationProviderListIds, songs)
 
         private fun unexpected(): AccountWriteOutcome = error("unexpected")
         private fun unexpectedTargets(): AccountWriteMultiTargetResult = error("unexpected")

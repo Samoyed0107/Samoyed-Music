@@ -5,8 +5,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -40,13 +43,37 @@ class AccountLibraryStateOwner(
     private val libraryRequestGeneration = AtomicLong(0L)
     private val committedSnapshotGeneration = AtomicLong(0L)
     private val membershipRequestGenerations = ConcurrentHashMap<String, AtomicLong>()
+    private var boundIdentity: AccountIdentity? = null
+    private var boundSession: SessionGeneration? = null
 
     var state: AccountLibraryState by mutableStateOf(AccountLibraryState.Idle)
         private set
 
+    fun refreshAuthBinding() {
+        val context = currentContext()
+        if (context?.accountIdentity == boundIdentity && context?.sessionGeneration == boundSession) return
+        libraryRequestGeneration.incrementAndGet()
+        committedSnapshotGeneration.incrementAndGet()
+        boundIdentity = context?.accountIdentity
+        boundSession = context?.sessionGeneration
+        state = AccountLibraryState.Idle
+    }
+
+    fun refresh() {
+        val context = currentContext()
+        if (context == null) {
+            refreshAuthBinding()
+            state = AccountLibraryState.Idle
+            return
+        }
+        load(context)
+    }
+
     fun load(context: AuthenticatedRequestContext) {
         val requestGeneration = libraryRequestGeneration.incrementAndGet()
         committedSnapshotGeneration.incrementAndGet()
+        boundIdentity = context.accountIdentity
+        boundSession = context.sessionGeneration
         state = AccountLibraryState.Loading
         (requestScope ?: viewModelScope).launch {
             val result = repository.readPlaylists(context)
@@ -60,7 +87,7 @@ class AccountLibraryStateOwner(
                         result.value.sessionGeneration != context.sessionGeneration
                     ) {
                         AccountLibraryState.Error(AccountReadFailure.InvalidResponse)
-                    } else if (result.value.playlists.isEmpty()) {
+                    } else if (result.value.playlists.isEmpty() && result.value.favorites == null) {
                         AccountLibraryState.Empty
                     } else {
                         AccountLibraryState.Content(result.value)
@@ -73,7 +100,7 @@ class AccountLibraryStateOwner(
     fun loadMembership(providerListId: String) {
         if (providerListId.isBlank()) return
         val content = state as? AccountLibraryState.Content ?: return
-        if (content.snapshot.playlists.none { it.providerListId == providerListId }) return
+        if (!content.snapshot.containsProviderListId(providerListId)) return
         val context = currentContext() ?: return
         if (!matchesSnapshot(context, content.snapshot)) return
         val snapshotGeneration = committedSnapshotGeneration.get()
@@ -91,7 +118,7 @@ class AccountLibraryStateOwner(
             if (result is AccountReadResult.Failure && result.failure == AccountReadFailure.StaleSession) return@launch
             val currentContent = state as? AccountLibraryState.Content ?: return@launch
             if (!matchesSnapshot(context, currentContent.snapshot)) return@launch
-            if (currentContent.snapshot.playlists.none { it.providerListId == providerListId }) return@launch
+            if (!currentContent.snapshot.containsProviderListId(providerListId)) return@launch
             val membershipState = when (result) {
                 is AccountReadResult.Failure -> AccountPlaylistMembershipState.Error(result.failure)
                 is AccountReadResult.Success -> if (result.value.items.isEmpty()) {
@@ -114,4 +141,19 @@ class AccountLibraryStateOwner(
 
     private fun matchesSnapshot(context: AuthenticatedRequestContext, snapshot: AccountLibrarySnapshot): Boolean =
         snapshot.accountIdentity == context.accountIdentity && snapshot.sessionGeneration == context.sessionGeneration
+
+    companion object {
+        fun productionFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(AccountLibraryStateOwner::class.java))
+                return AccountLibraryStateOwner(currentContext = currentContext) as T
+            }
+        }
+    }
 }
+
+private fun AccountLibrarySnapshot.containsProviderListId(providerListId: String): Boolean =
+    playlists.any { it.providerListId == providerListId } || favorites?.providerListId == providerListId

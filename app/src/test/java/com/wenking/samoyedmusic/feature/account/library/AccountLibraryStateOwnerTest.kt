@@ -22,6 +22,64 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountLibraryStateOwnerTest {
     @Test
+    fun authBindingChangeClearsOldAccountContentBeforeNewAccountLoads() {
+        val scope = TestScope(StandardTestDispatcher())
+        val accountA = context("user-a", generation = 1)
+        val accountB = context("user-b", generation = 1)
+        var current: AuthenticatedRequestContext? = accountA
+        val repository = FakeRepository(readPlaylists = { context ->
+            AccountReadResult.Success(snapshot(context, "list-${context.accountIdentity.nativeUserId}"))
+        })
+        val owner = AccountLibraryStateOwner(repository, currentContext = { current }, requestScope = scope)
+
+        owner.refreshAuthBinding()
+        owner.refresh()
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountLibraryState.Content)
+
+        current = null
+        owner.refreshAuthBinding()
+        assertEquals(AccountLibraryState.Idle, owner.state)
+
+        current = accountB
+        owner.refreshAuthBinding()
+        assertEquals(AccountLibraryState.Idle, owner.state)
+        owner.refresh()
+        assertEquals(AccountLibraryState.Loading, owner.state)
+        scope.advanceUntilIdle()
+        val content = owner.state as AccountLibraryState.Content
+        assertEquals(accountB.accountIdentity, content.snapshot.accountIdentity)
+    }
+
+    @Test
+    fun favoritesOnlySnapshotRemainsContentAndFavoritesMembershipCanLoad() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 3)
+        val favorites = playlist("favorites", AccountPlaylistSystemKind.Favorites, AccountPlaylistRelationship.Owned)
+        val repository = FakeRepository(
+            readPlaylists = {
+                AccountReadResult.Success(
+                    AccountLibrarySnapshot(context.accountIdentity, context.sessionGeneration, 7, emptyList(), favorites),
+                )
+            },
+            readMembership = { _, providerListId ->
+                assertEquals("favorites", providerListId)
+                AccountReadResult.Success(AccountPlaylistTrackSnapshot(providerListId, 0, 0, 0, emptyList()))
+            },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
+
+        owner.load(context)
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountLibraryState.Content)
+
+        owner.loadMembership("favorites")
+        scope.advanceUntilIdle()
+        val content = owner.state as AccountLibraryState.Content
+        assertEquals(AccountPlaylistMembershipState.Empty, content.memberships["favorites"])
+    }
+
+    @Test
     fun suspendedResultCannotCommitAfterAccountIdentityChanges() {
         val dispatcher = StandardTestDispatcher()
         val scope = TestScope(dispatcher)
@@ -254,6 +312,31 @@ class AccountLibraryStateOwnerTest {
             ),
             favorites = null,
         )
+
+    private fun playlist(
+        listId: String,
+        systemKind: AccountPlaylistSystemKind = AccountPlaylistSystemKind.Regular,
+        relationship: AccountPlaylistRelationship = AccountPlaylistRelationship.Unknown,
+    ) = AccountPlaylistMembership(
+        providerListId = listId,
+        canonicalPlaylist = null,
+        relationship = relationship,
+        providerType = 0,
+        providerListVersion = 1,
+        title = "List",
+        description = null,
+        artworkUrl = null,
+        creator = null,
+        providerPrivateFlag = null,
+        providerPublishFlag = null,
+        trackCount = null,
+        providerSort = null,
+        createdAt = null,
+        updatedAt = null,
+        systemKind = systemKind,
+        providerDefaultFlag = null,
+        tags = emptyList(),
+    )
 
     private fun context(user: String, generation: Long): AuthenticatedRequestContext = AuthenticatedRequestContext(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, user),
