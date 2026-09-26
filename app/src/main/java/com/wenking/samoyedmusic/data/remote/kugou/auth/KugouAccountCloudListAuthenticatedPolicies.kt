@@ -1,0 +1,209 @@
+package com.wenking.samoyedmusic.data.remote.kugou.auth
+
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.kugouAndroidHeaders
+import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
+import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
+import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_LIST_PURPOSE
+import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_SONGS_PURPOSE
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+internal class KugouAccountReadAuthenticatedPolicy(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+) : KugouAuthenticatedRequestPolicy {
+    override fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest = prepareAccountCloudListWire(
+        request = request,
+        credential = credential,
+        device = device,
+        expectedPurpose = ACCOUNT_READ_PURPOSE,
+        acceptedPaths = ACCOUNT_READ_PATHS,
+        expectedSemanticQuery = ACCOUNT_READ_SEMANTIC_QUERY,
+        clockSeconds = clockSeconds,
+        noAutomaticReplay = false,
+        providerQuery = { emptyMap() },
+    )
+}
+
+internal class KugouAccountAddListAuthenticatedPolicy(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+) : KugouAuthenticatedRequestPolicy {
+    override fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest = prepareAccountCloudListWire(
+        request = request,
+        credential = credential,
+        device = device,
+        expectedPurpose = ACCOUNT_WRITE_ADD_LIST_PURPOSE,
+        acceptedPaths = setOf(ACCOUNT_ADD_LIST_PATH),
+        expectedSemanticQuery = emptyMap(),
+        clockSeconds = clockSeconds,
+        noAutomaticReplay = true,
+        providerQuery = { _ ->
+            mapOf(
+                "last_area" to ACCOUNT_ADD_LIST_LAST_AREA,
+                "last_time" to "",
+            )
+        },
+    )
+}
+
+internal class KugouAccountDeleteSongsAuthenticatedPolicy(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+) : KugouAuthenticatedRequestPolicy {
+    override fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest = prepareAccountCloudListWire(
+        request = request,
+        credential = credential,
+        device = device,
+        expectedPurpose = ACCOUNT_WRITE_DELETE_SONGS_PURPOSE,
+        acceptedPaths = setOf(ACCOUNT_DELETE_SONGS_PATH),
+        expectedSemanticQuery = emptyMap(),
+        clockSeconds = clockSeconds,
+        noAutomaticReplay = true,
+        providerQuery = { emptyMap() },
+    )
+}
+
+private fun prepareAccountCloudListWire(
+    request: AuthenticatedRequest,
+    credential: AccountCredentialEnvelope,
+    device: InstallDeviceIdentity,
+    expectedPurpose: AuthenticatedRequestPurpose,
+    acceptedPaths: Set<String>,
+    expectedSemanticQuery: Map<String, String>,
+    clockSeconds: () -> Long,
+    noAutomaticReplay: Boolean,
+    providerQuery: (clientTime: String) -> Map<String, String>,
+): KugouPreparedAuthenticatedRequest {
+    if (request.purpose != expectedPurpose) rejectAccountCloudList("Account CloudList purpose mismatch.")
+    if (request.method != "POST") rejectAccountCloudList("Account CloudList accepts only POST.")
+    if (request.endpoint !in acceptedPaths) rejectAccountCloudList("Account CloudList endpoint is not accepted for this purpose.")
+    if (request.query != expectedSemanticQuery) rejectAccountCloudList("Account CloudList logical query contains provider authority or unexpected fields.")
+    if (request.binaryBody != null) rejectAccountCloudList("Account CloudList does not accept a logical binary body.")
+    val featureBody = request.body ?: rejectAccountCloudList("Account CloudList logical JSON body is required.")
+    val featureBodyObject = parseFeatureBody(featureBody)
+
+    if (credential.accountIdentity.provider != AccountProvider.KUGOU) {
+        rejectAccountCloudList("Account CloudList requires a KuGou credential.")
+    }
+    val userId = credential.accountIdentity.nativeUserId.toLongOrNull()
+        ?.takeIf { it > 0L }
+        ?.toString()
+        ?: rejectAccountCloudList("Account CloudList requires a positive numeric KuGou userid.")
+    if (credential.token.isBlank()) rejectAccountCloudList("Account CloudList requires a nonblank KuGou token.")
+
+    val clientTime = clockSeconds().also {
+        if (it < 0L) rejectAccountCloudList("Account CloudList clienttime must be non-negative Unix seconds.")
+    }.toString()
+    val dfid = device.dfid ?: "-"
+    val body = JsonObject().apply {
+        addProperty("userid", userId.toLong())
+        addProperty("token", credential.token)
+        featureBodyObject.entrySet().forEach { (name, value) -> add(name, value.deepCopy()) }
+    }.toString()
+    val query = linkedMapOf<String, String>().apply {
+        putAll(request.query)
+        put("appid", KUGOU_APP_ID)
+        put("clientver", KUGOU_CLIENT_VERSION)
+        put("mid", device.mid)
+        put("uuid", device.uuid)
+        put("dfid", dfid)
+        put("clienttime", clientTime)
+        putAll(providerQuery(clientTime))
+    }
+    query["signature"] = standardAndroidSignature(query, body)
+
+    val providerUrl = okhttp3.HttpUrl.Builder()
+        .scheme("https")
+        .host(ACCOUNT_CLOUDLIST_GATEWAY_HOST)
+        .encodedPath(request.endpoint)
+        .apply { query.forEach { (name, value) -> addQueryParameter(name, value) } }
+        .build()
+    val providerContext = KugouAnonymousContext(
+        mid = device.mid,
+        uuid = device.uuid,
+        dfid = dfid,
+        userId = userId,
+    )
+    val builder = Request.Builder()
+        .url(providerUrl)
+        .post(body.toRequestBody(JSON_MEDIA_TYPE))
+        .kugouAndroidHeaders(
+            context = providerContext,
+            clientTime = clientTime,
+        )
+    if (noAutomaticReplay) {
+        builder.tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+    }
+    return KugouPreparedAuthenticatedRequest(builder.build())
+}
+
+private fun parseFeatureBody(body: String): JsonObject {
+    val root = try {
+        JsonParser.parseString(body)
+    } catch (_: RuntimeException) {
+        rejectAccountCloudList("Account CloudList logical body must be valid JSON.")
+    }
+    if (!root.isJsonObject) rejectAccountCloudList("Account CloudList logical body must be a JSON object.")
+    rejectProviderAuthorityInJson(root)
+    return root.asJsonObject
+}
+
+private fun rejectProviderAuthorityInJson(element: JsonElement) {
+    when {
+        element.isJsonObject -> element.asJsonObject.entrySet().forEach { (name, value) ->
+            if (name in PROVIDER_AUTHORITY_KEYS) {
+                rejectAccountCloudList("Account CloudList logical body cannot own provider authority field $name.")
+            }
+            rejectProviderAuthorityInJson(value)
+        }
+        element.isJsonArray -> element.asJsonArray.forEach(::rejectProviderAuthorityInJson)
+    }
+}
+
+private fun rejectAccountCloudList(message: String): Nothing = throw UnacceptedAuthProviderWireException(message)
+
+private const val ACCOUNT_CLOUDLIST_GATEWAY_HOST = "gateway.kugou.com"
+private const val ACCOUNT_GET_ALL_LIST_PATH = "/cloudlist.service/v8/get_all_list"
+private const val ACCOUNT_GET_LIST_ALL_FILE_PATH = "/cloudlist.service/v5/get_list_all_file"
+private const val ACCOUNT_ADD_LIST_PATH = "/cloudlist.service/v5/add_list"
+private const val ACCOUNT_DELETE_SONGS_PATH = "/cloudlist.service/v5/delete_songs"
+private const val ACCOUNT_ADD_LIST_LAST_AREA = "gztx"
+private val ACCOUNT_READ_PATHS = setOf(ACCOUNT_GET_ALL_LIST_PATH, ACCOUNT_GET_LIST_ALL_FILE_PATH)
+private val ACCOUNT_READ_SEMANTIC_QUERY = mapOf("plat" to "1")
+private val PROVIDER_AUTHORITY_KEYS = setOf(
+    "token",
+    "userid",
+    "signature",
+    "key",
+    "appid",
+    "clientver",
+    "mid",
+    "uuid",
+    "dfid",
+    "clienttime",
+    "last_area",
+    "last_time",
+)
+private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

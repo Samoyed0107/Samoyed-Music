@@ -336,10 +336,17 @@ class KugouCloudReadAuthenticatedPolicyTest {
                 AuthenticatedRequestPurpose("cloud-write-delete"),
                 AuthenticatedRequestPurpose("profile-read"),
                 AuthenticatedRequestPurpose("listening-rank-read"),
+                AuthenticatedRequestPurpose("account-read"),
+                AuthenticatedRequestPurpose("account-write-cloudlist-add-list"),
+                AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs"),
             ),
             policies.keys,
         )
-        assertFalse(policies.containsKey(AuthenticatedRequestPurpose("account-read")))
+        assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-read")))
+        assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-add-list")))
+        assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs")))
+        assertFalse(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-add-songs")))
+        assertFalse(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-delete-list")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("profile-read")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("listening-rank-read")))
         assertFalse(policies.containsKey(AuthenticatedRequestPurpose("cloud-write")))

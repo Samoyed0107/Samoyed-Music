@@ -36,7 +36,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     )
 
     @Test
-    fun productionRegistry_keepsCloudRead_andAddsExactlySixClosedCloudWritePurposes() {
+    fun productionRegistry_keepsCloudAndEvidenceCompleteAccountPurposes() {
         val keys = productionAuthenticatedRequestPolicies().keys.map(AuthenticatedRequestPurpose::value).toSet()
 
         assertEquals(
@@ -50,6 +50,9 @@ class KugouCloudWriteAuthenticatedPolicyTest {
                 "cloud-write-delete",
                 "profile-read",
                 "listening-rank-read",
+                "account-read",
+                "account-write-cloudlist-add-list",
+                "account-write-cloudlist-delete-songs",
             ),
             keys,
         )

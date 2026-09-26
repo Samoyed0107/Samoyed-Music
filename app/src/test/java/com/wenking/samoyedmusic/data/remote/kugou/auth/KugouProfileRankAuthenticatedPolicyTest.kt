@@ -178,14 +178,17 @@ class KugouProfileRankAuthenticatedPolicyTest {
                 "cloud-write-delete",
                 "profile-read",
                 "listening-rank-read",
+                "account-read",
+                "account-write-cloudlist-add-list",
+                "account-write-cloudlist-delete-songs",
             ),
             keys,
         )
-        assertFalse("account-read" in keys)
-        assertFalse("account-write-cloudlist-add-list" in keys)
+        assertTrue("account-read" in keys)
+        assertTrue("account-write-cloudlist-add-list" in keys)
+        assertTrue("account-write-cloudlist-delete-songs" in keys)
         assertFalse("account-write-cloudlist-delete-list" in keys)
         assertFalse("account-write-cloudlist-add-songs" in keys)
-        assertFalse("account-write-cloudlist-delete-songs" in keys)
         assertFalse("arbitrary" in keys)
     }
 
