@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
@@ -67,6 +68,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryEmptyState
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
+import com.wenking.samoyedmusic.feature.library.components.LibraryCollectionRemovalConfirmation
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySegmentedControl
@@ -85,15 +87,61 @@ import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadTrack
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudDeleteAuthBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
 import com.wenking.samoyedmusic.playback.PlayerUiState
+
+internal data class CloudDeleteConfirmationRequest(
+    val membershipId: CloudMembershipId,
+    val displayName: String,
+    val creationBinding: CloudDeleteAuthBinding,
+)
+
+internal fun cloudDeleteConfirmationRequest(
+    membershipId: CloudMembershipId,
+    displayName: String,
+    currentBinding: CloudDeleteAuthBinding?,
+): CloudDeleteConfirmationRequest? {
+    val binding = currentBinding ?: return null
+    if (membershipId.accountIdentity != binding.accountIdentity) return null
+    return CloudDeleteConfirmationRequest(membershipId, displayName, binding)
+}
+
+internal fun retainCurrentCloudDeleteConfirmation(
+    confirmation: CloudDeleteConfirmationRequest?,
+    currentBinding: CloudDeleteAuthBinding?,
+): CloudDeleteConfirmationRequest? = confirmation?.takeIf {
+    currentBinding != null &&
+        it.creationBinding == currentBinding &&
+        it.membershipId.accountIdentity == it.creationBinding.accountIdentity
+}
+
+internal fun confirmCloudDelete(
+    confirmation: CloudDeleteConfirmationRequest,
+    currentBinding: CloudDeleteAuthBinding?,
+    onDelete: (CloudMembershipId) -> CloudWriteSubmitResult,
+): CloudWriteSubmitResult? {
+    val current = retainCurrentCloudDeleteConfirmation(confirmation, currentBinding) ?: return null
+    return onDelete(current.membershipId)
+}
+
+internal fun cloudDeleteBusy(writeState: CloudWriteState): Boolean = when (writeState) {
+    is CloudWriteState.Preparing,
+    is CloudWriteState.Committing,
+    is CloudWriteState.Reconciling -> true
+    else -> false
+}
 
 @Composable
 fun PrivateMusicCloudScreen(
     sessionState: AccountSessionState,
     state: CloudReadState,
+    writeState: CloudWriteState,
     localTracks: List<LocalDownloadTrack>,
     playerState: PlayerUiState,
     onLogin: () -> Unit,
@@ -102,6 +150,7 @@ fun PrivateMusicCloudScreen(
     onUpload: () -> Unit,
     onUploadAll: () -> Unit,
     onRetry: () -> Unit,
+    onDelete: (CloudMembershipId) -> CloudWriteSubmitResult,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
     onPlayPause: () -> Unit,
@@ -109,8 +158,14 @@ fun PrivateMusicCloudScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     onVideoClick: (String) -> Unit = {},
     videoIdForSong: (String) -> String? = { null },
+    deleteAuthBinding: CloudDeleteAuthBinding? = null,
+    currentDeleteAuthBinding: () -> CloudDeleteAuthBinding? = { deleteAuthBinding },
     modifier: Modifier = Modifier,
 ) {
+    var pendingDelete by remember { mutableStateOf<CloudDeleteConfirmationRequest?>(null) }
+    LaunchedEffect(deleteAuthBinding) {
+        pendingDelete = retainCurrentCloudDeleteConfirmation(pendingDelete, deleteAuthBinding)
+    }
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
         val candidates = cloudUploadCandidates(localTracks, emptySet())
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
@@ -129,12 +184,15 @@ fun PrivateMusicCloudScreen(
                 onUploadAll = onUploadAll,
             )
             Spacer(Modifier.height(KcpSpacing.sm))
+            CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
+            if (writeState !is CloudWriteState.Idle) Spacer(Modifier.height(KcpSpacing.sm))
             when (state) {
                 CloudReadState.LoginRequired -> CloudLoggedOutGate(onLogin, Modifier.weight(1f))
                 CloudReadState.Idle,
                 is CloudReadState.Loading -> CloudLoading(Modifier.weight(1f))
                 is CloudReadState.Content -> CloudReadContent(
                     state = state,
+                    writeState = writeState,
                     playerState = playerState,
                     onUpload = onUpload,
                     onPlayQueue = onPlayQueue,
@@ -142,6 +200,13 @@ fun PrivateMusicCloudScreen(
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
                     onAddToPlaylist = onAddToPlaylist,
+                    onDeleteRequest = { membershipId, displayName ->
+                        pendingDelete = cloudDeleteConfirmationRequest(
+                            membershipId = membershipId,
+                            displayName = displayName,
+                            currentBinding = currentDeleteAuthBinding(),
+                        )
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 is CloudReadState.Empty -> CloudEmpty(onUpload, Modifier.weight(1f))
@@ -155,28 +220,51 @@ fun PrivateMusicCloudScreen(
             }
         }
     }
+    pendingDelete?.let { confirmation ->
+        LibraryCollectionRemovalConfirmation(
+            title = "从私人音乐云盘移除",
+            message = "将“${confirmation.displayName.ifBlank { "此云盘项目" }}”从当前账号的私人音乐云盘中移除。此操作只移除云盘成员关系。",
+            confirmLabel = "移除",
+            onConfirm = {
+                pendingDelete = null
+                confirmCloudDelete(confirmation, currentDeleteAuthBinding(), onDelete)
+            },
+            onDismiss = { pendingDelete = null },
+        )
+    }
 }
 
 @Composable
 fun CloudSearchScreen(
     sessionState: AccountSessionState,
     state: CloudReadState,
+    writeState: CloudWriteState,
     localTracks: List<LocalDownloadTrack>,
     playerState: PlayerUiState,
     onLogin: () -> Unit,
     onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onDelete: (CloudMembershipId) -> CloudWriteSubmitResult,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    deleteAuthBinding: CloudDeleteAuthBinding? = null,
+    currentDeleteAuthBinding: () -> CloudDeleteAuthBinding? = { deleteAuthBinding },
     modifier: Modifier = Modifier,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var pendingDelete by remember { mutableStateOf<CloudDeleteConfirmationRequest?>(null) }
+    LaunchedEffect(deleteAuthBinding) {
+        pendingDelete = retainCurrentCloudDeleteConfirmation(pendingDelete, deleteAuthBinding)
+    }
     val results = cloudReadSearchResults(query, state)
 
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
             CloudHeader("云盘搜索", "搜索当前真实云盘内容", onBack, onSearch = null, backContentDescription = "返回云盘")
             Spacer(Modifier.height(KcpSpacing.md))
+            CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
+            if (writeState !is CloudWriteState.Idle) Spacer(Modifier.height(KcpSpacing.sm))
             when (state) {
                 CloudReadState.LoginRequired -> {
                     CloudLoggedOutGate(onLogin, Modifier.weight(1f))
@@ -218,14 +306,34 @@ fun CloudSearchScreen(
                 results.isEmpty() -> CloudCenteredMessage("未找到匹配歌曲", "请尝试其他关键词。", Modifier.weight(1f))
                 else -> CloudReadSearchResults(
                     results = results,
+                    writeState = writeState,
                     playerState = playerState,
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
+                    onDeleteRequest = { membershipId, displayName ->
+                        pendingDelete = cloudDeleteConfirmationRequest(
+                            membershipId = membershipId,
+                            displayName = displayName,
+                            currentBinding = currentDeleteAuthBinding(),
+                        )
+                    },
                     modifier = Modifier.weight(1f),
                 )
             }
         }
+    }
+    pendingDelete?.let { confirmation ->
+        LibraryCollectionRemovalConfirmation(
+            title = "从私人音乐云盘移除",
+            message = "将“${confirmation.displayName.ifBlank { "此云盘项目" }}”从当前账号的私人音乐云盘中移除。此操作只移除云盘成员关系。",
+            confirmLabel = "移除",
+            onConfirm = {
+                pendingDelete = null
+                confirmCloudDelete(confirmation, currentDeleteAuthBinding(), onDelete)
+            },
+            onDismiss = { pendingDelete = null },
+        )
     }
 }
 
@@ -344,6 +452,7 @@ private fun CloudBackupRelationshipCard(candidateCount: Int, eligibleCount: Int,
 @Composable
 private fun CloudReadContent(
     state: CloudReadState.Content,
+    writeState: CloudWriteState,
     playerState: PlayerUiState,
     onUpload: () -> Unit,
     onPlayQueue: (List<Song>, Int) -> Unit,
@@ -351,6 +460,7 @@ private fun CloudReadContent(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    onDeleteRequest: (CloudMembershipId, String) -> Unit,
     modifier: Modifier,
 ) {
     val membership = state.snapshot.orderedItems
@@ -395,30 +505,24 @@ private fun CloudReadContent(
             }
                 itemsIndexed(membership, key = { _, item -> item.membershipId }) { index, item ->
                     val song = item.canonicalSong
-                    val displayName = cloudProviderDisplayName(item)
                     val queueIndex = song?.let { queueSong -> queue.indexOfFirst { it.id == queueSong.id } } ?: -1
-                    LibrarySongRow(
-                        rowNumber = index + 1,
-                        title = displayName,
-                        isCurrentSong = song != null && playerState.currentSong?.id == song.id,
-                        isPlaying = song != null && playerState.currentSong?.id == song.id && playerState.isPlaying,
-                        onRowPlayback = {
-                            if (queueIndex >= 0) dispatchCollectionSongRowPlayback(queue, queueIndex, playerState, onPlayQueue, onPlayPause)
-                        },
-                        onOverflow = { anchor -> song?.let { onSongActionRequest(cloudSongActionRequest(it, anchor)) } },
+                    CloudProviderRow(
+                        index = index,
+                        item = item,
+                        queue = queue,
+                        queueIndex = queueIndex,
+                        playerState = playerState,
+                        onPlayQueue = onPlayQueue,
+                        onPlayPause = onPlayPause,
+                        onSongActionRequest = onSongActionRequest,
+                        deleteEnabled = !cloudDeleteBusy(writeState),
+                        onDeleteRequest = onDeleteRequest,
                         selection = selection.takeIf { it.isActive }?.let {
                             LibrarySongRowSelection(
                                 selected = item.membershipId in it.selectedIds,
                                 onToggle = { selection = selection.toggle(item.membershipId) },
                             )
                         },
-                        artwork = { CloudArtwork(displayName) },
-                        metadata = {
-                            LibraryMetadataCell(song?.artist.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                            LibraryMetadataCell("", Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
-                            LibraryMetadataCell(song?.let { formatLibraryDuration(it.durationMs) }.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
-                        },
-                        playbackEnabled = queueIndex >= 0,
                     )
                 }
         }
@@ -442,10 +546,12 @@ private fun CloudReadContent(
 @Composable
 private fun CloudReadSearchResults(
     results: List<CloudProviderItem>,
+    writeState: CloudWriteState,
     playerState: PlayerUiState,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onDeleteRequest: (CloudMembershipId, String) -> Unit,
     modifier: Modifier,
 ) {
     val queue = results.mapNotNull(CloudProviderItem::canonicalSong)
@@ -454,26 +560,175 @@ private fun CloudReadSearchResults(
             item { CloudSongTableHeader() }
             itemsIndexed(results, key = { _, item -> item.membershipId }) { index, item ->
                 val song = item.canonicalSong
-                val displayName = cloudProviderDisplayName(item)
                 val queueIndex = song?.let { queueSong -> queue.indexOfFirst { it.id == queueSong.id } } ?: -1
-                LibrarySongRow(
-                    rowNumber = index + 1,
-                    title = displayName,
-                    isCurrentSong = song != null && playerState.currentSong?.id == song.id,
-                    isPlaying = song != null && playerState.currentSong?.id == song.id && playerState.isPlaying,
-                    onRowPlayback = {
-                        if (queueIndex >= 0) dispatchCollectionSongRowPlayback(queue, queueIndex, playerState, onPlayQueue, onPlayPause)
-                    },
-                    onOverflow = { anchor -> song?.let { onSongActionRequest(cloudSongActionRequest(it, anchor)) } },
-                    artwork = { CloudArtwork(displayName) },
-                    metadata = {
-                        LibraryMetadataCell(song?.artist.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                        LibraryMetadataCell("", Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
-                        LibraryMetadataCell(song?.let { formatLibraryDuration(it.durationMs) }.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
-                    },
-                    playbackEnabled = queueIndex >= 0,
+                CloudProviderRow(
+                    index = index,
+                    item = item,
+                    queue = queue,
+                    queueIndex = queueIndex,
+                    playerState = playerState,
+                    onPlayQueue = onPlayQueue,
+                    onPlayPause = onPlayPause,
+                    onSongActionRequest = onSongActionRequest,
+                    deleteEnabled = !cloudDeleteBusy(writeState),
+                    onDeleteRequest = onDeleteRequest,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CloudProviderRow(
+    index: Int,
+    item: CloudProviderItem,
+    queue: List<Song>,
+    queueIndex: Int,
+    playerState: PlayerUiState,
+    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayPause: () -> Unit,
+    onSongActionRequest: (SongActionRequest) -> Unit,
+    deleteEnabled: Boolean,
+    onDeleteRequest: (CloudMembershipId, String) -> Unit,
+    selection: LibrarySongRowSelection? = null,
+) {
+    val song = item.canonicalSong
+    val displayName = cloudProviderDisplayName(item)
+    var actionsOpen by remember(item.membershipId) { mutableStateOf(false) }
+    var songActionAnchor by remember(item.membershipId) { mutableStateOf<SongOverflowAnchor?>(null) }
+
+    LibrarySongRow(
+        rowNumber = index + 1,
+        title = displayName,
+        isCurrentSong = song != null && playerState.currentSong?.id == song.id,
+        isPlaying = song != null && playerState.currentSong?.id == song.id && playerState.isPlaying,
+        onRowPlayback = {
+            if (queueIndex >= 0) dispatchCollectionSongRowPlayback(queue, queueIndex, playerState, onPlayQueue, onPlayPause)
+        },
+        onOverflow = { anchor ->
+            songActionAnchor = anchor
+            actionsOpen = true
+        },
+        selection = selection,
+        artwork = { CloudArtwork(displayName) },
+        metadata = {
+            LibraryMetadataCell(song?.artist.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+            LibraryMetadataCell("", Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+            LibraryMetadataCell(song?.let { formatLibraryDuration(it.durationMs) }.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
+        },
+        playbackEnabled = queueIndex >= 0,
+    )
+
+    if (actionsOpen) {
+        CloudProviderActionSurface(
+            displayName = displayName,
+            hasSongActions = song != null,
+            deleteEnabled = deleteEnabled,
+            onSongActions = {
+                actionsOpen = false
+                song?.let { onSongActionRequest(cloudSongActionRequest(it, songActionAnchor)) }
+            },
+            onDelete = {
+                actionsOpen = false
+                onDeleteRequest(item.membershipId, displayName)
+            },
+            onDismiss = { actionsOpen = false },
+        )
+    }
+}
+
+@Composable
+private fun CloudProviderActionSurface(
+    displayName: String,
+    hasSongActions: Boolean,
+    deleteEnabled: Boolean,
+    onSongActions: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        KcpGlassSurface(
+            level = GlassLevel.Level2,
+            shape = RoundedCornerShape(KcpRadii.lg),
+            modifier = Modifier.widthIn(min = 300.dp, max = 360.dp),
+        ) {
+            Column(Modifier.padding(vertical = KcpSpacing.xs)) {
+                Text(
+                    text = displayName.ifBlank { "云盘项目" },
+                    modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.sm),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                HorizontalDivider(color = KcpTheme.colors.divider.copy(alpha = 0.55f))
+                if (hasSongActions) {
+                    CloudProviderActionRow("歌曲操作", enabled = true, destructive = false, onClick = onSongActions)
+                }
+                CloudProviderActionRow(
+                    label = "从私人音乐云盘移除",
+                    enabled = deleteEnabled,
+                    destructive = true,
+                    onClick = onDelete,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudProviderActionRow(
+    label: String,
+    enabled: Boolean,
+    destructive: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .then(interaction)
+            .semantics { if (!enabled) disabled() }
+            .padding(horizontal = KcpSpacing.lg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = when {
+                !enabled -> KcpTheme.colors.textSecondary
+                destructive -> Color(0xFFD94B55)
+                else -> KcpTheme.colors.textPrimary
+            },
+        )
+    }
+}
+
+@Composable
+private fun CloudDeleteStatus(writeState: CloudWriteState, onRefresh: () -> Unit) {
+    val message = when (writeState) {
+        CloudWriteState.Idle -> return
+        is CloudWriteState.Preparing -> "正在准备从私人音乐云盘移除…"
+        is CloudWriteState.Committing -> "正在提交移除请求…"
+        is CloudWriteState.Reconciling -> "正在确认云盘成员状态…"
+        is CloudWriteState.Succeeded -> "已从私人音乐云盘移除。"
+        is CloudWriteState.NoOpAlreadySatisfied -> "该项目已不在私人音乐云盘中。"
+        is CloudWriteState.Failed -> "未能完成云盘移除，请刷新后检查当前状态。"
+        is CloudWriteState.Ambiguous -> "云盘状态暂时无法确认，请刷新后再次检查。"
+    }
+    val busy = cloudDeleteBusy(writeState)
+    val refreshable = writeState is CloudWriteState.Failed || writeState is CloudWriteState.Ambiguous
+    KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.lg), Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text(message, modifier = Modifier.weight(1f), color = KcpTheme.colors.textSecondary)
+            if (refreshable) OutlinedButton(onClick = onRefresh) { Text("刷新") }
         }
     }
 }

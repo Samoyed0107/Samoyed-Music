@@ -75,7 +75,11 @@ import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerScreen
 import com.wenking.samoyedmusic.feature.cloud.PrivateMusicCloudScreen
 import com.wenking.samoyedmusic.feature.cloud.Stage1CloudLibraryState
 import com.wenking.samoyedmusic.feature.cloud.cloudMembershipCount
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudDeleteAuthBinding
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
 import com.wenking.samoyedmusic.feature.comments.CommentSortMode
 import com.wenking.samoyedmusic.feature.comments.CommentsEligibility
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsOverlay
@@ -178,7 +182,11 @@ fun KcpNavHost(
     accountSessionState: AccountSessionState,
     authState: ProductionAuthState,
     cloudReadState: CloudReadState,
+    cloudWriteState: CloudWriteState = CloudWriteState.Idle,
     onCloudRefresh: () -> Unit,
+    onCloudDelete: (CloudMembershipId) -> CloudWriteSubmitResult = { CloudWriteSubmitResult.LoginRequired },
+    cloudDeleteAuthBinding: CloudDeleteAuthBinding? = null,
+    currentCloudDeleteAuthBinding: () -> CloudDeleteAuthBinding? = { cloudDeleteAuthBinding },
     productionLoginStateOwner: ProductionLoginStateOwner,
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
@@ -948,6 +956,7 @@ fun KcpNavHost(
             PrivateMusicCloudScreen(
                 sessionState = accountSessionState,
                 state = cloudReadState,
+                writeState = cloudWriteState,
                 localTracks = localTracks,
                 playerState = playerState,
                 onLogin = {
@@ -956,6 +965,9 @@ fun KcpNavHost(
                 onBack = navController::navigateUp,
                 onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
                 onRetry = onCloudRefresh,
+                onDelete = onCloudDelete,
+                deleteAuthBinding = cloudDeleteAuthBinding,
+                currentDeleteAuthBinding = currentCloudDeleteAuthBinding,
                 onUpload = {
                     cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = false)
                     navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
@@ -977,12 +989,17 @@ fun KcpNavHost(
             CloudSearchScreen(
                 sessionState = accountSessionState,
                 state = cloudReadState,
+                writeState = cloudWriteState,
                 localTracks = localTracks,
                 playerState = playerState,
                 onLogin = {
                     onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                 },
                 onBack = navController::navigateUp,
+                onRetry = onCloudRefresh,
+                onDelete = onCloudDelete,
+                deleteAuthBinding = cloudDeleteAuthBinding,
+                currentDeleteAuthBinding = currentCloudDeleteAuthBinding,
                 onPlayQueue = onCloudPlayQueue,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,

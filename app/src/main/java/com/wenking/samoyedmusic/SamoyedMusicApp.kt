@@ -47,6 +47,10 @@ import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteStateOwner
+import com.wenking.samoyedmusic.feature.cloud.provider.cloudDeleteAuthBinding
+import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionController
@@ -243,9 +247,17 @@ fun SamoyedMusicApp(
     val authState = authRootViewModel.authState
     val accountSessionState = authState.toAccountSessionState()
     val authenticatedRequestContext = authRootViewModel.authenticatedRequestContext
+    val cloudDeleteAuthBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
         factory = remember(authRootViewModel) {
             CloudReadStateOwner.productionFactory {
+                authRootViewModel.authenticatedRequestContext
+            }
+        },
+    )
+    val cloudWriteStateOwner: CloudWriteStateOwner = viewModel(
+        factory = remember(authRootViewModel) {
+            CloudWriteStateOwner.productionFactory {
                 authRootViewModel.authenticatedRequestContext
             }
         },
@@ -255,7 +267,15 @@ fun SamoyedMusicApp(
         authenticatedRequestContext?.sessionGeneration,
     ) {
         cloudReadStateOwner.refreshAuthBinding()
+        cloudWriteStateOwner.refreshAuthBinding()
         if (authenticatedRequestContext != null) cloudReadStateOwner.refresh()
+    }
+    LaunchedEffect(cloudWriteStateOwner.state, cloudDeleteAuthBinding) {
+        val currentBinding = authRootViewModel.authenticatedRequestContext?.cloudDeleteAuthBinding()
+        cloudWriteStateOwner.state.refreshCloudReadIfCurrent(
+            currentBinding = currentBinding,
+            refresh = cloudReadStateOwner::refresh,
+        )
     }
     var wasAuthenticated by remember(authRootViewModel) {
         mutableStateOf(authState is ProductionAuthState.LoggedIn)
@@ -368,7 +388,13 @@ fun SamoyedMusicApp(
                     accountSessionState = accountSessionState,
                     authState = authState,
                     cloudReadState = cloudReadStateOwner.state,
+                    cloudWriteState = cloudWriteStateOwner.state,
                     onCloudRefresh = cloudReadStateOwner::refresh,
+                    onCloudDelete = cloudWriteStateOwner::delete,
+                    cloudDeleteAuthBinding = cloudDeleteAuthBinding,
+                    currentCloudDeleteAuthBinding = {
+                        authRootViewModel.authenticatedRequestContext?.cloudDeleteAuthBinding()
+                    },
                     productionLoginStateOwner = authRootViewModel.loginStateOwner,
                     playerState = playerState,
                     lyricsState = lyricsState,
