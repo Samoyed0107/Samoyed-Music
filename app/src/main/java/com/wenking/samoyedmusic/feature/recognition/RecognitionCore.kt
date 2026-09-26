@@ -17,6 +17,9 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 private const val RECOGNITION_DEADLINE_MS = 25_000L
 private const val RECOGNITION_MAX_SECONDS = 15
@@ -178,29 +181,48 @@ internal class RecognitionStateOwner(
     private val repository: RecognitionRepository,
     private val scope: CoroutineScope,
 ) {
-    @Volatile var state: RecognitionState = RecognitionState.Idle
-        private set
+    private val mutableState = MutableStateFlow<RecognitionState>(RecognitionState.Idle)
+    val states: StateFlow<RecognitionState> = mutableState.asStateFlow()
+    val state: RecognitionState
+        get() = mutableState.value
     private var job: Job? = null
+    private var generation: Long = 0L
 
     fun start() {
         if (job?.isActive == true) return
-        state = RecognitionState.Capturing
+        generation += 1L
+        val commandGeneration = generation
+        mutableState.value = RecognitionState.Capturing
         job = scope.launch {
             val result = repository.recognize { phase ->
-                state = when (phase) {
-                    RecognitionPhase.Capturing -> RecognitionState.Capturing
-                    RecognitionPhase.Matching -> RecognitionState.Matching
+                if (generation == commandGeneration) {
+                    mutableState.value = when (phase) {
+                        RecognitionPhase.Capturing -> RecognitionState.Capturing
+                        RecognitionPhase.Matching -> RecognitionState.Matching
+                    }
                 }
             }
-            if (state != RecognitionState.Cancelled) state = result.toState()
-            job = null
+            if (generation == commandGeneration && state != RecognitionState.Cancelled) {
+                mutableState.value = result.toState()
+            }
+            if (generation == commandGeneration) job = null
         }
     }
 
     fun cancel() {
+        generation += 1L
         repository.cancel()
         job?.cancel()
-        state = RecognitionState.Cancelled
+        job = null
+        mutableState.value = RecognitionState.Cancelled
+    }
+
+    fun reset() {
+        generation += 1L
+        if (job?.isActive == true) repository.cancel()
+        job?.cancel()
+        job = null
+        mutableState.value = RecognitionState.Idle
     }
 }
 

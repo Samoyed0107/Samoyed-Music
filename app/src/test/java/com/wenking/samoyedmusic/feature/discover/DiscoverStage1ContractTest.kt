@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.library.components.CollectionAccess
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.playlist.FakePlaylistDetailData
+import com.wenking.samoyedmusic.feature.recognition.RecognitionState
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -161,67 +162,35 @@ class DiscoverStage1ContractTest {
     }
 
     @Test
-    fun recognitionStateMachine_coversEveryFrozenState() {
-        val match = FakeDiscoverData.recognitionMatch
-        val listening = reduceRecognitionState(RecognitionUiState.Idle, RecognitionEvent.Start)
-        val matching = reduceRecognitionState(
-            listening,
-            checkNotNull(deterministicRecognitionAdvance(listening, match)),
-        )
-        val matched = reduceRecognitionState(
-            matching,
-            checkNotNull(deterministicRecognitionAdvance(matching, match)),
-        )
-
-        assertEquals(RecognitionUiState.Listening, listening)
-        assertEquals(RecognitionUiState.Matching, matching)
-        assertEquals(RecognitionUiState.Matched(match), matched)
-        assertEquals(
-            RecognitionUiState.NoMatch,
-            reduceRecognitionState(matching, RecognitionEvent.MatchNotFound),
-        )
-        assertTrue(
-            reduceRecognitionState(RecognitionUiState.Idle, RecognitionEvent.Failed()) is RecognitionUiState.Error,
-        )
-        assertEquals(
-            RecognitionUiState.PermissionRelated,
-            reduceRecognitionState(RecognitionUiState.Idle, RecognitionEvent.PermissionUnavailable),
-        )
-        assertEquals(
-            RecognitionUiState.Idle,
-            reduceRecognitionState(matched, RecognitionEvent.Reset),
-        )
-        assertEquals(null, deterministicRecognitionAdvance(RecognitionUiState.Idle, match))
-    }
-
-    @Test
-    fun recognitionRenderer_keepsAllSevenFrozenStateTypes() {
-        val match = FakeDiscoverData.recognitionMatch
+    fun recognitionRenderer_coversProductionStates() {
         val states = listOf(
-            RecognitionUiState.Idle,
-            RecognitionUiState.Listening,
-            RecognitionUiState.Matching,
-            RecognitionUiState.Matched(match),
-            RecognitionUiState.NoMatch,
-            RecognitionUiState.Error("暂时不可用"),
-            RecognitionUiState.PermissionRelated,
+            RecognitionState.Idle,
+            RecognitionState.Capturing,
+            RecognitionState.Matching,
+            RecognitionState.Matched(listOf(FakeDiscoverData.recognitionMatch.song)),
+            RecognitionState.NoMatch,
+            RecognitionState.PermissionDenied,
+            RecognitionState.AudioUnavailable,
+            RecognitionState.NetworkFailure,
+            RecognitionState.ProviderFailure(null, "暂时不可用"),
+            RecognitionState.TimedOut,
+            RecognitionState.Cancelled,
         )
 
-        assertEquals(7, states.size)
-        assertEquals(7, states.map(::recognitionTitle).distinct().size)
+        assertEquals(11, states.size)
         assertTrue(states.all { recognitionTitle(it).isNotBlank() })
         assertTrue(states.all { recognitionMessage(it).isNotBlank() })
     }
 
     @Test
-    fun recognitionDisclosesDemoAndMatchedEntitiesStayCanonical() {
+    fun legacyDemoFixtureKeepsCanonicalEntitiesButProductionMessageIsReal() {
         val match = FakeDiscoverData.recognitionMatch
         val artistRef = checkNotNull(match.artistRef)
         val artist = FakeEntityDetailCatalog.artist(artistRef.id)
 
-        assertEquals("演示模式", RECOGNITION_DEMO_DISCLOSURE)
-        assertFalse(recognitionMessage(RecognitionUiState.Matching).contains("Fake", ignoreCase = true))
-        assertFalse(recognitionMessage(RecognitionUiState.Matching).contains("Mock", ignoreCase = true))
+        assertFalse(recognitionMessage(RecognitionState.Matching).contains("演示"))
+        assertFalse(recognitionMessage(RecognitionState.Matching).contains("Fake", ignoreCase = true))
+        assertFalse(recognitionMessage(RecognitionState.Matching).contains("Mock", ignoreCase = true))
         assertNotNull(artist)
         assertEquals(artist!!.id, artistRef.id)
         assertEquals(artist.name, artistRef.name)
@@ -233,15 +202,19 @@ class DiscoverStage1ContractTest {
     }
 
     @Test
-    fun recognitionOrbIsPrimaryAndProductionStateInjectorsAreAbsent() {
+    fun recognitionOrbIsPrimaryAndProductionStateOwnerDrivesTheScreen() {
         val screen = productionSource("RecognitionScreen.kt")
 
         assertEquals("开始听歌识曲", RECOGNITION_ORB_START_DESCRIPTION)
         assertTrue(screen.contains("RecognitionOrb("))
         assertTrue(screen.contains("clickable(role = Role.Button, onClick = onStart)"))
         assertTrue(screen.contains("contentDescription = RECOGNITION_ORB_START_DESCRIPTION"))
-        assertTrue(screen.contains("LaunchedEffect(state)"))
-        assertTrue(screen.contains("deterministicRecognitionAdvance("))
+        assertTrue(screen.contains("RecognitionStateOwner("))
+        assertTrue(screen.contains("AndroidRecognitionAudioSource("))
+        assertTrue(screen.contains("KugouRecognitionRemoteDataSource()"))
+        assertTrue(screen.contains("owner.states.collectAsState()"))
+        assertFalse(screen.contains("deterministicRecognitionAdvance("))
+        assertFalse(screen.contains("FakeDiscoverData.recognitionMatch"))
         listOf(
             "继续匹配",
             "查看识别结果",
@@ -253,13 +226,13 @@ class DiscoverStage1ContractTest {
     }
 
     @Test
-    fun recognitionMakesNoRealCaptureOrApiClaimAndCanonicalHandoffIsUnchanged() {
+    fun recognitionUsesRealMicrophonePermissionAndCanonicalHandoffIsUnchanged() {
         val screen = productionSource("RecognitionScreen.kt")
         val navHost = productionSource("KcpNavHost.kt")
 
-        listOf("AudioRecord", "MediaRecorder", "android.Manifest.permission.RECORD_AUDIO", "/audio/match")
-            .forEach { forbidden -> assertFalse(forbidden, screen.contains(forbidden)) }
-        assertTrue(screen.contains("RECOGNITION_DEMO_DISCLOSURE"))
+        assertTrue(screen.contains("Manifest.permission.RECORD_AUDIO"))
+        assertTrue(screen.contains("ActivityResultContracts.RequestPermission()"))
+        assertFalse(screen.contains("RECOGNITION_DEMO_DISCLOSURE"))
         assertTrue(navHost.contains("onPlayerPlayQueue(listOf(match.song), 0)"))
         assertTrue(navHost.contains("navController.navigateToFullPlayer()"))
         assertTrue(navHost.contains("AppDestination.ArtistDetail.routeFor(artistRef.id)"))

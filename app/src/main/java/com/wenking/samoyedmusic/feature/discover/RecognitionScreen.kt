@@ -1,5 +1,9 @@
 package com.wenking.samoyedmusic.feature.discover
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,11 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,17 +43,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.ArtistRef
+import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionRemoteDataSource
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
-import kotlinx.coroutines.delay
-
-private const val RECOGNITION_STAGE_DELAY_MS = 850L
+import com.wenking.samoyedmusic.feature.recognition.AndroidRecognitionAudioSource
+import com.wenking.samoyedmusic.feature.recognition.RecognitionCanonicalMapper
+import com.wenking.samoyedmusic.feature.recognition.RecognitionRepository
+import com.wenking.samoyedmusic.feature.recognition.RecognitionState
+import com.wenking.samoyedmusic.feature.recognition.RecognitionStateOwner
 
 @Composable
 fun RecognitionScreen(
@@ -59,18 +67,36 @@ fun RecognitionScreen(
     onMatchedArtist: (ArtistRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var state by remember { mutableStateOf<RecognitionUiState>(RecognitionUiState.Idle) }
-    val dispatch: (RecognitionEvent) -> Unit = { event ->
-        state = reduceRecognitionState(state, event)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val owner = remember(context.applicationContext, scope) {
+        RecognitionStateOwner(
+            repository = RecognitionRepository(
+                audioSource = AndroidRecognitionAudioSource(context.applicationContext),
+                remote = KugouRecognitionRemoteDataSource(),
+                mapper = RecognitionCanonicalMapper(),
+            ),
+            scope = scope,
+        )
     }
-    LaunchedEffect(state) {
-        deterministicRecognitionAdvance(
-            state = state,
-            match = FakeDiscoverData.recognitionMatch,
-        )?.let { event ->
-            delay(RECOGNITION_STAGE_DELAY_MS)
-            dispatch(event)
+    val state = owner.states.collectAsState().value
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        owner.start()
+    }
+    val startRecognition: () -> Unit = {
+        if (
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            owner.start()
+        } else {
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+    DisposableEffect(owner) {
+        onDispose { owner.cancel() }
     }
 
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Editorial) {
@@ -87,20 +113,13 @@ fun RecognitionScreen(
                     color = KcpTheme.colors.textPrimary,
                     fontWeight = FontWeight.Bold,
                 )
-                Text(
-                    text = RECOGNITION_DEMO_DISCLOSURE,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(KcpRadii.pill))
-                        .background(KcpTheme.colors.glassSubtle)
-                        .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = KcpTheme.colors.textSecondary,
-                )
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 RecognitionStateContent(
                     state = state,
-                    dispatch = dispatch,
+                    onStart = startRecognition,
+                    onCancel = owner::cancel,
+                    onReset = owner::reset,
                     onMatchedSong = onMatchedSong,
                     onMatchedArtist = onMatchedArtist,
                 )
@@ -111,8 +130,10 @@ fun RecognitionScreen(
 
 @Composable
 private fun RecognitionStateContent(
-    state: RecognitionUiState,
-    dispatch: (RecognitionEvent) -> Unit,
+    state: RecognitionState,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+    onReset: () -> Unit,
     onMatchedSong: (RecognitionMatch) -> Unit,
     onMatchedArtist: (ArtistRef) -> Unit,
 ) {
@@ -123,7 +144,7 @@ private fun RecognitionStateContent(
     ) {
         RecognitionOrb(
             state = state,
-            onStart = { dispatch(RecognitionEvent.Start) },
+            onStart = onStart,
         )
         Text(
             text = recognitionTitle(state),
@@ -140,21 +161,29 @@ private fun RecognitionStateContent(
         )
 
         when (state) {
-            RecognitionUiState.Idle,
-            RecognitionUiState.Listening,
-            RecognitionUiState.Matching,
-            -> Unit
+            RecognitionState.Idle -> Unit
+            RecognitionState.Capturing,
+            RecognitionState.Matching,
+            -> OutlinedButton(onClick = onCancel) { Text("停止识曲") }
 
-            is RecognitionUiState.Matched -> RecognitionMatchedActions(
-                result = state.result,
-                onSong = onMatchedSong,
-                onArtist = onMatchedArtist,
-                onRetry = { dispatch(RecognitionEvent.Reset) },
-            )
-            RecognitionUiState.NoMatch,
-            is RecognitionUiState.Error,
-            RecognitionUiState.PermissionRelated,
-            -> Button(onClick = { dispatch(RecognitionEvent.Reset) }) { Text("返回识曲首页") }
+            is RecognitionState.Matched -> {
+                state.songs.firstOrNull()?.let { song ->
+                    RecognitionMatchedActions(
+                        result = RecognitionMatch(song = song, artistRef = song.artistRef),
+                        onSong = onMatchedSong,
+                        onArtist = onMatchedArtist,
+                        onRetry = onReset,
+                    )
+                }
+            }
+            RecognitionState.NoMatch,
+            RecognitionState.PermissionDenied,
+            RecognitionState.AudioUnavailable,
+            RecognitionState.NetworkFailure,
+            is RecognitionState.ProviderFailure,
+            RecognitionState.TimedOut,
+            RecognitionState.Cancelled,
+            -> Button(onClick = onReset) { Text("返回识曲首页") }
         }
     }
 }
@@ -235,12 +264,12 @@ private fun RecognitionMatchedActions(
 
 @Composable
 private fun RecognitionOrb(
-    state: RecognitionUiState,
+    state: RecognitionState,
     onStart: () -> Unit,
 ) {
-    val active = state == RecognitionUiState.Listening || state == RecognitionUiState.Matching
+    val active = state == RecognitionState.Capturing || state == RecognitionState.Matching
     val accent = KcpTheme.colors.accent
-    val startInteraction = if (state == RecognitionUiState.Idle) {
+    val startInteraction = if (state == RecognitionState.Idle) {
         Modifier
             .clickable(role = Role.Button, onClick = onStart)
             .semantics {
@@ -302,22 +331,30 @@ private fun RecognitionOrb(
     }
 }
 
-internal fun recognitionTitle(state: RecognitionUiState): String = when (state) {
-    RecognitionUiState.Idle -> "识别身边正在播放的音乐"
-    RecognitionUiState.Listening -> "正在聆听"
-    RecognitionUiState.Matching -> "正在匹配"
-    is RecognitionUiState.Matched -> "识别成功"
-    RecognitionUiState.NoMatch -> "暂未识别到歌曲"
-    is RecognitionUiState.Error -> "识别遇到问题"
-    RecognitionUiState.PermissionRelated -> "麦克风权限说明"
+internal fun recognitionTitle(state: RecognitionState): String = when (state) {
+    RecognitionState.Idle -> "识别身边正在播放的音乐"
+    RecognitionState.Capturing -> "正在聆听"
+    RecognitionState.Matching -> "正在匹配"
+    is RecognitionState.Matched -> "识别成功"
+    RecognitionState.NoMatch -> "暂未识别到歌曲"
+    RecognitionState.PermissionDenied -> "需要麦克风权限"
+    RecognitionState.AudioUnavailable -> "无法使用麦克风"
+    RecognitionState.NetworkFailure -> "网络连接失败"
+    is RecognitionState.ProviderFailure -> "识别服务暂时不可用"
+    RecognitionState.TimedOut -> "识别超时"
+    RecognitionState.Cancelled -> "识曲已停止"
 }
 
-internal fun recognitionMessage(state: RecognitionUiState): String = when (state) {
-    RecognitionUiState.Idle -> "让设备靠近声源，保持环境安静"
-    RecognitionUiState.Listening -> "请保持声源清晰"
-    RecognitionUiState.Matching -> "正在从演示内容中查找结果"
-    is RecognitionUiState.Matched -> "已匹配到歌曲与歌手信息"
-    RecognitionUiState.NoMatch -> "换一个清晰片段后再试一次"
-    is RecognitionUiState.Error -> state.message
-    RecognitionUiState.PermissionRelated -> "识曲通常需要麦克风权限；演示模式不会采集或上传音频"
+internal fun recognitionMessage(state: RecognitionState): String = when (state) {
+    RecognitionState.Idle -> "让设备靠近声源，保持环境安静"
+    RecognitionState.Capturing -> "请保持声源清晰"
+    RecognitionState.Matching -> "正在识别采集到的音乐片段"
+    is RecognitionState.Matched -> "已匹配到歌曲信息"
+    RecognitionState.NoMatch -> "换一个清晰片段后再试一次"
+    RecognitionState.PermissionDenied -> "听歌识曲需要麦克风权限；授权后才能采集音频进行识别"
+    RecognitionState.AudioUnavailable -> "当前无法初始化麦克风，请检查系统录音状态后重试"
+    RecognitionState.NetworkFailure -> "网络连接失败，请检查网络后重试"
+    is RecognitionState.ProviderFailure -> state.message?.takeIf(String::isNotBlank) ?: "识别服务暂时不可用，请稍后重试"
+    RecognitionState.TimedOut -> "本次识别没有在限定时间内完成，请重试"
+    RecognitionState.Cancelled -> "本次识曲已取消"
 }

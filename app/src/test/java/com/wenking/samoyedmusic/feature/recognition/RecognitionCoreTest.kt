@@ -282,6 +282,32 @@ class RecognitionCoreTest {
         assertTrue(repository.lastSessionBufferCleared)
     }
 
+    @Test
+    fun resetAfterCancel_isNotOverwrittenByStaleRecognitionCompletion() = runTest {
+        val source = FakeAudioSource(slices = 15)
+        val requestStarted = CompletableDeferred<Unit>()
+        val remote = RecordingRemote { _, _ ->
+            requestStarted.complete(Unit)
+            awaitCancellation()
+        }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            remote = remote,
+            mapper = RecognitionCanonicalMapper(),
+            fpidProvider = { "reset-fpid" },
+        )
+        val owner = RecognitionStateOwner(repository, backgroundScope)
+
+        owner.start()
+        requestStarted.await()
+        owner.cancel()
+        owner.reset()
+        yield()
+
+        assertEquals(RecognitionState.Idle, owner.state)
+        assertTrue(source.session.cancelled)
+    }
+
     private class FakeAudioSource(
         private val slices: Int,
         private val perSliceDelayMillis: Long = 0L,
