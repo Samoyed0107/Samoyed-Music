@@ -1,7 +1,9 @@
 package com.wenking.samoyedmusic.feature.settings
 
 import androidx.compose.runtime.saveable.SaverScope
+import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
+import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,14 +39,29 @@ class SettingsUiStateTest {
             titles(state, SettingsCategory.About))
     }
 
-    @Test fun playbackCompatibilityStateRemainsWhileSleepTimerIsPassiveUnavailable() {
-        val toggled = updateSettingsState(SettingsUiState(), SettingsAction.Toggle(SettingsControl.PlayWithOtherApps))
-        assertFalse(toggled.playWithOtherApps)
-        val ignored = updateSettingsState(toggled, SettingsAction.SelectChoice(SettingsControl.SleepTimer, "ThirtyMinutes"))
-        assertEquals(toggled, ignored)
-        val row = rows(toggled, SettingsCategory.Playback).single { it.control == SettingsControl.SleepTimer }
-        assertEquals(SettingsControlInteraction.Passive, row.interaction)
-        assertEquals("当前版本暂不支持", row.value)
+    @Test fun playbackAudioToggleIsDurableOwnerEditRatherThanDetachedLocalMutation() {
+        val initial = SettingsUiState(playWithOtherApps = true)
+        val action = SettingsAction.Toggle(SettingsControl.PlayWithOtherApps)
+
+        assertEquals(initial, updateSettingsState(initial, action))
+        assertEquals(
+            PlaybackAudioPreference(playWithOtherApps = false),
+            action.playbackAudioPreferenceEditOrNull(PlaybackAudioPreference(playWithOtherApps = true)),
+        )
+        assertEquals(
+            PlaybackAudioPreference(playWithOtherApps = true),
+            action.playbackAudioPreferenceEditOrNull(PlaybackAudioPreference(playWithOtherApps = false)),
+        )
+        val projected = initial.projectPlaybackAudioPreference(PlaybackAudioPreference(playWithOtherApps = false))
+        assertFalse(projected.playWithOtherApps)
+        val row = rows(projected, SettingsCategory.Playback).single { it.control == SettingsControl.PlayWithOtherApps }
+        assertTrue(row.supportingText?.contains("音频焦点") == true)
+
+        val ignored = updateSettingsState(projected, SettingsAction.SelectChoice(SettingsControl.SleepTimer, "ThirtyMinutes"))
+        assertEquals(projected, ignored)
+        val sleepRow = rows(projected, SettingsCategory.Playback).single { it.control == SettingsControl.SleepTimer }
+        assertEquals(SettingsControlInteraction.Passive, sleepRow.interaction)
+        assertEquals("当前版本暂不支持", sleepRow.value)
     }
 
     @Test fun downloadQuality_isTruthfulPassiveAndCannotMutateDetachedState() {
@@ -60,7 +77,8 @@ class SettingsUiStateTest {
 
         assertEquals(SettingsControlInteraction.Passive, row.interaction)
         assertEquals("当前版本暂不支持", row.value)
-        assertTrue(row.supportingText?.contains("尚未连接生产下载行为") == true)
+        assertTrue(row.supportingText?.contains("下载时") == true)
+        assertTrue(row.supportingText?.contains("可用音质") == true)
         assertTrue(choiceOptionsFor(SettingsControl.DownloadQuality).isEmpty())
         assertEquals(null, selectedChoiceId(initial, SettingsControl.DownloadQuality))
 
@@ -141,21 +159,29 @@ class SettingsUiStateTest {
         assertEquals("简体中文", rows.single { it.control == SettingsControl.Language }.value)
     }
 
-    @Test fun pageLyricsCompatibilityFieldsRemainWhileDesktopTypographyIsUnavailable() {
+    @Test fun pageLyricsEditsAreDurableStoreEditsRatherThanDetachedLocalMutation() {
         assertEquals(7, LyricSizeLevel.entries.size)
-        val pageFontChanged = updateSettingsState(SettingsUiState(),
-            SettingsAction.SelectChoice(SettingsControl.PageLyricsFont, LyricFontChoice.SystemSans.name))
-        assertEquals(LyricFontChoice.SystemSans, pageFontChanged.pageLyricsFont)
-        val desktopFontIgnored = updateSettingsState(pageFontChanged,
+        val initial = SettingsUiState()
+        val fontAction = SettingsAction.SelectChoice(SettingsControl.PageLyricsFont, LyricFontChoice.SystemSans.name)
+        assertEquals(LyricFontChoice.SystemSans, fontAction.pageLyricsFontEditOrNull())
+        assertEquals(initial, updateSettingsState(initial, fontAction))
+        val fontProjected = initial.projectPageLyricsTypography(
+            PageLyricsTypographyPreference(LyricFontChoice.SystemSans, LyricSizeLevel.Standard),
+        )
+        assertEquals(LyricFontChoice.SystemSans, fontProjected.pageLyricsFont)
+        val desktopFontIgnored = updateSettingsState(fontProjected,
             SettingsAction.SelectChoice(SettingsControl.DesktopLyricsFont, LyricFontChoice.SystemSerif.name))
-        assertEquals(pageFontChanged, desktopFontIgnored)
+        assertEquals(fontProjected, desktopFontIgnored)
 
-        val pageSizeChanged = updateSettingsState(desktopFontIgnored,
-            SettingsAction.SelectChoice(SettingsControl.PageLyricsSize, LyricSizeLevel.Huge.name))
-        assertEquals(LyricSizeLevel.Huge, pageSizeChanged.pageLyricsSize)
-        val desktopSizeIgnored = updateSettingsState(pageSizeChanged,
+        val sizeAction = SettingsAction.SelectChoice(SettingsControl.PageLyricsSize, LyricSizeLevel.Huge.name)
+        assertEquals(LyricSizeLevel.Huge, sizeAction.pageLyricsSizeEditOrNull())
+        assertEquals(desktopFontIgnored, updateSettingsState(desktopFontIgnored, sizeAction))
+        val sizeProjected = desktopFontIgnored.projectPageLyricsTypography(
+            PageLyricsTypographyPreference(LyricFontChoice.SystemSans, LyricSizeLevel.Huge),
+        )
+        val desktopSizeIgnored = updateSettingsState(sizeProjected,
             SettingsAction.SelectChoice(SettingsControl.DesktopLyricsSize, LyricSizeLevel.VeryLarge.name))
-        assertEquals(pageSizeChanged, desktopSizeIgnored)
+        assertEquals(sizeProjected, desktopSizeIgnored)
         assertEquals(
             PageLyricsTypographyPreference(LyricFontChoice.SystemSans, LyricSizeLevel.Huge),
             desktopSizeIgnored.pageLyricsTypography,
@@ -211,7 +237,7 @@ class SettingsUiStateTest {
             updateSettingsState(initial, SettingsAction.Toggle(SettingsControl.StatusBarLyrics)))
     }
 
-    @Test fun settingsSaver_doesNotPersistDetachedDownloadQualityCompatibilityField() {
+    @Test fun settingsSaverPersistsOnlyTransientSelectedCategory() {
         val original = SettingsUiState(
             selectedCategory = SettingsCategory.LyricsAndSystem,
             playWithOtherApps = false,
@@ -224,16 +250,14 @@ class SettingsUiStateTest {
         }
         val saved = with(SettingsUiStateSaver) { with(scope) { save(original) } }
 
-        assertEquals(4, (saved as List<*>).size)
+        assertEquals(listOf(SettingsCategory.LyricsAndSystem.ordinal), saved)
         assertEquals(
-            original
-                .copy(downloadQuality = DownloadQualityPreference.Standard)
-                .projectPlaybackQualityPreference(GlobalPlaybackQualityPreference.Standard),
+            SettingsUiState(selectedCategory = SettingsCategory.LyricsAndSystem),
             SettingsUiStateSaver.restore(requireNotNull(saved)),
         )
     }
 
-    @Test fun settingsSaver_discardsLegacySavedDownloadQualityWithoutLosingOtherCompatibilityState() {
+    @Test fun legacySavedPreferenceValuesCannotOverrideDurableProductionStores() {
         val legacySavedState = listOf<Any>(
             SettingsCategory.DownloadsAndStorage.ordinal,
             false,
@@ -245,13 +269,50 @@ class SettingsUiStateTest {
         assertEquals(
             SettingsUiState(
                 selectedCategory = SettingsCategory.DownloadsAndStorage,
-                playWithOtherApps = false,
-                downloadQuality = DownloadQualityPreference.Standard,
-                pageLyricsFont = LyricFontChoice.SystemMonospace,
-                pageLyricsSize = LyricSizeLevel.Huge,
             ),
             SettingsUiStateSaver.restore(legacySavedState),
         )
+    }
+
+    @Test fun durableSettingsProjectionWinsAfterSaverReconstruction() {
+        val restored = requireNotNull(SettingsUiStateSaver.restore(listOf(SettingsCategory.LyricsAndSystem.ordinal)))
+        val projected = restored
+            .projectPlaybackAudioPreference(PlaybackAudioPreference(playWithOtherApps = false))
+            .projectPageLyricsTypography(
+                PageLyricsTypographyPreference(LyricFontChoice.SystemSerif, LyricSizeLevel.VeryLarge),
+            )
+            .projectPlaybackQualityPreference(GlobalPlaybackQualityPreference.HiRes)
+
+        assertFalse(projected.playWithOtherApps)
+        assertEquals(LyricFontChoice.SystemSerif, projected.pageLyricsFont)
+        assertEquals(LyricSizeLevel.VeryLarge, projected.pageLyricsSize)
+        assertEquals(GlobalPlaybackQualityPreference.HiRes, projected.playbackQualityPreference)
+    }
+
+    @Test fun settingsRootLoadsAndPersistsExistingPageLyricsStoreAndProjectsItToPlayers() {
+        val navSource = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+
+        assertTrue(navSource.contains("PageLyricsPresentationPreferenceStore(context.applicationContext)"))
+        assertTrue(navSource.contains("pageLyricsPresentationPreferenceStore.read()"))
+        assertTrue(navSource.contains("pageLyricsPresentationPreferenceStore.setFont"))
+        assertTrue(navSource.contains("pageLyricsPresentationPreferenceStore.setSize"))
+        assertTrue(navSource.contains("projectPageLyricsTypography(pageLyricsTypography)"))
+        assertTrue(navSource.contains("lyricTypography = projectedSettingsUiState.pageLyricsTypography"))
+        assertFalse(navSource.contains("lyricTypography = settingsUiState.pageLyricsTypography"))
+        assertTrue(PageLyricsPresentationPreferenceStore::class.java.name.isNotBlank())
+    }
+
+    @Test fun downloadLocationReportsPublishedMediaStorePathAndGlobalDownloadQualityStaysPassive() {
+        val rows = rows(SettingsUiState(), SettingsCategory.DownloadsAndStorage)
+        val location = rows.single { it.control == SettingsControl.DownloadLocation }
+        val quality = rows.single { it.control == SettingsControl.DownloadQuality }
+
+        assertEquals("Music/Samoyed Music/Downloads", location.value)
+        assertTrue(location.supportingText?.contains("系统媒体库") == true)
+        assertTrue(location.supportingText?.contains("临时") == true)
+        assertTrue(location.supportingText?.contains("不可更改") == true)
+        assertEquals(SettingsControlInteraction.Passive, quality.interaction)
+        assertTrue(choiceOptionsFor(SettingsControl.DownloadQuality).isEmpty())
     }
 
     @Test fun downloadQualityPassiveSettingsPath_hasNoDownloadRuntimeOrRootDependency() {

@@ -3,7 +3,9 @@ package com.wenking.samoyedmusic.feature.settings
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.saveable.listSaver
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.feature.download.data.mediastore.MANAGED_DOWNLOAD_RELATIVE_PATH
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
+import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
 
 enum class SettingsCategory(val label: String) {
     Playback("播放"), SoundEffects("音效"), DownloadsAndStorage("下载与存储"),
@@ -97,10 +99,43 @@ fun SettingsUiState.projectPlaybackQualityPreference(
     preference: GlobalPlaybackQualityPreference,
 ): SettingsUiState = if (playbackQualityPreference == preference) this else copy(playbackQualityPreference = preference)
 
+internal fun SettingsUiState.projectPlaybackAudioPreference(
+    preference: PlaybackAudioPreference,
+): SettingsUiState = if (playWithOtherApps == preference.playWithOtherApps) {
+    this
+} else {
+    copy(playWithOtherApps = preference.playWithOtherApps)
+}
+
+fun SettingsUiState.projectPageLyricsTypography(
+    preference: PageLyricsTypographyPreference,
+): SettingsUiState = if (pageLyricsTypography == preference) {
+    this
+} else {
+    copy(pageLyricsFont = preference.font, pageLyricsSize = preference.size)
+}
+
 fun SettingsAction.globalPlaybackQualityPreferenceEditOrNull(): GlobalPlaybackQualityPreference? =
     (this as? SettingsAction.SelectChoice)
         ?.takeIf { it.control == SettingsControl.OnlinePlaybackQuality }
         ?.let { GlobalPlaybackQualityPreference.fromOptionId(it.optionId) }
+
+internal fun SettingsAction.playbackAudioPreferenceEditOrNull(
+    current: PlaybackAudioPreference,
+): PlaybackAudioPreference? =
+    (this as? SettingsAction.Toggle)
+        ?.takeIf { it.control == SettingsControl.PlayWithOtherApps }
+        ?.let { current.copy(playWithOtherApps = !current.playWithOtherApps) }
+
+fun SettingsAction.pageLyricsFontEditOrNull(): LyricFontChoice? =
+    (this as? SettingsAction.SelectChoice)
+        ?.takeIf { it.control == SettingsControl.PageLyricsFont }
+        ?.let { enumValueOrNull<LyricFontChoice>(it.optionId) }
+
+fun SettingsAction.pageLyricsSizeEditOrNull(): LyricSizeLevel? =
+    (this as? SettingsAction.SelectChoice)
+        ?.takeIf { it.control == SettingsControl.PageLyricsSize }
+        ?.let { enumValueOrNull<LyricSizeLevel>(it.optionId) }
 
 sealed interface SettingsAction {
     data class SelectCategory(val category: SettingsCategory) : SettingsAction
@@ -110,19 +145,9 @@ sealed interface SettingsAction {
 
 fun updateSettingsState(state: SettingsUiState, action: SettingsAction): SettingsUiState = when (action) {
     is SettingsAction.SelectCategory -> state.copy(selectedCategory = action.category)
-    is SettingsAction.Toggle -> when (action.control) {
-        SettingsControl.PlayWithOtherApps -> state.copy(playWithOtherApps = !state.playWithOtherApps)
-        else -> state
-    }
-    is SettingsAction.SelectChoice -> selectChoice(state, action.control, action.optionId)
+    is SettingsAction.Toggle -> state
+    is SettingsAction.SelectChoice -> state
 }
-
-private fun selectChoice(state: SettingsUiState, control: SettingsControl, optionId: String): SettingsUiState =
-    when (control) {
-        SettingsControl.PageLyricsFont -> enumValueOrNull<LyricFontChoice>(optionId)?.let { state.copy(pageLyricsFont = it) } ?: state
-        SettingsControl.PageLyricsSize -> enumValueOrNull<LyricSizeLevel>(optionId)?.let { state.copy(pageLyricsSize = it) } ?: state
-        else -> state
-    }
 
 private inline fun <reified T : Enum<T>> enumValueOrNull(name: String): T? =
     enumValues<T>().firstOrNull { it.name == name }
@@ -179,7 +204,7 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
     when (category) {
         SettingsCategory.Playback -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(SettingsControl.PlayWithOtherApps,
-                supportingText = "当前版本仅保留偏好展示，尚未连接实际音频焦点行为",
+                supportingText = "开启后不主动请求音频焦点，可与其它应用同时播放；关闭后播放时请求音频焦点",
                 toggleValue = state.playWithOtherApps),
             SettingsRowUiModel(
                 SettingsControl.OnlinePlaybackQuality,
@@ -193,10 +218,13 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
             SettingsRowUiModel(
                 SettingsControl.DownloadQuality,
                 value = "当前版本暂不支持",
-                supportingText = "实际下载音质选择尚未连接生产下载行为",
+                supportingText = "当前不支持全局下载音质偏好；下载时会从歌曲实际可用音质中选择",
             ),
-            SettingsRowUiModel(SettingsControl.DownloadLocation, value = "应用专属存储",
-                supportingText = "当前版本不支持更改位置"),
+            SettingsRowUiModel(
+                SettingsControl.DownloadLocation,
+                value = MANAGED_DOWNLOAD_RELATIVE_PATH.removeSuffix("/"),
+                supportingText = "已完成音乐发布到系统媒体库；临时传输数据保留在应用专属存储；当前位置不可更改",
+            ),
             unavailableRow(SettingsControl.ClearCache),
         ))
         SettingsCategory.Personalization -> SettingsPanelContent.Rows(listOf(
@@ -235,22 +263,12 @@ private fun unavailableRow(control: SettingsControl): SettingsRowUiModel =
     SettingsRowUiModel(control = control, value = "当前版本暂不支持")
 
 val SettingsUiStateSaver = listSaver<SettingsUiState, Any>(
-    save = { state -> listOf(
-        state.selectedCategory.ordinal,
-        state.playWithOtherApps,
-        state.pageLyricsFont.ordinal,
-        state.pageLyricsSize.ordinal,
-    ) },
+    save = { state -> listOf(state.selectedCategory.ordinal) },
     restore = { values ->
-        val hasLegacyDownloadQualitySlot = values.size >= 5
-        val pageLyricsFontIndex = if (hasLegacyDownloadQualitySlot) 3 else 2
-        val pageLyricsSizeIndex = if (hasLegacyDownloadQualitySlot) 4 else 3
         SettingsUiState(
-            selectedCategory = SettingsCategory.entries.getOrElse(values[0] as Int) { SettingsCategory.default },
-            playWithOtherApps = values[1] as Boolean,
-            downloadQuality = DownloadQualityPreference.Standard,
-            pageLyricsFont = LyricFontChoice.entries.getOrElse(values[pageLyricsFontIndex] as Int) { LyricFontChoice.FollowDefault },
-            pageLyricsSize = LyricSizeLevel.entries.getOrElse(values[pageLyricsSizeIndex] as Int) { LyricSizeLevel.Standard },
+            selectedCategory = SettingsCategory.entries.getOrElse(values.firstOrNull() as? Int ?: -1) {
+                SettingsCategory.default
+            },
         )
     },
 )

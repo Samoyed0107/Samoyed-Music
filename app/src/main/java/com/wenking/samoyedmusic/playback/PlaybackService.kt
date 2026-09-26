@@ -24,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 @UnstableApi
 internal fun createPlaybackMediaSourceFactory(
@@ -45,6 +47,22 @@ internal data class PlaybackAudioPolicy(val playWithOtherApps: Boolean) {
 
     companion object {
         val Default = PlaybackAudioPolicy(playWithOtherApps = true)
+    }
+}
+
+internal class PlaybackAudioPolicyApplier(
+    private val audioAttributes: AudioAttributes,
+    private val applyAudioAttributes: (AudioAttributes, Boolean) -> Unit,
+) {
+    private var appliedPreference: PlaybackAudioPreference? = null
+
+    fun apply(preference: PlaybackAudioPreference) {
+        if (appliedPreference == preference) return
+        applyAudioAttributes(
+            audioAttributes,
+            PlaybackAudioPolicy(preference.playWithOtherApps).handleAudioFocus,
+        )
+        appliedPreference = preference
     }
 }
 
@@ -164,7 +182,13 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         check(player == null && mediaSession == null) { "PlaybackService already initialized" }
 
-        val audioPolicy = PlaybackAudioPolicy.Default
+        val serviceJob = SupervisorJob()
+        val serviceScope = CoroutineScope(serviceJob + Dispatchers.Main.immediate)
+        val playbackAudioPreferenceOwner = PlaybackAudioPreferenceOwner.production(this)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
         val remoteMaterializationRegistry = DeferredRemoteMediaSourceRegistry()
         val mediaSourceFactory = createPlaybackMediaSourceFactory(
             defaultDataSourceFactory = DefaultDataSource.Factory(this),
@@ -175,17 +199,18 @@ class PlaybackService : MediaSessionService() {
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .also { exoPlayer ->
-            exoPlayer.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                audioPolicy.handleAudioFocus,
-            )
             exoPlayer.setHandleAudioBecomingNoisy(true)
         }
-        val serviceJob = SupervisorJob()
-        val serviceScope = CoroutineScope(serviceJob + Dispatchers.Main.immediate)
+        val audioPolicyApplier = PlaybackAudioPolicyApplier(
+            audioAttributes = audioAttributes,
+            applyAudioAttributes = servicePlayer::setAudioAttributes,
+        )
+        audioPolicyApplier.apply(playbackAudioPreferenceOwner.currentPreference)
+        serviceScope.launch {
+            playbackAudioPreferenceOwner.preference.collect { preference ->
+                audioPolicyApplier.apply(preference)
+            }
+        }
         val playbackQualityPreferenceOwner = GlobalPlaybackQualityPreferenceOwner.production(this)
         val remoteSourceStateMachine = RemotePlaybackSourceStateMachine(
             scope = serviceScope,

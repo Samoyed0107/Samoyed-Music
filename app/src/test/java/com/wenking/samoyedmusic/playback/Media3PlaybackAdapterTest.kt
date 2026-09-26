@@ -1,11 +1,14 @@
 package com.wenking.samoyedmusic.playback
 
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,6 +78,40 @@ class Media3PlaybackAdapterTest {
         assertTrue(PlaybackAudioPolicy.Default.playWithOtherApps)
         assertEquals(false, PlaybackAudioPolicy.Default.handleAudioFocus)
         assertEquals(true, PlaybackAudioPolicy(playWithOtherApps = false).handleAudioFocus)
+    }
+
+    @Test
+    fun `live playback audio preference reapplies focus on same attributes without player reconstruction`() {
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        val applications = mutableListOf<Pair<AudioAttributes, Boolean>>()
+        val applier = PlaybackAudioPolicyApplier(audioAttributes) { attributes, handleAudioFocus ->
+            applications += attributes to handleAudioFocus
+        }
+
+        applier.apply(PlaybackAudioPreference(playWithOtherApps = true))
+        applier.apply(PlaybackAudioPreference(playWithOtherApps = true))
+        applier.apply(PlaybackAudioPreference(playWithOtherApps = false))
+        applier.apply(PlaybackAudioPreference(playWithOtherApps = true))
+
+        assertEquals(listOf(false, true, false), applications.map { it.second })
+        assertTrue(applications.all { it.first === audioAttributes })
+    }
+
+    @Test
+    fun `playback service sources durable audio owner and observes live changes`() {
+        val source = java.io.File("src/main/java/com/wenking/samoyedmusic/playback/PlaybackService.kt").readText()
+        val ownerIndex = source.indexOf("PlaybackAudioPreferenceOwner.production(this)")
+        val initialAudioApplyIndex = source.indexOf("audioPolicyApplier.apply(playbackAudioPreferenceOwner.currentPreference)")
+
+        assertTrue(ownerIndex >= 0)
+        assertTrue(initialAudioApplyIndex > ownerIndex)
+        assertTrue(source.contains("playbackAudioPreferenceOwner.preference.collect"))
+        assertTrue(source.contains("serviceScope.launch"))
+        assertFalse(source.contains("val audioPolicy = PlaybackAudioPolicy.Default"))
+        assertEquals(1, Regex("ExoPlayer\\.Builder").findAll(source).count())
     }
 
     @Test

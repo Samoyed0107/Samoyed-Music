@@ -108,6 +108,7 @@ import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.MediaStoreAud
 import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
+import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
 import com.wenking.samoyedmusic.feature.playlist.FakePlaylistDetailData
@@ -161,6 +162,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackRecentContext
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
+import com.wenking.samoyedmusic.playback.PlaybackAudioPreferenceOwner
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreferenceOwner
 import kotlinx.coroutines.launch
 
@@ -251,6 +253,16 @@ fun KcpNavHost(
         GlobalPlaybackQualityPreferenceOwner.production(context.applicationContext)
     }
     val globalPlaybackQualityPreference by playbackQualityPreferenceOwner.preference.collectAsState()
+    val playbackAudioPreferenceOwner = remember(context.applicationContext) {
+        PlaybackAudioPreferenceOwner.production(context.applicationContext)
+    }
+    val playbackAudioPreference by playbackAudioPreferenceOwner.preference.collectAsState()
+    val pageLyricsPresentationPreferenceStore = remember(context.applicationContext) {
+        PageLyricsPresentationPreferenceStore(context.applicationContext)
+    }
+    var pageLyricsTypography by remember(pageLyricsPresentationPreferenceStore) {
+        mutableStateOf(pageLyricsPresentationPreferenceStore.read())
+    }
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
     val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
@@ -281,7 +293,10 @@ fun KcpNavHost(
     var settingsUiState by rememberSaveable(stateSaver = SettingsUiStateSaver) {
         mutableStateOf(SettingsUiState())
     }
-    val projectedSettingsUiState = settingsUiState.projectPlaybackQualityPreference(globalPlaybackQualityPreference)
+    val projectedSettingsUiState = settingsUiState
+        .projectPlaybackAudioPreference(playbackAudioPreference)
+        .projectPageLyricsTypography(pageLyricsTypography)
+        .projectPlaybackQualityPreference(globalPlaybackQualityPreference)
     val messageCenterState = remember { Stage1MessageCenterState() }
     val recentPlaybackStateOwner = remember(context.applicationContext) {
         RecentPlaybackStateOwner(ProductionPlaybackHistoryRepositoryProvider.get(context.applicationContext))
@@ -594,7 +609,7 @@ fun KcpNavHost(
                 playerState = playerState,
                 lyricsState = lyricsState,
                 favoriteState = favoriteState,
-                lyricTypography = settingsUiState.pageLyricsTypography,
+                lyricTypography = projectedSettingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = navController::navigateUp,
                 onMore = resolvedPlayerMore,
@@ -623,7 +638,7 @@ fun KcpNavHost(
                 playerState = playerState,
                 lyricsState = lyricsState,
                 favoriteState = favoriteState,
-                lyricTypography = settingsUiState.pageLyricsTypography,
+                lyricTypography = projectedSettingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = {
                     navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
@@ -863,10 +878,25 @@ fun KcpNavHost(
                 state = projectedSettingsUiState,
                 onAction = { action ->
                     val playbackQualityEdit = action.globalPlaybackQualityPreferenceEditOrNull()
-                    if (playbackQualityEdit != null) {
-                        playbackQualityPreferenceOwner.setPreference(playbackQualityEdit)
-                    } else {
-                        settingsUiState = updateSettingsState(settingsUiState, action)
+                    val playbackAudioEdit = action.playbackAudioPreferenceEditOrNull(
+                        playbackAudioPreferenceOwner.currentPreference,
+                    )
+                    val pageLyricsFontEdit = action.pageLyricsFontEditOrNull()
+                    val pageLyricsSizeEdit = action.pageLyricsSizeEditOrNull()
+                    when {
+                        playbackQualityEdit != null -> playbackQualityPreferenceOwner.setPreference(playbackQualityEdit)
+                        playbackAudioEdit != null -> playbackAudioPreferenceOwner.setPlayWithOtherApps(
+                            playbackAudioEdit.playWithOtherApps,
+                        )
+                        pageLyricsFontEdit != null -> {
+                            pageLyricsPresentationPreferenceStore.setFont(pageLyricsFontEdit)
+                            pageLyricsTypography = pageLyricsPresentationPreferenceStore.read()
+                        }
+                        pageLyricsSizeEdit != null -> {
+                            pageLyricsPresentationPreferenceStore.setSize(pageLyricsSizeEdit)
+                            pageLyricsTypography = pageLyricsPresentationPreferenceStore.read()
+                        }
+                        else -> settingsUiState = updateSettingsState(settingsUiState, action)
                     }
                 },
                 onNavigate = { control ->
