@@ -9,6 +9,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
 import com.wenking.samoyedmusic.data.remote.kugou.KugouDiscoverNewSongRequestFactory
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
+import com.google.gson.JsonParser
 import kotlinx.coroutines.runBlocking
 import okio.Buffer
 import org.junit.Assert.assertEquals
@@ -17,6 +18,38 @@ import org.junit.Test
 
 class KugouDiscoverNewSongRepositoryTest {
     private val parser = KugouDiscoverNewSongResponseParser()
+
+    @Test
+    fun parser_acceptsCapturedLiveArrayAndKeepsAlbumAudioIdentity() {
+        val body = javaClass.getResource("/discover/remote/live_newsong.json")!!.readText()
+        val root = JsonParser.parseString(body).asJsonObject
+        assertEquals(1, root.get("status").asInt)
+        assertEquals(0, root.get("error_code").asInt)
+        assertEquals(100, root.get("total").asInt)
+        assertTrue(root.get("data").isJsonArray)
+        assertEquals(30, root.getAsJsonArray("data").size())
+
+        val result = parser.parse(body) as RemoteDataResult.Success
+        assertEquals(30, result.value.size)
+        assertEquals(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "965230849").canonicalId(),
+            result.value.first().song.id,
+        )
+        assertTrue(result.value.first().song.id !=
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "1108489696").canonicalId())
+    }
+
+    @Test
+    fun parser_rejectsMalformedLiveArray() {
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            parser.parse("""{"status":1,"error_code":0,"total":0,"data":[${row()}]}"""),
+        )
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            parser.parse("""{"status":1,"error_code":0,"total":100,"data":"bad"}"""),
+        )
+    }
 
     @Test
     fun request_usesAcceptedProviderEndpointAndBody() {

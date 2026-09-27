@@ -18,6 +18,17 @@ class KugouDiscoverAlbumRepositoryTest {
     private val parser = KugouDiscoverAlbumResponseParser()
 
     @Test
+    fun parser_acceptsCapturedLiveRegionalAlbums() {
+        val body = javaClass.getResource("/discover/remote/live_album.json")!!.readText()
+        val result = parser.parse(body) as RemoteDataResult.Success
+        assertEquals(12, result.value.size)
+        assertEquals(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "209137173").canonicalId(),
+            result.value.first().id,
+        )
+    }
+
+    @Test
     fun request_usesAcceptedProviderEndpointAndBody() {
         val request = KugouDiscoverAlbumRequestFactory(
             context = KugouAnonymousContext(mid = "mid-a"),

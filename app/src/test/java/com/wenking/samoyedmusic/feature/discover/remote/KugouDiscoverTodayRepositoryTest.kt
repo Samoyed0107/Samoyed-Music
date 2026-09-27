@@ -18,6 +18,17 @@ class KugouDiscoverTodayRepositoryTest {
     private val parser = KugouDiscoverTodayResponseParser()
 
     @Test
+    fun parser_acceptsCapturedLiveSongList() {
+        val body = javaClass.getResource("/discover/remote/live_today.json")!!.readText()
+        val result = parser.parse(body) as RemoteDataResult.Success
+        assertEquals(30, result.value.size)
+        assertEquals(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "948430973").canonicalId(),
+            result.value.first().id,
+        )
+    }
+
+    @Test
     fun request_usesAcceptedProviderEndpointRouterAndAnonymousPlatform() {
         val request = KugouDiscoverTodayRequestFactory(
             context = KugouAnonymousContext(mid = "mid-t"),

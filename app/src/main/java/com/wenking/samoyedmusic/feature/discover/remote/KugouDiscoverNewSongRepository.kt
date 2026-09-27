@@ -42,9 +42,18 @@ internal class KugouDiscoverNewSongResponseParser(
         val root = parseRoot(body) ?: return discoverProviderInvalid()
         providerFailure(root)?.let { return it }
         if (root.intValue("status") != 1) return discoverProviderInvalid()
-        val data = root.get("data")?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return discoverProviderInvalid()
-        val rows = data.firstArray("info", "data", "songs", "lists") ?: return discoverProviderInvalid()
-        data.intValue("total")?.let { total -> if (total < 0 || total < rows.size()) return discoverProviderInvalid() }
+        val data = root.get("data") ?: return discoverProviderInvalid()
+        val rows = when {
+            data.isJsonArray -> data.asJsonArray
+            data.isJsonObject -> data.asJsonObject.firstArray("info", "data", "songs", "lists")
+            else -> null
+        } ?: return discoverProviderInvalid()
+        val total = if (data.isJsonArray) {
+            root.intValue("total") ?: return discoverProviderInvalid()
+        } else {
+            data.asJsonObject.intValue("total")
+        }
+        total?.let { if (it < 0 || it < rows.size()) return discoverProviderInvalid() }
 
         val mapped = ArrayList<DiscoverNewSongProviderItem>(rows.size())
         for (element in rows) {

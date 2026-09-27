@@ -18,6 +18,22 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class DiscoverLandingProviderStateOwnerTest {
     @Test
+    fun genuineNewSongFailure_keepsLandingFailClosed() = runTest {
+        val owner = owner(
+            album = AlbumRepository { RemoteDataResult.Success(listOf(album("a"))) },
+            newSong = NewSongRepository { RemoteDataResult.Failure(RemoteDataError.InvalidResponse) },
+            today = TodayRepository { RemoteDataResult.Success(listOf(song("t"))) },
+        )
+        owner.ensureLoaded()
+        advanceUntilIdle()
+
+        assertEquals(
+            DiscoverLandingProviderState.Error(DiscoverLandingProviderSource.NewSong, RemoteDataError.InvalidResponse),
+            owner.state,
+        )
+    }
+
+    @Test
     fun loadingToContent_commitsOneHeroPerFeedAndTodayQueue() = runTest {
         val albumPending = CompletableDeferred<RemoteDataResult<List<DiscoverAlbumProviderItem>>>()
         val newSongPending = CompletableDeferred<RemoteDataResult<List<DiscoverNewSongProviderItem>>>()
