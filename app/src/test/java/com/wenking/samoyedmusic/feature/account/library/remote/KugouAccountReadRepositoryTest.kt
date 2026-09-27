@@ -14,8 +14,10 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
+import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
 import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +26,47 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountReadRepositoryTest {
+    @Test
+    fun playlists_liveV8TotalIncludesSavedRowsAcrossTwoPages() = runBlocking {
+        val rows = (1..31).map { id ->
+            playlistRow(
+                listId = id.toString(),
+                gid = "global-$id",
+                type = if (id == 2 || id == 20) 1 else 0,
+                isDef = if (id == 2) 2 else 0,
+                title = "Playlist $id",
+            ).let { row ->
+                if (id == 2) row.replace("\"list_ver\":33", "\"is_mine\":0,\"list_ver\":0")
+                    .replace("\"type\":1", "\"type\":\"1\"") else row
+            }
+        }
+        fun page(bodyRows: List<String>, listCount: String, collectCount: String): AuthenticatedResponse =
+            AuthenticatedResponse(200,
+                """{"status":1,"error_code":0,"data":{"userid":"provider-user-42","list_count":$listCount,"collect_count":$collectCount,"album_count":0,"total_ver":2957,"phone_flag":0,"provider_playlist_array":[${bodyRows.joinToString()}]}}""")
+        val responses = ArrayDeque(listOf(
+            page(rows.take(30), "\"31\"", "2"),
+            page(rows.drop(30), "31", "\"2\""),
+        ))
+        val requests = mutableListOf<AuthenticatedRequest>()
+
+        val result = KugouAccountReadRepository(pageSize = 30, maxPages = 3)
+            .readPlaylists(context(responses, requests)) as AccountReadResult.Success
+
+        assertEquals(listOf(1, 2), requests.map(::requestPage))
+        assertEquals(2957L, result.value.totalVersion)
+        assertEquals(31, result.value.playlists.size)
+        assertEquals(29, result.value.playlists.count { it.relationship == AccountPlaylistRelationship.Owned })
+        assertEquals(2, result.value.playlists.count { it.relationship == AccountPlaylistRelationship.Saved })
+        assertEquals(1, result.value.playlists.count { it.systemKind == AccountPlaylistSystemKind.Favorites })
+        assertEquals("2", result.value.favorites?.providerListId)
+        assertEquals(0, result.value.favorites?.providerListVersion)
+        assertEquals("owner-42", result.value.favorites?.creator?.providerUserId)
+        assertEquals("creator-list", result.value.favorites?.creator?.providerListId)
+        val presentation = AccountLibraryPresentationState.from(AccountLibraryState.Content(result.value))
+        assertTrue(presentation is AccountLibraryPresentationState.Content)
+        assertEquals("2", (presentation as AccountLibraryPresentationState.Content).favorites?.routeRef?.providerListId)
+    }
+
     @Test
     fun logicalRequests_areExactCredentialFreeAccountReadContracts() {
         val factory = KugouAccountReadRequestFactory()
@@ -66,7 +109,7 @@ class KugouAccountReadRepositoryTest {
                     200,
                     playlistEnvelope(
                         totalVersion = 77,
-                        listCount = 1,
+                        listCount = 3,
                         collectCount = 2,
                         rows = listOf(
                             playlistRow(
@@ -90,7 +133,7 @@ class KugouAccountReadRepositoryTest {
                     200,
                     playlistEnvelope(
                         totalVersion = 77,
-                        listCount = 1,
+                        listCount = 3,
                         collectCount = 2,
                         rows = listOf(
                             playlistRow(
@@ -153,7 +196,7 @@ class KugouAccountReadRepositoryTest {
             200,
             playlistEnvelope(
                 totalVersion = 1,
-                listCount = 0,
+                listCount = 2,
                 collectCount = 2,
                 rows = listOf(
                     playlistRow("a", "ga", 1, 2, "A"),
@@ -189,6 +232,42 @@ class KugouAccountReadRepositoryTest {
             .readPlaylists(context(responses))
 
         assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), result)
+    }
+
+    @Test
+    fun playlists_shortFirstPageBeforeAuthoritativeTotalFailsClosed() = runBlocking {
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val result = KugouAccountReadRepository(pageSize = 2, maxPages = 4).readPlaylists(
+            context(ArrayDeque(listOf(AuthenticatedResponse(200, playlistEnvelope(
+                totalVersion = 8,
+                listCount = 3,
+                collectCount = 1,
+                rows = listOf(playlistRow("a", "ga", 0, 0, "A")),
+            )))), requests),
+        )
+
+        assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), result)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun playlists_duplicateFullPageFailsClosed() = runBlocking {
+        val repeatedPage = AuthenticatedResponse(200, playlistEnvelope(
+            totalVersion = 8,
+            listCount = 3,
+            collectCount = 1,
+            rows = listOf(
+                playlistRow("a", "ga", 0, 0, "A"),
+                playlistRow("b", "gb", 0, 0, "B"),
+            ),
+        ))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val result = KugouAccountReadRepository(pageSize = 2, maxPages = 4).readPlaylists(
+            context(ArrayDeque(listOf(repeatedPage, repeatedPage)), requests),
+        )
+
+        assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), result)
+        assertEquals(listOf(1, 2), requests.map(::requestPage))
     }
 
     @Test

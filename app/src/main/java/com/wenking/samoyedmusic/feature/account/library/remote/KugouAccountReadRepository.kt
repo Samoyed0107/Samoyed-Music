@@ -204,8 +204,8 @@ internal class KugouAccountReadRepository(
         }
         val totalVersion = data.longOrNull("total_ver")?.takeIf { it >= 0L } ?: return invalid()
         val listCount = data.intOrNull("list_count")?.takeIf { it >= 0 } ?: return invalid()
-        val collectCount = data.intOrNull("collect_count")?.takeIf { it >= 0 } ?: return invalid()
-        val providerTotal = listCount.toLong() + collectCount.toLong()
+        data.intOrNull("collect_count")?.takeIf { it >= 0 } ?: return invalid()
+        val providerTotal = listCount.toLong()
 
         val arrays = data.entrySet()
             .mapNotNull { (_, value) -> value.takeIf(JsonElement::isJsonArray)?.asJsonArray }
