@@ -10,6 +10,9 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -179,6 +182,59 @@ class KugouRemotePlaybackSourceRepositoryTest {
         val result = repository.resolve(request()) as RemotePlaybackSourceResult.Failure
 
         assertEquals(RemotePlaybackSourceFailure.VipRequired, result.failure)
+    }
+
+    @Test
+    fun vipRestrictedPath_usesAuthenticatedTrackerWhenAvailable_withoutMakingFreePathDependOnAuth() = runBlocking {
+        var authenticatedCalls = 0
+        val vipRepository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(KugouPrivilegeEvidence(PlaybackAccess.VipRequired, emptyMap()))
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                error("VIP path must not use anonymous source after positive restriction evidence.")
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _ ->
+                authenticatedCalls += 1
+                KugouAuthenticatedTrackerDataResult.Success(source())
+            },
+        )
+
+        assertTrue(vipRepository.resolve(request()) is RemotePlaybackSourceResult.Success)
+        assertEquals(1, authenticatedCalls)
+
+        val freeRepository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(freePrivilege(emptyMap())) },
+            sourceDataSource = KugouSourceDataSource { _, _ -> RemoteDataResult.Success(source()) },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _ ->
+                error("Free playback must preserve the anonymous source path.")
+            },
+        )
+
+        assertTrue(freeRepository.resolve(request()) is RemotePlaybackSourceResult.Success)
+    }
+
+    @Test
+    fun authenticatedTrackerReauthAndStaleFailures_doNotBecomeNetworkErrors() = runBlocking {
+        listOf(
+            KugouAuthenticatedTrackerFailure.ReAuthRequired(AuthFailure.SessionExpired),
+            KugouAuthenticatedTrackerFailure.StaleSession,
+        ).forEach { authFailure ->
+            val repository = KugouRemotePlaybackSourceRepository(
+                privilegeDataSource = KugouPrivilegeDataSource {
+                    RemoteDataResult.Success(KugouPrivilegeEvidence(PlaybackAccess.VipRequired, emptyMap()))
+                },
+                sourceDataSource = KugouSourceDataSource { _, _ ->
+                    error("Restricted playback must not use anonymous source.")
+                },
+                authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _ ->
+                    KugouAuthenticatedTrackerDataResult.Failure(authFailure)
+                },
+            )
+
+            val result = repository.resolve(request()) as RemotePlaybackSourceResult.Failure
+            assertEquals(RemotePlaybackSourceFailure.AuthRequired, result.failure)
+        }
     }
 
     @Test

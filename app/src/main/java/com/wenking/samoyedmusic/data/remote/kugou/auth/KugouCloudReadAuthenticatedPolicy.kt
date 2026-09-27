@@ -46,6 +46,7 @@ internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestP
         ACCOUNT_WRITE_ADD_SONGS_PURPOSE to KugouAccountAddSongsAuthenticatedPolicy(),
         ACCOUNT_WRITE_DELETE_SONGS_PURPOSE to KugouAccountDeleteSongsAuthenticatedPolicy(),
         ACCOUNT_WRITE_DELETE_LIST_PURPOSE to KugouAccountDeleteListAuthenticatedPolicy(),
+        KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE to KugouTrackerAuthenticatedPolicy(),
     )
 
 internal class KugouCloudReadAuthenticatedPolicy(

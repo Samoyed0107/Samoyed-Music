@@ -245,12 +245,12 @@ class DeferredRemoteMediaSourceTest {
         })
 
         try {
+            registry.reconcile(listOf(firstEntry))
             player.setMediaItem(remoteDescriptor("first").toMediaItem())
             player.shuffleModeEnabled = true
             player.prepare()
             player.playWhenReady = true
             awaitCondition { registry.activeHandleCount() == 1 }
-            registry.reconcile(listOf(firstEntry))
             ShadowLooper.idleMainLooper()
             val transitionBaseline = transitions
 
@@ -286,6 +286,7 @@ class DeferredRemoteMediaSourceTest {
         })
 
         try {
+            registry.reconcile(listOf(remote))
             player.setMediaItems(
                 listOf(
                     MediaItem.Builder().setMediaId("local").setUri("asset:///stage2/local.wav").build(),
@@ -295,7 +296,6 @@ class DeferredRemoteMediaSourceTest {
             player.prepare()
             awaitCondition { player.playbackState == Player.STATE_READY }
             awaitCondition { registry.activeHandleCount() == 1 }
-            registry.reconcile(listOf(remote))
             player.pause()
             player.seekTo(123L)
             idleActiveLoopers()

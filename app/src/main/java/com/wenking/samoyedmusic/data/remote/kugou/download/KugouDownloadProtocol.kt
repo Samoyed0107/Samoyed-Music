@@ -8,13 +8,16 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
-import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_SOURCE_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestSigner
+import com.wenking.samoyedmusic.data.remote.kugou.KugouTrackerBehavior
+import com.wenking.samoyedmusic.data.remote.kugou.buildKugouTrackerSourceRequest
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
 import com.wenking.samoyedmusic.data.remote.kugou.kugouAndroidHeaders
-import com.wenking.samoyedmusic.data.remote.kugou.md5Hex
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -122,63 +125,15 @@ internal class KugouDownloadSourceRequestFactory(
     private val context: KugouAnonymousContext = KugouAnonymousContext(),
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
 ) {
-    fun create(fileHash: String, requestedQuality: AudioQuality): Request {
-        val normalizedHash = fileHash.trim().lowercase().takeIf(String::isNotEmpty)
-            ?: throw IllegalArgumentException("Download source FileHash must be nonblank.")
-        val providerQuality = requestedQuality.toDownloadProviderQuality()
-            ?: throw IllegalArgumentException("Unknown audio quality is not a Download request tier.")
-        val clientTime = clockSeconds().toString()
-        val parameters = downloadCommonParameters(context, KUGOU_SOURCE_CLIENT_VERSION, clientTime).apply {
-            put("album_id", "0")
-            put("area_code", "1")
-            put("hash", normalizedHash)
-            put("ssa_flag", "is_fromtrack")
-            put("version", KUGOU_SOURCE_CLIENT_VERSION)
-            put("page_id", "151369488")
-            put("quality", providerQuality)
-            put("album_audio_id", "0")
-            put("behavior", "download")
-            put("pid", "2")
-            put("cmd", "26")
-            put("pidversion", "3001")
-            put("IsFreePart", "0")
-            put("ppage_id", "463467626,350369493,788954147")
-            put("cdnBackup", "1")
-            put("module", "")
-        }
-        parameters["key"] = KugouDownloadSourceKeySigner.sign(
-            fileHash = normalizedHash,
-            mid = context.mid,
-            appId = KUGOU_APP_ID,
-            userId = context.userId,
+    fun create(fileHash: String, requestedQuality: AudioQuality): Request =
+        buildKugouTrackerSourceRequest(
+            context = context,
+            token = null,
+            fileHash = fileHash,
+            requestedQuality = requestedQuality,
+            behavior = KugouTrackerBehavior.Download,
+            clockSeconds = clockSeconds,
         )
-        parameters["signature"] = KugouRequestSigner.sign(parameters)
-        val url = "https://gateway.kugou.com/v5/url"
-            .toHttpUrl()
-            .newBuilder()
-            .apply { parameters.forEach { (name, value) -> addQueryParameter(name, value) } }
-            .build()
-        return Request.Builder()
-            .url(url)
-            .get()
-            .kugouAndroidHeaders("trackercdn.kugou.com", context, clientTime)
-            .build()
-    }
-}
-
-internal object KugouDownloadSourceKeySigner {
-    private const val SOURCE_KEY_SALT = "57ae12eb6890223e355ccfcb74edf70d"
-
-    fun sign(
-        fileHash: String,
-        mid: String,
-        appId: String = KUGOU_APP_ID,
-        userId: String = "0",
-    ): String {
-        val normalizedHash = fileHash.trim().lowercase()
-        require(normalizedHash.isNotBlank()) { "Download source FileHash must be nonblank." }
-        return md5Hex("$normalizedHash$SOURCE_KEY_SALT$appId$mid$userId")
-    }
 }
 
 internal class KugouDownloadPrivilegeRemoteDataSource(
@@ -206,6 +161,48 @@ internal class KugouDownloadSourceRemoteDataSource(
             is RemoteDataResult.Failure -> transport
             is RemoteDataResult.Success -> parseDownloadHttp(transport.value, parser::parse)
         }
+}
+
+internal fun interface KugouAuthenticatedDownloadSourceDataSource {
+    suspend fun fetch(
+        fileHash: String,
+        requestedQuality: AudioQuality,
+    ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence>
+}
+
+internal class KugouAuthenticatedDownloadSourceRemoteDataSource(
+    private val client: KugouAuthenticatedTrackerClient,
+    private val parser: KugouDownloadSourceResponseParser = KugouDownloadSourceResponseParser(),
+) : KugouAuthenticatedDownloadSourceDataSource {
+    override suspend fun fetch(
+        fileHash: String,
+        requestedQuality: AudioQuality,
+    ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> = when (
+        val result = client.fetch(fileHash, requestedQuality, KugouTrackerBehavior.Download)
+    ) {
+        is KugouAuthenticatedTrackerDataResult.Failure -> result
+        is KugouAuthenticatedTrackerDataResult.Success -> when (val parsed = parser.parse(result.value)) {
+            is RemoteDataResult.Success -> KugouAuthenticatedTrackerDataResult.Success(parsed.value)
+            is RemoteDataResult.Failure -> KugouAuthenticatedTrackerDataResult.Failure(
+                parsed.error.toDownloadAuthenticatedTrackerFailure(),
+            )
+        }
+    }
+}
+
+private fun RemoteDataError.toDownloadAuthenticatedTrackerFailure(): KugouAuthenticatedTrackerFailure = when (this) {
+    RemoteDataError.AuthRequired -> KugouAuthenticatedTrackerFailure.ReAuthRequired(
+        com.wenking.samoyedmusic.feature.account.auth.AuthFailure.ReAuthRequired,
+    )
+    RemoteDataError.AccessDenied -> KugouAuthenticatedTrackerFailure.AccessDenied
+    RemoteDataError.NotFound -> KugouAuthenticatedTrackerFailure.SourceMissing
+    RemoteDataError.RateLimited -> KugouAuthenticatedTrackerFailure.RateLimited
+    RemoteDataError.InvalidResponse -> KugouAuthenticatedTrackerFailure.InvalidResponse
+    RemoteDataError.Network,
+    RemoteDataError.Timeout,
+    -> KugouAuthenticatedTrackerFailure.Transport
+    is RemoteDataError.ProviderFailure -> KugouAuthenticatedTrackerFailure.ProviderFailure(code)
+    is RemoteDataError.Unknown -> KugouAuthenticatedTrackerFailure.InvalidResponse
 }
 
 internal class KugouDownloadPrivilegeResponseParser(

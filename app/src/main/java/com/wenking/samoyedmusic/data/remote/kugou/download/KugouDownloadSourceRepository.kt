@@ -7,6 +7,9 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
@@ -28,6 +31,7 @@ internal class KugouDownloadSourceRepository(
         httpClient = httpClient,
         requestFactory = KugouDownloadSourceRequestFactory(context),
     ),
+    private val authenticatedSourceDataSource: KugouAuthenticatedDownloadSourceDataSource? = null,
 ) : DownloadSourceRepository {
     override suspend fun resolve(request: DownloadRequestIdentity): DownloadSourceResult {
         if (request.songRef.provider != RemoteCatalogProvider.Kugou ||
@@ -44,13 +48,28 @@ internal class KugouDownloadSourceRepository(
             is RemoteDataResult.Success -> result.value
         }
         val requestedCapability = privilege.capabilities[request.requestedQuality]
-        if (requestedCapability != null && requestedCapability.access != DownloadAccess.Free) {
-            return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(requestedCapability.access))
+        val requestedAccess = requestedCapability?.access
+        val useAuthenticatedSource = requestedAccess == DownloadAccess.VipRequired ||
+            requestedAccess == DownloadAccess.AuthRequired
+        if (requestedAccess is DownloadAccess.Unavailable || requestedAccess == DownloadAccess.Unresolved) {
+            return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(requestedAccess))
         }
 
-        val source = when (val result = sourceDataSource.fetch(contentKey, request.requestedQuality)) {
-            is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
-            is RemoteDataResult.Success -> result.value
+        val source = if (useAuthenticatedSource) {
+            val authenticated = authenticatedSourceDataSource
+                ?: return DownloadSourceResult.Failure(
+                    DownloadSourceFailure.AccessRestricted(requireNotNull(requestedAccess)),
+                )
+            when (val result = authenticated.fetch(contentKey, request.requestedQuality)) {
+                is KugouAuthenticatedTrackerDataResult.Failure ->
+                    return DownloadSourceResult.Failure(result.failure.toDownloadFailure())
+                is KugouAuthenticatedTrackerDataResult.Success -> result.value
+            }
+        } else {
+            when (val result = sourceDataSource.fetch(contentKey, request.requestedQuality)) {
+                is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
+                is RemoteDataResult.Success -> result.value
+            }
         }
         providerFailure(source)?.let { return DownloadSourceResult.Failure(it) }
         if (source.status != 1) {
@@ -80,8 +99,16 @@ internal class KugouDownloadSourceRepository(
             ),
         )
         val resolvedQuality = resolvedCapability.quality
-        if (resolvedCapability.access != DownloadAccess.Free) {
-            return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(resolvedCapability.access))
+        when (val resolvedAccess = resolvedCapability.access) {
+            DownloadAccess.Free -> Unit
+            DownloadAccess.VipRequired,
+            DownloadAccess.AuthRequired,
+            -> if (!useAuthenticatedSource) {
+                return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(resolvedAccess))
+            }
+            is DownloadAccess.Unavailable,
+            DownloadAccess.Unresolved,
+            -> return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(resolvedAccess))
         }
         val container = when (extension) {
             "mp3" -> DownloadContainerFamily.Mp3
@@ -147,6 +174,31 @@ private fun RemoteDataError.toDownloadFailure(): DownloadSourceFailure = when (t
     RemoteDataError.NotFound -> DownloadSourceFailure.SourceMissing
     is RemoteDataError.ProviderFailure -> DownloadSourceFailure.ProviderFailure(message)
     else -> DownloadSourceFailure.Transport(this)
+}
+
+private fun KugouAuthenticatedTrackerFailure.toDownloadFailure(): DownloadSourceFailure = when (this) {
+    KugouAuthenticatedTrackerFailure.Restoring,
+    KugouAuthenticatedTrackerFailure.LoggedOut,
+    is KugouAuthenticatedTrackerFailure.ReAuthRequired,
+    KugouAuthenticatedTrackerFailure.StaleSession,
+    -> DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired)
+    KugouAuthenticatedTrackerFailure.AccessDenied ->
+        DownloadSourceFailure.AccessRestricted(DownloadAccess.Unavailable("Access denied."))
+    KugouAuthenticatedTrackerFailure.RateLimited -> DownloadSourceFailure.Transport(RemoteDataError.RateLimited)
+    KugouAuthenticatedTrackerFailure.SourceMissing -> DownloadSourceFailure.SourceMissing
+    KugouAuthenticatedTrackerFailure.InvalidResponse -> DownloadSourceFailure.InvalidResponse
+    KugouAuthenticatedTrackerFailure.Transport -> DownloadSourceFailure.Transport(RemoteDataError.Network)
+    is KugouAuthenticatedTrackerFailure.ProviderFailure ->
+        DownloadSourceFailure.ProviderFailure("Authenticated tracker provider status ${statusCode ?: "unknown"}.")
+    is KugouAuthenticatedTrackerFailure.TransientAuthFailure -> when (error) {
+        AuthFailure.Network -> DownloadSourceFailure.Transport(RemoteDataError.Network)
+        AuthFailure.Timeout -> DownloadSourceFailure.Transport(RemoteDataError.Timeout)
+        AuthFailure.RateLimited -> DownloadSourceFailure.Transport(RemoteDataError.RateLimited)
+        AuthFailure.InvalidResponse -> DownloadSourceFailure.InvalidResponse
+        is AuthFailure.ProviderFailure -> DownloadSourceFailure.ProviderFailure(error.message)
+        AuthFailure.AccessDenied -> DownloadSourceFailure.AccessRestricted(DownloadAccess.Unavailable("Access denied."))
+        else -> DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired)
+    }
 }
 
 private fun normalizeCandidates(rawCandidates: List<String>): List<String> = rawCandidates

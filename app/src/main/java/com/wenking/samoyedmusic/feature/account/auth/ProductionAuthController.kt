@@ -1,5 +1,15 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
+enum class ProviderSessionInvalidationResult { Stale, Invalidated }
+
+@JvmInline
+internal value class AuthTransitionRevision(val value: Long)
+
+internal data class CanonicalAuthSnapshot(
+    val revision: AuthTransitionRevision,
+    val state: ProductionAuthState,
+)
+
 class ProductionAuthController internal constructor(
     private val installIdentityOwner: InstallDeviceIdentityOwner,
     private val credentialStore: AccountCredentialStore,
@@ -9,15 +19,37 @@ class ProductionAuthController internal constructor(
     internal val commitProbe: AuthCommitProbe = AuthCommitProbe.None,
 ) {
     private val transitionLock = Any()
+    private var transitionRevision: Long = 0L
     private var nextQrEpoch: Long = 0L
     private var activeQrChallenge: ActiveQrChallenge? = null
 
     @Volatile
     var state: ProductionAuthState = ProductionAuthState.LoggedOut
-        private set
+        private set(value) {
+            field = value
+            transitionRevision += 1L
+        }
 
     val sessionGeneration: SessionGeneration
         get() = generationAuthority.current()
+
+    internal fun initialRuntimeSnapshot(): CanonicalAuthSnapshot = synchronized(transitionLock) {
+        if (transitionRevision == 0L && state === ProductionAuthState.LoggedOut) {
+            credentialStore.load()?.accountIdentity?.let { identity ->
+                state = ProductionAuthState.Restoring(identity)
+            }
+        }
+        snapshotLocked()
+    }
+
+    internal fun currentSnapshot(): CanonicalAuthSnapshot = synchronized(transitionLock) {
+        snapshotLocked()
+    }
+
+    private fun snapshotLocked(): CanonicalAuthSnapshot = CanonicalAuthSnapshot(
+        revision = AuthTransitionRevision(transitionRevision),
+        state = state,
+    )
 
     suspend fun restore() {
         val start = synchronized(transitionLock) {
@@ -241,6 +273,33 @@ class ProductionAuthController internal constructor(
             }
             state = ProductionAuthState.ReAuthRequired(identity, error)
         }
+    }
+
+    fun invalidateProviderSessionIfCurrent(
+        expected: AuthenticatedRequestContext,
+        reason: ProviderSessionInvalidation,
+    ): ProviderSessionInvalidationResult = synchronized(transitionLock) {
+        fun matchesCurrent(): Boolean {
+            val current = (state as? ProductionAuthState.LoggedIn)?.context ?: return false
+            return current.accountIdentity == expected.accountIdentity &&
+                current.sessionGeneration == expected.sessionGeneration &&
+                generationAuthority.isCurrent(expected.sessionGeneration) &&
+                credentialStore.load()?.accountIdentity == expected.accountIdentity
+        }
+
+        if (!matchesCurrent()) return@synchronized ProviderSessionInvalidationResult.Stale
+        gateway.cancelActiveRequests()
+        if (!matchesCurrent()) return@synchronized ProviderSessionInvalidationResult.Stale
+
+        generationAuthority.advance()
+        invalidateQrChallengeLocked()
+        credentialStore.clear()
+        val error = when (reason) {
+            ProviderSessionInvalidation.Revoked -> AuthFailure.ProviderSessionRevoked
+            ProviderSessionInvalidation.RemoteDeviceKick -> AuthFailure.RemoteDeviceKick
+        }
+        state = ProductionAuthState.ReAuthRequired(expected.accountIdentity, error)
+        ProviderSessionInvalidationResult.Invalidated
     }
 
     internal fun credentialSnapshotForTesting(): AccountCredentialEnvelope? =

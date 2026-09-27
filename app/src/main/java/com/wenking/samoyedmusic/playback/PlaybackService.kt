@@ -16,7 +16,10 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAuthenticatedSourceRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
 import kotlinx.coroutines.CoroutineScope
@@ -212,9 +215,14 @@ class PlaybackService : MediaSessionService() {
             }
         }
         val playbackQualityPreferenceOwner = GlobalPlaybackQualityPreferenceOwner.production(this)
+        val productionAuthRuntime = ProductionAuthRuntime.production(application)
         val remoteSourceStateMachine = RemotePlaybackSourceStateMachine(
             scope = serviceScope,
-            repository = KugouRemotePlaybackSourceRepository(),
+            repository = KugouRemotePlaybackSourceRepository(
+                authenticatedSourceDataSource = KugouAuthenticatedSourceRemoteDataSource(
+                    KugouAuthenticatedTrackerClient(productionAuthRuntime),
+                ),
+            ),
             requestedQualityProvider = { playbackQualityPreferenceOwner.currentPreference.audioQuality },
         )
         val serviceCoordinator = ServicePlaybackCoordinator(

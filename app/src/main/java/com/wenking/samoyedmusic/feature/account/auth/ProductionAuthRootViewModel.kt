@@ -6,88 +6,40 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
-import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
-import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
-import com.wenking.samoyedmusic.data.remote.kugou.auth.productionAuthenticatedRequestPolicies
-import com.wenking.samoyedmusic.feature.account.login.ProductionAuthLoginOperations
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /**
- * Activity-root lifetime owner for the single production authentication authority.
- * Durable credentials and installation identity outlive this ViewModel; authenticated truth does not.
+ * Activity/Compose projection of the process-scoped production authentication authority.
  */
 class ProductionAuthRootViewModel(application: Application) : AndroidViewModel(application) {
-    private val installIdentityOwner = InstallDeviceIdentityOwner(
-        store = NoBackupInstallDeviceIdentityStore(application),
-        factory = InstallDeviceIdentityFactory(),
-    )
-    private val credentialStore: AccountCredentialStore = KeystoreAccountCredentialStore(application)
-    private val crypto = JcaKugouAuthCrypto()
-    private val gateway = KugouAuthProviderGateway(
-        requestFactory = KugouAuthRequestFactory(crypto),
-        crypto = crypto,
-        authenticatedRequestPolicies = productionAuthenticatedRequestPolicies(),
-    )
-    private val controller = ProductionAuthController(
-        installIdentityOwner = installIdentityOwner,
-        credentialStore = credentialStore,
-        gateway = gateway,
-    )
-    private val controllerLoginOperations = ProductionAuthLoginOperations(controller)
+    private val runtime = ProductionAuthRuntime.production(application)
 
-    var authState: ProductionAuthState by mutableStateOf(
-        credentialStore.load()?.accountIdentity?.let { identity -> ProductionAuthState.Restoring(identity) }
-            ?: ProductionAuthState.LoggedOut,
-    )
+    var authState: ProductionAuthState by mutableStateOf(runtime.state.value)
         private set
 
-    private val publishingLoginOperations = object : ProductionLoginOperations {
-        override suspend fun createQrChallenge(): AuthGatewayResult<QrLoginChallenge> =
-            controllerLoginOperations.createQrChallenge().also { publishControllerState() }
-
-        override suspend fun pollQrChallenge(
-            challenge: QrLoginChallenge,
-        ): AuthGatewayResult<QrPollResult> =
-            controllerLoginOperations.pollQrChallenge(challenge).also { publishControllerState() }
-
-        override suspend fun sendSmsCode(
-            phone: MainlandChinaPhone,
-        ): AuthGatewayResult<SmsSendReceipt> =
-            controllerLoginOperations.sendSmsCode(phone).also { publishControllerState() }
-
-        override suspend fun loginBySms(
-            phone: MainlandChinaPhone,
-            verificationCode: String,
-        ): AuthGatewayResult<AccountCredentialEnvelope> =
-            controllerLoginOperations.loginBySms(phone, verificationCode).also { publishControllerState() }
-    }
+    private val publishingLoginOperations: ProductionLoginOperations = runtime.loginOperations
 
     var loginStateOwner: ProductionLoginStateOwner by mutableStateOf(newLoginStateOwner())
         private set
 
     val authenticatedRequestContext: AuthenticatedRequestContext?
-        get() = (authState as? ProductionAuthState.LoggedIn)?.context
+        get() = runtime.authenticatedRequestContext
 
     init {
         viewModelScope.launch {
-            controller.restore()
-            publishControllerState()
+            runtime.state.collect { authState = it }
         }
     }
 
     fun logout() {
-        controller.logout()
-        publishControllerState()
+        runtime.logout()
+        authState = runtime.state.value
         loginStateOwner = newLoginStateOwner()
     }
 
     private fun newLoginStateOwner(): ProductionLoginStateOwner =
         ProductionLoginStateOwner(publishingLoginOperations)
-
-    private fun publishControllerState() {
-        authState = controller.state
-    }
 }

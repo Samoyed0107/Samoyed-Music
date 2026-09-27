@@ -183,6 +183,7 @@ class KugouProfileRankAuthenticatedPolicyTest {
                 "account-write-cloudlist-add-songs",
                 "account-write-cloudlist-delete-songs",
                 "account-write-cloudlist-delete-list",
+                "tracker-source",
             ),
             keys,
         )

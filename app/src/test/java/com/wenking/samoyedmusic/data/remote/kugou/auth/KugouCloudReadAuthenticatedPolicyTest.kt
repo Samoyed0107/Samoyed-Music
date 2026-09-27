@@ -323,7 +323,7 @@ class KugouCloudReadAuthenticatedPolicyTest {
     }
 
     @Test
-    fun productionRegistry_keepsCloudReadAndOnlyEvidenceCompleteCloudWritePolicies() {
+    fun productionRegistry_keepsOnlyEvidenceCompleteAuthenticatedPolicies() {
         val policies = productionAuthenticatedRequestPolicies()
         assertEquals(
             setOf(
@@ -341,6 +341,7 @@ class KugouCloudReadAuthenticatedPolicyTest {
                 AuthenticatedRequestPurpose("account-write-cloudlist-add-songs"),
                 AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs"),
                 AuthenticatedRequestPurpose("account-write-cloudlist-delete-list"),
+                AuthenticatedRequestPurpose("tracker-source"),
             ),
             policies.keys,
         )
@@ -349,6 +350,7 @@ class KugouCloudReadAuthenticatedPolicyTest {
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-add-songs")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-delete-list")))
+        assertTrue(policies.containsKey(AuthenticatedRequestPurpose("tracker-source")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("profile-read")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("listening-rank-read")))
         assertFalse(policies.containsKey(AuthenticatedRequestPurpose("cloud-write")))

@@ -10,7 +10,10 @@ import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.model.VideoEntity
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouAuthenticatedDownloadSourceRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadSourceRepository
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
@@ -316,7 +319,12 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection {
 class ProductionDownloadRootViewModel(application: Application) : AndroidViewModel(application), ProductionDownloadLibrary {
     private val repository = AtomicFileManagedDownloadRepository(application)
     private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
-    private val sourceRepository = KugouDownloadSourceRepository()
+    private val productionAuthRuntime = ProductionAuthRuntime.production(application)
+    private val sourceRepository = KugouDownloadSourceRepository(
+        authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceRemoteDataSource(
+            KugouAuthenticatedTrackerClient(productionAuthRuntime),
+        ),
+    )
     private val transferTransport = OkHttpDownloadTransferTransport()
     private val transferEngine = DownloadTransferEngine(transferTransport)
     private val transferRuntime = DownloadTransferRuntime(sourceRepository, transferEngine)

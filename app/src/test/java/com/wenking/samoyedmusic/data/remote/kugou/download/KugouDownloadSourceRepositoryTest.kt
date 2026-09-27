@@ -6,6 +6,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
@@ -131,6 +133,71 @@ class KugouDownloadSourceRepositoryTest {
             DownloadSourceResult.Failure(DownloadSourceFailure.Transport(RemoteDataError.Network)),
             networkRepository.resolve(request(AudioQuality.Standard)),
         )
+    }
+
+    @Test
+    fun restrictedDownload_usesAuthenticatedTrackerWhenAvailable_andFreeDownloadRemainsAnonymous() = runBlocking {
+        var authenticatedCalls = 0
+        val restricted = KugouDownloadSourceRepository(
+            privilegeDataSource = KugouDownloadPrivilegeDataSource {
+                RemoteDataResult.Success(
+                    privilegeEvidence(capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.VipRequired)),
+                )
+            },
+            sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
+                error("Restricted Download must not use anonymous source.")
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _ ->
+                authenticatedCalls += 1
+                KugouAuthenticatedTrackerDataResult.Success(
+                    sourceEvidence(hash = HIGH_HASH, bitrate = 320_000, q = "320"),
+                )
+            },
+        ).resolve(request(AudioQuality.HighQuality))
+
+        assertTrue(restricted is DownloadSourceResult.Success)
+        assertEquals(1, authenticatedCalls)
+
+        val free = KugouDownloadSourceRepository(
+            privilegeDataSource = KugouDownloadPrivilegeDataSource {
+                RemoteDataResult.Success(
+                    privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)),
+                )
+            },
+            sourceDataSource = KugouDownloadSourceDataSource { _, _ -> RemoteDataResult.Success(sourceEvidence()) },
+            authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _ ->
+                error("Free Download must preserve the anonymous source path.")
+            },
+        ).resolve(request(AudioQuality.Standard))
+
+        assertTrue(free is DownloadSourceResult.Success)
+    }
+
+    @Test
+    fun authenticatedDownloadUnavailableOrStale_mapsToAuthRequiredNotGenericNetwork() = runBlocking {
+        listOf(
+            KugouAuthenticatedTrackerFailure.LoggedOut,
+            KugouAuthenticatedTrackerFailure.StaleSession,
+        ).forEach { authFailure ->
+            val repository = KugouDownloadSourceRepository(
+                privilegeDataSource = KugouDownloadPrivilegeDataSource {
+                    RemoteDataResult.Success(
+                        privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.AuthRequired)),
+                    )
+                },
+                sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
+                    error("Auth-required Download must not use anonymous source.")
+                },
+                authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _ ->
+                    KugouAuthenticatedTrackerDataResult.Failure(authFailure)
+                },
+            )
+
+            assertEquals(
+                DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired)),
+                repository.resolve(request(AudioQuality.Standard)),
+            )
+        }
     }
 
     @Test

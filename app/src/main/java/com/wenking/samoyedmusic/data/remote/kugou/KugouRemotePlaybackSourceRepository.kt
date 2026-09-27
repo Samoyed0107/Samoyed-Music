@@ -11,6 +11,9 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import java.net.URI
 import java.net.URISyntaxException
 
@@ -25,6 +28,7 @@ internal class KugouRemotePlaybackSourceRepository(
         httpClient = httpClient,
         requestFactory = KugouSourceRequestFactory(context),
     ),
+    private val authenticatedSourceDataSource: KugouAuthenticatedSourceDataSource? = null,
 ) : RemotePlaybackSourceRepository {
     override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
         if (request.catalogRef.provider != RemoteCatalogProvider.Kugou ||
@@ -38,7 +42,9 @@ internal class KugouRemotePlaybackSourceRepository(
             return failure(RemotePlaybackSourceFailure.InvalidSource("Unknown audio quality is not a provider request tier."))
         }
         when (val knownAccess = request.playbackAccess) {
-            PlaybackAccess.VipRequired -> return failure(RemotePlaybackSourceFailure.VipRequired)
+            PlaybackAccess.VipRequired -> if (authenticatedSourceDataSource == null) {
+                return failure(RemotePlaybackSourceFailure.VipRequired)
+            }
             is PlaybackAccess.Unavailable -> return failure(RemotePlaybackSourceFailure.Unavailable(knownAccess.reason))
             PlaybackAccess.Free, PlaybackAccess.Unresolved -> Unit
         }
@@ -47,13 +53,20 @@ internal class KugouRemotePlaybackSourceRepository(
             is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
             is RemoteDataResult.Success -> result.value
         }
-        if (privilege.playbackAccess is PlaybackAccess.VipRequired) {
-            return failure(RemotePlaybackSourceFailure.VipRequired)
-        }
-
-        val source = when (val result = sourceDataSource.fetch(fileHash, request.requestedQuality)) {
-            is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
-            is RemoteDataResult.Success -> result.value
+        val requiresAuthenticatedSource = request.playbackAccess is PlaybackAccess.VipRequired ||
+            privilege.playbackAccess is PlaybackAccess.VipRequired
+        val source = if (requiresAuthenticatedSource) {
+            val authenticated = authenticatedSourceDataSource
+                ?: return failure(RemotePlaybackSourceFailure.VipRequired)
+            when (val result = authenticated.fetch(fileHash, request.requestedQuality)) {
+                is KugouAuthenticatedTrackerDataResult.Failure -> return failure(result.failure.toSourceFailure())
+                is KugouAuthenticatedTrackerDataResult.Success -> result.value
+            }
+        } else {
+            when (val result = sourceDataSource.fetch(fileHash, request.requestedQuality)) {
+                is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
+                is RemoteDataResult.Success -> result.value
+            }
         }
         mapProviderFailure(source, privilege.playbackAccess)?.let { return failure(it) }
 
@@ -168,6 +181,32 @@ private fun RemoteDataError.toSourceFailure(): RemotePlaybackSourceFailure = whe
     RemoteDataError.InvalidResponse -> RemotePlaybackSourceFailure.InvalidResponse
     RemoteDataError.NotFound -> RemotePlaybackSourceFailure.SourceMissing
     else -> RemotePlaybackSourceFailure.Transport(this)
+}
+
+private fun KugouAuthenticatedTrackerFailure.toSourceFailure(): RemotePlaybackSourceFailure = when (this) {
+    KugouAuthenticatedTrackerFailure.Restoring,
+    KugouAuthenticatedTrackerFailure.LoggedOut,
+    is KugouAuthenticatedTrackerFailure.ReAuthRequired,
+    KugouAuthenticatedTrackerFailure.StaleSession,
+    -> RemotePlaybackSourceFailure.AuthRequired
+    KugouAuthenticatedTrackerFailure.AccessDenied -> RemotePlaybackSourceFailure.AccessDenied
+    KugouAuthenticatedTrackerFailure.RateLimited -> RemotePlaybackSourceFailure.Transport(RemoteDataError.RateLimited)
+    KugouAuthenticatedTrackerFailure.SourceMissing -> RemotePlaybackSourceFailure.SourceMissing
+    KugouAuthenticatedTrackerFailure.InvalidResponse -> RemotePlaybackSourceFailure.InvalidResponse
+    KugouAuthenticatedTrackerFailure.Transport -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Network)
+    is KugouAuthenticatedTrackerFailure.ProviderFailure ->
+        RemotePlaybackSourceFailure.ProtocolFailure("Authenticated tracker provider status ${statusCode ?: "unknown"}.")
+    is KugouAuthenticatedTrackerFailure.TransientAuthFailure -> when (error) {
+        AuthFailure.Network -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Network)
+        AuthFailure.Timeout -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Timeout)
+        AuthFailure.RateLimited -> RemotePlaybackSourceFailure.Transport(RemoteDataError.RateLimited)
+        AuthFailure.InvalidResponse -> RemotePlaybackSourceFailure.InvalidResponse
+        is AuthFailure.ProviderFailure -> RemotePlaybackSourceFailure.Transport(
+            RemoteDataError.ProviderFailure(error.code, error.message),
+        )
+        AuthFailure.AccessDenied -> RemotePlaybackSourceFailure.AccessDenied
+        else -> RemotePlaybackSourceFailure.AuthRequired
+    }
 }
 
 private fun failure(failure: RemotePlaybackSourceFailure) = RemotePlaybackSourceResult.Failure(failure)
