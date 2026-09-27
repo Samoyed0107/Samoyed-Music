@@ -22,7 +22,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.ByteString.Companion.toByteString
 
-/** Dormant until Account Auth A2 registers [ACCOUNT_WRITE_DELETE_LIST_PURPOSE]. */
+/** Secure Account DELETE_LIST policy registered by Account Auth A2. */
 internal class KugouAccountDeleteListAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
     private val seedProvider: () -> String = SecureRandom().let { random ->

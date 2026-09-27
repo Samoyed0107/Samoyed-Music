@@ -98,6 +98,20 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
     }
 
     @Test
+    fun addSongs_acceptsOnlyV7AddSong_andIsNonReplayable() {
+        val policy = policy(ACCOUNT_WRITE_ADD_SONGS_PURPOSE)
+
+        val provider = policy.prepare(addSongs(), credential, device).request
+
+        assertStandardProviderWire(provider, V7_ADD_SONGS, authenticatedBody(ADD_SONGS_BODY))
+        assertNotNull(provider.tag(KugouNoAutomaticReplay::class.java))
+        assertRejected(policy, addSongs(endpoint = V5_ADD_LIST))
+        assertRejected(policy, addSongs(endpoint = V5_DELETE_SONGS))
+        assertRejected(policy, addSongs(method = "GET"))
+        assertRejected(policy, addSongs().copy(purpose = ACCOUNT_WRITE_ADD_LIST_PURPOSE))
+    }
+
+    @Test
     fun deleteSongs_acceptsOnlyModernV5_andRejectsLegacyV4() {
         val policy = policy(ACCOUNT_WRITE_DELETE_SONGS_PURPOSE)
 
@@ -113,11 +127,27 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
     fun featureCannotInjectCredentialSigningOrDeviceAuthority() {
         val readPolicy = policy(ACCOUNT_READ_PURPOSE)
         val addListPolicy = policy(ACCOUNT_WRITE_ADD_LIST_PURPOSE)
+        val addSongsPolicy = policy(ACCOUNT_WRITE_ADD_SONGS_PURPOSE)
 
-        listOf("userid", "token", "signature", "key", "appid", "clientver", "mid", "uuid", "dfid", "clienttime").forEach { key ->
+        listOf(
+            "userid",
+            "token",
+            "signature",
+            "key",
+            "appid",
+            "clientver",
+            "mid",
+            "uuid",
+            "dfid",
+            "clienttime",
+            "last_area",
+            "last_time",
+        ).forEach { key ->
             assertRejected(readPolicy, accountRead(V8_GET_ALL_LIST, query = mapOf("plat" to "1", key to "feature-owned")))
             assertRejected(addListPolicy, addList(query = mapOf(key to "feature-owned")))
             assertRejected(addListPolicy, addList(body = "{\"$key\":\"feature-owned\"}"))
+            assertRejected(addSongsPolicy, addSongs(query = mapOf(key to "feature-owned")))
+            assertRejected(addSongsPolicy, addSongs(body = "{\"$key\":\"feature-owned\"}"))
         }
 
         val prepared = addListPolicy.prepare(addList(), credential, device).request
@@ -137,16 +167,20 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
     @Test
     fun featureCannotInjectProviderAuthorityThroughNestedObject() {
         val policy = policy(ACCOUNT_WRITE_ADD_LIST_PURPOSE)
+        val addSongsPolicy = policy(ACCOUNT_WRITE_ADD_SONGS_PURPOSE)
 
         assertRejected(policy, addList(body = """{"nested":{"token":"feature-token"}}"""))
         assertRejected(policy, addList(body = """{"nested":{"userid":999}}"""))
+        assertRejected(addSongsPolicy, addSongs(body = """{"nested":{"token":"feature-token"}}"""))
     }
 
     @Test
     fun featureCannotInjectProviderAuthorityThroughObjectInsideArray() {
         val policy = policy(ACCOUNT_WRITE_ADD_LIST_PURPOSE)
+        val addSongsPolicy = policy(ACCOUNT_WRITE_ADD_SONGS_PURPOSE)
 
         assertRejected(policy, addList(body = """{"items":[{"signature":"feature-signature"}]}"""))
+        assertRejected(addSongsPolicy, addSongs(body = """{"items":[{"signature":"feature-signature"}]}"""))
     }
 
     @Test
@@ -156,8 +190,8 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         assertTrue(policies.containsKey(ACCOUNT_READ_PURPOSE))
         assertTrue(policies.containsKey(ACCOUNT_WRITE_ADD_LIST_PURPOSE))
         assertTrue(policies.containsKey(ACCOUNT_WRITE_DELETE_SONGS_PURPOSE))
-        assertFalse(policies.containsKey(ACCOUNT_WRITE_ADD_SONGS_PURPOSE))
-        assertFalse(policies.containsKey(ACCOUNT_WRITE_DELETE_LIST_PURPOSE))
+        assertTrue(policies.containsKey(ACCOUNT_WRITE_ADD_SONGS_PURPOSE))
+        assertTrue(policies.containsKey(ACCOUNT_WRITE_DELETE_LIST_PURPOSE))
         assertFalse(policies.containsKey(AuthenticatedRequestPurpose("arbitrary-cloudlist")))
     }
 
@@ -236,6 +270,19 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         body = body,
     )
 
+    private fun addSongs(
+        endpoint: String = V7_ADD_SONGS,
+        method: String = "POST",
+        body: String = ADD_SONGS_BODY,
+        query: Map<String, String> = emptyMap(),
+    ) = AuthenticatedRequest(
+        purpose = ACCOUNT_WRITE_ADD_SONGS_PURPOSE,
+        endpoint = endpoint,
+        method = method,
+        query = query,
+        body = body,
+    )
+
     private fun deleteSongs(endpoint: String = V5_DELETE_SONGS) = AuthenticatedRequest(
         purpose = ACCOUNT_WRITE_DELETE_SONGS_PURPOSE,
         endpoint = endpoint,
@@ -276,10 +323,12 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         const val V8_GET_ALL_LIST = "/cloudlist.service/v8/get_all_list"
         const val V5_GET_LIST_ALL_FILE = "/cloudlist.service/v5/get_list_all_file"
         const val V5_ADD_LIST = "/cloudlist.service/v5/add_list"
+        const val V7_ADD_SONGS = "/cloudlist.service/v7/add_song"
         const val V5_DELETE_SONGS = "/cloudlist.service/v5/delete_songs"
         const val PLAYLISTS_BODY = "{\"total_ver\":0,\"type\":2,\"page\":1,\"pagesize\":30}"
         const val MEMBERSHIP_BODY = "{\"listid\":\"list-1\",\"pagesize\":30,\"type\":0,\"page\":1}"
         const val ADD_LIST_BODY = "{\"total_ver\":0,\"name\":\"Example\",\"type\":0,\"source\":1,\"is_pri\":0,\"list_create_userid\":0,\"list_create_listid\":0,\"list_create_gid\":\"\",\"from_shupinmv\":0}"
+        const val ADD_SONGS_BODY = "{\"listid\":\"3003\",\"list_ver\":7,\"type\":0,\"mode\":1,\"slow_upload\":1,\"scene\":\"false;null\",\"data\":[{\"name\":\"Example\",\"hash\":\"ABCDEF\",\"mixsongid\":123,\"timelen\":180000,\"size\":4567890,\"fsort\":1.5,\"bitrate\":320}]}"
         const val DELETE_SONGS_BODY = "{\"listid\":\"list-1\",\"type\":0,\"list_ver\":7,\"data\":[{\"fileid\":\"file-1\"}]}"
     }
 }

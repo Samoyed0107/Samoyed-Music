@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_SONGS_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_LIST_PURPOSE
 import java.nio.charset.StandardCharsets
 import okio.Buffer
@@ -126,7 +127,10 @@ class KugouAccountDeleteListAuthenticatedPolicyTest {
             logicalDelete(method = "GET"),
             logicalDelete(query = mapOf("retry" to "1")),
             logicalDelete(body = """{"listid":"3003","total_ver":43,"type":0}"""),
-            logicalDelete(body = """{"listid":"owned-list","total_ver":43,"type":0,"token":"feature-token"}"""),
+            logicalDelete(body = """{"listid":3003,"total_ver":43,"type":0,"token":"feature-token"}"""),
+            logicalDelete(body = """{"listid":3003,"total_ver":43,"type":0,"userid":999}"""),
+            logicalDelete(body = """{"listid":3003,"total_ver":43,"type":0,"signature":"feature-signature"}"""),
+            logicalDelete().copy(purpose = ACCOUNT_WRITE_ADD_SONGS_PURPOSE),
         ).forEach { request -> assertRejected(policy("aB3dE9"), request) }
 
         listOf("short", "abc-12", "abcdefg").forEach { seed ->
@@ -135,9 +139,19 @@ class KugouAccountDeleteListAuthenticatedPolicyTest {
     }
 
     @Test
-    fun productionRegistry_keepsDeleteListDormantUntilAuthA2() {
+    fun productionRegistry_enablesOnlySecureDeleteListPolicy() {
         val policies = productionAuthenticatedRequestPolicies()
-        assertFalse(policies.containsKey(ACCOUNT_WRITE_DELETE_LIST_PURPOSE))
+        val provider = requireNotNull(policies[ACCOUNT_WRITE_DELETE_LIST_PURPOSE])
+            .prepare(logicalDelete(), credential, device)
+            .request
+
+        assertEquals("https", provider.url.scheme)
+        assertEquals("gateway.kugou.com", provider.url.host)
+        assertEquals("/v2/delete_list", provider.url.encodedPath)
+        assertEquals("cloudlist.service.kugou.com", provider.header("x-router"))
+        assertNotNull(provider.tag(KugouNoAutomaticReplay::class.java))
+        assertFalse(provider.url.toString().contains("/cloudlist.service/v3/delete_list"))
+        assertFalse(provider.url.toString().startsWith("http://"))
     }
 
     private fun policy(seed: String) = KugouAccountDeleteListAuthenticatedPolicy(

@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_LIST_PURPOSE
+import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_SONGS_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_SONGS_PURPOSE
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -62,6 +63,26 @@ internal class KugouAccountAddListAuthenticatedPolicy(
                 "last_time" to "",
             )
         },
+    )
+}
+
+internal class KugouAccountAddSongsAuthenticatedPolicy(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+) : KugouAuthenticatedRequestPolicy {
+    override fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest = prepareAccountCloudListWire(
+        request = request,
+        credential = credential,
+        device = device,
+        expectedPurpose = ACCOUNT_WRITE_ADD_SONGS_PURPOSE,
+        acceptedPaths = setOf(ACCOUNT_ADD_SONGS_PATH),
+        expectedSemanticQuery = emptyMap(),
+        clockSeconds = clockSeconds,
+        noAutomaticReplay = true,
+        providerQuery = { emptyMap() },
     )
 }
 
@@ -188,6 +209,7 @@ private const val ACCOUNT_CLOUDLIST_GATEWAY_HOST = "gateway.kugou.com"
 private const val ACCOUNT_GET_ALL_LIST_PATH = "/cloudlist.service/v8/get_all_list"
 private const val ACCOUNT_GET_LIST_ALL_FILE_PATH = "/cloudlist.service/v5/get_list_all_file"
 private const val ACCOUNT_ADD_LIST_PATH = "/cloudlist.service/v5/add_list"
+private const val ACCOUNT_ADD_SONGS_PATH = "/cloudlist.service/v7/add_song"
 private const val ACCOUNT_DELETE_SONGS_PATH = "/cloudlist.service/v5/delete_songs"
 private const val ACCOUNT_ADD_LIST_LAST_AREA = "gztx"
 private val ACCOUNT_READ_PATHS = setOf(ACCOUNT_GET_ALL_LIST_PATH, ACCOUNT_GET_LIST_ALL_FILE_PATH)
