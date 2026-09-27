@@ -1,13 +1,16 @@
 package com.wenking.samoyedmusic.feature.player
 
+import android.content.Context
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.feature.settings.LyricFontChoice
 import com.wenking.samoyedmusic.feature.settings.LyricSizeLevel
+import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.settings.SettingsUiState
 import com.wenking.samoyedmusic.feature.settings.pageLyricsTypography
+import com.wenking.samoyedmusic.feature.settings.pageLyricsSizeEditOrNull
+import com.wenking.samoyedmusic.feature.settings.projectPageLyricsTypography
 import com.wenking.samoyedmusic.feature.settings.SettingsAction
 import com.wenking.samoyedmusic.feature.settings.SettingsControl
-import com.wenking.samoyedmusic.feature.settings.updateSettingsState
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddCoordinator
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
@@ -18,8 +21,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.io.File
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
 class PlayerClosureContractTest {
     @Test
     fun responsivePolicies_closeNarrowStandardAndImmersiveLineCounts() {
@@ -92,17 +101,28 @@ class PlayerClosureContractTest {
 
     @Test
     fun pageTypographyIsSharedWhileDesktopTypographyDoesNotAffectPlayerPreference() {
-        val state = SettingsUiState(
-            pageLyricsFont = LyricFontChoice.SystemSerif,
-            pageLyricsSize = LyricSizeLevel.Huge,
+        val projected = SettingsUiState(
+            pageLyricsFont = LyricFontChoice.SystemSans,
+            pageLyricsSize = LyricSizeLevel.Standard,
+        ).projectPageLyricsTypography(
+            PageLyricsTypographyPreference(LyricFontChoice.SystemSerif, LyricSizeLevel.Huge),
         )
 
-        assertEquals(LyricFontChoice.SystemSerif, state.pageLyricsTypography.font)
-        assertEquals(LyricSizeLevel.Huge, state.pageLyricsTypography.size)
-        assertEquals(1.36f, state.pageLyricsTypography.sizeScale)
+        assertEquals(LyricFontChoice.SystemSerif, projected.pageLyricsTypography.font)
+        assertEquals(LyricSizeLevel.Huge, projected.pageLyricsTypography.size)
+        assertEquals(1.36f, projected.pageLyricsTypography.sizeScale)
 
         val navSource = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
-        assertEquals(2, Regex("lyricTypography = settingsUiState.pageLyricsTypography").findAll(navSource).count())
+        assertTrue(navSource.contains("mutableStateOf(pageLyricsPresentationPreferenceStore.read())"))
+        assertTrue(navSource.contains(".projectPageLyricsTypography(pageLyricsTypography)"))
+        val standardRoute = navSource.substringAfter("route = AppDestination.FullPlayer.route,")
+            .substringBefore("route = AppDestination.ImmersiveLyrics.route,")
+        val immersiveRoute = navSource.substringAfter("route = AppDestination.ImmersiveLyrics.route,")
+            .substringBefore("composable(AppDestination.Settings.route)")
+        assertTrue(standardRoute.contains("StandardPlayerScreen("))
+        assertTrue(immersiveRoute.contains("ImmersiveLyricsScreen("))
+        assertTrue(standardRoute.contains("lyricTypography = projectedSettingsUiState.pageLyricsTypography"))
+        assertTrue(immersiveRoute.contains("lyricTypography = projectedSettingsUiState.pageLyricsTypography"))
         assertFalse(navSource.contains("desktopLyricsTypography"))
     }
 
@@ -127,18 +147,30 @@ class PlayerClosureContractTest {
         val targetId = addCoordinator.targets.first { it.existingMembership.name != "All" }.playlist.id
         addCoordinator.toggleTarget(targetId)
         addCoordinator.submit()
-        val typographyChanged = updateSettingsState(
-            SettingsUiState(),
-            SettingsAction.SelectChoice(SettingsControl.PageLyricsSize, LyricSizeLevel.VeryLarge.name),
-        )
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences(PageLyricsPresentationPreferenceStore.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        try {
+            assertTrue(preferences.edit().clear().commit())
+            val store = PageLyricsPresentationPreferenceStore(context)
+            val choice = SettingsAction.SelectChoice(SettingsControl.PageLyricsSize, LyricSizeLevel.VeryLarge.name)
+            store.setSize(requireNotNull(choice.pageLyricsSizeEditOrNull()))
+            val restored = PageLyricsPresentationPreferenceStore(context).read()
+            val typographyChanged = SettingsUiState().projectPageLyricsTypography(restored)
+
+            assertEquals(LyricSizeLevel.VeryLarge, restored.size)
+            assertEquals(LyricSizeLevel.VeryLarge, typographyChanged.pageLyricsTypography.size)
+        } finally {
+            assertTrue(preferences.edit().clear().commit())
+        }
 
         assertTrue(favorites.isFavorite(song.id))
         assertTrue(downloads.isDownloaded(song.id))
         assertTrue(playlists.songs(targetId).any { it.id == song.id })
-        assertEquals(LyricSizeLevel.VeryLarge, typographyChanged.pageLyricsTypography.size)
         assertSame(before.queue, player.state.queue)
         assertSame(before.currentSong, player.state.currentSong)
+        assertEquals(before.currentQueueIndex, player.state.currentQueueIndex)
         assertEquals(before.currentPositionMs, player.state.currentPositionMs)
+        assertEquals(before.playbackMode, player.state.playbackMode)
         assertEquals(before.isPlaying, player.state.isPlaying)
     }
 
