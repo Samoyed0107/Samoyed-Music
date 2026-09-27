@@ -117,8 +117,10 @@ internal class KugouAccountWriteRepository(
         if (matches.single().relationship != AccountPlaylistRelationship.Owned) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.TargetNotOwned)
         }
+        val target = deleteContext(snapshot, matches.single())
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
 
-        val write = execute(context, requestFactory.deletePlaylist(providerListId), false)
+        val write = execute(context, requestFactory.deletePlaylist(target), false)
         val post = readLibrary(context)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return if (postSnapshot.playlists.none { it.providerListId == providerListId }) {
@@ -167,11 +169,16 @@ internal class KugouAccountWriteRepository(
         if (existing.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         if (existing.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val target = existing.single()
+        val deleteTarget = deleteContext(snapshot, target)
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
 
-        val write = execute(context, requestFactory.unsavePlaylist(target.providerListId), false)
+        val write = execute(context, requestFactory.unsavePlaylist(deleteTarget), false)
         val post = readLibrary(context)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
-        return if (postSnapshot.savedRows(canonicalPlaylist).isEmpty()) {
+        return if (
+            postSnapshot.playlists.none { it.providerListId == target.providerListId } &&
+            postSnapshot.savedRows(canonicalPlaylist).isEmpty()
+        ) {
             AccountWriteOutcome.Succeeded()
         } else {
             AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
@@ -327,6 +334,20 @@ internal class KugouAccountWriteRepository(
         val version = playlist.providerListVersion ?: return null
         val type = playlist.providerType ?: return null
         return AccountWriteDestinationContext(playlist.providerListId, version, type)
+    }
+
+    private fun deleteContext(
+        snapshot: AccountLibrarySnapshot,
+        playlist: AccountPlaylistMembership,
+    ): AccountWriteDeleteContext? {
+        val providerListId = playlist.providerListId.toLongOrNull()?.takeIf { it > 0L } ?: return null
+        val type = playlist.providerType ?: return null
+        if (type < 0) return null
+        return AccountWriteDeleteContext(
+            providerListId = providerListId,
+            totalVersion = snapshot.totalVersion,
+            providerType = type,
+        )
     }
 
     private fun AccountWriteSong.hasRequiredProviderAddMetadata(): Boolean =

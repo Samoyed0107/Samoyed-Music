@@ -170,6 +170,18 @@ internal fun standardCloudAesDecrypt(input: ByteArray, seed: String): ByteArray?
     aesCbcDecrypt(input, key, iv)
 }.getOrNull()
 
+internal fun standardAccountDeleteAesEncrypt(input: ByteArray, seed: String): ByteArray {
+    requireAccountDeleteAesSeed(seed)
+    val (key, iv) = playlistAesMaterial(seed)
+    return aesCbcEncrypt(input, key, iv)
+}
+
+internal fun standardAccountDeleteAesDecrypt(input: ByteArray, seed: String): ByteArray? = runCatching {
+    requireAccountDeleteAesSeed(seed)
+    val (key, iv) = playlistAesMaterial(seed)
+    aesCbcDecrypt(input, key, iv)
+}.getOrNull()
+
 private fun rsaPkcs1Encrypt(input: ByteArray, publicKey: PublicKey): ByteArray =
     Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
         init(Cipher.ENCRYPT_MODE, publicKey)
@@ -236,6 +248,12 @@ private fun requireDeviceAesSeed(value: String) {
 
 private fun requireCloudAesSeed(value: String) {
     require(value.length == 6 && value.all { it in 'a'..'z' }) { "Cloud AES seed must be six lowercase letters." }
+}
+
+private fun requireAccountDeleteAesSeed(value: String) {
+    require(value.length == 6 && value.all { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' }) {
+        "Account DELETE_LIST AES seed must be six alphanumeric ASCII characters."
+    }
 }
 
 private fun randomLowercaseAlphaNumeric(random: SecureRandom, length: Int): String {

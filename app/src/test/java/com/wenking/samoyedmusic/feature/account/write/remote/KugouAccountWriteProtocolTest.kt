@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountWriteProtocolTest {
@@ -20,8 +21,8 @@ class KugouAccountWriteProtocolTest {
         val factory = KugouAccountWriteRequestFactory()
         val create = factory.createPlaylist(CreatePlaylistCommand("Road", providerPrivateFlag = 1))
         val save = factory.savePlaylist(SavePlaylistCommand(playlist("global-9"), "Public List", providerPrivateFlag = 0))
-        val delete = factory.deletePlaylist("owned-list")
-        val unsave = factory.unsavePlaylist("saved-list")
+        val delete = factory.deletePlaylist(AccountWriteDeleteContext(3003L, totalVersion = 43L, providerType = 0))
+        val unsave = factory.unsavePlaylist(AccountWriteDeleteContext(8008L, totalVersion = 44L, providerType = 1))
         val destination = AccountWriteDestinationContext("owned-list", providerListVersion = 17, providerType = 3)
         val add = factory.addSong(destination, song("song-1", "hash-1"), providerFsort = 12.5)
         val remove = factory.deleteSongs(destination, listOf("file-1"))
@@ -33,8 +34,8 @@ class KugouAccountWriteProtocolTest {
 
         assertEquals("account-write-cloudlist-delete-list", delete.purpose.value)
         assertEquals(delete.purpose, unsave.purpose)
-        assertEquals("/cloudlist.service/v3/delete_list", delete.endpoint)
-        assertEquals("/cloudlist.service/v3/delete_list", unsave.endpoint)
+        assertEquals("https://gateway.kugou.com/v2/delete_list", delete.endpoint)
+        assertEquals("https://gateway.kugou.com/v2/delete_list", unsave.endpoint)
 
         assertEquals("account-write-cloudlist-add-songs", add.purpose.value)
         assertEquals("/cloudlist.service/v7/add_song", add.endpoint)
@@ -75,12 +76,15 @@ class KugouAccountWriteProtocolTest {
         assertEquals("global-9", save["list_create_gid"].asString)
         assertEquals(0L, save["list_create_listid"].asLong)
 
-        val delete = json(factory.deletePlaylist("owned-list").body)
-        assertEquals("owned-list", delete["listid"].asString)
-        assertEquals(0L, delete["total_ver"].asLong)
-        assertEquals(0, delete["type"].asInt)
-        val unsave = json(factory.unsavePlaylist("saved-list").body)
-        assertEquals(1, unsave["type"].asInt)
+        val delete = json(factory.deletePlaylist(AccountWriteDeleteContext(3003L, totalVersion = 43L, providerType = 7)).body)
+        assertEquals(3003L, delete["listid"].asLong)
+        assertTrue(delete["listid"].asJsonPrimitive.isNumber)
+        assertEquals(43L, delete["total_ver"].asLong)
+        assertEquals(7, delete["type"].asInt)
+        val unsave = json(factory.unsavePlaylist(AccountWriteDeleteContext(8008L, totalVersion = 44L, providerType = 9)).body)
+        assertEquals(8008L, unsave["listid"].asLong)
+        assertEquals(44L, unsave["total_ver"].asLong)
+        assertEquals(9, unsave["type"].asInt)
 
         val destination = AccountWriteDestinationContext("owned-list", providerListVersion = 17, providerType = 3)
         val add = json(factory.addSong(destination, song("song-1", "hash-1"), providerFsort = 12.5).body)

@@ -31,6 +31,18 @@ internal data class AccountWriteDestinationContext(
     }
 }
 
+internal data class AccountWriteDeleteContext(
+    val providerListId: Long,
+    val totalVersion: Long,
+    val providerType: Int,
+) {
+    init {
+        require(providerListId > 0L)
+        require(totalVersion >= 0L)
+        require(providerType >= 0)
+    }
+}
+
 internal data class AccountWriteAddOccurrence(
     val song: AccountWriteSong,
     val providerFsort: Double,
@@ -67,9 +79,9 @@ internal class KugouAccountWriteRequestFactory(
         )),
     )
 
-    fun deletePlaylist(providerListId: String): AuthenticatedRequest = deleteList(providerListId, type = 0)
+    fun deletePlaylist(target: AccountWriteDeleteContext): AuthenticatedRequest = deleteList(target)
 
-    fun unsavePlaylist(providerListId: String): AuthenticatedRequest = deleteList(providerListId, type = 1)
+    fun unsavePlaylist(target: AccountWriteDeleteContext): AuthenticatedRequest = deleteList(target)
 
     fun addSong(
         destination: AccountWriteDestinationContext,
@@ -158,20 +170,21 @@ internal class KugouAccountWriteRequestFactory(
         addProperty("from_shupinmv", 0)
     }
 
-    private fun deleteList(providerListId: String, type: Int): AuthenticatedRequest {
-        require(providerListId.isNotBlank())
+    private fun deleteList(target: AccountWriteDeleteContext): AuthenticatedRequest {
         return AuthenticatedRequest(
             purpose = ACCOUNT_WRITE_DELETE_LIST_PURPOSE,
-            endpoint = "/cloudlist.service/v3/delete_list",
+            endpoint = ACCOUNT_DELETE_LIST_SECURE_URL,
             method = "POST",
             body = gson.toJson(JsonObject().apply {
-                addProperty("listid", providerListId)
-                addProperty("total_ver", 0)
-                addProperty("type", type)
+                addProperty("listid", target.providerListId)
+                addProperty("total_ver", target.totalVersion)
+                addProperty("type", target.providerType)
             }),
         )
     }
 }
+
+internal const val ACCOUNT_DELETE_LIST_SECURE_URL = "https://gateway.kugou.com/v2/delete_list"
 
 internal fun normalizeAccountAddBitrate(rawBitrate: Int): Int {
     val normalized = if (rawBitrate > Short.MAX_VALUE.toInt()) rawBitrate / 1_000 else rawBitrate

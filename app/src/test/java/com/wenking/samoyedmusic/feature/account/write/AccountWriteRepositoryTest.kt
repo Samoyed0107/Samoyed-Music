@@ -183,17 +183,19 @@ class AccountWriteRepositoryTest {
         )
         assertTrue(deleteRequests.isEmpty())
 
-        val owned = playlistRow("owned-3", AccountPlaylistRelationship.Owned, null)
+        val owned = playlistRow("3003", AccountPlaylistRelationship.Owned, null)
         val deleteReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
-            successLibrary(listOf(owned), null), successLibrary(emptyList(), null),
+            successLibrary(listOf(owned), null, totalVersion = 43L), successLibrary(emptyList(), null, totalVersion = 44L),
         )))
         val deleteWriteRequests = mutableListOf<AuthenticatedRequest>()
         assertTrue(KugouAccountWriteRepository(deleteReads).deletePlaylist(
-            context(deleteWriteRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))), "owned-3",
+            context(deleteWriteRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))), "3003",
         ) is AccountWriteOutcome.Succeeded)
         assertEquals(0, body(deleteWriteRequests.single())["type"].asInt)
+        assertEquals(43L, body(deleteWriteRequests.single())["total_ver"].asLong)
+        assertEquals(17, owned.providerListVersion)
 
-        val saved = playlistRow("saved-local-8", AccountPlaylistRelationship.Saved, canonical)
+        val saved = playlistRow("8008", AccountPlaylistRelationship.Saved, canonical)
         val saveAlready = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(listOf(saved), null))))
         val saveNoOpRequests = mutableListOf<AuthenticatedRequest>()
         assertEquals(
@@ -209,25 +211,26 @@ class AccountWriteRepositoryTest {
         )))
         val saveRequests = mutableListOf<AuthenticatedRequest>()
         assertEquals(
-            AccountWriteOutcome.Succeeded(providerListId = "saved-local-8"),
+            AccountWriteOutcome.Succeeded(providerListId = "8008"),
             KugouAccountWriteRepository(saveReads).savePlaylist(
-                context(saveRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope(listId = "saved-local-8"))))),
+                context(saveRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope(listId = "8008"))))),
                 SavePlaylistCommand(canonical, "Public", 0),
             ),
         )
         assertEquals("global-9", body(saveRequests.single())["list_create_gid"].asString)
-        assertEquals("saved-local-8", saved.providerListId)
+        assertEquals("8008", saved.providerListId)
         assertEquals("global-9", requireNotNull(saved.canonicalPlaylist).nativeId)
 
         val unsaveReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
-            successLibrary(listOf(saved), null), successLibrary(emptyList(), null),
+            successLibrary(listOf(saved), null, totalVersion = 77L), successLibrary(emptyList(), null, totalVersion = 78L),
         )))
         val unsaveRequests = mutableListOf<AuthenticatedRequest>()
         assertTrue(KugouAccountWriteRepository(unsaveReads).unsavePlaylist(
             context(unsaveRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))), canonical,
         ) is AccountWriteOutcome.Succeeded)
         assertEquals(1, body(unsaveRequests.single())["type"].asInt)
-        assertEquals("saved-local-8", body(unsaveRequests.single())["listid"].asString)
+        assertEquals(8008L, body(unsaveRequests.single())["listid"].asLong)
+        assertEquals(77L, body(unsaveRequests.single())["total_ver"].asLong)
 
         val unsaveAbsent = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null))))
         val unsaveAbsentRequests = mutableListOf<AuthenticatedRequest>()
@@ -236,6 +239,139 @@ class AccountWriteRepositoryTest {
             KugouAccountWriteRepository(unsaveAbsent).unsavePlaylist(context(unsaveAbsentRequests), canonical),
         )
         assertTrue(unsaveAbsentRequests.isEmpty())
+    }
+
+    @Test
+    fun deleteAndUnsave_failClosedWhenFreshTargetLacksProviderTypeOrHasWrongRelationship() = runBlocking {
+        val canonical = playlist("global-9")
+        val ownedWithoutType = playlistRow("4101", AccountPlaylistRelationship.Owned, null).copy(providerType = null)
+        val saved = playlistRow("4202", AccountPlaylistRelationship.Saved, canonical)
+
+        val missingTypeRequests = mutableListOf<AuthenticatedRequest>()
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+            KugouAccountWriteRepository(FakeReadRepository(
+                playlistReads = ArrayDeque(listOf(successLibrary(listOf(ownedWithoutType), null, totalVersion = 11L))),
+            )).deletePlaylist(context(missingTypeRequests), "4101"),
+        )
+        assertTrue(missingTypeRequests.isEmpty())
+
+        val wrongRelationshipRequests = mutableListOf<AuthenticatedRequest>()
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.TargetNotOwned),
+            KugouAccountWriteRepository(FakeReadRepository(
+                playlistReads = ArrayDeque(listOf(successLibrary(listOf(saved), null, totalVersion = 12L))),
+            )).deletePlaylist(context(wrongRelationshipRequests), "4202"),
+        )
+        assertTrue(wrongRelationshipRequests.isEmpty())
+
+        val savedWithoutType = saved.copy(providerType = null)
+        val unsaveRequests = mutableListOf<AuthenticatedRequest>()
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+            KugouAccountWriteRepository(FakeReadRepository(
+                playlistReads = ArrayDeque(listOf(successLibrary(listOf(savedWithoutType), null, totalVersion = 13L))),
+            )).unsavePlaylist(context(unsaveRequests), canonical),
+        )
+        assertTrue(unsaveRequests.isEmpty())
+    }
+
+    @Test
+    fun delete_reconcilesExactlyOnceFromFreshV8Truth_andNeverTreatsAckAsProductSuccess() = runBlocking {
+        val owned = playlistRow("5101", AccountPlaylistRelationship.Owned, null)
+
+        val ackStillPresentRequests = mutableListOf<AuthenticatedRequest>()
+        val ackStillPresentReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(owned), null, totalVersion = 51L),
+            successLibrary(listOf(owned), null, totalVersion = 51L),
+        )))
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+            KugouAccountWriteRepository(ackStillPresentReads).deletePlaylist(
+                context(ackStillPresentRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))),
+                "5101",
+            ),
+        )
+        assertEquals(1, ackStillPresentRequests.size)
+        assertEquals(2, ackStillPresentReads.playlistReadCount)
+
+        val rejectedStillPresentRequests = mutableListOf<AuthenticatedRequest>()
+        val rejectedStillPresentReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(owned), null, totalVersion = 52L),
+            successLibrary(listOf(owned), null, totalVersion = 52L),
+        )))
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+            KugouAccountWriteRepository(rejectedStillPresentReads).deletePlaylist(
+                context(rejectedStillPresentRequests, ArrayDeque(listOf(AuthenticatedResponse(200, "{\"status\":0,\"error_code\":42}"))),
+                ),
+                "5101",
+            ),
+        )
+        assertEquals(1, rejectedStillPresentRequests.size)
+        assertEquals(2, rejectedStillPresentReads.playlistReadCount)
+    }
+
+    @Test
+    fun delete_ambiguousTransportUsesOneMutationThenAuthoritativeReadback() = runBlocking {
+        val owned = playlistRow("6101", AccountPlaylistRelationship.Owned, null)
+
+        val absentRequests = mutableListOf<AuthenticatedRequest>()
+        val absentReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(owned), null, totalVersion = 61L),
+            successLibrary(emptyList(), null, totalVersion = 62L),
+        )))
+        assertEquals(
+            AccountWriteOutcome.Succeeded(),
+            KugouAccountWriteRepository(absentReads).deletePlaylist(context(absentRequests, throwsTransport = true), "6101"),
+        )
+        assertEquals(1, absentRequests.size)
+        assertEquals(2, absentReads.playlistReadCount)
+
+        val presentRequests = mutableListOf<AuthenticatedRequest>()
+        val presentReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(owned), null, totalVersion = 63L),
+            successLibrary(listOf(owned), null, totalVersion = 63L),
+        )))
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.TransportNotConfirmed),
+            KugouAccountWriteRepository(presentReads).deletePlaylist(context(presentRequests, throwsTransport = true), "6101"),
+        )
+        assertEquals(1, presentRequests.size)
+        assertEquals(2, presentReads.playlistReadCount)
+    }
+
+    @Test
+    fun unsave_ambiguousTransportUsesSameDeleteOperationAndRequiresSavedTargetAbsence() = runBlocking {
+        val canonical = playlist("global-77")
+        val saved = playlistRow("7101", AccountPlaylistRelationship.Saved, canonical)
+
+        val absentRequests = mutableListOf<AuthenticatedRequest>()
+        val absentReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(saved), null, totalVersion = 71L),
+            successLibrary(emptyList(), null, totalVersion = 72L),
+        )))
+        assertEquals(
+            AccountWriteOutcome.Succeeded(),
+            KugouAccountWriteRepository(absentReads).unsavePlaylist(context(absentRequests, throwsTransport = true), canonical),
+        )
+        assertEquals(1, absentRequests.size)
+        assertEquals(71L, body(absentRequests.single())["total_ver"].asLong)
+        assertEquals(7101L, body(absentRequests.single())["listid"].asLong)
+        assertEquals(1, body(absentRequests.single())["type"].asInt)
+        assertEquals(2, absentReads.playlistReadCount)
+
+        val presentRequests = mutableListOf<AuthenticatedRequest>()
+        val presentReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(saved), null, totalVersion = 73L),
+            successLibrary(listOf(saved), null, totalVersion = 73L),
+        )))
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.TransportNotConfirmed),
+            KugouAccountWriteRepository(presentReads).unsavePlaylist(context(presentRequests, throwsTransport = true), canonical),
+        )
+        assertEquals(1, presentRequests.size)
+        assertEquals(2, presentReads.playlistReadCount)
     }
 
     @Test
@@ -612,11 +748,15 @@ class AccountWriteRepositoryTest {
         tags = emptyList(),
     )
 
-    private fun successLibrary(playlists: List<AccountPlaylistMembership>, favorites: AccountPlaylistMembership?) =
+    private fun successLibrary(
+        playlists: List<AccountPlaylistMembership>,
+        favorites: AccountPlaylistMembership?,
+        totalVersion: Long = 1L,
+    ) =
         AccountReadResult.Success(AccountLibrarySnapshot(
             accountIdentity = AccountIdentity(AccountProvider.KUGOU, "provider-user-42"),
             sessionGeneration = SessionGeneration(7),
-            totalVersion = 1,
+            totalVersion = totalVersion,
             playlists = playlists,
             favorites = favorites,
         ))
