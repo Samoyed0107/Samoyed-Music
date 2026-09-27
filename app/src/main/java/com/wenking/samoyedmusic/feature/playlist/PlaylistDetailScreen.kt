@@ -95,6 +95,9 @@ fun PlaylistDetailScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onRemoveFromPlaylist: (Collection<String>) -> Int = { 0 },
     showSaveAction: Boolean? = null,
+    showDeleteAction: Boolean = false,
+    deleteConfirmEnabled: Boolean = showDeleteAction,
+    onDeletePlaylistConfirmed: () -> Unit = {},
     canAddToPlaylist: Boolean = true,
     canRemoveFromSource: Boolean? = null,
     canRemoveTrack: (Song) -> Boolean = { true },
@@ -216,6 +219,10 @@ fun PlaylistDetailScreen(
                     showSaveAction = showSaveAction ?: (capabilities.access == CollectionAccess.READ_ONLY),
                     isSaved = isSaved,
                     onToggleSaved = onToggleSaved,
+                    showDeleteAction = showDeleteAction,
+                    onDeletePlaylist = {
+                        interactionState = interactionState.openPlaylistDeleteConfirmation()
+                    },
                 )
                 }
                 interactionState.feedback?.let { message ->
@@ -519,6 +526,19 @@ fun PlaylistDetailScreen(
                                 "已提交移除请求，正在刷新账号歌单"
                             },
                         )
+                    },
+                    onDismiss = { interactionState = interactionState.dismissSurface() },
+                )
+            }
+
+            if (interactionState.surface == PlaylistInteractionSurface.ConfirmPlaylistDelete) {
+                PlaylistDeleteConfirmationSurface(
+                    playlistTitle = detail.title,
+                    windowWidthDp = windowWidthDp,
+                    confirmEnabled = deleteConfirmEnabled,
+                    onConfirm = {
+                        interactionState = interactionState.dismissSurface()
+                        onDeletePlaylistConfirmed()
                     },
                     onDismiss = { interactionState = interactionState.dismissSurface() },
                 )

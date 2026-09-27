@@ -27,6 +27,7 @@ enum class PlaylistInteractionSurface {
     DownloadQuality,
     Share,
     ConfirmRemoval,
+    ConfirmPlaylistDelete,
 }
 
 enum class PlaylistDownloadScope {
@@ -102,6 +103,17 @@ data class PlaylistInteractionState(
         pendingRemovalIds = trackIds.distinct(),
         feedback = null,
     )
+
+    fun openPlaylistDeleteConfirmation(): PlaylistInteractionState = copy(
+        surface = PlaylistInteractionSurface.ConfirmPlaylistDelete,
+        feedback = null,
+    )
+
+    fun confirmPlaylistDelete(onConfirmed: () -> Unit): PlaylistInteractionState {
+        if (surface != PlaylistInteractionSurface.ConfirmPlaylistDelete) return this
+        onConfirmed()
+        return dismissSurface()
+    }
 
     fun dismissSurface(): PlaylistInteractionState = copy(
         surface = PlaylistInteractionSurface.None,

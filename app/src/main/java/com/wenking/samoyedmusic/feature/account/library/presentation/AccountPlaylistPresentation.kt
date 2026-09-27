@@ -9,6 +9,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorId
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackMembership
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackProviderWriteMetadata
 
 class AccountPlaylistPresentation private constructor(
     val routeRef: AccountPlaylistRouteRef,
@@ -40,9 +41,11 @@ class AccountPlaylistPresentation private constructor(
 data class AccountPlaylistTrackPresentation(
     val membership: AccountPlaylistTrackMembership,
     val song: Song?,
+    val providerWriteMetadata: AccountPlaylistTrackProviderWriteMetadata? = null,
 ) {
     init {
         require(song == null || song.id == membership.canonicalSong.canonicalId())
+        require(providerWriteMetadata == null || song != null)
     }
 }
 

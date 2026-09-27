@@ -46,6 +46,8 @@ internal fun PlaylistHeader(
     showSaveAction: Boolean,
     isSaved: Boolean,
     onToggleSaved: () -> Unit,
+    showDeleteAction: Boolean,
+    onDeletePlaylist: () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 1_020.dp
@@ -113,11 +115,14 @@ internal fun PlaylistHeader(
                     PlaylistAction("下载", LibraryIconGraphic.Download, false, onDownload)
                     if (showSaveAction) {
                         PlaylistAction(
-                            if (isSaved) "已收藏" else "收藏",
+                            if (isSaved) "取消收藏" else "收藏",
                             LibraryIconGraphic.EmptyCollection,
                             false,
                             onToggleSaved,
                         )
+                    }
+                    if (showDeleteAction) {
+                        PlaylistAction("删除", LibraryIconGraphic.EmptyCollection, false, onDeletePlaylist)
                     }
                     PlaylistAction("分享", LibraryIconGraphic.Share, false, onShare)
                 }

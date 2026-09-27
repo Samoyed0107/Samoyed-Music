@@ -5,6 +5,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 
@@ -207,6 +208,14 @@ data class SongActionRequest(
 fun songActionsFor(
     request: SongActionRequest,
     isFavorite: Boolean,
+): List<SongAction> = songActionsFor(
+    request,
+    if (isFavorite) AccountFavoriteMembership.Favorite else AccountFavoriteMembership.NotFavorite,
+)
+
+fun songActionsFor(
+    request: SongActionRequest,
+    favoriteMembership: AccountFavoriteMembership,
 ): List<SongAction> = buildList {
     if (request.capabilities.canPlayNext) {
         add(SongAction(SongActionId.PlayNext, "下一首播放", group = SongActionGroup.Playback))
@@ -215,10 +224,15 @@ fun songActionsFor(
         add(
             SongAction(
                 SongActionId.Favorite,
-                if (isFavorite) "已收藏" else "收藏",
+                when (favoriteMembership) {
+                    AccountFavoriteMembership.Favorite -> "已收藏"
+                    AccountFavoriteMembership.NotFavorite -> "收藏"
+                    AccountFavoriteMembership.Unknown -> "收藏状态未知"
+                },
                 group = SongActionGroup.PersonalLibrary,
-                enabled = isFavorite || request.capabilities.favoriteUnavailableReason == null,
-                supportingText = if (isFavorite) null else request.capabilities.favoriteUnavailableReason,
+                enabled = favoriteMembership != AccountFavoriteMembership.Unknown &&
+                    request.capabilities.favoriteUnavailableReason == null,
+                supportingText = request.capabilities.favoriteUnavailableReason,
             ),
         )
     }

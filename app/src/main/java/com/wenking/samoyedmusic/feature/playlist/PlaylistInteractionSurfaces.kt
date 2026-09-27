@@ -312,6 +312,32 @@ internal fun PlaylistRemovalConfirmationSurface(
 }
 
 @Composable
+internal fun PlaylistDeleteConfirmationSurface(
+    playlistTitle: String,
+    windowWidthDp: Int,
+    confirmEnabled: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
+        PanelHeader("删除歌单", onDismiss)
+        Text(
+            "确定删除“$playlistTitle”吗？此操作会从当前账号删除该歌单。",
+            modifier = Modifier.padding(KcpSpacing.lg),
+            style = MaterialTheme.typography.bodyLarge,
+            color = KcpTheme.colors.textPrimary,
+        )
+        PanelActions(
+            confirmLabel = "确认删除",
+            confirmEnabled = confirmEnabled,
+            destructive = true,
+            onConfirm = onConfirm,
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+@Composable
 internal fun PlaylistFeedbackBanner(
     message: String,
     onDismiss: () -> Unit,

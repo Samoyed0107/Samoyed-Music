@@ -1,0 +1,173 @@
+package com.wenking.samoyedmusic.feature.account.write
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistPresentation
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistRouteRef
+
+sealed interface AccountFavoriteWriteAction {
+    data class Favorite(val song: AccountWriteSong) : AccountFavoriteWriteAction
+    data class Unfavorite(val canonicalSong: RemoteCatalogRef) : AccountFavoriteWriteAction
+    data object Unavailable : AccountFavoriteWriteAction
+}
+
+enum class AccountFavoriteMembership {
+    Favorite,
+    NotFavorite,
+    Unknown,
+}
+
+fun accountFavoriteMembership(
+    favoritesMembership: AccountPlaylistMembershipPresentationState?,
+    canonicalSong: RemoteCatalogRef,
+): AccountFavoriteMembership = when (favoritesMembership) {
+    AccountPlaylistMembershipPresentationState.Empty -> AccountFavoriteMembership.NotFavorite
+    is AccountPlaylistMembershipPresentationState.Content -> {
+        val snapshot = favoritesMembership.snapshot
+        if (!snapshot.hasCompleteMembershipTruth()) {
+            AccountFavoriteMembership.Unknown
+        } else {
+            when (snapshot.items.count { it.canonicalSong == canonicalSong }) {
+                0 -> AccountFavoriteMembership.NotFavorite
+                1 -> AccountFavoriteMembership.Favorite
+                else -> AccountFavoriteMembership.Unknown
+            }
+        }
+    }
+    AccountPlaylistMembershipPresentationState.Loading,
+    AccountPlaylistMembershipPresentationState.NotLoaded,
+    is AccountPlaylistMembershipPresentationState.Error,
+    null,
+    -> AccountFavoriteMembership.Unknown
+}
+
+sealed interface AccountRoutePlaylistWriteAction {
+    data class DeleteOwned(val routeRef: AccountPlaylistRouteRef) : AccountRoutePlaylistWriteAction
+    data class UnsaveSaved(val canonicalPlaylist: RemoteCatalogRef) : AccountRoutePlaylistWriteAction
+    data object Unavailable : AccountRoutePlaylistWriteAction
+}
+
+sealed interface AccountRemotePlaylistWriteAction {
+    data class Save(val canonicalPlaylist: RemoteCatalogRef) : AccountRemotePlaylistWriteAction
+    data class Unsave(val canonicalPlaylist: RemoteCatalogRef) : AccountRemotePlaylistWriteAction
+    data object Unavailable : AccountRemotePlaylistWriteAction
+}
+
+fun accountWriteSongEvidence(
+    content: AccountLibraryPresentationState.Content,
+    songId: String,
+): AccountWriteSong? {
+    val providerListIds = buildList {
+        addAll(content.snapshot.playlists.map { it.providerListId })
+        content.snapshot.favorites?.providerListId?.let(::add)
+    }.distinct()
+    val evidence = providerListIds.flatMap { providerListId ->
+        val membership = content.membership(providerListId)
+            as? AccountPlaylistMembershipPresentationState.Content
+            ?: return@flatMap emptyList()
+        membership.snapshot.presentations.mapNotNull { occurrence ->
+            if (occurrence.membership.canonicalSong.canonicalId() != songId) return@mapNotNull null
+            val song = occurrence.song ?: return@mapNotNull null
+            val metadata = occurrence.providerWriteMetadata ?: return@mapNotNull null
+            AccountWriteSong(
+                canonicalSong = occurrence.membership.canonicalSong,
+                providerHash = metadata.providerHash,
+                name = song.title,
+                timelenMs = metadata.timelenMs,
+                sizeBytes = metadata.sizeBytes,
+                providerBitrate = metadata.providerBitrate,
+            )
+        }
+    }.distinct()
+    return evidence.singleOrNull()
+}
+
+fun accountFavoriteWriteAction(
+    authenticated: Boolean,
+    writePending: Boolean,
+    favoritesMembership: AccountPlaylistMembershipPresentationState?,
+    canonicalSong: RemoteCatalogRef,
+    writeSongEvidence: AccountWriteSong?,
+): AccountFavoriteWriteAction {
+    if (!authenticated || writePending) return AccountFavoriteWriteAction.Unavailable
+    return when (favoritesMembership) {
+        AccountPlaylistMembershipPresentationState.Empty ->
+            writeSongEvidence?.let(AccountFavoriteWriteAction::Favorite)
+                ?: AccountFavoriteWriteAction.Unavailable
+        is AccountPlaylistMembershipPresentationState.Content -> {
+            val snapshot = favoritesMembership.snapshot
+            if (!snapshot.hasCompleteMembershipTruth()) return AccountFavoriteWriteAction.Unavailable
+            val matches = snapshot.items.filter { it.canonicalSong == canonicalSong }
+            when (matches.size) {
+                0 -> writeSongEvidence?.let(AccountFavoriteWriteAction::Favorite)
+                    ?: AccountFavoriteWriteAction.Unavailable
+                1 -> AccountFavoriteWriteAction.Unfavorite(canonicalSong)
+                else -> AccountFavoriteWriteAction.Unavailable
+            }
+        }
+        AccountPlaylistMembershipPresentationState.Loading,
+        AccountPlaylistMembershipPresentationState.NotLoaded,
+        is AccountPlaylistMembershipPresentationState.Error,
+        null,
+        -> AccountFavoriteWriteAction.Unavailable
+    }
+}
+
+fun accountOwnedAddTargets(
+    content: AccountLibraryPresentationState.Content,
+    authenticated: Boolean,
+    writePending: Boolean,
+): List<AccountPlaylistPresentation> =
+    if (authenticated && !writePending) content.owned else emptyList()
+
+fun accountRoutePlaylistWriteAction(
+    presentation: AccountPlaylistPresentation,
+    authenticated: Boolean,
+    writePending: Boolean,
+): AccountRoutePlaylistWriteAction {
+    if (!authenticated || writePending) return AccountRoutePlaylistWriteAction.Unavailable
+    return when (presentation.membership.relationship) {
+        AccountPlaylistRelationship.Owned ->
+            AccountRoutePlaylistWriteAction.DeleteOwned(presentation.routeRef)
+        AccountPlaylistRelationship.Saved -> presentation.membership.canonicalPlaylist
+            ?.let(AccountRoutePlaylistWriteAction::UnsaveSaved)
+            ?: AccountRoutePlaylistWriteAction.Unavailable
+        AccountPlaylistRelationship.Unknown -> AccountRoutePlaylistWriteAction.Unavailable
+    }
+}
+
+fun accountRemotePlaylistWriteAction(
+    presentation: AccountLibraryPresentationState,
+    canonicalPlaylist: RemoteCatalogRef,
+    authenticated: Boolean,
+    writePending: Boolean,
+): AccountRemotePlaylistWriteAction {
+    if (!authenticated || writePending) return AccountRemotePlaylistWriteAction.Unavailable
+    return when (presentation) {
+        AccountLibraryPresentationState.Empty -> AccountRemotePlaylistWriteAction.Save(canonicalPlaylist)
+        is AccountLibraryPresentationState.Content -> {
+            val matchingSaved = presentation.saved.filter { it.membership.canonicalPlaylist == canonicalPlaylist }
+            val matchingUnknown = presentation.unknown.filter { it.membership.canonicalPlaylist == canonicalPlaylist }
+            if (matchingUnknown.isNotEmpty()) return AccountRemotePlaylistWriteAction.Unavailable
+            when (matchingSaved.size) {
+                0 -> AccountRemotePlaylistWriteAction.Save(canonicalPlaylist)
+                1 -> AccountRemotePlaylistWriteAction.Unsave(canonicalPlaylist)
+                else -> AccountRemotePlaylistWriteAction.Unavailable
+            }
+        }
+        AccountLibraryPresentationState.Idle,
+        AccountLibraryPresentationState.Loading,
+        is AccountLibraryPresentationState.Error,
+        AccountLibraryPresentationState.InvalidSnapshot,
+        -> AccountRemotePlaylistWriteAction.Unavailable
+    }
+}
+
+private fun AccountPlaylistTrackSnapshot.hasCompleteMembershipTruth(): Boolean =
+    providerTotalCount == rawRowCount &&
+        unresolvedRowCount == 0 &&
+        items.size == rawRowCount &&
+        presentations.size == rawRowCount

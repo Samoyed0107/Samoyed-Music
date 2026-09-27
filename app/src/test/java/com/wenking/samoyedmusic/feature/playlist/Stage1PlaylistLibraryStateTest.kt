@@ -19,6 +19,14 @@ import org.junit.Test
 
 class Stage1PlaylistLibraryStateTest {
     @Test
+    fun addRequestPreservesDuplicateCanonicalInputForProductionFailClosedBoundary() {
+        val duplicate = song("duplicate")
+        val request = requireNotNull(PlaylistAddRequest.of(listOf(duplicate, duplicate)))
+
+        assertEquals(listOf("duplicate", "duplicate"), request.songs.map(Song::id))
+    }
+
+    @Test
     fun mySections_separateOwnedFromRootFavoritedReadOnlyPlaylists() {
         val library = library()
         val readOnly = readOnlyPlaylist("external")

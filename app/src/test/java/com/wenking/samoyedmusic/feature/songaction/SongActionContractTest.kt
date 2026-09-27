@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.songaction
 
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
+
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
@@ -106,6 +108,19 @@ class SongActionContractTest {
 
         assertEquals("收藏", songActionsFor(request, false).single { it.id == SongActionId.Favorite }.label)
         assertEquals("已收藏", songActionsFor(request, true).single { it.id == SongActionId.Favorite }.label)
+    }
+
+    @Test
+    fun unknownFavoriteMembershipHasNeutralDisabledOverflowAction() {
+        val request = remoteSongActionRequest(song, SongActionContext.Search)
+        val unknown = songActionsFor(request, AccountFavoriteMembership.Unknown)
+            .single { it.id == SongActionId.Favorite }
+
+        assertEquals("收藏状态未知", unknown.label)
+        assertFalse(unknown.enabled)
+        assertFalse(songActionsFor(request.copy(capabilities = request.capabilities.copy(
+            favoriteUnavailableReason = "账号写入暂不可用",
+        )), AccountFavoriteMembership.Favorite).single { it.id == SongActionId.Favorite }.enabled)
     }
 
     @Test

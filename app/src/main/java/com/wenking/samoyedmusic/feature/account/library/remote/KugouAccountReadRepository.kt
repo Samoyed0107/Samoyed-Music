@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembershi
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackMembership
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackProviderWriteMetadata
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
 import com.wenking.samoyedmusic.feature.account.library.AccountReadRepository
@@ -146,7 +147,11 @@ internal class KugouAccountReadRepository(
                         collectTime = row.collectTime,
                         providerPosition = providerPosition,
                     )
-                    presentations += AccountPlaylistTrackPresentation(membership, row.song)
+                    presentations += AccountPlaylistTrackPresentation(
+                        membership = membership,
+                        song = row.song,
+                        providerWriteMetadata = row.providerWriteMetadata,
+                    )
                 }
             }
             rawRows += pageValue.rawRowCount
@@ -263,13 +268,15 @@ internal class KugouAccountReadRepository(
         items.forEachIndexed { index, element ->
             val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return invalid()
             val mixSongId = row.firstString("mixsongid", "mix_song_id")
+            val embeddedSong = mixSongId?.let { mapEmbeddedMembershipSong(row, it) }
             rows += MembershipRowEvidence(
                 mixSongId = mixSongId,
                 fileId = row.stringOrNull("fileid"),
                 providerFsort = row.firstDouble("fsort", "list_sort", "sort"),
                 collectTime = row.firstLong("collect_time", "collecttime"),
                 pagePosition = index,
-                song = mixSongId?.let { mapEmbeddedMembershipSong(row, it) },
+                song = embeddedSong?.song,
+                providerWriteMetadata = embeddedSong?.providerWriteMetadata,
             )
         }
         return AccountReadResult.Success(
@@ -288,7 +295,7 @@ internal class KugouAccountReadRepository(
         )
     }
 
-    private fun mapEmbeddedMembershipSong(row: JsonObject, mixSongId: String): Song? {
+    private fun mapEmbeddedMembershipSong(row: JsonObject, mixSongId: String): EmbeddedMembershipSongEvidence? {
         val song = row.objectOrNull("song") ?: return null
         val base = song.objectOrNull("base") ?: return null
         val nestedIdentity = song.firstString("mixsongid", "mix_song_id")
@@ -327,8 +334,12 @@ internal class KugouAccountReadRepository(
             ?: song.firstLong("timelen", "duration")
             ?: base.firstLong("timelen", "duration")
         if (durationMs != null && durationMs < 0L) return null
+        val sizeBytes = quality?.firstLong("size", "filesize")?.takeIf { it > 0L }
+        val providerBitrate = quality?.firstLong("bitrate")
+            ?.takeIf { it in 0L..Int.MAX_VALUE.toLong() }
+            ?.toInt()
         val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, mixSongId)
-        return Song(
+        val mappedSong = Song(
             id = songRef.canonicalId(),
             hash = hash,
             title = title,
@@ -340,6 +351,17 @@ internal class KugouAccountReadRepository(
             playbackAccess = PlaybackAccess.Unresolved,
             artistRef = artistRef,
         )
+        val providerWriteMetadata = if (hash != null && durationMs != null && sizeBytes != null && providerBitrate != null) {
+            AccountPlaylistTrackProviderWriteMetadata(
+                providerHash = hash,
+                timelenMs = durationMs,
+                sizeBytes = sizeBytes,
+                providerBitrate = providerBitrate,
+            )
+        } else {
+            null
+        }
+        return EmbeddedMembershipSongEvidence(mappedSong, providerWriteMetadata)
     }
 
     private fun parseEnvelope(body: String): AccountReadResult<JsonObject> {
@@ -460,6 +482,12 @@ internal class KugouAccountReadRepository(
         val collectTime: Long?,
         val pagePosition: Int,
         val song: Song?,
+        val providerWriteMetadata: AccountPlaylistTrackProviderWriteMetadata?,
+    )
+
+    private data class EmbeddedMembershipSongEvidence(
+        val song: Song,
+        val providerWriteMetadata: AccountPlaylistTrackProviderWriteMetadata?,
     )
 }
 

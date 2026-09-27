@@ -38,7 +38,7 @@ class PlaylistAddRequest private constructor(
 ) {
     companion object {
         fun of(songs: Collection<Song>): PlaylistAddRequest? = songs
-            .distinctBy(Song::id)
+            .toList()
             .takeIf(List<Song>::isNotEmpty)
             ?.let(::PlaylistAddRequest)
 

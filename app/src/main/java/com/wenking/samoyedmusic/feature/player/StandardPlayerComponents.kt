@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.player
 
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -264,7 +266,7 @@ internal fun StandardPlayerProgress(
 @Composable
 internal fun StandardPlayerControls(
     state: PlayerUiState,
-    isFavorite: Boolean,
+    favoriteMembership: AccountFavoriteMembership,
     favoriteEnabled: Boolean = true,
     onRepeat: () -> Unit,
     onPrevious: () -> Unit,
@@ -309,10 +311,22 @@ internal fun StandardPlayerControls(
         )
         StandardPlayerControlButton(
             icon = StandardPlayerIcon.Favorite,
-            contentDescription = if (isFavorite) "取消收藏" else "收藏",
-            stateDescription = if (isFavorite) "已收藏" else "未收藏",
-            selectedState = isFavorite,
-            enabled = favoriteEnabled,
+            contentDescription = when (favoriteMembership) {
+                AccountFavoriteMembership.Favorite -> "取消收藏"
+                AccountFavoriteMembership.NotFavorite -> "收藏"
+                AccountFavoriteMembership.Unknown -> "收藏状态未知"
+            },
+            stateDescription = when (favoriteMembership) {
+                AccountFavoriteMembership.Favorite -> "已收藏"
+                AccountFavoriteMembership.NotFavorite -> "未收藏"
+                AccountFavoriteMembership.Unknown -> "收藏状态未知"
+            },
+            selectedState = when (favoriteMembership) {
+                AccountFavoriteMembership.Favorite -> true
+                AccountFavoriteMembership.NotFavorite -> false
+                AccountFavoriteMembership.Unknown -> null
+            },
+            enabled = favoriteEnabled && favoriteMembership != AccountFavoriteMembership.Unknown,
             onClick = onFavorite,
         )
         StandardPlayerControlButton(

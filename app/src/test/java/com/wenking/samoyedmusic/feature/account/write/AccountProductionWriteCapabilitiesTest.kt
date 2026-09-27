@@ -1,0 +1,322 @@
+package com.wenking.samoyedmusic.feature.account.write
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
+import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembershipState
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackMembership
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackProviderWriteMetadata
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
+import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistTrackPresentation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AccountProductionWriteCapabilitiesTest {
+    private val account = AccountIdentity(AccountProvider.KUGOU, "user-1")
+    private val generation = SessionGeneration(7)
+    private val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1")
+    private val song = Song(
+        id = songRef.canonicalId(),
+        hash = "quality-hash",
+        title = "Song 1",
+        artist = "Artist",
+        album = null,
+        artworkUrl = null,
+        durationMs = 210_000L,
+        quality = AudioQuality.Standard,
+        playbackAccess = PlaybackAccess.Unresolved,
+    )
+    private val metadata = AccountPlaylistTrackProviderWriteMetadata(
+        providerHash = "quality-hash",
+        timelenMs = 210_000L,
+        sizeBytes = 123_456L,
+        providerBitrate = 320_000,
+    )
+
+    @Test
+    fun authoritativeAbsentFavoriteWithCompleteMetadataProjectsFavorite_andExistingProjectsUnfavorite() {
+        val favorites = playlist("favorites", AccountPlaylistRelationship.Saved, AccountPlaylistSystemKind.Favorites)
+        val owned = playlist("owned", AccountPlaylistRelationship.Owned)
+        val ownedTracks = trackSnapshot("owned", listOf(trackPresentation(songRef, song, metadata)))
+        val absent = content(
+            playlists = listOf(favorites, owned),
+            favorites = favorites,
+            memberships = mapOf(
+                "favorites" to AccountPlaylistMembershipState.Empty,
+                "owned" to AccountPlaylistMembershipState.Content(ownedTracks),
+            ),
+        )
+        val writeSong = accountWriteSongEvidence(absent, song.id)
+        val favorite = accountFavoriteWriteAction(
+            authenticated = true,
+            writePending = false,
+            favoritesMembership = absent.membership("favorites"),
+            canonicalSong = songRef,
+            writeSongEvidence = writeSong,
+        )
+
+        assertEquals(songRef, writeSong?.canonicalSong)
+        assertEquals(metadata.sizeBytes, writeSong?.sizeBytes)
+        assertEquals(AccountFavoriteWriteAction.Favorite(writeSong!!), favorite)
+
+        val existingSnapshot = trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata)))
+        val existing = content(
+            playlists = listOf(favorites, owned),
+            favorites = favorites,
+            memberships = mapOf(
+                "favorites" to AccountPlaylistMembershipState.Content(existingSnapshot),
+                "owned" to AccountPlaylistMembershipState.Content(ownedTracks),
+            ),
+        )
+        assertEquals(
+            AccountFavoriteWriteAction.Unfavorite(songRef),
+            accountFavoriteWriteAction(
+                authenticated = true,
+                writePending = false,
+                favoritesMembership = existing.membership("favorites"),
+                canonicalSong = songRef,
+                writeSongEvidence = accountWriteSongEvidence(existing, song.id),
+            ),
+        )
+    }
+
+    @Test
+    fun unknownIncompleteOrPendingFavoriteFailsClosed() {
+        val incomplete = AccountPlaylistTrackSnapshot(
+            providerListId = "favorites",
+            providerTotalCount = 2,
+            rawRowCount = 1,
+            unresolvedRowCount = 0,
+            items = emptyList(),
+            presentations = emptyList(),
+        )
+        val evidence = AccountWriteSong(songRef, "quality-hash", "Song 1", 210_000L, 123_456L, 320_000)
+
+        listOf(
+            null,
+            com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState.NotLoaded,
+            com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState.Loading,
+            com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState.Content(incomplete),
+        ).forEach { membership ->
+            assertEquals(
+                AccountFavoriteWriteAction.Unavailable,
+                accountFavoriteWriteAction(true, false, membership, songRef, evidence),
+            )
+        }
+        assertEquals(
+            AccountFavoriteWriteAction.Unavailable,
+            accountFavoriteWriteAction(
+                true,
+                true,
+                com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState.Empty,
+                songRef,
+                evidence,
+            ),
+        )
+    }
+
+    @Test
+    fun favoriteMembershipTruthUsesOnlyCompleteAuthoritativeMembership() {
+        val present = AccountPlaylistMembershipPresentationState.Content(
+            trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata))),
+        )
+        val absent = AccountPlaylistMembershipPresentationState.Content(
+            trackSnapshot("favorites", listOf(trackPresentation(
+                songRef.copy(nativeId = "other-song"),
+                song.copy(id = songRef.copy(nativeId = "other-song").canonicalId()),
+                metadata,
+            ))),
+        )
+        val duplicate = AccountPlaylistMembershipPresentationState.Content(
+            trackSnapshot("favorites", listOf(
+                trackPresentation(songRef, song, metadata),
+                trackPresentation(songRef, song, metadata),
+            )),
+        )
+        val incomplete = AccountPlaylistMembershipPresentationState.Content(
+            trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata))).copy(providerTotalCount = 2),
+        )
+
+        assertEquals(AccountFavoriteMembership.Favorite, accountFavoriteMembership(present, songRef))
+        assertEquals(AccountFavoriteMembership.NotFavorite, accountFavoriteMembership(absent, songRef))
+        assertEquals(AccountFavoriteMembership.NotFavorite,
+            accountFavoriteMembership(AccountPlaylistMembershipPresentationState.Empty, songRef))
+        listOf(
+            null,
+            AccountPlaylistMembershipPresentationState.NotLoaded,
+            AccountPlaylistMembershipPresentationState.Loading,
+            AccountPlaylistMembershipPresentationState.Error(AccountReadFailure.Transport),
+            incomplete,
+            duplicate,
+        ).forEach { membership ->
+            assertEquals(AccountFavoriteMembership.Unknown, accountFavoriteMembership(membership, songRef))
+        }
+    }
+
+    @Test
+    fun pendingDisablesWritesWithoutChangingKnownFavoriteMembership() {
+        val present = AccountPlaylistMembershipPresentationState.Content(
+            trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata))),
+        )
+        val absent = AccountPlaylistMembershipPresentationState.Empty
+        val evidence = AccountWriteSong(songRef, "quality-hash", "Song 1", 210_000L, 123_456L, 320_000)
+
+        assertEquals(AccountFavoriteMembership.Favorite, accountFavoriteMembership(present, songRef))
+        assertEquals(AccountFavoriteWriteAction.Unavailable,
+            accountFavoriteWriteAction(true, true, present, songRef, evidence))
+        assertEquals(AccountFavoriteMembership.NotFavorite, accountFavoriteMembership(absent, songRef))
+        assertEquals(AccountFavoriteWriteAction.Unavailable,
+            accountFavoriteWriteAction(true, true, absent, songRef, evidence))
+        assertEquals(AccountFavoriteMembership.Unknown,
+            accountFavoriteMembership(AccountPlaylistMembershipPresentationState.Loading, songRef))
+    }
+
+    @Test
+    fun addTargetsAreAuthoritativeOwnedOnly_andPendingClosesCapability() {
+        val ownedA = playlist("owned-a", AccountPlaylistRelationship.Owned)
+        val saved = playlist("saved", AccountPlaylistRelationship.Saved)
+        val unknown = playlist("unknown", AccountPlaylistRelationship.Unknown)
+        val ownedB = playlist("owned-b", AccountPlaylistRelationship.Owned)
+        val content = content(listOf(ownedA, saved, unknown, ownedB))
+
+        assertEquals(
+            listOf("owned-a", "owned-b"),
+            accountOwnedAddTargets(content, authenticated = true, writePending = false)
+                .map { it.routeRef.providerListId },
+        )
+        assertTrue(accountOwnedAddTargets(content, authenticated = true, writePending = true).isEmpty())
+        assertTrue(accountOwnedAddTargets(content, authenticated = false, writePending = false).isEmpty())
+    }
+
+    @Test
+    fun accountRouteActionsUseAuthoritativeRelationshipOnly() {
+        val owned = playlist("owned", AccountPlaylistRelationship.Owned)
+        val saved = playlist("saved", AccountPlaylistRelationship.Saved)
+        val unknown = playlist("unknown", AccountPlaylistRelationship.Unknown)
+        val content = content(listOf(owned, saved, unknown))
+
+        assertEquals(
+            AccountRoutePlaylistWriteAction.DeleteOwned(content.playlist("owned")!!.routeRef),
+            accountRoutePlaylistWriteAction(content.playlist("owned")!!, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRoutePlaylistWriteAction.UnsaveSaved(saved.canonicalPlaylist!!),
+            accountRoutePlaylistWriteAction(content.playlist("saved")!!, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRoutePlaylistWriteAction.Unavailable,
+            accountRoutePlaylistWriteAction(content.playlist("unknown")!!, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRoutePlaylistWriteAction.Unavailable,
+            accountRoutePlaylistWriteAction(content.playlist("owned")!!, authenticated = true, writePending = true),
+        )
+    }
+
+    @Test
+    fun canonicalRemoteSaveProjectionIsSaveUnsaveOrUnknownWithoutGuessing() {
+        val remote = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "remote-1")
+        val saved = playlist("saved", AccountPlaylistRelationship.Saved, canonical = remote)
+        val unknown = playlist("unknown", AccountPlaylistRelationship.Unknown, canonical = remote)
+        val savedContent = content(listOf(saved))
+        val unknownContent = content(listOf(unknown))
+        val emptyContent = content(emptyList())
+
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Unsave(remote),
+            accountRemotePlaylistWriteAction(savedContent, remote, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Save(remote),
+            accountRemotePlaylistWriteAction(emptyContent, remote, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Unavailable,
+            accountRemotePlaylistWriteAction(unknownContent, remote, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Unavailable,
+            accountRemotePlaylistWriteAction(AccountLibraryPresentationState.Loading, remote, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Unavailable,
+            accountRemotePlaylistWriteAction(savedContent, remote, authenticated = true, writePending = true),
+        )
+        assertNull(accountWriteSongEvidence(emptyContent, song.id))
+    }
+
+    private fun content(
+        playlists: List<AccountPlaylistMembership>,
+        favorites: AccountPlaylistMembership? = null,
+        memberships: Map<String, AccountPlaylistMembershipState> = emptyMap(),
+    ): AccountLibraryPresentationState.Content = AccountLibraryPresentationState.from(
+        AccountLibraryState.Content(
+            snapshot = AccountLibrarySnapshot(account, generation, 42L, playlists, favorites),
+            memberships = memberships,
+        ),
+    ) as AccountLibraryPresentationState.Content
+
+    private fun playlist(
+        id: String,
+        relationship: AccountPlaylistRelationship,
+        kind: AccountPlaylistSystemKind = AccountPlaylistSystemKind.Regular,
+        canonical: RemoteCatalogRef? = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "canonical-$id"),
+    ) = AccountPlaylistMembership(
+        providerListId = id,
+        canonicalPlaylist = canonical,
+        relationship = relationship,
+        providerType = null,
+        providerListVersion = null,
+        title = id,
+        description = null,
+        artworkUrl = null,
+        creator = null,
+        providerPrivateFlag = null,
+        providerPublishFlag = null,
+        trackCount = null,
+        providerSort = null,
+        createdAt = null,
+        updatedAt = null,
+        systemKind = kind,
+        providerDefaultFlag = null,
+        tags = emptyList(),
+    )
+
+    private fun trackPresentation(
+        ref: RemoteCatalogRef,
+        song: Song,
+        metadata: AccountPlaylistTrackProviderWriteMetadata,
+    ) = AccountPlaylistTrackPresentation(
+        membership = AccountPlaylistTrackMembership(ref, "file-${ref.nativeId}", 1.0, 1L, 0),
+        song = song,
+        providerWriteMetadata = metadata,
+    )
+
+    private fun trackSnapshot(
+        providerListId: String,
+        rows: List<AccountPlaylistTrackPresentation>,
+    ) = AccountPlaylistTrackSnapshot(
+        providerListId = providerListId,
+        providerTotalCount = rows.size,
+        rawRowCount = rows.size,
+        unresolvedRowCount = 0,
+        items = rows.map { it.membership },
+        presentations = rows,
+    )
+}

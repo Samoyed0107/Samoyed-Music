@@ -41,7 +41,7 @@ class AccountProductionRootContractTest {
     }
 
     @Test
-    fun productionWritesRouteThroughOwnerAndBlockedWritesHaveNoRootDispatch() {
+    fun productionWritesRouteThroughSingleOwnerIncludingFinalActivatedWriteRoot() {
         val app = source("java/com/wenking/samoyedmusic/SamoyedMusicApp.kt")
         val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
 
@@ -49,14 +49,40 @@ class AccountProductionRootContractTest {
         assertTrue(app.contains("accountWriteStateOwner.savePlaylist("))
         assertTrue(app.contains("accountWriteStateOwner.removeTracksFromOwnedPlaylists("))
         assertTrue(app.contains("accountWriteStateOwner.unfavoriteSong("))
-        assertTrue(app.contains("canAddToPlaylist = false"))
-        assertTrue(app.contains("addToPlaylistUnavailableReason = \"添加到歌单暂不可用\""))
+        assertTrue(app.contains("accountWriteStateOwner.favoriteSong("))
+        assertTrue(app.contains("accountWriteStateOwner.addTracksToOwnedPlaylists("))
+        assertTrue(app.contains("accountWriteStateOwner.deletePlaylist("))
+        assertTrue(app.contains("accountWriteStateOwner.unsavePlaylist("))
         assertFalse(app.contains("playlistAddCoordinator"))
-        assertFalse(app.contains("accountWriteStateOwner.favoriteSong("))
-        assertFalse(app.contains("accountWriteStateOwner.addTracksToOwnedPlaylists("))
-        assertFalse(app.contains("accountWriteStateOwner.deletePlaylist("))
-        assertFalse(app.contains("accountWriteStateOwner.unsavePlaylist("))
-        assertTrue(navigation.contains("showSaveAction = false"))
+        assertFalse(app.contains("添加到歌单暂不可用"))
+        assertTrue(navigation.contains("onAccountDeletePlaylist"))
+        assertTrue(navigation.contains("onAccountUnsavePlaylist"))
+        assertTrue(navigation.contains("showDeleteAction"))
+        assertTrue(navigation.contains("AccountRemotePlaylistWriteAction.Unsave"))
+        assertTrue(navigation.contains("AccountRemotePlaylistWriteAction.Save"))
+        assertFalse(navigation.contains("providerListVersion != null &&\n                                presentation.membership.providerType != null"))
+    }
+
+    @Test
+    fun finalWriteRootPreservesOwnerAggregationAndDoesNotOptimisticallyPatchAccountTruth() {
+        val app = source("java/com/wenking/samoyedmusic/SamoyedMusicApp.kt")
+
+        assertTrue(app.contains("accountWriteStateOwner.addTracksToOwnedPlaylists("))
+        assertTrue(
+            app.indexOf("accountWriteStateOwner.addTracksToOwnedPlaylists(") ==
+                app.lastIndexOf("accountWriteStateOwner.addTracksToOwnedPlaylists("),
+        )
+        assertFalse(app.contains("accountWriteStateOwner.addTracksToOwnedPlaylists(\n                                    current,\n                                    listOf(destination"))
+        assertFalse(app.contains("distinctBy { it.canonicalSong"))
+        assertTrue(app.contains("target.summary.copy(id = target.routeRef.segment)"))
+        assertFalse(app.contains("target.summary.copy(id = target.routeRef.providerListId)"))
+        assertTrue(app.contains("selectedTargets.all { it != null }"))
+        assertTrue(app.contains("routeRef.accountIdentity == current.accountIdentity"))
+        assertFalse(app.contains("accountLibraryStateOwner.state ="))
+        assertFalse(app.contains("providerFsort"))
+        assertFalse(app.contains("providerListVersion"))
+        assertFalse(app.contains("providerType"))
+        assertTrue(app.contains("accountWriteStateOwner.state is AccountWriteState.Pending"))
     }
 
     @Test
@@ -73,5 +99,44 @@ class AccountProductionRootContractTest {
         assertTrue(favoritesRoute.contains("accountPlaylistDetailProjection"))
         assertFalse(favoritesRoute.contains("FakeFavoritesData"))
         assertFalse(app.contains("initialFavoriteSongs = FakeFavoritesData.songs"))
+    }
+
+    @Test
+    fun deleteConfirmationUsesCurrentRouteExecutabilityForItsConfirmButton() {
+        val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
+        val detail = source("java/com/wenking/samoyedmusic/feature/playlist/PlaylistDetailScreen.kt")
+        val surfaces = source("java/com/wenking/samoyedmusic/feature/playlist/PlaylistInteractionSurfaces.kt")
+        val route = navigation.substringAfter("val routeWriteAction = accountRoutePlaylistWriteAction(")
+            .substringBefore("optimisticRemovalFeedbackEnabled = false")
+        val deleteCall = detail.substringAfter("PlaylistDeleteConfirmationSurface(")
+            .substringBefore("onConfirm = {")
+        val deleteSurface = surfaces.substringAfter("internal fun PlaylistDeleteConfirmationSurface(")
+            .substringBefore("internal fun PlaylistFeedbackBanner(")
+
+        assertTrue(route.contains("deleteConfirmEnabled = routeWriteAction is AccountRoutePlaylistWriteAction.DeleteOwned"))
+        assertTrue(deleteCall.contains("confirmEnabled = deleteConfirmEnabled"))
+        assertTrue(deleteSurface.contains("confirmEnabled: Boolean"))
+        assertTrue(deleteSurface.contains("confirmEnabled = confirmEnabled"))
+    }
+
+    @Test
+    fun favoritePresentationDoesNotProjectUnavailableWriteAsFalse() {
+        val app = source("java/com/wenking/samoyedmusic/SamoyedMusicApp.kt")
+        val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
+        val player = source("java/com/wenking/samoyedmusic/feature/player/StandardPlayerComponents.kt")
+        val standard = source("java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt")
+        val immersive = source("java/com/wenking/samoyedmusic/feature/player/ImmersiveLyricsScreen.kt")
+
+        assertTrue(app.contains("accountFavoriteMembership(accountFavoritesMembership, canonicalSong)"))
+        assertTrue(navigation.contains("accountFavoriteMembership(favoritesMembership, canonicalSong)"))
+        assertTrue(navigation.contains("favoriteMembership = ::accountFavoriteMembershipForSong"))
+        assertTrue(app.contains("favoriteMembership = accountFavoriteMembershipForSong(request.song)"))
+        assertFalse(app.contains("accountFavoriteAction(song) is AccountFavoriteWriteAction.Unfavorite"))
+        assertFalse(navigation.contains("accountFavoriteAction(song) is AccountFavoriteWriteAction.Unfavorite"))
+        assertTrue(player.contains("AccountFavoriteMembership.Unknown -> null"))
+        assertTrue(player.contains("AccountFavoriteMembership.Unknown -> \"收藏状态未知\""))
+        assertTrue(player.contains("enabled = favoriteEnabled && favoriteMembership != AccountFavoriteMembership.Unknown"))
+        assertTrue(standard.contains("favoriteMembership = favoriteMembership(song)"))
+        assertTrue(immersive.contains("favoriteMembership = favoriteMembership(song)"))
     }
 }

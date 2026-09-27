@@ -61,6 +61,7 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -73,7 +74,7 @@ import kotlin.math.roundToInt
 fun ImmersiveLyricsScreen(
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
-    isFavorite: (Song) -> Boolean,
+    favoriteMembership: (Song) -> AccountFavoriteMembership,
     isFavoriteActionEnabled: (Song) -> Boolean,
     onFavorite: (Song) -> Unit,
     lyricTypography: PageLyricsTypographyPreference,
@@ -148,7 +149,7 @@ fun ImmersiveLyricsScreen(
                         )
                         StandardPlayerControls(
                             state = playerState,
-                            isFavorite = isFavorite(song),
+                            favoriteMembership = favoriteMembership(song),
                             favoriteEnabled = isFavoriteActionEnabled(song),
                             onRepeat = onRepeat,
                             onPrevious = onPrevious,

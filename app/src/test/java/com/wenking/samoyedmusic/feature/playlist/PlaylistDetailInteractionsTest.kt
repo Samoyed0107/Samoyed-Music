@@ -258,6 +258,21 @@ class PlaylistDetailInteractionsTest {
     }
 
     @Test
+    fun destructivePlaylistDeleteUsesExistingInteractionSurfaceAndCancellationIsZeroDispatch() {
+        var dispatches = 0
+        val opened = PlaylistInteractionState().openPlaylistDeleteConfirmation()
+
+        assertEquals(PlaylistInteractionSurface.ConfirmPlaylistDelete, opened.surface)
+        val cancelled = opened.dismissSurface()
+        assertEquals(PlaylistInteractionSurface.None, cancelled.surface)
+        assertEquals(0, dispatches)
+
+        val confirmed = opened.confirmPlaylistDelete { dispatches += 1 }
+        assertEquals(PlaylistInteractionSurface.None, confirmed.surface)
+        assertEquals(1, dispatches)
+    }
+
+    @Test
     fun explicitPlayNextActionChangesOnlyTheRootQueueAsRequested() {
         val rootQueue = detail.tracks.take(3)
         val selected = detail.tracks.drop(3).take(2)

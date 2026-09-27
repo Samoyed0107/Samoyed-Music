@@ -54,6 +54,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -63,7 +64,7 @@ import kotlin.math.roundToInt
 fun StandardPlayerScreen(
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
-    isFavorite: (Song) -> Boolean,
+    favoriteMembership: (Song) -> AccountFavoriteMembership,
     isFavoriteActionEnabled: (Song) -> Boolean,
     onFavorite: (Song) -> Unit,
     lyricTypography: PageLyricsTypographyPreference,
@@ -160,7 +161,7 @@ fun StandardPlayerScreen(
                         Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.xs else KcpSpacing.md))
                         StandardPlayerControls(
                             state = playerState,
-                            isFavorite = isFavorite(song),
+                            favoriteMembership = favoriteMembership(song),
                             favoriteEnabled = isFavoriteActionEnabled(song),
                             onRepeat = onRepeat,
                             onPrevious = onPrevious,

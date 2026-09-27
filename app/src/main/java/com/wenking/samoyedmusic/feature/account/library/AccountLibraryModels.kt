@@ -77,6 +77,20 @@ data class AccountPlaylistTrackMembership(
     }
 }
 
+data class AccountPlaylistTrackProviderWriteMetadata(
+    val providerHash: String,
+    val timelenMs: Long,
+    val sizeBytes: Long,
+    val providerBitrate: Int,
+) {
+    init {
+        require(providerHash.isNotBlank())
+        require(timelenMs >= 0L)
+        require(sizeBytes > 0L)
+        require(providerBitrate >= 0)
+    }
+}
+
 data class AccountPlaylistTrackSnapshot(
     val providerListId: String,
     val providerTotalCount: Int,

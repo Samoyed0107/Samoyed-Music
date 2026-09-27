@@ -45,6 +45,7 @@ import com.wenking.samoyedmusic.core.navigation.restoreAfterLogin
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
@@ -59,6 +60,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryStateOwner
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistRouteRef
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankStateOwner
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as ProviderListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionController
@@ -66,8 +68,19 @@ import com.wenking.samoyedmusic.feature.account.session.AccountSessionController
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.account.session.toAccountSessionState
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteStateOwner
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
+import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
+import com.wenking.samoyedmusic.feature.account.write.AccountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
+import com.wenking.samoyedmusic.feature.account.write.accountFavoriteMembership
+import com.wenking.samoyedmusic.feature.account.write.accountOwnedAddTargets
+import com.wenking.samoyedmusic.feature.account.write.accountRemotePlaylistWriteAction
+import com.wenking.samoyedmusic.feature.account.write.accountRoutePlaylistWriteAction
+import com.wenking.samoyedmusic.feature.account.write.accountWriteSongEvidence
 import com.wenking.samoyedmusic.feature.player.CanonicalMiniPlayer
 import com.wenking.samoyedmusic.feature.player.PlayerLyrics
 import com.wenking.samoyedmusic.feature.player.PlayerQualityInformationSurface
@@ -92,6 +105,10 @@ import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.playerMoreActionsFor
 import com.wenking.samoyedmusic.feature.songaction.songActionsFor
 import com.wenking.samoyedmusic.feature.playlist.NewPlaylistSurface
+import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
+import com.wenking.samoyedmusic.feature.playlist.PlaylistAddTargetState
+import com.wenking.samoyedmusic.feature.playlist.PlaylistAddToSurface
+import com.wenking.samoyedmusic.feature.playlist.ExistingPlaylistMembership
 import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.download.ManagedLocalPlaybackPreparation
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
@@ -378,6 +395,8 @@ fun SamoyedMusicApp(
     val downloadLibrary: ProductionDownloadLibrary = downloadRootViewModel
     var newPlaylistContext by remember { mutableStateOf<NewPlaylistContext?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
+    var accountPlaylistAddRequest by remember { mutableStateOf<PlaylistAddRequest?>(null) }
+    var selectedAccountOwnedRouteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val videoController = remember { FakeVideoPlaybackController() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -389,9 +408,9 @@ fun SamoyedMusicApp(
     )
     val accountLibraryPresentation = AccountLibraryPresentationState.from(presentedAccountLibraryState)
     val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
+    val accountWritePending = accountWriteStateOwner.state is AccountWriteState.Pending
     val accountFavoritesMembership = accountLibraryContent?.favorites?.let { favorites ->
         accountLibraryContent.membership(favorites.routeRef.providerListId)
-            as? AccountPlaylistMembershipPresentationState.Content
     }
     LaunchedEffect(accountLibraryStateOwner.state) {
         val content = AccountLibraryPresentationState.from(accountLibraryStateOwner.state)
@@ -403,29 +422,119 @@ fun SamoyedMusicApp(
             accountLibraryStateOwner.loadMembership(favorites.routeRef.providerListId)
         }
     }
-    fun accountFavoriteRefOrNull(songId: String): RemoteCatalogRef? = accountFavoritesMembership
-        ?.snapshot
-        ?.presentations
-        ?.singleOrNull { occurrence ->
-            occurrence.membership.canonicalSong.canonicalId() == songId &&
-                !occurrence.membership.providerFileId.isNullOrBlank()
-        }
-        ?.membership
-        ?.canonicalSong
-    fun isAccountFavorite(songId: String): Boolean = accountFavoriteRefOrNull(songId) != null
-    fun favoriteUnavailableReason(songId: String): String? = when {
-        isAccountFavorite(songId) -> null
-        authenticatedRequestContext == null -> "登录后可管理账号收藏"
-        accountFavoritesMembership == null -> "账号收藏状态尚未就绪"
-        else -> "新增收藏暂不可用"
+    fun accountFavoriteAction(song: Song): AccountFavoriteWriteAction {
+        val content = accountLibraryContent ?: return AccountFavoriteWriteAction.Unavailable
+        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id)
+            ?: return AccountFavoriteWriteAction.Unavailable
+        return accountFavoriteWriteAction(
+            authenticated = authenticatedRequestContext != null,
+            writePending = accountWritePending,
+            favoritesMembership = accountFavoritesMembership,
+            canonicalSong = canonicalSong,
+            writeSongEvidence = accountWriteSongEvidence(content, song.id),
+        )
     }
-    fun productionSongActionRequest(request: SongActionRequest): SongActionRequest = request.copy(
-        capabilities = request.capabilities.copy(
-            favoriteUnavailableReason = favoriteUnavailableReason(request.song.id),
-            canAddToPlaylist = false,
-            addToPlaylistUnavailableReason = "添加到歌单暂不可用",
-        ),
-    )
+    fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {
+        if (accountLibraryContent == null) return AccountFavoriteMembership.Unknown
+        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return AccountFavoriteMembership.Unknown
+        return accountFavoriteMembership(accountFavoritesMembership, canonicalSong)
+    }
+    fun canAddAccountSong(song: Song): Boolean {
+        val content = accountLibraryContent ?: return false
+        if (accountWriteSongEvidence(content, song.id) == null) return false
+        return accountOwnedAddTargets(
+            content = content,
+            authenticated = authenticatedRequestContext != null,
+            writePending = accountWritePending,
+        ).isNotEmpty()
+    }
+    fun productionSongActionRequest(request: SongActionRequest): SongActionRequest {
+        val favoriteAction = request.capabilities.favoriteSong?.let(::accountFavoriteAction)
+        val addReady = request.capabilities.playlistSong?.let(::canAddAccountSong) == true
+        return request.copy(
+            capabilities = request.capabilities.copy(
+                favoriteUnavailableReason = when {
+                    request.capabilities.favoriteSong == null -> request.capabilities.favoriteUnavailableReason
+                    favoriteAction !is AccountFavoriteWriteAction.Unavailable -> null
+                    authenticatedRequestContext == null -> "登录后可管理账号收藏"
+                    else -> "账号收藏状态或写入信息尚未就绪"
+                },
+                canAddToPlaylist = request.capabilities.playlistSong != null && addReady,
+                addToPlaylistUnavailableReason = when {
+                    request.capabilities.playlistSong == null -> request.capabilities.addToPlaylistUnavailableReason
+                    addReady -> null
+                    authenticatedRequestContext == null -> "登录后可添加到账号歌单"
+                    else -> "账号歌单或歌曲写入信息尚未就绪"
+                },
+            ),
+        )
+    }
+    fun toggleAccountFavorite(song: Song) {
+        val current = authRootViewModel.authenticatedRequestContext ?: return
+        if (accountWriteStateOwner.state is AccountWriteState.Pending) return
+        val currentContent = AccountLibraryPresentationState.from(
+            accountLibraryStateForCurrentContext(accountLibraryStateOwner.state, current),
+        ) as? AccountLibraryPresentationState.Content ?: return
+        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return
+        val currentFavoritesMembership = currentContent.favorites?.let { favorites ->
+            currentContent.membership(favorites.routeRef.providerListId)
+        }
+        val action = accountFavoriteWriteAction(
+            authenticated = true,
+            writePending = false,
+            favoritesMembership = currentFavoritesMembership,
+            canonicalSong = canonicalSong,
+            writeSongEvidence = accountWriteSongEvidence(currentContent, song.id),
+        )
+        when (action) {
+            is AccountFavoriteWriteAction.Favorite -> accountWriteStateOwner.favoriteSong(current, action.song)
+            is AccountFavoriteWriteAction.Unfavorite -> accountWriteStateOwner.unfavoriteSong(current, action.canonicalSong)
+            AccountFavoriteWriteAction.Unavailable -> Unit
+        }
+    }
+    fun openAccountPlaylistAdd(request: PlaylistAddRequest) {
+        val content = accountLibraryContent
+        if (content == null || authRootViewModel.authenticatedRequestContext == null ||
+            accountWriteStateOwner.state is AccountWriteState.Pending
+        ) {
+            uiScope.launch { snackbarHostState.showSnackbar("账号歌单写入暂不可用") }
+            return
+        }
+        val targets = accountOwnedAddTargets(content, authenticated = true, writePending = false)
+        val hasCompleteSongEvidence = request.songs.all { song -> accountWriteSongEvidence(content, song.id) != null }
+        if (targets.isEmpty() || !hasCompleteSongEvidence) {
+            uiScope.launch { snackbarHostState.showSnackbar("账号歌单或歌曲写入信息尚未就绪") }
+            return
+        }
+        accountPlaylistAddRequest = request
+        selectedAccountOwnedRouteIds = emptySet()
+    }
+    fun currentAccountLibraryPresentation(): AccountLibraryPresentationState =
+        AccountLibraryPresentationState.from(
+            accountLibraryStateForCurrentContext(
+                accountLibraryStateOwner.state,
+                authRootViewModel.authenticatedRequestContext,
+            ),
+        )
+    LaunchedEffect(
+        authenticatedRequestContext?.accountIdentity,
+        authenticatedRequestContext?.sessionGeneration,
+    ) {
+        accountPlaylistAddRequest = null
+        selectedAccountOwnedRouteIds = emptySet()
+    }
+    LaunchedEffect(accountWriteStateOwner.state) {
+        val message = when (accountWriteStateOwner.state) {
+            is AccountWriteState.Succeeded -> "账号操作已完成，正在同步最新状态"
+            is AccountWriteState.Partial -> "账号操作部分完成，已同步权威状态"
+            is AccountWriteState.Failed -> "账号操作失败"
+            is AccountWriteState.Ambiguous -> "账号操作结果暂无法确认，请刷新后核对"
+            AccountWriteState.Idle,
+            is AccountWriteState.Pending,
+            -> null
+        }
+        message?.let { snackbarHostState.showSnackbar(it) }
+    }
     LaunchedEffect(authState, currentRoute) {
         val isAuthenticated = authState is ProductionAuthState.LoggedIn
         val becameAuthenticated = isAuthenticated && !wasAuthenticated
@@ -494,17 +603,58 @@ fun SamoyedMusicApp(
                     accountSessionState = accountSessionState,
                     authState = authState,
                     accountLibraryState = presentedAccountLibraryState,
+                    accountWritePending = accountWritePending,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountSavePlaylist = { canonicalPlaylist, name ->
-                        authRootViewModel.authenticatedRequestContext?.let { current ->
+                        val current = authRootViewModel.authenticatedRequestContext
+                        if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                            accountRemotePlaylistWriteAction(
+                                currentAccountLibraryPresentation(),
+                                canonicalPlaylist,
+                                authenticated = true,
+                                writePending = false,
+                            ) is AccountRemotePlaylistWriteAction.Save
+                        ) {
                             accountWriteStateOwner.savePlaylist(
                                 current,
                                 SavePlaylistCommand(canonicalPlaylist, name, providerPrivateFlag = 0),
                             )
                         }
                     },
+                    onAccountDeletePlaylist = { routeRef: AccountPlaylistRouteRef ->
+                        val current = authRootViewModel.authenticatedRequestContext
+                        val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
+                        val presentation = content?.playlist(routeRef.providerListId)
+                        if (current != null && routeRef.accountIdentity == current.accountIdentity && presentation != null &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                            accountRoutePlaylistWriteAction(presentation, true, false) ==
+                            AccountRoutePlaylistWriteAction.DeleteOwned(routeRef)
+                        ) {
+                            accountWriteStateOwner.deletePlaylist(current, routeRef.providerListId)
+                        }
+                    },
+                    onAccountUnsavePlaylist = { canonicalPlaylist ->
+                        val current = authRootViewModel.authenticatedRequestContext
+                        if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                            accountRemotePlaylistWriteAction(
+                                currentAccountLibraryPresentation(),
+                                canonicalPlaylist,
+                                authenticated = true,
+                                writePending = false,
+                            ) is AccountRemotePlaylistWriteAction.Unsave
+                        ) {
+                            accountWriteStateOwner.unsavePlaylist(current, canonicalPlaylist)
+                        }
+                    },
+                    onAccountFavorite = ::toggleAccountFavorite,
                     onAccountRemoveFromOwned = { providerListId, songs ->
-                        authRootViewModel.authenticatedRequestContext?.let { current ->
+                        val current = authRootViewModel.authenticatedRequestContext
+                        val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
+                        val presentation = content?.playlist(providerListId)
+                        if (current != null && presentation?.membership?.relationship ==
+                            com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship.Owned &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending
+                        ) {
                             accountWriteStateOwner.removeTracksFromOwnedPlaylists(
                                 current,
                                 listOf(providerListId),
@@ -513,7 +663,23 @@ fun SamoyedMusicApp(
                         }
                     },
                     onAccountUnfavorite = { song ->
-                        authRootViewModel.authenticatedRequestContext?.let { current ->
+                        val current = authRootViewModel.authenticatedRequestContext
+                        val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
+                        val favoritesMembership = content?.favorites?.let { favorites ->
+                            content.membership(favorites.routeRef.providerListId)
+                        }
+                        val action = if (content != null) {
+                            accountFavoriteWriteAction(
+                                authenticated = current != null,
+                                writePending = accountWriteStateOwner.state is AccountWriteState.Pending,
+                                favoritesMembership = favoritesMembership,
+                                canonicalSong = song,
+                                writeSongEvidence = accountWriteSongEvidence(content, song.canonicalId()),
+                            )
+                        } else {
+                            AccountFavoriteWriteAction.Unavailable
+                        }
+                        if (current != null && action is AccountFavoriteWriteAction.Unfavorite) {
                             accountWriteStateOwner.unfavoriteSong(current, song)
                         }
                     },
@@ -597,9 +763,7 @@ fun SamoyedMusicApp(
                         onPlayerMoreRequested()
                     },
                     onSongActionRequest = { request -> activeSongActionRequest = productionSongActionRequest(request) },
-                    onAddToPlaylist = {
-                        uiScope.launch { snackbarHostState.showSnackbar("添加到歌单暂不可用") }
-                    },
+                    onAddToPlaylist = ::openAccountPlaylistAdd,
                     onCreatePlaylist = {
                         newPlaylistName = ""
                         newPlaylistContext = NewPlaylistContext.My
@@ -656,16 +820,8 @@ fun SamoyedMusicApp(
                                 request = request,
                                 handlers = SongActionHandlers(
                                     onPlayNext = { enqueueSongActionNext(playerController, it) },
-                                    onToggleFavorite = { song ->
-                                        accountFavoriteRefOrNull(song.id)?.let { ref ->
-                                            authRootViewModel.authenticatedRequestContext?.let { current ->
-                                                accountWriteStateOwner.unfavoriteSong(current, ref)
-                                            }
-                                        }
-                                    },
-                                    onAddToPlaylist = {
-                                        uiScope.launch { snackbarHostState.showSnackbar("添加到歌单暂不可用") }
-                                    },
+                                    onToggleFavorite = ::toggleAccountFavorite,
+                                    onAddToPlaylist = ::openAccountPlaylistAdd,
                                     onDownload = downloadLibrary::admit,
                                     onShare = { song ->
                                         context.launchSystemShare(
@@ -698,7 +854,7 @@ fun SamoyedMusicApp(
                     request = request,
                     actions = songActionsFor(
                         request = request,
-                        isFavorite = isAccountFavorite(request.song.id),
+                        favoriteMembership = accountFavoriteMembershipForSong(request.song),
                     ),
                     onAction = { action ->
                         activeSongActionRequest = null
@@ -707,16 +863,8 @@ fun SamoyedMusicApp(
                             request = request,
                             handlers = SongActionHandlers(
                                 onPlayNext = { enqueueSongActionNext(playerController, it) },
-                                onToggleFavorite = { song ->
-                                    accountFavoriteRefOrNull(song.id)?.let { ref ->
-                                        authRootViewModel.authenticatedRequestContext?.let { current ->
-                                            accountWriteStateOwner.unfavoriteSong(current, ref)
-                                        }
-                                    }
-                                },
-                                onAddToPlaylist = {
-                                    uiScope.launch { snackbarHostState.showSnackbar("添加到歌单暂不可用") }
-                                },
+                                onToggleFavorite = ::toggleAccountFavorite,
+                                onAddToPlaylist = ::openAccountPlaylistAdd,
                                 onDownload = downloadLibrary::admit,
                                 onShare = { song ->
                                     context.launchSystemShare(
@@ -773,12 +921,79 @@ fun SamoyedMusicApp(
             }
 
             val windowWidthDp = LocalConfiguration.current.screenWidthDp
+            accountPlaylistAddRequest?.let { request ->
+                val content = accountLibraryContent
+                val targets = if (content != null) {
+                    accountOwnedAddTargets(
+                        content = content,
+                        authenticated = authenticatedRequestContext != null,
+                        writePending = accountWritePending,
+                    )
+                } else {
+                    emptyList()
+                }
+                PlaylistAddToSurface(
+                    targets = targets.map { target ->
+                        PlaylistAddTargetState(
+                            playlist = target.summary.copy(id = target.routeRef.segment),
+                            existingMembership = ExistingPlaylistMembership.None,
+                            pending = target.routeRef.segment in selectedAccountOwnedRouteIds,
+                        )
+                    },
+                    selectedSongCount = request.songs.size,
+                    windowWidthDp = windowWidthDp,
+                    onTargetToggled = { routeId ->
+                        selectedAccountOwnedRouteIds = if (routeId in selectedAccountOwnedRouteIds) {
+                            selectedAccountOwnedRouteIds - routeId
+                        } else {
+                            selectedAccountOwnedRouteIds + routeId
+                        }
+                    },
+                    onCreatePlaylist = {
+                        accountPlaylistAddRequest = null
+                        selectedAccountOwnedRouteIds = emptySet()
+                        newPlaylistName = ""
+                        newPlaylistContext = NewPlaylistContext.My
+                    },
+                    onConfirm = {
+                        val current = authRootViewModel.authenticatedRequestContext
+                        val currentContent = currentAccountLibraryPresentation()
+                            as? AccountLibraryPresentationState.Content
+                        val currentTargets = currentContent?.let {
+                            accountOwnedAddTargets(it, authenticated = current != null, writePending = false)
+                        }.orEmpty()
+                        val currentTargetsByRoute = currentTargets.associateBy { it.routeRef.segment }
+                        val selectedTargets = selectedAccountOwnedRouteIds.map { currentTargetsByRoute[it] }
+                        val writeSongs = currentContent?.let { authoritativeContent ->
+                            request.songs.map { song -> accountWriteSongEvidence(authoritativeContent, song.id) }
+                        }.orEmpty()
+                        if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                            selectedTargets.isNotEmpty() && selectedTargets.all { it != null } &&
+                            writeSongs.size == request.songs.size &&
+                            writeSongs.all { it != null }
+                        ) {
+                            accountPlaylistAddRequest = null
+                            selectedAccountOwnedRouteIds = emptySet()
+                            accountWriteStateOwner.addTracksToOwnedPlaylists(
+                                current,
+                                selectedTargets.filterNotNull().map { it.routeRef.providerListId },
+                                writeSongs.filterNotNull(),
+                            )
+                        }
+                    },
+                    onDismiss = {
+                        accountPlaylistAddRequest = null
+                        selectedAccountOwnedRouteIds = emptySet()
+                    },
+                )
+            }
             newPlaylistContext?.let { context ->
                 NewPlaylistSurface(
                     name = newPlaylistName,
                     windowWidthDp = windowWidthDp,
                     onNameChange = { newPlaylistName = it },
                     onConfirm = {
+                        if (accountWriteStateOwner.state is AccountWriteState.Pending) return@NewPlaylistSurface
                         val current = authRootViewModel.authenticatedRequestContext
                             ?: return@NewPlaylistSurface
                         val name = newPlaylistName.trim()

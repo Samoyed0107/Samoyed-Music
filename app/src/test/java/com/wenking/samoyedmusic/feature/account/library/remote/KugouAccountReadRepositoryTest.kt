@@ -344,6 +344,11 @@ class KugouAccountReadRepositoryTest {
         assertEquals("Artist A", result.value.presentations[0].song?.artist)
         assertEquals("quality-hash-a", result.value.presentations[0].song?.hash)
         assertEquals(210000L, result.value.presentations[0].song?.durationMs)
+        assertEquals("quality-hash-a", result.value.presentations[0].providerWriteMetadata?.providerHash)
+        assertEquals(210000L, result.value.presentations[0].providerWriteMetadata?.timelenMs)
+        assertEquals(123456L, result.value.presentations[0].providerWriteMetadata?.sizeBytes)
+        assertEquals(320000, result.value.presentations[0].providerWriteMetadata?.providerBitrate)
+        assertNull(result.value.presentations[1].providerWriteMetadata)
 
         val freshRequests = mutableListOf<AuthenticatedRequest>()
         repository.readPlaylistMembership(
