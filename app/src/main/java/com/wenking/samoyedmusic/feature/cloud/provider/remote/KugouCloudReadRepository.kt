@@ -39,7 +39,7 @@ internal class KugouCloudReadRepository(
             return invalid()
         }
         val items = mutableListOf<CloudProviderItem>()
-        val firstByMembership = linkedMapOf<CloudMembershipId, CloudProviderItem>()
+        val seenMemberships = mutableSetOf<CloudMembershipId>()
         var frozenTotal: Long? = null
         var rawRows = 0L
 
@@ -58,9 +58,7 @@ internal class KugouCloudReadRepository(
             else if (expectedTotal != pageEvidence.providerTotal) return invalid()
 
             for (item in pageEvidence.items) {
-                val previous = firstByMembership[item.membershipId]
-                if (previous != null && previous != item) return invalid()
-                if (previous == null) firstByMembership[item.membershipId] = item
+                if (!seenMemberships.add(item.membershipId)) return invalid()
                 items += item
             }
             rawRows += pageEvidence.items.size
@@ -117,7 +115,7 @@ internal class KugouCloudReadRepository(
         }
         val data = root.get("data")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
             ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)
-        val total = data.longOrNull("total")?.takeIf { it >= 0L }
+        val total = data.longOrNull("list_count")?.takeIf { it >= 0L }
             ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)
         val list = data.get("list")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
             ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)

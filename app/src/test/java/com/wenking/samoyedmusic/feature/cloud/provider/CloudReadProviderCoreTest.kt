@@ -149,6 +149,72 @@ class CloudReadProviderCoreTest {
     }
 
     @Test
+    fun liveListCount43_withThirtyThenThirteenRows_completesInTwoPages() = runBlocking {
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val firstPage = (1..30).map { row("member-$it", it) }
+        val secondPage = (31..43).map { row("member-$it", it) }
+        val ctx = context(
+            ArrayDeque(listOf(
+                AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"list_count":43,"list":[${firstPage.joinToString()}]}}"""),
+                AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"list_count":43,"list":[${secondPage.joinToString()}]}}"""),
+            )),
+            requests,
+        )
+
+        val result = KugouCloudReadRepository(pageSize = 30, maxPages = 2).load(ctx)
+
+        assertEquals(listOf(1, 2), requests.map(::requestPage))
+        val snapshot = (result as CloudReadResult.Success).snapshot
+        assertEquals(43L, snapshot.providerTotal)
+        assertEquals(43, snapshot.orderedItems.size)
+        assertEquals((1..43).map { "member-$it" }, snapshot.orderedItems.map { it.membershipId.providerKvId })
+    }
+
+    @Test
+    fun exactRepeatedThirtyRowPageFailsClosedInsteadOfCompletingListCount60() = runBlocking {
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val page = (1..30).map { row("member-$it", it) }
+        val response = AuthenticatedResponse(200, envelope(60, page))
+        val ctx = context(ArrayDeque(listOf(response, response)), requests)
+
+        val result = KugouCloudReadRepository(pageSize = 30, maxPages = 2).load(ctx)
+
+        assertEquals(listOf(1, 2), requests.map(::requestPage))
+        assertEquals(CloudReadResult.Failure(CloudReadFailure.InvalidResponse), result)
+    }
+
+    @Test
+    fun identicalMembershipOnSecondPageFailsClosed() = runBlocking {
+        val repeatedRow = row("same", 1)
+        val result = KugouCloudReadRepository(pageSize = 1, maxPages = 2).load(
+            context(ArrayDeque(listOf(
+                AuthenticatedResponse(200, envelope(2, listOf(repeatedRow))),
+                AuthenticatedResponse(200, envelope(2, listOf(repeatedRow))),
+            ))),
+        )
+
+        assertEquals(CloudReadResult.Failure(CloudReadFailure.InvalidResponse), result)
+    }
+
+    @Test
+    fun invalidListCountAndMalformedListFailClosed() = runBlocking {
+        for (data in listOf(
+            """{"list":[${row("a", 1)}]}""",
+            """{"total":1,"list":[${row("a", 1)}]}""",
+            """{"list_count":"not-a-number","list":[${row("a", 1)}]}""",
+            """{"list_count":-1,"list":[]}""",
+            """{"list_count":1,"list":{}}""",
+        )) {
+            val response = AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":$data}""")
+            assertEquals(
+                data,
+                CloudReadResult.Failure(CloudReadFailure.InvalidResponse),
+                repositoryWith(listOf(response)).load(baseContext()),
+            )
+        }
+    }
+
+    @Test
     fun emptyPageBeforeTotal_shortPrematurePage_andRawRowsOverTotalFailClosed() = runBlocking {
         val emptyBeforeTotal = KugouCloudReadRepository(pageSize = 2, maxPages = 3).load(
             context(ArrayDeque(listOf(
@@ -323,7 +389,7 @@ class CloudReadProviderCoreTest {
         JsonParser.parseString(requireNotNull(request.body)).asJsonObject["page"].asInt
 
     private fun envelope(total: Int, rows: List<String>): String =
-        """{"status":1,"error_code":0,"data":{"total":$total,"list":[${rows.joinToString()}]}}"""
+        """{"status":1,"error_code":0,"data":{"list_count":$total,"list":[${rows.joinToString()}]}}"""
 
     private fun row(kvId: String, songId: Int): String =
         """{"kv_id":"$kvId","album_audio_id":$songId,"songname":"Song $songId"}"""
