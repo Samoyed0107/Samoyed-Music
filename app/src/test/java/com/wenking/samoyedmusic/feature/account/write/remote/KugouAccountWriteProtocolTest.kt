@@ -125,6 +125,34 @@ class KugouAccountWriteProtocolTest {
     }
 
     @Test
+    fun addSongs_emitsOneV7BatchWithCurrentRevisionTypeAndPerOccurrenceFsort() {
+        val factory = KugouAccountWriteRequestFactory()
+        val destination = AccountWriteDestinationContext("owned-list", providerListVersion = 23, providerType = 0)
+
+        val request = factory.addSongs(
+            destination,
+            listOf(
+                AccountWriteAddOccurrence(song("b", "hash-b"), providerFsort = -4.75),
+                AccountWriteAddOccurrence(song("c", "hash-c"), providerFsort = -3.75),
+            ),
+        )
+
+        val body = json(request.body)
+        assertEquals("/cloudlist.service/v7/add_song", request.endpoint)
+        assertEquals(23, body["list_ver"].asInt)
+        assertEquals(0, body["type"].asInt)
+        assertEquals(1, body["mode"].asInt)
+        assertEquals(1, body["slow_upload"].asInt)
+        assertEquals("false;null", body["scene"].asString)
+        val data = body["data"].asJsonArray
+        assertEquals(2, data.size())
+        assertEquals("b", data[0].asJsonObject["mixsongid"].asString)
+        assertEquals(-4.75, data[0].asJsonObject["fsort"].asDouble, 0.0)
+        assertEquals("c", data[1].asJsonObject["mixsongid"].asString)
+        assertEquals(-3.75, data[1].asJsonObject["fsort"].asDouble, 0.0)
+    }
+
+    @Test
     fun responseParser_requiresProviderSuccessEnvelope_andNewListIdForCreateOrSave() {
         val parser = KugouAccountWriteResponseParser()
 

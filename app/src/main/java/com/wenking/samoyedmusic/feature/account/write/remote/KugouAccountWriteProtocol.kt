@@ -31,6 +31,15 @@ internal data class AccountWriteDestinationContext(
     }
 }
 
+internal data class AccountWriteAddOccurrence(
+    val song: AccountWriteSong,
+    val providerFsort: Double,
+) {
+    init {
+        require(providerFsort.isFinite())
+    }
+}
+
 internal class KugouAccountWriteRequestFactory(
     private val gson: Gson = Gson(),
 ) {
@@ -66,21 +75,34 @@ internal class KugouAccountWriteRequestFactory(
         destination: AccountWriteDestinationContext,
         song: AccountWriteSong,
         providerFsort: Double,
+    ): AuthenticatedRequest = addSongs(
+        destination,
+        listOf(AccountWriteAddOccurrence(song, providerFsort)),
+    )
+
+    fun addSongs(
+        destination: AccountWriteDestinationContext,
+        occurrences: List<AccountWriteAddOccurrence>,
     ): AuthenticatedRequest {
-        require(providerFsort.isFinite())
-        val timelen = requireNotNull(song.timelenMs) { "ACCOUNT-W add_song requires provider timelen." }
-        val size = requireNotNull(song.sizeBytes) { "ACCOUNT-W add_song requires provider size." }
-        val rawBitrate = requireNotNull(song.providerBitrate) { "ACCOUNT-W add_song requires provider bitrate." }
+        require(occurrences.isNotEmpty())
+        val scenes = occurrences.map { deriveAccountAddScene(it.song.provenance) }.distinct()
+        require(scenes.size == 1) { "ACCOUNT-W add_song batch requires one request-level scene." }
         val data = JsonArray().apply {
-            add(JsonObject().apply {
-                addProperty("name", song.name)
-                addProperty("hash", song.providerHash)
-                addProperty("mixsongid", song.canonicalSong.nativeId)
-                addProperty("timelen", timelen)
-                addProperty("size", size)
-                addProperty("fsort", providerFsort)
-                addProperty("bitrate", normalizeAccountAddBitrate(rawBitrate))
-            })
+            occurrences.forEach { occurrence ->
+                val song = occurrence.song
+                val timelen = requireNotNull(song.timelenMs) { "ACCOUNT-W add_song requires provider timelen." }
+                val size = requireNotNull(song.sizeBytes) { "ACCOUNT-W add_song requires provider size." }
+                val rawBitrate = requireNotNull(song.providerBitrate) { "ACCOUNT-W add_song requires provider bitrate." }
+                add(JsonObject().apply {
+                    addProperty("name", song.name)
+                    addProperty("hash", song.providerHash)
+                    addProperty("mixsongid", song.canonicalSong.nativeId)
+                    addProperty("timelen", timelen)
+                    addProperty("size", size)
+                    addProperty("fsort", occurrence.providerFsort)
+                    addProperty("bitrate", normalizeAccountAddBitrate(rawBitrate))
+                })
+            }
         }
         return AuthenticatedRequest(
             purpose = ACCOUNT_WRITE_ADD_SONGS_PURPOSE,
@@ -92,7 +114,7 @@ internal class KugouAccountWriteRequestFactory(
                 addProperty("type", destination.providerType)
                 addProperty("mode", 1)
                 addProperty("slow_upload", 1)
-                addProperty("scene", deriveAccountAddScene(song.provenance))
+                addProperty("scene", scenes.single())
                 add("data", data)
             }),
         )

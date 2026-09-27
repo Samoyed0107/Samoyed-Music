@@ -30,7 +30,7 @@ import org.junit.Test
 
 class AccountWriteRepositoryTest {
     @Test
-    fun favorite_resolvesDynamicFavorites_noOpsWhenPresent_andFailsClosedWhenFsortCannotBeAllocated() = runBlocking {
+    fun favorite_resolvesDynamicFavorites_noOpsWhenPresent_andAddsWhenAuthoritativeDestinationIsEmpty() = runBlocking {
         val target = song("song-1")
         val favorite = playlistRow("favorites-77", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
 
@@ -45,15 +45,23 @@ class AccountWriteRepositoryTest {
 
         val missing = FakeReadRepository(
             playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
-            membershipReads = ArrayDeque(listOf(successMembership("favorites-77"))),
+            membershipReads = ArrayDeque(listOf(
+                successMembership("favorites-77"),
+                successMembership("favorites-77", membership(target, "file-new", providerFsort = -1.0)),
+            )),
         )
         val addRequests = mutableListOf<AuthenticatedRequest>()
         val addResult = KugouAccountWriteRepository(missing).favoriteSong(
-            context(addRequests),
+            context(addRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))),
             writeSong("song-1"),
         )
-        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), addResult)
-        assertTrue(addRequests.isEmpty())
+        assertTrue(addResult is AccountWriteOutcome.Succeeded)
+        assertEquals(1, addRequests.size)
+        assertEquals("/cloudlist.service/v7/add_song", addRequests.single().endpoint)
+        val addBody = body(addRequests.single())
+        assertEquals(favorite.providerListVersion, addBody["list_ver"].asInt)
+        assertEquals(favorite.providerType, addBody["type"].asInt)
+        assertEquals(-1.0, addBody["data"].asJsonArray.single().asJsonObject["fsort"].asDouble, 0.0)
     }
 
     @Test
@@ -231,30 +239,112 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
-    fun multiTrackAdd_withMissingSongsFailsClosedWithoutInventingFsortOrReusingRevision() = runBlocking {
+    fun multiTrackAdd_batchesMissingSongsUsingOriginalInputIndicesAndCurrentRevision() = runBlocking {
         val owned = playlistRow("owned", AccountPlaylistRelationship.Owned, null)
         val songA = writeSong("a")
         val songB = writeSong("b")
+        val songC = writeSong("c")
+        val reads = FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(successLibrary(listOf(owned), null))),
+            membershipReads = ArrayDeque(listOf(
+                successMembership("owned", membership(songA.canonicalSong, "fa", providerFsort = -2.75, providerPosition = 99)),
+                successMembership(
+                    "owned",
+                    membership(songA.canonicalSong, "fa", providerFsort = -2.75),
+                    membership(songB.canonicalSong, "fb", providerFsort = -4.75),
+                    membership(songC.canonicalSong, "fc", providerFsort = -3.75),
+                ),
+            )),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val result = KugouAccountWriteRepository(reads).addTracksToOwnedPlaylists(
+            context(requests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))),
+            destinationProviderListIds = listOf("owned"),
+            songs = listOf(songA, songB, songC),
+        )
+
+        assertTrue(result.targets.single().outcome is AccountWriteOutcome.Succeeded)
+        assertEquals(1, requests.size)
+        val request = requests.single()
+        assertEquals("/cloudlist.service/v7/add_song", request.endpoint)
+        val addBody = body(request)
+        assertEquals(owned.providerListVersion, addBody["list_ver"].asInt)
+        assertEquals(owned.providerType, addBody["type"].asInt)
+        val data = addBody["data"].asJsonArray
+        assertEquals(listOf("b", "c"), data.map { it.asJsonObject["mixsongid"].asString })
+        assertEquals(listOf(-4.75, -3.75), data.map { it.asJsonObject["fsort"].asDouble })
+    }
+
+    @Test
+    fun multiTrackAdd_duplicateCanonicalInputWithDifferentProvenanceFailsBeforeAnyDestinationWrite() = runBlocking {
+        val ownedA = playlistRow("a-list", AccountPlaylistRelationship.Owned, null)
+        val ownedB = playlistRow("b-list", AccountPlaylistRelationship.Owned, null)
+        val songA = writeSong("a")
+        val songB = writeSong("b")
+        val reads = FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(
+                successLibrary(listOf(ownedA, ownedB), null),
+                successLibrary(listOf(ownedA, ownedB), null),
+            )),
+            membershipReads = ArrayDeque(listOf(
+                successMembership("a-list"),
+                successMembership("a-list",
+                    membership(songA.canonicalSong, "fa", providerFsort = -3.0),
+                    membership(songB.canonicalSong, "fb", providerFsort = -1.0),
+                ),
+                successMembership("b-list"),
+                successMembership("b-list",
+                    membership(songA.canonicalSong, "fa", providerFsort = -3.0),
+                    membership(songB.canonicalSong, "fb", providerFsort = -1.0),
+                ),
+            )),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+
+        val result = KugouAccountWriteRepository(reads).addTracksToOwnedPlaylists(
+            context(requests, ArrayDeque(listOf(
+                AuthenticatedResponse(200, successEnvelope()),
+                AuthenticatedResponse(200, successEnvelope()),
+            ))),
+            listOf("a-list", "b-list"),
+            listOf(
+                songA.copy(provenance = AccountWriteSongProvenance(source = "scene-x")),
+                songA.copy(provenance = AccountWriteSongProvenance(source = "scene-y")),
+                songB.copy(provenance = AccountWriteSongProvenance(source = "scene-x")),
+            ),
+        )
+
+        assertEquals(listOf("a-list", "b-list"), result.targets.map { it.providerListId })
+        assertEquals(0, requests.count { it.endpoint == "/cloudlist.service/v7/add_song" })
+        assertTrue(result.targets.all {
+            it.outcome == AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        })
+        assertEquals(0, reads.playlistReadCount)
+    }
+
+    @Test
+    fun multiTrackAdd_uniqueMissingSongsWithMixedScenesFailWithoutV7Write() = runBlocking {
+        val owned = playlistRow("owned", AccountPlaylistRelationship.Owned, null)
+        val songA = writeSong("a").copy(provenance = AccountWriteSongProvenance(source = "scene-x"))
+        val songB = writeSong("b").copy(provenance = AccountWriteSongProvenance(source = "scene-y"))
         val reads = FakeReadRepository(
             playlistReads = ArrayDeque(listOf(successLibrary(listOf(owned), null))),
             membershipReads = ArrayDeque(listOf(successMembership("owned"))),
         )
         val requests = mutableListOf<AuthenticatedRequest>()
+
         val result = KugouAccountWriteRepository(reads).addTracksToOwnedPlaylists(
             context(requests),
-            destinationProviderListIds = listOf("owned"),
-            songs = listOf(songA, songB),
+            listOf("owned"),
+            listOf(songA, songB),
         )
 
-        assertTrue(requests.isEmpty())
-        assertEquals(
-            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
-            result.targets.single().outcome,
-        )
+        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), result.targets.single().outcome)
+        assertEquals(0, requests.count { it.endpoint == "/cloudlist.service/v7/add_song" })
     }
 
     @Test
-    fun multiTrackAdd_allPreSatisfiedIsNoOp_butAnyMissingSongRemainsFailClosed() = runBlocking {
+    fun multiTrackAdd_allPreSatisfiedIsNoOp_butUnknownOrderNeverFallsBackToZero() = runBlocking {
         val owned = playlistRow("owned", AccountPlaylistRelationship.Owned, null)
         val songA = writeSong("a")
         val songB = writeSong("b")
@@ -274,28 +364,39 @@ class AccountWriteRepositoryTest {
         assertEquals(AccountWriteOutcome.NoOpAlreadySatisfied, already.targets.single().outcome)
         assertTrue(alreadyRequests.isEmpty())
 
-        val successReads = FakeReadRepository(
+        val unknownReads = FakeReadRepository(
             playlistReads = ArrayDeque(listOf(successLibrary(listOf(owned), null))),
-            membershipReads = ArrayDeque(listOf(successMembership("owned"))),
+            membershipReads = ArrayDeque(listOf(successMembershipEvidence(
+                providerListId = "owned",
+                providerTotalCount = 1,
+                rawRowCount = 0,
+                unresolvedRowCount = 0,
+            ))),
         )
-        val successRequests = mutableListOf<AuthenticatedRequest>()
-        val blocked = KugouAccountWriteRepository(successReads).addTracksToOwnedPlaylists(
-            context(successRequests),
+        val unknownRequests = mutableListOf<AuthenticatedRequest>()
+        val blocked = KugouAccountWriteRepository(unknownReads).addTracksToOwnedPlaylists(
+            context(unknownRequests),
             listOf("owned"),
             listOf(songA, songB),
         )
         assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), blocked.targets.single().outcome)
-        assertTrue(successRequests.isEmpty())
+        assertTrue(unknownRequests.isEmpty())
     }
 
     @Test
-    fun multiTrackAdd_preSatisfiedItemsDoNotCauseAWriteWhenAnotherSongNeedsUnknownFsort() = runBlocking {
+    fun multiTrackAdd_unresolvedOccurrenceThatCanHideMinimumFailsClosedWithoutWrite() = runBlocking {
         val owned = playlistRow("owned", AccountPlaylistRelationship.Owned, null)
         val songA = writeSong("a")
         val songB = writeSong("b")
         val reads = FakeReadRepository(
             playlistReads = ArrayDeque(listOf(successLibrary(listOf(owned), null))),
-            membershipReads = ArrayDeque(listOf(successMembership("owned", membership(songA.canonicalSong, "fa")))),
+            membershipReads = ArrayDeque(listOf(successMembershipEvidence(
+                providerListId = "owned",
+                providerTotalCount = 2,
+                rawRowCount = 2,
+                unresolvedRowCount = 1,
+                membership(songA.canonicalSong, "fa", providerFsort = -2.75),
+            ))),
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val result = KugouAccountWriteRepository(reads).addTracksToOwnedPlaylists(
@@ -306,6 +407,79 @@ class AccountWriteRepositoryTest {
 
         assertTrue(requests.isEmpty())
         assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), result.targets.single().outcome)
+    }
+
+    @Test
+    fun multiTrackAdd_nullExistingFsortFailsClosedWithoutWrite() = runBlocking {
+        val owned = playlistRow("owned", AccountPlaylistRelationship.Owned, null)
+        val existing = writeSong("existing")
+        val missing = writeSong("missing")
+        val reads = FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(successLibrary(listOf(owned), null))),
+            membershipReads = ArrayDeque(listOf(successMembership(
+                "owned",
+                membership(existing.canonicalSong, "fe", providerFsort = null),
+            ))),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+
+        val result = KugouAccountWriteRepository(reads).addTracksToOwnedPlaylists(
+            context(requests),
+            listOf("owned"),
+            listOf(existing, missing),
+        )
+
+        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), result.targets.single().outcome)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun multiTrackAdd_postReadDeterminesPartial() = runBlocking {
+        val owned = playlistRow("owned", AccountPlaylistRelationship.Owned, null)
+        val songA = writeSong("a")
+        val songB = writeSong("b")
+        val reads = FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(successLibrary(listOf(owned), null))),
+            membershipReads = ArrayDeque(listOf(
+                successMembership("owned"),
+                successMembership("owned", membership(songA.canonicalSong, "fa", providerFsort = -2.0)),
+            )),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+
+        val result = KugouAccountWriteRepository(reads).addTracksToOwnedPlaylists(
+            context(requests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))),
+            listOf("owned"),
+            listOf(songA, songB),
+        )
+
+        val outcome = result.targets.single().outcome as AccountWriteOutcome.Partial
+        assertEquals(setOf(songA.canonicalSong), outcome.satisfied)
+        assertEquals(setOf(songB.canonicalSong), outcome.unsatisfied)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun multiTrackAdd_ambiguousTransportReconcilesOnceAndNeverBlindRetries() = runBlocking {
+        val owned = playlistRow("owned", AccountPlaylistRelationship.Owned, null)
+        val target = writeSong("a")
+        val reads = FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(successLibrary(listOf(owned), null))),
+            membershipReads = ArrayDeque(listOf(
+                successMembership("owned"),
+                AccountReadResult.Failure(AccountReadFailure.Transport),
+            )),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+
+        val result = KugouAccountWriteRepository(reads).addTracksToOwnedPlaylists(
+            context(requests, throwsTransport = true),
+            listOf("owned"),
+            listOf(target),
+        )
+
+        assertEquals(AccountWriteOutcome.Ambiguous, result.targets.single().outcome)
+        assertEquals(1, requests.size)
     }
 
     @Test
@@ -345,7 +519,7 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
-    fun multiTargetAdd_isEvaluatedPerDestinationWithoutBlindWriteWhenFsortIsUnavailable() = runBlocking {
+    fun multiTargetAdd_isEvaluatedPerDestinationAndWritesOnlyMissingDestination() = runBlocking {
         val target = writeSong("a")
         val ownedA = playlistRow("a-list", AccountPlaylistRelationship.Owned, null)
         val ownedB = playlistRow("b-list", AccountPlaylistRelationship.Owned, null)
@@ -356,18 +530,21 @@ class AccountWriteRepositoryTest {
             )),
             membershipReads = ArrayDeque(listOf(
                 successMembership("a-list"),
+                successMembership("a-list", membership(target.canonicalSong, "fa", providerFsort = -1.0)),
                 successMembership("b-list", membership(target.canonicalSong, "fb")),
             )),
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val result = KugouAccountWriteRepository(reads).addTracksToOwnedPlaylists(
-            context(requests), listOf("a-list", "b-list"), listOf(target),
+            context(requests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))),
+            listOf("a-list", "b-list"),
+            listOf(target),
         )
 
         assertEquals(2, result.targets.size)
-        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), result.targets[0].outcome)
+        assertTrue(result.targets[0].outcome is AccountWriteOutcome.Succeeded)
         assertEquals(AccountWriteOutcome.NoOpAlreadySatisfied, result.targets[1].outcome)
-        assertTrue(requests.isEmpty())
+        assertEquals(1, requests.size)
     }
 
     private fun body(request: AuthenticatedRequest) = JsonParser.parseString(requireNotNull(request.body)).asJsonObject
@@ -447,8 +624,26 @@ class AccountWriteRepositoryTest {
     private fun successMembership(providerListId: String, vararg items: AccountPlaylistTrackMembership) =
         AccountReadResult.Success(AccountPlaylistTrackSnapshot(providerListId, items.size, items.size, 0, items.toList()))
 
-    private fun membership(song: RemoteCatalogRef, fileId: String?) =
-        AccountPlaylistTrackMembership(song, fileId, null, null, 0)
+    private fun successMembershipEvidence(
+        providerListId: String,
+        providerTotalCount: Int,
+        rawRowCount: Int,
+        unresolvedRowCount: Int,
+        vararg items: AccountPlaylistTrackMembership,
+    ) = AccountReadResult.Success(AccountPlaylistTrackSnapshot(
+        providerListId = providerListId,
+        providerTotalCount = providerTotalCount,
+        rawRowCount = rawRowCount,
+        unresolvedRowCount = unresolvedRowCount,
+        items = items.toList(),
+    ))
+
+    private fun membership(
+        song: RemoteCatalogRef,
+        fileId: String?,
+        providerFsort: Double? = null,
+        providerPosition: Int = 0,
+    ) = AccountPlaylistTrackMembership(song, fileId, providerFsort, null, providerPosition)
 
     private class FakeReadRepository(
         val playlistReads: ArrayDeque<AccountReadResult<AccountLibrarySnapshot>> = ArrayDeque(),
