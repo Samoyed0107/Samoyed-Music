@@ -44,6 +44,7 @@ class RemotePlaybackSourceStateMachineTest {
             assertEquals(RemoteCatalogRef.parseCanonicalId(entry.song.id), request.catalogRef)
             assertEquals(entry.song.hash, request.fileHash)
             assertEquals(entry.song.playbackAccess, request.playbackAccess)
+            assertEquals(entry.song.providerAlbumId, request.albumId)
             assertEquals(AudioQuality.Standard, request.requestedQuality)
             assertEquals(RemotePlaybackSourceState.Resolving(1L), harness.owner.stateFor(entry.occurrenceId))
         }
@@ -764,6 +765,7 @@ class RemotePlaybackSourceStateMachineTest {
             durationMs = 10_000L,
             quality = AudioQuality.Standard,
             playbackAccess = access,
+            providerAlbumId = "album-$nativeId",
         )
     }
 

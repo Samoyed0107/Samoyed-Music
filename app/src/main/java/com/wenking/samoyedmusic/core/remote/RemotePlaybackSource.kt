@@ -9,6 +9,7 @@ data class RemotePlaybackSourceRequest(
     val fileHash: String?,
     val playbackAccess: PlaybackAccess,
     val requestedQuality: AudioQuality? = null,
+    val albumId: String? = null,
 )
 
 data class RemotePlayableSource(

@@ -1,9 +1,16 @@
 package com.wenking.samoyedmusic.data.remote.kugou.auth
 
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_SOURCE_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestSigner
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSourceKeySigner
 import com.wenking.samoyedmusic.data.remote.kugou.KugouTrackerBehavior
-import com.wenking.samoyedmusic.data.remote.kugou.buildKugouTrackerSourceRequest
+import com.wenking.samoyedmusic.data.remote.kugou.kugouAndroidHeaders
 import com.wenking.samoyedmusic.data.remote.kugou.kugouAudioQuality
 import com.wenking.samoyedmusic.data.remote.kugou.toKugouQuality
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
@@ -12,19 +19,49 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
 import com.wenking.samoyedmusic.feature.account.auth.ProviderSessionInvalidation
 import com.wenking.samoyedmusic.feature.account.auth.ProviderSessionInvalidationResult
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
 
 internal val KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE = AuthenticatedRequestPurpose("tracker-source")
+internal const val KUGOU_TRACKER_USER_VERIFY_ENDPOINT = "/v1/user_verify"
+internal const val KUGOU_TRACKER_AUTHORIZATION_ENDPOINT = "/v1/authorization"
 internal const val KUGOU_TRACKER_SOURCE_ENDPOINT = "/v5/url"
+private const val KUGOU_TRACKER_AUTH_CLIENT_VERSION = "11561"
+private const val KUGOU_TRACKER_MODULE_ID = "51"
+
+internal fun kugouTrackerUserVerifyRequest(): AuthenticatedRequest = AuthenticatedRequest(
+    purpose = KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE,
+    endpoint = KUGOU_TRACKER_USER_VERIFY_ENDPOINT,
+)
+
+internal fun kugouTrackerAuthorizationRequest(
+    albumAudioId: String,
+    fileHash: String,
+    userAuthorization: String,
+): AuthenticatedRequest = AuthenticatedRequest(
+    purpose = KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE,
+    endpoint = KUGOU_TRACKER_AUTHORIZATION_ENDPOINT,
+    query = linkedMapOf(
+        "authorization" to userAuthorization,
+        "album_audio_id" to albumAudioId,
+        "hash" to fileHash.trim().lowercase(),
+    ),
+)
 
 internal fun kugouAuthenticatedTrackerRequest(
+    albumAudioId: String,
+    albumId: String?,
     fileHash: String,
     requestedQuality: AudioQuality?,
     behavior: KugouTrackerBehavior,
+    trackAuthorization: String,
+    openTime: String,
 ): AuthenticatedRequest {
     val normalizedHash = fileHash.trim().lowercase().takeIf(String::isNotEmpty)
         ?: throw IllegalArgumentException("Authenticated tracker FileHash must be nonblank.")
@@ -37,11 +74,15 @@ internal fun kugouAuthenticatedTrackerRequest(
         purpose = KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE,
         endpoint = KUGOU_TRACKER_SOURCE_ENDPOINT,
         method = "GET",
-        query = linkedMapOf(
-            "hash" to normalizedHash,
-            "quality" to quality,
-            "behavior" to behavior.wireValue,
-        ),
+        query = linkedMapOf<String, String>().apply {
+            put("album_audio_id", albumAudioId)
+            albumId?.let { put("album_id", it) }
+            put("hash", normalizedHash)
+            put("quality", quality)
+            put("behavior", behavior.wireValue)
+            put("auth", trackAuthorization)
+            put("open_time", openTime)
+        },
     )
 }
 
@@ -55,9 +96,7 @@ internal class KugouTrackerAuthenticatedPolicy(
     ): KugouPreparedAuthenticatedRequest {
         if (request.purpose != KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE) rejectTracker("Tracker purpose mismatch.")
         if (request.method != "GET") rejectTracker("Tracker accepts only GET.")
-        if (request.endpoint != KUGOU_TRACKER_SOURCE_ENDPOINT) rejectTracker("Tracker endpoint mismatch.")
         if (request.body != null || request.binaryBody != null) rejectTracker("Tracker request body is forbidden.")
-        if (request.query.keys != TRACKER_LOGICAL_KEYS) rejectTracker("Tracker logical query keys mismatch.")
         if (credential.accountIdentity.provider != AccountProvider.KUGOU) rejectTracker("Tracker requires Kugou credentials.")
 
         val userId = credential.accountIdentity.nativeUserId.trim().takeIf(String::isNotEmpty)
@@ -66,8 +105,54 @@ internal class KugouTrackerAuthenticatedPolicy(
             ?: rejectTracker("Tracker token is unavailable.")
         val dfid = device.dfid?.trim()?.takeIf(String::isNotEmpty)
             ?: rejectTracker("Tracker authenticated device dfid is unavailable.")
-        val hash = request.query.getValue("hash").trim().lowercase()
-        if (!TRACKER_HASH.matches(hash)) rejectTracker("Tracker FileHash is malformed.")
+        val context = KugouAnonymousContext(
+            mid = device.mid,
+            uuid = device.uuid,
+            dfid = dfid,
+            userId = userId,
+        )
+        val prepared = when (request.endpoint) {
+            KUGOU_TRACKER_USER_VERIFY_ENDPOINT -> {
+                if (request.query.isNotEmpty()) rejectTracker("Tracker user verification query mismatch.")
+                buildGrantRequest(context, token, request.endpoint, KUGOU_CLIENT_VERSION, emptyMap())
+            }
+            KUGOU_TRACKER_AUTHORIZATION_ENDPOINT -> {
+                if (request.query.keys != AUTHORIZATION_LOGICAL_KEYS) {
+                    rejectTracker("Tracker authorization query mismatch.")
+                }
+                val albumAudioId = requirePositiveId(request.query.getValue("album_audio_id"), "album audio")
+                val hash = requireHash(request.query.getValue("hash"))
+                val authorization = request.query.getValue("authorization").takeIf(String::isNotBlank)
+                    ?: rejectTracker("Tracker user authorization is unavailable.")
+                buildGrantRequest(
+                    context,
+                    token,
+                    request.endpoint,
+                    KUGOU_TRACKER_AUTH_CLIENT_VERSION,
+                    linkedMapOf(
+                        "authorization" to authorization,
+                        "album_audio_id" to albumAudioId,
+                        "hash" to hash,
+                    ),
+                )
+            }
+            KUGOU_TRACKER_SOURCE_ENDPOINT -> prepareFinalSource(request, context, token)
+            else -> rejectTracker("Tracker endpoint mismatch.")
+        }
+        return KugouPreparedAuthenticatedRequest(prepared)
+    }
+
+    private fun prepareFinalSource(
+        request: AuthenticatedRequest,
+        context: KugouAnonymousContext,
+        token: String,
+    ): Request {
+        if (request.query.keys !in TRACKER_FINAL_LOGICAL_KEY_SETS) {
+            rejectTracker("Tracker final logical query mismatch.")
+        }
+        val albumAudioId = requirePositiveId(request.query.getValue("album_audio_id"), "album audio")
+        val albumId = request.query["album_id"]?.let { requirePositiveId(it, "album") }
+        val hash = requireHash(request.query.getValue("hash"))
         val quality = kugouAudioQuality(request.query.getValue("quality"))
             ?: rejectTracker("Tracker quality is unsupported.")
         val behavior = when (request.query.getValue("behavior")) {
@@ -75,23 +160,89 @@ internal class KugouTrackerAuthenticatedPolicy(
             KugouTrackerBehavior.Download.wireValue -> KugouTrackerBehavior.Download
             else -> rejectTracker("Tracker behavior is unsupported.")
         }
+        val trackAuthorization = request.query.getValue("auth").takeIf(String::isNotBlank)
+            ?: rejectTracker("Tracker per-track authorization is unavailable.")
+        val openTime = request.query.getValue("open_time").takeIf { it.isNotBlank() && it != "0" }
+            ?: rejectTracker("Tracker open time is unavailable.")
+        return buildAuthenticatedSourceRequest(
+            context = context,
+            token = token,
+            albumAudioId = albumAudioId,
+            albumId = albumId,
+            fileHash = hash,
+            requestedQuality = quality,
+            behavior = behavior,
+            trackAuthorization = trackAuthorization,
+            openTime = openTime,
+        )
+    }
 
-        val context = KugouAnonymousContext(
-            mid = device.mid,
-            uuid = device.uuid,
-            dfid = dfid,
-            userId = userId,
-        )
-        return KugouPreparedAuthenticatedRequest(
-            request = buildKugouTrackerSourceRequest(
-                context = context,
-                token = token,
-                fileHash = hash,
-                requestedQuality = quality,
-                behavior = behavior,
-                clockSeconds = clockSeconds,
-            ),
-        )
+    private fun buildGrantRequest(
+        context: KugouAnonymousContext,
+        token: String,
+        endpoint: String,
+        clientVersion: String,
+        extras: Map<String, String>,
+    ): Request {
+        val clientTime = clockSeconds().toString()
+        val parameters = authenticatedCommonParameters(context, token, clientVersion, clientTime).apply {
+            putAll(extras)
+        }
+        parameters["signature"] = KugouRequestSigner.sign(parameters)
+        val url = "https://trackercdngz.kugou.com$endpoint".toHttpUrl().newBuilder()
+            .apply { parameters.forEach { (key, value) -> addQueryParameter(key, value) } }
+            .build()
+        return Request.Builder().url(url).get().kugouAndroidHeaders(context = context, clientTime = clientTime).build()
+    }
+
+    private fun buildAuthenticatedSourceRequest(
+        context: KugouAnonymousContext,
+        token: String,
+        albumAudioId: String,
+        albumId: String?,
+        fileHash: String,
+        requestedQuality: AudioQuality,
+        behavior: KugouTrackerBehavior,
+        trackAuthorization: String,
+        openTime: String,
+    ): Request {
+        val clientTime = clockSeconds().toString()
+        val parameters = authenticatedCommonParameters(
+            context,
+            token,
+            KUGOU_TRACKER_AUTH_CLIENT_VERSION,
+            clientTime,
+        ).apply {
+            albumId?.let { put("album_id", it) }
+            put("area_code", "1")
+            put("module", "")
+            put("hash", fileHash)
+            put("need_m", "0")
+            put("ssa_flag", "is_fromtrack")
+            put("version", KUGOU_SOURCE_CLIENT_VERSION)
+            put("open_time", openTime)
+            put("ptype", "0")
+            put("need_ogg", "1")
+            put("page_id", "151369488")
+            put("auth", trackAuthorization)
+            put("mtype", "0")
+            put("quality", requireNotNull(requestedQuality.toKugouQuality()))
+            put("album_audio_id", albumAudioId)
+            put("behavior", behavior.wireValue)
+            put("pid", "2")
+            put("cmd", "26")
+            put("ppage_id", "463467626,350369493,788954147")
+            put("pidversion", "3001")
+            put("cdnBackup", "1")
+        }
+        parameters["key"] = KugouSourceKeySigner.sign(fileHash, context.mid, KUGOU_APP_ID, context.userId)
+        parameters["signature"] = KugouRequestSigner.sign(parameters)
+        val url = "https://gateway.kugou.com/v5/url".toHttpUrl().newBuilder()
+            .apply { parameters.forEach { (key, value) -> addQueryParameter(key, value) } }
+            .build()
+        return Request.Builder().url(url).get()
+            .kugouAndroidHeaders("trackercdn.kugou.com", context, clientTime)
+            .build()
     }
 }
 
@@ -114,10 +265,15 @@ internal sealed interface KugouAuthenticatedTrackerDataResult<out T> {
     data class Failure(val failure: KugouAuthenticatedTrackerFailure) : KugouAuthenticatedTrackerDataResult<Nothing>
 }
 
+internal enum class TrackerDispatchStage { USER_VERIFY, TRACK_AUTHORIZATION, FINAL_SOURCE }
+
 internal class KugouAuthenticatedTrackerClient(
     private val runtime: ProductionAuthRuntime,
+    private val beforeStageDispatch: (TrackerDispatchStage) -> Unit = {},
 ) {
     suspend fun fetch(
+        albumAudioId: String,
+        albumId: String?,
         fileHash: String,
         requestedQuality: AudioQuality?,
         behavior: KugouTrackerBehavior,
@@ -137,36 +293,171 @@ internal class KugouAuthenticatedTrackerClient(
                     KugouAuthenticatedTrackerFailure.TransientAuthFailure(availability.error),
                 )
         }
-        val response = context.executor.execute(
-            kugouAuthenticatedTrackerRequest(fileHash, requestedQuality, behavior),
+        val normalizedAlbumAudioId = albumAudioId.trim().takeIf { POSITIVE_ID.matches(it) }
+            ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+        val normalizedAlbumId = albumId?.trim()?.takeIf { POSITIVE_ID.matches(it) }
+            ?: if (albumId == null) null else {
+                return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+            }
+        val normalizedHash = fileHash.trim().lowercase().takeIf { TRACKER_HASH.matches(it) }
+            ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+
+        val userVerify = executeCurrent(context, kugouTrackerUserVerifyRequest(), TrackerDispatchStage.USER_VERIFY)
+        val userVerifyBody = when (userVerify) {
+            is KugouAuthenticatedTrackerDataResult.Failure -> return userVerify
+            is KugouAuthenticatedTrackerDataResult.Success -> userVerify.value
+        }
+        val userAuthorization = parseUserAuthorization(
+            userVerifyBody,
+            context.accountIdentity.nativeUserId,
+        ) ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+
+        val authorization = executeCurrent(
+            context,
+            kugouTrackerAuthorizationRequest(normalizedAlbumAudioId, normalizedHash, userAuthorization),
+            TrackerDispatchStage.TRACK_AUTHORIZATION,
         )
+        val authorizationBody = when (authorization) {
+            is KugouAuthenticatedTrackerDataResult.Failure -> return authorization
+            is KugouAuthenticatedTrackerDataResult.Success -> authorization.value
+        }
+        val trackGrant = parseTrackAuthorization(
+            authorizationBody,
+            normalizedAlbumAudioId,
+            normalizedHash,
+            context.accountIdentity.nativeUserId,
+        ) ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+
+        return executeCurrent(
+            context,
+            kugouAuthenticatedTrackerRequest(
+                albumAudioId = normalizedAlbumAudioId,
+                albumId = normalizedAlbumId,
+                fileHash = normalizedHash,
+                requestedQuality = requestedQuality,
+                behavior = behavior,
+                trackAuthorization = trackGrant.authorization,
+                openTime = trackGrant.openTime,
+            ),
+            TrackerDispatchStage.FINAL_SOURCE,
+        )
+    }
+
+    private suspend fun executeCurrent(
+        context: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
+        request: AuthenticatedRequest,
+        stage: TrackerDispatchStage,
+    ): KugouAuthenticatedTrackerDataResult<String> {
+        beforeStageDispatch(stage)
         if (!runtime.isCurrent(context)) {
             return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession)
         }
-        val failure = when (response.statusCode) {
-            in 200..299 -> null
-            AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS -> KugouAuthenticatedTrackerFailure.StaleSession
-            401 -> when (runtime.invalidateProviderSessionIfCurrent(context, ProviderSessionInvalidation.Revoked)) {
-                ProviderSessionInvalidationResult.Stale -> KugouAuthenticatedTrackerFailure.StaleSession
-                ProviderSessionInvalidationResult.Invalidated ->
-                    KugouAuthenticatedTrackerFailure.ReAuthRequired(AuthFailure.InvalidCredentials)
-            }
-            403 -> KugouAuthenticatedTrackerFailure.AccessDenied
-            404 -> KugouAuthenticatedTrackerFailure.SourceMissing
-            429 -> KugouAuthenticatedTrackerFailure.RateLimited
-            599 -> KugouAuthenticatedTrackerFailure.Transport
-            400, 501 -> KugouAuthenticatedTrackerFailure.InvalidResponse
-            else -> KugouAuthenticatedTrackerFailure.ProviderFailure(response.statusCode)
+        val response = context.executor.execute(request)
+        if (!runtime.isCurrent(context)) {
+            return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession)
         }
+        val failure = responseFailure(response, context)
         return if (failure == null) {
             KugouAuthenticatedTrackerDataResult.Success(response.body)
         } else {
             KugouAuthenticatedTrackerDataResult.Failure(failure)
         }
     }
+
+    private fun responseFailure(
+        response: AuthenticatedResponse,
+        context: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
+    ): KugouAuthenticatedTrackerFailure? = when (response.statusCode) {
+        in 200..299 -> null
+        AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS -> KugouAuthenticatedTrackerFailure.StaleSession
+        401 -> when (runtime.invalidateProviderSessionIfCurrent(context, ProviderSessionInvalidation.Revoked)) {
+            ProviderSessionInvalidationResult.Stale -> KugouAuthenticatedTrackerFailure.StaleSession
+            ProviderSessionInvalidationResult.Invalidated ->
+                KugouAuthenticatedTrackerFailure.ReAuthRequired(AuthFailure.InvalidCredentials)
+        }
+        403 -> KugouAuthenticatedTrackerFailure.AccessDenied
+        404 -> KugouAuthenticatedTrackerFailure.SourceMissing
+        429 -> KugouAuthenticatedTrackerFailure.RateLimited
+        599 -> KugouAuthenticatedTrackerFailure.Transport
+        400, 501 -> KugouAuthenticatedTrackerFailure.InvalidResponse
+        else -> KugouAuthenticatedTrackerFailure.ProviderFailure(response.statusCode)
+    }
 }
 
 private fun rejectTracker(message: String): Nothing = throw UnacceptedAuthProviderWireException(message)
 
-private val TRACKER_LOGICAL_KEYS = setOf("hash", "quality", "behavior")
+private data class TrackGrant(val authorization: String, val openTime: String)
+
+private fun parseUserAuthorization(body: String, expectedUserId: String): String? {
+    val data = parseGrantData(body) ?: return null
+    if (!grantIdentityMatches(data, expectedUserId)) return null
+    return data.text("auth")?.takeIf(String::isNotBlank)
+}
+
+private fun parseTrackAuthorization(
+    body: String,
+    expectedAlbumAudioId: String,
+    expectedHash: String,
+    expectedUserId: String,
+): TrackGrant? {
+    val data = parseGrantData(body) ?: return null
+    if (!grantIdentityMatches(data, expectedUserId)) return null
+    data.text("album_audio_id")?.let { if (it != expectedAlbumAudioId) return null }
+    data.text("hash")?.let { if (!it.equals(expectedHash, ignoreCase = true)) return null }
+    val authorization = data.text("auth")?.takeIf(String::isNotBlank) ?: return null
+    val openTime = data.text("open_time")?.takeIf { it.isNotBlank() && it != "0" } ?: return null
+    return TrackGrant(authorization, openTime)
+}
+
+private fun parseGrantData(body: String): JsonObject? {
+    return try {
+        val envelope = JsonParser.parseString(body).takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        if (envelope.text("status") != "1") return null
+        val error = envelope.text("error_code") ?: envelope.text("errcode") ?: "0"
+        if (error != "0") return null
+        envelope.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+    } catch (_: RuntimeException) {
+        null
+    }
+}
+
+private fun grantIdentityMatches(data: JsonObject, expectedUserId: String): Boolean {
+    data.text("userid")?.let { if (it != expectedUserId.trim()) return false }
+    data.text("module_id")?.let { if (it != KUGOU_TRACKER_MODULE_ID) return false }
+    return true
+}
+
+private fun JsonObject.text(name: String): String? = try {
+    get(name)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)
+} catch (_: RuntimeException) {
+    null
+}
+
+private fun authenticatedCommonParameters(
+    context: KugouAnonymousContext,
+    token: String,
+    clientVersion: String,
+    clientTime: String,
+): LinkedHashMap<String, String> = linkedMapOf(
+    "appid" to KUGOU_APP_ID,
+    "clientver" to clientVersion,
+    "clienttime" to clientTime,
+    "dfid" to context.dfid,
+    "mid" to context.mid,
+    "uuid" to context.uuid,
+    "userid" to context.userId,
+    "token" to token,
+    "module_id" to KUGOU_TRACKER_MODULE_ID,
+)
+
+private fun requireHash(value: String): String = value.trim().lowercase().takeIf(TRACKER_HASH::matches)
+    ?: rejectTracker("Tracker FileHash is malformed.")
+
+private fun requirePositiveId(value: String, label: String): String = value.trim().takeIf(POSITIVE_ID::matches)
+    ?: rejectTracker("Tracker $label identity is malformed.")
+
+private val AUTHORIZATION_LOGICAL_KEYS = setOf("authorization", "album_audio_id", "hash")
+private val TRACKER_FINAL_REQUIRED_KEYS = setOf("album_audio_id", "hash", "quality", "behavior", "auth", "open_time")
+private val TRACKER_FINAL_LOGICAL_KEY_SETS = setOf(TRACKER_FINAL_REQUIRED_KEYS, TRACKER_FINAL_REQUIRED_KEYS + "album_id")
 private val TRACKER_HASH = Regex("[0-9a-f]{32}")
+private val POSITIVE_ID = Regex("[1-9][0-9]*")

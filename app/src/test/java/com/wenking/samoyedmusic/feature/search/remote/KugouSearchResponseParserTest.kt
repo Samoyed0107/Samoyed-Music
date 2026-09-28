@@ -27,6 +27,7 @@ class KugouSearchResponseParserTest {
         assertEquals("晴天", first.song.title)
         assertEquals("周杰伦", first.song.artist)
         assertEquals("叶惠美", first.song.album)
+        assertEquals("966846", first.song.providerAlbumId)
         assertEquals(269_000L, first.song.durationMs)
         assertEquals("https://imge.kugou.com/stdmusic/400/cover.jpg", first.song.artworkUrl)
         assertEquals(AudioQuality.SuperQuality, first.song.quality)
@@ -79,6 +80,19 @@ class KugouSearchResponseParserTest {
 
         assertEquals(AudioQuality.Standard, song.song.quality)
         assertNull(song.qualityLabel)
+    }
+
+    @Test
+    fun absentOrZeroAlbumId_remainsUnavailablePlaybackMetadata() {
+        val absent = parser.parse(singleSongFixture().replace("\"AlbumID\":\"966846\",", ""))
+            as RemoteDataResult.Success<SearchSongResults>
+        val zero = parser.parse(singleSongFixture().replace("\"AlbumID\":\"966846\"", "\"AlbumID\":\"0\""))
+            as RemoteDataResult.Success<SearchSongResults>
+
+        assertNull(absent.value.songs.single().song.providerAlbumId)
+        assertNull(zero.value.songs.single().song.providerAlbumId)
+        assertTrue(absent.value.songs.single().song.playbackAccess is PlaybackAccess.Unresolved)
+        assertTrue(zero.value.songs.single().song.playbackAccess is PlaybackAccess.Unresolved)
     }
 
     @Test

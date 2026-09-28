@@ -7,6 +7,10 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouTrackerBehavior
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_AUTHORIZATION_ENDPOINT
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_SOURCE_ENDPOINT
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_USER_VERIFY_ENDPOINT
+import com.wenking.samoyedmusic.data.remote.kugou.auth.TrackerDispatchStage
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -528,13 +532,13 @@ class AuthDomainContractTest {
     }
 
     @Test
-    fun logout_cancelsActiveAuthTransportWork() {
+    fun logout_doesNotCancelUnrelatedTransportWork() {
         val gateway = CancelRecordingGateway()
         val controller = productionController(MemoryCredentialStore(), gateway)
 
         controller.logout()
 
-        assertEquals(1, gateway.cancelCalls)
+        assertEquals(0, gateway.cancelCalls)
         assertSame(ProductionAuthState.LoggedOut, controller.state)
     }
 
@@ -856,6 +860,8 @@ class AuthDomainContractTest {
 
         val pending = async(start = CoroutineStart.UNDISPATCHED) {
             client.fetch(
+                albumAudioId = "32100650",
+                albumId = null,
                 fileHash = "e255c7511aed08294d531664b0be6805",
                 requestedQuality = AudioQuality.Standard,
                 behavior = KugouTrackerBehavior.Play,
@@ -898,6 +904,8 @@ class AuthDomainContractTest {
         advanceUntilIdle()
 
         val result = KugouAuthenticatedTrackerClient(runtime).fetch(
+            albumAudioId = "32100650",
+            albumId = null,
             fileHash = "e255c7511aed08294d531664b0be6805",
             requestedQuality = AudioQuality.Standard,
             behavior = KugouTrackerBehavior.Play,
@@ -912,6 +920,380 @@ class AuthDomainContractTest {
         assertTrue(runtime.state.value is ProductionAuthState.ReAuthRequired)
         assertNull(store.load())
         assertNull(runtime.authenticatedRequestContext)
+    }
+
+    @Test
+    fun authenticatedTracker_runsUserGrantTrackGrantAndFinalSourceInOrder() = runTest {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "user-42")
+        val credential = AccountCredentialEnvelope(identity, token = "synthetic-token", credentialVersion = 1)
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val gateway = object : FakeGatewayBase(), SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+                requests += request
+                when (request.endpoint) {
+                    KUGOU_TRACKER_USER_VERIFY_ENDPOINT -> AuthenticatedResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"auth":"user-grant","userid":"user-42","module_id":51}}""",
+                    )
+                    KUGOU_TRACKER_AUTHORIZATION_ENDPOINT -> AuthenticatedResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"auth":"track-grant","open_time":1700000000,"album_audio_id":32100650,"hash":"e255c7511aed08294d531664b0be6805"}}""",
+                    )
+                    else -> AuthenticatedResponse(200, "final-source-body")
+                }
+            }
+        }
+        val runtime = ProductionAuthRuntime(productionController(MemoryCredentialStore(credential), gateway), this)
+        advanceUntilIdle()
+
+        val result = KugouAuthenticatedTrackerClient(runtime).fetch(
+            albumAudioId = "32100650",
+            albumId = "966846",
+            fileHash = "e255c7511aed08294d531664b0be6805",
+            requestedQuality = AudioQuality.Standard,
+            behavior = KugouTrackerBehavior.Play,
+        )
+
+        assertEquals(KugouAuthenticatedTrackerDataResult.Success("final-source-body"), result)
+        assertEquals(
+            listOf(
+                KUGOU_TRACKER_USER_VERIFY_ENDPOINT,
+                KUGOU_TRACKER_AUTHORIZATION_ENDPOINT,
+                KUGOU_TRACKER_SOURCE_ENDPOINT,
+            ),
+            requests.map { it.endpoint },
+        )
+        assertEquals("32100650", requests[1].query["album_audio_id"])
+        assertEquals("32100650", requests[2].query["album_audio_id"])
+        assertEquals("966846", requests[2].query["album_id"])
+        assertEquals("track-grant", requests[2].query["auth"])
+        assertEquals("1700000000", requests[2].query["open_time"])
+    }
+
+    @Test
+    fun authenticatedTracker_accountSwitchBeforeAuthorizationDispatch_doesNotSendStaleUserGrant() = runTest {
+        val originalCredential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-a"),
+            token = "token-a",
+            credentialVersion = 1,
+        )
+        val store = MemoryCredentialStore(originalCredential)
+        var authorizationCalls = 0
+        lateinit var runtime: ProductionAuthRuntime
+        val switched = AtomicBoolean(false)
+        val gateway = object : FakeGatewayBase(), SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+
+            override suspend fun loginBySms(
+                phone: MainlandChinaPhone,
+                verificationCode: String,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(
+                AccountCredentialEnvelope(
+                    AccountIdentity(AccountProvider.KUGOU, "user-b"),
+                    token = "token-b",
+                    credentialVersion = 2,
+                ),
+            )
+
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+                when (request.endpoint) {
+                    KUGOU_TRACKER_USER_VERIFY_ENDPOINT -> AuthenticatedResponse(
+                        200,
+                        """{"status":1,"data":{"auth":"user-grant","userid":"user-a","module_id":51}}""",
+                    )
+                    KUGOU_TRACKER_AUTHORIZATION_ENDPOINT -> {
+                        authorizationCalls += 1
+                        AuthenticatedResponse(
+                            200,
+                            """{"status":1,"data":{"auth":"track-grant","open_time":1700000000}}""",
+                        )
+                    }
+                    else -> AuthenticatedResponse(200, "unexpected-final-source")
+                }
+            }
+        }
+        runtime = ProductionAuthRuntime(productionController(store, gateway), this)
+        advanceUntilIdle()
+        val first = requireNotNull(runtime.authenticatedRequestContext)
+        val phone = requireNotNull(MainlandChinaPhone.parse("13800138000"))
+        val client = KugouAuthenticatedTrackerClient(
+            runtime = runtime,
+            beforeStageDispatch = { stage ->
+                if (stage == TrackerDispatchStage.TRACK_AUTHORIZATION && switched.compareAndSet(false, true)) {
+                    val login = runBlocking { runtime.loginOperations.loginBySms(phone, "222222") }
+                    assertTrue(login is AuthGatewayResult.Success)
+                }
+            },
+        )
+
+        val result = client.fetch(
+            albumAudioId = "32100650",
+            albumId = null,
+            fileHash = "e255c7511aed08294d531664b0be6805",
+            requestedQuality = AudioQuality.Standard,
+            behavior = KugouTrackerBehavior.Play,
+        )
+
+        assertEquals(
+            KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession),
+            result,
+        )
+        assertEquals(0, authorizationCalls)
+        val current = runtime.state.value as ProductionAuthState.LoggedIn
+        assertEquals("user-b", current.context.accountIdentity.nativeUserId)
+        assertTrue(current.context.sessionGeneration.value > first.sessionGeneration.value)
+        assertEquals("token-b", store.load()?.token)
+        assertTrue(runtime.isCurrent(current.context))
+    }
+
+    @Test
+    fun authenticatedTracker_sameAccountNewGenerationBeforeFinalDispatch_doesNotSendStaleTrackGrant() = runTest {
+        val originalCredential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-a"),
+            token = "token-1",
+            credentialVersion = 1,
+        )
+        val store = MemoryCredentialStore(originalCredential)
+        var authorizationCalls = 0
+        var finalCalls = 0
+        lateinit var runtime: ProductionAuthRuntime
+        val relogged = AtomicBoolean(false)
+        val gateway = object : FakeGatewayBase(), SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+
+            override suspend fun loginBySms(
+                phone: MainlandChinaPhone,
+                verificationCode: String,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(
+                AccountCredentialEnvelope(
+                    AccountIdentity(AccountProvider.KUGOU, "user-a"),
+                    token = "token-2",
+                    credentialVersion = 2,
+                ),
+            )
+
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+                when (request.endpoint) {
+                    KUGOU_TRACKER_USER_VERIFY_ENDPOINT -> AuthenticatedResponse(
+                        200,
+                        """{"status":1,"data":{"auth":"user-grant","userid":"user-a","module_id":51}}""",
+                    )
+                    KUGOU_TRACKER_AUTHORIZATION_ENDPOINT -> {
+                        authorizationCalls += 1
+                        AuthenticatedResponse(
+                            200,
+                            """{"status":1,"data":{"auth":"track-grant","open_time":1700000000,"album_audio_id":32100650,"hash":"e255c7511aed08294d531664b0be6805"}}""",
+                        )
+                    }
+                    else -> {
+                        finalCalls += 1
+                        AuthenticatedResponse(200, "unexpected-final-source")
+                    }
+                }
+            }
+        }
+        runtime = ProductionAuthRuntime(productionController(store, gateway), this)
+        advanceUntilIdle()
+        val first = requireNotNull(runtime.authenticatedRequestContext)
+        val phone = requireNotNull(MainlandChinaPhone.parse("13800138000"))
+        val client = KugouAuthenticatedTrackerClient(
+            runtime = runtime,
+            beforeStageDispatch = { stage ->
+                if (stage == TrackerDispatchStage.FINAL_SOURCE && relogged.compareAndSet(false, true)) {
+                    val login = runBlocking { runtime.loginOperations.loginBySms(phone, "222222") }
+                    assertTrue(login is AuthGatewayResult.Success)
+                }
+            },
+        )
+
+        val result = client.fetch(
+            albumAudioId = "32100650",
+            albumId = null,
+            fileHash = "e255c7511aed08294d531664b0be6805",
+            requestedQuality = AudioQuality.Standard,
+            behavior = KugouTrackerBehavior.Play,
+        )
+
+        assertEquals(
+            KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession),
+            result,
+        )
+        assertEquals(1, authorizationCalls)
+        assertEquals(0, finalCalls)
+        val current = runtime.state.value as ProductionAuthState.LoggedIn
+        assertEquals("user-a", current.context.accountIdentity.nativeUserId)
+        assertTrue(current.context.sessionGeneration.value > first.sessionGeneration.value)
+        assertEquals("token-2", store.load()?.token)
+        assertTrue(runtime.isCurrent(current.context))
+    }
+
+    @Test
+    fun authenticatedTracker_zeroAndMalformedAlbumAudioIdFailBeforeNetworkDispatch() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "synthetic-token",
+            credentialVersion = 1,
+        )
+        var networkCalls = 0
+        val gateway = object : FakeGatewayBase(), SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor {
+                networkCalls += 1
+                AuthenticatedResponse(200, "must-not-be-dispatched")
+            }
+        }
+        val runtime = ProductionAuthRuntime(productionController(MemoryCredentialStore(credential), gateway), this)
+        advanceUntilIdle()
+        val client = KugouAuthenticatedTrackerClient(runtime)
+
+        listOf("0", "-1", "not-an-id").forEach { albumAudioId ->
+            val result = client.fetch(
+                albumAudioId = albumAudioId,
+                albumId = null,
+                fileHash = "e255c7511aed08294d531664b0be6805",
+                requestedQuality = AudioQuality.Standard,
+                behavior = KugouTrackerBehavior.Play,
+            )
+            assertEquals(
+                KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse),
+                result,
+            )
+        }
+        assertEquals(0, networkCalls)
+    }
+
+    @Test
+    fun authenticatedTracker_malformedTrackGrantFailsClosedBeforeFinalRequest() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "synthetic-token",
+            credentialVersion = 1,
+        )
+        var calls = 0
+        val gateway = object : FakeGatewayBase(), SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor {
+                calls += 1
+                if (calls == 1) {
+                    AuthenticatedResponse(200, """{"status":1,"data":{"auth":"user-grant"}}""")
+                } else {
+                    AuthenticatedResponse(200, """{"status":1,"data":{"auth":"track-grant","open_time":0}}""")
+                }
+            }
+        }
+        val runtime = ProductionAuthRuntime(productionController(MemoryCredentialStore(credential), gateway), this)
+        advanceUntilIdle()
+
+        val result = KugouAuthenticatedTrackerClient(runtime).fetch(
+            albumAudioId = "32100650",
+            albumId = null,
+            fileHash = "e255c7511aed08294d531664b0be6805",
+            requestedQuality = AudioQuality.Standard,
+            behavior = KugouTrackerBehavior.Play,
+        )
+
+        assertEquals(
+            KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse),
+            result,
+        )
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun authenticatedTracker_finalBoundaryLogoutRejectsCompletedMultiStageFlowAsStale() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "synthetic-token",
+            credentialVersion = 1,
+        )
+        var calls = 0
+        lateinit var runtime: ProductionAuthRuntime
+        val gateway = object : FakeGatewayBase(), SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor {
+                calls += 1
+                when (calls) {
+                    1 -> AuthenticatedResponse(200, """{"status":1,"data":{"auth":"user-grant"}}""")
+                    2 -> AuthenticatedResponse(
+                        200,
+                        """{"status":1,"data":{"auth":"track-grant","open_time":1700000000}}""",
+                    )
+                    else -> {
+                        runtime.logout()
+                        AuthenticatedResponse(200, "must-not-be-accepted")
+                    }
+                }
+            }
+        }
+        runtime = ProductionAuthRuntime(productionController(MemoryCredentialStore(credential), gateway), this)
+        advanceUntilIdle()
+
+        val result = KugouAuthenticatedTrackerClient(runtime).fetch(
+            albumAudioId = "32100650",
+            albumId = null,
+            fileHash = "e255c7511aed08294d531664b0be6805",
+            requestedQuality = AudioQuality.Standard,
+            behavior = KugouTrackerBehavior.Play,
+        )
+
+        assertEquals(
+            KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession),
+            result,
+        )
+        assertEquals(3, calls)
+        assertSame(ProductionAuthState.LoggedOut, runtime.state.value)
     }
 
     @Test
@@ -1033,9 +1415,9 @@ class AuthDomainContractTest {
     private suspend fun assertStaleTracker401AtInvalidationBoundary(scope: TestScope, switchAccount: Boolean) {
         val store = MemoryCredentialStore()
         lateinit var runtime: ProductionAuthRuntime
+        var switched = false
         val gateway = object : FakeGatewayBase() {
             private var loginCount = 0
-            private var switched = false
 
             override suspend fun loginBySms(
                 phone: MainlandChinaPhone,
@@ -1059,19 +1441,22 @@ class AuthDomainContractTest {
             ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor {
                 AuthenticatedResponse(401, "synthetic unauthorized")
             }
-
-            override fun cancelActiveRequests() {
-                if (switched) return
-                switched = true
-                runBlocking {
-                    runtime.loginOperations.loginBySms(
-                        requireNotNull(MainlandChinaPhone.parse("13800138000")),
-                        "222222",
-                    )
-                }
-            }
         }
-        val controller = productionController(store, gateway)
+        val controller = productionController(
+            store,
+            gateway,
+            invalidationProbe = { stage ->
+                if (stage == AuthInvalidationStage.CURRENT_MATCHED && !switched) {
+                    switched = true
+                    runBlocking {
+                        runtime.loginOperations.loginBySms(
+                            requireNotNull(MainlandChinaPhone.parse("13800138000")),
+                            "222222",
+                        )
+                    }
+                }
+            },
+        )
         runtime = ProductionAuthRuntime(controller, scope)
         scope.advanceUntilIdle()
         val phone = requireNotNull(MainlandChinaPhone.parse("13800138000"))
@@ -1079,6 +1464,8 @@ class AuthDomainContractTest {
         val first = requireNotNull(runtime.authenticatedRequestContext)
 
         val result = KugouAuthenticatedTrackerClient(runtime).fetch(
+            albumAudioId = "32100650",
+            albumId = null,
             fileHash = "e255c7511aed08294d531664b0be6805",
             requestedQuality = AudioQuality.Standard,
             behavior = KugouTrackerBehavior.Play,
@@ -1100,6 +1487,7 @@ class AuthDomainContractTest {
         credentials: AccountCredentialStore,
         gateway: AuthProviderGateway,
         commitProbe: AuthCommitProbe = AuthCommitProbe.None,
+        invalidationProbe: (AuthInvalidationStage) -> Unit = {},
         secureSessionValidator: SecureSessionValidator =
             (gateway as? SecureSessionValidator) ?: SecureSessionValidator.Unavailable,
     ): ProductionAuthController {
@@ -1116,6 +1504,7 @@ class AuthDomainContractTest {
             credentialStore = credentials,
             gateway = gateway,
             commitProbe = commitProbe,
+            invalidationProbe = invalidationProbe,
             secureSessionValidator = secureSessionValidator,
         )
     }

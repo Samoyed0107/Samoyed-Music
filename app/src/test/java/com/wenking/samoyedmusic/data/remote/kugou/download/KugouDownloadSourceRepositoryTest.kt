@@ -137,6 +137,7 @@ class KugouDownloadSourceRepositoryTest {
 
     @Test
     fun restrictedDownload_usesAuthenticatedTrackerWhenAvailable_andFreeDownloadRemainsAnonymous() = runBlocking {
+        val restrictedRequest = request(AudioQuality.HighQuality)
         var authenticatedCalls = 0
         val restricted = KugouDownloadSourceRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource {
@@ -147,13 +148,14 @@ class KugouDownloadSourceRepositoryTest {
             sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
                 error("Restricted Download must not use anonymous source.")
             },
-            authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _ ->
+            authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { albumAudioId, _, _ ->
+                assertEquals(restrictedRequest.songRef.nativeId, albumAudioId)
                 authenticatedCalls += 1
                 KugouAuthenticatedTrackerDataResult.Success(
                     sourceEvidence(hash = HIGH_HASH, bitrate = 320_000, q = "320"),
                 )
             },
-        ).resolve(request(AudioQuality.HighQuality))
+        ).resolve(restrictedRequest)
 
         assertTrue(restricted is DownloadSourceResult.Success)
         assertEquals(1, authenticatedCalls)
@@ -165,7 +167,7 @@ class KugouDownloadSourceRepositoryTest {
                 )
             },
             sourceDataSource = KugouDownloadSourceDataSource { _, _ -> RemoteDataResult.Success(sourceEvidence()) },
-            authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _ ->
+            authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _, _ ->
                 error("Free Download must preserve the anonymous source path.")
             },
         ).resolve(request(AudioQuality.Standard))
@@ -188,7 +190,7 @@ class KugouDownloadSourceRepositoryTest {
                 sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
                     error("Auth-required Download must not use anonymous source.")
                 },
-                authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _ ->
+                authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _, _ ->
                     KugouAuthenticatedTrackerDataResult.Failure(authFailure)
                 },
             )

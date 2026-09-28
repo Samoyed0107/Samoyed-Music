@@ -11,6 +11,8 @@ data class Song(
     val quality: AudioQuality,
     val playbackAccess: PlaybackAccess,
     val artistRef: ArtistRef? = null,
+    /** Provider album identity used only when a playback protocol accepts a real catalog AlbumID. */
+    val providerAlbumId: String? = null,
 )
 
 enum class AudioQuality {

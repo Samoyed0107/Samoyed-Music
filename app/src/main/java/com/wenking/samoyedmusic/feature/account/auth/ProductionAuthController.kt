@@ -2,6 +2,8 @@ package com.wenking.samoyedmusic.feature.account.auth
 
 enum class ProviderSessionInvalidationResult { Stale, Invalidated }
 
+internal enum class AuthInvalidationStage { CURRENT_MATCHED }
+
 @JvmInline
 internal value class AuthTransitionRevision(val value: Long)
 
@@ -17,11 +19,26 @@ class ProductionAuthController internal constructor(
     private val secureSessionValidator: SecureSessionValidator = SecureSessionValidator.Unavailable,
     private val generationAuthority: SessionGenerationAuthority = SessionGenerationAuthority(),
     internal val commitProbe: AuthCommitProbe = AuthCommitProbe.None,
+    internal val invalidationProbe: (AuthInvalidationStage) -> Unit = {},
 ) {
     private val transitionLock = Any()
+    private val dispatchCoordinator = AuthenticatedDispatchCoordinator(transitionLock, generationAuthority)
     private var transitionRevision: Long = 0L
     private var nextQrEpoch: Long = 0L
     private var activeQrChallenge: ActiveQrChallenge? = null
+
+    private inline fun <T> withTransition(action: () -> T): T = try {
+        synchronized(transitionLock) { action() }
+    } finally {
+        dispatchCoordinator.cancelDetached()
+    }
+
+    private fun advanceGenerationLocked(): SessionGeneration {
+        check(Thread.holdsLock(transitionLock))
+        val generation = generationAuthority.advance()
+        dispatchCoordinator.detachSupersededLocked()
+        return generation
+    }
 
     @Volatile
     var state: ProductionAuthState = ProductionAuthState.LoggedOut
@@ -33,7 +50,7 @@ class ProductionAuthController internal constructor(
     val sessionGeneration: SessionGeneration
         get() = generationAuthority.current()
 
-    internal fun initialRuntimeSnapshot(): CanonicalAuthSnapshot = synchronized(transitionLock) {
+    internal fun initialRuntimeSnapshot(): CanonicalAuthSnapshot = withTransition {
         if (transitionRevision == 0L && state === ProductionAuthState.LoggedOut) {
             credentialStore.load()?.accountIdentity?.let { identity ->
                 state = ProductionAuthState.Restoring(identity)
@@ -42,7 +59,7 @@ class ProductionAuthController internal constructor(
         snapshotLocked()
     }
 
-    internal fun currentSnapshot(): CanonicalAuthSnapshot = synchronized(transitionLock) {
+    internal fun currentSnapshot(): CanonicalAuthSnapshot = withTransition {
         snapshotLocked()
     }
 
@@ -52,7 +69,7 @@ class ProductionAuthController internal constructor(
     )
 
     suspend fun restore() {
-        val start = synchronized(transitionLock) {
+        val start = withTransition {
             val credential = credentialStore.load()
             if (credential == null) {
                 state = ProductionAuthState.LoggedOut
@@ -63,9 +80,9 @@ class ProductionAuthController internal constructor(
             RestoreStart(credential, generation)
         }
         if (!secureSessionValidator.isConfiguredByEvidence) {
-            synchronized(transitionLock) {
+            withTransition {
                 if (!generationAuthority.isCurrent(start.generation)) return
-                generationAuthority.advance()
+                advanceGenerationLocked()
                 invalidateQrChallengeLocked()
                 state = ProductionAuthState.ReAuthRequired(
                     start.credential.accountIdentity,
@@ -76,7 +93,7 @@ class ProductionAuthController internal constructor(
         }
 
         val device = installIdentityOwner.getOrCreate()
-        val mayValidate = synchronized(transitionLock) {
+        val mayValidate = withTransition {
             if (!generationAuthority.isCurrent(start.generation)) {
                 false
             } else {
@@ -90,7 +107,7 @@ class ProductionAuthController internal constructor(
             is AuthGatewayResult.Success -> {
                 commitProbe.beforeCommit(AuthCommitKind.RestoreValidation, result.value.accountIdentity)
                 val providerExecutor = gateway.authenticatedExecutor(result.value, device)
-                synchronized(transitionLock) {
+                withTransition {
                     if (!generationAuthority.isCurrent(start.generation)) return
                     acceptValidatedCredentialLocked(
                         expectedIdentity = start.credential.accountIdentity,
@@ -101,7 +118,7 @@ class ProductionAuthController internal constructor(
                 }
             }
 
-            is AuthGatewayResult.Failure -> synchronized(transitionLock) {
+            is AuthGatewayResult.Failure -> withTransition {
                 if (!generationAuthority.isCurrent(start.generation)) return
                 handleValidationFailureLocked(start.credential.accountIdentity, result.error)
             }
@@ -111,7 +128,7 @@ class ProductionAuthController internal constructor(
     suspend fun registerDeviceIfNeeded(): AuthGatewayResult<InstallDeviceIdentity> {
         val device = installIdentityOwner.getOrCreate()
         if (device.dfid != null) return AuthGatewayResult.Success(device)
-        val credential = synchronized(transitionLock) { credentialStore.load() }
+        val credential = withTransition { credentialStore.load() }
         val result = gateway.registerDevice(device, credential)
         return when (result) {
             is AuthGatewayResult.Success -> AuthGatewayResult.Success(
@@ -122,20 +139,20 @@ class ProductionAuthController internal constructor(
     }
 
     suspend fun createQrChallenge(): AuthGatewayResult<QrLoginChallenge> {
-        val reservation = synchronized(transitionLock) {
+        val reservation = withTransition {
             val generation = generationAuthority.current()
             val epoch = ++nextQrEpoch
             activeQrChallenge = ActiveQrChallenge(epoch = epoch, key = null)
             QrReservation(generation, epoch)
         }
         val result = gateway.createQrChallenge(installIdentityOwner.getOrCreate())
-        return synchronized(transitionLock) {
+        return withTransition {
             if (!generationAuthority.isCurrent(reservation.generation)) {
-                return@synchronized AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
+                return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
             }
             val active = activeQrChallenge
             if (active?.epoch != reservation.epoch || active.key != null) {
-                return@synchronized AuthGatewayResult.Failure(AuthFailure.ChallengeExpired)
+                return@withTransition AuthGatewayResult.Failure(AuthFailure.ChallengeExpired)
             }
             when (result) {
                 is AuthGatewayResult.Success -> {
@@ -152,7 +169,7 @@ class ProductionAuthController internal constructor(
     }
 
     suspend fun pollQrChallenge(challenge: QrLoginChallenge): AuthGatewayResult<QrPollResult> {
-        val operationGeneration = synchronized(transitionLock) {
+        val operationGeneration = withTransition {
             if (!isCurrentQrChallengeLocked(challenge)) {
                 return AuthGatewayResult.Failure(AuthFailure.ChallengeExpired)
             }
@@ -170,12 +187,12 @@ class ProductionAuthController internal constructor(
             null
         }
 
-        return synchronized(transitionLock) {
+        return withTransition {
             if (!generationAuthority.isCurrent(operationGeneration)) {
-                return@synchronized AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
+                return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
             }
             if (!isCurrentQrChallengeLocked(challenge)) {
-                return@synchronized AuthGatewayResult.Failure(AuthFailure.ChallengeExpired)
+                return@withTransition AuthGatewayResult.Failure(AuthFailure.ChallengeExpired)
             }
             when (result) {
                 is AuthGatewayResult.Success -> when (val value = result.value) {
@@ -205,11 +222,11 @@ class ProductionAuthController internal constructor(
     }
 
     suspend fun sendSmsCode(phone: MainlandChinaPhone): AuthGatewayResult<SmsSendReceipt> {
-        val operationGeneration = synchronized(transitionLock) { generationAuthority.current() }
+        val operationGeneration = withTransition { generationAuthority.current() }
         val result = gateway.sendSmsCode(phone, installIdentityOwner.getOrCreate())
-        return synchronized(transitionLock) {
+        return withTransition {
             if (!generationAuthority.isCurrent(operationGeneration)) {
-                return@synchronized AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
+                return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
             }
             if (result is AuthGatewayResult.Failure) publishInteractiveFailureLocked(result.error, null)
             result
@@ -221,7 +238,7 @@ class ProductionAuthController internal constructor(
         verificationCode: String,
     ): AuthGatewayResult<AccountCredentialEnvelope> {
         require(verificationCode.isNotBlank()) { "Verification code must be nonblank." }
-        val operationGeneration = synchronized(transitionLock) { generationAuthority.current() }
+        val operationGeneration = withTransition { generationAuthority.current() }
         val device = installIdentityOwner.getOrCreate()
         val result = gateway.loginBySms(phone, verificationCode, device)
 
@@ -234,9 +251,9 @@ class ProductionAuthController internal constructor(
             null
         }
 
-        return synchronized(transitionLock) {
+        return withTransition {
             if (!generationAuthority.isCurrent(operationGeneration)) {
-                return@synchronized AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
+                return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
             }
             when (result) {
                 is AuthGatewayResult.Success -> acceptNewLoginCredentialLocked(
@@ -251,9 +268,8 @@ class ProductionAuthController internal constructor(
     }
 
     fun logout() {
-        gateway.cancelActiveRequests()
-        synchronized(transitionLock) {
-            generationAuthority.advance()
+        withTransition {
+            advanceGenerationLocked()
             invalidateQrChallengeLocked()
             credentialStore.clear()
             state = ProductionAuthState.LoggedOut
@@ -261,10 +277,9 @@ class ProductionAuthController internal constructor(
     }
 
     fun invalidateProviderSession(reason: ProviderSessionInvalidation) {
-        gateway.cancelActiveRequests()
-        synchronized(transitionLock) {
+        withTransition {
             val identity = credentialStore.load()?.accountIdentity
-            generationAuthority.advance()
+            advanceGenerationLocked()
             invalidateQrChallengeLocked()
             credentialStore.clear()
             val error = when (reason) {
@@ -278,7 +293,7 @@ class ProductionAuthController internal constructor(
     fun invalidateProviderSessionIfCurrent(
         expected: AuthenticatedRequestContext,
         reason: ProviderSessionInvalidation,
-    ): ProviderSessionInvalidationResult = synchronized(transitionLock) {
+    ): ProviderSessionInvalidationResult = withTransition {
         fun matchesCurrent(): Boolean {
             val current = (state as? ProductionAuthState.LoggedIn)?.context ?: return false
             return current.accountIdentity == expected.accountIdentity &&
@@ -287,11 +302,11 @@ class ProductionAuthController internal constructor(
                 credentialStore.load()?.accountIdentity == expected.accountIdentity
         }
 
-        if (!matchesCurrent()) return@synchronized ProviderSessionInvalidationResult.Stale
-        gateway.cancelActiveRequests()
-        if (!matchesCurrent()) return@synchronized ProviderSessionInvalidationResult.Stale
+        if (!matchesCurrent()) return@withTransition ProviderSessionInvalidationResult.Stale
+        invalidationProbe(AuthInvalidationStage.CURRENT_MATCHED)
+        if (!matchesCurrent()) return@withTransition ProviderSessionInvalidationResult.Stale
 
-        generationAuthority.advance()
+        advanceGenerationLocked()
         invalidateQrChallengeLocked()
         credentialStore.clear()
         val error = when (reason) {
@@ -303,7 +318,7 @@ class ProductionAuthController internal constructor(
     }
 
     internal fun credentialSnapshotForTesting(): AccountCredentialEnvelope? =
-        synchronized(transitionLock) { credentialStore.load() }
+        withTransition { credentialStore.load() }
 
     private fun acceptValidatedCredentialLocked(
         expectedIdentity: AccountIdentity,
@@ -313,7 +328,7 @@ class ProductionAuthController internal constructor(
     ) {
         if (candidate.accountIdentity != expectedIdentity) {
             credentialStore.clear()
-            generationAuthority.advance()
+            advanceGenerationLocked()
             invalidateQrChallengeLocked()
             state = ProductionAuthState.ReAuthRequired(expectedIdentity, AuthFailure.AccountIdentityMismatch)
             return
@@ -336,12 +351,16 @@ class ProductionAuthController internal constructor(
         device: InstallDeviceIdentity,
         providerExecutor: AuthenticatedRequestExecutor,
     ) {
-        val generation = generationAuthority.advance()
+        val generation = advanceGenerationLocked()
         val generationGuardedExecutor = AuthenticatedRequestExecutor { request ->
             if (!generationAuthority.isCurrent(generation)) {
                 return@AuthenticatedRequestExecutor staleAuthenticatedResponse()
             }
-            val response = providerExecutor.execute(request)
+            val response = if (providerExecutor is DispatchAwareAuthenticatedExecutor) {
+                providerExecutor.executeBound(request, dispatchCoordinator.binding(generation))
+            } else {
+                providerExecutor.execute(request)
+            }
             if (generationAuthority.isCurrent(generation)) response else staleAuthenticatedResponse()
         }
         state = ProductionAuthState.LoggedIn(
@@ -371,7 +390,7 @@ class ProductionAuthController internal constructor(
             -> state = ProductionAuthState.ValidationUnavailable(identity, error)
 
             AuthFailure.SecureValidationUnavailable -> {
-                generationAuthority.advance()
+                advanceGenerationLocked()
                 invalidateQrChallengeLocked()
                 state = ProductionAuthState.ReAuthRequired(identity, error)
             }
@@ -385,7 +404,7 @@ class ProductionAuthController internal constructor(
             AuthFailure.ChallengeExpired,
             -> {
                 credentialStore.clear()
-                generationAuthority.advance()
+                advanceGenerationLocked()
                 invalidateQrChallengeLocked()
                 state = ProductionAuthState.ReAuthRequired(identity, error)
             }

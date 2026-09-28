@@ -194,7 +194,9 @@ class KugouRemotePlaybackSourceRepositoryTest {
             sourceDataSource = KugouSourceDataSource { _, _ ->
                 error("VIP path must not use anonymous source after positive restriction evidence.")
             },
-            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _ ->
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { albumAudioId, albumId, _, _ ->
+                assertEquals("12345", albumAudioId)
+                assertEquals("67890", albumId)
                 authenticatedCalls += 1
                 KugouAuthenticatedTrackerDataResult.Success(source())
             },
@@ -206,7 +208,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
         val freeRepository = KugouRemotePlaybackSourceRepository(
             privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(freePrivilege(emptyMap())) },
             sourceDataSource = KugouSourceDataSource { _, _ -> RemoteDataResult.Success(source()) },
-            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _ ->
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _, _, _ ->
                 error("Free playback must preserve the anonymous source path.")
             },
         )
@@ -227,7 +229,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
                 sourceDataSource = KugouSourceDataSource { _, _ ->
                     error("Restricted playback must not use anonymous source.")
                 },
-                authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _ ->
+                authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _, _, _ ->
                     KugouAuthenticatedTrackerDataResult.Failure(authFailure)
                 },
             )
@@ -299,6 +301,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
         fileHash = BASE_HASH,
         playbackAccess = PlaybackAccess.Unresolved,
         requestedQuality = quality,
+        albumId = "67890",
     )
 
     private fun source(

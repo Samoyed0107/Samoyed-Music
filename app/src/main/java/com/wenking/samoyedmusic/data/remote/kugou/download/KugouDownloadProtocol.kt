@@ -165,6 +165,7 @@ internal class KugouDownloadSourceRemoteDataSource(
 
 internal fun interface KugouAuthenticatedDownloadSourceDataSource {
     suspend fun fetch(
+        albumAudioId: String,
         fileHash: String,
         requestedQuality: AudioQuality,
     ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence>
@@ -175,10 +176,17 @@ internal class KugouAuthenticatedDownloadSourceRemoteDataSource(
     private val parser: KugouDownloadSourceResponseParser = KugouDownloadSourceResponseParser(),
 ) : KugouAuthenticatedDownloadSourceDataSource {
     override suspend fun fetch(
+        albumAudioId: String,
         fileHash: String,
         requestedQuality: AudioQuality,
     ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> = when (
-        val result = client.fetch(fileHash, requestedQuality, KugouTrackerBehavior.Download)
+        val result = client.fetch(
+            albumAudioId = albumAudioId,
+            albumId = null,
+            fileHash = fileHash,
+            requestedQuality = requestedQuality,
+            behavior = KugouTrackerBehavior.Download,
+        )
     ) {
         is KugouAuthenticatedTrackerDataResult.Failure -> result
         is KugouAuthenticatedTrackerDataResult.Success -> when (val parsed = parser.parse(result.value)) {

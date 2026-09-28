@@ -34,9 +34,13 @@ class KugouTrackerAuthenticatedPolicyTest {
         val policy = productionAuthenticatedRequestPolicies().getValue(KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE)
         val prepared = policy.prepare(
             kugouAuthenticatedTrackerRequest(
+                albumAudioId = "32100650",
+                albumId = "966846",
                 fileHash = HASH.uppercase(),
                 requestedQuality = AudioQuality.HighQuality,
                 behavior = KugouTrackerBehavior.Play,
+                trackAuthorization = "synthetic-track-auth",
+                openTime = "1700000000",
             ),
             credential,
             device,
@@ -55,6 +59,19 @@ class KugouTrackerAuthenticatedPolicyTest {
         assertEquals(HASH, prepared.url.queryParameter("hash"))
         assertEquals("320", prepared.url.queryParameter("quality"))
         assertEquals("play", prepared.url.queryParameter("behavior"))
+        assertEquals("32100650", prepared.url.queryParameter("album_audio_id"))
+        assertEquals("966846", prepared.url.queryParameter("album_id"))
+        assertEquals("synthetic-track-auth", prepared.url.queryParameter("auth"))
+        assertEquals("1700000000", prepared.url.queryParameter("open_time"))
+        assertEquals("51", prepared.url.queryParameter("module_id"))
+        assertEquals("0", prepared.url.queryParameter("mtype"))
+        assertEquals("0", prepared.url.queryParameter("ptype"))
+        assertEquals("1", prepared.url.queryParameter("need_ogg"))
+        assertEquals("0", prepared.url.queryParameter("need_m"))
+        assertEquals("1005", prepared.url.queryParameter("appid"))
+        assertEquals("2", prepared.url.queryParameter("pid"))
+        assertEquals("11561", prepared.url.queryParameter("clientver"))
+        assertEquals("11430", prepared.url.queryParameter("version"))
         assertFalse(prepared.url.toString().startsWith("http://"))
 
         val unsigned = prepared.url.queryParameterNames
@@ -65,11 +82,22 @@ class KugouTrackerAuthenticatedPolicyTest {
 
     @Test
     fun authenticatedTrackerLogicalRequest_isNarrowAndPolicyRejectsWrongEndpoint() {
-        val logical = kugouAuthenticatedTrackerRequest(HASH, AudioQuality.HiRes, KugouTrackerBehavior.Download)
+        val logical = kugouAuthenticatedTrackerRequest(
+            albumAudioId = "32100650",
+            albumId = null,
+            fileHash = HASH,
+            requestedQuality = AudioQuality.HiRes,
+            behavior = KugouTrackerBehavior.Download,
+            trackAuthorization = "synthetic-track-auth",
+            openTime = "1700000000",
+        )
         assertEquals(KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE, logical.purpose)
         assertEquals(KUGOU_TRACKER_SOURCE_ENDPOINT, logical.endpoint)
         assertEquals("GET", logical.method)
-        assertEquals(setOf("hash", "quality", "behavior"), logical.query.keys)
+        assertEquals(
+            setOf("album_audio_id", "hash", "quality", "behavior", "auth", "open_time"),
+            logical.query.keys,
+        )
         assertEquals("download", logical.query.getValue("behavior"))
 
         val policy = productionAuthenticatedRequestPolicies().getValue(KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE)
@@ -85,6 +113,73 @@ class KugouTrackerAuthenticatedPolicyTest {
             )
         }
         assertTrue(error.message.orEmpty().contains("endpoint", ignoreCase = true))
+    }
+
+    @Test
+    fun authenticatedTracker_doesNotFabricateZeroCatalogIds() {
+        val prepared = productionAuthenticatedRequestPolicies()
+            .getValue(KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE)
+            .prepare(
+                kugouAuthenticatedTrackerRequest(
+                    albumAudioId = "32100650",
+                    albumId = null,
+                    fileHash = HASH,
+                    requestedQuality = AudioQuality.Standard,
+                    behavior = KugouTrackerBehavior.Play,
+                    trackAuthorization = "synthetic-track-auth",
+                    openTime = "1700000000",
+                ),
+                credential,
+                device,
+            )
+            .request
+
+        assertEquals("32100650", prepared.url.queryParameter("album_audio_id"))
+        assertFalse(
+            "Authenticated album_id must be omitted when Search did not supply a real AlbumID.",
+            prepared.url.queryParameterNames.contains("album_id"),
+        )
+    }
+
+    @Test
+    fun authorizationStages_useAcceptedStandardIdentityAndRealCanonicalTrackId() {
+        val policy = productionAuthenticatedRequestPolicies().getValue(KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE)
+        val verify = policy.prepare(kugouTrackerUserVerifyRequest(), credential, device).request
+        val authorize = policy.prepare(
+            kugouTrackerAuthorizationRequest("32100650", HASH, "synthetic-user-auth"),
+            credential,
+            device,
+        ).request
+
+        assertEquals("trackercdngz.kugou.com", verify.url.host)
+        assertEquals("/v1/user_verify", verify.url.encodedPath)
+        assertEquals("20489", verify.url.queryParameter("clientver"))
+        assertEquals("1005", verify.url.queryParameter("appid"))
+        assertEquals("51", verify.url.queryParameter("module_id"))
+        assertEquals("trackercdngz.kugou.com", authorize.url.host)
+        assertEquals("/v1/authorization", authorize.url.encodedPath)
+        assertEquals("11561", authorize.url.queryParameter("clientver"))
+        assertEquals("32100650", authorize.url.queryParameter("album_audio_id"))
+        assertEquals(HASH, authorize.url.queryParameter("hash"))
+        assertEquals("synthetic-user-auth", authorize.url.queryParameter("authorization"))
+    }
+
+    @Test
+    fun rejectedTrackerRequests_doNotExposeSecretsOrNativeIds() {
+        val policy = productionAuthenticatedRequestPolicies().getValue(KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE)
+        val secret = "synthetic-sensitive-authorization"
+        val nativeId = "32100650"
+        val error = assertThrows(UnacceptedAuthProviderWireException::class.java) {
+            policy.prepare(
+                kugouTrackerAuthorizationRequest(nativeId, "bad-hash", secret),
+                credential,
+                device,
+            )
+        }
+
+        assertFalse(error.message.orEmpty().contains(secret))
+        assertFalse(error.message.orEmpty().contains(nativeId))
+        assertFalse(error.message.orEmpty().contains(credential.token))
     }
 
     private companion object {

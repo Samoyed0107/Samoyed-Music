@@ -7,12 +7,20 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
+import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDispatchCoordinator
+import com.wenking.samoyedmusic.feature.account.auth.DispatchAwareAuthenticatedExecutor
+import com.wenking.samoyedmusic.feature.account.auth.SessionGenerationAuthority
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone
 import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
 import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
 import kotlinx.coroutines.test.runTest
 import okhttp3.Request
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -203,6 +211,51 @@ class KugouAuthGatewayTest {
         assertEquals(501, rejected.statusCode)
         assertTrue(rejected.safeProviderHeaders.isEmpty())
         assertEquals(1, transport.requests.size)
+    }
+
+    @Test
+    fun boundExecutorUsesRealOkHttpAdmissionAndPreservesRawResponseBytes() = runTest {
+        var networkStarts = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            networkStarts += 1
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(byteArrayOf(0x41, 0x42).toResponseBody()).build()
+        }.build()
+        val purpose = AuthenticatedRequestPurpose("offline-bound-test")
+        val gateway = KugouAuthProviderGateway(
+            requestFactory = requests,
+            crypto = crypto,
+            transport = OkHttpKugouAuthTransport(client),
+            authenticatedRequestPolicies = mapOf(purpose to KugouAuthenticatedRequestPolicy { _, _, _ ->
+                KugouPreparedAuthenticatedRequest(
+                    Request.Builder().url("https://example.invalid/offline").build(),
+                    responseBodyTransformer = { response -> String(requireNotNull(response.bodyBytes)) },
+                )
+            }),
+        )
+        val executor = gateway.authenticatedExecutor(
+            AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "synthetic-token", credentialVersion = 1),
+            device,
+        ) as DispatchAwareAuthenticatedExecutor
+        val authority = SessionGenerationAuthority()
+        val lock = Any()
+        val coordinator = AuthenticatedDispatchCoordinator(lock, authority)
+        val generation = authority.advance()
+        val logical = AuthenticatedRequest(purpose, "https://example.invalid/offline")
+
+        val current = executor.executeBound(logical, coordinator.binding(generation))
+        assertEquals(200, current.statusCode)
+        assertEquals("AB", current.body)
+        assertEquals(1, networkStarts)
+
+        synchronized(lock) {
+            authority.advance()
+            coordinator.detachSupersededLocked()
+        }
+        coordinator.cancelDetached()
+        val stale = executor.executeBound(logical, coordinator.binding(generation))
+        assertEquals(AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS, stale.statusCode)
+        assertEquals(1, networkStarts)
     }
 
     @Test

@@ -14,6 +14,12 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDispatchAdmission
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDispatchCancellation
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDispatchCoordinator
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDispatchStage
+import com.wenking.samoyedmusic.feature.account.auth.DispatchAwareAuthenticatedExecutor
 import com.wenking.samoyedmusic.feature.account.auth.DeviceRegistrationResult
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone
@@ -26,6 +32,7 @@ import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -49,9 +56,92 @@ fun interface KugouAuthTransport {
     fun cancelActiveRequests() = Unit
 }
 
-class OkHttpKugouAuthTransport(
-    private val client: OkHttpClient = defaultAuthClient(),
-) : KugouAuthTransport {
+internal interface GenerationAwareKugouAuthTransport {
+    suspend fun executeAuthenticated(
+        request: Request,
+        admission: AuthenticatedDispatchAdmission,
+    ): AuthGatewayResult<KugouAuthHttpResponse>
+}
+
+private sealed interface AuthenticatedCallAdmissionState {
+    data object Pending : AuthenticatedCallAdmissionState
+    data object Cancelled : AuthenticatedCallAdmissionState
+    data object Completed : AuthenticatedCallAdmissionState
+    data class Admitted(val lease: AuthenticatedDispatchCoordinator.Lease) : AuthenticatedCallAdmissionState
+}
+
+private data class AuthenticatedCompletionClaim(
+    val lease: AuthenticatedDispatchCoordinator.Lease?,
+)
+
+private class AuthenticatedCallAdmission(
+    private val cancellation: AuthenticatedDispatchCancellation,
+) {
+    private val state = AtomicReference<AuthenticatedCallAdmissionState>(AuthenticatedCallAdmissionState.Pending)
+
+    fun tryAdmit(lease: AuthenticatedDispatchCoordinator.Lease): Boolean =
+        state.compareAndSet(
+            AuthenticatedCallAdmissionState.Pending,
+            AuthenticatedCallAdmissionState.Admitted(lease),
+        )
+
+    fun cancel(): AuthenticatedDispatchCoordinator.Lease? {
+        while (true) {
+            when (val current = state.get()) {
+                AuthenticatedCallAdmissionState.Pending -> {
+                    if (state.compareAndSet(current, AuthenticatedCallAdmissionState.Cancelled)) {
+                        cancellation.cancel()
+                        return null
+                    }
+                }
+                is AuthenticatedCallAdmissionState.Admitted -> {
+                    if (state.compareAndSet(current, AuthenticatedCallAdmissionState.Cancelled)) {
+                        current.lease.cancel()
+                        return current.lease
+                    }
+                }
+                AuthenticatedCallAdmissionState.Cancelled,
+                AuthenticatedCallAdmissionState.Completed,
+                -> return null
+            }
+        }
+    }
+
+    fun tryComplete(): AuthenticatedCompletionClaim? {
+        while (true) {
+            when (val current = state.get()) {
+                AuthenticatedCallAdmissionState.Pending -> {
+                    if (state.compareAndSet(current, AuthenticatedCallAdmissionState.Completed)) {
+                        return AuthenticatedCompletionClaim(null)
+                    }
+                }
+                is AuthenticatedCallAdmissionState.Admitted -> {
+                    if (state.compareAndSet(current, AuthenticatedCallAdmissionState.Completed)) {
+                        return AuthenticatedCompletionClaim(current.lease)
+                    }
+                }
+                AuthenticatedCallAdmissionState.Cancelled,
+                AuthenticatedCallAdmissionState.Completed,
+                -> return null
+            }
+        }
+    }
+
+    fun isCancelled(): Boolean = state.get() === AuthenticatedCallAdmissionState.Cancelled
+}
+
+internal class OkHttpKugouAuthTransport private constructor(
+    private val client: OkHttpClient,
+    private val testCallFactory: Call.Factory?,
+    private val dispatchProbe: (AuthenticatedDispatchStage) -> Unit,
+) : KugouAuthTransport, GenerationAwareKugouAuthTransport {
+    constructor(client: OkHttpClient = defaultAuthClient()) : this(client, null, {})
+
+    internal constructor(
+        callFactory: Call.Factory,
+        dispatchProbe: (AuthenticatedDispatchStage) -> Unit = {},
+    ) : this(defaultAuthClient(), callFactory, dispatchProbe)
+
     private val noAutomaticReplayClient: OkHttpClient by lazy {
         client.newBuilder()
             .retryOnConnectionFailure(false)
@@ -61,59 +151,122 @@ class OkHttpKugouAuthTransport(
     }
 
     override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> =
+        executeWithAdmission(request, null)
+
+    override suspend fun executeAuthenticated(
+        request: Request,
+        admission: AuthenticatedDispatchAdmission,
+    ): AuthGatewayResult<KugouAuthHttpResponse> = executeWithAdmission(request, admission)
+
+    private suspend fun executeWithAdmission(
+        request: Request,
+        admission: AuthenticatedDispatchAdmission?,
+    ): AuthGatewayResult<KugouAuthHttpResponse> =
         suspendCancellableCoroutine { continuation ->
             val effectiveClient = if (request.tag(KugouNoAutomaticReplay::class.java) != null) {
                 noAutomaticReplayClient
             } else {
                 client
             }
-            val call = effectiveClient.newCall(request)
-            val completionClaimed = AtomicBoolean(false)
+            val call = (testCallFactory ?: effectiveClient).newCall(request)
+            var lease: AuthenticatedDispatchCoordinator.Lease? = null
+            val cancellationClaimed = AtomicBoolean(false)
+            val cancellation = AuthenticatedDispatchCancellation {
+                if (cancellationClaimed.compareAndSet(false, true)) {
+                    try {
+                        call.cancel()
+                    } finally {
+                        if (admission != null) dispatchProbe(AuthenticatedDispatchStage.CANCELLED)
+                    }
+                }
+            }
+            val authenticatedCall = admission?.let { AuthenticatedCallAdmission(cancellation) }
+            val unauthenticatedCompletionClaimed = AtomicBoolean(false)
+
             continuation.invokeOnCancellation {
-                completionClaimed.set(true)
-                call.cancel()
+                val state = authenticatedCall
+                if (state == null) {
+                    if (unauthenticatedCompletionClaimed.compareAndSet(false, true)) cancellation.cancel()
+                } else {
+                    state.cancel()?.let { requireNotNull(admission).release(it) }
+                }
             }
 
             fun complete(result: AuthGatewayResult<KugouAuthHttpResponse>) {
-                if (!completionClaimed.compareAndSet(false, true)) return
+                val state = authenticatedCall
+                if (state == null) {
+                    if (!unauthenticatedCompletionClaimed.compareAndSet(false, true)) return
+                } else {
+                    val completion = state.tryComplete() ?: return
+                    completion.lease?.let { requireNotNull(admission).release(it) }
+                    dispatchProbe(AuthenticatedDispatchStage.COMPLETED)
+                }
                 continuation.resume(result)
             }
 
-            call.enqueue(
-                object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        complete(AuthGatewayResult.Failure(e.toAuthFailure()))
-                    }
+            val callback = object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    complete(AuthGatewayResult.Failure(e.toAuthFailure()))
+                }
 
-                    override fun onResponse(call: Call, response: Response) {
-                        val result = try {
-                            response.use {
-                                val bodyBytes = response.body.bytes()
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use {
+                            val bodyBytes = response.body.bytes()
+                            AuthGatewayResult.Success(
+                                KugouAuthHttpResponse(
+                                    statusCode = response.code,
+                                    body = String(bodyBytes, StandardCharsets.UTF_8),
+                                    bodyBytes = bodyBytes,
+                                    headers = buildMap {
+                                        SAFE_PROVIDER_RESPONSE_HEADER_NAMES.forEach { name ->
+                                            response.header(name)?.takeIf(String::isNotBlank)?.let { put(name, it) }
+                                        }
+                                    },
+                                ),
+                            )
+                        }
+                    } catch (e: IOException) {
+                        AuthGatewayResult.Failure(e.toAuthFailure())
+                    }
+                    complete(result)
+                }
+            }
+            if (admission == null) {
+                call.enqueue(callback)
+            } else {
+                val state = requireNotNull(authenticatedCall)
+                dispatchProbe(AuthenticatedDispatchStage.CALL_PREPARED)
+                dispatchProbe(AuthenticatedDispatchStage.ADMISSION_ATTEMPT)
+                try {
+                    lease = admission.admit(
+                        cancellation = cancellation,
+                        claim = state::tryAdmit,
+                    ) { activeLease ->
+                        lease = activeLease
+                        call.enqueue(callback)
+                    }
+                    if (lease == null) {
+                        if (!state.isCancelled()) {
+                            dispatchProbe(AuthenticatedDispatchStage.REJECTED_STALE)
+                            complete(
                                 AuthGatewayResult.Success(
                                     KugouAuthHttpResponse(
-                                        statusCode = response.code,
-                                        body = String(bodyBytes, StandardCharsets.UTF_8),
-                                        bodyBytes = bodyBytes,
-                                        headers = buildMap {
-                                            SAFE_PROVIDER_RESPONSE_HEADER_NAMES.forEach { name ->
-                                                response.header(name)?.takeIf(String::isNotBlank)?.let { put(name, it) }
-                                            }
-                                        },
+                                        AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
+                                        "Authenticated session generation is stale.",
                                     ),
-                                )
-                            }
-                        } catch (e: IOException) {
-                            AuthGatewayResult.Failure(e.toAuthFailure())
+                                ),
+                            )
                         }
-                        complete(result)
+                    } else {
+                        dispatchProbe(AuthenticatedDispatchStage.ADMITTED_AND_STARTED)
                     }
-                },
-            )
+                } catch (error: RuntimeException) {
+                    lease?.let(admission::release)
+                    complete(AuthGatewayResult.Failure(AuthFailure.Network))
+                }
+            }
         }
-
-    override fun cancelActiveRequests() {
-        client.dispatcher.cancelAll()
-    }
 
     private companion object {
         fun defaultAuthClient(): OkHttpClient = OkHttpClient.Builder()
@@ -206,28 +359,48 @@ class KugouAuthProviderGateway(
     override fun authenticatedExecutor(
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
-    ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+    ): AuthenticatedRequestExecutor = object : DispatchAwareAuthenticatedExecutor {
+        override suspend fun execute(request: AuthenticatedRequest): AuthenticatedResponse =
+            executeAuthenticatedRequest(request, credential, device, null)
+
+        override suspend fun executeBound(
+            request: AuthenticatedRequest,
+            admission: AuthenticatedDispatchAdmission,
+        ): AuthenticatedResponse = executeAuthenticatedRequest(request, credential, device, admission)
+    }
+
+    private suspend fun executeAuthenticatedRequest(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+        admission: AuthenticatedDispatchAdmission?,
+    ): AuthenticatedResponse {
         val policy = authenticatedRequestPolicies[request.purpose]
-            ?: return@AuthenticatedRequestExecutor AuthenticatedResponse(
+            ?: return AuthenticatedResponse(
                 statusCode = 501,
                 body = "No accepted authenticated request policy is configured for ${request.purpose.value}.",
             )
         val prepared = try {
             policy.prepare(request, credential, device)
         } catch (error: UnacceptedAuthProviderWireException) {
-            return@AuthenticatedRequestExecutor AuthenticatedResponse(
+            return AuthenticatedResponse(
                 statusCode = 400,
                 body = error.message ?: "Authenticated request rejected by provider policy.",
             )
         }
         val providerRequest = prepared.request
         if (!providerRequest.url.isHttps) {
-            return@AuthenticatedRequestExecutor AuthenticatedResponse(
+            return AuthenticatedResponse(
                 statusCode = 400,
                 body = "Authenticated request policy produced an insecure URL.",
             )
         }
-        when (val result = transport.execute(providerRequest)) {
+        val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {
+            transport.executeAuthenticated(providerRequest, admission)
+        } else {
+            transport.execute(providerRequest)
+        }
+        return when (val result = transportResult) {
             is AuthGatewayResult.Success -> {
                 val transformedBody = runCatching {
                     prepared.responseBodyTransformer(result.value)
@@ -242,10 +415,6 @@ class KugouAuthProviderGateway(
             }
             is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
         }
-    }
-
-    override fun cancelActiveRequests() {
-        transport.cancelActiveRequests()
     }
 
     private suspend fun <T> execute(

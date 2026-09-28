@@ -311,6 +311,7 @@ internal class RemotePlaybackSourceStateMachine(
             fileHash = entry.song.hash,
             playbackAccess = entry.song.playbackAccess,
             requestedQuality = requestedQuality,
+            albumId = entry.song.providerAlbumId,
         )
     }
 }

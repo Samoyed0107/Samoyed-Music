@@ -60,7 +60,7 @@ internal class KugouDownloadSourceRepository(
                 ?: return DownloadSourceResult.Failure(
                     DownloadSourceFailure.AccessRestricted(requireNotNull(requestedAccess)),
                 )
-            when (val result = authenticated.fetch(contentKey, request.requestedQuality)) {
+            when (val result = authenticated.fetch(request.songRef.nativeId, contentKey, request.requestedQuality)) {
                 is KugouAuthenticatedTrackerDataResult.Failure ->
                     return DownloadSourceResult.Failure(result.failure.toDownloadFailure())
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
