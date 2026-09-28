@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELET
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.nio.charset.StandardCharsets
 
 internal class KugouAccountReadAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
@@ -34,10 +35,11 @@ internal class KugouAccountReadAuthenticatedPolicy(
         device = device,
         expectedPurpose = ACCOUNT_READ_PURPOSE,
         acceptedPaths = ACCOUNT_READ_PATHS,
-        expectedSemanticQuery = ACCOUNT_READ_SEMANTIC_QUERY,
+        expectedSemanticQuery = if (request.endpoint == ACCOUNT_GET_LIST_ALL_FILE_PATH) emptyMap() else ACCOUNT_READ_SEMANTIC_QUERY,
         clockSeconds = clockSeconds,
         noAutomaticReplay = false,
         providerQuery = { emptyMap() },
+        rawResponse = request.endpoint == ACCOUNT_GET_LIST_ALL_FILE_PATH,
     )
 }
 
@@ -116,6 +118,7 @@ private fun prepareAccountCloudListWire(
     clockSeconds: () -> Long,
     noAutomaticReplay: Boolean,
     providerQuery: (clientTime: String) -> Map<String, String>,
+    rawResponse: Boolean = false,
 ): KugouPreparedAuthenticatedRequest {
     if (request.purpose != expectedPurpose) rejectAccountCloudList("Account CloudList purpose mismatch.")
     if (request.method != "POST") rejectAccountCloudList("Account CloudList accepts only POST.")
@@ -124,6 +127,14 @@ private fun prepareAccountCloudListWire(
     if (request.binaryBody != null) rejectAccountCloudList("Account CloudList does not accept a logical binary body.")
     val featureBody = request.body ?: rejectAccountCloudList("Account CloudList logical JSON body is required.")
     val featureBodyObject = parseFeatureBody(featureBody)
+    if (request.endpoint == ACCOUNT_GET_LIST_ALL_FILE_PATH) {
+        val allowed = setOf("listid", "type", "page", "pagesize", "area_code", "priority_area", "snap")
+        if (!featureBodyObject.keySet().containsAll(setOf("listid", "type", "page", "pagesize", "area_code")) ||
+            featureBodyObject.keySet().any { it !in allowed }
+        ) {
+            rejectAccountCloudList("Standard V5 membership body contains missing or unexpected fields.")
+        }
+    }
 
     if (credential.accountIdentity.provider != AccountProvider.KUGOU) {
         rejectAccountCloudList("Account CloudList requires a KuGou credential.")
@@ -146,7 +157,11 @@ private fun prepareAccountCloudListWire(
     val query = linkedMapOf<String, String>().apply {
         putAll(request.query)
         put("appid", KUGOU_APP_ID)
-        put("clientver", KUGOU_CLIENT_VERSION)
+        put(
+            "clientver",
+            if (request.endpoint == ACCOUNT_GET_LIST_ALL_FILE_PATH) ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION
+            else KUGOU_CLIENT_VERSION,
+        )
         put("mid", device.mid)
         put("uuid", device.uuid)
         put("dfid", dfid)
@@ -177,7 +192,18 @@ private fun prepareAccountCloudListWire(
     if (noAutomaticReplay) {
         builder.tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
     }
-    return KugouPreparedAuthenticatedRequest(builder.build())
+    return KugouPreparedAuthenticatedRequest(
+        request = builder.build(),
+        responseBodyTransformer = { response ->
+            if (rawResponse) String(
+                response.bodyBytes ?: response.body.toByteArray(StandardCharsets.UTF_8),
+                StandardCharsets.ISO_8859_1,
+            ) else response.body
+        },
+        responseBodyBytesTransformer = { response ->
+            if (rawResponse) response.bodyBytes else null
+        },
+    )
 }
 
 private fun parseFeatureBody(body: String): JsonObject {
@@ -212,6 +238,7 @@ private const val ACCOUNT_ADD_LIST_PATH = "/cloudlist.service/v5/add_list"
 private const val ACCOUNT_ADD_SONGS_PATH = "/cloudlist.service/v7/add_song"
 private const val ACCOUNT_DELETE_SONGS_PATH = "/cloudlist.service/v5/delete_songs"
 private const val ACCOUNT_ADD_LIST_LAST_AREA = "gztx"
+private const val ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION = "20829"
 private val ACCOUNT_READ_PATHS = setOf(ACCOUNT_GET_ALL_LIST_PATH, ACCOUNT_GET_LIST_ALL_FILE_PATH)
 private val ACCOUNT_READ_SEMANTIC_QUERY = mapOf("plat" to "1")
 private val PROVIDER_AUTHORITY_KEYS = setOf(

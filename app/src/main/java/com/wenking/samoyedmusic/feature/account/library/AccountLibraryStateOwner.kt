@@ -103,6 +103,14 @@ class AccountLibraryStateOwner(
         if (!content.snapshot.containsProviderListId(providerListId)) return
         val context = currentContext() ?: return
         if (!matchesSnapshot(context, content.snapshot)) return
+        val providerType = content.snapshot.playlists.firstOrNull { it.providerListId == providerListId }?.providerType
+            ?: content.snapshot.favorites?.takeIf { it.providerListId == providerListId }?.providerType
+            ?: run {
+                state = content.copy(
+                    memberships = content.memberships + (providerListId to AccountPlaylistMembershipState.Error(AccountReadFailure.InvalidResponse)),
+                )
+                return
+            }
         val snapshotGeneration = committedSnapshotGeneration.get()
 
         val generation = membershipRequestGenerations
@@ -110,7 +118,7 @@ class AccountLibraryStateOwner(
             .incrementAndGet()
         state = content.copy(memberships = content.memberships + (providerListId to AccountPlaylistMembershipState.Loading))
         (requestScope ?: viewModelScope).launch {
-            val result = repository.readPlaylistMembership(context, providerListId)
+            val result = repository.readPlaylistMembership(context, providerListId, providerType)
             val latestGeneration = membershipRequestGenerations[providerListId]?.get()
             if (latestGeneration != generation ||
                 committedSnapshotGeneration.get() != snapshotGeneration || !isCurrent(context)

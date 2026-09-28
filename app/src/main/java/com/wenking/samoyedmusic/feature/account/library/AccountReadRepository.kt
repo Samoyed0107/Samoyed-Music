@@ -8,5 +8,6 @@ interface AccountReadRepository {
     suspend fun readPlaylistMembership(
         context: AuthenticatedRequestContext,
         providerListId: String,
+        providerType: Int,
     ): AccountReadResult<AccountPlaylistTrackSnapshot>
 }

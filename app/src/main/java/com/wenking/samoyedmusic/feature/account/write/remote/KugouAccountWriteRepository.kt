@@ -35,7 +35,9 @@ internal class KugouAccountWriteRepository(
         val libraryRead = readLibrary(context)
         val library = libraryRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(libraryRead.failure))
         val favorites = library.favorites ?: return AccountWriteOutcome.Failed(AccountWriteFailure.FavoritesUnavailable)
-        val pre = readMembership(context, favorites.providerListId)
+        val providerType = favorites.providerType?.takeIf { it in 0..1 }
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val pre = readMembership(context, favorites.providerListId, providerType)
         val preSnapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
         if (preSnapshot.contains(song.canonicalSong)) return AccountWriteOutcome.NoOpAlreadySatisfied
         val destination = destinationContext(favorites)
@@ -49,7 +51,7 @@ internal class KugouAccountWriteRepository(
             eligibleOriginalInputIndices = listOf(0),
         ) ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val write = execute(context, requestFactory.addSong(destination, song, allocated.getValue(0)), false)
-        val post = readMembership(context, favorites.providerListId)
+        val post = readMembership(context, favorites.providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return when {
             postSnapshot.contains(song.canonicalSong) -> AccountWriteOutcome.Succeeded()
@@ -66,7 +68,9 @@ internal class KugouAccountWriteRepository(
         val libraryRead = readLibrary(context)
         val library = libraryRead.value ?: return AccountWriteOutcome.Failed(libraryRead.failure!!)
         val favorites = library.favorites ?: return AccountWriteOutcome.NoOpAlreadySatisfied
-        val pre = readMembership(context, favorites.providerListId)
+        val providerType = favorites.providerType?.takeIf { it in 0..1 }
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val pre = readMembership(context, favorites.providerListId, providerType)
         val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
         val matches = snapshot.items.filter { it.canonicalSong == song }
         if (matches.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
@@ -76,7 +80,7 @@ internal class KugouAccountWriteRepository(
         val destination = destinationContext(favorites)
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val write = execute(context, requestFactory.deleteSongs(destination, listOf(fileId)), false)
-        val post = readMembership(context, favorites.providerListId)
+        val post = readMembership(context, favorites.providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return if (!postSnapshot.contains(song)) AccountWriteOutcome.Succeeded()
         else AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
@@ -230,7 +234,9 @@ internal class KugouAccountWriteRepository(
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         val targetRead = readOwnedTarget(context, providerListId)
         val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
-        val pre = readMembership(context, providerListId)
+        val providerType = target.providerType?.takeIf { it in 0..1 }
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val pre = readMembership(context, providerListId, providerType)
         val preSnapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
         val requested = songs.map { it.song.canonicalSong }.toSet()
         val preSatisfied = requested.filterTo(linkedSetOf()) { preSnapshot.contains(it) }
@@ -254,7 +260,7 @@ internal class KugouAccountWriteRepository(
         }
         val write = execute(context, requestFactory.addSongs(destination, occurrences), false)
 
-        val post = readMembership(context, providerListId)
+        val post = readMembership(context, providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         val present = postSnapshot.items.mapTo(linkedSetOf()) { it.canonicalSong }
         if (requested.all { it in present }) return AccountWriteOutcome.Succeeded()
@@ -270,6 +276,8 @@ internal class KugouAccountWriteRepository(
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         val targetRead = readOwnedTarget(context, providerListId)
         val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
+        val providerType = target.providerType?.takeIf { it in 0..1 }
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val destination = destinationContext(target)
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val requested = songs.toSet()
@@ -277,7 +285,7 @@ internal class KugouAccountWriteRepository(
         val previouslyUnsatisfied = linkedSetOf<RemoteCatalogRef>()
         var identityFailure: AccountWriteFailure? = null
         val providerFileIds = mutableListOf<String>()
-        val pre = readMembership(context, providerListId)
+        val pre = readMembership(context, providerListId, providerType)
         val preSnapshot = pre.value ?: return AccountWriteOutcome.Failed(requireNotNull(pre.failure))
         requested.forEach { song ->
             val matches = preSnapshot.items.filter { it.canonicalSong == song }
@@ -301,7 +309,7 @@ internal class KugouAccountWriteRepository(
         if (identityFailure != null) return AccountWriteOutcome.Failed(identityFailure!!)
         val write = execute(context, requestFactory.deleteSongs(destination, providerFileIds), false)
 
-        val post = readMembership(context, providerListId)
+        val post = readMembership(context, providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         val present = postSnapshot.items.mapTo(linkedSetOf()) { it.canonicalSong }
         val satisfied = requested - present
@@ -370,7 +378,8 @@ internal class KugouAccountWriteRepository(
     private suspend fun readMembership(
         context: AuthenticatedRequestContext,
         providerListId: String,
-    ): ReadValue<AccountPlaylistTrackSnapshot> = when (val result = readRepository.readPlaylistMembership(context, providerListId)) {
+        providerType: Int,
+    ): ReadValue<AccountPlaylistTrackSnapshot> = when (val result = readRepository.readPlaylistMembership(context, providerListId, providerType)) {
         is AccountReadResult.Failure -> ReadValue(failure = mapReadFailure(result.failure))
         is AccountReadResult.Success -> if (result.value.providerListId == providerListId) {
             ReadValue(value = result.value)

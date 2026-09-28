@@ -179,6 +179,7 @@ data class AuthenticatedRequest(
 data class AuthenticatedResponse(
     val statusCode: Int,
     val body: String,
+    val bodyBytes: ByteArray? = null,
     val safeProviderHeaders: Map<String, String> = emptyMap(),
 )
 

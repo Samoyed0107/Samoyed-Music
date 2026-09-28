@@ -137,6 +137,25 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
+    fun favorite_unsupportedProviderTypeFailsClosedAsInvalidAuthoritativeState() = runBlocking {
+        val favorite = playlistRow(
+            "favorites-current",
+            AccountPlaylistRelationship.Saved,
+            null,
+            AccountPlaylistSystemKind.Favorites,
+        ).copy(providerType = 9)
+        val reads = FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+
+        val result = KugouAccountWriteRepository(reads).favoriteSong(context(requests), writeSong("song-1"))
+
+        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), result)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
     fun create_requiresNonZeroProviderListId_reconcilesExactId_andNeverUsesSameNameAsProof() = runBlocking {
         val created = playlistRow("created-55", AccountPlaylistRelationship.Owned, null)
         val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(listOf(created), null))))
@@ -800,6 +819,7 @@ class AccountWriteRepositoryTest {
         override suspend fun readPlaylistMembership(
             context: AuthenticatedRequestContext,
             providerListId: String,
+            providerType: Int,
         ): AccountReadResult<AccountPlaylistTrackSnapshot> =
             membershipReads.removeFirstOrNull() ?: AccountReadResult.Failure(AccountReadFailure.InvalidResponse)
     }

@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.account.library.remote
 
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
@@ -19,6 +20,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
 import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -83,17 +85,24 @@ class KugouAccountReadRepositoryTest {
         assertEquals(2, playlistBody["page"].asInt)
         assertEquals(30, playlistBody["pagesize"].asInt)
 
-        val membership = factory.membership(providerListId = "account-list-9", page = 3, pageSize = 20, snap = "snap-a")
+        val membership = factory.membership(
+            providerListId = "account-list-9",
+            page = 3,
+            pageSize = 20,
+            snap = "snap-a",
+            providerType = 0,
+        )
         assertEquals(ACCOUNT_READ_PURPOSE, membership.purpose)
         assertEquals("/cloudlist.service/v5/get_list_all_file", membership.endpoint)
         assertEquals("POST", membership.method)
-        assertEquals(mapOf("plat" to "1"), membership.query)
+        assertTrue(membership.query.isEmpty())
         val membershipBody = JsonParser.parseString(requireNotNull(membership.body)).asJsonObject
-        assertEquals(setOf("listid", "pagesize", "type", "page", "snap"), membershipBody.keySet())
+        assertEquals(setOf("listid", "pagesize", "type", "page", "area_code", "snap"), membershipBody.keySet())
         assertEquals("account-list-9", membershipBody["listid"].asString)
         assertEquals(0, membershipBody["type"].asInt)
+        assertEquals(1, membershipBody["area_code"].asInt)
         assertEquals("snap-a", membershipBody["snap"].asString)
-        val freshMembership = factory.membership("account-list-9", page = 1, pageSize = 20, snap = null)
+        val freshMembership = factory.membership("account-list-9", page = 1, pageSize = 20, snap = null, providerType = 0)
         assertFalse(JsonParser.parseString(requireNotNull(freshMembership.body)).asJsonObject.has("snap"))
         assertFalse(requireNotNull(playlists.body).contains("token", ignoreCase = true))
         assertFalse(requireNotNull(playlists.body).contains("userid", ignoreCase = true))
@@ -190,6 +199,65 @@ class KugouAccountReadRepositoryTest {
     }
 
     @Test
+    fun authoritativeRootProviderTypePropagatesIntoMembershipV5BodyForOwnedAndFavorites() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                AuthenticatedResponse(
+                    200,
+                    playlistEnvelope(
+                        totalVersion = 1,
+                        listCount = 2,
+                        collectCount = 1,
+                        rows = listOf(
+                            playlistRow("3003", "global-owned", 0, 0, "Owned"),
+                            playlistRow("3004", "global-favorites", 1, 2, "Favorites"),
+                        ),
+                    ),
+                ),
+                membershipWireResponse(
+                    count = 0,
+                    beginIndex = 0,
+                    page = 1,
+                    pageSize = 300,
+                    snap = "0",
+                    info = emptyList(),
+                    providerListId = "3003",
+                ),
+                membershipWireResponse(
+                    count = 0,
+                    beginIndex = 0,
+                    page = 1,
+                    pageSize = 300,
+                    snap = "0",
+                    info = emptyList(),
+                    providerListId = "3004",
+                ),
+            ),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val context = context(responses, requests)
+        val repository = KugouAccountReadRepository(pageSize = 30, maxPages = 4)
+        val root = repository.readPlaylists(context) as AccountReadResult.Success
+        val owned = root.value.playlists.single { it.providerListId == "3003" }
+        val favorites = requireNotNull(root.value.favorites)
+
+        assertTrue(
+            repository.readPlaylistMembership(context, owned.providerListId, requireNotNull(owned.providerType))
+                is AccountReadResult.Success,
+        )
+        assertTrue(
+            repository.readPlaylistMembership(context, favorites.providerListId, requireNotNull(favorites.providerType))
+                is AccountReadResult.Success,
+        )
+
+        val membershipBodies = requests.drop(1).map { request ->
+            JsonParser.parseString(requireNotNull(request.body)).asJsonObject
+        }
+        assertEquals(listOf("3003", "3004"), membershipBodies.map { it["listid"].asString })
+        assertEquals(listOf(0, 1), membershipBodies.map { it["type"].asInt })
+    }
+
+    @Test
     fun playlists_duplicateFavoritesFailsClosed_andUnknownTypeNeverBecomesOwnedOrSaved() = runBlocking {
         val repository = KugouAccountReadRepository(pageSize = 30, maxPages = 2)
         val duplicateFavorites = AuthenticatedResponse(
@@ -274,16 +342,16 @@ class KugouAccountReadRepositoryTest {
     fun membership_emptyProviderPageBeforeAuthoritativeTotalFailsClosed() = runBlocking {
         val responses = ArrayDeque(
             listOf(
-                AuthenticatedResponse(200, membershipEnvelope(3, 0, listOf(
-                    """{"mixsongid":"a","fileid":"fa"}""",
-                    """{"mixsongid":"b","fileid":"fb"}""",
-                ))),
-                AuthenticatedResponse(200, membershipEnvelope(3, 2, emptyList())),
+                membershipEnvelope(3, 0, listOf(
+                    """{"mixsongid":101,"fileid":1}""",
+                    """{"mixsongid":102,"fileid":2}""",
+                )),
+                membershipEnvelope(3, 2, emptyList()),
             ),
         )
 
         val result = KugouAccountReadRepository(pageSize = 2, maxPages = 4)
-            .readPlaylistMembership(context(responses), "list")
+            .readPlaylistMembership(context(responses), "3003", 0)
 
         assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), result)
     }
@@ -292,49 +360,36 @@ class KugouAccountReadRepositoryTest {
     fun membership_identitylessFinalRowCompletesAuthoritativeRawTotal() = runBlocking {
         val responses = ArrayDeque(
             listOf(
-                AuthenticatedResponse(200, membershipEnvelope(3, 0, listOf(
-                    """{"mixsongid":"a","fileid":"fa"}""",
-                    """{"mixsongid":"b","fileid":"fb"}""",
-                ))),
-                AuthenticatedResponse(200, membershipEnvelope(3, 2, listOf(
-                    """{"fileid":"identityless"}""",
-                ))),
+                membershipEnvelope(3, 0, listOf(
+                    """{"mixsongid":101,"fileid":1}""",
+                    """{"mixsongid":102,"fileid":2}""",
+                    """{"fileid":3}""",
+                )),
             ),
         )
 
         val result = KugouAccountReadRepository(pageSize = 2, maxPages = 4)
-            .readPlaylistMembership(context(responses), "list") as AccountReadResult.Success
+            .readPlaylistMembership(context(responses), "3003", 0) as AccountReadResult.Success
 
         assertEquals(3, result.value.providerTotalCount)
         assertEquals(3, result.value.rawRowCount)
         assertEquals(1, result.value.unresolvedRowCount)
-        assertEquals(listOf("a", "b"), result.value.items.map { it.canonicalSong.nativeId })
+        assertEquals(listOf("101", "102"), result.value.items.map { it.canonicalSong.nativeId })
     }
 
     @Test
     fun membership_usesMixSongIdOnly_countsIdentitylessRows_andPreservesProviderOrderingEvidence() = runBlocking {
         val responses = ArrayDeque(
             listOf(
-                AuthenticatedResponse(
-                    200,
-                    membershipEnvelope(
-                        count = 3,
-                        beginIndex = 0,
-                        items = listOf(
-                            """{"mixsongid":"song-2","fileid":"file-2","list_sort":2,"collect_time":200}""",
-                            """{"fileid":"identityless","list_sort":3,"collect_time":300}""",
-                        ),
+                membershipEnvelope(
+                    count = 3,
+                    beginIndex = 0,
+                    items = listOf(
+                        """{"mixsongid":202,"fileid":22,"list_sort":2,"collect_time":200}""",
+                        """{"fileid":3,"list_sort":3,"collect_time":300}""",
+                        """{"mix_song_id":201,"fileid":21,"sort":1,"collecttime":100}""",
                     ),
-                ),
-                AuthenticatedResponse(
-                    200,
-                    membershipEnvelope(
-                        count = 3,
-                        beginIndex = 2,
-                        items = listOf(
-                            """{"mix_song_id":"song-1","fileid":"file-1","sort":1,"collecttime":100}""",
-                        ),
-                    ),
+                    providerListId = "3009",
                 ),
             ),
         )
@@ -342,15 +397,16 @@ class KugouAccountReadRepositoryTest {
         val repository = KugouAccountReadRepository(pageSize = 2, maxPages = 4)
         val result = repository.readPlaylistMembership(
             context(responses, requests),
-            providerListId = "account-list-9",
+            providerListId = "3009",
+            providerType = 0,
         ) as AccountReadResult.Success
 
-        assertEquals(listOf(1, 2), requests.map { requestPage(it) })
+        assertEquals(listOf(1), requests.map { requestPage(it) })
         assertEquals(3, result.value.providerTotalCount)
         assertEquals(3, result.value.rawRowCount)
         assertEquals(1, result.value.unresolvedRowCount)
-        assertEquals(listOf("song-1", "song-2"), result.value.items.map { it.canonicalSong.nativeId })
-        assertEquals(listOf("file-1", "file-2"), result.value.items.map { it.providerFileId })
+        assertEquals(listOf("201", "202"), result.value.items.map { it.canonicalSong.nativeId })
+        assertEquals(listOf("21", "22"), result.value.items.map { it.providerFileId })
         assertEquals(listOf(1.0, 2.0), result.value.items.map { it.providerFsort })
         assertEquals(listOf(100L, 200L), result.value.items.map { it.collectTime })
         assertEquals(listOf(2, 0), result.value.items.map { it.providerPosition })
@@ -359,21 +415,18 @@ class KugouAccountReadRepositoryTest {
 
     @Test
     fun membership_collectTimeIsPreservedWithoutGuessingGenericSortDirection() = runBlocking {
-        val response = AuthenticatedResponse(
-            200,
-            membershipEnvelope(
+        val response = membershipEnvelope(
                 count = 2,
                 beginIndex = 0,
                 items = listOf(
-                    """{"mixsongid":"song-a","fileid":"file-a","collect_time":100}""",
-                    """{"mixsongid":"song-b","fileid":"file-b","collect_time":300}""",
+                    """{"mixsongid":301,"fileid":31,"collect_time":100}""",
+                    """{"mixsongid":302,"fileid":32,"collect_time":300}""",
                 ),
-            ),
         )
         val result = KugouAccountReadRepository(pageSize = 30, maxPages = 2)
-            .readPlaylistMembership(context(ArrayDeque(listOf(response))), "list") as AccountReadResult.Success
+            .readPlaylistMembership(context(ArrayDeque(listOf(response))), "3003", 0) as AccountReadResult.Success
 
-        assertEquals(listOf("song-a", "song-b"), result.value.items.map { it.canonicalSong.nativeId })
+        assertEquals(listOf("301", "302"), result.value.items.map { it.canonicalSong.nativeId })
         assertEquals(listOf(100L, 300L), result.value.items.map { it.collectTime })
     }
 
@@ -381,44 +434,28 @@ class KugouAccountReadRepositoryTest {
     fun membership_v5ChainsSnapPreservesFractionalFsortAndRichSong_thenFreshReadResetsSnap() = runBlocking {
         val responses = ArrayDeque(
             listOf(
-                AuthenticatedResponse(
-                    200,
-                    membershipEnvelopeV5(
+                membershipEnvelopeV5(
                         count = 2,
                         listVersion = 41,
                         page = 1,
-                        pageSize = 1,
+                        pageSize = 300,
                         snap = "snap-a",
                         info = listOf(
-                            """{"fileid":"file-a","mixsongid":"song-a","hash":"row-hash-a","fsort":1.25,"collecttime":100,"song":{"base":{"songname":"Title A","author_name":"Artist A","album_name":"Album A"},"authors":[{"author_id":"artist-a","author_name":"Artist A"}],"album_info":{"cover":"https://imge.kugou.com/stdmusic/400/cover.jpg","album_name":"Album A"},"quality_infos":[{"hash":"quality-hash-a","timelen":210000,"size":123456,"bitrate":320000}]}}""",
+                            """{"fileid":31,"mixsongid":301,"hash":"row-hash-a","fsort":1.25,"collecttime":100,"song":{"base":{"songname":"Title A","author_name":"Artist A","album_name":"Album A"},"authors":[{"author_id":"artist-a","author_name":"Artist A"}],"album_info":{"cover":"https://imge.kugou.com/stdmusic/400/cover.jpg","album_name":"Album A"},"quality_infos":[{"hash":"quality-hash-a","timelen":210000,"size":123456,"bitrate":320000}]}}""",
+                            """{"fileid":32,"mixsongid":302,"hash":"row-hash-b","fsort":2.75,"collecttime":200,"song":{"base":{"songname":"Title B","author_name":"Artist B"}}}""",
                         ),
-                    ),
-                ),
-                AuthenticatedResponse(
-                    200,
-                    membershipEnvelopeV5(
-                        count = 2,
-                        listVersion = 41,
-                        page = 2,
-                        pageSize = 1,
-                        snap = "snap-b",
-                        info = listOf(
-                            """{"fileid":"file-b","mixsongid":"song-b","hash":"row-hash-b","fsort":2.75,"collecttime":200,"song":{"base":{"songname":"Title B","author_name":"Artist B"}}}""",
-                        ),
-                    ),
                 ),
             ),
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val repository = KugouAccountReadRepository(pageSize = 1, maxPages = 4)
-        val result = repository.readPlaylistMembership(context(responses, requests), "list-9") as AccountReadResult.Success
+        val result = repository.readPlaylistMembership(context(responses, requests), "3009", 0) as AccountReadResult.Success
 
-        assertEquals(2, requests.size)
+        assertEquals(1, requests.size)
         assertFalse(JsonParser.parseString(requireNotNull(requests[0].body)).asJsonObject.has("snap"))
-        assertEquals("snap-a", JsonParser.parseString(requireNotNull(requests[1].body)).asJsonObject["snap"].asString)
         assertEquals(listOf(1.25, 2.75), result.value.items.map { it.providerFsort })
         assertEquals(listOf(0, 1), result.value.items.map { it.providerPosition })
-        assertEquals("file-a", result.value.presentations[0].membership.providerFileId)
+        assertEquals("31", result.value.presentations[0].membership.providerFileId)
         assertEquals("Title A", result.value.presentations[0].song?.title)
         assertEquals("Artist A", result.value.presentations[0].song?.artist)
         assertEquals("quality-hash-a", result.value.presentations[0].song?.hash)
@@ -434,41 +471,37 @@ class KugouAccountReadRepositoryTest {
             context(
                 ArrayDeque(
                     listOf(
-                        AuthenticatedResponse(
-                            200,
-                            membershipEnvelopeV5(0, 42, 1, 1, "0", emptyList()),
-                        ),
+                        membershipEnvelopeV5(0, 42, 1, 300, "0", emptyList()),
                     ),
                 ),
                 freshRequests,
             ),
-            "list-9",
+            "3009",
+            0,
         )
         assertFalse(JsonParser.parseString(requireNotNull(freshRequests.single().body)).asJsonObject.has("snap"))
     }
 
     @Test
     fun membership_v5MalformedEmbeddedSongKeepsAuthoritativeMembershipWithNullPresentationSong() = runBlocking {
-        val response = AuthenticatedResponse(
-            200,
-            membershipEnvelopeV5(
+        val response = membershipEnvelopeV5(
                 count = 1,
                 listVersion = 9,
                 page = 1,
-                pageSize = 30,
+                pageSize = 300,
                 snap = "0",
                 info = listOf(
-                    """{"fileid":"file-a","mixsongid":"song-a","fsort":3.5,"song":{"base":{"songname":""}}}""",
+                    """{"fileid":31,"mixsongid":301,"fsort":3.5,"song":{"base":{"songname":""}}}""",
                 ),
-            ),
         )
         val result = KugouAccountReadRepository().readPlaylistMembership(
             context(ArrayDeque(listOf(response))),
-            "list",
+            "3009",
+            0,
         ) as AccountReadResult.Success
 
         assertEquals(1, result.value.items.size)
-        assertEquals("song-a", result.value.items.single().canonicalSong.nativeId)
+        assertEquals("301", result.value.items.single().canonicalSong.nativeId)
         assertEquals(3.5, requireNotNull(result.value.items.single().providerFsort), 0.0)
         assertNull(result.value.presentations.single().song)
     }
@@ -477,7 +510,7 @@ class KugouAccountReadRepositoryTest {
     fun emptyMalformedProviderAndHttpFailuresRemainConservative() = runBlocking {
         assertEquals(
             0,
-            successMembership(AuthenticatedResponse(200, membershipEnvelope(0, 0, emptyList()))).items.size,
+            successMembership(membershipEnvelope(0, 0, emptyList())).items.size,
         )
         assertFailure(AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{}}"""), AccountReadFailure.InvalidResponse)
         assertFailure(
@@ -485,20 +518,20 @@ class KugouAccountReadRepositoryTest {
             AccountReadFailure.InvalidResponse,
         )
         assertFailure(
-            AuthenticatedResponse(200, """{"status":0,"error_code":29999,"error_msg":"unknown"}"""),
-            AccountReadFailure.ProviderFailure(29999, "unknown"),
+            failureWireResponse(29999),
+            AccountReadFailure.ProviderFailure(29999, null),
         )
         assertFailure(
             AuthenticatedResponse(200, """{"status":0,"error_code":20017,"error_msg":"expired"}"""),
-            AccountReadFailure.SessionExpired,
+            AccountReadFailure.InvalidResponse,
         )
         assertFailure(
             AuthenticatedResponse(200, """{"status":0,"error_code":20028,"error_msg":"risk","ssaCode":"event-1"}"""),
-            AccountReadFailure.RiskVerificationRequired("event-1"),
+            AccountReadFailure.InvalidResponse,
         )
         assertFailure(
             AuthenticatedResponse(200, """{"status":0,"error_code":20028,"error_msg":"risk"}"""),
-            AccountReadFailure.ProviderFailure(20028, "risk"),
+            AccountReadFailure.InvalidResponse,
         )
         assertFailure(AuthenticatedResponse(429, ""), AccountReadFailure.RateLimited)
         assertFailure(AuthenticatedResponse(409, ""), AccountReadFailure.StaleSession)
@@ -530,18 +563,16 @@ class KugouAccountReadRepositoryTest {
             context(
                 ArrayDeque(
                     listOf(
-                        AuthenticatedResponse(
-                            200,
-                            membershipEnvelope(
+                        membershipEnvelope(
                                 count = 0,
                                 beginIndex = 0,
-                                items = listOf("""{"mixsongid":"unexpected","fileid":"file"}"""),
-                            ),
+                                items = listOf("""{"mixsongid":999,"fileid":99}"""),
                         ),
                     ),
                 ),
             ),
-            "list",
+            "3003",
+            0,
         )
         assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), membershipResult)
     }
@@ -564,23 +595,24 @@ class KugouAccountReadRepositoryTest {
             context(
                 ArrayDeque(
                     listOf(
-                        AuthenticatedResponse(200, membershipEnvelope(2, 0, listOf("""{"mixsongid":"a","fileid":"fa"}"""))),
-                        AuthenticatedResponse(200, membershipEnvelope(2, 5, listOf("""{"mixsongid":"b","fileid":"fb"}"""))),
+                        membershipEnvelope(2, 0, listOf("""{"mixsongid":101,"fileid":1}""")),
+                        membershipEnvelope(2, 5, listOf("""{"mixsongid":102,"fileid":2}""")),
                     ),
                 ),
             ),
-            "list",
+            "3003",
+            0,
         )
         assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), skippedMembershipOffset)
     }
 
     private suspend fun successMembership(response: AuthenticatedResponse) =
         (KugouAccountReadRepository(pageSize = 30, maxPages = 2)
-            .readPlaylistMembership(context(ArrayDeque(listOf(response))), "list") as AccountReadResult.Success).value
+            .readPlaylistMembership(context(ArrayDeque(listOf(response))), "3003", 0) as AccountReadResult.Success).value
 
     private suspend fun assertFailure(response: AuthenticatedResponse, expected: AccountReadFailure) {
         val actual = KugouAccountReadRepository(pageSize = 30, maxPages = 2)
-            .readPlaylistMembership(context(ArrayDeque(listOf(response))), "list")
+            .readPlaylistMembership(context(ArrayDeque(listOf(response))), "3003", 0)
         assertEquals(AccountReadResult.Failure(expected), actual)
     }
 
@@ -588,7 +620,7 @@ class KugouAccountReadRepositoryTest {
         responses: ArrayDeque<AuthenticatedResponse>,
         requests: MutableList<AuthenticatedRequest> = mutableListOf(),
     ): AuthenticatedRequestContext = AuthenticatedRequestContext(
-        accountIdentity = AccountIdentity(AccountProvider.KUGOU, "provider-user-42"),
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
         sessionGeneration = SessionGeneration(7),
         provider = AccountProvider.KUGOU,
         deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
@@ -634,10 +666,44 @@ class KugouAccountReadRepositoryTest {
         append(",\"tags\":[\"流行\",{\"name\":\"夜晚\"}],\"create_time\":123,\"update_time\":456,\"sort\":7}")
     }
 
-    private fun membershipEnvelope(count: Int, beginIndex: Int?, items: List<String>): String = buildString {
-        append("{\"status\":1,\"error_code\":0,\"data\":{\"count\":").append(count)
-        beginIndex?.let { append(",\"begin_idx\":").append(it) }
-        append(",\"list_name\":\"List\",\"items\":[").append(items.joinToString()).append("]}}")
+    private fun membershipEnvelope(
+        count: Int,
+        beginIndex: Int?,
+        items: List<String>,
+        providerListId: String = "3003",
+    ): AuthenticatedResponse {
+        val info = items.map { item ->
+            val row = JsonParser.parseString(item).asJsonObject
+            message(
+                row.longField("fileid")?.let { f(1, 0, varint(it)) },
+                (row.longField("mixsongid") ?: row.longField("mix_song_id"))?.let { f(2, 0, varint(it)) },
+                (row.doubleField("fsort") ?: row.doubleField("sort") ?: row.doubleField("list_sort"))?.let { f(5, 1, double(it)) },
+                (row.longField("collect_time") ?: row.longField("collecttime"))?.let { f(7, 0, varint(it)) },
+            )
+        }
+        return membershipWireResponse(count, beginIndex, null, null, null, info, providerListId)
+    }
+
+    private fun membershipWireResponse(
+        count: Int,
+        beginIndex: Int?,
+        page: Int?,
+        pageSize: Int?,
+        snap: String?,
+        info: List<ByteArray>,
+        providerListId: String = "3003",
+    ): AuthenticatedResponse {
+        val fields = mutableListOf<Field?>(
+            f(1, 0, varint(42)), f(2, 0, varint(providerListId.toLong())),
+            f(3, 0, varint(41)), f(5, 0, varint(count.toLong())),
+        )
+        beginIndex?.let { fields += f(4, 2, string("cursor-$it")) }
+        page?.let { fields += f(6, 0, varint(it.toLong())) }
+        pageSize?.let { fields += f(7, 0, varint(it.toLong())) }
+        snap?.let { fields += f(9, 2, string(it)) }
+        info.forEach { fields += f(8, 2, it) }
+        val bytes = message(f(1, 0, varint(1)), f(2, 0, varint(0)), f(3, 2, message(*fields.toTypedArray())))
+        return AuthenticatedResponse(200, "legacy-json-must-not-be-used", bytes)
     }
 
     private fun membershipEnvelopeV5(
@@ -647,6 +713,93 @@ class KugouAccountReadRepositoryTest {
         pageSize: Int,
         snap: String,
         info: List<String>,
+    ): AuthenticatedResponse {
+        val wireInfo = info.map { item ->
+            val row = JsonParser.parseString(item).asJsonObject
+            message(
+                row.longField("fileid")?.let { f(1, 0, varint(it)) },
+                (row.longField("mixsongid") ?: row.longField("mix_song_id"))?.let { f(2, 0, varint(it)) },
+                row.stringField("hash")?.let { f(4, 2, string(it)) },
+                (row.doubleField("fsort") ?: row.doubleField("sort") ?: row.doubleField("list_sort"))?.let { f(5, 1, double(it)) },
+                row.longField("collecttime")?.let { f(7, 0, varint(it)) },
+                row.get("song")?.takeIf { it.isJsonObject }?.asJsonObject?.takeIf { it.getAsJsonObject("base")?.stringField("songname").orEmpty().isNotBlank() }?.let { f(8, 2, songWire(it)) },
+            )
+        }
+        val dataFields = mutableListOf<Field?>(
+            f(1, 0, varint(42)), f(2, 0, varint(3009)),
+            f(3, 0, varint(listVersion.toLong())), f(4, 2, string("cursor-$page")),
+            f(5, 0, varint(count.toLong())), f(6, 0, varint(page.toLong())),
+            f(7, 0, varint(pageSize.toLong())), f(9, 2, string(snap)),
+        )
+        wireInfo.forEach { dataFields += f(8, 2, it) }
+        return AuthenticatedResponse(200, "legacy-json-must-not-be-used", message(f(1, 0, varint(1)), f(2, 0, varint(0)), f(3, 2, message(*dataFields.toTypedArray()))))
+    }
+
+    private fun membershipEnvelopeV5Json(
+        count: Int,
+        listVersion: Int,
+        page: Int,
+        pageSize: Int,
+        snap: String,
+        info: List<String>,
     ): String =
         """{"status":1,"error_code":0,"data":{"userid":"provider-user-42","listid":"list-9","list_ver":$listVersion,"cursor":0,"count":$count,"page":$page,"pagesize":$pageSize,"snap":"$snap","info":[${info.joinToString()}]}}"""
+
+    private fun songWire(song: JsonObject): ByteArray {
+        val base = song.get("base")?.takeIf { it.isJsonObject }?.asJsonObject?.let { value ->
+            message(
+                value.stringField("songname")?.let { f(1, 2, string(it)) },
+                value.stringField("author_name")?.let { f(2, 2, string(it)) },
+                value.stringField("album_name")?.let { f(3, 2, string(it)) },
+            )
+        }
+        val authors = song.get("authors")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { item ->
+            item.takeIf { it.isJsonObject }?.asJsonObject?.let { author ->
+                message(
+                    author.stringField("author_id")?.let { f(1, 2, string(it)) },
+                    author.stringField("author_name")?.let { f(2, 2, string(it)) },
+                )
+            }
+        } ?: emptyList()
+        val album = song.get("album_info")?.takeIf { it.isJsonObject }?.asJsonObject?.let { value ->
+            message(value.stringField("album_name")?.let { f(1, 2, string(it)) }, value.stringField("cover")?.let { f(2, 2, string(it)) })
+        }
+        val quality = song.get("quality_infos")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { item ->
+            item.takeIf { it.isJsonObject }?.asJsonObject?.let { value ->
+                message(
+                    value.stringField("hash")?.let { f(1, 2, string(it)) },
+                    value.longField("timelen")?.let { f(2, 0, varint(it)) },
+                    value.longField("size")?.let { f(3, 0, varint(it)) },
+                    value.longField("bitrate")?.let { f(4, 0, varint(it)) },
+                )
+            }
+        } ?: emptyList()
+        val fields = mutableListOf<Field?>(base?.let { f(1, 2, it) }, album?.let { f(3, 2, it) })
+        authors.forEach { fields += f(2, 2, it) }
+        quality.forEach { fields += f(4, 2, it) }
+        return message(*fields.toTypedArray())
+    }
+
+    private fun failureWireResponse(errorCode: Int): AuthenticatedResponse =
+        AuthenticatedResponse(200, "legacy-json-must-not-be-used", message(f(1, 0, varint(0)), f(2, 0, varint(errorCode.toLong()))))
+
+    private fun JsonObject.stringField(name: String): String? = get(name)?.takeIf { it.isJsonPrimitive }?.asString
+    private fun JsonObject.doubleField(name: String): Double? = get(name)?.takeIf { it.isJsonPrimitive }?.asDouble
+    private fun JsonObject.longField(name: String): Long? = get(name)?.takeIf { it.isJsonPrimitive }?.asLong
+    private fun string(value: String): ByteArray = value.toByteArray()
+    private fun double(value: Double): ByteArray = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putDouble(value).array()
+    private fun varint(value: Long): ByteArray = ByteArrayOutputStream().also { out ->
+        var remaining = value
+        while (remaining and -128L != 0L) { out.write((remaining.toInt() and 127) or 128); remaining = remaining ushr 7 }
+        out.write(remaining.toInt())
+    }.toByteArray()
+    private data class Field(val number: Int, val wireType: Int, val payload: ByteArray)
+    private fun f(number: Int, wireType: Int, payload: ByteArray) = Field(number, wireType, payload)
+    private fun message(vararg fields: Field?): ByteArray = ByteArrayOutputStream().also { out ->
+        fields.filterNotNull().forEach { field ->
+            out.write(varint(((field.number shl 3) or field.wireType).toLong()))
+            if (field.wireType == 2) out.write(varint(field.payload.size.toLong()))
+            out.write(field.payload)
+        }
+    }.toByteArray()
 }

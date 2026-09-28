@@ -11,7 +11,7 @@ internal class KugouAccountReadRequestFactory(
     private val gson: Gson = Gson(),
 ) {
     fun playlists(page: Int, pageSize: Int): AuthenticatedRequest {
-        requirePage(page, pageSize)
+        requireRootPage(page, pageSize)
         return AuthenticatedRequest(
             purpose = ACCOUNT_READ_PURPOSE,
             endpoint = "/cloudlist.service/v8/get_all_list",
@@ -28,28 +28,40 @@ internal class KugouAccountReadRequestFactory(
         )
     }
 
-    fun membership(providerListId: String, page: Int, pageSize: Int, snap: String? = null): AuthenticatedRequest {
+    fun membership(
+        providerListId: String,
+        page: Int,
+        pageSize: Int,
+        snap: String? = null,
+        providerType: Int,
+    ): AuthenticatedRequest {
         require(providerListId.isNotBlank())
-        requirePage(page, pageSize)
+        requireMembershipPage(page, pageSize)
         return AuthenticatedRequest(
             purpose = ACCOUNT_READ_PURPOSE,
             endpoint = "/cloudlist.service/v5/get_list_all_file",
             method = "POST",
-            query = mapOf("plat" to "1"),
+            query = emptyMap(),
             body = gson.toJson(
                 JsonObject().apply {
                     addProperty("listid", providerListId)
-                    addProperty("pagesize", pageSize)
-                    addProperty("type", 0)
+                    addProperty("type", providerType)
                     addProperty("page", page)
+                    addProperty("pagesize", pageSize)
+                    addProperty("area_code", 1)
                     snap?.let { addProperty("snap", it) }
                 },
             ),
         )
     }
 
-    private fun requirePage(page: Int, pageSize: Int) {
+    private fun requireRootPage(page: Int, pageSize: Int) {
         require(page >= 1) { "ACCOUNT-R pages are one-based." }
-        require(pageSize in 1..100) { "ACCOUNT-R page size must remain bounded." }
+        require(pageSize in 1..100) { "ACCOUNT-R root page size must remain bounded." }
+    }
+
+    private fun requireMembershipPage(page: Int, pageSize: Int) {
+        require(page >= 1) { "ACCOUNT-R pages are one-based." }
+        require(pageSize in 1..300) { "ACCOUNT-R page size must remain bounded." }
     }
 }

@@ -55,15 +55,21 @@ class AccountLibraryStateOwnerTest {
     fun favoritesOnlySnapshotRemainsContentAndFavoritesMembershipCanLoad() {
         val scope = TestScope(StandardTestDispatcher())
         val context = context("user-a", generation = 3)
-        val favorites = playlist("favorites", AccountPlaylistSystemKind.Favorites, AccountPlaylistRelationship.Owned)
+        val favorites = playlist(
+            "favorites",
+            AccountPlaylistSystemKind.Favorites,
+            AccountPlaylistRelationship.Owned,
+            providerType = 1,
+        )
         val repository = FakeRepository(
             readPlaylists = {
                 AccountReadResult.Success(
                     AccountLibrarySnapshot(context.accountIdentity, context.sessionGeneration, 7, emptyList(), favorites),
                 )
             },
-            readMembership = { _, providerListId ->
+            readMembership = { _, providerListId, providerType ->
                 assertEquals("favorites", providerListId)
+                assertEquals(1, providerType)
                 AccountReadResult.Success(AccountPlaylistTrackSnapshot(providerListId, 0, 0, 0, emptyList()))
             },
         )
@@ -136,7 +142,10 @@ class AccountLibraryStateOwnerTest {
         val membershipPending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
         val repository = FakeRepository(
             readPlaylists = { AccountReadResult.Success(snapshot(currentContext, "list-1")) },
-            readMembership = { _, _ -> membershipPending.await() },
+            readMembership = { _, _, providerType ->
+                assertEquals(0, providerType)
+                membershipPending.await()
+            },
         )
         val owner = AccountLibraryStateOwner(repository, currentContext = { current }, requestScope = scope)
         owner.load(currentContext)
@@ -159,6 +168,37 @@ class AccountLibraryStateOwnerTest {
     }
 
     @Test
+    fun missingProviderTypeFailsClosedBeforeMembershipRepositoryDispatch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 4)
+        val valid = snapshot(context, "list-1")
+        val missingType = valid.copy(
+            playlists = valid.playlists.map { playlist -> playlist.copy(providerType = null) },
+        )
+        var membershipReads = 0
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(missingType) },
+            readMembership = { _, _, _ ->
+                membershipReads += 1
+                error("Missing providerType must not dispatch membership read")
+            },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
+
+        owner.load(context)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+
+        val content = owner.state as AccountLibraryState.Content
+        assertEquals(0, membershipReads)
+        assertEquals(
+            AccountPlaylistMembershipState.Error(AccountReadFailure.InvalidResponse),
+            content.memberships["list-1"],
+        )
+    }
+
+    @Test
     fun oldMembershipCannotCommitIntoNewSnapshotThatRemovedItsList() {
         val scope = TestScope(StandardTestDispatcher())
         val context = context("user-a", generation = 4)
@@ -166,7 +206,7 @@ class AccountLibraryStateOwnerTest {
         val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
         val repository = FakeRepository(
             readPlaylists = { AccountReadResult.Success(librarySnapshot) },
-            readMembership = { _, _ -> pending.await() },
+            readMembership = { _, _, _ -> pending.await() },
         )
         val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
         owner.load(context)
@@ -202,7 +242,7 @@ class AccountLibraryStateOwnerTest {
         var membershipReads = 0
         val repository = FakeRepository(
             readPlaylists = { AccountReadResult.Success(librarySnapshot) },
-            readMembership = { _, _ ->
+            readMembership = { _, _, _ ->
                 membershipReads += 1
                 if (membershipReads == 1) pending.await()
                 else AccountReadResult.Success(AccountPlaylistTrackSnapshot("list-1", 0, 0, 0, emptyList()))
@@ -238,7 +278,7 @@ class AccountLibraryStateOwnerTest {
         val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
         val repository = FakeRepository(
             readPlaylists = { AccountReadResult.Success(snapshot(first, "list-1")) },
-            readMembership = { _, _ -> pending.await() },
+            readMembership = { _, _, _ -> pending.await() },
         )
         val owner = AccountLibraryStateOwner(repository, currentContext = { current }, requestScope = scope)
         owner.load(first)
@@ -271,7 +311,7 @@ class AccountLibraryStateOwnerTest {
 
         val staleMembership = FakeRepository(
             readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
-            readMembership = { _, _ -> AccountReadResult.Failure(AccountReadFailure.StaleSession) },
+            readMembership = { _, _, _ -> AccountReadResult.Failure(AccountReadFailure.StaleSession) },
         )
         val membershipOwner = AccountLibraryStateOwner(staleMembership, currentContext = { current }, requestScope = scope)
         membershipOwner.load(context)
@@ -293,7 +333,7 @@ class AccountLibraryStateOwnerTest {
                     providerListId = listId,
                     canonicalPlaylist = null,
                     relationship = AccountPlaylistRelationship.Unknown,
-                    providerType = null,
+                    providerType = 0,
                     providerListVersion = null,
                     title = "List",
                     description = null,
@@ -317,11 +357,12 @@ class AccountLibraryStateOwnerTest {
         listId: String,
         systemKind: AccountPlaylistSystemKind = AccountPlaylistSystemKind.Regular,
         relationship: AccountPlaylistRelationship = AccountPlaylistRelationship.Unknown,
+        providerType: Int = 0,
     ) = AccountPlaylistMembership(
         providerListId = listId,
         canonicalPlaylist = null,
         relationship = relationship,
-        providerType = 0,
+        providerType = providerType,
         providerListVersion = 1,
         title = "List",
         description = null,
@@ -348,7 +389,7 @@ class AccountLibraryStateOwnerTest {
 
     private class FakeRepository(
         private val readPlaylists: suspend (AuthenticatedRequestContext) -> AccountReadResult<AccountLibrarySnapshot>,
-        private val readMembership: suspend (AuthenticatedRequestContext, String) -> AccountReadResult<AccountPlaylistTrackSnapshot> = { _, _ ->
+        private val readMembership: suspend (AuthenticatedRequestContext, String, Int) -> AccountReadResult<AccountPlaylistTrackSnapshot> = { _, _, _ ->
             error("Unexpected membership read")
         },
     ) : AccountReadRepository {
@@ -358,6 +399,7 @@ class AccountLibraryStateOwnerTest {
         override suspend fun readPlaylistMembership(
             context: AuthenticatedRequestContext,
             providerListId: String,
-        ): AccountReadResult<AccountPlaylistTrackSnapshot> = readMembership(context, providerListId)
+            providerType: Int,
+        ): AccountReadResult<AccountPlaylistTrackSnapshot> = readMembership(context, providerListId, providerType)
     }
 }

@@ -408,6 +408,7 @@ class KugouAuthProviderGateway(
                 AuthenticatedResponse(
                     statusCode = result.value.statusCode,
                     body = transformedBody,
+                    bodyBytes = runCatching { prepared.responseBodyBytesTransformer(result.value) }.getOrNull(),
                     safeProviderHeaders = result.value.headers
                         .filterKeys(SAFE_PROVIDER_RESPONSE_HEADER_NAMES::contains)
                         .filterValues(String::isNotBlank),
@@ -604,6 +605,7 @@ class KugouAuthResponseParser(
 data class KugouPreparedAuthenticatedRequest(
     val request: Request,
     val responseBodyTransformer: (KugouAuthHttpResponse) -> String? = { response -> response.body },
+    val responseBodyBytesTransformer: (KugouAuthHttpResponse) -> ByteArray? = { response -> null },
 )
 
 fun interface KugouAuthenticatedRequestPolicy {
