@@ -20,7 +20,6 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadRepository
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadResult
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadSnapshot
 import java.io.IOException
-import java.math.BigInteger
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
 
@@ -135,11 +134,11 @@ internal class KugouCloudReadRepository(
 
     private fun mapRow(row: JsonObject, context: AuthenticatedRequestContext): CloudProviderItem {
         val providerKvId = row.opaqueScalar("kv_id") ?: throw InvalidCloudResponse()
-        val nativeId = canonicalNativeSongId(row)
         val providerHash = row.text("hash")
         val standardHash = row.text("hash_std")
         val audioId = row.opaqueScalar("audio_id")
         val albumAudioId = row.opaqueScalar("album_audio_id")
+        val nativeId = canonicalNativeSongId(albumAudioId)
         val rawFlag = row.opaqueScalar("flag")
         val sizeBytes = if (row.has("size")) {
             row.longOrNull("size")?.takeIf { it >= 0L } ?: throw InvalidCloudResponse()
@@ -172,20 +171,12 @@ internal class KugouCloudReadRepository(
         )
     }
 
-    private fun canonicalNativeSongId(row: JsonObject): String? {
-        var agreed: BigInteger? = null
-        for (alias in SONG_ID_ALIASES) {
-            if (!row.has(alias)) continue
-            val element = row.get(alias)
-            val text = element?.takeIf { it.isJsonPrimitive && (it.asJsonPrimitive.isString || it.asJsonPrimitive.isNumber) }
-                ?.asString?.trim()?.takeIf(String::isNotEmpty) ?: throw InvalidCloudResponse()
-            if (!text.all(Char::isDigit)) throw InvalidCloudResponse()
-            val candidate = text.toBigIntegerOrNull()?.takeIf { it > BigInteger.ZERO } ?: throw InvalidCloudResponse()
-            if (agreed != null && agreed != candidate) throw InvalidCloudResponse()
-            agreed = candidate
-        }
-        return agreed?.toString()
-    }
+    private fun canonicalNativeSongId(albumAudioId: String?): String? =
+        albumAudioId
+            ?.takeIf { value -> value.all(Char::isDigit) }
+            ?.toLongOrNull()
+            ?.takeIf { value -> value > 0L }
+            ?.toString()
 
     private fun mapProviderFailure(code: Int?, message: String?, root: JsonObject): CloudReadFailure = when (code) {
         20017 -> CloudReadFailure.SessionExpired
@@ -214,9 +205,6 @@ internal class KugouCloudReadRepository(
 
     private class InvalidCloudResponse : RuntimeException()
 
-    private companion object {
-        val SONG_ID_ALIASES = listOf("mixsongid", "mix_song_id", "mxid", "MixSongID", "album_audio_id")
-    }
 }
 
 private fun JsonObject.text(key: String): String? =

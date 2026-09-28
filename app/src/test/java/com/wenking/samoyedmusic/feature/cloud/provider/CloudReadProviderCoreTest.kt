@@ -91,14 +91,50 @@ class CloudReadProviderCoreTest {
     }
 
     @Test
-    fun allAcceptedSongAliasesNormalize_andPresentAliasesMustAgree() = runBlocking {
-        for (alias in listOf("mixsongid", "mix_song_id", "mxid", "MixSongID", "album_audio_id")) {
-            val result = loadOne("""{"kv_id":"k-$alias","$alias":"00023","songname":"Track"}""") as CloudReadResult.Success
-            assertEquals("23", RemoteCatalogRef.parseCanonicalId(result.snapshot.orderedItems.single().canonicalSong!!.id)!!.nativeId)
+    fun malformedMixsongidIsIgnoredForCloudSongIdentity() = runBlocking {
+        val result = loadOne("""{"kv_id":"k-malformed","mixsongid":"abc","songname":"Track"}""") as CloudReadResult.Success
+
+        assertEquals("k-malformed", result.snapshot.orderedItems.single().membershipId.providerKvId)
+        assertNull(result.snapshot.orderedItems.single().canonicalSong)
+    }
+
+    @Test
+    fun conflictingMixSongIdIsIgnoredWhenAlbumAudioIdIsUsable() = runBlocking {
+        val result = loadOne("""{"kv_id":"k-conflict","mix_song_id":999,"album_audio_id":"00023","songname":"Track"}""") as CloudReadResult.Success
+
+        val item = result.snapshot.orderedItems.single()
+        assertEquals("23", RemoteCatalogRef.parseCanonicalId(requireNotNull(item.canonicalSong).id)!!.nativeId)
+        assertEquals("00023", item.albumAudioId)
+    }
+
+    @Test
+    fun unusableAlbumAudioIdPreservesMembershipWithoutCanonicalSong() = runBlocking {
+        for ((index, albumAudioId) in listOf("0", "-1", "\"abc\"", "null", "\"9223372036854775808\"").withIndex()) {
+            val result = loadOne("""{"kv_id":"k-$index","album_audio_id":$albumAudioId,"songname":"Track"}""") as CloudReadResult.Success
+
+            assertNull(albumAudioId, result.snapshot.orderedItems.single().canonicalSong)
         }
-        assertInvalid("""{"kv_id":"k","mixsongid":1,"album_audio_id":2,"songname":"Conflict"}""")
-        assertInvalid("""{"kv_id":"k","mixsongid":1,"mix_song_id":"abc","songname":"Malformed"}""")
-        assertInvalid("""{"kv_id":"k","mixsongid":0,"songname":"Zero"}""")
+    }
+
+    @Test
+    fun missingAlbumAudioIdPreservesMembershipWithoutCanonicalSong() = runBlocking {
+        val result = loadOne("""{"kv_id":"k-missing","songname":"Track"}""") as CloudReadResult.Success
+
+        assertEquals("k-missing", result.snapshot.orderedItems.single().membershipId.providerKvId)
+        assertNull(result.snapshot.orderedItems.single().canonicalSong)
+    }
+
+    @Test
+    fun positiveAlbumAudioIdCreatesCanonicalSong() = runBlocking {
+        val result = loadOne("""{"kv_id":"k-positive","album_audio_id":"00023","songname":"Track"}""") as CloudReadResult.Success
+
+        assertEquals("23", RemoteCatalogRef.parseCanonicalId(requireNotNull(result.snapshot.orderedItems.single().canonicalSong).id)!!.nativeId)
+    }
+
+    @Test
+    fun invalidOrMissingKvIdStillFailsClosed() = runBlocking {
+        assertInvalid("""{"kv_id":"","album_audio_id":23,"songname":"Blank"}""")
+        assertInvalid("""{"album_audio_id":23,"songname":"Missing"}""")
     }
 
     @Test
