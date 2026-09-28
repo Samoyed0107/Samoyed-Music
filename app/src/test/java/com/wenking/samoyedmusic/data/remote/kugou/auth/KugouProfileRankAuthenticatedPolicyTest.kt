@@ -1,6 +1,9 @@
 package com.wenking.samoyedmusic.data.remote.kugou.auth
 
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
+import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -109,7 +112,7 @@ class KugouProfileRankAuthenticatedPolicyTest {
     }
 
     @Test
-    fun rank_buildsExactNativeBody_forBothAcceptedSelectors() {
+    fun rank_buildsExactSignedV3Wire_forBothAcceptedSelectors() {
         listOf(0, 1).forEach { listType ->
             val prepared = KugouListeningRankReadAuthenticatedPolicy(clockSeconds = { 1_700_000_000L })
                 .prepare(rankLogical(listType), credential, device)
@@ -119,31 +122,52 @@ class KugouProfileRankAuthenticatedPolicyTest {
             assertEquals("https", provider.url.scheme)
             assertEquals("listenservice.kugou.com", provider.url.host)
             assertEquals(443, provider.url.port)
-            assertEquals("/v2/get_list", provider.url.encodedPath)
-            assertTrue(provider.url.queryParameterNames.isEmpty())
+            assertEquals("/v3/get_list", provider.url.encodedPath)
+            assertEquals(
+                setOf("dfid", "appid", "mid", "uuid", "clientver", "clienttime", "plat", "signature"),
+                provider.url.queryParameterNames,
+            )
+            assertEquals("authority-dfid", provider.url.queryParameter("dfid"))
+            assertEquals(KUGOU_APP_ID, provider.url.queryParameter("appid"))
+            assertEquals("authority-mid", provider.url.queryParameter("mid"))
+            assertEquals("authority-uuid", provider.url.queryParameter("uuid"))
+            assertEquals(KUGOU_CLIENT_VERSION, provider.url.queryParameter("clientver"))
+            assertEquals("1700000000", provider.url.queryParameter("clienttime"))
+            assertEquals("1", provider.url.queryParameter("plat"))
             assertNull(provider.header("x-router"))
             assertNotNull(provider.tag(KugouNoAutomaticReplay::class.java))
+            assertEquals("application/json; charset=utf-8", provider.body?.contentType().toString())
 
-            val json = JsonParser.parseString(provider.bodyText()).asJsonObject
+            val body = provider.bodyText()
+            val unsigned = provider.url.queryParameterNames
+                .filterNot { it == "signature" }
+                .associateWith { requireNotNull(provider.url.queryParameter(it)) }
+            assertEquals(standardAndroidSignature(unsigned, body), provider.url.queryParameter("signature"))
+
+            val json = JsonParser.parseString(body).asJsonObject
             assertEquals(
-                setOf("appid", "clientver", "mid", "clienttime", "key", "t_userid", "userid", "list_type", "p", "area_code", "cover"),
+                setOf("t_userid", "userid", "p", "area_code", "list_type", "cover", "concept"),
                 json.keySet(),
             )
-            assertEquals(1005, json["appid"].asInt)
-            assertEquals(20489, json["clientver"].asInt)
-            assertEquals("authority-mid", json["mid"].asString)
-            assertEquals(1_700_000_000L, json["clienttime"].asLong)
-            assertEquals("a1f65b6a8fe7e191521406ce8661ae02", json["key"].asString)
             assertEquals(42L, json["t_userid"].asLong)
             assertEquals(42L, json["userid"].asLong)
-            assertEquals(listType, json["list_type"].asInt)
             assertEquals(PROOF_VECTOR, json["p"].asString)
             assertEquals(1, json["area_code"].asInt)
+            assertEquals(listType, json["list_type"].asInt)
             assertEquals(2, json["cover"].asInt)
-            assertFalse(provider.bodyText().contains("uuid"))
-            assertFalse(provider.bodyText().contains("dfid"))
-            assertFalse(provider.bodyText().contains("signature"))
-            assertFalse(provider.bodyText().contains("credential-token"))
+            assertEquals("1", json["concept"].asString)
+
+            assertNull(provider.url.queryParameter("token"))
+            assertNull(provider.url.queryParameter("key"))
+            assertFalse(body.contains("credential-token"))
+            assertFalse(body.contains("\"appid\""))
+            assertFalse(body.contains("\"clientver\""))
+            assertFalse(body.contains("\"mid\""))
+            assertFalse(body.contains("\"clienttime\""))
+            assertFalse(body.contains("\"key\""))
+            assertFalse(body.contains("\"page\""))
+            assertFalse(body.contains("\"pagesize\""))
+            assertFalse(body.contains("\"count\""))
         }
     }
 
@@ -156,9 +180,9 @@ class KugouProfileRankAuthenticatedPolicyTest {
             rankLogical(0, query = mapOf("list_type" to "0", "token" to "feature-token")),
             rankLogical(0, query = mapOf("list_type" to "0", "uuid" to "feature-uuid")),
             rankLogical(0, body = "{}"),
-            rankLogical(0, endpoint = "http://listenservice.kugou.com/v2/get_list"),
-            rankLogical(0, endpoint = "https://example.invalid/v2/get_list"),
-            rankLogical(0, endpoint = "https://listenservice.kugou.com/v2/other"),
+            rankLogical(0, endpoint = "http://listenservice.kugou.com/v3/get_list"),
+            rankLogical(0, endpoint = "https://example.invalid/v3/get_list"),
+            rankLogical(0, endpoint = "https://listenservice.kugou.com/v3/other"),
             rankLogical(0, method = "GET"),
         ).forEach { assertRejected(policy, it) }
     }
@@ -211,7 +235,7 @@ class KugouProfileRankAuthenticatedPolicyTest {
     private fun rankLogical(
         listType: Int,
         query: Map<String, String> = mapOf("list_type" to listType.toString()),
-        endpoint: String = "https://listenservice.kugou.com/v2/get_list",
+        endpoint: String = "https://listenservice.kugou.com/v3/get_list",
         method: String = "POST",
         body: String? = null,
     ) = AuthenticatedRequest(

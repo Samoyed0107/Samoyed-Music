@@ -22,7 +22,7 @@ internal class KugouListeningRankProtocol {
     companion object {
         fun request(period: ListeningRankPeriod): AuthenticatedRequest = AuthenticatedRequest(
             purpose = AuthenticatedRequestPurpose("listening-rank-read"),
-            endpoint = "https://listenservice.kugou.com/v2/get_list",
+            endpoint = "https://listenservice.kugou.com/v3/get_list",
             method = "POST",
             query = mapOf("list_type" to period.listType.toString()),
         )

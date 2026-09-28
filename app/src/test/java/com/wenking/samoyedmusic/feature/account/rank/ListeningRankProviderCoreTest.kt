@@ -33,7 +33,7 @@ class ListeningRankProviderCoreTest {
         val week = KugouListeningRankProtocol.request(ListeningRankPeriod.RecentWeek)
         val all = KugouListeningRankProtocol.request(ListeningRankPeriod.Cumulative)
         assertEquals("listening-rank-read", week.purpose.value)
-        assertEquals("https://listenservice.kugou.com/v2/get_list", week.endpoint)
+        assertEquals("https://listenservice.kugou.com/v3/get_list", week.endpoint)
         assertEquals("POST", week.method)
         assertEquals(mapOf("list_type" to "0"), week.query)
         assertEquals(mapOf("list_type" to "1"), all.query)

@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import java.nio.charset.StandardCharsets
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
@@ -21,9 +22,11 @@ internal val LISTENING_RANK_READ_AUTHENTICATED_PURPOSE = AuthenticatedRequestPur
 
 private const val PROFILE_READ_URL = "https://gateway.kugou.com/v3/get_my_info"
 private const val PROFILE_ROUTER = "usercenter.kugou.com"
-private const val LISTENING_RANK_URL = "https://listenservice.kugou.com/v2/get_list"
+private const val LISTENING_RANK_URL = "https://listenservice.kugou.com/v3/get_list"
+private const val LISTENING_RANK_AREA_CODE = 1
 private const val PROFILE_VISIT_FALLBACK_SECONDS = 24L * 60L * 60L
 private val PROFILE_RANK_GSON: Gson = GsonBuilder().disableHtmlEscaping().create()
+private val LISTENING_RANK_JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
 internal class KugouProfileReadAuthenticatedPolicy(
     private val clockMillis: () -> Long = System::currentTimeMillis,
@@ -94,23 +97,32 @@ internal class KugouListeningRankReadAuthenticatedPolicy(
         val proof = standardProfileRankProof(clientTimeSeconds, credential.token)
         val body = PROFILE_RANK_GSON.toJson(
             linkedMapOf<String, Any>(
-                "appid" to KUGOU_APP_ID.toInt(),
-                "clientver" to KUGOU_CLIENT_VERSION.toInt(),
-                "mid" to device.mid,
-                "clienttime" to clientTimeSeconds,
-                "key" to standardSignParamsKey(KUGOU_APP_ID, KUGOU_CLIENT_VERSION, clientTimeSeconds.toString()),
-                "t_userid" to userId,
                 "userid" to userId,
-                "list_type" to listType,
+                "t_userid" to userId,
                 "p" to proof,
-                "area_code" to 1,
+                "area_code" to LISTENING_RANK_AREA_CODE,
+                "list_type" to listType,
                 "cover" to 2,
+                "concept" to "1",
             ),
         )
+        val query = linkedMapOf(
+            "dfid" to (device.dfid ?: "-"),
+            "appid" to KUGOU_APP_ID,
+            "mid" to device.mid,
+            "uuid" to device.uuid,
+            "clientver" to KUGOU_CLIENT_VERSION,
+            "clienttime" to clientTimeSeconds.toString(),
+            "plat" to "1",
+        )
+        query["signature"] = standardAndroidSignature(query, body)
+        val url = LISTENING_RANK_URL.toHttpUrl().newBuilder().apply {
+            query.forEach { (name, value) -> addQueryParameter(name, value) }
+        }.build()
         return KugouPreparedAuthenticatedRequest(
             Request.Builder()
-                .url(LISTENING_RANK_URL)
-                .post(body.toRequestBody())
+                .url(url)
+                .post(body.toRequestBody(LISTENING_RANK_JSON_MEDIA_TYPE))
                 .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
                 .build(),
         )
