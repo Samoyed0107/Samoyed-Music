@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.account.library.remote
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -434,7 +435,7 @@ class KugouAccountReadRepositoryTest {
     }
 
     @Test
-    fun membership_v5ChainsSnapPreservesFractionalFsortAndRichSong_thenFreshReadResetsSnap() = runBlocking {
+    fun membership_v5ChainsSnapPreservesFractionalFsortAndOfficialBasePresentation_thenFreshReadResetsSnap() = runBlocking {
         val responses = ArrayDeque(
             listOf(
                 membershipEnvelopeV5(
@@ -444,8 +445,8 @@ class KugouAccountReadRepositoryTest {
                         pageSize = 300,
                         snap = "snap-a",
                         info = listOf(
-                            """{"fileid":31,"mixsongid":301,"hash":"row-hash-a","fsort":1.25,"collecttime":100,"song":{"base":{"songname":"Title A","author_name":"Artist A","album_name":"Album A"},"authors":[{"author_id":"artist-a","author_name":"Artist A"}],"album_info":{"cover":"https://imge.kugou.com/stdmusic/400/cover.jpg","album_name":"Album A"},"quality_infos":[{"hash":"quality-hash-a","timelen":210000,"size":123456,"bitrate":320000}]}}""",
-                            """{"fileid":32,"mixsongid":302,"hash":"row-hash-b","fsort":2.75,"collecttime":200,"song":{"base":{"songname":"Title B","author_name":"Artist B"}}}""",
+                            """{"fileid":31,"mixsongid":301,"hash":"row-hash-a","fsort":1.25,"collecttime":100,"song":{"base":{"album_audio_id":1301,"audio_id":2301,"album_id":3301,"songname":"Title A","author_name":"Artist A","album_name":"Album A"}}}""",
+                            """{"fileid":32,"mixsongid":302,"hash":"row-hash-b","fsort":2.75,"collecttime":200,"song":{"base":{"album_audio_id":1302,"audio_id":2302,"album_id":3302,"songname":"Title B","author_name":"Artist B"}}}""",
                         ),
                 ),
             ),
@@ -459,14 +460,15 @@ class KugouAccountReadRepositoryTest {
         assertEquals(listOf(1.25, 2.75), result.value.items.map { it.providerFsort })
         assertEquals(listOf(0, 1), result.value.items.map { it.providerPosition })
         assertEquals("31", result.value.presentations[0].membership.providerFileId)
+        assertEquals("301", result.value.presentations[0].membership.canonicalSong.nativeId)
+        assertEquals("301", RemoteCatalogRef.parseCanonicalId(requireNotNull(result.value.presentations[0].song).id)?.nativeId)
         assertEquals("Title A", result.value.presentations[0].song?.title)
         assertEquals("Artist A", result.value.presentations[0].song?.artist)
-        assertEquals("quality-hash-a", result.value.presentations[0].song?.hash)
-        assertEquals(210000L, result.value.presentations[0].song?.durationMs)
-        assertEquals("quality-hash-a", result.value.presentations[0].providerWriteMetadata?.providerHash)
-        assertEquals(210000L, result.value.presentations[0].providerWriteMetadata?.timelenMs)
-        assertEquals(123456L, result.value.presentations[0].providerWriteMetadata?.sizeBytes)
-        assertEquals(320000, result.value.presentations[0].providerWriteMetadata?.providerBitrate)
+        assertEquals("Album A", result.value.presentations[0].song?.album)
+        assertEquals(AudioQuality.Unknown, result.value.presentations[0].song?.quality)
+        assertNull(result.value.presentations[0].song?.hash)
+        assertNull(result.value.presentations[0].song?.durationMs)
+        assertNull(result.value.presentations[0].providerWriteMetadata)
         assertNull(result.value.presentations[1].providerWriteMetadata)
 
         val freshRequests = mutableListOf<AuthenticatedRequest>()
@@ -751,36 +753,15 @@ class KugouAccountReadRepositoryTest {
     private fun songWire(song: JsonObject): ByteArray {
         val base = song.get("base")?.takeIf { it.isJsonObject }?.asJsonObject?.let { value ->
             message(
-                value.stringField("songname")?.let { f(1, 2, string(it)) },
-                value.stringField("author_name")?.let { f(2, 2, string(it)) },
-                value.stringField("album_name")?.let { f(3, 2, string(it)) },
+                value.longField("album_audio_id")?.let { f(1, 0, varint(it)) },
+                value.longField("audio_id")?.let { f(3, 0, varint(it)) },
+                value.longField("album_id")?.let { f(4, 0, varint(it)) },
+                value.stringField("songname")?.let { f(5, 2, string(it)) },
+                value.stringField("author_name")?.let { f(6, 2, string(it)) },
+                value.stringField("album_name")?.let { f(7, 2, string(it)) },
             )
         }
-        val authors = song.get("authors")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { item ->
-            item.takeIf { it.isJsonObject }?.asJsonObject?.let { author ->
-                message(
-                    author.stringField("author_id")?.let { f(1, 2, string(it)) },
-                    author.stringField("author_name")?.let { f(2, 2, string(it)) },
-                )
-            }
-        } ?: emptyList()
-        val album = song.get("album_info")?.takeIf { it.isJsonObject }?.asJsonObject?.let { value ->
-            message(value.stringField("album_name")?.let { f(1, 2, string(it)) }, value.stringField("cover")?.let { f(2, 2, string(it)) })
-        }
-        val quality = song.get("quality_infos")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { item ->
-            item.takeIf { it.isJsonObject }?.asJsonObject?.let { value ->
-                message(
-                    value.stringField("hash")?.let { f(1, 2, string(it)) },
-                    value.longField("timelen")?.let { f(2, 0, varint(it)) },
-                    value.longField("size")?.let { f(3, 0, varint(it)) },
-                    value.longField("bitrate")?.let { f(4, 0, varint(it)) },
-                )
-            }
-        } ?: emptyList()
-        val fields = mutableListOf<Field?>(base?.let { f(1, 2, it) }, album?.let { f(3, 2, it) })
-        authors.forEach { fields += f(2, 2, it) }
-        quality.forEach { fields += f(4, 2, it) }
-        return message(*fields.toTypedArray())
+        return message(base?.let { f(1, 2, it) })
     }
 
     private fun failureWireResponse(errorCode: Int): AuthenticatedResponse =

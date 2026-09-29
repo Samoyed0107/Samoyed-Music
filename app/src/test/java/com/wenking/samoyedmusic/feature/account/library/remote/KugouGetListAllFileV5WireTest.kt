@@ -47,6 +47,64 @@ class KugouGetListAllFileV5WireTest {
     }
 
     @Test
+    fun officialShapedNestedPbResp_decodesRequiredBaseAndSkipsUnneededMessages() = runBlocking {
+        val base = message(
+            f(1, 0, varint(7000000001L)),
+            f(3, 0, varint(8000000002L)),
+            f(4, 0, varint(9000000003L)),
+            f(5, 2, string("Official Title")),
+            f(6, 2, string("Official Artist")),
+            f(7, 2, string("Official Album")),
+        )
+        val opaqueMessage = message(
+            f(1, 0, varint(7)),
+            f(2, 2, string("opaque")),
+        )
+        val pbResp = message(
+            f(1, 2, base),
+            f(2, 2, opaqueMessage),
+            f(3, 2, opaqueMessage),
+            f(4, 2, opaqueMessage),
+            f(5, 2, opaqueMessage),
+            f(6, 2, opaqueMessage),
+            f(7, 2, opaqueMessage),
+            f(8, 2, byteArrayOf(1, 2, 3)),
+            f(9, 2, message(f(1, 2, string("quality-key")), f(2, 2, opaqueMessage))),
+        )
+        val aikMessage = message(f(1, 0, varint(1234)), f(2, 2, string("opaque-aik")))
+        val row = message(
+            f(1, 0, varint(73)),
+            f(2, 0, varint(42424242L)),
+            f(5, 1, double(1.25)),
+            f(7, 0, varint(123)),
+            f(8, 2, pbResp),
+            f(9, 2, aikMessage),
+        )
+        val providerBytes = response(1, 0, data(count = 1, info = listOf(row)))
+
+        val decodedRow = requireNotNull(KugouGetListAllFileV5WireDecoder.decode(providerBytes).data).info.single()
+        val decodedBase = requireNotNull(requireNotNull(decodedRow.song).base)
+        assertEquals(7000000001L, decodedBase.albumAudioId)
+        assertEquals(8000000002L, decodedBase.audioId)
+        assertEquals(9000000003L, decodedBase.albumId)
+        assertEquals("Official Title", decodedBase.songName)
+        assertEquals("Official Artist", decodedBase.authorName)
+        assertEquals("Official Album", decodedBase.albumName)
+
+        val result = KugouAccountReadRepository().readPlaylistMembership(
+            context(ArrayDeque(listOf(AuthenticatedResponse(200, "binary", bodyBytes = providerBytes))), mutableListOf()),
+            "3003",
+            0,
+        )
+        assertTrue(result is AccountReadResult.Success)
+        val snapshot = (result as AccountReadResult.Success).value
+        assertEquals("42424242", snapshot.items.single().canonicalSong.nativeId)
+        assertEquals("Official Title", snapshot.presentations.single().song?.title)
+        assertEquals("Official Artist", snapshot.presentations.single().song?.artist)
+        assertEquals("Official Album", snapshot.presentations.single().song?.album)
+    }
+
+    @Test
     fun wrongScalarWireTypesFailClosed() {
         val validIds = arrayOf(f(1, 0, varint(42)), f(2, 0, varint(3003)))
         val badRows = listOf(

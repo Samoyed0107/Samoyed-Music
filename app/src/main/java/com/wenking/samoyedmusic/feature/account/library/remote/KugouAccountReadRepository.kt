@@ -406,38 +406,23 @@ internal class KugouAccountReadRepository(
         )
     }
 
-    private fun mapWireMembershipSong(song: GetListAllSong?, mixSongId: String): EmbeddedMembershipSongEvidence? {
+    private fun mapWireMembershipSong(song: GetListAllPbResp?, mixSongId: String): EmbeddedMembershipSongEvidence? {
         val base = song?.base ?: return null
-        val authors = song.authors
-        val artist = authors.mapNotNull { it.name }.takeIf { it.isNotEmpty() }?.joinToString(" / ")
-            ?: base.authorName.orEmpty()
+        val artist = base.authorName.orEmpty()
         val title = normalizeMembershipSongTitle(base.songName ?: return null, artist)
-        val artistRef = authors.singleOrNull()?.let { author ->
-            val nativeId = author.id ?: return@let null
-            val name = author.name ?: return@let null
-            ArtistRef(RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Artist, nativeId).canonicalId(), name)
-        }
-        val quality = song.qualityInfos.firstOrNull()
-        val hash = quality?.hash
-        val durationMs = quality?.timelen ?: base.timelen
-        val sizeBytes = quality?.size?.takeIf { it > 0L }
-        val bitrate = quality?.bitrate?.takeIf { it in 0L..Int.MAX_VALUE }?.toInt()
         val mappedSong = Song(
             id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, mixSongId).canonicalId(),
-            hash = hash,
+            hash = null,
             title = title,
             artist = artist,
-            album = song.albumInfo?.name ?: base.albumName,
-            artworkUrl = normalizeKugouPlaylistArtwork(song.albumInfo?.cover ?: base.cover),
-            durationMs = durationMs,
-            quality = AudioQuality.Standard,
+            album = base.albumName,
+            artworkUrl = null,
+            durationMs = null,
+            quality = AudioQuality.Unknown,
             playbackAccess = PlaybackAccess.Unresolved,
-            artistRef = artistRef,
+            artistRef = null,
         )
-        val metadata = if (hash != null && durationMs != null && sizeBytes != null && bitrate != null) {
-            AccountPlaylistTrackProviderWriteMetadata(hash, durationMs, sizeBytes, bitrate)
-        } else null
-        return EmbeddedMembershipSongEvidence(mappedSong, metadata)
+        return EmbeddedMembershipSongEvidence(mappedSong, null)
     }
 
     private fun mapEmbeddedMembershipSong(row: JsonObject, mixSongId: String): EmbeddedMembershipSongEvidence? {

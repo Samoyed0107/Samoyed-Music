@@ -294,17 +294,14 @@ class AccountMembershipDiagnosticTest {
 
     private fun embeddedSong(title: String, artist: String?, album: String?): ByteArray {
         val base = message(
-            f(1, 2, title.toByteArray()),
-            artist?.let { f(2, 2, it.toByteArray()) },
-            album?.let { f(3, 2, it.toByteArray()) },
+            f(1, 0, varint(7001)),
+            f(3, 0, varint(8001)),
+            f(4, 0, varint(9001)),
+            f(5, 2, title.toByteArray()),
+            artist?.let { f(6, 2, it.toByteArray()) },
+            album?.let { f(7, 2, it.toByteArray()) },
         )
-        val author = artist?.let { message(f(2, 2, it.toByteArray())) }
-        val albumInfo = album?.let { message(f(1, 2, it.toByteArray())) }
-        return message(
-            f(1, 2, base),
-            author?.let { f(2, 2, it) },
-            albumInfo?.let { f(3, 2, it) },
-        )
+        return message(f(1, 2, base))
     }
 
     private fun varint(value: Long): ByteArray = ByteArrayOutputStream().also { out ->

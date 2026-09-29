@@ -29,32 +29,20 @@ internal data class GetListAllSongInfo(
     val fsort: Double?,
     val flags: Long?,
     val collecttime: Long?,
-    val song: GetListAllSong?,
-    val aik: String?,
+    val song: GetListAllPbResp?,
 )
 
-internal data class GetListAllSong(
+internal data class GetListAllPbResp(
     val base: GetListAllSongBase?,
-    val authors: List<GetListAllAuthor>,
-    val albumInfo: GetListAllAlbumInfo?,
-    val qualityInfos: List<GetListAllQualityInfo>,
 )
 
 internal data class GetListAllSongBase(
+    val albumAudioId: Long?,
+    val audioId: Long?,
+    val albumId: Long?,
     val songName: String?,
     val authorName: String?,
     val albumName: String?,
-    val timelen: Long?,
-    val cover: String?,
-)
-
-internal data class GetListAllAuthor(val id: String?, val name: String?)
-internal data class GetListAllAlbumInfo(val name: String?, val cover: String?)
-internal data class GetListAllQualityInfo(
-    val hash: String?,
-    val timelen: Long?,
-    val size: Long?,
-    val bitrate: Long?,
 )
 
 internal object KugouGetListAllFileV5WireDecoder {
@@ -110,8 +98,7 @@ internal object KugouGetListAllFileV5WireDecoder {
         var fsort: Double? = null
         var flags: Long? = null
         var collecttime: Long? = null
-        var song: GetListAllSong? = null
-        var aik: String? = null
+        var song: GetListAllPbResp? = null
         while (reader.hasNext()) {
             when (val field = reader.nextField().number) {
                 1 -> fileid = reader.int32()
@@ -121,91 +108,43 @@ internal object KugouGetListAllFileV5WireDecoder {
                 5 -> fsort = reader.double()
                 6 -> flags = reader.int64()
                 7 -> collecttime = reader.int64()
-                8 -> song = reader.message(::decodeSong)
-                9 -> aik = reader.string()
+                8 -> song = reader.message(::decodePbResp)
                 else -> reader.skip(reader.wireType())
             }
         }
-        return GetListAllSongInfo(fileid, mixsongid, extid, hash, fsort, flags, collecttime, song, aik)
+        return GetListAllSongInfo(fileid, mixsongid, extid, hash, fsort, flags, collecttime, song)
     }
 
-    private fun decodeSong(reader: Reader): GetListAllSong {
+    private fun decodePbResp(reader: Reader): GetListAllPbResp {
         var base: GetListAllSongBase? = null
-        var albumInfo: GetListAllAlbumInfo? = null
-        val authors = ArrayList<GetListAllAuthor>()
-        val qualityInfos = ArrayList<GetListAllQualityInfo>()
         while (reader.hasNext()) {
             when (val field = reader.nextField().number) {
                 1 -> base = reader.message(::decodeBase)
-                2 -> authors += reader.message(::decodeAuthor)
-                3 -> albumInfo = reader.message(::decodeAlbumInfo)
-                4 -> qualityInfos += reader.message(::decodeQualityInfo)
                 else -> reader.skip(reader.wireType())
             }
         }
-        return GetListAllSong(base, authors, albumInfo, qualityInfos)
+        return GetListAllPbResp(base)
     }
 
     private fun decodeBase(reader: Reader): GetListAllSongBase {
+        var albumAudioId: Long? = null
+        var audioId: Long? = null
+        var albumId: Long? = null
         var songName: String? = null
         var authorName: String? = null
         var albumName: String? = null
-        var timelen: Long? = null
-        var cover: String? = null
         while (reader.hasNext()) {
             when (val field = reader.nextField().number) {
-                1 -> songName = reader.string()
-                2 -> authorName = reader.string()
-                3 -> albumName = reader.string()
-                4 -> timelen = reader.int64()
-                5 -> cover = reader.string()
+                1 -> albumAudioId = reader.int64()
+                3 -> audioId = reader.int64()
+                4 -> albumId = reader.int64()
+                5 -> songName = reader.string()
+                6 -> authorName = reader.string()
+                7 -> albumName = reader.string()
                 else -> reader.skip(reader.wireType())
             }
         }
-        return GetListAllSongBase(songName, authorName, albumName, timelen, cover)
-    }
-
-    private fun decodeAuthor(reader: Reader): GetListAllAuthor {
-        var id: String? = null
-        var name: String? = null
-        while (reader.hasNext()) {
-            when (val field = reader.nextField().number) {
-                1 -> id = reader.string()
-                2 -> name = reader.string()
-                else -> reader.skip(reader.wireType())
-            }
-        }
-        return GetListAllAuthor(id, name)
-    }
-
-    private fun decodeAlbumInfo(reader: Reader): GetListAllAlbumInfo {
-        var name: String? = null
-        var cover: String? = null
-        while (reader.hasNext()) {
-            when (val field = reader.nextField().number) {
-                1 -> name = reader.string()
-                2 -> cover = reader.string()
-                else -> reader.skip(reader.wireType())
-            }
-        }
-        return GetListAllAlbumInfo(name, cover)
-    }
-
-    private fun decodeQualityInfo(reader: Reader): GetListAllQualityInfo {
-        var hash: String? = null
-        var timelen: Long? = null
-        var size: Long? = null
-        var bitrate: Long? = null
-        while (reader.hasNext()) {
-            when (val field = reader.nextField().number) {
-                1 -> hash = reader.string()
-                2 -> timelen = reader.int64()
-                3 -> size = reader.int64()
-                4 -> bitrate = reader.int64()
-                else -> reader.skip(reader.wireType())
-            }
-        }
-        return GetListAllQualityInfo(hash, timelen, size, bitrate)
+        return GetListAllSongBase(albumAudioId, audioId, albumId, songName, authorName, albumName)
     }
 
     private class Reader(private val bytes: ByteArray, private var position: Int = 0, private val limit: Int = bytes.size) {
