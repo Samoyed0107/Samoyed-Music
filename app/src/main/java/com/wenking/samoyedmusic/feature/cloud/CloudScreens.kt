@@ -137,6 +137,20 @@ internal fun cloudDeleteBusy(writeState: CloudWriteState): Boolean = when (write
     else -> false
 }
 
+internal fun cloudMembershipPresentationKey(
+    membershipId: CloudMembershipId,
+): String {
+    val provider = membershipId.accountIdentity.provider.name
+    val nativeUserId = membershipId.accountIdentity.nativeUserId
+    val kvId = membershipId.providerKvId
+    return buildString {
+        append("cloud-membership:v1")
+        append('|').append(provider.length).append(':').append(provider)
+        append('|').append(nativeUserId.length).append(':').append(nativeUserId)
+        append('|').append(kvId.length).append(':').append(kvId)
+    }
+}
+
 @Composable
 fun PrivateMusicCloudScreen(
     sessionState: AccountSessionState,
@@ -503,7 +517,7 @@ private fun CloudReadContent(
                     CanonicalCollectionSongTableHeader()
                 }
             }
-                itemsIndexed(membership, key = { _, item -> item.membershipId }) { index, item ->
+                itemsIndexed(membership, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
                     val song = item.canonicalSong
                     val queueIndex = song?.let { queueSong -> queue.indexOfFirst { it.id == queueSong.id } } ?: -1
                     CloudProviderRow(
@@ -558,7 +572,7 @@ private fun CloudReadSearchResults(
     KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xl), modifier.fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = KcpSpacing.sm)) {
             item { CloudSongTableHeader() }
-            itemsIndexed(results, key = { _, item -> item.membershipId }) { index, item ->
+            itemsIndexed(results, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
                 val song = item.canonicalSong
                 val queueIndex = song?.let { queueSong -> queue.indexOfFirst { it.id == queueSong.id } } ?: -1
                 CloudProviderRow(

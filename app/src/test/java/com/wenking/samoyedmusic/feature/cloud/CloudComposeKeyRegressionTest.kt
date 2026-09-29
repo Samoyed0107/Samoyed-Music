@@ -1,0 +1,106 @@
+package com.wenking.samoyedmusic.feature.cloud
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.performTextInput
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadSnapshot
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
+import com.wenking.samoyedmusic.playback.FakePlayerController
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w1200dp-h1600dp")
+class CloudComposeKeyRegressionTest {
+    @get:Rule val composeRule = createComposeRule()
+
+    private val account = AccountIdentity(AccountProvider.KUGOU, "compose-key-account")
+    private val playerState = FakePlayerController(emptyList()).state
+
+    @Test
+    fun mainCloudComposesProviderRowWithoutUnsupportedLazySaveableKey() {
+        composeRule.setContent {
+            PrivateMusicCloudScreen(
+                sessionState = AccountSessionState.LoggedIn,
+                state = contentState("kv-main", "Main identityless.wma"),
+                writeState = CloudWriteState.Idle,
+                localTracks = emptyList(),
+                playerState = playerState,
+                onLogin = {},
+                onBack = {},
+                onSearch = {},
+                onUpload = {},
+                onUploadAll = {},
+                onRetry = {},
+                onDelete = { CloudWriteSubmitResult.Accepted },
+                onPlayQueue = { _, _ -> },
+                onQueueNext = {},
+                onPlayPause = {},
+                onSongActionRequest = {},
+                onAddToPlaylist = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun cloudSearchComposesProviderRowWithoutUnsupportedLazySaveableKey() {
+        composeRule.setContent {
+            CloudSearchScreen(
+                sessionState = AccountSessionState.LoggedIn,
+                state = contentState("kv-search", "Search identityless.m4a"),
+                writeState = CloudWriteState.Idle,
+                localTracks = emptyList(),
+                playerState = playerState,
+                onLogin = {},
+                onBack = {},
+                onRetry = {},
+                onDelete = { CloudWriteSubmitResult.Accepted },
+                onPlayQueue = { _, _ -> },
+                onPlayPause = {},
+                onSongActionRequest = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("Search")
+        composeRule.waitForIdle()
+    }
+
+    private fun contentState(providerKvId: String, fileName: String): CloudReadState.Content =
+        CloudReadState.Content(
+            CloudReadSnapshot(
+                accountIdentity = account,
+                sessionGeneration = SessionGeneration(7),
+                providerTotal = 1,
+                orderedItems = listOf(
+                    CloudProviderItem(
+                        membershipId = CloudMembershipId(account, providerKvId),
+                        canonicalSong = null,
+                        providerHash = "provider-hash",
+                        providerStandardHash = null,
+                        audioId = "audio-id",
+                        albumAudioId = "album-audio-id",
+                        rawFlag = "provider-flag",
+                        sizeBytes = 1_024L,
+                        fileName = fileName,
+                    ),
+                ),
+            ),
+        )
+}
