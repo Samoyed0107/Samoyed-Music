@@ -46,6 +46,8 @@ fun MySecondaryPlaceholderScreen(
     message: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     KcpPage(modifier = modifier) {
         Column(
@@ -113,10 +115,20 @@ fun MySecondaryPlaceholderScreen(
                 KcpGlassSurface(
                     level = GlassLevel.Level1,
                     shape = RoundedCornerShape(KcpRadii.pill),
-                    modifier = Modifier.widthIn(max = 460.dp),
+                    modifier = if (actionLabel != null && onAction != null) {
+                        Modifier
+                            .widthIn(max = 460.dp)
+                            .clickable(role = Role.Button, onClick = onAction)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = actionLabel
+                            }
+                    } else {
+                        Modifier.widthIn(max = 460.dp)
+                    },
                 ) {
                     Text(
-                        text = "该页面暂未开放。",
+                        text = actionLabel?.takeIf { onAction != null } ?: "该页面暂未开放。",
                         modifier = Modifier.padding(
                             horizontal = KcpSpacing.xl,
                             vertical = KcpSpacing.md,

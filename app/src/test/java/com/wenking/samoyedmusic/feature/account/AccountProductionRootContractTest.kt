@@ -102,6 +102,24 @@ class AccountProductionRootContractTest {
     }
 
     @Test
+    fun membershipErrorsExposeRetryThroughCanonicalOwnerForFavoritesAndOrdinaryPlaylists() {
+        val app = source("java/com/wenking/samoyedmusic/SamoyedMusicApp.kt")
+        val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
+        val favoritesRoute = navigation.substringAfter("composable(AppDestination.Favorites.route)")
+            .substringBefore("composable(AppDestination.LocalDownload.route)")
+        val accountPlaylistRoute = navigation.substringAfter("is PlaylistRouteAuthority.Account ->")
+            .substringBefore("is PlaylistRouteAuthority.CanonicalRemote ->")
+
+        assertTrue(app.contains("onAccountMembershipRetry = accountLibraryStateOwner::retryMembership"))
+        assertTrue(favoritesRoute.contains("message = \"账号收藏暂时无法加载。\""))
+        assertTrue(favoritesRoute.contains("actionLabel = \"重试\""))
+        assertTrue(favoritesRoute.contains("onAccountMembershipRetry(favorites.routeRef.providerListId)"))
+        assertTrue(accountPlaylistRoute.contains("message = \"歌单暂时无法加载。\""))
+        assertTrue(accountPlaylistRoute.contains("actionLabel = \"重试\""))
+        assertTrue(accountPlaylistRoute.contains("onAccountMembershipRetry(providerListId)"))
+    }
+
+    @Test
     fun deleteConfirmationUsesCurrentRouteExecutabilityForItsConfirmButton() {
         val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
         val detail = source("java/com/wenking/samoyedmusic/feature/playlist/PlaylistDetailScreen.kt")

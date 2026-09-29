@@ -39,10 +39,12 @@ class AccountLibraryStateOwner(
     private val repository: AccountReadRepository = KugouAccountReadRepository(),
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
+    private val diagnosticSink: AccountMembershipDiagnosticSink = ::logAccountMembershipDiagnostic,
 ) : ViewModel() {
     private val libraryRequestGeneration = AtomicLong(0L)
     private val committedSnapshotGeneration = AtomicLong(0L)
     private val membershipRequestGenerations = ConcurrentHashMap<String, AtomicLong>()
+    private val membershipInFlightSnapshotGenerations = ConcurrentHashMap<String, Long>()
     private var boundIdentity: AccountIdentity? = null
     private var boundSession: SessionGeneration? = null
 
@@ -98,46 +100,85 @@ class AccountLibraryStateOwner(
     }
 
     fun loadMembership(providerListId: String) {
+        loadMembershipInternal(providerListId, retryOnly = false)
+    }
+
+    fun retryMembership(providerListId: String) {
+        loadMembershipInternal(providerListId, retryOnly = true)
+    }
+
+    private fun loadMembershipInternal(providerListId: String, retryOnly: Boolean) {
         if (providerListId.isBlank()) return
         val content = state as? AccountLibraryState.Content ?: return
         if (!content.snapshot.containsProviderListId(providerListId)) return
+        if (retryOnly && content.memberships[providerListId] !is AccountPlaylistMembershipState.Error) return
         val context = currentContext() ?: return
         if (!matchesSnapshot(context, content.snapshot)) return
-        val providerType = content.snapshot.playlists.firstOrNull { it.providerListId == providerListId }?.providerType
-            ?: content.snapshot.favorites?.takeIf { it.providerListId == providerListId }?.providerType
-            ?: run {
+        val membership = content.snapshot.playlists.firstOrNull { it.providerListId == providerListId }
+            ?: content.snapshot.favorites?.takeIf { it.providerListId == providerListId }
+            ?: return
+        val listKind = if (membership.systemKind == AccountPlaylistSystemKind.Favorites) {
+            AccountMembershipListKind.FAVORITES
+        } else {
+            AccountMembershipListKind.ORDINARY
+        }
+        val diagnosticContext = newAccountMembershipDiagnosticContext(listKind)
+        val providerType = membership.providerType ?: run {
+                runCatching {
+                    diagnosticSink(
+                        AccountMembershipDiagnostic(
+                            attemptCorrelationId = diagnosticContext.attemptCorrelationId,
+                            listKind = diagnosticContext.listKind,
+                            failReason = AccountMembershipFailReason.PROVIDER_TYPE_NOT_IN_SNAPSHOT,
+                        ),
+                    )
+                }
                 state = content.copy(
                     memberships = content.memberships + (providerListId to AccountPlaylistMembershipState.Error(AccountReadFailure.InvalidResponse)),
                 )
                 return
             }
         val snapshotGeneration = committedSnapshotGeneration.get()
+        if (!claimMembershipInFlight(providerListId, snapshotGeneration)) return
 
         val generation = membershipRequestGenerations
             .computeIfAbsent(providerListId) { AtomicLong(0L) }
             .incrementAndGet()
         state = content.copy(memberships = content.memberships + (providerListId to AccountPlaylistMembershipState.Loading))
         (requestScope ?: viewModelScope).launch {
-            val result = repository.readPlaylistMembership(context, providerListId, providerType)
-            val latestGeneration = membershipRequestGenerations[providerListId]?.get()
-            if (latestGeneration != generation ||
-                committedSnapshotGeneration.get() != snapshotGeneration || !isCurrent(context)
-            ) return@launch
-            if (result is AccountReadResult.Failure && result.failure == AccountReadFailure.StaleSession) return@launch
-            val currentContent = state as? AccountLibraryState.Content ?: return@launch
-            if (!matchesSnapshot(context, currentContent.snapshot)) return@launch
-            if (!currentContent.snapshot.containsProviderListId(providerListId)) return@launch
-            val membershipState = when (result) {
-                is AccountReadResult.Failure -> AccountPlaylistMembershipState.Error(result.failure)
-                is AccountReadResult.Success -> if (result.value.items.isEmpty()) {
-                    AccountPlaylistMembershipState.Empty
-                } else {
-                    AccountPlaylistMembershipState.Content(result.value)
+            try {
+                val result = repository.readPlaylistMembership(context, providerListId, providerType, diagnosticContext)
+                val latestGeneration = membershipRequestGenerations[providerListId]?.get()
+                if (latestGeneration != generation ||
+                    committedSnapshotGeneration.get() != snapshotGeneration || !isCurrent(context)
+                ) return@launch
+                if (result is AccountReadResult.Failure && result.failure == AccountReadFailure.StaleSession) return@launch
+                val currentContent = state as? AccountLibraryState.Content ?: return@launch
+                if (!matchesSnapshot(context, currentContent.snapshot)) return@launch
+                if (!currentContent.snapshot.containsProviderListId(providerListId)) return@launch
+                val membershipState = when (result) {
+                    is AccountReadResult.Failure -> AccountPlaylistMembershipState.Error(result.failure)
+                    is AccountReadResult.Success -> if (result.value.items.isEmpty()) {
+                        AccountPlaylistMembershipState.Empty
+                    } else {
+                        AccountPlaylistMembershipState.Content(result.value)
+                    }
                 }
+                state = currentContent.copy(
+                    memberships = currentContent.memberships + (providerListId to membershipState),
+                )
+            } finally {
+                membershipInFlightSnapshotGenerations.remove(providerListId, snapshotGeneration)
             }
-            state = currentContent.copy(
-                memberships = currentContent.memberships + (providerListId to membershipState),
-            )
+        }
+    }
+
+    private fun claimMembershipInFlight(providerListId: String, snapshotGeneration: Long): Boolean {
+        while (true) {
+            val existing = membershipInFlightSnapshotGenerations.putIfAbsent(providerListId, snapshotGeneration)
+            if (existing == null) return true
+            if (existing == snapshotGeneration) return false
+            if (membershipInFlightSnapshotGenerations.replace(providerListId, existing, snapshotGeneration)) return true
         }
     }
 

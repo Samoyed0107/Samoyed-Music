@@ -15,6 +15,11 @@ import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STAL
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
+import com.wenking.samoyedmusic.feature.account.library.AccountMembershipDiagnostic
+import com.wenking.samoyedmusic.feature.account.library.AccountMembershipDiagnosticContext
+import com.wenking.samoyedmusic.feature.account.library.AccountMembershipDiagnosticSink
+import com.wenking.samoyedmusic.feature.account.library.AccountMembershipFailReason
+import com.wenking.samoyedmusic.feature.account.library.AccountMembershipListKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorIdentity
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
@@ -25,6 +30,8 @@ import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnap
 import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
 import com.wenking.samoyedmusic.feature.account.library.AccountReadRepository
 import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
+import com.wenking.samoyedmusic.feature.account.library.logAccountMembershipDiagnostic
+import com.wenking.samoyedmusic.feature.account.library.newAccountMembershipDiagnosticContext
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistTrackPresentation
 import com.wenking.samoyedmusic.feature.playlist.remote.normalizeKugouPlaylistArtwork
 import kotlinx.coroutines.CancellationException
@@ -33,6 +40,7 @@ internal class KugouAccountReadRepository(
     private val requestFactory: KugouAccountReadRequestFactory = KugouAccountReadRequestFactory(),
     private val pageSize: Int = 30,
     private val maxPages: Int = 200,
+    private val diagnosticSink: AccountMembershipDiagnosticSink = ::logAccountMembershipDiagnostic,
 ) : AccountReadRepository {
     private val membershipPageSize: Int = 300
 
@@ -93,8 +101,26 @@ internal class KugouAccountReadRepository(
         context: AuthenticatedRequestContext,
         providerListId: String,
         providerType: Int,
+    ): AccountReadResult<AccountPlaylistTrackSnapshot> = readPlaylistMembership(
+        context = context,
+        providerListId = providerListId,
+        providerType = providerType,
+        diagnosticContext = newAccountMembershipDiagnosticContext(AccountMembershipListKind.ORDINARY),
+    )
+
+    override suspend fun readPlaylistMembership(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+        providerType: Int,
+        diagnosticContext: AccountMembershipDiagnosticContext,
     ): AccountReadResult<AccountPlaylistTrackSnapshot> {
-        if (providerListId.isBlank() || providerType !in 0..1) return invalid()
+        if (providerListId.isBlank() || providerType !in 0..1) {
+            return MembershipDiagnosticRecorder(
+                context = diagnosticContext,
+                providerType = providerType,
+                sink = diagnosticSink,
+            ).invalid(AccountMembershipFailReason.INVALID_PROVIDER_LIST_OR_TYPE)
+        }
         val presentations = mutableListOf<AccountPlaylistTrackPresentation>()
         val seenRows = mutableMapOf<MembershipRowIdentity, MembershipRowSignature>()
         var rawRows = 0
@@ -103,43 +129,62 @@ internal class KugouAccountReadRepository(
         var listName: String? = null
         var expectedListVersion: Int? = null
         var snap: String? = null
+        var lastRecorder: MembershipDiagnosticRecorder? = null
 
         for (page in 1..maxPages) {
+            val recorder = MembershipDiagnosticRecorder(
+                context = diagnosticContext,
+                providerType = providerType,
+                requestedPage = page,
+                requestedPageSize = membershipPageSize,
+                requestSnapPresent = !snap.isNullOrBlank(),
+                accumulatedRawRowCount = rawRows,
+                unresolvedRowCount = unresolvedRows,
+                sink = diagnosticSink,
+            )
+            lastRecorder = recorder
             val response = execute(
                 context,
                 requestFactory.membership(providerListId, page, membershipPageSize, snap, providerType),
+                recorder,
             )
             val parsed = when (response) {
                 is AccountReadResult.Failure -> return response
-                is AccountReadResult.Success -> parseMembershipPage(response.value)
+                is AccountReadResult.Success -> parseMembershipPage(response.value, recorder)
             }
             val pageValue = when (parsed) {
                 is AccountReadResult.Failure -> return parsed
                 is AccountReadResult.Success -> parsed.value
             }
-            if (pageValue.rawRowCount > membershipPageSize) return invalid()
-            if (!providerIdentityMatches(context.accountIdentity.nativeUserId, pageValue.providerUserId)) return invalid()
-            if (!providerIdentityMatches(providerListId, pageValue.providerListId)) return invalid()
-            if (pageValue.page != null && pageValue.page != page) return invalid()
-            if (pageValue.pageSize != null && pageValue.pageSize != membershipPageSize) return invalid()
+            if (pageValue.rawRowCount > membershipPageSize) return recorder.invalid(AccountMembershipFailReason.PAGE_ROW_COUNT_EXCEEDS_LIMIT)
+            val useridMatches = providerIdentityMatches(context.accountIdentity.nativeUserId, pageValue.providerUserId)
+            val listidMatches = providerIdentityMatches(providerListId, pageValue.providerListId)
+            recorder.update { it.copy(useridMatches = useridMatches, listidMatches = listidMatches) }
+            if (!useridMatches) return recorder.invalid(AccountMembershipFailReason.USERID_MISMATCH)
+            if (!listidMatches) return recorder.invalid(AccountMembershipFailReason.LISTID_MISMATCH)
+            if (pageValue.page != null && pageValue.page != page) return recorder.invalid(AccountMembershipFailReason.PAGE_MISMATCH)
+            if (pageValue.pageSize != null && pageValue.pageSize != membershipPageSize) return recorder.invalid(AccountMembershipFailReason.PAGESIZE_MISMATCH)
             val expectedTotal = providerTotal
             if (expectedTotal == null) {
                 providerTotal = pageValue.providerTotalCount
                 listName = pageValue.listName
             } else if (expectedTotal != pageValue.providerTotalCount) {
-                return invalid()
+                return recorder.invalid(AccountMembershipFailReason.COUNT_CHANGED)
             }
             val pageListVersion = pageValue.listVersion
             if (pageListVersion != null) {
                 val expectedRevision = expectedListVersion
                 if (expectedRevision == null) expectedListVersion = pageListVersion
-                else if (expectedRevision != pageListVersion) return invalid()
+                else if (expectedRevision != pageListVersion) return recorder.invalid(AccountMembershipFailReason.LIST_VERSION_CHANGED)
             }
 
             pageValue.rows.forEach { row ->
-                val identity = row.providerIdentity() ?: return invalid()
+                val identity = row.providerIdentity() ?: return recorder.invalid(AccountMembershipFailReason.FILEID_MISSING_OR_NONPOSITIVE)
                 val signature = row.providerSignature()
-                if (seenRows.putIfAbsent(identity, signature) != null) return invalid()
+                if (seenRows.putIfAbsent(identity, signature) != null) {
+                    recorder.update { it.copy(duplicateFileIdDetected = true) }
+                    return recorder.invalid(AccountMembershipFailReason.DUPLICATE_FILEID)
+                }
                 val providerPosition = rawRows + row.pagePosition
                 val songNativeId = row.mixSongId
                 if (songNativeId == null) {
@@ -165,12 +210,19 @@ internal class KugouAccountReadRepository(
             }
             rawRows += pageValue.rawRowCount
             snap = pageValue.snap
+            recorder.update {
+                it.copy(
+                    accumulatedRawRowCount = rawRows,
+                    unresolvedRowCount = unresolvedRows,
+                )
+            }
             val total = providerTotal ?: pageValue.providerTotalCount
-            if (rawRows > total) return invalid()
-            if (rawRows < total && pageValue.snap.isNullOrBlank()) return invalid()
-            if (rawRows < total && pageValue.rawRowCount < membershipPageSize) return invalid()
+            if (rawRows > total) return recorder.invalid(AccountMembershipFailReason.ACCUMULATED_ROWS_EXCEED_COUNT)
+            if (rawRows < total && pageValue.snap.isNullOrBlank()) return recorder.invalid(AccountMembershipFailReason.SNAP_MISSING_BEFORE_COMPLETE)
+            if (rawRows < total && pageValue.rawRowCount < membershipPageSize) return recorder.invalid(AccountMembershipFailReason.SHORT_PAGE_BEFORE_COMPLETE)
             if (rawRows == total) {
                 val ordered = orderMembership(presentations)
+                recorder.emit()
                 return AccountReadResult.Success(
                     AccountPlaylistTrackSnapshot(
                         providerListId = providerListId,
@@ -183,27 +235,49 @@ internal class KugouAccountReadRepository(
                     ),
                 )
             }
+            if (page < maxPages) recorder.emit()
         }
-        return invalid()
+        return lastRecorder?.invalid(AccountMembershipFailReason.MAX_PAGES_BEFORE_COMPLETE) ?: invalid()
     }
 
     private suspend fun execute(
         context: AuthenticatedRequestContext,
         request: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest,
+        membershipDiagnostic: MembershipDiagnosticRecorder? = null,
     ): AccountReadResult<AuthenticatedResponse> = try {
         val response = context.executor.execute(request)
-        when (response.statusCode) {
-            AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS -> AccountReadResult.Failure(AccountReadFailure.StaleSession)
-            429 -> AccountReadResult.Failure(AccountReadFailure.RateLimited)
-            599 -> AccountReadResult.Failure(AccountReadFailure.Transport)
-            in 200..299 -> AccountReadResult.Success(response)
-            else -> AccountReadResult.Failure(
-                AccountReadFailure.ProviderFailure(response.statusCode, "HTTP ${response.statusCode}"),
+        membershipDiagnostic?.update {
+            it.copy(
+                httpStatus = response.statusCode,
+                bodyBytesPresent = response.bodyBytes != null,
+                bodyBytesLength = response.bodyBytes?.size,
             )
+        }
+        when (response.statusCode) {
+            AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS -> {
+                membershipDiagnostic?.emit(AccountMembershipFailReason.HTTP_STALE_SESSION)
+                AccountReadResult.Failure(AccountReadFailure.StaleSession)
+            }
+            429 -> {
+                membershipDiagnostic?.emit(AccountMembershipFailReason.HTTP_RATE_LIMITED)
+                AccountReadResult.Failure(AccountReadFailure.RateLimited)
+            }
+            599 -> {
+                membershipDiagnostic?.emit(AccountMembershipFailReason.TRANSPORT_FAILURE)
+                AccountReadResult.Failure(AccountReadFailure.Transport)
+            }
+            in 200..299 -> AccountReadResult.Success(response)
+            else -> {
+                membershipDiagnostic?.emit(AccountMembershipFailReason.HTTP_PROVIDER_FAILURE)
+                AccountReadResult.Failure(
+                    AccountReadFailure.ProviderFailure(response.statusCode, "HTTP ${response.statusCode}"),
+                )
+            }
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
+        membershipDiagnostic?.emit(AccountMembershipFailReason.TRANSPORT_FAILURE)
         AccountReadResult.Failure(AccountReadFailure.Transport)
     }
 
@@ -248,23 +322,58 @@ internal class KugouAccountReadRepository(
         )
     }
 
-    private fun parseMembershipPage(response: AuthenticatedResponse): AccountReadResult<MembershipPageEvidence> {
-        val bytes = response.bodyBytes ?: return invalid()
+    private fun parseMembershipPage(
+        response: AuthenticatedResponse,
+        recorder: MembershipDiagnosticRecorder,
+    ): AccountReadResult<MembershipPageEvidence> {
+        val bytes = response.bodyBytes ?: return recorder.invalid(AccountMembershipFailReason.BODY_BYTES_MISSING)
         val wire = try {
             KugouGetListAllFileV5WireDecoder.decode(bytes)
         } catch (_: IllegalArgumentException) {
-            return invalid()
+            recorder.update { it.copy(wireDecodeSuccess = false) }
+            return recorder.invalid(AccountMembershipFailReason.WIRE_DECODE_FAILED)
+        }
+        recorder.update {
+            it.copy(
+                wireDecodeSuccess = true,
+                status = wire.status,
+                errorCode = wire.errorCode,
+                dataPresent = wire.data != null,
+            )
         }
         if (wire.status != 1L) {
+            recorder.emit(AccountMembershipFailReason.WIRE_STATUS_REJECTED)
             return AccountReadResult.Failure(AccountReadFailure.ProviderFailure(wire.errorCode.toIntOrSafe(), null))
         }
         if (wire.errorCode != 0L) {
+            recorder.emit(AccountMembershipFailReason.WIRE_ERROR_CODE_REJECTED)
             return AccountReadResult.Failure(AccountReadFailure.ProviderFailure(wire.errorCode.toIntOrSafe(), null))
         }
-        val data = wire.data ?: return invalid()
-        val count = data.count?.takeIf { it >= 0 } ?: return invalid()
-        val providerUserId = data.userid?.takeIf { it > 0L }?.toString() ?: return invalid()
-        val providerListId = data.listid?.takeIf { it > 0 }?.toString() ?: return invalid()
+        val data = wire.data ?: return recorder.invalid(AccountMembershipFailReason.WIRE_DATA_MISSING)
+        recorder.update {
+            it.copy(
+                useridPresent = data.userid != null,
+                listidPresent = data.listid != null,
+                countPresent = data.count != null,
+                pagePresent = data.page != null,
+                pagesizePresent = data.pageSize != null,
+                listVersionPresent = data.listVer != null,
+                snapPresent = data.snap != null,
+                count = data.count,
+                page = data.page,
+                pagesize = data.pageSize,
+                rowCount = data.info.size,
+                rowsWithFileId = data.info.count { row -> row.fileid != null },
+                rowsWithMixSongId = data.info.count { row -> row.mixsongid != null },
+                rowsWithEmbeddedSong = data.info.count { row -> row.song != null },
+                rowsWithResourceHash = data.info.count { row -> !row.hash.isNullOrBlank() },
+            )
+        }
+        val count = data.count?.takeIf { it >= 0 } ?: return recorder.invalid(AccountMembershipFailReason.COUNT_MISSING_OR_NEGATIVE)
+        val providerUserId = data.userid?.takeIf { it > 0L }?.toString()
+            ?: return recorder.invalid(AccountMembershipFailReason.USERID_MISSING_OR_NONPOSITIVE)
+        val providerListId = data.listid?.takeIf { it > 0 }?.toString()
+            ?: return recorder.invalid(AccountMembershipFailReason.LISTID_MISSING_OR_NONPOSITIVE)
         val listVersion = data.listVer?.takeIf { it >= 0 }
         val providerPage = data.page?.takeIf { it >= 1 }
         val providerPageSize = data.pageSize?.takeIf { it in 1..300 }
@@ -544,6 +653,41 @@ internal class KugouAccountReadRepository(
         val song: Song,
         val providerWriteMetadata: AccountPlaylistTrackProviderWriteMetadata?,
     )
+
+    private class MembershipDiagnosticRecorder(
+        context: AccountMembershipDiagnosticContext,
+        providerType: Int,
+        requestedPage: Int? = null,
+        requestedPageSize: Int? = null,
+        requestSnapPresent: Boolean? = null,
+        accumulatedRawRowCount: Int = 0,
+        unresolvedRowCount: Int = 0,
+        private val sink: AccountMembershipDiagnosticSink,
+    ) {
+        private var diagnostic = AccountMembershipDiagnostic(
+            attemptCorrelationId = context.attemptCorrelationId,
+            listKind = context.listKind,
+            providerType = providerType,
+            requestedPage = requestedPage,
+            requestedPageSize = requestedPageSize,
+            requestSnapPresent = requestSnapPresent,
+            accumulatedRawRowCount = accumulatedRawRowCount,
+            unresolvedRowCount = unresolvedRowCount,
+        )
+
+        fun update(transform: (AccountMembershipDiagnostic) -> AccountMembershipDiagnostic) {
+            diagnostic = transform(diagnostic)
+        }
+
+        fun emit(reason: AccountMembershipFailReason? = null) {
+            runCatching { sink(diagnostic.copy(failReason = reason)) }
+        }
+
+        fun <T> invalid(reason: AccountMembershipFailReason): AccountReadResult<T> {
+            emit(reason)
+            return AccountReadResult.Failure(AccountReadFailure.InvalidResponse)
+        }
+    }
 }
 
 private fun JsonObject.stringOrNull(name: String): String? = runCatching {

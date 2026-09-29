@@ -204,6 +204,7 @@ fun KcpNavHost(
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
     accountWritePending: Boolean = false,
     onAccountMembershipLoad: (String) -> Unit = {},
+    onAccountMembershipRetry: (String) -> Unit = {},
     onAccountSavePlaylist: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     onAccountDeletePlaylist: (AccountPlaylistRouteRef) -> Unit = {},
     onAccountUnsavePlaylist: (RemoteCatalogRef) -> Unit = {},
@@ -809,6 +810,8 @@ fun KcpNavHost(
                         title = AppDestination.Favorites.label,
                         message = "账号收藏暂时无法加载。",
                         onBack = navController::navigateUp,
+                        actionLabel = "重试",
+                        onAction = { onAccountMembershipRetry(favorites.routeRef.providerListId) },
                     )
                     AccountPlaylistMembershipPresentationState.Loading,
                     AccountPlaylistMembershipPresentationState.NotLoaded,
@@ -1285,6 +1288,8 @@ fun KcpNavHost(
                                 title = presentation.summary.title,
                                 message = "歌单暂时无法加载。",
                                 onBack = navController::navigateUp,
+                                actionLabel = "重试",
+                                onAction = { onAccountMembershipRetry(providerListId) },
                             )
                             AccountPlaylistMembershipPresentationState.Loading,
                             AccountPlaylistMembershipPresentationState.NotLoaded,

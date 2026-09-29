@@ -10,4 +10,12 @@ interface AccountReadRepository {
         providerListId: String,
         providerType: Int,
     ): AccountReadResult<AccountPlaylistTrackSnapshot>
+
+    suspend fun readPlaylistMembership(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+        providerType: Int,
+        diagnosticContext: AccountMembershipDiagnosticContext,
+    ): AccountReadResult<AccountPlaylistTrackSnapshot> =
+        readPlaylistMembership(context, providerListId, providerType)
 }

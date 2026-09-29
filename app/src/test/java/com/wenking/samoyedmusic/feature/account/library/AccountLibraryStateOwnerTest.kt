@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -323,6 +324,230 @@ class AccountLibraryStateOwnerTest {
         assertEquals(AccountPlaylistMembershipState.Loading, content.memberships["list-1"])
     }
 
+    @Test
+    fun retryMembership_retriesOnlyFailedList_suppressesDuplicate_andDoesNotReloadRoot() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 12)
+        var rootReads = 0
+        var membershipReads = 0
+        val retryPending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        val repository = FakeRepository(
+            readPlaylists = {
+                rootReads += 1
+                AccountReadResult.Success(snapshot(context, "list-1"))
+            },
+            readMembership = { _, providerListId, providerType ->
+                assertEquals("list-1", providerListId)
+                assertEquals(0, providerType)
+                membershipReads += 1
+                if (membershipReads == 1) AccountReadResult.Failure(AccountReadFailure.Transport) else retryPending.await()
+            },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
+
+        owner.load(context)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertEquals(
+            AccountPlaylistMembershipState.Error(AccountReadFailure.Transport),
+            (owner.state as AccountLibraryState.Content).memberships["list-1"],
+        )
+
+        owner.retryMembership("list-1")
+        owner.retryMembership("list-1")
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountPlaylistMembershipState.Loading, (owner.state as AccountLibraryState.Content).memberships["list-1"])
+        assertEquals(1, rootReads)
+        assertEquals(2, membershipReads)
+
+        retryPending.complete(AccountReadResult.Success(nonEmptyMembership("list-1")))
+        scope.advanceUntilIdle()
+
+        assertTrue((owner.state as AccountLibraryState.Content).memberships["list-1"] is AccountPlaylistMembershipState.Content)
+        assertEquals(1, rootReads)
+        assertEquals(2, membershipReads)
+    }
+
+    @Test
+    fun retryMembership_errorToLoadingToError_releasesGuardForLaterRetry() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 13)
+        var membershipReads = 0
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
+            readMembership = { _, _, _ ->
+                membershipReads += 1
+                if (membershipReads == 1) AccountReadResult.Failure(AccountReadFailure.Transport)
+                else AccountReadResult.Failure(AccountReadFailure.RateLimited)
+            },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
+
+        owner.load(context)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        owner.retryMembership("list-1")
+        assertEquals(AccountPlaylistMembershipState.Loading, (owner.state as AccountLibraryState.Content).memberships["list-1"])
+        scope.advanceUntilIdle()
+
+        assertEquals(
+            AccountPlaylistMembershipState.Error(AccountReadFailure.RateLimited),
+            (owner.state as AccountLibraryState.Content).memberships["list-1"],
+        )
+        owner.retryMembership("list-1")
+        scope.advanceUntilIdle()
+        assertEquals(3, membershipReads)
+    }
+
+    @Test
+    fun retryMembership_favoritesErrorToLoadingToContent_reusesFavoritesProviderType() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 18)
+        val favorites = playlist(
+            listId = "favorites",
+            systemKind = AccountPlaylistSystemKind.Favorites,
+            relationship = AccountPlaylistRelationship.Owned,
+            providerType = 1,
+        )
+        var membershipReads = 0
+        val repository = FakeRepository(
+            readPlaylists = {
+                AccountReadResult.Success(
+                    AccountLibrarySnapshot(
+                        accountIdentity = context.accountIdentity,
+                        sessionGeneration = context.sessionGeneration,
+                        totalVersion = 7,
+                        playlists = emptyList(),
+                        favorites = favorites,
+                    ),
+                )
+            },
+            readMembership = { _, providerListId, providerType ->
+                assertEquals("favorites", providerListId)
+                assertEquals(1, providerType)
+                membershipReads += 1
+                if (membershipReads == 1) AccountReadResult.Failure(AccountReadFailure.Transport)
+                else AccountReadResult.Success(nonEmptyMembership(providerListId))
+            },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
+
+        owner.load(context)
+        scope.advanceUntilIdle()
+        owner.loadMembership("favorites")
+        scope.advanceUntilIdle()
+        assertEquals(
+            AccountPlaylistMembershipState.Error(AccountReadFailure.Transport),
+            (owner.state as AccountLibraryState.Content).memberships["favorites"],
+        )
+
+        owner.retryMembership("favorites")
+        assertEquals(
+            AccountPlaylistMembershipState.Loading,
+            (owner.state as AccountLibraryState.Content).memberships["favorites"],
+        )
+        scope.advanceUntilIdle()
+
+        assertTrue((owner.state as AccountLibraryState.Content).memberships["favorites"] is AccountPlaylistMembershipState.Content)
+        assertEquals(2, membershipReads)
+    }
+
+    @Test
+    fun retryMembership_staleSessionGenerationCannotCommit() {
+        val scope = TestScope(StandardTestDispatcher())
+        val first = context("user-a", generation = 14)
+        var current = first
+        var membershipReads = 0
+        val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(snapshot(first, "list-1")) },
+            readMembership = { _, _, _ ->
+                membershipReads += 1
+                if (membershipReads == 1) AccountReadResult.Failure(AccountReadFailure.Transport) else pending.await()
+            },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { current }, requestScope = scope)
+
+        owner.load(first)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        owner.retryMembership("list-1")
+        scope.advanceUntilIdle()
+        current = context("user-a", generation = 15)
+        pending.complete(AccountReadResult.Success(nonEmptyMembership("list-1")))
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountPlaylistMembershipState.Loading, (owner.state as AccountLibraryState.Content).memberships["list-1"])
+    }
+
+    @Test
+    fun retryMembership_rootSnapshotChangePreventsStaleCommit() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 16)
+        var librarySnapshot = snapshot(context, "list-1")
+        var membershipReads = 0
+        val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(librarySnapshot) },
+            readMembership = { _, _, _ ->
+                membershipReads += 1
+                if (membershipReads == 1) AccountReadResult.Failure(AccountReadFailure.Transport) else pending.await()
+            },
+        )
+        val owner = AccountLibraryStateOwner(repository, currentContext = { context }, requestScope = scope)
+
+        owner.load(context)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        owner.retryMembership("list-1")
+        scope.advanceUntilIdle()
+
+        librarySnapshot = snapshot(context, "list-1").copy(totalVersion = 99)
+        owner.load(context)
+        scope.advanceUntilIdle()
+        val replacement = owner.state
+        pending.complete(AccountReadResult.Success(nonEmptyMembership("list-1")))
+        scope.advanceUntilIdle()
+
+        assertEquals(replacement, owner.state)
+        assertTrue((owner.state as AccountLibraryState.Content).memberships.isEmpty())
+    }
+
+    @Test
+    fun missingProviderType_emitsSanitizedProviderTypeSnapshotReason_withoutDispatch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 17)
+        val valid = snapshot(context, "list-1")
+        val missingType = valid.copy(playlists = valid.playlists.map { it.copy(providerType = null) })
+        val diagnostics = mutableListOf<AccountMembershipDiagnostic>()
+        var membershipReads = 0
+        val repository = FakeRepository(
+            readPlaylists = { AccountReadResult.Success(missingType) },
+            readMembership = { _, _, _ -> membershipReads += 1; error("must not dispatch") },
+        )
+        val owner = AccountLibraryStateOwner(
+            repository,
+            currentContext = { context },
+            requestScope = scope,
+            diagnosticSink = diagnostics::add,
+        )
+
+        owner.load(context)
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+
+        assertEquals(0, membershipReads)
+        assertEquals(AccountMembershipFailReason.PROVIDER_TYPE_NOT_IN_SNAPSHOT, diagnostics.single().failReason)
+        assertEquals(AccountMembershipListKind.ORDINARY, diagnostics.single().listKind)
+        assertFalse(diagnostics.single().attemptCorrelationId.isBlank())
+    }
+
     private fun snapshot(context: AuthenticatedRequestContext, listId: String): AccountLibrarySnapshot =
         AccountLibrarySnapshot(
             accountIdentity = context.accountIdentity,
@@ -377,6 +602,22 @@ class AccountLibraryStateOwnerTest {
         systemKind = systemKind,
         providerDefaultFlag = null,
         tags = emptyList(),
+    )
+
+    private fun nonEmptyMembership(providerListId: String) = AccountPlaylistTrackSnapshot(
+        providerListId = providerListId,
+        providerTotalCount = 1,
+        rawRowCount = 1,
+        unresolvedRowCount = 0,
+        items = listOf(
+            AccountPlaylistTrackMembership(
+                canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1"),
+                providerFileId = "file-1",
+                providerFsort = null,
+                collectTime = null,
+                providerPosition = 0,
+            ),
+        ),
     )
 
     private fun context(user: String, generation: Long): AuthenticatedRequestContext = AuthenticatedRequestContext(

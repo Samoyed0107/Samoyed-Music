@@ -605,6 +605,7 @@ fun SamoyedMusicApp(
                     accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
+                    onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,
                     onAccountSavePlaylist = { canonicalPlaylist, name ->
                         val current = authRootViewModel.authenticatedRequestContext
                         if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
