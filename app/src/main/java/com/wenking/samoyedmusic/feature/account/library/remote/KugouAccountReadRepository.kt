@@ -114,7 +114,7 @@ internal class KugouAccountReadRepository(
         providerType: Int,
         diagnosticContext: AccountMembershipDiagnosticContext,
     ): AccountReadResult<AccountPlaylistTrackSnapshot> {
-        if (providerListId.isBlank() || providerType !in 0..1) {
+        if (standardV5MembershipListIdOrNull(providerListId) == null || providerType !in 0..1) {
             return MembershipDiagnosticRecorder(
                 context = diagnosticContext,
                 providerType = providerType,

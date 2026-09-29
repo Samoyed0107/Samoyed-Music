@@ -86,7 +86,7 @@ class KugouAccountReadRepositoryTest {
         assertEquals(30, playlistBody["pagesize"].asInt)
 
         val membership = factory.membership(
-            providerListId = "account-list-9",
+            providerListId = "3003",
             page = 3,
             pageSize = 20,
             snap = "snap-a",
@@ -98,11 +98,14 @@ class KugouAccountReadRepositoryTest {
         assertTrue(membership.query.isEmpty())
         val membershipBody = JsonParser.parseString(requireNotNull(membership.body)).asJsonObject
         assertEquals(setOf("listid", "pagesize", "type", "page", "area_code", "snap"), membershipBody.keySet())
-        assertEquals("account-list-9", membershipBody["listid"].asString)
+        assertTrue(membershipBody["listid"].asJsonPrimitive.isNumber)
+        assertEquals(3003, membershipBody["listid"].asInt)
         assertEquals(0, membershipBody["type"].asInt)
-        assertEquals(1, membershipBody["area_code"].asInt)
+        assertTrue(membershipBody["type"].asJsonPrimitive.isNumber)
+        assertTrue(membershipBody["area_code"].asJsonPrimitive.isString)
+        assertEquals("1", membershipBody["area_code"].asString)
         assertEquals("snap-a", membershipBody["snap"].asString)
-        val freshMembership = factory.membership("account-list-9", page = 1, pageSize = 20, snap = null, providerType = 0)
+        val freshMembership = factory.membership("3003", page = 1, pageSize = 20, snap = null, providerType = 0)
         assertFalse(JsonParser.parseString(requireNotNull(freshMembership.body)).asJsonObject.has("snap"))
         assertFalse(requireNotNull(playlists.body).contains("token", ignoreCase = true))
         assertFalse(requireNotNull(playlists.body).contains("userid", ignoreCase = true))

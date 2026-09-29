@@ -330,7 +330,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         const val V7_ADD_SONGS = "/cloudlist.service/v7/add_song"
         const val V5_DELETE_SONGS = "/cloudlist.service/v5/delete_songs"
         const val PLAYLISTS_BODY = "{\"total_ver\":0,\"type\":2,\"page\":1,\"pagesize\":30}"
-        const val MEMBERSHIP_BODY = "{\"listid\":\"list-1\",\"type\":0,\"page\":1,\"pagesize\":300,\"area_code\":1}"
+        const val MEMBERSHIP_BODY = "{\"listid\":3003,\"type\":0,\"page\":1,\"pagesize\":300,\"area_code\":\"1\"}"
         const val ADD_LIST_BODY = "{\"total_ver\":0,\"name\":\"Example\",\"type\":0,\"source\":1,\"is_pri\":0,\"list_create_userid\":0,\"list_create_listid\":0,\"list_create_gid\":\"\",\"from_shupinmv\":0}"
         const val ADD_SONGS_BODY = "{\"listid\":\"3003\",\"list_ver\":7,\"type\":0,\"mode\":1,\"slow_upload\":1,\"scene\":\"false;null\",\"data\":[{\"name\":\"Example\",\"hash\":\"ABCDEF\",\"mixsongid\":123,\"timelen\":180000,\"size\":4567890,\"fsort\":1.5,\"bitrate\":320}]}"
         const val DELETE_SONGS_BODY = "{\"listid\":\"list-1\",\"type\":0,\"list_ver\":7,\"data\":[{\"fileid\":\"file-1\"}]}"

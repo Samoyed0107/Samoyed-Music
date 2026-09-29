@@ -211,17 +211,50 @@ class KugouGetListAllFileV5WireTest {
 
     @Test
     fun requestFactory_locksStandardV5BodyTypePageSizeAndNoPlat() {
-        val ordinary = KugouAccountReadRequestFactory().membership("ordinary", 1, 300, providerType = 0)
-        val favorites = KugouAccountReadRequestFactory().membership("favorites", 1, 300, providerType = 1)
+        val ordinary = KugouAccountReadRequestFactory().membership("3003", 1, 300, providerType = 0)
+        val favorites = KugouAccountReadRequestFactory().membership("3004", 1, 300, providerType = 1)
         val ordinaryBody = JsonParser.parseString(requireNotNull(ordinary.body)).asJsonObject
         val favoritesBody = JsonParser.parseString(requireNotNull(favorites.body)).asJsonObject
         assertTrue(ordinary.query.isEmpty())
         assertTrue(favorites.query.isEmpty())
+        assertTrue(ordinaryBody["listid"].asJsonPrimitive.isNumber)
+        assertEquals(3003, ordinaryBody["listid"].asInt)
         assertEquals(0, ordinaryBody["type"].asInt)
+        assertTrue(ordinaryBody["type"].asJsonPrimitive.isNumber)
         assertEquals(1, favoritesBody["type"].asInt)
         assertEquals(300, favoritesBody["pagesize"].asInt)
-        assertEquals(1, favoritesBody["area_code"].asInt)
+        assertTrue(favoritesBody["area_code"].asJsonPrimitive.isString)
+        assertEquals("1", favoritesBody["area_code"].asString)
         assertTrue(!favoritesBody.has("allplatform") && !favoritesBody.has("show_cover") && !favoritesBody.has("split_name"))
+    }
+
+    @Test
+    fun invalidV5ListIdsFailClosedBeforeDispatchAndNeverProduceFallbackWire() = runBlocking {
+        val invalidListIds = listOf("not-a-number", "0", "-1", "2147483648")
+
+        invalidListIds.forEach { invalidListId ->
+            assertTrue(
+                "request factory must reject invalid V5 list identity",
+                runCatching {
+                    KugouAccountReadRequestFactory().membership(invalidListId, 1, 300, providerType = 0)
+                }.isFailure,
+            )
+
+            val requests = mutableListOf<AuthenticatedRequest>()
+            val result = KugouAccountReadRepository().readPlaylistMembership(
+                context(ArrayDeque(), requests),
+                invalidListId,
+                0,
+            )
+
+            assertEquals(
+                com.wenking.samoyedmusic.feature.account.library.AccountReadResult.Failure(
+                    com.wenking.samoyedmusic.feature.account.library.AccountReadFailure.InvalidResponse,
+                ),
+                result,
+            )
+            assertTrue("invalid V5 list identity must not dispatch", requests.isEmpty())
+        }
     }
 
     @Test

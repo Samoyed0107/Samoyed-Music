@@ -35,7 +35,9 @@ internal class KugouAccountReadRequestFactory(
         snap: String? = null,
         providerType: Int,
     ): AuthenticatedRequest {
-        require(providerListId.isNotBlank())
+        val wireListId = requireNotNull(standardV5MembershipListIdOrNull(providerListId)) {
+            "ACCOUNT-R V5 membership list identity must be a positive Int."
+        }
         requireMembershipPage(page, pageSize)
         return AuthenticatedRequest(
             purpose = ACCOUNT_READ_PURPOSE,
@@ -44,11 +46,11 @@ internal class KugouAccountReadRequestFactory(
             query = emptyMap(),
             body = gson.toJson(
                 JsonObject().apply {
-                    addProperty("listid", providerListId)
+                    addProperty("listid", wireListId)
                     addProperty("type", providerType)
                     addProperty("page", page)
                     addProperty("pagesize", pageSize)
-                    addProperty("area_code", 1)
+                    addProperty("area_code", "1")
                     snap?.let { addProperty("snap", it) }
                 },
             ),
@@ -64,4 +66,9 @@ internal class KugouAccountReadRequestFactory(
         require(page >= 1) { "ACCOUNT-R pages are one-based." }
         require(pageSize in 1..300) { "ACCOUNT-R page size must remain bounded." }
     }
+}
+
+internal fun standardV5MembershipListIdOrNull(providerListId: String): Int? {
+    if (providerListId.isEmpty() || !providerListId.all(Char::isDigit)) return null
+    return providerListId.toIntOrNull()?.takeIf { it > 0 }
 }

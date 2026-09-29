@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRequestFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,13 +16,23 @@ import org.junit.Test
 
 class KugouAccountMembershipV5RequestContractTest {
     @Test
-    fun membership_uses20829SignatureAndRawResponseBytes() {
-        val request = AuthenticatedRequest(
-            purpose = AuthenticatedRequestPurpose("account-read"),
-            endpoint = "/cloudlist.service/v5/get_list_all_file",
-            method = "POST",
-            body = "{\"listid\":\"list\",\"type\":1,\"page\":1,\"pagesize\":300,\"area_code\":1}",
+    fun membershipFactory_bodyScalarsFlowInto20829SignatureAndRawResponseBytes() {
+        val request = KugouAccountReadRequestFactory().membership(
+            providerListId = "3003",
+            page = 1,
+            pageSize = 300,
+            providerType = 0,
         )
+        val featureBody = JsonParser.parseString(requireNotNull(request.body)).asJsonObject
+        assertTrue(featureBody["listid"].asJsonPrimitive.isNumber)
+        assertFalse(featureBody["listid"].asJsonPrimitive.isString)
+        assertEquals(3003, featureBody["listid"].asInt)
+        assertTrue(featureBody["area_code"].asJsonPrimitive.isString)
+        assertFalse(featureBody["area_code"].asJsonPrimitive.isNumber)
+        assertEquals("1", featureBody["area_code"].asString)
+        assertTrue(featureBody["type"].asJsonPrimitive.isNumber)
+        assertEquals(0, featureBody["type"].asInt)
+
         val prepared = KugouAccountReadAuthenticatedPolicy { 1_700_000_000L }.prepare(
             request,
             AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "token", credentialVersion = 1),
@@ -38,13 +49,18 @@ class KugouAccountMembershipV5RequestContractTest {
         assertEquals("uuid", url.queryParameter("uuid"))
         assertEquals("dfid", url.queryParameter("dfid"))
         assertFalse(url.queryParameterNames.contains("plat"))
-        assertEquals("2263abb332909d74cb96c0bd6b726072", url.queryParameter("signature"))
+        assertEquals("737cac2f7ff798e0b856612dbe4c1395", url.queryParameter("signature"))
         val body = JsonParser.parseString(prepared.request.body!!.let { buffer ->
             okio.Buffer().also { buffer.writeTo(it) }.readUtf8()
         }).asJsonObject
         assertEquals("42", body["userid"].asString)
         assertEquals("token", body["token"].asString)
-        assertEquals(1, body["type"].asInt)
+        assertTrue(body["listid"].asJsonPrimitive.isNumber)
+        assertEquals(3003, body["listid"].asInt)
+        assertTrue(body["area_code"].asJsonPrimitive.isString)
+        assertEquals("1", body["area_code"].asString)
+        assertTrue(body["type"].asJsonPrimitive.isNumber)
+        assertEquals(0, body["type"].asInt)
         assertEquals(300, body["pagesize"].asInt)
         assertFalse(body.has("ppage_id"))
         val raw = byteArrayOf(0x08, 0x01)
