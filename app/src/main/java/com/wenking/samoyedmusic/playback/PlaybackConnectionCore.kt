@@ -97,7 +97,11 @@ internal fun isPlaybackConnectionOriginCurrent(
         originatingController === currentController
 
 internal sealed interface PlaybackControllerDomainCommand {
-    data class PlayQueue(val entries: List<PlaybackQueueSeed>, val startIndex: Int) : PlaybackControllerDomainCommand
+    data class PlayQueue(
+        val entries: List<PlaybackQueueSeed>,
+        val startIndex: Int,
+        val diagnosticSource: PlaybackQueueDiagnosticSource = PlaybackQueueDiagnosticSource.NONE,
+    ) : PlaybackControllerDomainCommand
     data class EnqueueNext(val entries: List<PlaybackQueueSeed>) : PlaybackControllerDomainCommand
     data class PlayOccurrence(val occurrenceId: PlaybackQueueEntryId) : PlaybackControllerDomainCommand
     data class RemoveOccurrence(val occurrenceId: PlaybackQueueEntryId) : PlaybackControllerDomainCommand
@@ -132,9 +136,21 @@ internal class PlaybackControllerCommandRouter(
     }
 
     fun playQueue(songs: List<Song>, startIndex: Int) =
-        playQueueFromSource(songs, startIndex, PlaybackQueueSource.RemoteCatalog)
+        playQueue(songs, startIndex, PlaybackQueueDiagnosticSource.NONE)
+
+    fun playQueue(songs: List<Song>, startIndex: Int, diagnosticSource: PlaybackQueueDiagnosticSource) =
+        playQueueFromSource(songs, startIndex, PlaybackQueueSource.RemoteCatalog, diagnosticSource)
 
     fun playQueueFromSource(songs: List<Song>, startIndex: Int, source: PlaybackQueueSource) {
+        playQueueFromSource(songs, startIndex, source, PlaybackQueueDiagnosticSource.NONE)
+    }
+
+    private fun playQueueFromSource(
+        songs: List<Song>,
+        startIndex: Int,
+        source: PlaybackQueueSource,
+        diagnosticSource: PlaybackQueueDiagnosticSource,
+    ) {
         if (songs.isEmpty()) return
         custom(
             PlaybackControllerDomainCommand.PlayQueue(
@@ -146,6 +162,7 @@ internal class PlaybackControllerCommandRouter(
                     )
                 },
                 startIndex = startIndex.coerceIn(songs.indices),
+                diagnosticSource = diagnosticSource,
             ),
         )
     }

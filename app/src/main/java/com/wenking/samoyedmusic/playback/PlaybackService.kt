@@ -78,6 +78,7 @@ internal class PlaybackMediaSessionCallback(
     private val playRequestHandler: () -> Unit = {},
 ) : MediaSession.Callback {
     private val ownControllers = mutableSetOf<MediaSession.ControllerInfo>()
+    private val commandHandler = PlaybackSessionCommandHandler(dispatcher)
 
     private fun isOwnAppController(controller: MediaSession.ControllerInfo): Boolean =
         PlaybackSessionCommandPolicy.isOwnAppController(
@@ -126,14 +127,8 @@ internal class PlaybackMediaSessionCallback(
         val resultCode = when {
             !isOwnAppController(controller) -> SessionResult.RESULT_ERROR_PERMISSION_DENIED
             action !in PlaybackSessionContract.domainActions -> SessionResult.RESULT_ERROR_NOT_SUPPORTED
-            else -> {
-                val payload = PlaybackSessionBundleCodec.decodeCommand(action, args)
-                if (payload != null && dispatcher.dispatch(action, payload)) {
-                    SessionResult.RESULT_SUCCESS
-                } else {
-                    SessionResult.RESULT_ERROR_BAD_VALUE
-                }
-            }
+            commandHandler.handle(action, args) -> SessionResult.RESULT_SUCCESS
+            else -> SessionResult.RESULT_ERROR_BAD_VALUE
         }
         return Futures.immediateFuture(SessionResult(resultCode))
     }
@@ -169,6 +164,15 @@ internal class PlaybackMediaSessionCallback(
 
     fun release() {
         ownControllers.clear()
+    }
+}
+
+internal class PlaybackSessionCommandHandler(
+    private val dispatcher: PlaybackDomainCommandDispatcher,
+) {
+    fun handle(action: String, args: Bundle): Boolean {
+        val payload = PlaybackSessionBundleCodec.decodeCommand(action, args) ?: return false
+        return dispatcher.dispatch(action, payload)
     }
 }
 

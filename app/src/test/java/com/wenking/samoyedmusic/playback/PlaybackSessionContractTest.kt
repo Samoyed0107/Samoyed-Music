@@ -20,6 +20,76 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PlaybackSessionContractTest {
     @Test
+    fun playQueueDiagnosticSourceAbsentDefaultsToNone() {
+        val encoded = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("absent")), startIndex = 0)
+        encoded.remove("diagnostic_source")
+
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, encoded)
+            as? PlaybackDomainCommandPayload.PlayQueue
+
+        assertNotNull(decoded)
+        assertEquals(PlaybackQueueDiagnosticSource.NONE, decoded?.diagnosticSource)
+    }
+
+    @Test
+    fun playQueueRecognizedDiagnosticSourcesRemainExact() {
+        val rank = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            PlaybackSessionBundleCodec.encodePlayQueue(
+                listOf(remoteSeed("rank")),
+                startIndex = 0,
+                diagnosticSource = PlaybackQueueDiagnosticSource.RANK,
+            ),
+        ) as? PlaybackDomainCommandPayload.PlayQueue
+        val none = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            PlaybackSessionBundleCodec.encodePlayQueue(
+                listOf(remoteSeed("none")),
+                startIndex = 0,
+                diagnosticSource = PlaybackQueueDiagnosticSource.NONE,
+            ),
+        ) as? PlaybackDomainCommandPayload.PlayQueue
+
+        assertEquals(PlaybackQueueDiagnosticSource.RANK, rank?.diagnosticSource)
+        assertEquals(PlaybackQueueDiagnosticSource.NONE, none?.diagnosticSource)
+    }
+
+    @Test
+    fun playQueueUnknownNullAndMalformedDiagnosticMetadataFallsBackToNone() {
+        val unknown = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("unknown")), startIndex = 0).apply {
+            putString("diagnostic_source", "FUTURE_DIAGNOSTIC_SOURCE")
+        }
+        val explicitNull = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("null")), startIndex = 0).apply {
+            putString("diagnostic_source", null)
+        }
+        val malformed = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("malformed")), startIndex = 0).apply {
+            putInt("diagnostic_source", 7)
+        }
+
+        listOf(unknown, explicitNull, malformed).forEach { bundle ->
+            val decoded = PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, bundle)
+                as? PlaybackDomainCommandPayload.PlayQueue
+            assertNotNull(decoded)
+            assertEquals(PlaybackQueueDiagnosticSource.NONE, decoded?.diagnosticSource)
+        }
+    }
+
+    @Test
+    fun playQueueBusinessPayloadValidationRemainsStrictWhenDiagnosticMetadataIsOptional() {
+        val invalidStartIndex = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("bad-index")), startIndex = 0).apply {
+            putString("diagnostic_source", "FUTURE_DIAGNOSTIC_SOURCE")
+            putInt("start_index", 3)
+        }
+        val missingEntries = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("missing-entries")), startIndex = 0).apply {
+            putString("diagnostic_source", "FUTURE_DIAGNOSTIC_SOURCE")
+            remove("entries")
+        }
+
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, invalidStartIndex))
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, missingEntries))
+    }
+
+    @Test
     fun artistlessValidRemoteSongDoesNotPoisonWholePlayQueueCommand() {
         val selected = remoteSong(
             nativeId = "28153282",
@@ -256,5 +326,11 @@ class PlaybackSessionContractTest {
         durationMs = 227_030L,
         quality = AudioQuality.Standard,
         playbackAccess = PlaybackAccess.Unresolved,
+    )
+
+    private fun remoteSeed(nativeId: String): PlaybackQueueSeed = PlaybackQueueSeed(
+        song = remoteSong(nativeId, "SESSION-HASH-$nativeId", "Session $nativeId", "Samoyed"),
+        source = PlaybackQueueSource.RemoteCatalog,
+        sourceContext = PlaybackSourceContext.RemoteResolution,
     )
 }

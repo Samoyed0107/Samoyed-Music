@@ -175,6 +175,7 @@ import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
 import com.wenking.samoyedmusic.playback.AudioPlaybackCollectionContext
 import com.wenking.samoyedmusic.playback.AudioPlaybackPlaylistContext
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackRecentContext
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
@@ -231,6 +232,8 @@ fun KcpNavHost(
     onPauseCanonicalAudio: () -> Unit,
     onVideoShare: (VideoDetail) -> Unit,
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayerPlayQueueWithDiagnosticSource: (List<Song>, Int, PlaybackQueueDiagnosticSource) -> Unit =
+        { songs, startIndex, _ -> onPlayerPlayQueue(songs, startIndex) },
     onCloudPlayQueue: (List<Song>, Int) -> Unit,
     onCloudQueueNext: (List<Song>) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
@@ -1094,7 +1097,7 @@ fun KcpNavHost(
                 playerState = playerState,
                 onBack = navController::navigateUp,
                 onLoginRequested = onLoginRequested,
-                onPlayQueue = onPlayerPlayQueue,
+                onPlayQueue = onPlayerPlayQueueWithDiagnosticSource,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },

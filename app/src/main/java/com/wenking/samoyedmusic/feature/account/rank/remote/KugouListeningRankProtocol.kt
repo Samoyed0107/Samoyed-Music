@@ -10,6 +10,9 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.RankPlaybackDiagnosticRegistry
+import com.wenking.samoyedmusic.diagnostics.rankRowStructuralFingerprint
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
@@ -51,6 +54,7 @@ internal class KugouListeningRankProtocol {
         val entries = ArrayList<ListeningRankEntry>(rows.size())
         for (index in 0 until rows.size()) {
             val row = rows[index].takeIf { it.isJsonObject }?.asJsonObject ?: return invalid()
+            if (index == 0) PlaybackVipRankDiagnostics.emit(rankRowStructuralFingerprint(row))
             val song = song(row) ?: return invalid()
             entries += ListeningRankEntry(index + 1, song)
         }

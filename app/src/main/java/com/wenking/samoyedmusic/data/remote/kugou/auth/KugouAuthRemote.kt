@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -33,6 +34,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -161,8 +163,9 @@ internal class OkHttpKugouAuthTransport private constructor(
     private suspend fun executeWithAdmission(
         request: Request,
         admission: AuthenticatedDispatchAdmission?,
-    ): AuthGatewayResult<KugouAuthHttpResponse> =
-        suspendCancellableCoroutine { continuation ->
+    ): AuthGatewayResult<KugouAuthHttpResponse> {
+        val playbackDiagnosticAttempt = coroutineContext[PlaybackDiagnosticAttempt]
+        return suspendCancellableCoroutine { continuation ->
             val effectiveClient = if (request.tag(KugouNoAutomaticReplay::class.java) != null) {
                 noAutomaticReplayClient
             } else {
@@ -233,6 +236,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                 }
             }
             if (admission == null) {
+                playbackDiagnosticAttempt?.markActiveTrackerNetworkStarted()
                 call.enqueue(callback)
             } else {
                 val state = requireNotNull(authenticatedCall)
@@ -244,6 +248,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                         claim = state::tryAdmit,
                     ) { activeLease ->
                         lease = activeLease
+                        playbackDiagnosticAttempt?.markActiveTrackerNetworkStarted()
                         call.enqueue(callback)
                     }
                     if (lease == null) {
@@ -267,6 +272,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                 }
             }
         }
+    }
 
     private companion object {
         fun defaultAuthClient(): OkHttpClient = OkHttpClient.Builder()

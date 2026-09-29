@@ -13,6 +13,14 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouTrackerBehavior
 import com.wenking.samoyedmusic.data.remote.kugou.kugouAndroidHeaders
 import com.wenking.samoyedmusic.data.remote.kugou.kugouAudioQuality
 import com.wenking.samoyedmusic.data.remote.kugou.toKugouQuality
+import com.wenking.samoyedmusic.diagnostics.PlaybackDeviceRegisteredState
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticFailureClass
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackSessionProfile
+import com.wenking.samoyedmusic.diagnostics.PlaybackSigningFamily
+import com.wenking.samoyedmusic.diagnostics.PlaybackTrackerStage
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -27,6 +35,7 @@ import com.wenking.samoyedmusic.feature.account.auth.ProviderSessionInvalidation
 import com.wenking.samoyedmusic.feature.account.auth.ProviderSessionInvalidationResult
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import kotlin.coroutines.coroutineContext
 
 internal val KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE = AuthenticatedRequestPurpose("tracker-source")
 internal const val KUGOU_TRACKER_USER_VERIFY_ENDPOINT = "/v1/user_verify"
@@ -278,6 +287,7 @@ internal class KugouAuthenticatedTrackerClient(
         requestedQuality: AudioQuality?,
         behavior: KugouTrackerBehavior,
     ): KugouAuthenticatedTrackerDataResult<String> {
+        val diagnostic = coroutineContext[PlaybackDiagnosticAttempt]
         val context = when (val availability = runtime.mediaAuthAvailability()) {
             is ProductionMediaAuthAvailability.Available -> availability.context
             ProductionMediaAuthAvailability.Restoring ->
@@ -293,6 +303,33 @@ internal class KugouAuthenticatedTrackerClient(
                     KugouAuthenticatedTrackerFailure.TransientAuthFailure(availability.error),
                 )
         }
+        diagnostic?.let { attempt ->
+            val sessionMetadata = runtime.sessionDiagnosticMetadata(context)
+            val profile = sessionMetadata?.protocolProfile.toPlaybackSessionProfile()
+            PlaybackVipRankDiagnostics.emit(
+                PlaybackDiagnosticRecords.sessionProfile(
+                    attempt = attempt,
+                    profile = profile,
+                    appId = if (profile == PlaybackSessionProfile.STANDARD) KUGOU_APP_ID.toIntOrNull() else null,
+                    clientVersion = if (profile == PlaybackSessionProfile.STANDARD) KUGOU_TRACKER_AUTH_CLIENT_VERSION.toIntOrNull() else null,
+                    signingFamily = when (profile) {
+                        PlaybackSessionProfile.STANDARD -> PlaybackSigningFamily.STANDARD_ANDROID
+                        PlaybackSessionProfile.LITE -> PlaybackSigningFamily.LITE_ANDROID
+                        PlaybackSessionProfile.UNKNOWN -> PlaybackSigningFamily.UNKNOWN
+                    },
+                    currentGeneration = runtime.isCurrent(context),
+                    tokenPresent = sessionMetadata?.tokenPresent == true,
+                ),
+            )
+            val dfidPresent = !context.deviceContext.dfid.isNullOrBlank()
+            PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.dfid(attempt, dfidPresent))
+            PlaybackVipRankDiagnostics.emit(
+                PlaybackDiagnosticRecords.deviceState(
+                    attempt,
+                    if (dfidPresent) PlaybackDeviceRegisteredState.PRESENT_UNVERIFIED else PlaybackDeviceRegisteredState.MISSING,
+                ),
+            )
+        }
         val normalizedAlbumAudioId = albumAudioId.trim().takeIf { POSITIVE_ID.matches(it) }
             ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
         val normalizedAlbumId = albumId?.trim()?.takeIf { POSITIVE_ID.matches(it) }
@@ -304,13 +341,34 @@ internal class KugouAuthenticatedTrackerClient(
 
         val userVerify = executeCurrent(context, kugouTrackerUserVerifyRequest(), TrackerDispatchStage.USER_VERIFY)
         val userVerifyBody = when (userVerify) {
-            is KugouAuthenticatedTrackerDataResult.Failure -> return userVerify
+            is KugouAuthenticatedTrackerDataResult.Failure -> {
+                diagnostic?.emitTrackerStage(
+                    stage = PlaybackTrackerStage.USER_VERIFY,
+                    failureClass = userVerify.failure.toDiagnosticFailureClass(
+                        missingDfid = context.deviceContext.dfid.isNullOrBlank(),
+                        observation = diagnostic.trackerObservation(PlaybackTrackerStage.USER_VERIFY),
+                    ),
+                )
+                return userVerify
+            }
             is KugouAuthenticatedTrackerDataResult.Success -> userVerify.value
         }
         val userAuthorization = parseUserAuthorization(
             userVerifyBody,
             context.accountIdentity.nativeUserId,
-        ) ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+        )
+        if (userAuthorization == null) {
+            diagnostic?.emitTrackerStage(
+                stage = PlaybackTrackerStage.USER_VERIFY,
+                failureClass = PlaybackDiagnosticFailureClass.INVALID_RESPONSE,
+            )
+            return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+        }
+        diagnostic?.emitTrackerStage(
+            stage = PlaybackTrackerStage.USER_VERIFY,
+            failureClass = PlaybackDiagnosticFailureClass.NONE,
+            authPresent = true,
+        )
 
         val authorization = executeCurrent(
             context,
@@ -318,7 +376,13 @@ internal class KugouAuthenticatedTrackerClient(
             TrackerDispatchStage.TRACK_AUTHORIZATION,
         )
         val authorizationBody = when (authorization) {
-            is KugouAuthenticatedTrackerDataResult.Failure -> return authorization
+            is KugouAuthenticatedTrackerDataResult.Failure -> {
+                diagnostic?.emitTrackerStage(
+                    stage = PlaybackTrackerStage.TRACK_AUTH,
+                    failureClass = authorization.failure.toDiagnosticFailureClass(),
+                )
+                return authorization
+            }
             is KugouAuthenticatedTrackerDataResult.Success -> authorization.value
         }
         val trackGrant = parseTrackAuthorization(
@@ -326,7 +390,22 @@ internal class KugouAuthenticatedTrackerClient(
             normalizedAlbumAudioId,
             normalizedHash,
             context.accountIdentity.nativeUserId,
-        ) ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+        )
+        if (trackGrant == null) {
+            diagnostic?.emitTrackerStage(
+                stage = PlaybackTrackerStage.TRACK_AUTH,
+                failureClass = PlaybackDiagnosticFailureClass.INVALID_RESPONSE,
+            )
+            return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+        }
+        diagnostic?.emitTrackerStage(
+            stage = PlaybackTrackerStage.TRACK_AUTH,
+            failureClass = PlaybackDiagnosticFailureClass.NONE,
+            authPresent = true,
+            openTimePresent = true,
+        )
+        diagnostic?.finalAuthPresent = trackGrant.authorization.isNotBlank()
+        diagnostic?.finalOpenTimePresent = trackGrant.openTime.isNotBlank()
 
         return executeCurrent(
             context,
@@ -348,11 +427,35 @@ internal class KugouAuthenticatedTrackerClient(
         request: AuthenticatedRequest,
         stage: TrackerDispatchStage,
     ): KugouAuthenticatedTrackerDataResult<String> {
+        val diagnostic = coroutineContext[PlaybackDiagnosticAttempt]
+        val diagnosticStage = stage.toPlaybackTrackerStage()
+        diagnostic?.beginTrackerStage(diagnosticStage)
         beforeStageDispatch(stage)
         if (!runtime.isCurrent(context)) {
             return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession)
         }
         val response = context.executor.execute(request)
+        diagnostic?.let { attempt ->
+            val provider = response.safeTrackerProviderStatus()
+            attempt.recordTrackerResponse(
+                stage = diagnosticStage,
+                httpStatus = response.statusCode,
+                providerStatus = provider.first,
+                providerErrorCode = provider.second,
+            )
+            if (provider.second == 20028) {
+                PlaybackVipRankDiagnostics.emit(
+                    PlaybackDiagnosticRecords.deviceState(attempt, PlaybackDeviceRegisteredState.CHALLENGED),
+                )
+            }
+            if (diagnosticStage == PlaybackTrackerStage.FINAL_SOURCE) {
+                val observation = attempt.trackerObservation(diagnosticStage)
+                attempt.finalNetworkStarted = observation.networkStarted
+                attempt.finalHttpStatus = observation.httpStatus
+                attempt.finalProviderStatus = observation.providerStatus
+                attempt.finalProviderErrorCode = observation.providerErrorCode
+            }
+        }
         if (!runtime.isCurrent(context)) {
             return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession)
         }
@@ -382,6 +485,79 @@ internal class KugouAuthenticatedTrackerClient(
         400, 501 -> KugouAuthenticatedTrackerFailure.InvalidResponse
         else -> KugouAuthenticatedTrackerFailure.ProviderFailure(response.statusCode)
     }
+}
+
+private fun TrackerDispatchStage.toPlaybackTrackerStage(): PlaybackTrackerStage = when (this) {
+    TrackerDispatchStage.USER_VERIFY -> PlaybackTrackerStage.USER_VERIFY
+    TrackerDispatchStage.TRACK_AUTHORIZATION -> PlaybackTrackerStage.TRACK_AUTH
+    TrackerDispatchStage.FINAL_SOURCE -> PlaybackTrackerStage.FINAL_SOURCE
+}
+
+private fun String?.toPlaybackSessionProfile(): PlaybackSessionProfile = when {
+    this == null -> PlaybackSessionProfile.UNKNOWN
+    contains("standard", ignoreCase = true) -> PlaybackSessionProfile.STANDARD
+    contains("lite", ignoreCase = true) || contains("concept", ignoreCase = true) -> PlaybackSessionProfile.LITE
+    else -> PlaybackSessionProfile.UNKNOWN
+}
+
+private fun PlaybackDiagnosticAttempt.emitTrackerStage(
+    stage: PlaybackTrackerStage,
+    failureClass: PlaybackDiagnosticFailureClass,
+    authPresent: Boolean = false,
+    openTimePresent: Boolean = false,
+) {
+    val observation = trackerObservation(stage)
+    PlaybackVipRankDiagnostics.emit(
+        PlaybackDiagnosticRecords.trackerStage(
+            attempt = this,
+            stage = stage,
+            attempted = true,
+            networkStarted = observation.networkStarted,
+            httpStatus = observation.httpStatus,
+            providerStatus = observation.providerStatus,
+            providerErrorCode = observation.providerErrorCode,
+            failureClass = failureClass,
+            authPresent = authPresent,
+            openTimePresent = openTimePresent,
+        ),
+    )
+}
+
+private fun KugouAuthenticatedTrackerFailure.toDiagnosticFailureClass(
+    missingDfid: Boolean = false,
+    observation: com.wenking.samoyedmusic.diagnostics.PlaybackTrackerWireObservation? = null,
+): PlaybackDiagnosticFailureClass {
+    if (missingDfid && observation?.networkStarted == false) return PlaybackDiagnosticFailureClass.MISSING_DFID
+    return when (this) {
+        KugouAuthenticatedTrackerFailure.Restoring,
+        KugouAuthenticatedTrackerFailure.LoggedOut,
+        is KugouAuthenticatedTrackerFailure.ReAuthRequired,
+        -> PlaybackDiagnosticFailureClass.AUTH_REQUIRED
+        is KugouAuthenticatedTrackerFailure.TransientAuthFailure -> when (error) {
+            AuthFailure.Network, AuthFailure.Timeout -> PlaybackDiagnosticFailureClass.TRANSPORT
+            AuthFailure.RateLimited -> PlaybackDiagnosticFailureClass.RATE_LIMITED
+            AuthFailure.InvalidResponse -> PlaybackDiagnosticFailureClass.INVALID_RESPONSE
+            AuthFailure.AccessDenied -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
+            is AuthFailure.ProviderFailure -> PlaybackDiagnosticFailureClass.PROVIDER
+            else -> PlaybackDiagnosticFailureClass.AUTH_REQUIRED
+        }
+        KugouAuthenticatedTrackerFailure.StaleSession -> PlaybackDiagnosticFailureClass.STALE_SESSION
+        KugouAuthenticatedTrackerFailure.AccessDenied -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
+        KugouAuthenticatedTrackerFailure.RateLimited -> PlaybackDiagnosticFailureClass.RATE_LIMITED
+        KugouAuthenticatedTrackerFailure.SourceMissing -> PlaybackDiagnosticFailureClass.SOURCE_MISSING
+        KugouAuthenticatedTrackerFailure.InvalidResponse -> PlaybackDiagnosticFailureClass.INVALID_RESPONSE
+        KugouAuthenticatedTrackerFailure.Transport -> PlaybackDiagnosticFailureClass.TRANSPORT
+        is KugouAuthenticatedTrackerFailure.ProviderFailure -> PlaybackDiagnosticFailureClass.PROVIDER
+    }
+}
+
+private fun AuthenticatedResponse.safeTrackerProviderStatus(): Pair<Int?, Int?> = try {
+    val root = JsonParser.parseString(body).takeIf { it.isJsonObject }?.asJsonObject ?: return null to null
+    val status = root.text("status")?.toIntOrNull()
+    val errorCode = (root.text("error_code") ?: root.text("errcode"))?.toIntOrNull()
+    status to errorCode
+} catch (_: RuntimeException) {
+    null to null
 }
 
 private fun rejectTracker(message: String): Nothing = throw UnacceptedAuthProviderWireException(message)

@@ -19,9 +19,21 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttemptRegistry
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import java.io.IOException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -39,6 +51,62 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class DeferredRemoteMediaSourceTest {
+    @Test
+    fun `real deferred source attachment drives registry and media3 attached diagnostic`() = runBlocking {
+        val repository = ControlledRepository()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val stateMachine = RemotePlaybackSourceStateMachine(scope, repository)
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val coordinator = ServicePlaybackCoordinator(
+            engine = TestPlaybackEngine(),
+            remoteSourceStateMachine = stateMachine,
+            remoteMaterializationRegistry = registry,
+        )
+        val lines = mutableListOf<String>()
+        val delegate = RecordingFactory()
+        var preparedSource: DeferredRemoteMediaSource? = null
+        var caller: RecordingCaller? = null
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        try {
+            assertTrue(coordinator.replaceQueue(listOf(validRemoteEntry("real-attached")), 0, true))
+            val occurrenceId = requireNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+            val source = deferredSource(occurrenceId.value, delegate, registry)
+            val sourceCaller = RecordingCaller()
+            preparedSource = source
+            caller = sourceCaller
+            source.prepareSource(sourceCaller, null, PlayerId.UNSET)
+
+            assertFalse(source.isAttached)
+            assertFalse(registry.isAttached(occurrenceId))
+            repository.calls.single().complete(RemotePlaybackSourceResult.Success(playable("real-attached")))
+            yield()
+            idleActiveLoopers()
+
+            assertTrue(source.isAttached)
+            assertTrue(registry.isAttached(occurrenceId))
+            assertEquals(
+                "https://example.test/real-attached.mp3",
+                delegate.items.single().localConfiguration?.uri.toString(),
+            )
+            assertTrue(
+                lines.any {
+                    it.contains("event=MEDIA3_ATTACH") &&
+                        it.contains("attempted=true") &&
+                        it.contains("attached=true")
+                },
+            )
+        } finally {
+            val source = preparedSource
+            val sourceCaller = caller
+            if (source != null && sourceCaller != null) source.releaseSource(sourceCaller)
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+            PlaybackDiagnosticAttemptRegistry.clear()
+            coordinator.release()
+            stateMachine.release()
+            scope.cancel()
+        }
+    }
+
     @Test
     fun `ordinary URI item delegates and URI-less non-remote item fails truthfully`() {
         val delegate = RecordingFactory()
@@ -380,6 +448,15 @@ class DeferredRemoteMediaSourceTest {
         sourceContext = PlaybackSourceContext.RemoteResolution,
     )
 
+    private fun validRemoteEntry(occurrenceId: String): PlaybackQueueEntry {
+        val ref = com.wenking.samoyedmusic.core.model.RemoteCatalogRef(
+            provider = com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
+            entityKind = com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song,
+            nativeId = "native-song",
+        )
+        return remoteEntry(occurrenceId).copy(song = remoteEntry(occurrenceId).song.copy(id = ref.canonicalId()))
+    }
+
     private fun awaitCondition(condition: () -> Boolean) {
         val deadlineNanos = System.nanoTime() + 3_000_000_000L
         while (!condition()) {
@@ -507,5 +584,12 @@ class DeferredRemoteMediaSourceTest {
             prepared = true
         }
         override fun onContinueLoadingRequested(source: MediaPeriod) = Unit
+    }
+
+    private class ControlledRepository : RemotePlaybackSourceRepository {
+        val calls = mutableListOf<CompletableDeferred<RemotePlaybackSourceResult>>()
+
+        override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult =
+            CompletableDeferred<RemotePlaybackSourceResult>().also(calls::add).await()
     }
 }

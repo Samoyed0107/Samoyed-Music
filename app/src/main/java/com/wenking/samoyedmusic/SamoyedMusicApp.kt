@@ -121,6 +121,7 @@ import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.localTrackSongActionRequest
 import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlayerController
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -715,6 +716,9 @@ fun SamoyedMusicApp(
                         )
                     },
                     onPlayerPlayQueue = playerController::playQueue,
+                    onPlayerPlayQueueWithDiagnosticSource = { songs, startIndex, diagnosticSource ->
+                        playerController.playQueue(songs, startIndex, diagnosticSource)
+                    },
                     onCloudPlayQueue = { songs, startIndex ->
                         playerController.playQueueFromSource(
                             songs = songs,

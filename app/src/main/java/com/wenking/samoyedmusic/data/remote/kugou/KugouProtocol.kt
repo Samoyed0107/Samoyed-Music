@@ -122,11 +122,14 @@ internal data class KugouHttpResponse(
 )
 
 internal class KugouHttpClient(
-    private val client: OkHttpClient = defaultClient(),
+    private val callFactory: Call.Factory = defaultClient(),
 ) {
-    suspend fun execute(request: Request): RemoteDataResult<KugouHttpResponse> =
+    suspend fun execute(
+        request: Request,
+        onNetworkStarted: () -> Unit = {},
+    ): RemoteDataResult<KugouHttpResponse> =
         suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
+            val call = callFactory.newCall(request)
             val completionClaimed = AtomicBoolean(false)
             continuation.invokeOnCancellation {
                 completionClaimed.set(true)
@@ -138,6 +141,7 @@ internal class KugouHttpClient(
                 continuation.resume(result) { _, _, _ -> }
             }
 
+            onNetworkStarted()
             call.enqueue(
                 object : Callback {
                     override fun onFailure(call: Call, e: IOException) {

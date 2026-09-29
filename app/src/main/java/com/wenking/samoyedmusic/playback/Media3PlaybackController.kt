@@ -24,12 +24,28 @@ import com.wenking.samoyedmusic.core.model.Song
 
 private enum class PlaybackConnectionStatus { Disconnected, Connecting, Connected, Failed, Released }
 
+internal fun interface PlaybackSessionCommandTransport {
+    fun send(action: String, args: Bundle, onResult: (Boolean) -> Unit): Boolean
+}
+
 @Stable
-class Media3PlaybackController(
+class Media3PlaybackController private constructor(
     context: Context,
-    samplingIntervalMs: Long = DEFAULT_SAMPLING_INTERVAL_MS,
-    connectImmediately: Boolean = true,
+    samplingIntervalMs: Long,
+    connectImmediately: Boolean,
+    private val sessionCommandTransport: PlaybackSessionCommandTransport?,
 ) : PlayerController, AutoCloseable {
+    constructor(
+        context: Context,
+        samplingIntervalMs: Long = DEFAULT_SAMPLING_INTERVAL_MS,
+        connectImmediately: Boolean = true,
+    ) : this(context, samplingIntervalMs, connectImmediately, null)
+
+    internal constructor(
+        context: Context,
+        sessionCommandTransport: PlaybackSessionCommandTransport,
+    ) : this(context, DEFAULT_SAMPLING_INTERVAL_MS, false, sessionCommandTransport)
+
     private val applicationContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = ContextCompat.getMainExecutor(applicationContext)
@@ -114,6 +130,12 @@ class Media3PlaybackController(
     override fun togglePlayPause() = onMainThread(commandRouter::togglePlayPause)
     override fun playQueue(songs: List<Song>, startIndex: Int) =
         onMainThread { commandRouter.playQueue(songs, startIndex) }
+
+    override fun playQueue(
+        songs: List<Song>,
+        startIndex: Int,
+        diagnosticSource: PlaybackQueueDiagnosticSource,
+    ) = onMainThread { commandRouter.playQueue(songs, startIndex, diagnosticSource) }
 
     override fun playQueueFromSource(songs: List<Song>, startIndex: Int, source: PlaybackQueueSource) =
         onMainThread { commandRouter.playQueueFromSource(songs, startIndex, source) }
@@ -294,12 +316,13 @@ class Media3PlaybackController(
         domainCommand: PlaybackControllerDomainCommand,
         onResult: (Boolean) -> Unit,
     ): Boolean {
-        val controller = mediaController ?: return false
-        if (connectionStatus != PlaybackConnectionStatus.Connected) return false
-        val generation = connectionGeneration
         val (action, args) = when (domainCommand) {
             is PlaybackControllerDomainCommand.PlayQueue -> PlaybackSessionContract.PLAY_QUEUE to
-                PlaybackSessionBundleCodec.encodePlayQueue(domainCommand.entries, domainCommand.startIndex)
+                PlaybackSessionBundleCodec.encodePlayQueue(
+                    entries = domainCommand.entries,
+                    startIndex = domainCommand.startIndex,
+                    diagnosticSource = domainCommand.diagnosticSource,
+                )
             is PlaybackControllerDomainCommand.EnqueueNext -> PlaybackSessionContract.ENQUEUE_NEXT to
                 PlaybackSessionBundleCodec.encodeEnqueueNext(domainCommand.entries)
             is PlaybackControllerDomainCommand.PlayOccurrence -> PlaybackSessionContract.PLAY_OCCURRENCE to
@@ -316,6 +339,10 @@ class Media3PlaybackController(
                     domainCommand.requestedQuality,
                 )
         }
+        sessionCommandTransport?.let { return it.send(action, args, onResult) }
+        val controller = mediaController ?: return false
+        if (connectionStatus != PlaybackConnectionStatus.Connected) return false
+        val generation = connectionGeneration
         val sessionCommand = SessionCommand(action, Bundle.EMPTY)
         if (!controller.isSessionCommandAvailable(sessionCommand)) return false
         val resultFuture = controller.sendCustomCommand(sessionCommand, args)

@@ -13,9 +13,19 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAccess
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticFailureClass
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticSourceKind
+import com.wenking.samoyedmusic.diagnostics.PlaybackDeviceRegisteredState
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.privilegeFailProcessCategories
+import com.wenking.samoyedmusic.diagnostics.sourceFailProcessCategories
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import java.net.URI
 import java.net.URISyntaxException
+import kotlin.coroutines.coroutineContext
 
 internal class KugouRemotePlaybackSourceRepository(
     private val context: KugouAnonymousContext = KugouAnonymousContext(),
@@ -31,6 +41,34 @@ internal class KugouRemotePlaybackSourceRepository(
     private val authenticatedSourceDataSource: KugouAuthenticatedSourceDataSource? = null,
 ) : RemotePlaybackSourceRepository {
     override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
+        val diagnostic = coroutineContext[PlaybackDiagnosticAttempt]
+
+        fun emitFinal(
+            source: KugouSourceEvidence? = null,
+            failureClass: PlaybackDiagnosticFailureClass,
+            selectedUri: Boolean = false,
+        ) {
+            diagnostic ?: return
+            val candidates = source?.let { it.urls + it.backupUrls }.orEmpty()
+            PlaybackVipRankDiagnostics.emit(
+                PlaybackDiagnosticRecords.finalSource(
+                    attempt = diagnostic,
+                    attempted = diagnostic.finalAttempted,
+                    networkStarted = diagnostic.finalNetworkStarted,
+                    httpStatus = diagnostic.finalHttpStatus,
+                    providerStatus = source?.status ?: diagnostic.finalProviderStatus,
+                    providerErrorCode = source?.errorCode ?: source?.errcode ?: diagnostic.finalProviderErrorCode,
+                    failureClass = failureClass,
+                    authPresent = diagnostic.finalAuthPresent,
+                    openTimePresent = diagnostic.finalOpenTimePresent,
+                    failProcess = sourceFailProcessCategories(source?.failProcess.orEmpty()),
+                    urlCandidateCount = candidates.size,
+                    safeCandidateCount = candidates.count { normalizeKugouPlayableUri(it.trim()) != null },
+                    selectedUri = selectedUri,
+                ),
+            )
+        }
+
         if (request.catalogRef.provider != RemoteCatalogProvider.Kugou ||
             request.catalogRef.entityKind != RemoteCatalogEntityKind.Song
         ) {
@@ -53,6 +91,30 @@ internal class KugouRemotePlaybackSourceRepository(
             is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
             is RemoteDataResult.Success -> result.value
         }
+        diagnostic?.let { attempt ->
+            if (attempt.sourceKind != PlaybackDiagnosticSourceKind.RANK) {
+                attempt.sourceKind = when (privilege.playbackAccess) {
+                    PlaybackAccess.Free -> PlaybackDiagnosticSourceKind.SEARCH_FREE
+                    PlaybackAccess.VipRequired -> PlaybackDiagnosticSourceKind.SEARCH_RESTRICTED
+                    else -> attempt.sourceKind
+                }
+            }
+            if (!attempt.privilegeEmitted) {
+                PlaybackVipRankDiagnostics.emit(
+                    PlaybackDiagnosticRecords.privilege(
+                        attempt = attempt,
+                        attempted = true,
+                        httpStatus = null,
+                        providerStatus = null,
+                        providerErrorCode = null,
+                        access = privilege.playbackAccess.toDiagnosticAccess(),
+                        failProcess = emptySet(),
+                        failureClass = PlaybackDiagnosticFailureClass.NONE,
+                    ),
+                )
+                attempt.privilegeEmitted = true
+            }
+        }
         val requiresAuthenticatedSource = request.playbackAccess is PlaybackAccess.VipRequired ||
             privilege.playbackAccess is PlaybackAccess.VipRequired
         val source = if (requiresAuthenticatedSource) {
@@ -66,27 +128,53 @@ internal class KugouRemotePlaybackSourceRepository(
                     requestedQuality = request.requestedQuality,
                 )
             ) {
-                is KugouAuthenticatedTrackerDataResult.Failure -> return failure(result.failure.toSourceFailure())
+                is KugouAuthenticatedTrackerDataResult.Failure -> {
+                    val sourceFailure = result.failure.toSourceFailure()
+                    emitFinal(failureClass = sourceFailure.toDiagnosticFailureClass())
+                    return failure(sourceFailure)
+                }
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
             }
         } else {
             when (val result = sourceDataSource.fetch(fileHash, request.requestedQuality)) {
-                is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
+                is RemoteDataResult.Failure -> {
+                    val sourceFailure = result.error.toSourceFailure()
+                    emitFinal(failureClass = sourceFailure.toDiagnosticFailureClass())
+                    return failure(sourceFailure)
+                }
                 is RemoteDataResult.Success -> result.value
             }
         }
-        mapProviderFailure(source, privilege.playbackAccess)?.let { return failure(it) }
+        mapProviderFailure(source, privilege.playbackAccess)?.let {
+            if (it == RemotePlaybackSourceFailure.DeviceValidationRequired) {
+                diagnostic?.let { attempt ->
+                    PlaybackVipRankDiagnostics.emit(
+                        PlaybackDiagnosticRecords.deviceState(attempt, PlaybackDeviceRegisteredState.CHALLENGED),
+                    )
+                }
+            }
+            emitFinal(source, it.toDiagnosticFailureClass())
+            return failure(it)
+        }
 
         if (source.status != 1) {
+            emitFinal(source, PlaybackDiagnosticFailureClass.PROVIDER)
             return failure(RemotePlaybackSourceFailure.Unknown(source.error ?: "Kugou source status ${source.status}"))
         }
         val candidateResult = selectKugouPlayableUri(source.urls + source.backupUrls)
         val uri = when (candidateResult) {
             is KugouUriSelection.Selected -> candidateResult.uri
-            KugouUriSelection.Missing -> return failure(RemotePlaybackSourceFailure.SourceMissing)
-            is KugouUriSelection.Invalid -> return failure(RemotePlaybackSourceFailure.InvalidSource(candidateResult.detail))
+            KugouUriSelection.Missing -> {
+                emitFinal(source, PlaybackDiagnosticFailureClass.SOURCE_MISSING)
+                return failure(RemotePlaybackSourceFailure.SourceMissing)
+            }
+            is KugouUriSelection.Invalid -> {
+                emitFinal(source, PlaybackDiagnosticFailureClass.URI_INVALID)
+                return failure(RemotePlaybackSourceFailure.InvalidSource(candidateResult.detail))
+            }
         }
         val resolvedQuality = resolveKugouQuality(source, privilege)
+        emitFinal(source, PlaybackDiagnosticFailureClass.NONE, selectedUri = true)
         return RemotePlaybackSourceResult.Success(RemotePlayableSource(uri, resolvedQuality))
     }
 }
@@ -214,6 +302,27 @@ private fun KugouAuthenticatedTrackerFailure.toSourceFailure(): RemotePlaybackSo
         AuthFailure.AccessDenied -> RemotePlaybackSourceFailure.AccessDenied
         else -> RemotePlaybackSourceFailure.AuthRequired
     }
+}
+
+private fun PlaybackAccess.toDiagnosticAccess(): PlaybackDiagnosticAccess = when (this) {
+    PlaybackAccess.Free -> PlaybackDiagnosticAccess.FREE
+    PlaybackAccess.VipRequired -> PlaybackDiagnosticAccess.VIP_REQUIRED
+    is PlaybackAccess.Unavailable -> PlaybackDiagnosticAccess.UNAVAILABLE
+    PlaybackAccess.Unresolved -> PlaybackDiagnosticAccess.UNRESOLVED
+}
+
+private fun RemotePlaybackSourceFailure.toDiagnosticFailureClass(): PlaybackDiagnosticFailureClass = when (this) {
+    is RemotePlaybackSourceFailure.InvalidSource -> PlaybackDiagnosticFailureClass.URI_INVALID
+    is RemotePlaybackSourceFailure.Transport -> PlaybackDiagnosticFailureClass.TRANSPORT
+    RemotePlaybackSourceFailure.DeviceValidationRequired -> PlaybackDiagnosticFailureClass.DEVICE_CHALLENGED
+    RemotePlaybackSourceFailure.AuthRequired -> PlaybackDiagnosticFailureClass.AUTH_REQUIRED
+    RemotePlaybackSourceFailure.VipRequired -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
+    RemotePlaybackSourceFailure.AccessDenied -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
+    is RemotePlaybackSourceFailure.Unavailable -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
+    RemotePlaybackSourceFailure.SourceMissing -> PlaybackDiagnosticFailureClass.SOURCE_MISSING
+    RemotePlaybackSourceFailure.InvalidResponse -> PlaybackDiagnosticFailureClass.INVALID_RESPONSE
+    is RemotePlaybackSourceFailure.ProtocolFailure -> PlaybackDiagnosticFailureClass.PROTOCOL
+    is RemotePlaybackSourceFailure.Unknown -> PlaybackDiagnosticFailureClass.UNKNOWN
 }
 
 private fun failure(failure: RemotePlaybackSourceFailure) = RemotePlaybackSourceResult.Failure(failure)

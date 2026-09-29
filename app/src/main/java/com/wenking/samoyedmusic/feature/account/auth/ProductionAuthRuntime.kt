@@ -105,6 +105,10 @@ class ProductionAuthRuntime internal constructor(
             current.sessionGeneration == context.sessionGeneration
     }
 
+    internal fun sessionDiagnosticMetadata(
+        context: AuthenticatedRequestContext,
+    ): AuthSessionDiagnosticMetadata? = controller.diagnosticMetadataIfCurrent(context)
+
     fun logout() {
         controller.logout()
         publishControllerState()

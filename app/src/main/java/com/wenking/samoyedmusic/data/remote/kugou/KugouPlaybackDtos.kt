@@ -58,6 +58,25 @@ internal data class KugouPrivilegeEvidence(
     val qualityHashes: Map<AudioQuality, String>,
 )
 
+internal data class KugouPrivilegeDiagnosticObservation(
+    val providerStatus: Int?,
+    val providerErrorCode: Int?,
+    val failProcess: Int?,
+)
+
+internal class KugouPrivilegeDiagnosticParser(
+    private val gson: Gson = Gson(),
+) {
+    fun parse(body: String): KugouPrivilegeDiagnosticObservation? {
+        val envelope = parseJson(gson, body, KugouPrivilegeEnvelopeDto::class.java) ?: return null
+        return KugouPrivilegeDiagnosticObservation(
+            providerStatus = envelope.status,
+            providerErrorCode = envelope.errorCode,
+            failProcess = envelope.data?.singleOrNull()?.failProcess,
+        )
+    }
+}
+
 internal class KugouPrivilegeResponseParser(
     private val gson: Gson = Gson(),
 ) {
@@ -80,7 +99,12 @@ internal class KugouPrivilegeResponseParser(
         resource.relateGoods.orEmpty().forEach { good ->
             addQualityHash(qualityHashes, good.quality, good.hash)
         }
-        return RemoteDataResult.Success(KugouPrivilegeEvidence(access, qualityHashes))
+        return RemoteDataResult.Success(
+            KugouPrivilegeEvidence(
+                playbackAccess = access,
+                qualityHashes = qualityHashes,
+            ),
+        )
     }
 }
 

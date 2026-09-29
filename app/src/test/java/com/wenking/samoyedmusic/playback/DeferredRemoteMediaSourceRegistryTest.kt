@@ -11,6 +11,8 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttemptRegistry
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -249,6 +251,46 @@ class DeferredRemoteMediaSourceRegistryTest {
     }
 
     @Test
+    fun `resolved source materializes controlled deferred handle and media3 attach reports attached true`() = runBlocking {
+        val repository = ControlledRepository()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val stateMachine = RemotePlaybackSourceStateMachine(scope, repository)
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val coordinator = ServicePlaybackCoordinator(
+            engine = TestPlaybackEngine(),
+            remoteSourceStateMachine = stateMachine,
+            remoteMaterializationRegistry = registry,
+        )
+        val lines = mutableListOf<String>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        try {
+            assertTrue(coordinator.replaceQueue(listOf(validRemoteEntry("attached-occurrence")), 0, true))
+            val occurrenceId = requireNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+            val handle = RecordingHandle(occurrenceId)
+            registry.register(handle)
+
+            repository.calls.single().complete(RemotePlaybackSourceResult.Success(playable("attached")))
+            yield()
+
+            assertTrue(handle.isAttached)
+            assertTrue(registry.isAttached(occurrenceId))
+            assertTrue(
+                lines.any {
+                    it.contains("event=MEDIA3_ATTACH") &&
+                        it.contains("attempted=true") &&
+                        it.contains("attached=true")
+                },
+            )
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+            PlaybackDiagnosticAttemptRegistry.clear()
+            coordinator.release()
+            stateMachine.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `A4-A failure leaves handle unresolved and retry success materializes same handle`() = runBlocking {
         val repository = ControlledRepository()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -335,6 +377,9 @@ class DeferredRemoteMediaSourceRegistryTest {
     ) : DeferredRemoteMediaSourceHandle {
         val sources = mutableListOf<RemotePlayableSource>()
         var invalidated = false
+
+        override val isAttached: Boolean
+            get() = !invalidated && sources.isNotEmpty()
 
         override fun materialize(source: RemotePlayableSource): Boolean {
             if (invalidated || sources.isNotEmpty()) return false

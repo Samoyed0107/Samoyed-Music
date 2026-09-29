@@ -4,7 +4,25 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeDataSource
+import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeEvidence
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSourceDataSource
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSourceEvidence
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttemptRegistry
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.RankPlaybackDiagnosticRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -163,6 +181,145 @@ class PlaybackAuthorityRepairTest {
         assertEquals(beforeTimeline, engine.items)
         assertEquals(beforePolicy, engine.policy)
         assertTrue(coordinator.snapshot.error is PlaybackError.UnsupportedSource)
+    }
+
+    @Test
+    fun `rank replacement traversal preparation failure leaves no occurrence provenance`() {
+        val engine = FakePlaybackEngine()
+        var preparedOccurrence: PlaybackQueueEntryId? = null
+        val adapter = Media3PlaybackSourceAdapter(
+            PlaybackSourceResolver { entry ->
+                preparedOccurrence = entry.occurrenceId
+                PlaybackSourceResolution.Resolved(ResolvedPlaybackSource.DeterministicDemo("prepared.mp3"))
+            },
+        )
+        val coordinator = ServicePlaybackCoordinator(
+            engine = engine,
+            sourceAdapter = adapter,
+            shuffleOrderGenerator = ShuffleOrderGenerator { error("synthetic traversal preparation failure") },
+        )
+        val entry = seed("rank-preparation-failure", "rank.mp3").newOccurrence()
+
+        assertFalse(
+            coordinator.replaceQueue(
+                listOf(entry),
+                startIndex = 0,
+                playWhenReady = true,
+                diagnosticSource = PlaybackQueueDiagnosticSource.RANK,
+            ),
+        )
+
+        val occurrenceId = requireNotNull(preparedOccurrence)
+        assertFalse(RankPlaybackDiagnosticRegistry.containsOccurrence(occurrenceId.value))
+    }
+
+    @Test
+    fun `rejected rank replacement leaves no provenance for later search of same queue`() {
+        val coordinator = coordinator(FakePlaybackEngine())
+        val rankEntry = seed("rank-pending-once", "rank.mp3").newOccurrence()
+
+        try {
+            assertFalse(
+                coordinator.replaceQueue(
+                    listOf(rankEntry),
+                    startIndex = 9,
+                    playWhenReady = true,
+                    diagnosticSource = PlaybackQueueDiagnosticSource.RANK,
+                ),
+            )
+            assertTrue(coordinator.replaceQueue(listOf(rankEntry), startIndex = 0, playWhenReady = true))
+            val searchOccurrence = requireNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+            assertFalse(RankPlaybackDiagnosticRegistry.containsOccurrence(searchOccurrence.value))
+        } finally {
+            coordinator.release()
+        }
+    }
+
+    @Test
+    fun `rank handoff creates occurrence scoped provenance and final source stays separate from media3`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(KugouPrivilegeEvidence(PlaybackAccess.Free, emptyMap()))
+            },
+            sourceDataSource = KugouSourceDataSource { hash, _ ->
+                RemoteDataResult.Success(
+                    KugouSourceEvidence(
+                        status = 1,
+                        errcode = 0,
+                        errorCode = 0,
+                        error = null,
+                        urls = listOf("https://cdn.example/$hash.mp3"),
+                        backupUrls = emptyList(),
+                        extName = "mp3",
+                        timeLength = 60,
+                        bitRate = 128_000,
+                        fileSize = 1_000_000,
+                        hash = hash,
+                        privilegeStatus = null,
+                        qualityMarker = null,
+                        failProcess = emptyList(),
+                    ),
+                )
+            },
+        )
+        val stateMachine = RemotePlaybackSourceStateMachine(scope, repository)
+        val coordinator = ServicePlaybackCoordinator(
+            engine = FakePlaybackEngine(),
+            remoteSourceStateMachine = stateMachine,
+        )
+        val rankSong = remoteSong("12345")
+        val otherSong = remoteSong("67890")
+        val lines = mutableListOf<String>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+
+        try {
+            assertTrue(
+                coordinator.replaceQueue(
+                    listOf(remoteEntry(rankSong)),
+                    0,
+                    playWhenReady = true,
+                    diagnosticSource = PlaybackQueueDiagnosticSource.RANK,
+                ),
+            )
+            yield()
+
+            val rankOccurrence = requireNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+            assertTrue(RankPlaybackDiagnosticRegistry.containsOccurrence(rankOccurrence.value))
+            assertTrue(lines.any { it.contains("event=FINAL_SOURCE") && it.contains("source_kind=RANK") })
+            assertTrue(lines.any { it.contains("event=MEDIA3_ATTACH") && it.contains("source_kind=RANK") })
+
+            lines.clear()
+            assertTrue(coordinator.replaceQueue(listOf(remoteEntry(rankSong)), 0, playWhenReady = true))
+            yield()
+            val searchOccurrence = requireNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+            assertFalse(RankPlaybackDiagnosticRegistry.containsOccurrence(rankOccurrence.value))
+            assertFalse(RankPlaybackDiagnosticRegistry.containsOccurrence(searchOccurrence.value))
+            assertTrue(lines.any { it.contains("event=FINAL_SOURCE") && it.contains("source_kind=SEARCH_FREE") })
+            assertTrue(lines.any { it.contains("event=MEDIA3_ATTACH") && it.contains("source_kind=SEARCH_FREE") })
+
+            lines.clear()
+            assertTrue(
+                coordinator.replaceQueue(
+                    listOf(remoteEntry(otherSong)),
+                    0,
+                    playWhenReady = true,
+                    diagnosticSource = PlaybackQueueDiagnosticSource.RANK,
+                ),
+            )
+            yield()
+            assertTrue(coordinator.replaceQueue(listOf(remoteEntry(rankSong)), 0, playWhenReady = true))
+            yield()
+            val laterMatchingFinal = lines.last { it.contains("event=FINAL_SOURCE") }
+            assertTrue(laterMatchingFinal.contains("source_kind=SEARCH_FREE"))
+            assertFalse(laterMatchingFinal.contains("source_kind=RANK"))
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+            coordinator.release()
+            stateMachine.release()
+            PlaybackDiagnosticAttemptRegistry.clear()
+            scope.cancel()
+        }
     }
 
     @Test
@@ -415,6 +572,28 @@ class PlaybackAuthorityRepairTest {
         ),
         source = PlaybackQueueSource.RemoteCatalog,
         sourceContext = PlaybackSourceContext.DeterministicDemo(assetKey),
+    )
+
+    private fun remoteSong(nativeId: String): Song {
+        val ref = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, nativeId)
+        return Song(
+            id = ref.canonicalId(),
+            hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            title = nativeId,
+            artist = "Samoyed",
+            album = "Diagnostics",
+            artworkUrl = null,
+            durationMs = 60_000L,
+            quality = AudioQuality.Standard,
+            playbackAccess = PlaybackAccess.Unresolved,
+            providerAlbumId = "24680",
+        )
+    }
+
+    private fun remoteEntry(song: Song) = PlaybackQueueEntry(
+        song = song,
+        source = PlaybackQueueSource.RemoteCatalog,
+        sourceContext = PlaybackSourceContext.RemoteResolution,
     )
 }
 

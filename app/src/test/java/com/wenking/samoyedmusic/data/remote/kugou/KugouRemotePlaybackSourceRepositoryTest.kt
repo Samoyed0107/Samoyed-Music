@@ -12,14 +12,60 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.EventListener
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Timeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.reflect.KClass
 
 class KugouRemotePlaybackSourceRepositoryTest {
+    @Test
+    fun anonymousFinalSourceLocalPreDispatchFailureKeepsNetworkStartedFalse() {
+        val attempt = PlaybackDiagnosticAttempt(7001L)
+        val callFactory = Call.Factory { error("synthetic newCall pre-dispatch failure") }
+        val repository = repositoryWithProductionAnonymousTransport(callFactory)
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                withContext(attempt) { repository.resolve(request()) }
+            }
+        }
+
+        assertTrue(attempt.finalAttempted)
+        assertFalse(attempt.finalNetworkStarted)
+    }
+
+    @Test
+    fun anonymousFinalSourceMarksNetworkStartedOnlyWhenRealCallEnqueueIsReached() = runBlocking {
+        val attempt = PlaybackDiagnosticAttempt(7002L)
+        val callFactory = ImmediateSuccessCallFactory(SOURCE_SUCCESS_BODY)
+        val repository = repositoryWithProductionAnonymousTransport(callFactory)
+
+        val result = withContext(attempt) { repository.resolve(request()) }
+
+        assertTrue(result is RemotePlaybackSourceResult.Success)
+        assertTrue(attempt.finalAttempted)
+        assertTrue(attempt.finalNetworkStarted)
+        assertEquals(1, callFactory.newCallCount.get())
+        assertEquals(1, callFactory.enqueueCount.get())
+    }
+
     @Test
     fun requestedHq_butReturnedBaseHash_resolvesStandardTruthfully() = runBlocking {
         val repository = repository(
@@ -287,6 +333,23 @@ class KugouRemotePlaybackSourceRepositoryTest {
         sourceDataSource = KugouSourceDataSource { _, _ -> RemoteDataResult.Success(source) },
     )
 
+    private fun repositoryWithProductionAnonymousTransport(callFactory: Call.Factory) =
+        KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(freePrivilege(emptyMap())) },
+            sourceDataSource = KugouSourceRemoteDataSource(
+                httpClient = KugouHttpClient(callFactory),
+                requestFactory = KugouSourceRequestFactory(
+                    context = KugouAnonymousContext(
+                        mid = "0123456789abcdef0123456789abcdef",
+                        uuid = "-",
+                        dfid = "-",
+                        userId = "0",
+                    ),
+                    clockSeconds = { 1_700_000_000L },
+                ),
+            ),
+        )
+
     private fun freePrivilege(hashes: Map<AudioQuality, String>) = KugouPrivilegeEvidence(
         playbackAccess = PlaybackAccess.Free,
         qualityHashes = hashes.mapValues { (_, hash) -> hash.lowercase() },
@@ -334,5 +397,54 @@ class KugouRemotePlaybackSourceRepositoryTest {
     private companion object {
         const val BASE_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val HQ_HASH = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        const val SOURCE_SUCCESS_BODY = """{"status":1,"errcode":0,"url":["https://cdn.example/song.mp3"],"extName":"mp3","bitRate":128000,"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fail_process":[]}"""
     }
+}
+
+private class ImmediateSuccessCallFactory(
+    private val body: String,
+) : Call.Factory {
+    val newCallCount = AtomicInteger()
+    val enqueueCount = AtomicInteger()
+
+    override fun newCall(request: Request): Call {
+        newCallCount.incrementAndGet()
+        return ImmediateSuccessCall(request, body, enqueueCount)
+    }
+}
+
+private class ImmediateSuccessCall(
+    private val providerRequest: Request,
+    private val body: String,
+    private val enqueueCount: AtomicInteger,
+) : Call {
+    private val cancelled = AtomicBoolean(false)
+    private val executed = AtomicBoolean(false)
+
+    override fun request(): Request = providerRequest
+    override fun execute(): Response = error("Synchronous execution is forbidden")
+    override fun enqueue(responseCallback: Callback) {
+        executed.set(true)
+        enqueueCount.incrementAndGet()
+        responseCallback.onResponse(
+            this,
+            Response.Builder()
+                .request(providerRequest)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body.toResponseBody())
+                .build(),
+        )
+    }
+    override fun cancel() { cancelled.set(true) }
+    override fun isExecuted(): Boolean = executed.get()
+    override fun isCanceled(): Boolean = cancelled.get()
+    override fun timeout(): Timeout = Timeout.NONE
+    override fun addEventListener(eventListener: EventListener) = Unit
+    override fun <T : Any> tag(type: KClass<T>): T? = null
+    override fun <T> tag(type: Class<out T>): T? = null
+    override fun <T : Any> tag(type: KClass<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
+    override fun <T : Any> tag(type: Class<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
+    public override fun clone(): Call = ImmediateSuccessCall(providerRequest, body, enqueueCount)
 }

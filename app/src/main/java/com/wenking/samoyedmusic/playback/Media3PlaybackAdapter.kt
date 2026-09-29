@@ -9,6 +9,13 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttemptRegistry
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticMediaState
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackMedia3ErrorClass
+import com.wenking.samoyedmusic.diagnostics.PlaybackMedia3ErrorCode
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.RankPlaybackDiagnosticRegistry
 import java.io.File
 import java.net.URI
 
@@ -194,6 +201,7 @@ internal interface PlaybackEngine {
     val bufferedPositionMs: Long
     val phase: PlaybackPhase
     val error: PlaybackError.EngineFailure?
+    val diagnosticErrorCodeName: String? get() = null
 
     fun setObserver(observer: (() -> Unit)?)
     fun preflightItems(items: List<MediaItemDescriptor>)
@@ -226,6 +234,8 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
     override val phase: PlaybackPhase get() = Media3PlaybackStateMapper.phase(player.playbackState, player.playerError)
     override val error: PlaybackError.EngineFailure?
         get() = player.playerError?.let(Media3PlaybackStateMapper::engineError)
+    override val diagnosticErrorCodeName: String?
+        get() = player.playerError?.errorCodeName
 
     override fun setObserver(observer: (() -> Unit)?) {
         if (this.observer == null && observer != null) player.addListener(this)
@@ -347,7 +357,12 @@ internal class ServicePlaybackCoordinator(
         observer?.invoke(snapshot)
     }
 
-    fun replaceQueue(entries: List<PlaybackQueueEntry>, startIndex: Int, playWhenReady: Boolean): Boolean {
+    fun replaceQueue(
+        entries: List<PlaybackQueueEntry>,
+        startIndex: Int,
+        playWhenReady: Boolean,
+        diagnosticSource: PlaybackQueueDiagnosticSource = PlaybackQueueDiagnosticSource.NONE,
+    ): Boolean {
         if (entries.isEmpty()) {
             return clearQueue()
         }
@@ -355,7 +370,12 @@ internal class ServicePlaybackCoordinator(
 
         val prepared = prepareReplacement(entries, startIndex) ?: return false
         val restorePoint = prepareRestorePoint() ?: return false
-        return executeCoherentMutation("replace queue", restorePoint) {
+        val rankOccurrenceIds = if (diagnosticSource == PlaybackQueueDiagnosticSource.RANK) {
+            prepared.entries.map { it.occurrenceId.value }
+        } else {
+            emptyList()
+        }
+        val replaced = executeCoherentMutation("replace queue", restorePoint) {
             engine.setQueue(prepared.items, prepared.startIndex)
             engine.applyTimelinePolicy(prepared.timelinePolicy)
             engine.prepare(playWhenReady)
@@ -369,8 +389,11 @@ internal class ServicePlaybackCoordinator(
             traversalSession = prepared.traversalSession
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
+            rankOccurrenceIds.forEach(RankPlaybackDiagnosticRegistry::markOccurrence)
             reconcileRemoteSources()
         }
+        if (!replaced) rankOccurrenceIds.forEach(RankPlaybackDiagnosticRegistry::removeOccurrence)
+        return replaced
     }
 
     fun enqueueNext(entries: List<PlaybackQueueEntry>): Boolean {
@@ -528,6 +551,7 @@ internal class ServicePlaybackCoordinator(
         snapshotObserver = null
         remoteSourceStateMachine?.setStateObserver(null)
         remoteMaterializationRegistry?.release()
+        queueEntries.forEach { RankPlaybackDiagnosticRegistry.removeOccurrence(it.occurrenceId.value) }
         engine.setObserver(null)
     }
 
@@ -548,7 +572,10 @@ internal class ServicePlaybackCoordinator(
         return DescriptorPreparation.Ready(items)
     }
 
-    private fun prepareReplacement(entries: List<PlaybackQueueEntry>, startIndex: Int): ReplacementPreparation? {
+    private fun prepareReplacement(
+        entries: List<PlaybackQueueEntry>,
+        startIndex: Int,
+    ): ReplacementPreparation? {
         val replacements = entries.map(PlaybackQueueEntry::asNewOccurrence)
         val items = when (val preparation = prepareDescriptors(replacements)) {
             is DescriptorPreparation.Ready -> preparation.items
@@ -833,6 +860,7 @@ internal class ServicePlaybackCoordinator(
     }
 
     private fun reconcileRemoteSources() {
+        RankPlaybackDiagnosticRegistry.retainOccurrences(queueEntries.mapTo(mutableSetOf()) { it.occurrenceId.value })
         remoteMaterializationRegistry?.reconcile(queueEntries)
         remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         deliverAcceptedRemoteSource()
@@ -879,7 +907,36 @@ internal class ServicePlaybackCoordinator(
             hasPrevious = hasTraversalTarget(PlaybackTraversalCommand.ExplicitPrevious, currentId),
             hasNext = hasTraversalTarget(PlaybackTraversalCommand.ExplicitNext, currentId),
         )
+        emitMedia3Diagnostic(currentId, remoteSourceState, phase)
         snapshotObserver?.invoke(snapshot)
+    }
+
+    private fun emitMedia3Diagnostic(
+        occurrenceId: PlaybackQueueEntryId?,
+        remoteSourceState: RemotePlaybackSourceState?,
+        phase: PlaybackPhase,
+    ) {
+        val id = occurrenceId ?: return
+        val attempt = PlaybackDiagnosticAttemptRegistry.find(id.value) ?: return
+        val attempted = remoteSourceState is RemotePlaybackSourceState.Resolved
+        val attached = remoteMaterializationRegistry?.isAttached(id) == true
+        val codeName = engine.diagnosticErrorCodeName
+        val errorClass = if (engine.error != null) PlaybackMedia3ErrorClass.PLAYBACK_EXCEPTION else PlaybackMedia3ErrorClass.NONE
+        val errorCode = codeName.toPlaybackMedia3ErrorCode()
+        val state = phase.toPlaybackDiagnosticMediaState()
+        val signature = "$attempted|$attached|${state.name}|${errorClass.name}|${codeName ?: errorCode.name}"
+        if (!attempt.shouldEmitMedia3(signature)) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecords.media3(
+                attempt = attempt,
+                attempted = attempted,
+                attached = attached,
+                playbackState = state,
+                errorClass = errorClass,
+                errorCode = errorCode,
+                exactErrorCodeName = codeName,
+            ),
+        )
     }
 
     private fun hasTraversalTarget(command: PlaybackTraversalCommand, currentId: PlaybackQueueEntryId?): Boolean =
@@ -893,4 +950,24 @@ internal class ServicePlaybackCoordinator(
         coerceAtLeast(0L).let { position ->
             if (durationMs.isUnknownMediaDuration()) position else position.coerceAtMost(durationMs)
         }
+}
+
+private fun PlaybackPhase.toPlaybackDiagnosticMediaState(): PlaybackDiagnosticMediaState = when (this) {
+    PlaybackPhase.Idle -> PlaybackDiagnosticMediaState.IDLE
+    PlaybackPhase.Preparing -> PlaybackDiagnosticMediaState.PREPARING
+    PlaybackPhase.Ready -> PlaybackDiagnosticMediaState.READY
+    PlaybackPhase.Buffering -> PlaybackDiagnosticMediaState.BUFFERING
+    PlaybackPhase.Ended -> PlaybackDiagnosticMediaState.ENDED
+    PlaybackPhase.Error -> PlaybackDiagnosticMediaState.ERROR
+}
+
+private fun String?.toPlaybackMedia3ErrorCode(): PlaybackMedia3ErrorCode = when {
+    this == null -> PlaybackMedia3ErrorCode.NONE
+    contains("DECOD", ignoreCase = true) -> PlaybackMedia3ErrorCode.DECODING
+    contains("AUDIO_TRACK", ignoreCase = true) -> PlaybackMedia3ErrorCode.AUDIO_TRACK
+    contains("PARS", ignoreCase = true) -> PlaybackMedia3ErrorCode.PARSING
+    contains("DRM", ignoreCase = true) -> PlaybackMedia3ErrorCode.DRM
+    contains("TIMEOUT", ignoreCase = true) -> PlaybackMedia3ErrorCode.TIMEOUT
+    contains("IO", ignoreCase = true) -> PlaybackMedia3ErrorCode.IO
+    else -> PlaybackMedia3ErrorCode.OTHER
 }

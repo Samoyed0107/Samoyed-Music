@@ -7,19 +7,30 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouTrackerBehavior
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthHttpResponse
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthTransport
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouTrackerAuthenticatedPolicy
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_AUTHORIZATION_ENDPOINT
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_SOURCE_ENDPOINT
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_USER_VERIFY_ENDPOINT
 import com.wenking.samoyedmusic.data.remote.kugou.auth.TrackerDispatchStage
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -30,6 +41,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.Request
 
 class AuthDomainContractTest {
     @Test
@@ -1483,6 +1495,150 @@ class AuthDomainContractTest {
         assertTrue(runtime.isCurrent(current.context))
     }
 
+    @Test
+    fun authenticatedTrackerMissingDfidUsesRealPolicyAndNeverStartsProviderTransport() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "424242"),
+            token = "synthetic-token-never-logged",
+            credentialVersion = 1L,
+        )
+        val store = MemoryCredentialStore(credential)
+        val transport = CountingKugouAuthTransport()
+        val crypto = JcaKugouAuthCrypto()
+        val gateway = KugouAuthProviderGateway(
+            requestFactory = KugouAuthRequestFactory(crypto),
+            crypto = crypto,
+            transport = transport,
+            authenticatedRequestPolicies = mapOf(
+                KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE to KugouTrackerAuthenticatedPolicy(),
+            ),
+        )
+        val validator = object : SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+        }
+        val controller = productionController(
+            credentials = store,
+            gateway = gateway,
+            secureSessionValidator = validator,
+        )
+        val runtime = ProductionAuthRuntime(controller, this)
+        advanceUntilIdle()
+        val lines = mutableListOf<String>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        val attempt = PlaybackDiagnosticAttempt(7101L)
+
+        val result = try {
+            withContext(attempt) {
+                KugouAuthenticatedTrackerClient(runtime).fetch(
+                    albumAudioId = "32100650",
+                    albumId = null,
+                    fileHash = "e255c7511aed08294d531664b0be6805",
+                    requestedQuality = AudioQuality.Standard,
+                    behavior = KugouTrackerBehavior.Play,
+                )
+            }
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+        }
+
+        assertEquals(
+            KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse),
+            result,
+        )
+        assertEquals(0, transport.executeCount.get())
+        val userVerify = lines.single { it.contains("event=USER_VERIFY") }
+        assertTrue(userVerify.contains("attempted=true"))
+        assertTrue(userVerify.contains("network_started=false"))
+        assertTrue(userVerify.contains("failure_class=MISSING_DFID"))
+        assertFalse(lines.joinToString(" ").contains(credential.token))
+    }
+
+    @Test
+    fun authenticatedTracker20028MarksDeviceChallengedAtEveryTrackerStage() = runTest {
+        val deviceChallengeBody = """{"status":2,"error_code":20028}"""
+        val userVerifySuccessBody = """{"status":1,"error_code":0,"data":{"auth":"synthetic-user-grant","userid":"424242"}}"""
+        val trackAuthSuccessBody = """{"status":1,"error_code":0,"data":{"auth":"synthetic-track-grant","open_time":"1700000000","userid":"424242","album_audio_id":"32100650","hash":"e255c7511aed08294d531664b0be6805"}}"""
+        val sourceSuccessBody = """{"status":1,"error_code":0}"""
+        val challengeStages = listOf(
+            TrackerDispatchStage.USER_VERIFY,
+            TrackerDispatchStage.TRACK_AUTHORIZATION,
+            TrackerDispatchStage.FINAL_SOURCE,
+        )
+
+        challengeStages.forEachIndexed { index, challengeStage ->
+            val credential = AccountCredentialEnvelope(
+                AccountIdentity(AccountProvider.KUGOU, "424242"),
+                token = "challenge-token-$index-never-logged",
+                credentialVersion = (index + 1).toLong(),
+            )
+            val gateway = object : FakeGatewayBase() {
+                override fun authenticatedExecutor(
+                    credential: AccountCredentialEnvelope,
+                    device: InstallDeviceIdentity,
+                ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+                    val body = when (request.endpoint) {
+                        KUGOU_TRACKER_USER_VERIFY_ENDPOINT -> if (challengeStage == TrackerDispatchStage.USER_VERIFY) {
+                            deviceChallengeBody
+                        } else {
+                            userVerifySuccessBody
+                        }
+                        KUGOU_TRACKER_AUTHORIZATION_ENDPOINT -> if (challengeStage == TrackerDispatchStage.TRACK_AUTHORIZATION) {
+                            deviceChallengeBody
+                        } else {
+                            trackAuthSuccessBody
+                        }
+                        KUGOU_TRACKER_SOURCE_ENDPOINT -> if (challengeStage == TrackerDispatchStage.FINAL_SOURCE) {
+                            deviceChallengeBody
+                        } else {
+                            sourceSuccessBody
+                        }
+                        else -> error("Unexpected tracker endpoint")
+                    }
+                    AuthenticatedResponse(200, body)
+                }
+            }
+            val validator = object : SecureSessionValidator {
+                override val isConfiguredByEvidence: Boolean = true
+                override suspend fun validate(
+                    credential: AccountCredentialEnvelope,
+                    device: InstallDeviceIdentity,
+                ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+            }
+            val controller = productionController(
+                credentials = MemoryCredentialStore(credential),
+                gateway = gateway,
+                secureSessionValidator = validator,
+            )
+            val runtime = ProductionAuthRuntime(controller, this)
+            advanceUntilIdle()
+            val lines = mutableListOf<String>()
+            PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+            try {
+                withContext(PlaybackDiagnosticAttempt(7200L + index)) {
+                    KugouAuthenticatedTrackerClient(runtime).fetch(
+                        albumAudioId = "32100650",
+                        albumId = null,
+                        fileHash = "e255c7511aed08294d531664b0be6805",
+                        requestedQuality = AudioQuality.Standard,
+                        behavior = KugouTrackerBehavior.Play,
+                    )
+                }
+            } finally {
+                PlaybackVipRankDiagnostics.setObserverForTesting(null)
+            }
+
+            assertTrue(
+                "Expected CHALLENGED diagnostic at $challengeStage: $lines",
+                lines.any { it.contains("event=DEVICE_REGISTERED_STATE") && it.contains("state=CHALLENGED") },
+            )
+            assertFalse(lines.joinToString(" ").contains(credential.token))
+        }
+    }
+
     private fun productionController(
         credentials: AccountCredentialStore,
         gateway: AuthProviderGateway,
@@ -1507,6 +1663,15 @@ class AuthDomainContractTest {
             invalidationProbe = invalidationProbe,
             secureSessionValidator = secureSessionValidator,
         )
+    }
+}
+
+private class CountingKugouAuthTransport : KugouAuthTransport {
+    val executeCount = AtomicInteger()
+
+    override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> {
+        executeCount.incrementAndGet()
+        return AuthGatewayResult.Failure(AuthFailure.Network)
     }
 }
 

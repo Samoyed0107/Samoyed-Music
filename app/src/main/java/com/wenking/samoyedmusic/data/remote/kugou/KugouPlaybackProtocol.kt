@@ -1,12 +1,23 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAccess
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackDeviceRegisteredState
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticFailureClass
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticSourceKind
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.privilegeFailProcessCategories
+import kotlin.coroutines.coroutineContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -221,12 +232,43 @@ internal class KugouPrivilegeRemoteDataSource(
     private val httpClient: KugouHttpClient,
     private val requestFactory: KugouPrivilegeRequestFactory,
     private val parser: KugouPrivilegeResponseParser = KugouPrivilegeResponseParser(),
+    private val diagnosticParser: KugouPrivilegeDiagnosticParser = KugouPrivilegeDiagnosticParser(),
 ) : KugouPrivilegeDataSource {
-    override suspend fun fetch(fileHash: String): RemoteDataResult<KugouPrivilegeEvidence> =
-        when (val transport = httpClient.execute(requestFactory.create(fileHash))) {
+    override suspend fun fetch(fileHash: String): RemoteDataResult<KugouPrivilegeEvidence> {
+        val attempt = coroutineContext[PlaybackDiagnosticAttempt]
+        val transport = httpClient.execute(requestFactory.create(fileHash))
+        val result = when (transport) {
             is RemoteDataResult.Failure -> transport
             is RemoteDataResult.Success -> parseHttp(transport.value, parser::parse)
         }
+        attempt?.let { diagnostic ->
+            val http = (transport as? RemoteDataResult.Success)?.value
+            val envelope = http?.body?.safeProviderStatus()
+            val evidence = (result as? RemoteDataResult.Success)?.value
+            val observation = http?.body?.let(diagnosticParser::parse)
+            if (diagnostic.sourceKind != PlaybackDiagnosticSourceKind.RANK) {
+                diagnostic.sourceKind = when (evidence?.playbackAccess) {
+                    PlaybackAccess.Free -> PlaybackDiagnosticSourceKind.SEARCH_FREE
+                    PlaybackAccess.VipRequired -> PlaybackDiagnosticSourceKind.SEARCH_RESTRICTED
+                    else -> diagnostic.sourceKind
+                }
+            }
+            PlaybackVipRankDiagnostics.emit(
+                PlaybackDiagnosticRecords.privilege(
+                    attempt = diagnostic,
+                    attempted = true,
+                    httpStatus = http?.statusCode,
+                    providerStatus = observation?.providerStatus ?: envelope?.first,
+                    providerErrorCode = observation?.providerErrorCode ?: envelope?.second,
+                    access = evidence?.playbackAccess.toDiagnosticAccess(),
+                    failProcess = privilegeFailProcessCategories(observation?.failProcess),
+                    failureClass = (result as? RemoteDataResult.Failure)?.error.toDiagnosticFailureClass(),
+                ),
+            )
+            diagnostic.privilegeEmitted = true
+        }
+        return result
+    }
 }
 
 internal class KugouSourceRemoteDataSource(
@@ -237,11 +279,31 @@ internal class KugouSourceRemoteDataSource(
     override suspend fun fetch(
         fileHash: String,
         requestedQuality: AudioQuality?,
-    ): RemoteDataResult<KugouSourceEvidence> = when (
-        val transport = httpClient.execute(requestFactory.create(fileHash, requestedQuality))
-    ) {
-        is RemoteDataResult.Failure -> transport
-        is RemoteDataResult.Success -> parseHttp(transport.value, parser::parse)
+    ): RemoteDataResult<KugouSourceEvidence> {
+        val attempt = coroutineContext[PlaybackDiagnosticAttempt]
+        attempt?.finalAttempted = true
+        val request = requestFactory.create(fileHash, requestedQuality)
+        val transport = httpClient.execute(request) {
+            attempt?.finalNetworkStarted = true
+        }
+        val result = when (transport) {
+            is RemoteDataResult.Failure -> transport
+            is RemoteDataResult.Success -> parseHttp(transport.value, parser::parse)
+        }
+        attempt?.let { diagnostic ->
+            val http = (transport as? RemoteDataResult.Success)?.value
+            val envelope = http?.body?.safeProviderStatus()
+            val evidence = (result as? RemoteDataResult.Success)?.value
+            diagnostic.finalHttpStatus = http?.statusCode
+            diagnostic.finalProviderStatus = evidence?.status ?: envelope?.first
+            diagnostic.finalProviderErrorCode = evidence?.errorCode ?: evidence?.errcode ?: envelope?.second
+            if (diagnostic.finalProviderErrorCode == 20028) {
+                PlaybackVipRankDiagnostics.emit(
+                    PlaybackDiagnosticRecords.deviceState(diagnostic, PlaybackDeviceRegisteredState.CHALLENGED),
+                )
+            }
+        }
+        return result
     }
 }
 
@@ -270,6 +332,35 @@ private fun RemoteDataError.toAuthenticatedTrackerFailure(): KugouAuthenticatedT
     -> KugouAuthenticatedTrackerFailure.Transport
     is RemoteDataError.ProviderFailure -> KugouAuthenticatedTrackerFailure.ProviderFailure(code)
     is RemoteDataError.Unknown -> KugouAuthenticatedTrackerFailure.InvalidResponse
+}
+
+private fun PlaybackAccess?.toDiagnosticAccess(): PlaybackDiagnosticAccess = when (this) {
+    PlaybackAccess.Free -> PlaybackDiagnosticAccess.FREE
+    PlaybackAccess.VipRequired -> PlaybackDiagnosticAccess.VIP_REQUIRED
+    is PlaybackAccess.Unavailable -> PlaybackDiagnosticAccess.UNAVAILABLE
+    PlaybackAccess.Unresolved, null -> PlaybackDiagnosticAccess.UNRESOLVED
+}
+
+private fun RemoteDataError?.toDiagnosticFailureClass(): PlaybackDiagnosticFailureClass = when (this) {
+    null -> PlaybackDiagnosticFailureClass.NONE
+    RemoteDataError.AuthRequired -> PlaybackDiagnosticFailureClass.AUTH_REQUIRED
+    RemoteDataError.AccessDenied -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
+    RemoteDataError.RateLimited -> PlaybackDiagnosticFailureClass.RATE_LIMITED
+    RemoteDataError.InvalidResponse -> PlaybackDiagnosticFailureClass.INVALID_RESPONSE
+    RemoteDataError.NotFound -> PlaybackDiagnosticFailureClass.SOURCE_MISSING
+    RemoteDataError.Network, RemoteDataError.Timeout -> PlaybackDiagnosticFailureClass.TRANSPORT
+    is RemoteDataError.ProviderFailure -> PlaybackDiagnosticFailureClass.PROVIDER
+    is RemoteDataError.Unknown -> PlaybackDiagnosticFailureClass.UNKNOWN
+}
+
+private fun String.safeProviderStatus(): Pair<Int?, Int?>? = try {
+    val root = JsonParser.parseString(this).takeIf { it.isJsonObject }?.asJsonObject ?: return null
+    val status = root.get("status")?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
+    val error = (root.get("error_code") ?: root.get("errcode"))
+        ?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
+    status to error
+} catch (_: RuntimeException) {
+    null
 }
 
 private fun commonParameters(

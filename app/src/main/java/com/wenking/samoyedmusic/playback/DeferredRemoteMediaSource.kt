@@ -45,6 +45,7 @@ internal fun MediaItem.deferredRemoteGeneration(): Long =
 internal interface DeferredRemoteMediaSourceHandle {
     val occurrenceId: PlaybackQueueEntryId
     val generation: Long get() = 0L
+    val isAttached: Boolean get() = false
 
     fun materialize(source: RemotePlayableSource): Boolean
 
@@ -173,6 +174,9 @@ internal class DeferredRemoteMediaSourceRegistry {
     fun generationFor(occurrenceId: PlaybackQueueEntryId): Long? =
         synchronized(lock) { activeGenerations[occurrenceId] }
 
+    fun isAttached(occurrenceId: PlaybackQueueEntryId): Boolean =
+        synchronized(lock) { handles[occurrenceId]?.isAttached == true }
+
     fun release() {
         val invalidatedHandles: List<DeferredRemoteMediaSourceHandle>
         synchronized(lock) {
@@ -247,6 +251,9 @@ internal class DeferredRemoteMediaSource private constructor(
 
     override fun getInitialTimeline(): Timeline = maskingSource.timeline
 
+    override val isAttached: Boolean
+        get() = deferredChild.isAttached
+
     override fun prepareSourceInternal() {
         registry.register(this)
         super.prepareSourceInternal()
@@ -301,6 +308,9 @@ private class DeferredChildMediaSource(
     @Volatile
     var hasPublishedTimeline: Boolean = false
         private set
+
+    val isAttached: Boolean
+        get() = synchronized(stateLock) { childSource != null }
 
     override fun getMediaItem(): MediaItem = originalMediaItem
 

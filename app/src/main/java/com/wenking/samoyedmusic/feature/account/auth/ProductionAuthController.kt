@@ -12,6 +12,11 @@ internal data class CanonicalAuthSnapshot(
     val state: ProductionAuthState,
 )
 
+internal data class AuthSessionDiagnosticMetadata(
+    val protocolProfile: String,
+    val tokenPresent: Boolean,
+)
+
 class ProductionAuthController internal constructor(
     private val installIdentityOwner: InstallDeviceIdentityOwner,
     private val credentialStore: AccountCredentialStore,
@@ -319,6 +324,23 @@ class ProductionAuthController internal constructor(
 
     internal fun credentialSnapshotForTesting(): AccountCredentialEnvelope? =
         withTransition { credentialStore.load() }
+
+    internal fun diagnosticMetadataIfCurrent(
+        expected: AuthenticatedRequestContext,
+    ): AuthSessionDiagnosticMetadata? = withTransition {
+        val loggedIn = state as? ProductionAuthState.LoggedIn ?: return@withTransition null
+        if (
+            loggedIn.context.accountIdentity != expected.accountIdentity ||
+            loggedIn.context.sessionGeneration != expected.sessionGeneration
+        ) return@withTransition null
+        val credential = credentialStore.load()
+            ?.takeIf { it.accountIdentity == expected.accountIdentity }
+            ?: return@withTransition null
+        AuthSessionDiagnosticMetadata(
+            protocolProfile = credential.protocolProfile,
+            tokenPresent = credential.token.isNotBlank(),
+        )
+    }
 
     private fun acceptValidatedCredentialLocked(
         expectedIdentity: AccountIdentity,

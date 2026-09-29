@@ -141,8 +141,17 @@ internal data class PlaybackQueueSeed(
     }
 }
 
+enum class PlaybackQueueDiagnosticSource {
+    NONE,
+    RANK,
+}
+
 internal sealed interface PlaybackDomainCommandPayload {
-    data class PlayQueue(val entries: List<PlaybackQueueSeed>, val startIndex: Int) : PlaybackDomainCommandPayload
+    data class PlayQueue(
+        val entries: List<PlaybackQueueSeed>,
+        val startIndex: Int,
+        val diagnosticSource: PlaybackQueueDiagnosticSource = PlaybackQueueDiagnosticSource.NONE,
+    ) : PlaybackDomainCommandPayload
     data class EnqueueNext(val entries: List<PlaybackQueueSeed>) : PlaybackDomainCommandPayload
     data class Occurrence(val occurrenceId: PlaybackQueueEntryId) : PlaybackDomainCommandPayload
     data class Mode(val playbackMode: PlaybackMode) : PlaybackDomainCommandPayload
@@ -158,7 +167,12 @@ internal class PlaybackDomainCommandDispatcher(private val coordinator: ServiceP
         PlaybackSessionContract.PLAY_QUEUE -> {
             val request = payload as? PlaybackDomainCommandPayload.PlayQueue ?: return false
             request.entries.isNotEmpty() && request.startIndex in request.entries.indices &&
-                coordinator.replaceQueue(request.entries.map(PlaybackQueueSeed::newOccurrence), request.startIndex, true)
+                coordinator.replaceQueue(
+                    entries = request.entries.map(PlaybackQueueSeed::newOccurrence),
+                    startIndex = request.startIndex,
+                    playWhenReady = true,
+                    diagnosticSource = request.diagnosticSource,
+                )
         }
         PlaybackSessionContract.ENQUEUE_NEXT -> {
             val request = payload as? PlaybackDomainCommandPayload.EnqueueNext ?: return false
@@ -204,6 +218,7 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_VERSION = "schema_version"
     private const val KEY_ENTRIES = "entries"
     private const val KEY_START_INDEX = "start_index"
+    private const val KEY_DIAGNOSTIC_SOURCE = "diagnostic_source"
     private const val KEY_OCCURRENCE_ID = "occurrence_id"
     private const val KEY_MODE = "mode"
     private const val KEY_CURRENT_INDEX = "current_index"
@@ -250,9 +265,14 @@ internal object PlaybackSessionBundleCodec {
     private const val CONTEXT_LOCAL = "local"
     private const val CONTEXT_DEMO = "demo"
 
-    fun encodePlayQueue(entries: List<PlaybackQueueSeed>, startIndex: Int): Bundle = versionedBundle().apply {
+    fun encodePlayQueue(
+        entries: List<PlaybackQueueSeed>,
+        startIndex: Int,
+        diagnosticSource: PlaybackQueueDiagnosticSource = PlaybackQueueDiagnosticSource.NONE,
+    ): Bundle = versionedBundle().apply {
         putParcelableArrayList(KEY_ENTRIES, ArrayList(entries.map(::encodeSeed)))
         putInt(KEY_START_INDEX, startIndex)
+        putString(KEY_DIAGNOSTIC_SOURCE, diagnosticSource.name)
     }
 
     fun encodeEnqueueNext(entries: List<PlaybackQueueSeed>): Bundle = versionedBundle().apply {
@@ -284,8 +304,12 @@ internal object PlaybackSessionBundleCodec {
             PlaybackSessionContract.PLAY_QUEUE -> {
                 val entries = decodeSeeds(args) ?: return null
                 val startIndex = args.getInt(KEY_START_INDEX, -1)
+                val diagnosticSource = runCatching { args.getString(KEY_DIAGNOSTIC_SOURCE) }
+                    .getOrNull()
+                    ?.let { name -> PlaybackQueueDiagnosticSource.entries.firstOrNull { it.name == name } }
+                    ?: PlaybackQueueDiagnosticSource.NONE
                 if (entries.isEmpty() || startIndex !in entries.indices) null
-                else PlaybackDomainCommandPayload.PlayQueue(entries, startIndex)
+                else PlaybackDomainCommandPayload.PlayQueue(entries, startIndex, diagnosticSource)
             }
             PlaybackSessionContract.ENQUEUE_NEXT -> {
                 val entries = decodeSeeds(args) ?: return null

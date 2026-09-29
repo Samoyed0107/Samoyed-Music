@@ -8,11 +8,20 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttemptRegistry
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticSourceKind
+import com.wenking.samoyedmusic.diagnostics.PlaybackHashAlias
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.RankPlaybackDiagnosticRegistry
+import com.wenking.samoyedmusic.diagnostics.classifyHash
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal sealed interface RemotePlaybackSourceState {
     data object Unresolved : RemotePlaybackSourceState
@@ -145,9 +154,10 @@ internal class RemotePlaybackSourceStateMachine(
         slot.lastAttemptId = attemptId
         activeJobs.remove(occurrenceId)?.job?.cancel()
         pendingQualitySwitches[occurrenceId] = PendingQualitySwitch(attemptId, requestedQuality)
+        val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val result = try {
-                repository.resolve(request)
+                withContext(diagnosticAttempt) { repository.resolve(request) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -193,6 +203,10 @@ internal class RemotePlaybackSourceStateMachine(
         sourceSlots.clear()
         occurrenceOverrides.clear()
         pendingQualitySwitches.clear()
+        queueByOccurrence.keys.forEach {
+            PlaybackDiagnosticAttemptRegistry.remove(it.value)
+            RankPlaybackDiagnosticRegistry.removeOccurrence(it.value)
+        }
         queueByOccurrence = emptyMap()
         currentOccurrenceId = null
         stateObserver = null
@@ -208,6 +222,7 @@ internal class RemotePlaybackSourceStateMachine(
         val attemptId = slot.lastAttemptId + 1L
         slot.lastAttemptId = attemptId
         val request = requestFor(entry, effectiveRequestedQualityFor(occurrenceId))
+        val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
         if (request == null) {
             slot.state = RemotePlaybackSourceState.Failed(
                 RemotePlaybackSourceFailure.InvalidSource("Malformed canonical remote song identity."),
@@ -217,7 +232,7 @@ internal class RemotePlaybackSourceStateMachine(
         slot.state = RemotePlaybackSourceState.Resolving(attemptId)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val result = try {
-                repository.resolve(request)
+                withContext(diagnosticAttempt) { repository.resolve(request) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -291,6 +306,8 @@ internal class RemotePlaybackSourceStateMachine(
         sourceSlots.remove(occurrenceId)
         occurrenceOverrides.remove(occurrenceId)
         pendingQualitySwitches.remove(occurrenceId)
+        PlaybackDiagnosticAttemptRegistry.remove(occurrenceId.value)
+        RankPlaybackDiagnosticRegistry.removeOccurrence(occurrenceId.value)
     }
 
     private fun clearOccurrenceOverrideAndPendingSwitch(occurrenceId: PlaybackQueueEntryId) {
@@ -313,6 +330,38 @@ internal class RemotePlaybackSourceStateMachine(
             requestedQuality = requestedQuality,
             albumId = entry.song.providerAlbumId,
         )
+    }
+
+    private fun beginDiagnosticAttempt(
+        occurrenceId: PlaybackQueueEntryId,
+        entry: PlaybackQueueEntry,
+        request: RemotePlaybackSourceRequest?,
+    ): PlaybackDiagnosticAttempt {
+        val rank = RankPlaybackDiagnosticRegistry.containsOccurrence(occurrenceId.value)
+        val attempt = PlaybackDiagnosticAttemptRegistry.newAttempt(
+            sourceKind = PlaybackDiagnosticSourceKind.RANK.takeIf { rank },
+        )
+        PlaybackDiagnosticAttemptRegistry.register(occurrenceId.value, attempt)
+        PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.resolveStart(attempt))
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecords.hash(
+                attempt = attempt,
+                present = !entry.song.hash.isNullOrBlank(),
+                format = classifyHash(entry.song.hash),
+                alias = when {
+                    entry.song.hash.isNullOrBlank() -> PlaybackHashAlias.NONE
+                    rank -> PlaybackHashAlias.RANK_HASH
+                    else -> PlaybackHashAlias.SONG_HASH
+                },
+            ),
+        )
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecords.albumAudioId(attempt, request?.catalogRef?.nativeId?.isNotBlank() == true),
+        )
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecords.albumId(attempt, !request?.albumId.isNullOrBlank()),
+        )
+        return attempt
     }
 }
 

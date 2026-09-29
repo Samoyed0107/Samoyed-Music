@@ -14,6 +14,8 @@ interface PlayerController {
     fun pause()
     fun togglePlayPause()
     fun playQueue(songs: List<Song>, startIndex: Int)
+    fun playQueue(songs: List<Song>, startIndex: Int, diagnosticSource: PlaybackQueueDiagnosticSource) =
+        playQueue(songs, startIndex)
     fun playQueueFromSource(songs: List<Song>, startIndex: Int, source: PlaybackQueueSource)
     fun playQueueEntries(entries: List<PlaybackQueueEntry>, startIndex: Int)
     fun enqueueNext(songs: List<Song>)

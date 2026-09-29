@@ -63,6 +63,7 @@ import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlayerUiState
 
 @Composable
@@ -73,7 +74,7 @@ fun ListeningRankScreen(
     playerState: PlayerUiState,
     onBack: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
-    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayQueue: (List<Song>, Int, PlaybackQueueDiagnosticSource) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit = {},
@@ -157,7 +158,7 @@ private fun ListeningRankContent(
     selectedPeriod: ListeningRankPeriod,
     onPeriodSelected: (ListeningRankPeriod) -> Unit,
     playerState: PlayerUiState,
-    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayQueue: (List<Song>, Int, PlaybackQueueDiagnosticSource) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
@@ -223,7 +224,9 @@ private fun ListeningRankContent(
                                     collectionQueue = queue,
                                     selectedIndex = index,
                                     playerState = playerState,
-                                    onPlayQueue = onPlayQueue,
+                                    onPlayQueue = { songs, startIndex ->
+                                        onPlayQueue(songs, startIndex, PlaybackQueueDiagnosticSource.RANK)
+                                    },
                                     onToggleCurrentSong = onPlayPause,
                                 )
                             },
