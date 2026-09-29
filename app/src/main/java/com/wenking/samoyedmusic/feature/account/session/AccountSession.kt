@@ -10,6 +10,8 @@ import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 sealed interface AccountSessionState {
     data object LoggedIn : AccountSessionState
 
+    data object Recovering : AccountSessionState
+
     data object LoggedOut : AccountSessionState
 }
 
@@ -83,8 +85,19 @@ val AccountSessionControllerSaver = listSaver<AccountSessionController, String>(
     },
 )
 
-fun ProductionAuthState.toAccountSessionState(): AccountSessionState =
-    if (this is ProductionAuthState.LoggedIn) AccountSessionState.LoggedIn else AccountSessionState.LoggedOut
+fun ProductionAuthState.toAccountSessionState(): AccountSessionState = when (this) {
+    is ProductionAuthState.LoggedIn -> AccountSessionState.LoggedIn
+    is ProductionAuthState.Restoring,
+    is ProductionAuthState.Validating,
+    is ProductionAuthState.ValidationUnavailable,
+    is ProductionAuthState.RiskVerificationRequired,
+    is ProductionAuthState.DeviceValidationRequired,
+    -> AccountSessionState.Recovering
+    ProductionAuthState.LoggedOut,
+    is ProductionAuthState.ReAuthRequired,
+    is ProductionAuthState.Error,
+    -> AccountSessionState.LoggedOut
+}
 
 fun ProductionAuthState.authenticatedAccountIdentityOrNull(): AccountIdentity? =
     (this as? ProductionAuthState.LoggedIn)?.context?.accountIdentity

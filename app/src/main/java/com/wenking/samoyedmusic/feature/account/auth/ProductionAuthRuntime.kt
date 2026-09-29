@@ -4,6 +4,7 @@ import android.app.Application
 import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouStandardSecureSessionValidator
 import com.wenking.samoyedmusic.data.remote.kugou.auth.productionAuthenticatedRequestPolicies
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
 import kotlinx.coroutines.CoroutineScope
@@ -176,6 +177,7 @@ class ProductionAuthRuntime internal constructor(
                 installIdentityOwner = installIdentityOwner,
                 credentialStore = credentialStore,
                 gateway = gateway,
+                secureSessionValidator = KugouStandardSecureSessionValidator(gateway),
             )
             return ProductionAuthRuntime(
                 controller = controller,

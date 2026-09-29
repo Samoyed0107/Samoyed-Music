@@ -59,7 +59,7 @@ class AccountSessionControllerTest {
     }
 
     @Test
-    fun onlyProductionLoggedInProjectsAuthenticatedUiState() {
+    fun authProjection_distinguishesStoredAccountRecoveryFromTrueLoggedOutOrReauth() {
         val identity = AccountIdentity(AccountProvider.KUGOU, "provider-user-42")
         val context = AuthenticatedRequestContext(
             accountIdentity = identity,
@@ -79,13 +79,18 @@ class AccountSessionControllerTest {
             ProductionAuthState.LoggedIn(context).toAccountSessionState(),
         )
         listOf(
-            ProductionAuthState.LoggedOut,
             ProductionAuthState.Restoring(identity),
             ProductionAuthState.Validating(identity),
-            ProductionAuthState.ReAuthRequired(identity, AuthFailure.SecureValidationUnavailable),
             ProductionAuthState.RiskVerificationRequired(identity, AuthFailure.RiskVerificationRequired()),
             ProductionAuthState.DeviceValidationRequired(identity, AuthFailure.DeviceValidationRequired()),
             ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
+        ).forEach { state ->
+            assertEquals(AccountSessionState.Recovering, state.toAccountSessionState())
+            assertNull(state.authenticatedAccountIdentityOrNull())
+        }
+        listOf(
+            ProductionAuthState.LoggedOut,
+            ProductionAuthState.ReAuthRequired(identity, AuthFailure.SecureValidationUnavailable),
             ProductionAuthState.Error(AuthFailure.InvalidResponse),
         ).forEach { state ->
             assertEquals(AccountSessionState.LoggedOut, state.toAccountSessionState())

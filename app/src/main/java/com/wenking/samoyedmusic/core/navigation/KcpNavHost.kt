@@ -1090,18 +1090,26 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.ListeningRank.route) {
-            ListeningRankScreen(
-                sessionState = accountSessionState,
-                state = listeningRankState,
-                onLoadPeriod = onListeningRankLoad,
-                playerState = playerState,
-                onBack = navController::navigateUp,
-                onLoginRequested = onLoginRequested,
-                onPlayQueue = onPlayerPlayQueueWithDiagnosticSource,
-                onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
-                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-            )
+            if (accountSessionState == AccountSessionState.Recovering) {
+                MySecondaryPlaceholderScreen(
+                    title = AppDestination.ListeningRank.label,
+                    message = "正在恢复账号状态；暂时不会要求重新登录。",
+                    onBack = navController::navigateUp,
+                )
+            } else {
+                ListeningRankScreen(
+                    sessionState = accountSessionState,
+                    state = listeningRankState,
+                    onLoadPeriod = onListeningRankLoad,
+                    playerState = playerState,
+                    onBack = navController::navigateUp,
+                    onLoginRequested = onLoginRequested,
+                    onPlayQueue = onPlayerPlayQueueWithDiagnosticSource,
+                    onPlayPause = onPlayerPlayPause,
+                    onSongActionRequest = resolvedSongActionRequest,
+                    onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                )
+            }
         }
         composable(AppDestination.PrivateMusicCloud.route) {
             PrivateMusicCloudScreen(

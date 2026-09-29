@@ -270,6 +270,25 @@ fun LibraryScreen(
                         )
                     }
                     }
+                } else if (sessionState == AccountSessionState.Recovering) {
+                    item(key = "my-account-recovering") {
+                        Text(
+                            text = "正在恢复账号状态；本地音乐和最近播放仍可使用",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = KcpTheme.colors.textSecondary,
+                        )
+                    }
+                    item(key = "my-recovering-music-heading") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        MySectionHeading(title = "本机音乐")
+                        Spacer(modifier = Modifier.height(MyDensity.HeadingToContentGap))
+                    }
+                    item(key = "my-recovering-music-entries") {
+                        MyMusicEntries(
+                            entries = musicSummary.entries.filterNot { it.capability().requiresAccount },
+                            onEntryClick = { entry -> onMusicEntryClick(entry.destination()) },
+                        )
+                    }
                 } else {
                     loggedOutLibraryItems(
                         musicEntries = musicSummary.entries,

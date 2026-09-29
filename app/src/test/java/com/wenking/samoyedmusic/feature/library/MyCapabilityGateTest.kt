@@ -125,10 +125,34 @@ class MyCapabilityGateTest {
     }
 
     @Test
+    fun recoveringSession_keepsDeviceCapabilitiesAvailable_withoutOfferingAccountRelogin() {
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(AccountSessionState.Recovering, MyCapability.RecentPlayback),
+        )
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(AccountSessionState.Recovering, MyCapability.LocalMedia),
+        )
+        listOf(
+            MyCapability.Favorites,
+            MyCapability.PrivateMusicCloud,
+            MyCapability.ListeningRank,
+            MyCapability.SyncedPlaylists,
+        ).forEach { capability ->
+            assertSame(
+                MyCapabilityAccess.Unavailable,
+                resolveMyCapability(AccountSessionState.Recovering, capability),
+            )
+        }
+    }
+
+    @Test
     fun importPlaylistRemainsUnavailable() {
         listOf(
             AccountSessionState.LoggedIn,
             AccountSessionState.LoggedOut,
+            AccountSessionState.Recovering,
         ).forEach { sessionState ->
             assertSame(
                 MyCapabilityAccess.Unavailable,

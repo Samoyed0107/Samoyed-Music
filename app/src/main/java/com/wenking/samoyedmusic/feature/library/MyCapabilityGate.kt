@@ -68,10 +68,10 @@ fun resolveMyCapability(
     MyCapability.PrivateMusicCloud,
     MyCapability.ListeningRank,
     MyCapability.SyncedPlaylists,
-    -> if (sessionState == AccountSessionState.LoggedIn) {
-        MyCapabilityAccess.Available
-    } else {
-        MyCapabilityAccess.LoginRequired(
+    -> when (sessionState) {
+        AccountSessionState.LoggedIn -> MyCapabilityAccess.Available
+        AccountSessionState.Recovering -> MyCapabilityAccess.Unavailable
+        AccountSessionState.LoggedOut -> MyCapabilityAccess.LoginRequired(
             request = LoginRequest(
                 origin = LoginOrigin.My,
                 intendedCapability = capability.accountCapability(),

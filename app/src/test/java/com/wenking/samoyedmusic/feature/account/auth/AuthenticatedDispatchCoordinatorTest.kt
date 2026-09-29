@@ -300,7 +300,14 @@ class AuthenticatedDispatchCoordinatorTest {
             override fun clear() { value = null }
         }
         val installStore = object : InstallDeviceIdentityStore {
-            private var value: InstallDeviceIdentity? = null
+            private var value: InstallDeviceIdentity? = InstallDeviceIdentity(
+                installationId = "dispatch-install",
+                providerSeed = "dispatch-seed",
+                mid = "dispatch-mid",
+                uuid = "dispatch-uuid",
+                deviceCode = "dispatch-test",
+                dfid = "dispatch-dfid",
+            )
             override fun load() = value
             override fun replace(identity: InstallDeviceIdentity) { value = identity }
         }

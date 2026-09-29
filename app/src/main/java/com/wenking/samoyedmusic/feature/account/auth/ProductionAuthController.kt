@@ -89,7 +89,7 @@ class ProductionAuthController internal constructor(
                 if (!generationAuthority.isCurrent(start.generation)) return
                 advanceGenerationLocked()
                 invalidateQrChallengeLocked()
-                state = ProductionAuthState.ReAuthRequired(
+                state = ProductionAuthState.ValidationUnavailable(
                     start.credential.accountIdentity,
                     AuthFailure.SecureValidationUnavailable,
                 )
@@ -97,7 +97,19 @@ class ProductionAuthController internal constructor(
             return
         }
 
-        val device = installIdentityOwner.getOrCreate()
+        val initialDevice = installIdentityOwner.getOrCreate()
+        val mayRegister = withTransition { generationAuthority.isCurrent(start.generation) }
+        if (!mayRegister) return
+        val device = when (val registration = registerDeviceIfNeeded(initialDevice, start.credential)) {
+            is AuthGatewayResult.Success -> registration.value
+            is AuthGatewayResult.Failure -> {
+                withTransition {
+                    if (!generationAuthority.isCurrent(start.generation)) return
+                    handleRegistrationFailureLocked(start.credential.accountIdentity, registration.error)
+                }
+                return
+            }
+        }
         val mayValidate = withTransition {
             if (!generationAuthority.isCurrent(start.generation)) {
                 false
@@ -132,8 +144,15 @@ class ProductionAuthController internal constructor(
 
     suspend fun registerDeviceIfNeeded(): AuthGatewayResult<InstallDeviceIdentity> {
         val device = installIdentityOwner.getOrCreate()
-        if (device.dfid != null) return AuthGatewayResult.Success(device)
         val credential = withTransition { credentialStore.load() }
+        return registerDeviceIfNeeded(device, credential)
+    }
+
+    private suspend fun registerDeviceIfNeeded(
+        device: InstallDeviceIdentity,
+        credential: AccountCredentialEnvelope?,
+    ): AuthGatewayResult<InstallDeviceIdentity> {
+        if (device.dfid != null) return AuthGatewayResult.Success(device)
         val result = gateway.registerDevice(device, credential)
         return when (result) {
             is AuthGatewayResult.Success -> AuthGatewayResult.Success(
@@ -183,14 +202,23 @@ class ProductionAuthController internal constructor(
         val device = installIdentityOwner.getOrCreate()
         val result = gateway.pollQrChallenge(challenge, device)
 
-        if (result is AuthGatewayResult.Success && result.value is QrPollResult.Authorized) {
-            commitProbe.beforeCommit(AuthCommitKind.QrAuthorization, result.value.credential.accountIdentity)
+        val authorized = (result as? AuthGatewayResult.Success)?.value as? QrPollResult.Authorized
+        if (authorized != null) {
+            commitProbe.beforeCommit(AuthCommitKind.QrAuthorization, authorized.credential.accountIdentity)
+            val preRegistrationFailure = withTransition {
+                when {
+                    !generationAuthority.isCurrent(operationGeneration) -> AuthFailure.ReAuthRequired
+                    !isCurrentQrChallengeLocked(challenge) -> AuthFailure.ChallengeExpired
+                    else -> null
+                }
+            }
+            if (preRegistrationFailure != null) return AuthGatewayResult.Failure(preRegistrationFailure)
         }
-        val providerExecutor = if (result is AuthGatewayResult.Success && result.value is QrPollResult.Authorized) {
-            gateway.authenticatedExecutor(result.value.credential, device)
-        } else {
-            null
-        }
+        val registration = authorized?.let { registerDeviceIfNeeded(device, it.credential) }
+        val finalDevice = (registration as? AuthGatewayResult.Success)?.value
+        val providerExecutor = if (authorized != null && finalDevice != null) {
+            gateway.authenticatedExecutor(authorized.credential, finalDevice)
+        } else null
 
         return withTransition {
             if (!generationAuthority.isCurrent(operationGeneration)) {
@@ -210,12 +238,21 @@ class ProductionAuthController internal constructor(
                     }
                     is QrPollResult.Authorized -> {
                         activeQrChallenge = null
-                        acceptNewLoginCredentialLocked(
-                            credential = value.credential,
-                            device = device,
-                            providerExecutor = requireNotNull(providerExecutor),
-                        )
-                        result
+                        when (val registered = requireNotNull(registration)) {
+                            is AuthGatewayResult.Success -> {
+                                acceptNewLoginCredentialLocked(
+                                    credential = value.credential,
+                                    device = registered.value,
+                                    providerExecutor = requireNotNull(providerExecutor),
+                                )
+                                result
+                            }
+                            is AuthGatewayResult.Failure -> {
+                                credentialStore.replace(value.credential)
+                                handleRegistrationFailureLocked(value.credential.accountIdentity, registered.error)
+                                AuthGatewayResult.Failure(registered.error)
+                            }
+                        }
                     }
                 }
                 is AuthGatewayResult.Failure -> {
@@ -247,28 +284,43 @@ class ProductionAuthController internal constructor(
         val device = installIdentityOwner.getOrCreate()
         val result = gateway.loginBySms(phone, verificationCode, device)
 
-        if (result is AuthGatewayResult.Success) {
-            commitProbe.beforeCommit(AuthCommitKind.NewLogin, result.value.accountIdentity)
+        if (result is AuthGatewayResult.Failure) {
+            return withTransition {
+                if (!generationAuthority.isCurrent(operationGeneration)) {
+                    return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
+                }
+                publishInteractiveFailureLocked(result.error, null)
+                result
+            }
         }
-        val providerExecutor = if (result is AuthGatewayResult.Success) {
-            gateway.authenticatedExecutor(result.value, device)
-        } else {
-            null
+        val credential = (result as AuthGatewayResult.Success).value
+        commitProbe.beforeCommit(AuthCommitKind.NewLogin, credential.accountIdentity)
+        val mayRegister = withTransition { generationAuthority.isCurrent(operationGeneration) }
+        if (!mayRegister) return AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
+        val registration = registerDeviceIfNeeded(device, credential)
+        val providerExecutor = (registration as? AuthGatewayResult.Success)?.let {
+            gateway.authenticatedExecutor(credential, it.value)
         }
 
         return withTransition {
             if (!generationAuthority.isCurrent(operationGeneration)) {
                 return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
             }
-            when (result) {
-                is AuthGatewayResult.Success -> acceptNewLoginCredentialLocked(
-                    credential = result.value,
-                    device = device,
-                    providerExecutor = requireNotNull(providerExecutor),
-                )
-                is AuthGatewayResult.Failure -> publishInteractiveFailureLocked(result.error, null)
+            when (registration) {
+                is AuthGatewayResult.Success -> {
+                    acceptNewLoginCredentialLocked(
+                        credential = credential,
+                        device = registration.value,
+                        providerExecutor = requireNotNull(providerExecutor),
+                    )
+                    result
+                }
+                is AuthGatewayResult.Failure -> {
+                    credentialStore.replace(credential)
+                    handleRegistrationFailureLocked(credential.accountIdentity, registration.error)
+                    AuthGatewayResult.Failure(registration.error)
+                }
             }
-            result
         }
     }
 
@@ -411,11 +463,8 @@ class ProductionAuthController internal constructor(
             AuthFailure.AccessDenied,
             -> state = ProductionAuthState.ValidationUnavailable(identity, error)
 
-            AuthFailure.SecureValidationUnavailable -> {
-                advanceGenerationLocked()
-                invalidateQrChallengeLocked()
-                state = ProductionAuthState.ReAuthRequired(identity, error)
-            }
+            AuthFailure.SecureValidationUnavailable ->
+                state = ProductionAuthState.ValidationUnavailable(identity, error)
 
             AuthFailure.InvalidCredentials,
             AuthFailure.SessionExpired,
@@ -436,6 +485,14 @@ class ProductionAuthController internal constructor(
 
             is AuthFailure.DeviceValidationRequired ->
                 state = ProductionAuthState.DeviceValidationRequired(identity, error)
+        }
+    }
+
+    private fun handleRegistrationFailureLocked(identity: AccountIdentity, error: AuthFailure) {
+        state = when (error) {
+            is AuthFailure.RiskVerificationRequired -> ProductionAuthState.RiskVerificationRequired(identity, error)
+            is AuthFailure.DeviceValidationRequired -> ProductionAuthState.DeviceValidationRequired(identity, error)
+            else -> ProductionAuthState.ValidationUnavailable(identity, error)
         }
     }
 

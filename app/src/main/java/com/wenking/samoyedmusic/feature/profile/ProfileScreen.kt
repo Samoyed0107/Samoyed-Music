@@ -121,6 +121,19 @@ fun ProfileScreen(
                     }
                 }
 
+                ProfileAccess.Unavailable -> Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "正在恢复账号状态；暂时不会要求重新登录",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
+
                 is ProfileAccess.LoginRequired -> Box(
                     modifier = Modifier
                         .weight(1f)

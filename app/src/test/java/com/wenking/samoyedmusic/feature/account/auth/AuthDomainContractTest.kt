@@ -17,6 +17,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_SOURCE_AUTH
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_AUTHORIZATION_ENDPOINT
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_SOURCE_ENDPOINT
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_USER_VERIFY_ENDPOINT
+import com.wenking.samoyedmusic.data.remote.kugou.auth.kugouTrackerUserVerifyRequest
 import com.wenking.samoyedmusic.data.remote.kugou.auth.TrackerDispatchStage
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
@@ -45,7 +46,7 @@ import okhttp3.Request
 
 class AuthDomainContractTest {
     @Test
-    fun storedCredential_withoutAcceptedSecureValidator_requiresReauth_withoutNetworkOrCredentialDeletion() = runTest {
+    fun storedCredential_withoutAcceptedSecureValidator_remainsRecoverable_withoutNetworkOrCredentialDeletion() = runTest {
         val credential = AccountCredentialEnvelope(
             AccountIdentity(AccountProvider.KUGOU, "user-42"),
             token = "durable-token",
@@ -62,7 +63,7 @@ class AuthDomainContractTest {
 
         controller.restore()
 
-        val state = controller.state as ProductionAuthState.ReAuthRequired
+        val state = controller.state as ProductionAuthState.ValidationUnavailable
         assertEquals(AuthFailure.SecureValidationUnavailable, state.error)
         assertEquals(credential, store.load())
         assertEquals(0, validator.validateCalls)
@@ -124,7 +125,7 @@ class AuthDomainContractTest {
 
         controller.restore()
 
-        val state = controller.state as ProductionAuthState.ReAuthRequired
+        val state = controller.state as ProductionAuthState.ValidationUnavailable
         assertEquals(AuthFailure.SecureValidationUnavailable, state.error)
         assertEquals(durableCredential, store.load())
         val staleResponse = previousContext.executor.execute(
@@ -513,7 +514,7 @@ class AuthDomainContractTest {
         )
         val validation = CompletableDeferred<AuthGatewayResult<AccountCredentialEnvelope>>()
         val credentialStore = MemoryCredentialStore(credential)
-        val installStore = MemoryInstallStore()
+        val installStore = MemoryInstallStore(preRegisteredTestDevice())
         val installOwner = InstallDeviceIdentityOwner(
             installStore,
             InstallDeviceIdentityFactory(
@@ -788,8 +789,8 @@ class AuthDomainContractTest {
 
         advanceUntilIdle()
 
-        assertTrue(runtime.state.value is ProductionAuthState.ReAuthRequired)
-        assertTrue(runtime.mediaAuthAvailability() is ProductionMediaAuthAvailability.ReAuthRequired)
+        assertTrue(runtime.state.value is ProductionAuthState.ValidationUnavailable)
+        assertTrue(runtime.mediaAuthAvailability() is ProductionMediaAuthAvailability.TransientFailure)
         assertNull(runtime.authenticatedRequestContext)
         assertEquals(credential, store.load())
 
@@ -1502,7 +1503,6 @@ class AuthDomainContractTest {
             token = "synthetic-token-never-logged",
             credentialVersion = 1L,
         )
-        val store = MemoryCredentialStore(credential)
         val transport = CountingKugouAuthTransport()
         val crypto = JcaKugouAuthCrypto()
         val gateway = KugouAuthProviderGateway(
@@ -1513,48 +1513,22 @@ class AuthDomainContractTest {
                 KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE to KugouTrackerAuthenticatedPolicy(),
             ),
         )
-        val validator = object : SecureSessionValidator {
-            override val isConfiguredByEvidence: Boolean = true
-            override suspend fun validate(
-                credential: AccountCredentialEnvelope,
-                device: InstallDeviceIdentity,
-            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
-        }
-        val controller = productionController(
-            credentials = store,
-            gateway = gateway,
-            secureSessionValidator = validator,
+        val missingDfidDevice = InstallDeviceIdentity(
+            installationId = "install-missing-dfid",
+            providerSeed = "seed-missing-dfid",
+            mid = "mid-missing-dfid",
+            uuid = "uuid-missing-dfid",
+            deviceCode = "android-test",
+            dfid = null,
         )
-        val runtime = ProductionAuthRuntime(controller, this)
-        advanceUntilIdle()
-        val lines = mutableListOf<String>()
-        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
-        val attempt = PlaybackDiagnosticAttempt(7101L)
 
-        val result = try {
-            withContext(attempt) {
-                KugouAuthenticatedTrackerClient(runtime).fetch(
-                    albumAudioId = "32100650",
-                    albumId = null,
-                    fileHash = "e255c7511aed08294d531664b0be6805",
-                    requestedQuality = AudioQuality.Standard,
-                    behavior = KugouTrackerBehavior.Play,
-                )
-            }
-        } finally {
-            PlaybackVipRankDiagnostics.setObserverForTesting(null)
-        }
+        val response = gateway.authenticatedExecutor(credential, missingDfidDevice)
+            .execute(kugouTrackerUserVerifyRequest())
 
-        assertEquals(
-            KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse),
-            result,
-        )
+        assertEquals(400, response.statusCode)
         assertEquals(0, transport.executeCount.get())
-        val userVerify = lines.single { it.contains("event=USER_VERIFY") }
-        assertTrue(userVerify.contains("attempted=true"))
-        assertTrue(userVerify.contains("network_started=false"))
-        assertTrue(userVerify.contains("failure_class=MISSING_DFID"))
-        assertFalse(lines.joinToString(" ").contains(credential.token))
+        assertTrue(response.body.contains("dfid is unavailable"))
+        assertFalse(response.body.contains(credential.token))
     }
 
     @Test
@@ -1639,6 +1613,15 @@ class AuthDomainContractTest {
         }
     }
 
+    private fun preRegisteredTestDevice(): InstallDeviceIdentity = InstallDeviceIdentity(
+        installationId = "install-1",
+        providerSeed = "seed-1",
+        mid = "mid-1",
+        uuid = "uuid-1",
+        deviceCode = "android-test",
+        dfid = "dfid-test",
+    )
+
     private fun productionController(
         credentials: AccountCredentialStore,
         gateway: AuthProviderGateway,
@@ -1647,7 +1630,7 @@ class AuthDomainContractTest {
         secureSessionValidator: SecureSessionValidator =
             (gateway as? SecureSessionValidator) ?: SecureSessionValidator.Unavailable,
     ): ProductionAuthController {
-        val installStore = MemoryInstallStore()
+        val installStore = MemoryInstallStore(preRegisteredTestDevice())
         return ProductionAuthController(
             installIdentityOwner = InstallDeviceIdentityOwner(
                 installStore,
@@ -1848,8 +1831,8 @@ private class RefreshingQrGateway(
     }
 }
 
-private class MemoryInstallStore : InstallDeviceIdentityStore {
-    private val value = AtomicReference<InstallDeviceIdentity?>(null)
+private class MemoryInstallStore(initial: InstallDeviceIdentity? = null) : InstallDeviceIdentityStore {
+    private val value = AtomicReference<InstallDeviceIdentity?>(initial)
     override fun load(): InstallDeviceIdentity? = value.get()
     override fun replace(identity: InstallDeviceIdentity) { value.set(identity) }
 }

@@ -26,15 +26,17 @@ data class ProfileInformationField(
 sealed interface ProfileAccess {
     data object Available : ProfileAccess
 
+    data object Unavailable : ProfileAccess
+
     data class LoginRequired(val request: LoginRequest) : ProfileAccess
 }
 
-fun resolveProfileAccess(sessionState: AccountSessionState): ProfileAccess =
-    if (sessionState == AccountSessionState.LoggedIn) {
-        ProfileAccess.Available
-    } else {
+fun resolveProfileAccess(sessionState: AccountSessionState): ProfileAccess = when (sessionState) {
+    AccountSessionState.LoggedIn -> ProfileAccess.Available
+    AccountSessionState.Recovering -> ProfileAccess.Unavailable
+    AccountSessionState.LoggedOut ->
         ProfileAccess.LoginRequired(LoginRequest(LoginOrigin.My, AccountCapability.Profile))
-    }
+}
 
 object Stage1ProfileData {
     const val demoDisclosure = "演示数据"

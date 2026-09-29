@@ -32,6 +32,7 @@ class AuthRootConvergenceContractTest {
         assertTrue(root.contains("get() = runtime.authenticatedRequestContext"))
         assertTrue(root.contains("runtime.logout()"))
         assertTrue(runtime.contains("controller.initialRuntimeSnapshot()"))
+        assertTrue(runtime.contains("secureSessionValidator = KugouStandardSecureSessionValidator(gateway)"))
         assertTrue(controller.contains("credentialStore.load()?.accountIdentity?.let"))
         assertTrue(runtime.contains("controller.restore()"))
         assertTrue(root.contains("loginStateOwner = newLoginStateOwner()"))
@@ -62,6 +63,17 @@ class AuthRootConvergenceContractTest {
             "ProductionAuthState.ValidationUnavailable",
             "ProductionAuthState.Error",
         ).forEach { state -> assertTrue(state, productionLogin.contains(state)) }
+    }
+
+    @Test
+    fun recoveringAccountProjectionDoesNotRouteListeningRankToLoginGate() {
+        val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
+        val listeningRankRoute = navigation.substringAfter("composable(AppDestination.ListeningRank.route)")
+            .substringBefore("composable(AppDestination.PrivateMusicCloud.route)")
+
+        assertTrue(listeningRankRoute.contains("accountSessionState == AccountSessionState.Recovering"))
+        assertTrue(listeningRankRoute.contains("正在恢复账号状态；暂时不会要求重新登录。"))
+        assertTrue(listeningRankRoute.contains("ListeningRankScreen("))
     }
 
     @Test

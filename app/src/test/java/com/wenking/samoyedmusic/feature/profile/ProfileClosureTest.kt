@@ -30,6 +30,7 @@ class ProfileClosureTest {
         assertEquals(ProfileAccess.Available, resolveProfileAccess(AccountSessionState.LoggedIn))
         val gate = resolveProfileAccess(AccountSessionState.LoggedOut) as ProfileAccess.LoginRequired
         assertEquals(AccountCapability.Profile, gate.request.intendedCapability)
+        assertEquals(ProfileAccess.Unavailable, resolveProfileAccess(AccountSessionState.Recovering))
     }
 
     @Test
