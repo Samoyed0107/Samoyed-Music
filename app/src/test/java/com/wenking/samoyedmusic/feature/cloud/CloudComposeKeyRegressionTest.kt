@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -15,7 +17,9 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadSnapshot
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
+import com.wenking.samoyedmusic.feature.library.components.CanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.playback.FakePlayerController
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -80,6 +84,43 @@ class CloudComposeKeyRegressionTest {
 
         composeRule.onNode(hasSetTextAction()).performTextInput("Search")
         composeRule.waitForIdle()
+    }
+
+    @Test
+    fun cloudTableUsesAlbumSlotInsteadOfQualitySlot() {
+        composeRule.setContent {
+            PrivateMusicCloudScreen(
+                sessionState = AccountSessionState.LoggedIn,
+                state = contentState("kv-header", "Header identityless.m4a"),
+                writeState = CloudWriteState.Idle,
+                localTracks = emptyList(),
+                playerState = playerState,
+                onLogin = {},
+                onBack = {},
+                onSearch = {},
+                onUpload = {},
+                onUploadAll = {},
+                onRetry = {},
+                onDelete = { CloudWriteSubmitResult.Accepted },
+                onPlayQueue = { _, _ -> },
+                onQueueNext = {},
+                onPlayPause = {},
+                onSongActionRequest = {},
+                onAddToPlaylist = {},
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        composeRule.onNodeWithText("专辑").fetchSemanticsNode()
+        assertTrue(composeRule.onAllNodesWithText("音质").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun canonicalLibraryHeaderStillUsesQualitySlot() {
+        composeRule.setContent { CanonicalCollectionSongTableHeader() }
+
+        composeRule.onNodeWithText("音质").fetchSemanticsNode()
+        assertTrue(composeRule.onAllNodesWithText("专辑").fetchSemanticsNodes().isEmpty())
     }
 
     private fun contentState(providerKvId: String, fileName: String): CloudReadState.Content =

@@ -41,17 +41,25 @@ class CloudSearchAndActionTest {
     @Test
     fun cloudSearchUsesOnlyProviderBackedMetadataAndPreservesIdentitylessRows() {
         val identity = AccountIdentity(AccountProvider.KUGOU, "u")
-        val canonical = song("uploaded", "Shared title")
+        val canonical = song("uploaded", "Shared title").copy(
+            artist = "CANONICAL_ARTIST_SEARCH_SENTINEL",
+            album = "CANONICAL_ALBUM_SEARCH_SENTINEL",
+        )
         val identityless = CloudProviderItem(
             membershipId = CloudMembershipId(identity, "kv-file"),
             canonicalSong = null,
             providerHash = "SHOULD-NOT-BE-SEARCHED",
-            providerStandardHash = null,
+            providerStandardHash = "STANDARD_HASH_NOT_SEARCHABLE_SENTINEL",
             audioId = "12345",
-            albumAudioId = null,
+            albumAudioId = "98765432123456789",
             rawFlag = "Shared raw flag",
             sizeBytes = null,
             fileName = "Shared recording.m4a",
+            providerTitle = "Provider title",
+            providerArtist = "Provider artist",
+            providerAlbum = "Provider album",
+            providerDurationMs = 215_000L,
+            providerBitrateRaw = "INTERNAL-BITRATE",
         )
         val canonicalItem = identityless.copy(
             membershipId = CloudMembershipId(identity, "kv-song"),
@@ -60,15 +68,52 @@ class CloudSearchAndActionTest {
             audioId = null,
             rawFlag = null,
             fileName = null,
+            providerTitle = null,
+            providerArtist = null,
+            providerAlbum = null,
+            providerDurationMs = null,
+            providerBitrateRaw = null,
         )
         val state = CloudReadState.Content(
             CloudReadSnapshot(identity, SessionGeneration(2), 2, listOf(identityless, canonicalItem)),
         )
 
         assertEquals(listOf("kv-file", "kv-song"), cloudReadSearchResults("Shared", state).map { it.membershipId.providerKvId })
+        assertEquals(listOf("kv-file"), cloudReadSearchResults("Provider title", state).map { it.membershipId.providerKvId })
+        assertEquals(listOf("kv-file"), cloudReadSearchResults("Provider artist", state).map { it.membershipId.providerKvId })
+        assertEquals(listOf("kv-file"), cloudReadSearchResults("Provider album", state).map { it.membershipId.providerKvId })
+        assertEquals(listOf("kv-song"), cloudReadSearchResults("CANONICAL_ARTIST_SEARCH_SENTINEL", state).map { it.membershipId.providerKvId })
+        assertEquals(listOf("kv-song"), cloudReadSearchResults("CANONICAL_ALBUM_SEARCH_SENTINEL", state).map { it.membershipId.providerKvId })
         assertTrue(cloudReadSearchResults("SHOULD-NOT-BE-SEARCHED", state).isEmpty())
+        assertTrue(cloudReadSearchResults("STANDARD_HASH_NOT_SEARCHABLE_SENTINEL", state).isEmpty())
         assertTrue(cloudReadSearchResults("12345", state).isEmpty())
+        assertTrue(cloudReadSearchResults("98765432123456789", state).isEmpty())
         assertTrue(cloudReadSearchResults("raw flag", state).isEmpty())
+        assertTrue(cloudReadSearchResults("INTERNAL-BITRATE", state).isEmpty())
+        assertTrue(cloudReadSearchResults("kv-file", state).isEmpty())
+    }
+
+    @Test
+    fun identitylessMembershipUsesProviderPresentationMetadata() {
+        val item = identitylessPresentationItem()
+
+        assertEquals("Provider title", cloudProviderDisplayName(item))
+        assertEquals("Provider artist", cloudProviderDisplayArtist(item))
+        assertEquals("Provider album", cloudProviderDisplayAlbum(item))
+        assertEquals(215_000L, cloudProviderDisplayDurationMs(item))
+        assertEquals("3:35", cloudProviderDurationLabel(item))
+    }
+
+    @Test
+    fun unknownDurationRendersBlankRatherThanZero() {
+        assertEquals("", cloudProviderDurationLabel(identitylessPresentationItem().copy(providerDurationMs = null)))
+    }
+
+    @Test
+    fun providerTitlePrecedesFilenameFallback() {
+        val item = identitylessPresentationItem()
+        assertEquals("Provider title", cloudProviderDisplayName(item))
+        assertEquals("provider-file.mp3", cloudProviderDisplayName(item.copy(providerTitle = null)))
     }
 
     @Test
@@ -114,5 +159,22 @@ class CloudSearchAndActionTest {
         durationMs = 180_000L,
         quality = AudioQuality.HighQuality,
         playbackAccess = PlaybackAccess.Free,
+    )
+
+    private fun identitylessPresentationItem() = CloudProviderItem(
+        membershipId = CloudMembershipId(AccountIdentity(AccountProvider.KUGOU, "presentation-user"), "presentation-kv"),
+        canonicalSong = null,
+        providerHash = "internal-hash",
+        providerStandardHash = "internal-standard-hash",
+        audioId = "internal-audio-id",
+        albumAudioId = null,
+        rawFlag = "internal-flag",
+        sizeBytes = null,
+        fileName = "provider-file.mp3",
+        providerTitle = "Provider title",
+        providerArtist = "Provider artist",
+        providerAlbum = "Provider album",
+        providerDurationMs = 215_000L,
+        providerBitrateRaw = "4",
     )
 }

@@ -41,15 +41,38 @@ fun cloudMembershipCount(state: CloudReadState): Int? {
 
 fun cloudProviderDisplayName(item: CloudProviderItem): String =
     item.canonicalSong?.title?.takeIf(String::isNotBlank)
+        ?: item.providerTitle?.takeIf(String::isNotBlank)
         ?: item.fileName?.takeIf(String::isNotBlank)
         ?: ""
+
+fun cloudProviderDisplayArtist(item: CloudProviderItem): String =
+    item.canonicalSong?.artist?.takeIf(String::isNotBlank)
+        ?: item.providerArtist?.takeIf(String::isNotBlank)
+        ?: ""
+
+fun cloudProviderDisplayAlbum(item: CloudProviderItem): String =
+    item.canonicalSong?.album?.takeIf(String::isNotBlank)
+        ?: item.providerAlbum?.takeIf(String::isNotBlank)
+        ?: ""
+
+fun cloudProviderDisplayDurationMs(item: CloudProviderItem): Long? =
+    item.canonicalSong?.durationMs?.takeIf { it > 0L }
+        ?: item.providerDurationMs?.takeIf { it > 0L }
 
 fun cloudReadSearchResults(query: String, state: CloudReadState): List<CloudProviderItem> {
     val normalized = query.trim()
     if (normalized.isEmpty()) return emptyList()
     return cloudReadItems(state).filter { item ->
         val song = item.canonicalSong
-        listOfNotNull(item.fileName, song?.title, song?.artist, song?.album)
+        listOfNotNull(
+            item.fileName,
+            item.providerTitle,
+            item.providerArtist,
+            item.providerAlbum,
+            song?.title,
+            song?.artist,
+            song?.album,
+        )
             .any { metadata -> metadata.contains(normalized, ignoreCase = true) }
     }
 }

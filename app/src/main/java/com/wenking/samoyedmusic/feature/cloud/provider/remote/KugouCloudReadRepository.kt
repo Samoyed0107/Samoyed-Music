@@ -144,16 +144,21 @@ internal class KugouCloudReadRepository(
             row.longOrNull("size")?.takeIf { it >= 0L } ?: throw InvalidCloudResponse()
         } else null
         val fileName = row.firstText("filename", "file_name")
+        val providerTitle = row.firstText("songname", "song_name", "name")
+        val providerArtist = row.firstText("author_name", "singername", "singer_name", "singer", "artist")
+        val providerAlbum = row.firstText("album_name", "albumname")
+        val providerDurationMs = row.longOrNull("timelen")?.takeIf { it > 0L }
+        val providerBitrateRaw = row.opaqueScalar("bitrate")
         val song = nativeId?.let { id ->
             val ref = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, id)
             Song(
                 id = ref.canonicalId(),
                 hash = providerHash,
-                title = row.firstText("songname", "song_name", "name", "filename", "file_name").orEmpty(),
-                artist = row.firstText("singername", "singer_name", "singer", "artist").orEmpty(),
-                album = row.firstText("album_name", "albumname"),
+                title = providerTitle ?: fileName ?: "",
+                artist = providerArtist.orEmpty(),
+                album = providerAlbum,
                 artworkUrl = null,
-                durationMs = null,
+                durationMs = providerDurationMs,
                 quality = AudioQuality.Unknown,
                 playbackAccess = PlaybackAccess.Unresolved,
             )
@@ -168,6 +173,11 @@ internal class KugouCloudReadRepository(
             rawFlag = rawFlag,
             sizeBytes = sizeBytes,
             fileName = fileName,
+            providerTitle = providerTitle,
+            providerArtist = providerArtist,
+            providerAlbum = providerAlbum,
+            providerDurationMs = providerDurationMs,
+            providerBitrateRaw = providerBitrateRaw,
         )
     }
 

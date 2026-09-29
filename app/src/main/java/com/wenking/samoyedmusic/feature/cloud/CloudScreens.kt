@@ -60,7 +60,6 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.feature.library.components.CanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
 import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
@@ -70,7 +69,6 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryCollectionRemovalConfirmation
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
-import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongTableHeader
@@ -514,7 +512,7 @@ private fun CloudReadContent(
                             playAllEnabled = queue.isNotEmpty(),
                         )
                     }
-                    CanonicalCollectionSongTableHeader()
+                    CloudSongTableHeader()
                 }
             }
                 itemsIndexed(membership, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
@@ -626,9 +624,9 @@ private fun CloudProviderRow(
         selection = selection,
         artwork = { CloudArtwork(displayName) },
         metadata = {
-            LibraryMetadataCell(song?.artist.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-            LibraryMetadataCell("", Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
-            LibraryMetadataCell(song?.let { formatLibraryDuration(it.durationMs) }.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
+            LibraryMetadataCell(cloudProviderDisplayArtist(item), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+            LibraryMetadataCell(cloudProviderDisplayAlbum(item), Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+            LibraryMetadataCell(cloudProviderDurationLabel(item), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
         },
         playbackEnabled = queueIndex >= 0,
     )
@@ -747,9 +745,19 @@ private fun CloudDeleteStatus(writeState: CloudWriteState, onRefresh: () -> Unit
     }
 }
 
+internal fun cloudProviderDurationLabel(item: CloudProviderItem): String =
+    cloudProviderDisplayDurationMs(item)?.let(::formatLibraryDuration).orEmpty()
+
 @Composable
 private fun CloudSongTableHeader() {
-    CanonicalCollectionSongTableHeader()
+    LibrarySongTableHeader {
+        LibraryTableHeaderCell("#", Modifier.width(CanonicalSongColumnMetrics.indexWidth))
+        LibraryTableHeaderCell("歌曲", Modifier.weight(CanonicalSongColumnMetrics.titleWeight))
+        LibraryTableHeaderCell("歌手", Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+        LibraryTableHeaderCell("专辑", Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+        LibraryTableHeaderCell("时长", Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
+        LibraryTableHeaderCell("操作", Modifier.width(CanonicalSongColumnMetrics.actionWidth))
+    }
 }
 
 @Composable

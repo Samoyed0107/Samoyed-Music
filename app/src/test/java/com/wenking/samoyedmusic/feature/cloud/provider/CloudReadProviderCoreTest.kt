@@ -91,6 +91,107 @@ class CloudReadProviderCoreTest {
     }
 
     @Test
+    fun identitylessRowPreservesProviderPresentationWithoutInventingCanonicalSong() = runBlocking {
+        val result = loadOne(
+            """{"kv_id":"member-b","album_audio_id":0,"audio_id":"777","hash":"HASH","hash_std":"STD","name":"Provider title","author_name":"Provider artist","album_name":"Provider album","filename":"provider-file.mp3","timelen":215000,"bitrate":4}""",
+        ) as CloudReadResult.Success
+
+        val item = result.snapshot.orderedItems.single()
+        assertEquals("member-b", item.membershipId.providerKvId)
+        assertNull(item.canonicalSong)
+        assertEquals("Provider title", item.providerTitle)
+        assertEquals("Provider artist", item.providerArtist)
+        assertEquals("Provider album", item.providerAlbum)
+        assertEquals(215_000L, item.providerDurationMs)
+        assertEquals("4", item.providerBitrateRaw)
+        assertEquals("provider-file.mp3", item.fileName)
+        assertEquals("HASH", item.providerHash)
+        assertEquals("STD", item.providerStandardHash)
+        assertEquals("777", item.audioId)
+    }
+
+    @Test
+    fun providerPresentationAliasesHaveClosedPrecedence() = runBlocking {
+        val result = loadOne(
+            """{"kv_id":"aliases","album_audio_id":23,"songname":"Title primary","song_name":"Title secondary","name":"Title tertiary","author_name":"Artist primary","singername":"Artist second","singer_name":"Artist third","singer":"Artist fourth","artist":"Artist fifth","album_name":"Album primary","albumname":"Album secondary"}""",
+        ) as CloudReadResult.Success
+
+        val item = result.snapshot.orderedItems.single()
+        assertEquals("Title primary", item.providerTitle)
+        assertEquals("Artist primary", item.providerArtist)
+        assertEquals("Album primary", item.providerAlbum)
+    }
+
+    @Test
+    fun filenameRemainsSeparateFallbackFromProviderTitle() = runBlocking {
+        val result = loadOne(
+            """{"kv_id":"separate","name":"Provider title","filename":"provider-file.mp3"}""",
+        ) as CloudReadResult.Success
+
+        val item = result.snapshot.orderedItems.single()
+        assertEquals("Provider title", item.providerTitle)
+        assertEquals("provider-file.mp3", item.fileName)
+        assertNull(item.canonicalSong)
+    }
+
+    @Test
+    fun timelenNumericAndNumericStringMapDirectlyToMilliseconds() = runBlocking {
+        for ((kv, timelen) in listOf("numeric" to "215000", "string" to "\"215000\"")) {
+            val result = loadOne("""{"kv_id":"$kv","timelen":$timelen}""") as CloudReadResult.Success
+            assertEquals(kv, 215_000L, result.snapshot.orderedItems.single().providerDurationMs)
+        }
+    }
+
+    @Test
+    fun zeroMissingMalformedAndNegativeTimelenRemainUnknownWithoutDroppingMembership() = runBlocking {
+        val cases = listOf(
+            "missing" to "",
+            "zero" to ",\"timelen\":0",
+            "negative" to ",\"timelen\":-1",
+            "text" to ",\"timelen\":\"not-a-number\"",
+            "object" to ",\"timelen\":{}",
+            "array" to ",\"timelen\":[]",
+            "overflow" to ",\"timelen\":\"9223372036854775808\"",
+        )
+        for ((kv, suffix) in cases) {
+            val result = loadOne("""{"kv_id":"$kv"$suffix}""") as CloudReadResult.Success
+            val item = result.snapshot.orderedItems.single()
+            assertEquals(kv, item.membershipId.providerKvId)
+            assertNull(kv, item.providerDurationMs)
+        }
+    }
+
+    @Test
+    fun durationAliasDoesNotBecomeCloudDurationWithoutContractEvidence() = runBlocking {
+        val result = loadOne("""{"kv_id":"duration-alias","duration":215000}""") as CloudReadResult.Success
+        assertNull(result.snapshot.orderedItems.single().providerDurationMs)
+    }
+
+    @Test
+    fun providerBitrateIsPreservedOpaqueWithoutInventingAudioQuality() = runBlocking {
+        val result = loadOne("""{"kv_id":"bitrate","album_audio_id":23,"bitrate":4}""") as CloudReadResult.Success
+        val item = result.snapshot.orderedItems.single()
+        assertEquals("4", item.providerBitrateRaw)
+        assertEquals(AudioQuality.Unknown, requireNotNull(item.canonicalSong).quality)
+    }
+
+    @Test
+    fun canonicalSongUsesPresentationMetadataButIdentityStillComesOnlyFromAlbumAudioId() = runBlocking {
+        val result = loadOne(
+            """{"kv_id":"canonical","album_audio_id":"00023","audio_id":"999","hash":"HASH","hash_std":"STD","name":"Provider title","author_name":"Provider artist","album_name":"Provider album","filename":"fallback.mp3","timelen":"215000"}""",
+        ) as CloudReadResult.Success
+
+        val item = result.snapshot.orderedItems.single()
+        val song = requireNotNull(item.canonicalSong)
+        assertEquals("23", RemoteCatalogRef.parseCanonicalId(song.id)!!.nativeId)
+        assertEquals("Provider title", song.title)
+        assertEquals("Provider artist", song.artist)
+        assertEquals("Provider album", song.album)
+        assertEquals(215_000L, song.durationMs)
+        assertEquals(AudioQuality.Unknown, song.quality)
+    }
+
+    @Test
     fun malformedMixsongidIsIgnoredForCloudSongIdentity() = runBlocking {
         val result = loadOne("""{"kv_id":"k-malformed","mixsongid":"abc","songname":"Track"}""") as CloudReadResult.Success
 

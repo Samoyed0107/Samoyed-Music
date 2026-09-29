@@ -23,6 +23,11 @@ data class CloudProviderItem(
     val rawFlag: String?,
     val sizeBytes: Long?,
     val fileName: String?,
+    val providerTitle: String? = null,
+    val providerArtist: String? = null,
+    val providerAlbum: String? = null,
+    val providerDurationMs: Long? = null,
+    val providerBitrateRaw: String? = null,
 )
 
 data class CloudReadSnapshot(
