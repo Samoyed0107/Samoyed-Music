@@ -18,7 +18,8 @@ object LibraryDensity {
 }
 
 fun formatLibraryDuration(durationMs: Long?): String {
-    val totalSeconds = (durationMs ?: 0L).coerceAtLeast(0L) / 1_000L
+    val knownDurationMs = durationMs?.takeIf { it > 0L } ?: return ""
+    val totalSeconds = knownDurationMs / 1_000L
     val minutes = totalSeconds / 60L
     val seconds = totalSeconds % 60L
     return "$minutes:${seconds.toString().padStart(2, '0')}"

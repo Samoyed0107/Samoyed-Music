@@ -241,8 +241,8 @@ class KugouRemotePlaybackSourceRepositoryTest {
                 error("VIP path must not use anonymous source after positive restriction evidence.")
             },
             authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { albumAudioId, albumId, _, _ ->
-                assertEquals("12345", albumAudioId)
-                assertEquals("67890", albumId)
+                assertEquals("tracker-12345", albumAudioId)
+                assertEquals(if (authenticatedCalls == 0) "67890" else null, albumId)
                 authenticatedCalls += 1
                 KugouAuthenticatedTrackerDataResult.Success(source())
             },
@@ -250,6 +250,9 @@ class KugouRemotePlaybackSourceRepositoryTest {
 
         assertTrue(vipRepository.resolve(request()) is RemotePlaybackSourceResult.Success)
         assertEquals(1, authenticatedCalls)
+
+        assertTrue(vipRepository.resolve(request().copy(albumId = null)) is RemotePlaybackSourceResult.Success)
+        assertEquals(2, authenticatedCalls)
 
         val freeRepository = KugouRemotePlaybackSourceRepository(
             privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(freePrivilege(emptyMap())) },
@@ -260,6 +263,28 @@ class KugouRemotePlaybackSourceRepositoryTest {
         )
 
         assertTrue(freeRepository.resolve(request()) is RemotePlaybackSourceResult.Success)
+    }
+
+    @Test
+    fun knownRestrictedPlaybackWithoutAlbumAudioIdFailsClosedBeforeAuthenticatedTracker() = runBlocking {
+        var authenticatedCalls = 0
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(KugouPrivilegeEvidence(PlaybackAccess.VipRequired, emptyMap()))
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ -> error("Restricted playback must not use anonymous source.") },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _, _, _ ->
+                authenticatedCalls += 1
+                KugouAuthenticatedTrackerDataResult.Success(source())
+            },
+        )
+
+        val result = repository.resolve(
+            request().copy(playbackAccess = PlaybackAccess.VipRequired, albumAudioId = null),
+        ) as RemotePlaybackSourceResult.Failure
+
+        assertTrue(result.failure is RemotePlaybackSourceFailure.InvalidSource)
+        assertEquals(0, authenticatedCalls)
     }
 
     @Test
@@ -364,6 +389,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
         fileHash = BASE_HASH,
         playbackAccess = PlaybackAccess.Unresolved,
         requestedQuality = quality,
+        albumAudioId = "tracker-12345",
         albumId = "67890",
     )
 

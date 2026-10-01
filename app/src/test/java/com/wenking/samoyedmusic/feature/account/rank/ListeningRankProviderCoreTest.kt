@@ -53,6 +53,8 @@ class ListeningRankProviderCoreTest {
         assertEquals(RemoteCatalogEntityKind.Song, RemoteCatalogRef.parseCanonicalId(week.entries[0].song.id)!!.entityKind)
         assertEquals("B", week.entries[0].song.title)
         assertEquals("BB", week.entries[0].song.hash)
+        assertEquals("2", week.entries[0].song.providerAlbumAudioId)
+        assertEquals("1", week.entries[1].song.providerAlbumAudioId)
         assertEquals(AudioQuality.Unknown, week.entries[0].song.quality)
         assertEquals(42L, week.accountPlayTotal)
         assertEquals(800L, all.accountPlayTotal)
@@ -68,6 +70,7 @@ class ListeningRankProviderCoreTest {
             val body = success("""{"lists":[{"$alias":"23","SongName":"Track"}]}""")
             val rank = (KugouListeningRankProtocol().parse(body, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success).value
             assertEquals(alias, "23", RemoteCatalogRef.parseCanonicalId(rank.entries.single().song.id)!!.nativeId)
+            assertEquals(alias, "23", rank.entries.single().song.providerAlbumAudioId)
         }
     }
 

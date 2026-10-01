@@ -1,6 +1,8 @@
 package com.wenking.samoyedmusic.feature.account.library.remote
 
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
@@ -13,6 +15,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,6 +78,7 @@ class KugouGetListAllFileV5WireTest {
         val row = message(
             f(1, 0, varint(73)),
             f(2, 0, varint(42424242L)),
+            f(4, 2, string("MiXeD-Resource-Hash")),
             f(5, 1, double(1.25)),
             f(7, 0, varint(123)),
             f(8, 2, pbResp),
@@ -99,9 +103,58 @@ class KugouGetListAllFileV5WireTest {
         assertTrue(result is AccountReadResult.Success)
         val snapshot = (result as AccountReadResult.Success).value
         assertEquals("42424242", snapshot.items.single().canonicalSong.nativeId)
-        assertEquals("Official Title", snapshot.presentations.single().song?.title)
-        assertEquals("Official Artist", snapshot.presentations.single().song?.artist)
-        assertEquals("Official Album", snapshot.presentations.single().song?.album)
+        val projected = requireNotNull(snapshot.presentations.single().song)
+        assertEquals("MiXeD-Resource-Hash", projected.hash)
+        assertEquals("Official Title", projected.title)
+        assertEquals("Official Artist", projected.artist)
+        assertEquals("Official Album", projected.album)
+        assertEquals("7000000001", projected.providerAlbumAudioId)
+        assertEquals("9000000003", projected.providerAlbumId)
+        assertEquals("42424242", RemoteCatalogRef.parseCanonicalId(projected.id)?.nativeId)
+        assertTrue(projected.providerAlbumAudioId != RemoteCatalogRef.parseCanonicalId(projected.id)?.nativeId)
+        assertTrue(projected.providerAlbumAudioId != "8000000002")
+        assertNull(projected.durationMs)
+        assertEquals(AudioQuality.Unknown, projected.quality)
+        assertNull(projected.artworkUrl)
+    }
+
+    @Test
+    fun blankV5ResourceHashRemainsNullWithoutFabricatingPlaybackMetadata() = runBlocking {
+        val base = message(
+            f(1, 0, varint(7001L)),
+            f(3, 0, varint(8002L)),
+            f(4, 0, varint(9003L)),
+            f(5, 2, string("Blank hash")),
+        )
+        val row = message(
+            f(1, 0, varint(73)),
+            f(2, 0, varint(4242L)),
+            f(4, 2, string("   ")),
+            f(8, 2, message(f(1, 2, base))),
+        )
+        val result = KugouAccountReadRepository().readPlaylistMembership(
+            context(
+                ArrayDeque(
+                    listOf(
+                        AuthenticatedResponse(
+                            200,
+                            "binary",
+                            bodyBytes = response(1, 0, data(count = 1, info = listOf(row))),
+                        ),
+                    ),
+                ),
+                mutableListOf(),
+            ),
+            "3003",
+            0,
+        ) as AccountReadResult.Success
+
+        val projected = requireNotNull(result.value.presentations.single().song)
+        assertNull(projected.hash)
+        assertEquals("7001", projected.providerAlbumAudioId)
+        assertEquals("9003", projected.providerAlbumId)
+        assertNull(projected.durationMs)
+        assertEquals(AudioQuality.Unknown, projected.quality)
     }
 
     @Test

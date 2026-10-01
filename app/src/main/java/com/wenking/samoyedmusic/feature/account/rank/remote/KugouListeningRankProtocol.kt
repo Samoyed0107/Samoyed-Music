@@ -89,6 +89,7 @@ internal class KugouListeningRankProtocol {
             durationMs = null,
             quality = AudioQuality.Unknown,
             playbackAccess = PlaybackAccess.Unresolved,
+            providerAlbumAudioId = nativeId,
         )
     }
 

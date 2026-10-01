@@ -154,6 +154,44 @@ class PlaybackSessionContractTest {
     }
 
     @Test
+    fun providerPlaybackMetadataRoundTripsWithoutCollapsingCanonicalIdentity() {
+        val song = remoteSong(
+            nativeId = "mix-identity",
+            hash = "Exact-Playback-Hash",
+            title = "Provider metadata",
+            artist = "Samoyed",
+            providerAlbumAudioId = "album-audio-identity",
+            providerAlbumId = "album-identity",
+        )
+        val seed = PlaybackQueueSeed(song, PlaybackQueueSource.RemoteCatalog, PlaybackSourceContext.RemoteResolution)
+
+        val decodedQueue = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            PlaybackSessionBundleCodec.encodePlayQueue(listOf(seed), 0),
+        ) as PlaybackDomainCommandPayload.PlayQueue
+        val queueSong = decodedQueue.entries.single().song
+        assertEquals(2, PlaybackSessionContract.SCHEMA_VERSION)
+        assertEquals("mix-identity", RemoteCatalogRef.parseCanonicalId(queueSong.id)?.nativeId)
+        assertEquals("Exact-Playback-Hash", queueSong.hash)
+        assertEquals("album-audio-identity", queueSong.providerAlbumAudioId)
+        assertEquals("album-identity", queueSong.providerAlbumId)
+
+        val entry = seed.newOccurrence()
+        val snapshot = PlaybackEngineSnapshot(
+            queueEntries = listOf(entry),
+            currentQueueIndex = 0,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+        )
+        val snapshotSong = requireNotNull(
+            PlaybackSessionBundleCodec.decodeSnapshot(PlaybackSessionBundleCodec.encodeSnapshot(snapshot)),
+        ).queueEntries.single().song
+        assertEquals("Exact-Playback-Hash", snapshotSong.hash)
+        assertEquals("album-audio-identity", snapshotSong.providerAlbumAudioId)
+        assertEquals("album-identity", snapshotSong.providerAlbumId)
+    }
+
+    @Test
     fun resolvedPlaybackQualityRoundTripsAsStructuralRuntimeTruthAndNullableUnknownStaysNull() {
         val song = remoteSong(
             nativeId = "runtime-quality",
@@ -312,6 +350,8 @@ class PlaybackSessionContractTest {
         hash: String,
         title: String,
         artist: String,
+        providerAlbumAudioId: String? = null,
+        providerAlbumId: String? = null,
     ): Song = Song(
         id = RemoteCatalogRef(
             provider = RemoteCatalogProvider.Kugou,
@@ -326,6 +366,8 @@ class PlaybackSessionContractTest {
         durationMs = 227_030L,
         quality = AudioQuality.Standard,
         playbackAccess = PlaybackAccess.Unresolved,
+        providerAlbumAudioId = providerAlbumAudioId,
+        providerAlbumId = providerAlbumId,
     )
 
     private fun remoteSeed(nativeId: String): PlaybackQueueSeed = PlaybackQueueSeed(

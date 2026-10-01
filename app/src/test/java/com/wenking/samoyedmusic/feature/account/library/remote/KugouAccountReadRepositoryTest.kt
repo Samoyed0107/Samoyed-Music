@@ -466,7 +466,11 @@ class KugouAccountReadRepositoryTest {
         assertEquals("Artist A", result.value.presentations[0].song?.artist)
         assertEquals("Album A", result.value.presentations[0].song?.album)
         assertEquals(AudioQuality.Unknown, result.value.presentations[0].song?.quality)
-        assertNull(result.value.presentations[0].song?.hash)
+        assertEquals("row-hash-a", result.value.presentations[0].song?.hash)
+        assertEquals("1301", result.value.presentations[0].song?.providerAlbumAudioId)
+        assertEquals("3301", result.value.presentations[0].song?.providerAlbumId)
+        assertTrue(result.value.presentations[0].song?.providerAlbumAudioId != "301")
+        assertTrue(result.value.presentations[0].song?.providerAlbumAudioId != "2301")
         assertNull(result.value.presentations[0].song?.durationMs)
         assertNull(result.value.presentations[0].providerWriteMetadata)
         assertNull(result.value.presentations[1].providerWriteMetadata)
@@ -485,6 +489,34 @@ class KugouAccountReadRepositoryTest {
             0,
         )
         assertFalse(JsonParser.parseString(requireNotNull(freshRequests.single().body)).asJsonObject.has("snap"))
+    }
+
+    @Test
+    fun membership_v5NonpositiveOrMissingAlbumAudioIdRemainsNullAndNeverFallsBackToAudioId() = runBlocking {
+        val response = membershipEnvelopeV5(
+            count = 2,
+            listVersion = 43,
+            page = 1,
+            pageSize = 300,
+            snap = "snap-provider-id-boundary",
+            info = listOf(
+                """{"fileid":41,"mixsongid":401,"song":{"base":{"album_audio_id":0,"audio_id":2401,"album_id":0,"songname":"Zero provider ids"}}}""",
+                """{"fileid":42,"mixsongid":402,"song":{"base":{"audio_id":2402,"songname":"Missing provider ids"}}}""",
+            ),
+        )
+
+        val result = KugouAccountReadRepository()
+            .readPlaylistMembership(context(ArrayDeque(listOf(response))), "3009", 0) as AccountReadResult.Success
+
+        assertEquals(listOf("401", "402"), result.value.items.map { it.canonicalSong.nativeId })
+        result.value.presentations.map { requireNotNull(it.song) }.forEach { song ->
+            assertNull(song.providerAlbumAudioId)
+            assertNull(song.providerAlbumId)
+            assertNull(song.hash)
+            assertNull(song.durationMs)
+            assertNull(song.artworkUrl)
+            assertEquals(AudioQuality.Unknown, song.quality)
+        }
     }
 
     @Test

@@ -18,7 +18,10 @@ class LibraryDensityTest {
 
     @Test
     fun durationFormatterHandlesMissingAndNormalValues() {
-        assertEquals("0:00", formatLibraryDuration(null))
+        assertEquals("", formatLibraryDuration(null))
+        assertEquals("", formatLibraryDuration(0L))
+        assertEquals("", formatLibraryDuration(-1L))
+        assertEquals("0:00", formatLibraryDuration(1L))
         assertEquals("4:35", formatLibraryDuration(275_000L))
     }
 }

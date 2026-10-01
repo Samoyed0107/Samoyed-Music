@@ -328,6 +328,7 @@ internal class RemotePlaybackSourceStateMachine(
             fileHash = entry.song.hash,
             playbackAccess = entry.song.playbackAccess,
             requestedQuality = requestedQuality,
+            albumAudioId = entry.song.providerAlbumAudioId,
             albumId = entry.song.providerAlbumId,
         )
     }
@@ -356,7 +357,7 @@ internal class RemotePlaybackSourceStateMachine(
             ),
         )
         PlaybackVipRankDiagnostics.emit(
-            PlaybackDiagnosticRecords.albumAudioId(attempt, request?.catalogRef?.nativeId?.isNotBlank() == true),
+            PlaybackDiagnosticRecords.albumAudioId(attempt, !request?.albumAudioId.isNullOrBlank()),
         )
         PlaybackVipRankDiagnostics.emit(
             PlaybackDiagnosticRecords.albumId(attempt, !request?.albumId.isNullOrBlank()),

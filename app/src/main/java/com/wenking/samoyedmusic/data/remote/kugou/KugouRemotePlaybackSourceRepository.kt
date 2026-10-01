@@ -120,9 +120,11 @@ internal class KugouRemotePlaybackSourceRepository(
         val source = if (requiresAuthenticatedSource) {
             val authenticated = authenticatedSourceDataSource
                 ?: return failure(RemotePlaybackSourceFailure.VipRequired)
+            val albumAudioId = request.albumAudioId?.trim()?.takeIf(String::isNotEmpty)
+                ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Authenticated playback requires provider AlbumAudioID."))
             when (
                 val result = authenticated.fetch(
-                    albumAudioId = request.catalogRef.nativeId,
+                    albumAudioId = albumAudioId,
                     albumId = request.albumId,
                     fileHash = fileHash,
                     requestedQuality = request.requestedQuality,

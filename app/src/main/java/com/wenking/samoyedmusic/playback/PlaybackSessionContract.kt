@@ -15,7 +15,7 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 internal object PlaybackSessionContract {
-    const val SCHEMA_VERSION = 1
+    const val SCHEMA_VERSION = 2
     private const val PREFIX = "com.wenking.samoyedmusic.playback.v1."
 
     const val PLAY_QUEUE = PREFIX + "PLAY_QUEUE"
@@ -241,6 +241,8 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_ACCESS_REASON = "access_reason"
     private const val KEY_ARTIST_REF_ID = "artist_ref_id"
     private const val KEY_ARTIST_REF_NAME = "artist_ref_name"
+    private const val KEY_PROVIDER_ALBUM_AUDIO_ID = "provider_album_audio_id"
+    private const val KEY_PROVIDER_ALBUM_ID = "provider_album_id"
     private const val KEY_SOURCE = "source"
     private const val KEY_CONTEXT_TYPE = "context_type"
     private const val KEY_CONTEXT_VALUE = "context_value"
@@ -416,6 +418,8 @@ internal object PlaybackSessionBundleCodec {
             putString(KEY_ARTIST_REF_ID, artistRef.id)
             putString(KEY_ARTIST_REF_NAME, artistRef.name)
         }
+        putString(KEY_PROVIDER_ALBUM_AUDIO_ID, song.providerAlbumAudioId)
+        putString(KEY_PROVIDER_ALBUM_ID, song.providerAlbumId)
         putString(KEY_SOURCE, seed.source.name)
         when (val context = seed.sourceContext) {
             PlaybackSourceContext.RemoteResolution -> putString(KEY_CONTEXT_TYPE, CONTEXT_REMOTE)
@@ -552,6 +556,8 @@ internal object PlaybackSessionBundleCodec {
                 quality = quality,
                 playbackAccess = access,
                 artistRef = artistRef,
+                providerAlbumAudioId = bundle.getString(KEY_PROVIDER_ALBUM_AUDIO_ID),
+                providerAlbumId = bundle.getString(KEY_PROVIDER_ALBUM_ID),
             ),
             source = source,
             sourceContext = sourceContext,

@@ -379,7 +379,7 @@ internal class KugouAccountReadRepository(
         val providerPageSize = data.pageSize?.takeIf { it in 1..300 }
         val rows = data.info.mapIndexed { index, row ->
             val mixSongId = row.mixsongid?.takeIf { it > 0L }?.toString()
-            val embeddedSong = mixSongId?.let { mapWireMembershipSong(row.song, it) }
+            val embeddedSong = mixSongId?.let { mapWireMembershipSong(row, it) }
             MembershipRowEvidence(
                 mixSongId = mixSongId,
                 fileId = row.fileid?.takeIf { it > 0 }?.toString(),
@@ -406,13 +406,13 @@ internal class KugouAccountReadRepository(
         )
     }
 
-    private fun mapWireMembershipSong(song: GetListAllPbResp?, mixSongId: String): EmbeddedMembershipSongEvidence? {
-        val base = song?.base ?: return null
+    private fun mapWireMembershipSong(row: GetListAllSongInfo, mixSongId: String): EmbeddedMembershipSongEvidence? {
+        val base = row.song?.base ?: return null
         val artist = base.authorName.orEmpty()
         val title = normalizeMembershipSongTitle(base.songName ?: return null, artist)
         val mappedSong = Song(
             id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, mixSongId).canonicalId(),
-            hash = null,
+            hash = row.hash?.trim()?.takeIf(String::isNotEmpty),
             title = title,
             artist = artist,
             album = base.albumName,
@@ -421,6 +421,8 @@ internal class KugouAccountReadRepository(
             quality = AudioQuality.Unknown,
             playbackAccess = PlaybackAccess.Unresolved,
             artistRef = null,
+            providerAlbumAudioId = base.albumAudioId?.takeIf { it > 0L }?.toString(),
+            providerAlbumId = base.albumId?.takeIf { it > 0L }?.toString(),
         )
         return EmbeddedMembershipSongEvidence(mappedSong, null)
     }
