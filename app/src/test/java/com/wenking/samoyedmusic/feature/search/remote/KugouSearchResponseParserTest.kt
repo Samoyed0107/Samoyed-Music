@@ -64,6 +64,18 @@ class KugouSearchResponseParserTest {
     }
 
     @Test
+    fun distinctSongId_doesNotAffectProviderAlbumAudioId() {
+        val song = (parser.parse(singleSongFixture()) as RemoteDataResult.Success<SearchSongResults>)
+            .value.songs.single().song
+        val nativeId = RemoteCatalogRef.parseCanonicalId(song.id)?.nativeId
+
+        assertEquals("32100650", nativeId)
+        assertEquals("32100650", song.providerAlbumAudioId)
+        assertFalse(nativeId == "689")
+        assertFalse(song.providerAlbumAudioId == "689")
+    }
+
+    @Test
     fun mixSongIdentity_isStableAcrossReorderedResponses() {
         val first = (parser.parse(contentFixture()) as RemoteDataResult.Success<SearchSongResults>).value.songs
         val reordered = (
@@ -109,6 +121,21 @@ class KugouSearchResponseParserTest {
         )
 
         invalidBodies.forEach { body ->
+            assertEquals(
+                RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+                parser.parse(body),
+            )
+        }
+    }
+
+    @Test
+    fun blankMixSongIdentity_failsClosed() {
+        val fixture = singleSongFixture()
+
+        listOf(
+            fixture.replace("\"MixSongID\":\"32100650\"", "\"MixSongID\":\"\""),
+            fixture.replace("\"MixSongID\":\"32100650\"", "\"MixSongID\":\"   \""),
+        ).forEach { body ->
             assertEquals(
                 RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
                 parser.parse(body),
