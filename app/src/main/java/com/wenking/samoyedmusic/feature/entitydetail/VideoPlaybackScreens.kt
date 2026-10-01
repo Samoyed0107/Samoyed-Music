@@ -29,6 +29,7 @@ import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.feature.library.components.*
+import com.wenking.samoyedmusic.feature.video.formatVideoPlaybackTime
 import kotlinx.coroutines.delay
 
 @Composable
@@ -305,7 +306,7 @@ private fun VideoProgress(
     val sliderMaximum = duration.coerceAtLeast(1L).toFloat()
     val accent = KcpTheme.colors.accent
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(formatLibraryDuration(state.positionMs), color = tint, style = MaterialTheme.typography.bodyMedium)
+        Text(formatVideoPlaybackTime(state.positionMs), color = tint, style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.width(KcpSpacing.sm))
         Slider(
             value = state.positionMs.coerceIn(0L, duration).toFloat(),

@@ -13,6 +13,16 @@ import org.junit.Test
 
 class VideoPlaybackStateTest {
     @Test
+    fun videoProgressFormatsElapsedPositionWithPlaybackFormatter() {
+        val screens = java.io.File(
+            "src/main/java/com/wenking/samoyedmusic/feature/entitydetail/VideoPlaybackScreens.kt",
+        ).readText()
+
+        assertTrue(screens.contains("formatVideoPlaybackTime(state.positionMs)"))
+        assertFalse(screens.contains("formatLibraryDuration(state.positionMs)"))
+    }
+
+    @Test
     fun singleToFullscreenPreparation_keepsSameIdentityAndPlaybackState() {
         val video = requireNotNull(FakeEntityDetailCatalog.video(FakeEntityDetailCatalog.VIDEO_NIGHT_TRAVEL))
         val controller = FakeVideoPlaybackController()
