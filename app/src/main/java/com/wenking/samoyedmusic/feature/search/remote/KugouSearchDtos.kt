@@ -108,7 +108,12 @@ internal class KugouSearchResponseParser(
     }
 
     private fun mapSong(dto: KugouSearchSongDto): SearchSongResult? {
-        val mixSongId = dto.mixSongId?.takeIf(String::isNotBlank) ?: return null
+        val mixSongId = dto.mixSongId
+            ?.trim()
+            ?.toLongOrNull()
+            ?.takeIf { it > 0L }
+            ?.toString()
+            ?: return null
         val title = dto.originalSongName?.takeIf(String::isNotBlank) ?: return null
         val artist = dto.singerName?.takeIf(String::isNotBlank) ?: return null
         val durationMs = dto.durationSeconds?.let { seconds ->
@@ -151,6 +156,7 @@ internal class KugouSearchResponseParser(
             quality = quality,
             playbackAccess = PlaybackAccess.Unresolved,
             artistRef = artistRef,
+            providerAlbumAudioId = mixSongId,
             providerAlbumId = dto.albumId?.trim()?.takeIf { it.matches(Regex("[1-9][0-9]*")) },
         )
         return SearchSongResult(

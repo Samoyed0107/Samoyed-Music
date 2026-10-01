@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.search.remote
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.search.SearchSongResults
@@ -27,6 +28,8 @@ class KugouSearchResponseParserTest {
         assertEquals("晴天", first.song.title)
         assertEquals("周杰伦", first.song.artist)
         assertEquals("叶惠美", first.song.album)
+        assertEquals("32100650", RemoteCatalogRef.parseCanonicalId(first.song.id)?.nativeId)
+        assertEquals("32100650", first.song.providerAlbumAudioId)
         assertEquals("966846", first.song.providerAlbumId)
         assertEquals(269_000L, first.song.durationMs)
         assertEquals("https://imge.kugou.com/stdmusic/400/cover.jpg", first.song.artworkUrl)
@@ -93,6 +96,24 @@ class KugouSearchResponseParserTest {
         assertNull(zero.value.songs.single().song.providerAlbumId)
         assertTrue(absent.value.songs.single().song.playbackAccess is PlaybackAccess.Unresolved)
         assertTrue(zero.value.songs.single().song.playbackAccess is PlaybackAccess.Unresolved)
+    }
+
+    @Test
+    fun invalidRequiredMixSongIdentity_failsClosed() {
+        val fixture = singleSongFixture()
+        val invalidBodies = listOf(
+            fixture.replace("\"MixSongID\":\"32100650\",", ""),
+            fixture.replace("\"MixSongID\":\"32100650\"", "\"MixSongID\":\"0\""),
+            fixture.replace("\"MixSongID\":\"32100650\"", "\"MixSongID\":\"-1\""),
+            fixture.replace("\"MixSongID\":\"32100650\"", "\"MixSongID\":\"not-a-number\""),
+        )
+
+        invalidBodies.forEach { body ->
+            assertEquals(
+                RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+                parser.parse(body),
+            )
+        }
     }
 
     @Test
