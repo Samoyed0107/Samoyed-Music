@@ -25,6 +25,7 @@ private const val DEFERRED_REMOTE_MARKER =
     "com.wenking.samoyedmusic.playback.DEFERRED_REMOTE_SOURCE"
 private const val DEFERRED_REMOTE_GENERATION =
     "com.wenking.samoyedmusic.playback.DEFERRED_REMOTE_GENERATION"
+private const val INITIAL_GENERATION = 0L
 
 internal fun MediaItem.Builder.markAsDeferredRemote(generation: Long = 0L): MediaItem.Builder =
     setRequestMetadata(
@@ -66,6 +67,8 @@ internal class DeferredRemoteMediaSourceRegistry {
     private val activeOccurrences = mutableSetOf<PlaybackQueueEntryId>()
     private val activeGenerations = mutableMapOf<PlaybackQueueEntryId, Long>()
     private val handles = mutableMapOf<PlaybackQueueEntryId, DeferredRemoteMediaSourceHandle>()
+    private val pendingHandles = mutableMapOf<PlaybackQueueEntryId, DeferredRemoteMediaSourceHandle>()
+    private val retiredOccurrences = mutableSetOf<PlaybackQueueEntryId>()
     private val acceptedDeliveries = mutableMapOf<PlaybackQueueEntryId, AcceptedDelivery>()
     private var released = false
 
@@ -79,15 +82,35 @@ internal class DeferredRemoteMediaSourceRegistry {
         val deliveries = mutableListOf<Pair<DeferredRemoteMediaSourceHandle, RemotePlayableSource>>()
         synchronized(lock) {
             if (released) return
+            retiredOccurrences += activeOccurrences - nextActive
             activeOccurrences.clear()
             activeOccurrences += nextActive
             activeGenerations.keys.retainAll(nextActive)
             nextActive.forEach { occurrenceId -> activeGenerations.putIfAbsent(occurrenceId, 0L) }
             acceptedDeliveries.keys.retainAll(nextActive)
-            handles.forEach { (occurrenceId, handle) ->
-                if (occurrenceId !in nextActive) invalidatedHandles += handle
+            val activeIterator = handles.entries.iterator()
+            while (activeIterator.hasNext()) {
+                val (occurrenceId, handle) = activeIterator.next()
+                if (occurrenceId !in nextActive || activeGenerations[occurrenceId] != handle.generation) {
+                    invalidatedHandles += handle
+                    activeIterator.remove()
+                }
             }
-            handles.keys.retainAll(nextActive)
+            val pendingIterator = pendingHandles.entries.iterator()
+            while (pendingIterator.hasNext()) {
+                val (occurrenceId, handle) = pendingIterator.next()
+                val authoritativeGeneration = activeGenerations[occurrenceId]
+                if (occurrenceId in nextActive && authoritativeGeneration == handle.generation) {
+                    pendingIterator.remove()
+                    handles.put(occurrenceId, handle)
+                        ?.takeUnless { it === handle }
+                        ?.let(invalidatedHandles::add)
+                } else {
+                    if (occurrenceId !in nextActive) retiredOccurrences += occurrenceId
+                    invalidatedHandles += handle
+                    pendingIterator.remove()
+                }
+            }
             nextActive.forEach { occurrenceId ->
                 val handle = handles[occurrenceId]
                 val accepted = acceptedDeliveries[occurrenceId]
@@ -108,15 +131,27 @@ internal class DeferredRemoteMediaSourceRegistry {
                 replaced = handle
                 return@synchronized
             }
-            val activeGeneration = activeGenerations[handle.occurrenceId]
-            if (handle.occurrenceId !in activeOccurrences || activeGeneration != handle.generation) {
+            if (handle.occurrenceId in retiredOccurrences) {
                 replaced = handle
                 return@synchronized
             }
-            replaced = handles.put(handle.occurrenceId, handle)?.takeUnless { it === handle }
-            accepted = acceptedDeliveries[handle.occurrenceId]
-                ?.takeIf { it.generation == handle.generation }
-                ?.source
+            val activeGeneration = activeGenerations[handle.occurrenceId]
+            if (handle.occurrenceId in activeOccurrences) {
+                if (activeGeneration != handle.generation) {
+                    replaced = handle
+                    return@synchronized
+                }
+                replaced = handles.put(handle.occurrenceId, handle)?.takeUnless { it === handle }
+                accepted = acceptedDeliveries[handle.occurrenceId]
+                    ?.takeIf { it.generation == handle.generation }
+                    ?.source
+                return@synchronized
+            }
+            if (activeGeneration == null && handle.generation == INITIAL_GENERATION) {
+                replaced = pendingHandles.put(handle.occurrenceId, handle)?.takeUnless { it === handle }
+                return@synchronized
+            }
+            replaced = handle
         }
         replaced?.invalidate()
         accepted?.let(handle::materialize)
@@ -126,6 +161,9 @@ internal class DeferredRemoteMediaSourceRegistry {
         synchronized(lock) {
             if (handles[handle.occurrenceId] === handle) {
                 handles.remove(handle.occurrenceId)
+            }
+            if (pendingHandles[handle.occurrenceId] === handle) {
+                pendingHandles.remove(handle.occurrenceId)
             }
         }
     }
@@ -144,6 +182,7 @@ internal class DeferredRemoteMediaSourceRegistry {
         synchronized(lock) {
             if (
                 released ||
+                occurrenceId in retiredOccurrences ||
                 occurrenceId !in activeOccurrences ||
                 activeGenerations[occurrenceId] != generation
             ) return false
@@ -158,16 +197,17 @@ internal class DeferredRemoteMediaSourceRegistry {
 
     fun resetGeneration(occurrenceId: PlaybackQueueEntryId, generation: Long): Long? {
         require(generation >= 0L) { "Deferred remote generation must be non-negative" }
-        var invalidated: DeferredRemoteMediaSourceHandle? = null
+        val invalidated = mutableListOf<DeferredRemoteMediaSourceHandle>()
         var previousGeneration: Long? = null
         synchronized(lock) {
             if (released || occurrenceId !in activeOccurrences) return null
             previousGeneration = activeGenerations[occurrenceId] ?: 0L
             activeGenerations[occurrenceId] = generation
             acceptedDeliveries.remove(occurrenceId)
-            invalidated = handles.remove(occurrenceId)
+            handles.remove(occurrenceId)?.let(invalidated::add)
+            pendingHandles.remove(occurrenceId)?.let(invalidated::add)
         }
-        invalidated?.invalidate()
+        invalidated.forEach(DeferredRemoteMediaSourceHandle::invalidate)
         return previousGeneration
     }
 
@@ -182,8 +222,10 @@ internal class DeferredRemoteMediaSourceRegistry {
         synchronized(lock) {
             if (released) return
             released = true
-            invalidatedHandles = handles.values.toList()
+            invalidatedHandles = handles.values.toList() + pendingHandles.values.toList()
             handles.clear()
+            pendingHandles.clear()
+            retiredOccurrences.clear()
             acceptedDeliveries.clear()
             activeOccurrences.clear()
             activeGenerations.clear()

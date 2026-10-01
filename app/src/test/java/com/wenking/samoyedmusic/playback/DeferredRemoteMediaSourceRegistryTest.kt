@@ -30,6 +30,173 @@ import org.junit.Test
 
 class DeferredRemoteMediaSourceRegistryTest {
     @Test
+    fun `register before occurrence activation stays pending until reconcile then materializes`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val activeA = remoteEntry("occurrence-a")
+        val incomingB = remoteEntry("occurrence-b")
+        registry.reconcile(listOf(activeA))
+        val handleA = RecordingHandle(activeA.occurrenceId)
+        registry.register(handleA)
+        registry.unregister(handleA)
+
+        val handleB = RecordingHandle(incomingB.occurrenceId, generation = 0L)
+        registry.register(handleB)
+
+        assertFalse(handleB.invalidated)
+        assertEquals(0, registry.activeHandleCount())
+        assertFalse(registry.materialize(incomingB.occurrenceId, playable("too-early")))
+
+        registry.reconcile(listOf(incomingB))
+        val source = playable("promoted")
+
+        assertTrue(registry.materialize(incomingB.occurrenceId, source))
+        assertEquals(listOf(source), handleB.sources)
+        assertEquals(1, registry.activeHandleCount())
+    }
+
+    @Test
+    fun `late handle for retired occurrence is rejected instead of becoming pending`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val retiredA = remoteEntry("retired-a")
+        val activeB = remoteEntry("active-b")
+        registry.reconcile(listOf(retiredA))
+        registry.reconcile(listOf(activeB))
+
+        val lateA = RecordingHandle(retiredA.occurrenceId, generation = 0L)
+        registry.register(lateA)
+
+        assertTrue(lateA.invalidated)
+        assertEquals(0, registry.activeHandleCount())
+        assertFalse(registry.materialize(retiredA.occurrenceId, playable("late-a")))
+    }
+
+    @Test
+    fun `pending occurrence excluded by reconcile is invalidated and cannot become pending again`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val abandoned = remoteEntry("abandoned")
+        val pending = RecordingHandle(abandoned.occurrenceId, generation = 0L)
+        registry.register(pending)
+
+        assertFalse(pending.invalidated)
+        registry.reconcile(listOf(remoteEntry("different")))
+
+        assertTrue(pending.invalidated)
+        assertFalse(registry.materialize(abandoned.occurrenceId, playable("late")))
+        val retry = RecordingHandle(abandoned.occurrenceId, generation = 0L)
+        registry.register(retry)
+        assertTrue(retry.invalidated)
+    }
+
+    @Test
+    fun `inactive noninitial generation is rejected and active generation must match exactly`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val entry = remoteEntry("generation-fence")
+        val inactiveGenerationThree = RecordingHandle(entry.occurrenceId, generation = 3L)
+        registry.register(inactiveGenerationThree)
+        assertTrue(inactiveGenerationThree.invalidated)
+
+        registry.reconcile(listOf(entry))
+        assertEquals(0L, registry.resetGeneration(entry.occurrenceId, 4L))
+        val staleGenerationThree = RecordingHandle(entry.occurrenceId, generation = 3L)
+        registry.register(staleGenerationThree)
+        val currentGenerationFour = RecordingHandle(entry.occurrenceId, generation = 4L)
+        registry.register(currentGenerationFour)
+
+        assertTrue(staleGenerationThree.invalidated)
+        assertFalse(currentGenerationFour.invalidated)
+        val source = playable("generation-four")
+        assertTrue(registry.materialize(entry.occurrenceId, 4L, source))
+        assertEquals(listOf(source), currentGenerationFour.sources)
+    }
+
+    @Test
+    fun `unregister of replaced pending handle cannot remove newer pending handle`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val entry = remoteEntry("pending-replacement")
+        val old = RecordingHandle(entry.occurrenceId)
+        val newer = RecordingHandle(entry.occurrenceId)
+        registry.register(old)
+        registry.register(newer)
+
+        assertTrue(old.invalidated)
+        registry.unregister(old)
+        registry.reconcile(listOf(entry))
+        val source = playable("newer-pending")
+
+        assertTrue(registry.materialize(entry.occurrenceId, source))
+        assertEquals(listOf(source), newer.sources)
+        assertEquals(1, registry.activeHandleCount())
+    }
+
+    @Test
+    fun `rapid A to B to C cannot cross wire abandoned occurrences`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val entryA = remoteEntry("rapid-a")
+        val entryB = remoteEntry("rapid-b")
+        val entryC = remoteEntry("rapid-c")
+        registry.reconcile(listOf(entryA))
+        val handleA = RecordingHandle(entryA.occurrenceId)
+        registry.register(handleA)
+
+        registry.reconcile(emptyList())
+        val handleB = RecordingHandle(entryB.occurrenceId)
+        registry.register(handleB)
+        registry.reconcile(listOf(entryC))
+        val handleC = RecordingHandle(entryC.occurrenceId)
+        registry.register(handleC)
+
+        assertTrue(handleA.invalidated)
+        assertTrue(handleB.invalidated)
+        assertFalse(registry.materialize(entryA.occurrenceId, playable("late-a")))
+        assertFalse(registry.materialize(entryB.occurrenceId, playable("late-b")))
+        val sourceC = playable("current-c")
+        assertTrue(registry.materialize(entryC.occurrenceId, sourceC))
+        assertEquals(listOf(sourceC), handleC.sources)
+
+        val lateA = RecordingHandle(entryA.occurrenceId)
+        val lateB = RecordingHandle(entryB.occurrenceId)
+        registry.register(lateA)
+        registry.register(lateB)
+        assertTrue(lateA.invalidated)
+        assertTrue(lateB.invalidated)
+    }
+
+    @Test
+    fun `registry release invalidates pending handle and rejects later resurrection`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val entry = remoteEntry("pending-release")
+        val pending = RecordingHandle(entry.occurrenceId)
+        registry.register(pending)
+
+        registry.release()
+
+        assertTrue(pending.invalidated)
+        val afterRelease = RecordingHandle(entry.occurrenceId)
+        registry.register(afterRelease)
+        registry.reconcile(listOf(entry))
+        assertTrue(afterRelease.invalidated)
+        assertFalse(registry.materialize(entry.occurrenceId, playable("after-release")))
+        assertEquals(0, registry.activeHandleCount())
+        assertEquals(0, registry.acceptedDeliveryCount())
+    }
+
+    @Test
+    fun `duplicate same generation delivery does not materialize handle twice`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val entry = remoteEntry("idempotent")
+        val handle = RecordingHandle(entry.occurrenceId)
+        val source = playable("same")
+        registry.reconcile(listOf(entry))
+        registry.register(handle)
+
+        assertTrue(registry.materialize(entry.occurrenceId, 0L, source))
+        assertTrue(registry.materialize(entry.occurrenceId, 0L, source))
+
+        assertEquals(listOf(source), handle.sources)
+        assertEquals(1, registry.acceptedDeliveryCount())
+    }
+
+    @Test
     fun `accepted result before source registration remains sticky and replays to replacement handle`() {
         val registry = DeferredRemoteMediaSourceRegistry()
         val entry = remoteEntry("occurrence-a")

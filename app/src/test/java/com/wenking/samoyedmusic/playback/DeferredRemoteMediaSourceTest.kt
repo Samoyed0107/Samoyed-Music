@@ -52,6 +52,36 @@ import org.robolectric.shadows.ShadowLooper
 @Config(sdk = [35])
 class DeferredRemoteMediaSourceTest {
     @Test
+    fun `prepare before occurrence activation promotes pending source and materializes after reconcile`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val delegate = RecordingFactory()
+        val entry = remoteEntry("prepare-before-reconcile")
+        val source = deferredSource(entry.occurrenceId.value, delegate, registry)
+        val caller = RecordingCaller()
+        try {
+            source.prepareSource(caller, null, PlayerId.UNSET)
+
+            assertFalse(source.isAttached)
+            assertEquals(0, registry.activeHandleCount())
+            assertFalse(registry.materialize(entry.occurrenceId, playable("too-early")))
+
+            registry.reconcile(listOf(entry))
+            assertTrue(registry.materialize(entry.occurrenceId, playable("promoted")))
+            idleActiveLoopers()
+
+            assertTrue(source.isAttached)
+            assertTrue(registry.isAttached(entry.occurrenceId))
+            assertEquals(1, delegate.items.size)
+            assertEquals(
+                "https://example.test/promoted.mp3",
+                delegate.items.single().localConfiguration?.uri.toString(),
+            )
+        } finally {
+            source.releaseSource(caller)
+        }
+    }
+
+    @Test
     fun `real deferred source attachment drives registry and media3 attached diagnostic`() = runBlocking {
         val repository = ControlledRepository()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
