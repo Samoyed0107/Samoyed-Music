@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthTransport
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouStandardSecureSessionValidator
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouTrackerAuthenticatedPolicy
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KUGOU_TRACKER_AUTHORIZATION_ENDPOINT
@@ -770,6 +771,90 @@ class AuthDomainContractTest {
         assertEquals(identity, available.context.accountIdentity)
         assertTrue(runtime.isCurrent(available.context))
         assertSame(available.context, runtime.authenticatedRequestContext)
+    }
+
+    @Test
+    fun productionRuntime_restoreWithSuccessfulProfileMissingUserid_publishesPersistedIdentityAndUsableFreshContext() = runTest {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "42")
+        val credential = AccountCredentialEnvelope(identity, token = "durable-token", credentialVersion = 7)
+        val store = MemoryCredentialStore(credential)
+        val profileResponse = CompletableDeferred<AuthenticatedResponse>()
+        var registerDeviceCalls = 0
+        var profileReadCalls = 0
+        var downstreamCalls = 0
+        val gateway = object : FakeGatewayBase() {
+            override suspend fun registerDevice(
+                device: InstallDeviceIdentity,
+                credential: AccountCredentialEnvelope?,
+            ): AuthGatewayResult<DeviceRegistrationResult> {
+                registerDeviceCalls += 1
+                return AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unexpected registration"))
+            }
+
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+                if (request.endpoint == "/v3/get_my_info") {
+                    profileReadCalls += 1
+                    profileResponse.await()
+                } else {
+                    downstreamCalls += 1
+                    AuthenticatedResponse(200, "context-usable")
+                }
+            }
+        }
+        val controller = productionController(
+            credentials = store,
+            gateway = gateway,
+            secureSessionValidator = KugouStandardSecureSessionValidator(gateway),
+        )
+        val generationBeforeRestore = controller.sessionGeneration
+        val runtime = ProductionAuthRuntime(controller = controller, scope = this)
+
+        assertEquals(ProductionAuthState.Restoring(identity), runtime.state.value)
+        runCurrent()
+        assertEquals(ProductionAuthState.Validating(identity), controller.state)
+        assertEquals(ProductionAuthState.Restoring(identity), runtime.state.value)
+        assertEquals(0, registerDeviceCalls)
+        assertEquals(1, profileReadCalls)
+
+        profileResponse.complete(
+            AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"nickname":"Samoyed"}}"""),
+        )
+        advanceUntilIdle()
+
+        val loggedIn = runtime.state.value as ProductionAuthState.LoggedIn
+        val context = loggedIn.context
+        assertEquals(credential, store.load())
+        assertEquals(identity, context.accountIdentity)
+        assertTrue(context.sessionGeneration != generationBeforeRestore)
+        assertSame(context, runtime.authenticatedRequestContext)
+        assertTrue(runtime.isCurrent(context))
+
+        val usableResponse = context.executor.execute(
+            AuthenticatedRequest(
+                purpose = AuthenticatedRequestPurpose("post-restore-usability"),
+                endpoint = "https://example.invalid/post-restore-usability",
+            ),
+        )
+        assertEquals(200, usableResponse.statusCode)
+        assertEquals("context-usable", usableResponse.body)
+        assertEquals(1, downstreamCalls)
+
+        runtime.logout()
+
+        assertSame(ProductionAuthState.LoggedOut, runtime.state.value)
+        assertNull(store.load())
+        assertFalse(runtime.isCurrent(context))
+        val staleResponse = context.executor.execute(
+            AuthenticatedRequest(
+                purpose = AuthenticatedRequestPurpose("post-logout-stale-context"),
+                endpoint = "https://example.invalid/post-logout-stale-context",
+            ),
+        )
+        assertEquals(AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS, staleResponse.statusCode)
+        assertEquals(1, downstreamCalls)
     }
 
     @Test

@@ -91,11 +91,33 @@ class KugouStandardSecureSessionValidatorTest {
     }
 
     @Test
-    fun successfulBodyWithoutReturnedUserid_isInvalidResponseNotValidationSuccess() = runTest {
-        assertFailure(
+    fun successfulBodyWithoutReturnedUserid_validatesOriginalCredential() = runTest {
+        assertSuccess(
             AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"nickname":"missing-id"}}"""),
-            AuthFailure.InvalidResponse,
         )
+    }
+
+    @Test
+    fun successfulBodyWithExplicitNullUserid_validatesOriginalCredential() = runTest {
+        assertSuccess(
+            AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":null,"nickname":"null-id"}}"""),
+        )
+    }
+
+    @Test
+    fun numericallyEquivalentProviderUserid_validatesOriginalCredential() = runTest {
+        val equivalentCredential = credential.copy(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "10042"),
+        )
+        val gateway = ValidatorGateway(
+            AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":"00010042"}}"""),
+        )
+
+        val result = KugouStandardSecureSessionValidator(gateway).validate(equivalentCredential, device)
+
+        assertEquals(AuthGatewayResult.Success(equivalentCredential), result)
+        assertSame(equivalentCredential, (result as AuthGatewayResult.Success<*>).value)
+        assertSame(equivalentCredential, gateway.executorCredential)
     }
 
     @Test
@@ -108,6 +130,21 @@ class KugouStandardSecureSessionValidatorTest {
             AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":{},"nickname":"Samoyed"}}"""),
             AuthFailure.InvalidResponse,
         )
+        assertFailure(
+            AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":1.5}}"""),
+            AuthFailure.InvalidResponse,
+        )
+        assertFailure(
+            AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":true}}"""),
+            AuthFailure.InvalidResponse,
+        )
+    }
+
+    @Test
+    fun malformedSuccessEnvelope_isInvalidResponse() = runTest {
+        assertFailure(AuthenticatedResponse(200, "not-json"), AuthFailure.InvalidResponse)
+        assertFailure(AuthenticatedResponse(200, """{"status":1,"error_code":0}"""), AuthFailure.InvalidResponse)
+        assertFailure(AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":[]}"""), AuthFailure.InvalidResponse)
     }
 
     @Test
@@ -116,6 +153,16 @@ class KugouStandardSecureSessionValidatorTest {
             AuthenticatedResponse(200, """{"status":0,"error_code":10001,"error_msg":"ordinary failure"}"""),
             AuthFailure.ProviderFailure(10001, "ordinary failure"),
         )
+    }
+
+    private suspend fun assertSuccess(response: AuthenticatedResponse) {
+        val gateway = ValidatorGateway(response)
+        val result = KugouStandardSecureSessionValidator(gateway).validate(credential, device)
+
+        assertEquals(AuthGatewayResult.Success(credential), result)
+        assertSame(credential, (result as AuthGatewayResult.Success<*>).value)
+        assertSame(credential, gateway.executorCredential)
+        assertEquals(device, gateway.executorDevice)
     }
 
     private suspend fun assertFailure(response: AuthenticatedResponse, expected: AuthFailure) {

@@ -31,14 +31,7 @@ internal class KugouStandardSecureSessionValidator(
         }
 
         return when (val profile = KugouProfileProtocol.parse(response, credential.accountIdentity)) {
-            is ProfileResult.Success -> {
-                if (profile.snapshot.providerReturnedUserId == null) {
-                    AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
-                } else {
-                    AuthGatewayResult.Success(credential)
-                }
-            }
-
+            is ProfileResult.Success -> AuthGatewayResult.Success(credential)
             is ProfileResult.Failure -> AuthGatewayResult.Failure(profile.error.toAuthFailure())
         }
     }
