@@ -305,6 +305,39 @@ class KugouRemotePlaybackSourceRepositoryTest {
     }
 
     @Test
+    fun payType1VipEvidence_routesExactlyOnceToAuthenticatedSourceAndForwardsIdentity() = runBlocking {
+        var anonymousCalls = 0
+        var authenticatedCalls = 0
+        val request = request(AudioQuality.HighQuality)
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(
+                    KugouPrivilegeEvidence(
+                        playbackAccess = mapPlaybackAccess(status = 0, privilege = 10, failProcess = 12, payType = 1),
+                        qualityHashes = emptyMap(),
+                    ),
+                )
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                anonymousCalls += 1
+                RemoteDataResult.Success(source())
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { albumAudioId, albumId, fileHash, requestedQuality ->
+                authenticatedCalls += 1
+                assertEquals(request.albumAudioId, albumAudioId)
+                assertEquals(request.albumId, albumId)
+                assertEquals(request.fileHash, fileHash)
+                assertEquals(request.requestedQuality, requestedQuality)
+                KugouAuthenticatedTrackerDataResult.Success(source())
+            },
+        )
+
+        assertTrue(repository.resolve(request) is RemotePlaybackSourceResult.Success)
+        assertEquals(1, authenticatedCalls)
+        assertEquals(0, anonymousCalls)
+    }
+
+    @Test
     fun knownRestrictedPlaybackWithoutAlbumAudioIdFailsClosedBeforeAuthenticatedTracker() = runBlocking {
         var authenticatedCalls = 0
         val repository = KugouRemotePlaybackSourceRepository(

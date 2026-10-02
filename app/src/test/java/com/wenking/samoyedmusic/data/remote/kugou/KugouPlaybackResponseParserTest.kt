@@ -30,7 +30,7 @@ class KugouPlaybackResponseParserTest {
     }
 
     @Test
-    fun privilege_vipTupleMapsVipRequired() {
+    fun privilege_payType3VipTupleMapsVipRequired() {
         val result = privilegeParser.parse(
             privilegeFixture(status = 0, privilege = 10, failProcess = 12, payType = 3),
         ) as RemoteDataResult.Success<KugouPrivilegeEvidence>
@@ -39,16 +39,29 @@ class KugouPlaybackResponseParserTest {
     }
 
     @Test
-    fun privilege_unknownAndContradictoryTuplesRemainUnresolved() {
-        val unknown = privilegeParser.parse(
-            privilegeFixture(status = 7, privilege = 7, failProcess = 7, payType = 7),
-        ) as RemoteDataResult.Success<KugouPrivilegeEvidence>
-        val contradictory = privilegeParser.parse(
-            privilegeFixture(status = 1, privilege = 10, failProcess = 0, payType = 3),
+    fun privilege_payType1VipTupleMapsVipRequired() {
+        val result = privilegeParser.parse(
+            privilegeFixture(status = 0, privilege = 10, failProcess = 12, payType = 1),
         ) as RemoteDataResult.Success<KugouPrivilegeEvidence>
 
-        assertTrue(unknown.value.playbackAccess is PlaybackAccess.Unresolved)
-        assertTrue(contradictory.value.playbackAccess is PlaybackAccess.Unresolved)
+        assertTrue(result.value.playbackAccess is PlaybackAccess.VipRequired)
+    }
+
+    @Test
+    fun privilege_unapprovedAndContradictoryTuplesRemainUnresolved() {
+        val tuples = listOf(
+            privilegeFixture(status = 7, privilege = 7, failProcess = 7, payType = 7),
+            privilegeFixture(status = 1, privilege = 10, failProcess = 0, payType = 3),
+            privilegeFixture(status = 1, privilege = 10, failProcess = 12, payType = 1),
+            privilegeFixture(status = 0, privilege = 0, failProcess = 12, payType = 1),
+            privilegeFixture(status = 0, privilege = 10, failProcess = 0, payType = 1),
+            privilegeFixture(status = 0, privilege = 10, failProcess = 12, payType = 4),
+        )
+
+        tuples.forEach { fixture ->
+            val result = privilegeParser.parse(fixture) as RemoteDataResult.Success<KugouPrivilegeEvidence>
+            assertTrue(result.value.playbackAccess is PlaybackAccess.Unresolved)
+        }
     }
 
     @Test

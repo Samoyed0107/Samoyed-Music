@@ -115,7 +115,7 @@ internal fun mapPlaybackAccess(
     payType: Int?,
 ): PlaybackAccess = when {
     status == 1 && privilege == 0 && failProcess == 0 && payType == 0 -> PlaybackAccess.Free
-    status == 0 && privilege == 10 && failProcess == 12 && payType == 3 -> PlaybackAccess.VipRequired
+    status == 0 && privilege == 10 && failProcess == 12 && (payType == 1 || payType == 3) -> PlaybackAccess.VipRequired
     else -> PlaybackAccess.Unresolved
 }
 
