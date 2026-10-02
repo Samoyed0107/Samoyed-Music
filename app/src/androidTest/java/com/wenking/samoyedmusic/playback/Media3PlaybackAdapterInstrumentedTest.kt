@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -75,6 +76,7 @@ class Media3PlaybackAdapterInstrumentedTest {
         val original = PlaybackEngineSnapshot(
             queueEntries = listOf(entry),
             currentQueueIndex = 0,
+            favoriteWriteMetadata = favoriteMetadata(),
             playbackMode = PlaybackMode.Shuffle,
             phase = PlaybackPhase.Error,
             error = PlaybackError.SourceUnavailable("not ready"),
@@ -86,8 +88,36 @@ class Media3PlaybackAdapterInstrumentedTest {
 
         assertEquals(entry, decoded?.queueEntries?.single())
         assertEquals(entry.occurrenceId, decoded?.currentOccurrenceId)
+        assertEquals(favoriteMetadata(), decoded?.favoriteWriteMetadata)
         assertEquals(PlaybackMode.Shuffle, decoded?.playbackMode)
         assertTrue(decoded?.error is PlaybackError.SourceUnavailable)
+    }
+
+    @Test
+    fun favoriteWriteMetadataFailsClosedWhenTupleIsIncompleteOrOccurrenceBindingIsWrong() {
+        val entry = entry("occurrence-1")
+        val original = PlaybackEngineSnapshot(
+            queueEntries = listOf(entry),
+            currentQueueIndex = 0,
+            favoriteWriteMetadata = favoriteMetadata(),
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+        )
+
+        listOf(
+            "favorite_hash",
+            "favorite_timelen_ms",
+            "favorite_size_bytes",
+            "favorite_bitrate",
+        ).forEach { key ->
+            val incomplete = PlaybackSessionBundleCodec.encodeSnapshot(original).apply { remove(key) }
+            assertNull(PlaybackSessionBundleCodec.decodeSnapshot(incomplete))
+        }
+
+        val wrongOccurrence = PlaybackSessionBundleCodec.encodeSnapshot(original).apply {
+            putString("favorite_occurrence_id", "different-occurrence")
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeSnapshot(wrongOccurrence))
     }
 
     @Test
@@ -135,5 +165,12 @@ class Media3PlaybackAdapterInstrumentedTest {
         ),
         source = PlaybackQueueSource.RemoteCatalog,
         sourceContext = PlaybackSourceContext.DeterministicDemo("stage2/sample.mp3"),
+    )
+
+    private fun favoriteMetadata() = RemoteFavoriteWriteMetadata(
+        providerHash = "provider-hash",
+        timelenMs = 60_000L,
+        sizeBytes = 1_234_567L,
+        providerBitrate = 320_000,
     )
 }

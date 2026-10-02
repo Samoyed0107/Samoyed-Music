@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
@@ -93,6 +94,84 @@ class AccountProductionWriteCapabilitiesTest {
                 canonicalSong = songRef,
                 writeSongEvidence = accountWriteSongEvidence(existing, song.id),
             ),
+        )
+    }
+
+    @Test
+    fun currentResolvedPlaybackTupleIsPrimaryFavoriteAddEvidenceBeforeMembershipFallback() {
+        val favorites = playlist("favorites", AccountPlaylistRelationship.Saved, AccountPlaylistSystemKind.Favorites)
+        val owned = playlist("owned", AccountPlaylistRelationship.Owned)
+        val fallbackMetadata = metadata.copy(providerHash = "fallback-hash")
+        val content = content(
+            playlists = listOf(favorites, owned),
+            favorites = favorites,
+            memberships = mapOf(
+                "favorites" to AccountPlaylistMembershipState.Empty,
+                "owned" to AccountPlaylistMembershipState.Content(
+                    trackSnapshot("owned", listOf(trackPresentation(songRef, song, fallbackMetadata))),
+                ),
+            ),
+        )
+        val resolved = accountResolvedPlaybackWriteSongEvidence(
+            song = song,
+            metadata = RemoteFavoriteWriteMetadata(
+                providerHash = "resolved-hash",
+                timelenMs = 210_000L,
+                sizeBytes = 999_999L,
+                providerBitrate = 128_000,
+            ),
+        )
+        val fallback = accountWriteSongEvidence(content, song.id)
+
+        assertEquals("resolved-hash", resolved?.providerHash)
+        assertEquals(
+            AccountFavoriteWriteAction.Favorite(resolved!!),
+            accountFavoriteWriteAction(
+                authenticated = true,
+                writePending = false,
+                favoritesMembership = content.membership("favorites"),
+                canonicalSong = songRef,
+                writeSongEvidence = fallback,
+                currentPlaybackWriteSongEvidence = resolved,
+            ),
+        )
+    }
+
+    @Test
+    fun currentResolvedPlaybackEvidenceFailsClosedWithoutCanonicalSongOrTuple() {
+        assertNull(accountResolvedPlaybackWriteSongEvidence(song, metadata = null))
+        assertNull(
+            accountResolvedPlaybackWriteSongEvidence(
+                song = song.copy(id = "local-song"),
+                metadata = RemoteFavoriteWriteMetadata("resolved-hash", 210_000L, 999_999L, 128_000),
+            ),
+        )
+        assertNull(
+            accountResolvedPlaybackWriteSongEvidence(
+                song = song.copy(title = "   "),
+                metadata = RemoteFavoriteWriteMetadata("resolved-hash", 210_000L, 999_999L, 128_000),
+            ),
+        )
+    }
+
+    @Test
+    fun favoriteRemoveIgnoresAddTupleAndPendingOrLoggedOutStillBlocksMutation() {
+        val present = AccountPlaylistMembershipPresentationState.Content(
+            trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata))),
+        )
+        val resolved = AccountWriteSong(songRef, "resolved-hash", song.title, 210_000L, 999_999L, 128_000)
+
+        assertEquals(
+            AccountFavoriteWriteAction.Unfavorite(songRef),
+            accountFavoriteWriteAction(true, false, present, songRef, null, resolved),
+        )
+        assertEquals(
+            AccountFavoriteWriteAction.Unavailable,
+            accountFavoriteWriteAction(false, false, AccountPlaylistMembershipPresentationState.Empty, songRef, null, resolved),
+        )
+        assertEquals(
+            AccountFavoriteWriteAction.Unavailable,
+            accountFavoriteWriteAction(true, true, AccountPlaylistMembershipPresentationState.Empty, songRef, null, resolved),
         )
     }
 

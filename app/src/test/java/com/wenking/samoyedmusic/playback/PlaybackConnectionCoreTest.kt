@@ -2,8 +2,15 @@ package com.wenking.samoyedmusic.playback
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -133,6 +140,61 @@ class PlaybackConnectionCoreTest {
         )
 
         assertEquals(AudioQuality.HiRes, projected.currentPlaybackQuality)
+    }
+
+    @Test
+    fun `current remote occurrence projects favorite metadata and transition clears stale authority`() {
+        val first = remoteEntry("favorite-first", "same-native")
+        val second = remoteEntry("favorite-second", "same-native")
+        val metadata = favoriteMetadata("first")
+        val firstStructural = PlaybackStructuralSnapshot(
+            queueEntries = listOf(first, second),
+            currentQueueIndex = 0,
+            currentOccurrenceId = first.occurrenceId,
+            favoriteWriteMetadata = metadata,
+            playbackMode = PlaybackMode.Sequential,
+            phase = PlaybackPhase.Ready,
+            error = null,
+        )
+        val firstState = mergePlaybackControllerState(firstStructural, timing(), emptyPlaybackControllerState())
+        assertEquals(metadata, firstState.currentFavoriteWriteMetadata)
+
+        val transitioned = mergePlaybackControllerState(
+            structural = firstStructural.copy(
+                currentQueueIndex = 1,
+                currentOccurrenceId = second.occurrenceId,
+                favoriteWriteMetadata = null,
+            ),
+            timing = timing(),
+            previous = firstState,
+        )
+        assertEquals(second.occurrenceId, transitioned.currentOccurrence?.occurrenceId)
+        assertNull(transitioned.currentFavoriteWriteMetadata)
+    }
+
+    @Test
+    fun `local occurrence never accepts remote favorite write metadata`() {
+        val local = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("local-favorite"),
+            song = song,
+            source = PlaybackQueueSource.LocalLibrary,
+            sourceContext = PlaybackSourceContext.LocalMediaLocation("content://media/audio/local-favorite"),
+        )
+        val projected = mergePlaybackControllerState(
+            structural = PlaybackStructuralSnapshot(
+                queueEntries = listOf(local),
+                currentQueueIndex = 0,
+                currentOccurrenceId = local.occurrenceId,
+                favoriteWriteMetadata = favoriteMetadata("invalid-local"),
+                playbackMode = PlaybackMode.Sequential,
+                phase = PlaybackPhase.Ready,
+                error = null,
+            ),
+            timing = timing(),
+            previous = emptyPlaybackControllerState(),
+        )
+
+        assertNull(projected.currentFavoriteWriteMetadata)
     }
 
     @Test
@@ -642,6 +704,33 @@ class PlaybackConnectionCoreTest {
         phase = phase,
         hasPrevious = true,
         hasNext = false,
+    )
+
+    private fun remoteEntry(occurrence: String, nativeId: String): PlaybackQueueEntry {
+        val ref = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, nativeId)
+        return PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId(occurrence),
+            song = Song(
+                id = ref.canonicalId(),
+                hash = "hash-$nativeId",
+                title = nativeId,
+                artist = "Samoyed",
+                album = null,
+                artworkUrl = null,
+                durationMs = 60_000L,
+                quality = AudioQuality.Standard,
+                playbackAccess = PlaybackAccess.Unresolved,
+            ),
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+    }
+
+    private fun favoriteMetadata(tag: String) = RemoteFavoriteWriteMetadata(
+        providerHash = "hash-$tag",
+        timelenMs = 60_000L,
+        sizeBytes = 1_000_000L,
+        providerBitrate = 128_000,
     )
 
     private class RecordingCommandSurface(

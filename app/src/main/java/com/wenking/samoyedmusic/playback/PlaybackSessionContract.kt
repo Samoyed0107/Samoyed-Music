@@ -12,10 +12,11 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 internal object PlaybackSessionContract {
-    const val SCHEMA_VERSION = 2
+    const val SCHEMA_VERSION = 3
     private const val PREFIX = "com.wenking.samoyedmusic.playback.v1."
 
     const val PLAY_QUEUE = PREFIX + "PLAY_QUEUE"
@@ -207,6 +208,7 @@ internal data class PlaybackStructuralSnapshot(
     val currentQueueIndex: Int,
     val currentOccurrenceId: PlaybackQueueEntryId?,
     val resolvedPlaybackQuality: AudioQuality? = null,
+    val favoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
     val qualitySwitchAvailable: Boolean = false,
     val playbackMode: PlaybackMode,
     val phase: PlaybackPhase,
@@ -223,6 +225,11 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_MODE = "mode"
     private const val KEY_CURRENT_INDEX = "current_index"
     private const val KEY_RESOLVED_PLAYBACK_QUALITY = "resolved_playback_quality"
+    private const val KEY_FAVORITE_OCCURRENCE_ID = "favorite_occurrence_id"
+    private const val KEY_FAVORITE_HASH = "favorite_hash"
+    private const val KEY_FAVORITE_TIMELEN_MS = "favorite_timelen_ms"
+    private const val KEY_FAVORITE_SIZE_BYTES = "favorite_size_bytes"
+    private const val KEY_FAVORITE_BITRATE = "favorite_bitrate"
     private const val KEY_QUALITY_SWITCH_AVAILABLE = "quality_switch_available"
     private const val KEY_REQUESTED_QUALITY = "requested_quality"
     private const val KEY_PHASE = "phase"
@@ -346,6 +353,16 @@ internal object PlaybackSessionBundleCodec {
         putInt(KEY_CURRENT_INDEX, snapshot.currentQueueIndex)
         putString(KEY_OCCURRENCE_ID, snapshot.currentOccurrence?.occurrenceId?.value)
         snapshot.resolvedPlaybackQuality?.let { putString(KEY_RESOLVED_PLAYBACK_QUALITY, it.name) }
+        snapshot.favoriteWriteMetadata?.let { metadata ->
+            val occurrenceId = requireNotNull(snapshot.currentOccurrence?.occurrenceId) {
+                "Favorite write metadata requires a current playback occurrence"
+            }
+            putString(KEY_FAVORITE_OCCURRENCE_ID, occurrenceId.value)
+            putString(KEY_FAVORITE_HASH, metadata.providerHash)
+            putLong(KEY_FAVORITE_TIMELEN_MS, metadata.timelenMs)
+            putLong(KEY_FAVORITE_SIZE_BYTES, metadata.sizeBytes)
+            putInt(KEY_FAVORITE_BITRATE, metadata.providerBitrate)
+        }
         putBoolean(KEY_QUALITY_SWITCH_AVAILABLE, snapshot.qualitySwitchAvailable)
         putString(KEY_MODE, snapshot.playbackMode.name)
         putString(KEY_PHASE, snapshot.phase.name)
@@ -368,6 +385,31 @@ internal object PlaybackSessionBundleCodec {
                 ?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
                 ?: return null
         } else null
+        val favoriteKeys = listOf(
+            KEY_FAVORITE_OCCURRENCE_ID,
+            KEY_FAVORITE_HASH,
+            KEY_FAVORITE_TIMELEN_MS,
+            KEY_FAVORITE_SIZE_BYTES,
+            KEY_FAVORITE_BITRATE,
+        )
+        val favoriteWriteMetadata = if (favoriteKeys.any(bundle::containsKey)) {
+            if (!favoriteKeys.all(bundle::containsKey)) return null
+            val favoriteOccurrenceId = bundle.getString(KEY_FAVORITE_OCCURRENCE_ID)
+                ?.takeIf(String::isNotBlank)
+                ?.let(::PlaybackQueueEntryId)
+                ?: return null
+            if (favoriteOccurrenceId != occurrence) return null
+            val providerHash = bundle.getString(KEY_FAVORITE_HASH)?.takeIf(String::isNotBlank) ?: return null
+            val timelenMs = bundle.getLong(KEY_FAVORITE_TIMELEN_MS, -1L).takeIf { it >= 0L } ?: return null
+            val sizeBytes = bundle.getLong(KEY_FAVORITE_SIZE_BYTES, -1L).takeIf { it > 0L } ?: return null
+            val providerBitrate = bundle.getInt(KEY_FAVORITE_BITRATE, -1).takeIf { it >= 0 } ?: return null
+            RemoteFavoriteWriteMetadata(
+                providerHash = providerHash,
+                timelenMs = timelenMs,
+                sizeBytes = sizeBytes,
+                providerBitrate = providerBitrate,
+            )
+        } else null
         val mode = bundle.getString(KEY_MODE)?.let { name -> PlaybackMode.entries.firstOrNull { it.name == name } }
             ?: return null
         val phase = bundle.getString(KEY_PHASE)?.let { name -> PlaybackPhase.entries.firstOrNull { it.name == name } }
@@ -377,6 +419,7 @@ internal object PlaybackSessionBundleCodec {
             currentQueueIndex = currentIndex,
             currentOccurrenceId = occurrence,
             resolvedPlaybackQuality = resolvedPlaybackQuality,
+            favoriteWriteMetadata = favoriteWriteMetadata,
             qualitySwitchAvailable = bundle.getBoolean(KEY_QUALITY_SWITCH_AVAILABLE, false),
             playbackMode = mode,
             phase = phase,

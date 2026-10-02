@@ -5,6 +5,7 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.util.UUID
 
@@ -214,6 +215,7 @@ data class PlayerUiState(
     val hasPrevious: Boolean,
     val hasNext: Boolean,
     val qualityInfo: PlaybackQualityInfo?,
+    val currentFavoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
     private val queueProjection: List<Song> = queueEntries.map(PlaybackQueueEntry::song),
 ) {
     init {

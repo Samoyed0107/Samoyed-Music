@@ -84,6 +84,45 @@ class KugouRemotePlaybackSourceRepositoryTest {
     }
 
     @Test
+    fun completeProviderWriteTupleSurvivesSuccessfulSourceProjection() = runBlocking {
+        val result = repository(
+            privilege = freePrivilege(mapOf(AudioQuality.Standard to BASE_HASH)),
+            source = source(
+                hash = BASE_HASH.uppercase(),
+                timeLength = 210_000L,
+                fileSize = 12_345_678L,
+                bitRate = 320_000,
+            ),
+        ).resolve(request()) as RemotePlaybackSourceResult.Success
+
+        assertEquals(BASE_HASH.uppercase(), result.source.favoriteWriteMetadata?.providerHash)
+        assertEquals(210_000L, result.source.favoriteWriteMetadata?.timelenMs)
+        assertEquals(12_345_678L, result.source.favoriteWriteMetadata?.sizeBytes)
+        assertEquals(320_000, result.source.favoriteWriteMetadata?.providerBitrate)
+    }
+
+    @Test
+    fun incompleteOrInvalidProviderWriteTupleNeverSynthesizesFavoriteMetadata() = runBlocking {
+        listOf(
+            source(hash = null),
+            source(hash = "   "),
+            source(timeLength = null),
+            source(timeLength = -1L),
+            source(fileSize = null),
+            source(fileSize = 0L),
+            source(bitRate = null),
+            source(bitRate = -1),
+        ).forEach { evidence ->
+            val result = repository(
+                privilege = freePrivilege(emptyMap()),
+                source = evidence,
+            ).resolve(request()) as RemotePlaybackSourceResult.Success
+
+            assertNull(result.source.favoriteWriteMetadata)
+        }
+    }
+
+    @Test
     fun requestedSqOrHiResFallbackTo128_doesNotEchoRequestedQuality() = runBlocking {
         listOf(AudioQuality.SuperQuality, AudioQuality.HiRes).forEach { requested ->
             val result = repository(
@@ -403,6 +442,8 @@ class KugouRemotePlaybackSourceRepositoryTest {
         extName: String? = "mp3",
         bitRate: Int? = 128_000,
         hash: String? = BASE_HASH,
+        timeLength: Long? = 60,
+        fileSize: Long? = 1_000_000,
     ) = KugouSourceEvidence(
         status = status,
         errcode = errcode,
@@ -411,9 +452,9 @@ class KugouRemotePlaybackSourceRepositoryTest {
         urls = urls,
         backupUrls = backupUrls,
         extName = extName,
-        timeLength = 60,
+        timeLength = timeLength,
         bitRate = bitRate,
-        fileSize = 1_000_000,
+        fileSize = fileSize,
         hash = hash,
         privilegeStatus = null,
         qualityMarker = null,

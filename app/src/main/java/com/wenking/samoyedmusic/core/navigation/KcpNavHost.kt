@@ -60,6 +60,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountRoutePlaylistWriteA
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.accountOwnedAddTargets
+import com.wenking.samoyedmusic.feature.account.write.accountResolvedPlaybackWriteSongEvidence
 import com.wenking.samoyedmusic.feature.account.write.accountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountWriteSongEvidence
@@ -302,12 +303,21 @@ fun KcpNavHost(
         val favoritesMembership = content.favorites?.let { favorites ->
             content.membership(favorites.routeRef.providerListId)
         }
+        val currentPlaybackWriteSongEvidence = playerState.currentSong
+            ?.takeIf { currentSong -> currentSong.id == song.id }
+            ?.let { currentSong ->
+                accountResolvedPlaybackWriteSongEvidence(
+                    song = currentSong,
+                    metadata = playerState.currentFavoriteWriteMetadata,
+                )
+            }
         return accountFavoriteWriteAction(
             authenticated = authenticatedAccountIdentity != null,
             writePending = accountWritePending,
             favoritesMembership = favoritesMembership,
             canonicalSong = canonicalSong,
             writeSongEvidence = accountWriteSongEvidence(content, song.id),
+            currentPlaybackWriteSongEvidence = currentPlaybackWriteSongEvidence,
         )
     }
     fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {

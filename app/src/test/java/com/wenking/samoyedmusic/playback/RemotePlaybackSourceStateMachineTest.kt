@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
@@ -240,6 +241,33 @@ class RemotePlaybackSourceStateMachineTest {
             assertTrue(harness.owner.stateFor(first.occurrenceId) is RemotePlaybackSourceState.Resolved)
             assertEquals(RemotePlaybackSourceState.Resolving(1L), harness.owner.stateFor(second.occurrenceId))
             assertEquals(2, harness.repository.calls.size)
+        }
+    }
+
+    @Test
+    fun `duplicate songs expose favorite metadata only for the exact current occurrence`() = runBlocking {
+        Harness().use { harness ->
+            val coordinator = coordinator(harness.owner)
+            val duplicate = remoteSong("same-native")
+            val first = remoteEntry("first-metadata", song = duplicate)
+            val second = remoteEntry("second-metadata", song = duplicate)
+            try {
+                assertTrue(coordinator.replaceQueue(listOf(first, second), 0, true))
+                harness.repository.calls[0].result.complete(success("first", writeTag = "first"))
+                yield()
+                assertEquals("hash-first", coordinator.snapshot.favoriteWriteMetadata?.providerHash)
+
+                val secondOccurrence = coordinator.snapshot.queueEntries[1].occurrenceId
+                assertTrue(coordinator.playOccurrence(secondOccurrence))
+                assertNull(coordinator.snapshot.favoriteWriteMetadata)
+
+                harness.repository.calls[1].result.complete(success("second", writeTag = "second"))
+                yield()
+                assertEquals(secondOccurrence, coordinator.snapshot.currentOccurrence?.occurrenceId)
+                assertEquals("hash-second", coordinator.snapshot.favoriteWriteMetadata?.providerHash)
+            } finally {
+                coordinator.release()
+            }
         }
     }
 
@@ -797,10 +825,18 @@ class RemotePlaybackSourceStateMachineTest {
         playbackAccess = PlaybackAccess.Free,
     )
 
-    private fun success(tag: String) = RemotePlaybackSourceResult.Success(playable(tag))
+    private fun success(tag: String, writeTag: String? = null) = RemotePlaybackSourceResult.Success(playable(tag, writeTag))
 
-    private fun playable(tag: String) = RemotePlayableSource(
+    private fun playable(tag: String, writeTag: String? = null) = RemotePlayableSource(
         uri = "https://example.test/$tag.mp3",
         resolvedQuality = AudioQuality.Standard,
+        favoriteWriteMetadata = writeTag?.let(::favoriteMetadata),
+    )
+
+    private fun favoriteMetadata(tag: String) = RemoteFavoriteWriteMetadata(
+        providerHash = "hash-$tag",
+        timelenMs = 60_000L,
+        sizeBytes = 1_000_000L,
+        providerBitrate = 128_000,
     )
 }

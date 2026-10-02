@@ -16,7 +16,22 @@ data class RemotePlaybackSourceRequest(
 data class RemotePlayableSource(
     val uri: String,
     val resolvedQuality: AudioQuality?,
+    val favoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
 )
+
+data class RemoteFavoriteWriteMetadata(
+    val providerHash: String,
+    val timelenMs: Long,
+    val sizeBytes: Long,
+    val providerBitrate: Int,
+) {
+    init {
+        require(providerHash.isNotBlank())
+        require(timelenMs >= 0L)
+        require(sizeBytes > 0L)
+        require(providerBitrate >= 0)
+    }
+}
 
 sealed interface RemotePlaybackSourceFailure {
     data class Transport(val error: RemoteDataError) : RemotePlaybackSourceFailure

@@ -1,6 +1,10 @@
 package com.wenking.samoyedmusic.feature.account.write
 
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
@@ -85,24 +89,51 @@ fun accountWriteSongEvidence(
     return evidence.singleOrNull()
 }
 
+fun accountResolvedPlaybackWriteSongEvidence(
+    song: Song?,
+    metadata: RemoteFavoriteWriteMetadata?,
+): AccountWriteSong? {
+    val currentSong = song ?: return null
+    val canonicalSong = RemoteCatalogRef.parseCanonicalId(currentSong.id)
+        ?.takeIf { ref ->
+            ref.provider == RemoteCatalogProvider.Kugou &&
+                ref.entityKind == RemoteCatalogEntityKind.Song
+        }
+        ?: return null
+    val resolved = metadata ?: return null
+    val name = currentSong.title.takeIf(String::isNotBlank) ?: return null
+    return AccountWriteSong(
+        canonicalSong = canonicalSong,
+        providerHash = resolved.providerHash,
+        name = name,
+        timelenMs = resolved.timelenMs,
+        sizeBytes = resolved.sizeBytes,
+        providerBitrate = resolved.providerBitrate,
+    )
+}
+
 fun accountFavoriteWriteAction(
     authenticated: Boolean,
     writePending: Boolean,
     favoritesMembership: AccountPlaylistMembershipPresentationState?,
     canonicalSong: RemoteCatalogRef,
     writeSongEvidence: AccountWriteSong?,
+    currentPlaybackWriteSongEvidence: AccountWriteSong? = null,
 ): AccountFavoriteWriteAction {
     if (!authenticated || writePending) return AccountFavoriteWriteAction.Unavailable
+    val addEvidence = currentPlaybackWriteSongEvidence
+        ?.takeIf { it.canonicalSong == canonicalSong }
+        ?: writeSongEvidence?.takeIf { it.canonicalSong == canonicalSong }
     return when (favoritesMembership) {
         AccountPlaylistMembershipPresentationState.Empty ->
-            writeSongEvidence?.let(AccountFavoriteWriteAction::Favorite)
+            addEvidence?.let(AccountFavoriteWriteAction::Favorite)
                 ?: AccountFavoriteWriteAction.Unavailable
         is AccountPlaylistMembershipPresentationState.Content -> {
             val snapshot = favoritesMembership.snapshot
             if (!snapshot.hasCompleteMembershipTruth()) return AccountFavoriteWriteAction.Unavailable
             val matches = snapshot.items.filter { it.canonicalSong == canonicalSong }
             when (matches.size) {
-                0 -> writeSongEvidence?.let(AccountFavoriteWriteAction::Favorite)
+                0 -> addEvidence?.let(AccountFavoriteWriteAction::Favorite)
                     ?: AccountFavoriteWriteAction.Unavailable
                 1 -> AccountFavoriteWriteAction.Unfavorite(canonicalSong)
                 else -> AccountFavoriteWriteAction.Unavailable

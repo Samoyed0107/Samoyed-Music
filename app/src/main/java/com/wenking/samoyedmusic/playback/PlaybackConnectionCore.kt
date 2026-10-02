@@ -67,6 +67,12 @@ internal fun mergePlaybackControllerState(
                 PlaybackQualityInfo.forSong(entry.song)
             }
         },
+        currentFavoriteWriteMetadata = structural
+            ?.takeIf { snapshot ->
+                currentEntry?.requiresRemoteSourceResolution() == true &&
+                    snapshot.currentOccurrenceId == currentEntry.occurrenceId
+            }
+            ?.favoriteWriteMetadata,
     )
 }
 
@@ -83,6 +89,7 @@ internal fun emptyPlaybackControllerState(): PlayerUiState = PlayerUiState(
     hasPrevious = false,
     hasNext = false,
     qualityInfo = null,
+    currentFavoriteWriteMetadata = null,
 )
 
 internal fun isPlaybackConnectionOriginCurrent(

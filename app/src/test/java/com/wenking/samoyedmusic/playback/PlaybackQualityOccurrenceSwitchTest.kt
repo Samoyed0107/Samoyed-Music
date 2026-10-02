@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
@@ -247,6 +248,31 @@ class PlaybackQualityOccurrenceSwitchTest {
             yield()
             assertNull(harness.coordinator.snapshot.resolvedPlaybackQuality)
             assertEquals(AudioQuality.HighQuality, harness.stateMachine.overrideFor(occurrenceId)?.requestedQuality)
+        }
+    }
+
+    @Test
+    fun `quality generation fences old favorite metadata until a new source commits`() = runBlocking {
+        CoordinatorHarness().use { harness ->
+            assertTrue(harness.coordinator.replaceQueue(listOf(remoteEntry("write-seed", remoteSong("write-seed"))), 0, true))
+            val occurrenceId = checkNotNull(harness.coordinator.snapshot.currentOccurrence).occurrenceId
+            harness.repository.calls.single().result.complete(success("source-a", AudioQuality.Standard, writeTag = "a"))
+            yield()
+            assertEquals("hash-a", harness.coordinator.snapshot.favoriteWriteMetadata?.providerHash)
+
+            assertTrue(harness.coordinator.requestPlaybackQuality(occurrenceId, AudioQuality.HiRes))
+            assertNull(harness.coordinator.snapshot.favoriteWriteMetadata)
+            harness.repository.calls.last().result.complete(success("source-b", AudioQuality.HiRes, writeTag = "b"))
+            yield()
+            assertEquals("hash-b", harness.coordinator.snapshot.favoriteWriteMetadata?.providerHash)
+
+            assertTrue(harness.coordinator.requestPlaybackQuality(occurrenceId, AudioQuality.SuperQuality))
+            assertNull(harness.coordinator.snapshot.favoriteWriteMetadata)
+            harness.repository.calls.last().result.complete(
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing),
+            )
+            yield()
+            assertNull(harness.coordinator.snapshot.favoriteWriteMetadata)
         }
     }
 
@@ -554,7 +580,22 @@ class PlaybackQualityOccurrenceSwitchTest {
         playbackAccess = PlaybackAccess.Free,
     )
 
-    private fun success(suffix: String, quality: AudioQuality?) = RemotePlaybackSourceResult.Success(
-        RemotePlayableSource("https://example.test/$suffix.mp3", quality),
+    private fun success(
+        suffix: String,
+        quality: AudioQuality?,
+        writeTag: String? = null,
+    ) = RemotePlaybackSourceResult.Success(
+        RemotePlayableSource(
+            uri = "https://example.test/$suffix.mp3",
+            resolvedQuality = quality,
+            favoriteWriteMetadata = writeTag?.let {
+                RemoteFavoriteWriteMetadata(
+                    providerHash = "hash-$it",
+                    timelenMs = 60_000L,
+                    sizeBytes = 1_000_000L,
+                    providerBitrate = 128_000,
+                )
+            },
+        ),
     )
 }

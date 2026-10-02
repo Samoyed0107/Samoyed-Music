@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
@@ -176,9 +177,29 @@ internal class KugouRemotePlaybackSourceRepository(
             }
         }
         val resolvedQuality = resolveKugouQuality(source, privilege)
+        val favoriteWriteMetadata = source.toFavoriteWriteMetadataOrNull()
         emitFinal(source, PlaybackDiagnosticFailureClass.NONE, selectedUri = true)
-        return RemotePlaybackSourceResult.Success(RemotePlayableSource(uri, resolvedQuality))
+        return RemotePlaybackSourceResult.Success(
+            RemotePlayableSource(
+                uri = uri,
+                resolvedQuality = resolvedQuality,
+                favoriteWriteMetadata = favoriteWriteMetadata,
+            ),
+        )
     }
+}
+
+private fun KugouSourceEvidence.toFavoriteWriteMetadataOrNull(): RemoteFavoriteWriteMetadata? {
+    val providerHash = hash?.takeIf(String::isNotBlank) ?: return null
+    val timelenMs = timeLength?.takeIf { it >= 0L } ?: return null
+    val sizeBytes = fileSize?.takeIf { it > 0L } ?: return null
+    val providerBitrate = bitRate?.takeIf { it >= 0 } ?: return null
+    return RemoteFavoriteWriteMetadata(
+        providerHash = providerHash,
+        timelenMs = timelenMs,
+        sizeBytes = sizeBytes,
+        providerBitrate = providerBitrate,
+    )
 }
 
 internal fun resolveKugouQuality(

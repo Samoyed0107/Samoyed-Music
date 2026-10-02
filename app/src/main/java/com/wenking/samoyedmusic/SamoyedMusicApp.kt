@@ -78,6 +78,7 @@ import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.accountOwnedAddTargets
+import com.wenking.samoyedmusic.feature.account.write.accountResolvedPlaybackWriteSongEvidence
 import com.wenking.samoyedmusic.feature.account.write.accountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountWriteSongEvidence
@@ -480,12 +481,21 @@ fun SamoyedMusicApp(
         val currentFavoritesMembership = currentContent.favorites?.let { favorites ->
             currentContent.membership(favorites.routeRef.providerListId)
         }
+        val currentPlaybackWriteSongEvidence = playerState.currentSong
+            ?.takeIf { currentSong -> currentSong.id == song.id }
+            ?.let { currentSong ->
+                accountResolvedPlaybackWriteSongEvidence(
+                    song = currentSong,
+                    metadata = playerState.currentFavoriteWriteMetadata,
+                )
+            }
         val action = accountFavoriteWriteAction(
             authenticated = true,
             writePending = false,
             favoritesMembership = currentFavoritesMembership,
             canonicalSong = canonicalSong,
             writeSongEvidence = accountWriteSongEvidence(currentContent, song.id),
+            currentPlaybackWriteSongEvidence = currentPlaybackWriteSongEvidence,
         )
         when (action) {
             is AccountFavoriteWriteAction.Favorite -> accountWriteStateOwner.favoriteSong(current, action.song)

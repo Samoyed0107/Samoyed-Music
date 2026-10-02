@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttemptRegistry
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticMediaState
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
@@ -120,6 +121,7 @@ internal data class PlaybackEngineSnapshot(
     val queueEntries: List<PlaybackQueueEntry> = emptyList(),
     val currentQueueIndex: Int = -1,
     val resolvedPlaybackQuality: AudioQuality? = null,
+    val favoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
     val qualitySwitchAvailable: Boolean = false,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
@@ -882,6 +884,7 @@ internal class ServicePlaybackCoordinator(
         val currentId = currentOccurrenceId?.takeIf { index >= 0 }
         val remoteSourceState = currentId?.let { remoteSourceStateMachine?.stateFor(it) }
         val resolvedPlaybackQuality = (remoteSourceState as? RemotePlaybackSourceState.Resolved)?.source?.resolvedQuality
+        val favoriteWriteMetadata = currentId?.let { remoteSourceStateMachine?.favoriteWriteMetadataFor(it) }
         val remoteSourceError = remoteSourceState.remotePlaybackErrorOrNull()
         val effectiveError = stableError ?: remoteSourceError ?: engine.error
         val phase = when {
@@ -894,6 +897,7 @@ internal class ServicePlaybackCoordinator(
             queueEntries = queueEntries,
             currentQueueIndex = index,
             resolvedPlaybackQuality = resolvedPlaybackQuality,
+            favoriteWriteMetadata = favoriteWriteMetadata,
             qualitySwitchAvailable = currentId != null &&
                 queueEntries.getOrNull(index)?.requiresRemoteSourceResolution() == true &&
                 remoteSourceState is RemotePlaybackSourceState.Resolved,

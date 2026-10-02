@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.playback
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
@@ -56,6 +57,7 @@ internal class RemotePlaybackSourceStateMachine(
     private data class SourceSlot(
         var state: RemotePlaybackSourceState = RemotePlaybackSourceState.Unresolved,
         var lastAttemptId: Long = 0L,
+        var favoriteWriteMetadataFenced: Boolean = false,
     )
 
     private data class ActiveJob(
@@ -129,6 +131,12 @@ internal class RemotePlaybackSourceStateMachine(
 
     fun stateFor(occurrenceId: PlaybackQueueEntryId): RemotePlaybackSourceState? = sourceSlots[occurrenceId]?.state
 
+    fun favoriteWriteMetadataFor(occurrenceId: PlaybackQueueEntryId): RemoteFavoriteWriteMetadata? {
+        if (occurrenceId != currentOccurrenceId) return null
+        val slot = sourceSlots[occurrenceId]?.takeUnless { it.favoriteWriteMetadataFenced } ?: return null
+        return (slot.state as? RemotePlaybackSourceState.Resolved)?.source?.favoriteWriteMetadata
+    }
+
     fun attemptIdFor(occurrenceId: PlaybackQueueEntryId): Long? = sourceSlots[occurrenceId]?.lastAttemptId
 
     fun overrideFor(occurrenceId: PlaybackQueueEntryId): OccurrencePlaybackQualityOverride? =
@@ -154,6 +162,8 @@ internal class RemotePlaybackSourceStateMachine(
         slot.lastAttemptId = attemptId
         activeJobs.remove(occurrenceId)?.job?.cancel()
         pendingQualitySwitches[occurrenceId] = PendingQualitySwitch(attemptId, requestedQuality)
+        slot.favoriteWriteMetadataFenced = true
+        stateObserver?.invoke()
         val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             val result = try {
@@ -182,6 +192,7 @@ internal class RemotePlaybackSourceStateMachine(
         val pending = pendingQualitySwitches[occurrenceId]?.takeIf { it.attemptId == attemptId } ?: return false
         val candidate = pending.candidate ?: return false
         slot.state = RemotePlaybackSourceState.Resolved(candidate.source)
+        slot.favoriteWriteMetadataFenced = false
         occurrenceOverrides[occurrenceId] = OccurrencePlaybackQualityOverride(occurrenceId, pending.requestedQuality)
         pendingQualitySwitches.remove(occurrenceId)
         return true
@@ -221,6 +232,7 @@ internal class RemotePlaybackSourceStateMachine(
 
         val attemptId = slot.lastAttemptId + 1L
         slot.lastAttemptId = attemptId
+        slot.favoriteWriteMetadataFenced = true
         val request = requestFor(entry, effectiveRequestedQualityFor(occurrenceId))
         val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
         if (request == null) {
@@ -261,6 +273,7 @@ internal class RemotePlaybackSourceStateMachine(
             is RemotePlaybackSourceResult.Success -> RemotePlaybackSourceState.Resolved(result.source)
             is RemotePlaybackSourceResult.Failure -> RemotePlaybackSourceState.Failed(result.failure)
         }
+        slot.favoriteWriteMetadataFenced = result !is RemotePlaybackSourceResult.Success
         stateObserver?.invoke()
     }
 
