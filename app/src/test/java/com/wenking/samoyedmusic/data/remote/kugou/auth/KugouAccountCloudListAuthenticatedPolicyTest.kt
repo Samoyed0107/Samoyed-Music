@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_S
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_LIST_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_SONGS_PURPOSE
 import okio.Buffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -113,6 +114,24 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         assertRejected(policy, addSongs(endpoint = V5_DELETE_SONGS))
         assertRejected(policy, addSongs(method = "GET"))
         assertRejected(policy, addSongs().copy(purpose = ACCOUNT_WRITE_ADD_LIST_PURPOSE))
+    }
+
+    @Test
+    fun addSongs_preservesRawResponseBytesWithoutBroadeningOtherAccountWritePolicies() {
+        val raw = byteArrayOf(0x08, 0x01)
+        val response = KugouAuthHttpResponse(
+            statusCode = 200,
+            body = "utf8-view-must-not-be-authoritative",
+            bodyBytes = raw,
+        )
+
+        val addSongsPrepared = policy(ACCOUNT_WRITE_ADD_SONGS_PURPOSE).prepare(addSongs(), credential, device)
+        assertArrayEquals(raw, addSongsPrepared.responseBodyBytesTransformer(response))
+
+        val addListPrepared = policy(ACCOUNT_WRITE_ADD_LIST_PURPOSE).prepare(addList(), credential, device)
+        val deleteSongsPrepared = policy(ACCOUNT_WRITE_DELETE_SONGS_PURPOSE).prepare(deleteSongs(), credential, device)
+        assertNull(addListPrepared.responseBodyBytesTransformer(response))
+        assertNull(deleteSongsPrepared.responseBodyBytesTransformer(response))
     }
 
     @Test

@@ -85,6 +85,7 @@ internal class KugouAccountAddSongsAuthenticatedPolicy(
         clockSeconds = clockSeconds,
         noAutomaticReplay = true,
         providerQuery = { emptyMap() },
+        rawResponse = true,
     )
 }
 

@@ -156,6 +156,113 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
+    fun favorite_v7ProviderClassification_remainsSubordinateToAuthoritativePostMembership() = runBlocking {
+        val target = writeSong("song-v7")
+        val favorite = playlistRow("favorites-v7", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
+
+        suspend fun execute(
+            response: AuthenticatedResponse,
+            post: AccountReadResult<AccountPlaylistTrackSnapshot>,
+        ): AccountWriteOutcome {
+            val reads = FakeReadRepository(
+                playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
+                membershipReads = ArrayDeque(listOf(successMembership("favorites-v7"), post)),
+            )
+            return KugouAccountWriteRepository(reads).favoriteSong(
+                context(mutableListOf(), ArrayDeque(listOf(response))),
+                target,
+            )
+        }
+
+        val accepted = v7Response(byteArrayOf(0x08, 0x01))
+        assertEquals(
+            AccountWriteOutcome.Succeeded(),
+            execute(accepted, successMembership("favorites-v7", membership(target.canonicalSong, "file-v7", providerFsort = -1.0))),
+        )
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+            execute(accepted, successMembership("favorites-v7")),
+        )
+        assertEquals(
+            AccountWriteOutcome.Ambiguous,
+            execute(accepted, AccountReadResult.Failure(AccountReadFailure.Transport)),
+        )
+        assertEquals(
+            AccountWriteOutcome.Ambiguous,
+            execute(
+                accepted,
+                successMembershipEvidence(
+                    providerListId = "favorites-v7",
+                    providerTotalCount = 1,
+                    rawRowCount = 1,
+                    unresolvedRowCount = 1,
+                ),
+            ),
+        )
+
+        val rejected = v7Response(byteArrayOf(0x08, 0x00, 0x10, 0x2A))
+        assertEquals(
+            AccountWriteOutcome.Succeeded(),
+            execute(rejected, successMembership("favorites-v7", membership(target.canonicalSong, "file-v7", providerFsort = -1.0))),
+        )
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+            execute(rejected, successMembership("favorites-v7")),
+        )
+        assertEquals(
+            AccountWriteOutcome.Ambiguous,
+            execute(rejected, AccountReadResult.Failure(AccountReadFailure.Transport)),
+        )
+        assertEquals(
+            AccountWriteOutcome.Ambiguous,
+            execute(
+                rejected,
+                successMembershipEvidence(
+                    providerListId = "favorites-v7",
+                    providerTotalCount = 1,
+                    rawRowCount = 1,
+                    unresolvedRowCount = 1,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun favorite_v7InvalidWireAndMissingRawBytes_failClosedWhenPostTruthShowsNoMutation() = runBlocking {
+        val target = writeSong("song-v7-invalid")
+        val favorite = playlistRow("favorites-v7", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
+
+        suspend fun execute(response: AuthenticatedResponse): AccountWriteOutcome {
+            val reads = FakeReadRepository(
+                playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
+                membershipReads = ArrayDeque(listOf(successMembership("favorites-v7"), successMembership("favorites-v7"))),
+            )
+            return KugouAccountWriteRepository(reads).favoriteSong(
+                context(mutableListOf(), ArrayDeque(listOf(response))),
+                target,
+            )
+        }
+
+        val json = "{\"status\":1,\"code\":0}"
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse),
+            execute(AuthenticatedResponse(200, json, bodyBytes = json.toByteArray())),
+        )
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse),
+            execute(AuthenticatedResponse(200, json, bodyBytes = null)),
+        )
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse),
+            execute(v7Response(byteArrayOf(0x1A, 0x02, 0x08))),
+        )
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+            execute(v7Response(byteArrayOf(0x08, 0x01), statusCode = 503)),
+        )
+    }
+
+    @Test
     fun create_requiresNonZeroProviderListId_reconcilesExactId_andNeverUsesSameNameAsProof() = runBlocking {
         val created = playlistRow("created-55", AccountPlaylistRelationship.Owned, null)
         val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(listOf(created), null))))
@@ -729,6 +836,9 @@ class AccountWriteRepositoryTest {
         listId?.let { append(",\"listid\":\"").append(it).append("\"") }
         append("}")
     }
+
+    private fun v7Response(bytes: ByteArray, statusCode: Int = 200) =
+        AuthenticatedResponse(statusCode, "binary-v7-response", bodyBytes = bytes)
 
     private fun writeSong(id: String) = AccountWriteSong(
         canonicalSong = song(id),

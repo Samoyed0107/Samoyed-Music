@@ -201,7 +201,74 @@ class KugouAccountWriteProtocolTest {
         )
     }
 
+    @Test
+    fun addSongV7ResponseParser_usesOfficialProtobufStatusContract() {
+        val parser = KugouAccountWriteResponseParser()
+
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseAddSongV7(v7Response(byteArrayOf(0x08, 0x01))))
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseAddSongV7(v7Response(byteArrayOf(0x08, 0x01, 0x1A, 0x00))))
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseAddSongV7(v7Response(byteArrayOf(0x08, 0x01, 0x10, 0x2A))))
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseAddSongV7(v7Response(byteArrayOf(0x08, 0x00, 0x10, 0x2A))),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseAddSongV7(v7Response(byteArrayOf(0x10, 0x2A))),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseAddSongV7(v7Response(byteArrayOf())),
+        )
+    }
+
+    @Test
+    fun addSongV7ResponseParser_rejectsMalformedJsonAndMissingRawBytes_andPreservesHttpFailure() {
+        val parser = KugouAccountWriteResponseParser()
+        val json = "{\"status\":1,\"code\":0}"
+
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parseAddSongV7(v7Response(byteArrayOf(0x1A, 0x02, 0x08))),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parseAddSongV7(AuthenticatedResponse(200, json, bodyBytes = json.toByteArray())),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parseAddSongV7(AuthenticatedResponse(200, json, bodyBytes = null)),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseAddSongV7(v7Response(byteArrayOf(0x08, 0x01), statusCode = 503)),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession),
+            parser.parseAddSongV7(v7Response(byteArrayOf(0x08, 0x01), statusCode = 409)),
+        )
+    }
+
+    @Test
+    fun addSongV7WireDecoder_exposesProto3ScalarDefaultsAndFailureNumbers() {
+        assertEquals(
+            AddSongV7Rsp(status = 0L, errorCode = 42L, data = null),
+            KugouAddSongV7WireDecoder.decode(byteArrayOf(0x10, 0x2A)),
+        )
+        assertEquals(
+            AddSongV7Rsp(status = 0L, errorCode = 0L, data = null),
+            KugouAddSongV7WireDecoder.decode(byteArrayOf()),
+        )
+        assertEquals(
+            AddSongV7Rsp(status = 1L, errorCode = 0L, data = AddSongV7Data),
+            KugouAddSongV7WireDecoder.decode(byteArrayOf(0x08, 0x01, 0x1A, 0x00)),
+        )
+    }
+
     private fun json(body: String?) = JsonParser.parseString(requireNotNull(body)).asJsonObject
+
+    private fun v7Response(bytes: ByteArray, statusCode: Int = 200) =
+        AuthenticatedResponse(statusCode, "binary-v7-response", bodyBytes = bytes)
 
     private fun song(id: String, hash: String) = AccountWriteSong(
         canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, id),

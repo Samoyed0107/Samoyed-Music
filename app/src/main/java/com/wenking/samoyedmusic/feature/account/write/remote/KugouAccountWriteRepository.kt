@@ -397,7 +397,12 @@ internal class KugouAccountWriteRepository(
         if (response.statusCode == 599) {
             WriteAttempt.TransportAmbiguous
         } else {
-            when (val parsed = responseParser.parse(response, requireProviderListId)) {
+            val parsed = if (request.endpoint == ACCOUNT_WRITE_ADD_SONGS_ENDPOINT) {
+                responseParser.parseAddSongV7(response)
+            } else {
+                responseParser.parse(response, requireProviderListId)
+            }
+            when (parsed) {
                 is KugouWriteResponseResult.Accepted -> WriteAttempt.Accepted(parsed.providerListId)
                 is KugouWriteResponseResult.Rejected -> WriteAttempt.Rejected(parsed.failure)
             }
