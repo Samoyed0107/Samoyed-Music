@@ -2,6 +2,8 @@ package com.wenking.samoyedmusic.feature.account.library.remote
 
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -12,6 +14,11 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecuto
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
+import com.wenking.samoyedmusic.feature.account.write.remote.AccountWriteDestinationContext
+import com.wenking.samoyedmusic.feature.account.write.remote.KugouAccountWriteRequestFactory
+import com.wenking.samoyedmusic.feature.account.write.remote.allocate
+import com.wenking.samoyedmusic.feature.account.write.remote.toDestinationOrderTruth
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -47,6 +54,92 @@ class KugouGetListAllFileV5WireTest {
         assertEquals(1.25, decoded.data?.info?.single()?.fsort)
         assertEquals(5L, decoded.data?.info?.single()?.flags)
         assertEquals(123L, decoded.data?.info?.single()?.collecttime)
+    }
+
+    @Test
+    fun fsortProto3Default_absentEqualsExplicitZero_andNonZeroIsPreserved() {
+        fun decodeFsort(row: ByteArray) = requireNotNull(
+            KugouGetListAllFileV5WireDecoder.decode(
+                response(1, 0, data(count = 1, info = listOf(row))),
+            ).data,
+        ).info.single().fsort
+
+        val absent = decodeFsort(message(
+            f(1, 0, varint(73)),
+            f(2, 0, varint(101)),
+        ))
+        val explicitZero = decodeFsort(message(
+            f(1, 0, varint(74)),
+            f(2, 0, varint(102)),
+            f(5, 1, double(0.0)),
+        ))
+        val nonZero = decodeFsort(message(
+            f(1, 0, varint(75)),
+            f(2, 0, varint(103)),
+            f(5, 1, double(-3.25)),
+        ))
+
+        assertEquals(0.0, absent ?: Double.NaN, 0.0)
+        assertEquals(0.0, explicitZero ?: Double.NaN, 0.0)
+        assertEquals(absent ?: Double.NaN, explicitZero ?: Double.NaN, 0.0)
+        assertEquals(-3.25, nonZero ?: Double.NaN, 0.0)
+    }
+
+    @Test
+    fun absentField5WireRow_projectsZero_allocatesMinusOne_andBuildsV7Add() = runBlocking {
+        val rowWithoutFsort = message(
+            f(1, 0, varint(73)),
+            f(2, 0, varint(101)),
+            f(7, 0, varint(123)),
+        )
+        val providerBytes = response(1, 0, data(count = 1, info = listOf(rowWithoutFsort)))
+        val read = KugouAccountReadRepository().readPlaylistMembership(
+            context(
+                ArrayDeque(listOf(AuthenticatedResponse(200, "binary", bodyBytes = providerBytes))),
+                mutableListOf(),
+            ),
+            "3003",
+            1,
+        )
+
+        assertTrue(read is AccountReadResult.Success)
+        val snapshot = (read as AccountReadResult.Success).value
+        assertEquals(1, snapshot.providerTotalCount)
+        assertEquals(1, snapshot.rawRowCount)
+        assertEquals(0, snapshot.unresolvedRowCount)
+        assertEquals(0.0, snapshot.items.single().providerFsort ?: Double.NaN, 0.0)
+
+        val target = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "202")
+        assertTrue(snapshot.items.none { it.canonicalSong == target })
+        val allocated = allocate(
+            destination = snapshot.toDestinationOrderTruth(),
+            originalInputCount = 1,
+            eligibleOriginalInputIndices = listOf(0),
+        )
+        assertTrue(allocated != null)
+        assertEquals(-1.0, allocated?.get(0) ?: Double.NaN, 0.0)
+
+        val request = KugouAccountWriteRequestFactory().addSong(
+            destination = AccountWriteDestinationContext(
+                providerListId = "3003",
+                providerListVersion = 9,
+                providerType = 1,
+            ),
+            song = AccountWriteSong(
+                canonicalSong = target,
+                providerHash = "target-hash",
+                name = "Target",
+                timelenMs = 210_000L,
+                sizeBytes = 123_456L,
+                providerBitrate = 320_000,
+            ),
+            providerFsort = requireNotNull(allocated).getValue(0),
+        )
+
+        assertEquals("/cloudlist.service/v7/add_song", request.endpoint)
+        val item = JsonParser.parseString(requireNotNull(request.body))
+            .asJsonObject["data"].asJsonArray.single().asJsonObject
+        assertEquals(-1.0, item["fsort"].asDouble, 0.0)
     }
 
     @Test

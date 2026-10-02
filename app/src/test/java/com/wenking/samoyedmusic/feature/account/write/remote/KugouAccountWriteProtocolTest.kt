@@ -157,6 +157,18 @@ class KugouAccountWriteProtocolTest {
     }
 
     @Test
+    fun addSong_serializesAllocatedMinusOneFsort() {
+        val request = KugouAccountWriteRequestFactory().addSong(
+            destination = AccountWriteDestinationContext("favorites", providerListVersion = 9, providerType = 1),
+            song = song("target", "target-hash"),
+            providerFsort = -1.0,
+        )
+
+        val item = json(request.body)["data"].asJsonArray.single().asJsonObject
+        assertEquals(-1.0, item["fsort"].asDouble, 0.0)
+    }
+
+    @Test
     fun responseParser_requiresProviderSuccessEnvelope_andNewListIdForCreateOrSave() {
         val parser = KugouAccountWriteResponseParser()
 

@@ -16,6 +16,16 @@ class AccountNewOccurrenceFsortAllocatorTest {
     }
 
     @Test
+    fun existingZero_singleInput_allocatesMinusOne() {
+        assertEquals(mapOf(0 to -1.0), allocate(truth(0.0), 1, listOf(0)))
+    }
+
+    @Test
+    fun mixedExistingValues_useMinimum() {
+        assertEquals(mapOf(0 to -5.5), allocate(truth(-4.5, 0.0, 20.0), 1, listOf(0)))
+    }
+
+    @Test
     fun twoInputs_useExactOnePointZeroSpacing() {
         val result = requireNotNull(allocate(truth(-2.75), 2, listOf(0, 1)))
         assertEquals(-4.75, result.getValue(0), 0.0)

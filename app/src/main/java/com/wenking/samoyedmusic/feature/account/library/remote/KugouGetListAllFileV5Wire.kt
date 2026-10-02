@@ -26,7 +26,7 @@ internal data class GetListAllSongInfo(
     val mixsongid: Long?,
     val extid: String?,
     val hash: String?,
-    val fsort: Double?,
+    val fsort: Double,
     val flags: Long?,
     val collecttime: Long?,
     val song: GetListAllPbResp?,
@@ -95,7 +95,7 @@ internal object KugouGetListAllFileV5WireDecoder {
         var mixsongid: Long? = null
         var extid: String? = null
         var hash: String? = null
-        var fsort: Double? = null
+        var fsort: Double = 0.0
         var flags: Long? = null
         var collecttime: Long? = null
         var song: GetListAllPbResp? = null
