@@ -338,6 +338,148 @@ class KugouRemotePlaybackSourceRepositoryTest {
     }
 
     @Test
+    fun mixedQualityPhysicalFixture_selectsRequestedChildAccessAcrossAllFourQualities() = runBlocking {
+        val privilege = mixedQualityPhysicalPrivilege()
+        val expectations = listOf(
+            Triple(AudioQuality.Standard, 1, 0),
+            Triple(AudioQuality.HighQuality, 0, 1),
+            Triple(AudioQuality.SuperQuality, 0, 1),
+            Triple(AudioQuality.HiRes, 0, 1),
+        )
+
+        expectations.forEach { (quality, expectedAnonymous, expectedAuthenticated) ->
+            var anonymousCalls = 0
+            var authenticatedCalls = 0
+            val repository = KugouRemotePlaybackSourceRepository(
+                privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(privilege) },
+                sourceDataSource = KugouSourceDataSource { _, _ ->
+                    anonymousCalls += 1
+                    RemoteDataResult.Success(source())
+                },
+                authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _, _, _ ->
+                    authenticatedCalls += 1
+                    KugouAuthenticatedTrackerDataResult.Success(source())
+                },
+            )
+
+            assertTrue(repository.resolve(request(quality)) is RemotePlaybackSourceResult.Success)
+            assertEquals("anonymous calls for $quality", expectedAnonymous, anonymousCalls)
+            assertEquals("authenticated calls for $quality", expectedAuthenticated, authenticatedCalls)
+        }
+    }
+
+    @Test
+    fun mixedQualityHiRes_routesExactlyOnceToAuthenticatedSourceAndForwardsIdentity() = runBlocking {
+        var anonymousCalls = 0
+        var authenticatedCalls = 0
+        val request = request(AudioQuality.HiRes)
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(mixedQualityPhysicalPrivilege())
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                anonymousCalls += 1
+                RemoteDataResult.Success(source())
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { albumAudioId, albumId, fileHash, requestedQuality ->
+                authenticatedCalls += 1
+                assertEquals(request.albumAudioId, albumAudioId)
+                assertEquals(request.albumId, albumId)
+                assertEquals(request.fileHash, fileHash)
+                assertEquals(request.requestedQuality, requestedQuality)
+                KugouAuthenticatedTrackerDataResult.Success(source())
+            },
+        )
+
+        assertTrue(repository.resolve(request) is RemotePlaybackSourceResult.Success)
+        assertEquals(1, authenticatedCalls)
+        assertEquals(0, anonymousCalls)
+    }
+
+    @Test
+    fun requestedChildRestricted_overridesFreeTopAccess() = runBlocking {
+        val counts = routeCounts(
+            privilege = parsedPrivilege(
+                topStatus = 1,
+                topPrivilege = 0,
+                topFailProcess = 0,
+                topPayType = 0,
+                relatedGoods = listOf(relatedGood("high", HIRES_HASH, 0, 10, 12, 3)),
+            ),
+            quality = AudioQuality.HiRes,
+        )
+
+        assertEquals(RouteCounts(anonymous = 0, authenticated = 1), counts)
+    }
+
+    @Test
+    fun requestedChildFree_overridesRestrictedTopAccess() = runBlocking {
+        val counts = routeCounts(
+            privilege = parsedPrivilege(
+                topStatus = 0,
+                topPrivilege = 10,
+                topFailProcess = 12,
+                topPayType = 3,
+                relatedGoods = listOf(relatedGood("high", HIRES_HASH, 1, 0, 0, 0)),
+            ),
+            quality = AudioQuality.HiRes,
+        )
+
+        assertEquals(RouteCounts(anonymous = 1, authenticated = 0), counts)
+    }
+
+    @Test
+    fun requestedChildAbsent_fallsBackToTopAccess() = runBlocking {
+        val counts = routeCounts(
+            privilege = parsedPrivilege(
+                topStatus = 0,
+                topPrivilege = 10,
+                topFailProcess = 12,
+                topPayType = 3,
+                relatedGoods = listOf(relatedGood("320", HQ_HASH, 1, 0, 0, 0)),
+            ),
+            quality = AudioQuality.HiRes,
+        )
+
+        assertEquals(RouteCounts(anonymous = 0, authenticated = 1), counts)
+    }
+
+    @Test
+    fun unrelatedConflictingChild_isIgnoredForRequestedQuality() = runBlocking {
+        val counts = routeCounts(
+            privilege = parsedPrivilege(
+                topStatus = 1,
+                topPrivilege = 0,
+                topFailProcess = 0,
+                topPayType = 0,
+                relatedGoods = listOf(relatedGood("320", HQ_HASH, 0, 10, 12, 3)),
+            ),
+            quality = AudioQuality.HiRes,
+        )
+
+        assertEquals(RouteCounts(anonymous = 1, authenticated = 0), counts)
+    }
+
+    @Test
+    fun duplicateRequestedQuality_firstProviderOrderChildWins() = runBlocking {
+        val counts = routeCounts(
+            privilege = parsedPrivilege(
+                topStatus = 0,
+                topPrivilege = 10,
+                topFailProcess = 12,
+                topPayType = 3,
+                relatedGoods = listOf(
+                    relatedGood("high", HIRES_HASH, 1, 0, 0, 0),
+                    relatedGood("high", HIRES_HASH, 0, 10, 12, 3),
+                ),
+            ),
+            quality = AudioQuality.HiRes,
+        )
+
+        assertEquals(RouteCounts(anonymous = 1, authenticated = 0), counts)
+    }
+
+    @Test
     fun knownRestrictedPlaybackWithoutAlbumAudioIdFailsClosedBeforeAuthenticatedTracker() = runBlocking {
         var authenticatedCalls = 0
         val repository = KugouRemotePlaybackSourceRepository(
@@ -452,6 +594,67 @@ class KugouRemotePlaybackSourceRepositoryTest {
         qualityHashes = hashes.mapValues { (_, hash) -> hash.lowercase() },
     )
 
+    private fun mixedQualityPhysicalPrivilege(): KugouPrivilegeEvidence = parsedPrivilege(
+        topStatus = 1,
+        topPrivilege = 8,
+        topFailProcess = 0,
+        topPayType = 0,
+        relatedGoods = listOf(
+            relatedGood("128", BASE_HASH, 1, 8, 0, 0),
+            relatedGood("320", HQ_HASH, 0, 10, 12, 3),
+            relatedGood("flac", SUPER_HASH, 0, 10, 12, 3),
+            relatedGood("high", HIRES_HASH, 0, 10, 12, 3),
+        ),
+    )
+
+    private fun parsedPrivilege(
+        topStatus: Int,
+        topPrivilege: Int,
+        topFailProcess: Int,
+        topPayType: Int,
+        relatedGoods: List<String>,
+    ): KugouPrivilegeEvidence {
+        val related = relatedGoods.joinToString(prefix = "[", postfix = "]")
+        val body = """{"status":1,"error_code":0,"data":[{"hash":"${BASE_HASH.uppercase()}","quality":"128","status":$topStatus,"privilege":$topPrivilege,"fail_process":$topFailProcess,"pay_type":$topPayType,"relate_goods":$related}]}"""
+        return (KugouPrivilegeResponseParser().parse(body) as RemoteDataResult.Success<KugouPrivilegeEvidence>).value
+    }
+
+    private fun relatedGood(
+        quality: String,
+        hash: String,
+        status: Int,
+        privilege: Int,
+        failProcess: Int,
+        payType: Int,
+    ): String = """{"quality":"$quality","hash":"${hash.uppercase()}","status":$status,"privilege":$privilege,"fail_process":$failProcess,"pay_type":$payType}"""
+
+    private suspend fun routeCounts(
+        privilege: KugouPrivilegeEvidence,
+        quality: AudioQuality,
+    ): RouteCounts {
+        var anonymousCalls = 0
+        var authenticatedCalls = 0
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(privilege) },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                anonymousCalls += 1
+                RemoteDataResult.Success(source())
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _, _, _ ->
+                authenticatedCalls += 1
+                KugouAuthenticatedTrackerDataResult.Success(source())
+            },
+        )
+
+        assertTrue(repository.resolve(request(quality)) is RemotePlaybackSourceResult.Success)
+        return RouteCounts(anonymous = anonymousCalls, authenticated = authenticatedCalls)
+    }
+
+    private data class RouteCounts(
+        val anonymous: Int,
+        val authenticated: Int,
+    )
+
     private fun request(quality: AudioQuality? = AudioQuality.Standard) = RemotePlaybackSourceRequest(
         catalogRef = RemoteCatalogRef(
             provider = RemoteCatalogProvider.Kugou,
@@ -497,6 +700,8 @@ class KugouRemotePlaybackSourceRepositoryTest {
     private companion object {
         const val BASE_HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val HQ_HASH = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        const val SUPER_HASH = "cccccccccccccccccccccccccccccccc"
+        const val HIRES_HASH = "dddddddddddddddddddddddddddddddd"
         const val SOURCE_SUCCESS_BODY = """{"status":1,"errcode":0,"url":["https://cdn.example/song.mp3"],"extName":"mp3","bitRate":128000,"hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fail_process":[]}"""
     }
 }

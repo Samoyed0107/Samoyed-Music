@@ -50,6 +50,7 @@ class KugouPlaybackResponseParserTest {
     @Test
     fun privilege_unapprovedAndContradictoryTuplesRemainUnresolved() {
         val tuples = listOf(
+            privilegeFixture(status = 1, privilege = 8, failProcess = 0, payType = 0),
             privilegeFixture(status = 7, privilege = 7, failProcess = 7, payType = 7),
             privilegeFixture(status = 1, privilege = 10, failProcess = 0, payType = 3),
             privilegeFixture(status = 1, privilege = 10, failProcess = 12, payType = 1),

@@ -56,7 +56,18 @@ internal data class KugouPrivilegeGoodDto(
 internal data class KugouPrivilegeEvidence(
     val playbackAccess: PlaybackAccess,
     val qualityHashes: Map<AudioQuality, String>,
+    val qualityPlaybackAccesses: List<KugouQualityPlaybackAccessEvidence> = emptyList(),
 )
+
+internal data class KugouQualityPlaybackAccessEvidence(
+    val quality: AudioQuality,
+    val playbackAccess: PlaybackAccess,
+)
+
+internal fun KugouPrivilegeEvidence.effectivePlaybackAccess(requestedQuality: AudioQuality?): PlaybackAccess =
+    requestedQuality
+        ?.let { quality -> qualityPlaybackAccesses.firstOrNull { it.quality == quality }?.playbackAccess }
+        ?: playbackAccess
 
 internal data class KugouPrivilegeDiagnosticObservation(
     val providerStatus: Int?,
@@ -96,13 +107,19 @@ internal class KugouPrivilegeResponseParser(
         val access = mapPlaybackAccess(resource.status, resource.privilege, resource.failProcess, resource.payType)
         val qualityHashes = linkedMapOf<AudioQuality, String>()
         addQualityHash(qualityHashes, resource.quality, resource.hash)
-        resource.relateGoods.orEmpty().forEach { good ->
+        val qualityPlaybackAccesses = resource.relateGoods.orEmpty().mapNotNull { good ->
             addQualityHash(qualityHashes, good.quality, good.hash)
+            val quality = kugouAudioQuality(good.quality) ?: return@mapNotNull null
+            KugouQualityPlaybackAccessEvidence(
+                quality = quality,
+                playbackAccess = mapPlaybackAccess(good.status, good.privilege, good.failProcess, good.payType),
+            )
         }
         return RemoteDataResult.Success(
             KugouPrivilegeEvidence(
                 playbackAccess = access,
                 qualityHashes = qualityHashes,
+                qualityPlaybackAccesses = qualityPlaybackAccesses,
             ),
         )
     }

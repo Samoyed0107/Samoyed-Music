@@ -116,8 +116,9 @@ internal class KugouRemotePlaybackSourceRepository(
                 attempt.privilegeEmitted = true
             }
         }
+        val effectivePrivilegeAccess = privilege.effectivePlaybackAccess(request.requestedQuality)
         val requiresAuthenticatedSource = request.playbackAccess is PlaybackAccess.VipRequired ||
-            privilege.playbackAccess is PlaybackAccess.VipRequired
+            effectivePrivilegeAccess is PlaybackAccess.VipRequired
         val source = if (requiresAuthenticatedSource) {
             val authenticated = authenticatedSourceDataSource
                 ?: return failure(RemotePlaybackSourceFailure.VipRequired)

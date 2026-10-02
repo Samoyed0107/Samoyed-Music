@@ -97,7 +97,8 @@ class PlaybackVipRankDiagnosticsTest {
         val methods = KugouPrivilegeEvidence::class.java.declaredMethods.map { it.name }.toSet()
         assertTrue("component1 missing", "component1" in methods)
         assertTrue("component2 missing", "component2" in methods)
-        assertFalse("diagnostic metadata changed data-class component semantics", "component3" in methods)
+        assertTrue("quality-specific business access evidence missing", "component3" in methods)
+        assertFalse("diagnostic metadata changed data-class component semantics", "component4" in methods)
 
         val evidence = KugouPrivilegeEvidence(PlaybackAccess.Free, emptyMap())
         assertEquals(evidence, evidence.copy())
