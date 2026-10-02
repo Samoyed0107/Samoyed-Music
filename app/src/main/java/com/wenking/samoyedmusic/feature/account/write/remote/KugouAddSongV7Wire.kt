@@ -43,6 +43,7 @@ internal object KugouAddSongV7WireDecoder {
 
         companion object {
             private const val MAX_GROUP_NESTING_DEPTH = 64
+            private const val MAX_PROTOBUF_FIELD_NUMBER = 0x1FFFFFFFL
         }
 
         private var lastKey: Long = 0L
@@ -52,9 +53,14 @@ internal object KugouAddSongV7WireDecoder {
 
         fun nextField(allowEndGroup: Boolean = false): Field {
             val key = varint()
-            val number = (key ushr 3).toInt()
+            val numberLong = key ushr 3
             val wireType = (key and 7).toInt()
-            if (number <= 0 || (wireType == 4 && !allowEndGroup)) fail()
+            if (
+                numberLong == 0L ||
+                numberLong > MAX_PROTOBUF_FIELD_NUMBER ||
+                (wireType == 4 && !allowEndGroup)
+            ) fail()
+            val number = numberLong.toInt()
             lastKey = key
             lastWireType = wireType
             return Field(number, wireType)

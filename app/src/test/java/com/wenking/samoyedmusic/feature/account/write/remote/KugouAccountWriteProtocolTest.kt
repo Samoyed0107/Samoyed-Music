@@ -223,6 +223,39 @@ class KugouAccountWriteProtocolTest {
     }
 
     @Test
+    fun addSongV7WireDecoder_validatesFieldNumberBeforeIntNarrowing() {
+        val parser = KugouAccountWriteResponseParser()
+        val maxLegalPacket = byteArrayOf(0x08, 0x01) + protobufVarintField(536870911L) + byteArrayOf(0x00)
+
+        assertEquals(
+            AddSongV7Rsp(status = 1L, errorCode = 0L, data = null),
+            KugouAddSongV7WireDecoder.decode(maxLegalPacket),
+        )
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseAddSongV7(v7Response(maxLegalPacket)))
+
+        listOf(536870912L, 4294967297L).forEach { illegalFieldNumber ->
+            val packet = byteArrayOf(0x08, 0x01) + protobufVarintField(illegalFieldNumber) + byteArrayOf(0x00)
+            assertTrue(
+                "illegal protobuf field #$illegalFieldNumber must fail before Int narrowing",
+                runCatching { KugouAddSongV7WireDecoder.decode(packet) }.exceptionOrNull() is IllegalArgumentException,
+            )
+            assertEquals(
+                KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+                parser.parseAddSongV7(v7Response(packet)),
+            )
+        }
+
+        val zeroFieldPacket = byteArrayOf(0x00)
+        assertTrue(
+            runCatching { KugouAddSongV7WireDecoder.decode(zeroFieldPacket) }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parseAddSongV7(v7Response(zeroFieldPacket)),
+        )
+    }
+
+    @Test
     fun addSongV7ResponseParser_rejectsMalformedJsonAndMissingRawBytes_andPreservesHttpFailure() {
         val parser = KugouAccountWriteResponseParser()
         val json = "{\"status\":1,\"code\":0}"
@@ -269,6 +302,20 @@ class KugouAccountWriteProtocolTest {
 
     private fun v7Response(bytes: ByteArray, statusCode: Int = 200) =
         AuthenticatedResponse(statusCode, "binary-v7-response", bodyBytes = bytes)
+
+    private fun protobufVarintField(fieldNumber: Long, wireType: Int = 0): ByteArray =
+        protobufVarint((fieldNumber shl 3) or wireType.toLong())
+
+    private fun protobufVarint(value: Long): ByteArray {
+        var remaining = value
+        val bytes = mutableListOf<Byte>()
+        do {
+            val payload = (remaining and 0x7f).toInt()
+            remaining = remaining ushr 7
+            bytes += (if (remaining == 0L) payload else payload or 0x80).toByte()
+        } while (remaining != 0L)
+        return bytes.toByteArray()
+    }
 
     private fun song(id: String, hash: String) = AccountWriteSong(
         canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, id),
