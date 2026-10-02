@@ -170,7 +170,7 @@ class PlaybackSessionContractTest {
             PlaybackSessionBundleCodec.encodePlayQueue(listOf(seed), 0),
         ) as PlaybackDomainCommandPayload.PlayQueue
         val queueSong = decodedQueue.entries.single().song
-        assertEquals(2, PlaybackSessionContract.SCHEMA_VERSION)
+        assertEquals(3, PlaybackSessionContract.SCHEMA_VERSION)
         assertEquals("mix-identity", RemoteCatalogRef.parseCanonicalId(queueSong.id)?.nativeId)
         assertEquals("Exact-Playback-Hash", queueSong.hash)
         assertEquals("album-audio-identity", queueSong.providerAlbumAudioId)
