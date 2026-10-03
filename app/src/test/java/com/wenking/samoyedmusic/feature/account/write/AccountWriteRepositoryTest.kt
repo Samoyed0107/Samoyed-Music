@@ -142,6 +142,56 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
+    fun unfavorite_v5ProviderClassification_remainsSubordinateToAuthoritativePostMembership() = runBlocking {
+        val target = song("song-v5-delete")
+        val favorite = playlistRow("favorites-v5", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
+
+        suspend fun execute(
+            response: AuthenticatedResponse,
+            post: AccountReadResult<AccountPlaylistTrackSnapshot>,
+        ): AccountWriteOutcome {
+            val reads = FakeReadRepository(
+                playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
+                membershipReads = ArrayDeque(listOf(
+                    successMembership("favorites-v5", membership(target, "file-v5")),
+                    post,
+                )),
+            )
+            val requests = mutableListOf<AuthenticatedRequest>()
+            val outcome = KugouAccountWriteRepository(reads).unfavoriteSong(
+                context(requests, ArrayDeque(listOf(response))),
+                target,
+            )
+            assertEquals(1, requests.size)
+            assertEquals(2, reads.membershipReadCount)
+            return outcome
+        }
+
+        val accepted = v5DeleteResponse(byteArrayOf(0x08, 0x01, 0x10, 0x2A))
+        assertEquals(
+            AccountWriteOutcome.Succeeded(),
+            execute(accepted, successMembership("favorites-v5")),
+        )
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+            execute(accepted, successMembership("favorites-v5", membership(target, "file-v5"))),
+        )
+
+        val rejected = v5DeleteResponse(byteArrayOf(0x08, 0x02, 0x10, 0x2A))
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+            execute(rejected, successMembership("favorites-v5", membership(target, "file-v5"))),
+        )
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse),
+            execute(
+                AuthenticatedResponse(200, "binary-v5-delete-response", bodyBytes = null),
+                successMembership("favorites-v5", membership(target, "file-v5")),
+            ),
+        )
+    }
+
+    @Test
     fun unfavorite_duplicateCanonicalOccurrencesRemainConservativeAndEmitNoDelete() = runBlocking {
         val target = song("song-1")
         val favorite = playlistRow("favorites-current", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
@@ -881,6 +931,9 @@ class AccountWriteRepositoryTest {
 
     private fun v7Response(bytes: ByteArray, statusCode: Int = 200) =
         AuthenticatedResponse(statusCode, "binary-v7-response", bodyBytes = bytes)
+
+    private fun v5DeleteResponse(bytes: ByteArray, statusCode: Int = 200) =
+        AuthenticatedResponse(statusCode, "binary-v5-delete-response", bodyBytes = bytes)
 
     private fun writeSong(id: String) = AccountWriteSong(
         canonicalSong = song(id),

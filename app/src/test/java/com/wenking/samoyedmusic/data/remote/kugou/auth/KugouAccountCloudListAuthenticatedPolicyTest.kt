@@ -117,7 +117,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
     }
 
     @Test
-    fun addSongs_preservesRawResponseBytesWithoutBroadeningOtherAccountWritePolicies() {
+    fun addAndDeleteSongs_preserveRawResponseBytesWithoutBroadeningOtherAccountWritePolicies() {
         val raw = byteArrayOf(0x08, 0x01)
         val response = KugouAuthHttpResponse(
             statusCode = 200,
@@ -131,7 +131,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         val addListPrepared = policy(ACCOUNT_WRITE_ADD_LIST_PURPOSE).prepare(addList(), credential, device)
         val deleteSongsPrepared = policy(ACCOUNT_WRITE_DELETE_SONGS_PURPOSE).prepare(deleteSongs(), credential, device)
         assertNull(addListPrepared.responseBodyBytesTransformer(response))
-        assertNull(deleteSongsPrepared.responseBodyBytesTransformer(response))
+        assertArrayEquals(raw, deleteSongsPrepared.responseBodyBytesTransformer(response))
     }
 
     @Test

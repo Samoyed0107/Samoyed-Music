@@ -307,10 +307,91 @@ class KugouAccountWriteProtocolTest {
         )
     }
 
+    @Test
+    fun deleteSongsV5ResponseParser_usesOfficialProtobufStatusContract() {
+        val parser = KugouAccountWriteResponseParser()
+
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseDeleteSongsV5(v5DeleteResponse(byteArrayOf(0x08, 0x01))))
+        assertEquals(
+            KugouWriteResponseResult.Accepted(),
+            parser.parseDeleteSongsV5(v5DeleteResponse(byteArrayOf(0x08, 0x01, 0x10, 0x2A))),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseDeleteSongsV5(v5DeleteResponse(byteArrayOf(0x08, 0x02, 0x10, 0x2A))),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseDeleteSongsV5(v5DeleteResponse(byteArrayOf(0x10, 0x2A))),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseDeleteSongsV5(v5DeleteResponse(byteArrayOf())),
+        )
+    }
+
+    @Test
+    fun deleteSongsV5WireDecoder_validatesFieldNumberBeforeIntNarrowing() {
+        val parser = KugouAccountWriteResponseParser()
+        val maxLegalPacket = byteArrayOf(0x08, 0x01) + protobufVarintField(536870911L) + byteArrayOf(0x00)
+
+        assertEquals(
+            DeleteSongsV5Rsp(status = 1L, errorCode = 0L),
+            KugouDeleteSongsV5WireDecoder.decode(maxLegalPacket),
+        )
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseDeleteSongsV5(v5DeleteResponse(maxLegalPacket)))
+
+        listOf(536870912L, 4294967297L).forEach { illegalFieldNumber ->
+            val packet = byteArrayOf(0x08, 0x01) + protobufVarintField(illegalFieldNumber) + byteArrayOf(0x00)
+            assertTrue(
+                "illegal protobuf field #$illegalFieldNumber must fail before Int narrowing",
+                runCatching { KugouDeleteSongsV5WireDecoder.decode(packet) }.exceptionOrNull() is IllegalArgumentException,
+            )
+            assertEquals(
+                KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+                parser.parseDeleteSongsV5(v5DeleteResponse(packet)),
+            )
+        }
+
+        val zeroFieldPacket = byteArrayOf(0x00)
+        assertTrue(
+            runCatching { KugouDeleteSongsV5WireDecoder.decode(zeroFieldPacket) }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parseDeleteSongsV5(v5DeleteResponse(zeroFieldPacket)),
+        )
+    }
+
+    @Test
+    fun deleteSongsV5ResponseParser_rejectsMalformedAndMissingRawBytes_andPreservesHttpFailure() {
+        val parser = KugouAccountWriteResponseParser()
+
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parseDeleteSongsV5(v5DeleteResponse(byteArrayOf(0x1A, 0x02, 0x08))),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            parser.parseDeleteSongsV5(AuthenticatedResponse(200, "binary-v5-delete-response", bodyBytes = null)),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseDeleteSongsV5(v5DeleteResponse(byteArrayOf(0x08, 0x01), statusCode = 503)),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession),
+            parser.parseDeleteSongsV5(v5DeleteResponse(byteArrayOf(0x08, 0x01), statusCode = 409)),
+        )
+    }
+
     private fun json(body: String?) = JsonParser.parseString(requireNotNull(body)).asJsonObject
 
     private fun v7Response(bytes: ByteArray, statusCode: Int = 200) =
         AuthenticatedResponse(statusCode, "binary-v7-response", bodyBytes = bytes)
+
+    private fun v5DeleteResponse(bytes: ByteArray, statusCode: Int = 200) =
+        AuthenticatedResponse(statusCode, "binary-v5-delete-response", bodyBytes = bytes)
 
     private fun protobufVarintField(fieldNumber: Long, wireType: Int = 0): ByteArray =
         protobufVarint((fieldNumber shl 3) or wireType.toLong())

@@ -106,6 +106,7 @@ internal class KugouAccountDeleteSongsAuthenticatedPolicy(
         clockSeconds = clockSeconds,
         noAutomaticReplay = true,
         providerQuery = { emptyMap() },
+        rawResponse = true,
     )
 }
 

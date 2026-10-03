@@ -21,6 +21,7 @@ internal val ACCOUNT_WRITE_DELETE_LIST_PURPOSE = AuthenticatedRequestPurpose("ac
 internal val ACCOUNT_WRITE_ADD_SONGS_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-add-songs")
 internal val ACCOUNT_WRITE_DELETE_SONGS_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs")
 internal const val ACCOUNT_WRITE_ADD_SONGS_ENDPOINT = "/cloudlist.service/v7/add_song"
+internal const val ACCOUNT_WRITE_DELETE_SONGS_ENDPOINT = "/cloudlist.service/v5/delete_songs"
 
 internal data class AccountWriteDestinationContext(
     val providerListId: String,
@@ -150,7 +151,7 @@ internal class KugouAccountWriteRequestFactory(
         }
         return AuthenticatedRequest(
             purpose = ACCOUNT_WRITE_DELETE_SONGS_PURPOSE,
-            endpoint = "/cloudlist.service/v5/delete_songs",
+            endpoint = ACCOUNT_WRITE_DELETE_SONGS_ENDPOINT,
             method = "POST",
             body = gson.toJson(JsonObject().apply {
                 addProperty("listid", destination.providerListId)
@@ -227,6 +228,27 @@ internal class KugouAccountWriteResponseParser {
             ?: return KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse)
         val decoded = try {
             KugouAddSongV7WireDecoder.decode(bodyBytes)
+        } catch (_: IllegalArgumentException) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse)
+        }
+        return if (decoded.status == 1L) {
+            KugouWriteResponseResult.Accepted()
+        } else {
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+    }
+
+    fun parseDeleteSongsV5(response: AuthenticatedResponse): KugouWriteResponseResult {
+        if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession)
+        }
+        if (response.statusCode !in 200..299) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        val bodyBytes = response.bodyBytes
+            ?: return KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse)
+        val decoded = try {
+            KugouDeleteSongsV5WireDecoder.decode(bodyBytes)
         } catch (_: IllegalArgumentException) {
             return KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse)
         }
