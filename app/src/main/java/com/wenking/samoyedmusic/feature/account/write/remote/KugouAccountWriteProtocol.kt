@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSongProvenance
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
+import java.util.Locale
 
 internal val ACCOUNT_WRITE_ADD_LIST_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-add-list")
 internal val ACCOUNT_WRITE_DELETE_LIST_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-delete-list")
@@ -98,18 +99,24 @@ internal class KugouAccountWriteRequestFactory(
         occurrences: List<AccountWriteAddOccurrence>,
     ): AuthenticatedRequest {
         require(occurrences.isNotEmpty())
+        val listId = requireNotNull(destination.providerListId.toIntOrNull()) {
+            "ACCOUNT-W V7 add_song requires an Int provider listid."
+        }
         val scenes = occurrences.map { deriveAccountAddScene(it.song.provenance) }.distinct()
         require(scenes.size == 1) { "ACCOUNT-W add_song batch requires one request-level scene." }
         val data = JsonArray().apply {
             occurrences.forEach { occurrence ->
                 val song = occurrence.song
+                val mixSongId = requireNotNull(song.canonicalSong.nativeId.toLongOrNull()?.takeIf { it > 0L }) {
+                    "ACCOUNT-W V7 add_song requires a positive Long canonical MixSongID."
+                }
                 val timelen = requireNotNull(song.timelenMs) { "ACCOUNT-W add_song requires provider timelen." }
                 val size = requireNotNull(song.sizeBytes) { "ACCOUNT-W add_song requires provider size." }
                 val rawBitrate = requireNotNull(song.providerBitrate) { "ACCOUNT-W add_song requires provider bitrate." }
                 add(JsonObject().apply {
                     addProperty("name", song.name)
-                    addProperty("hash", song.providerHash)
-                    addProperty("mixsongid", song.canonicalSong.nativeId)
+                    addProperty("hash", normalizeAccountAddV7Hash(song.providerHash))
+                    addProperty("mixsongid", mixSongId)
                     addProperty("timelen", timelen)
                     addProperty("size", size)
                     addProperty("fsort", occurrence.providerFsort)
@@ -122,12 +129,12 @@ internal class KugouAccountWriteRequestFactory(
             endpoint = ACCOUNT_WRITE_ADD_SONGS_ENDPOINT,
             method = "POST",
             body = gson.toJson(JsonObject().apply {
-                addProperty("listid", destination.providerListId)
+                addProperty("listid", listId)
                 addProperty("list_ver", destination.providerListVersion)
                 addProperty("type", destination.providerType)
+                addProperty("scene", scenes.single())
                 addProperty("mode", 1)
                 addProperty("slow_upload", 1)
-                addProperty("scene", scenes.single())
                 add("data", data)
             }),
         )
@@ -186,6 +193,12 @@ internal class KugouAccountWriteRequestFactory(
 }
 
 internal const val ACCOUNT_DELETE_LIST_SECURE_URL = "https://gateway.kugou.com/v2/delete_list"
+
+private fun normalizeAccountAddV7Hash(hash: String): String {
+    val lowercase = hash.lowercase(Locale.getDefault())
+    // Standard 20.8.0 xl1.b.A: only the .m4a suffix enables literal replacement.
+    return if (lowercase.endsWith(".m4a", ignoreCase = true)) lowercase.replace(".m4a", "") else lowercase
+}
 
 internal fun normalizeAccountAddBitrate(rawBitrate: Int): Int {
     val normalized = if (rawBitrate > Short.MAX_VALUE.toInt()) rawBitrate / 1_000 else rawBitrate

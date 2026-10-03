@@ -249,7 +249,11 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         expectedSemanticQuery.forEach { (name, value) -> assertEquals(value, unsigned[name]) }
         expectedProviderQuery.forEach { (name, value) -> assertEquals(value, unsigned[name]) }
         assertEquals("1005", unsigned["appid"])
-        assertEquals(if (expectedPath == V5_GET_LIST_ALL_FILE) "20829" else "20489", unsigned["clientver"])
+        assertEquals(when (expectedPath) {
+            V5_GET_LIST_ALL_FILE -> "20829"
+            V7_ADD_SONGS -> "20809"
+            else -> "20489"
+        }, unsigned["clientver"])
         assertEquals("authority-mid", unsigned["mid"])
         assertEquals("authority-uuid", unsigned["uuid"])
         assertEquals("authority-dfid", unsigned["dfid"])
@@ -257,6 +261,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         assertNull(provider.url.queryParameter("userid"))
         assertNull(provider.url.queryParameter("token"))
         assertNull(provider.url.queryParameter("key"))
+        assertNull(provider.url.queryParameter("accesskey"))
         assertEquals(standardAndroidSignature(unsigned, expectedBody), provider.url.queryParameter("signature"))
 
         assertEquals("authority-dfid", provider.header("dfid"))
@@ -351,7 +356,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         const val PLAYLISTS_BODY = "{\"total_ver\":0,\"type\":2,\"page\":1,\"pagesize\":30}"
         const val MEMBERSHIP_BODY = "{\"listid\":3003,\"type\":0,\"page\":1,\"pagesize\":300,\"area_code\":\"1\"}"
         const val ADD_LIST_BODY = "{\"total_ver\":0,\"name\":\"Example\",\"type\":0,\"source\":1,\"is_pri\":0,\"list_create_userid\":0,\"list_create_listid\":0,\"list_create_gid\":\"\",\"from_shupinmv\":0}"
-        const val ADD_SONGS_BODY = "{\"listid\":\"3003\",\"list_ver\":7,\"type\":0,\"mode\":1,\"slow_upload\":1,\"scene\":\"false;null\",\"data\":[{\"name\":\"Example\",\"hash\":\"ABCDEF\",\"mixsongid\":123,\"timelen\":180000,\"size\":4567890,\"fsort\":1.5,\"bitrate\":320}]}"
+        const val ADD_SONGS_BODY = "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false;null\",\"mode\":1,\"slow_upload\":1,\"data\":[{\"name\":\"Example\",\"hash\":\"abcdef\",\"mixsongid\":123,\"timelen\":180000,\"size\":4567890,\"fsort\":1.5,\"bitrate\":320}]}"
         const val DELETE_SONGS_BODY = "{\"listid\":\"list-1\",\"type\":0,\"list_ver\":7,\"data\":[{\"fileid\":\"file-1\"}]}"
     }
 }

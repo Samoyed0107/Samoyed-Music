@@ -50,7 +50,12 @@ internal class KugouAccountWriteRepository(
             originalInputCount = 1,
             eligibleOriginalInputIndices = listOf(0),
         ) ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        val write = execute(context, requestFactory.addSong(destination, song, allocated.getValue(0)), false)
+        val request = try {
+            requestFactory.addSong(destination, song, allocated.getValue(0))
+        } catch (_: IllegalArgumentException) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(context, request, false)
         val post = readMembership(context, favorites.providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return when {
@@ -258,7 +263,12 @@ internal class KugouAccountWriteRepository(
         val occurrences = missing.map { indexed ->
             AccountWriteAddOccurrence(indexed.song, allocated.getValue(indexed.originalIndex))
         }
-        val write = execute(context, requestFactory.addSongs(destination, occurrences), false)
+        val request = try {
+            requestFactory.addSongs(destination, occurrences)
+        } catch (_: IllegalArgumentException) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(context, request, false)
 
         val post = readMembership(context, providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous

@@ -23,8 +23,8 @@ class KugouAccountWriteProtocolTest {
         val save = factory.savePlaylist(SavePlaylistCommand(playlist("global-9"), "Public List", providerPrivateFlag = 0))
         val delete = factory.deletePlaylist(AccountWriteDeleteContext(3003L, totalVersion = 43L, providerType = 0))
         val unsave = factory.unsavePlaylist(AccountWriteDeleteContext(8008L, totalVersion = 44L, providerType = 1))
-        val destination = AccountWriteDestinationContext("owned-list", providerListVersion = 17, providerType = 3)
-        val add = factory.addSong(destination, song("song-1", "hash-1"), providerFsort = 12.5)
+        val destination = AccountWriteDestinationContext("3003", providerListVersion = 17, providerType = 3)
+        val add = factory.addSong(destination, song("123", "hash-1"), providerFsort = 12.5)
         val remove = factory.deleteSongs(destination, listOf("file-1"))
 
         assertEquals("account-write-cloudlist-add-list", create.purpose.value)
@@ -86,8 +86,8 @@ class KugouAccountWriteProtocolTest {
         assertEquals(44L, unsave["total_ver"].asLong)
         assertEquals(9, unsave["type"].asInt)
 
-        val destination = AccountWriteDestinationContext("owned-list", providerListVersion = 17, providerType = 3)
-        val add = json(factory.addSong(destination, song("song-1", "hash-1"), providerFsort = 12.5).body)
+        val destination = AccountWriteDestinationContext("3003", providerListVersion = 17, providerType = 3)
+        val add = json(factory.addSong(destination, song("123", "hash-1"), providerFsort = 12.5).body)
         assertEquals(17, add["list_ver"].asInt)
         assertEquals(3, add["type"].asInt)
         assertEquals(1, add["mode"].asInt)
@@ -96,7 +96,10 @@ class KugouAccountWriteProtocolTest {
         assertEquals(1, add["data"].asJsonArray.size())
         val addItem = add["data"].asJsonArray[0].asJsonObject
         assertEquals(setOf("name", "hash", "mixsongid", "timelen", "size", "fsort", "bitrate"), addItem.keySet())
-        assertEquals("song-1", addItem["mixsongid"].asString)
+        assertTrue(add["listid"].asJsonPrimitive.isNumber)
+        assertEquals(3003, add["listid"].asInt)
+        assertTrue(addItem["mixsongid"].asJsonPrimitive.isNumber)
+        assertEquals(123L, addItem["mixsongid"].asLong)
         assertEquals("hash-1", addItem["hash"].asString)
         assertEquals(210000L, addItem["timelen"].asLong)
         assertEquals(123456L, addItem["size"].asLong)
@@ -109,6 +112,10 @@ class KugouAccountWriteProtocolTest {
         assertEquals(1, remove["data"].asJsonArray.size())
         assertEquals(setOf("fileid"), remove["data"].asJsonArray[0].asJsonObject.keySet())
         assertEquals("file-1", remove["data"].asJsonArray[0].asJsonObject["fileid"].asString)
+
+        val opaqueDelete = json(factory.deleteSongs(AccountWriteDestinationContext("opaque-list", 17, 3), listOf("file-1")).body)
+        assertTrue(opaqueDelete["listid"].asJsonPrimitive.isString)
+        assertEquals("opaque-list", opaqueDelete["listid"].asString)
     }
 
     @Test
@@ -131,13 +138,13 @@ class KugouAccountWriteProtocolTest {
     @Test
     fun addSongs_emitsOneV7BatchWithCurrentRevisionTypeAndPerOccurrenceFsort() {
         val factory = KugouAccountWriteRequestFactory()
-        val destination = AccountWriteDestinationContext("owned-list", providerListVersion = 23, providerType = 0)
+        val destination = AccountWriteDestinationContext("3003", providerListVersion = 23, providerType = 0)
 
         val request = factory.addSongs(
             destination,
             listOf(
-                AccountWriteAddOccurrence(song("b", "hash-b"), providerFsort = -4.75),
-                AccountWriteAddOccurrence(song("c", "hash-c"), providerFsort = -3.75),
+                AccountWriteAddOccurrence(song("124", "hash-b"), providerFsort = -4.75),
+                AccountWriteAddOccurrence(song("125", "hash-c"), providerFsort = -3.75),
             ),
         )
 
@@ -150,17 +157,19 @@ class KugouAccountWriteProtocolTest {
         assertEquals("false;null", body["scene"].asString)
         val data = body["data"].asJsonArray
         assertEquals(2, data.size())
-        assertEquals("b", data[0].asJsonObject["mixsongid"].asString)
+        assertTrue(data[0].asJsonObject["mixsongid"].asJsonPrimitive.isNumber)
+        assertEquals(124L, data[0].asJsonObject["mixsongid"].asLong)
         assertEquals(-4.75, data[0].asJsonObject["fsort"].asDouble, 0.0)
-        assertEquals("c", data[1].asJsonObject["mixsongid"].asString)
+        assertTrue(data[1].asJsonObject["mixsongid"].asJsonPrimitive.isNumber)
+        assertEquals(125L, data[1].asJsonObject["mixsongid"].asLong)
         assertEquals(-3.75, data[1].asJsonObject["fsort"].asDouble, 0.0)
     }
 
     @Test
     fun addSong_serializesAllocatedMinusOneFsort() {
         val request = KugouAccountWriteRequestFactory().addSong(
-            destination = AccountWriteDestinationContext("favorites", providerListVersion = 9, providerType = 1),
-            song = song("target", "target-hash"),
+            destination = AccountWriteDestinationContext("3003", providerListVersion = 9, providerType = 1),
+            song = song("126", "target-hash"),
             providerFsort = -1.0,
         )
 

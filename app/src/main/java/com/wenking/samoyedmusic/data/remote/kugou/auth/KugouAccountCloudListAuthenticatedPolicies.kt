@@ -128,6 +128,7 @@ private fun prepareAccountCloudListWire(
     if (request.binaryBody != null) rejectAccountCloudList("Account CloudList does not accept a logical binary body.")
     val featureBody = request.body ?: rejectAccountCloudList("Account CloudList logical JSON body is required.")
     val featureBodyObject = parseFeatureBody(featureBody)
+    if (request.endpoint == ACCOUNT_ADD_SONGS_PATH) validateAddSongV7Identities(featureBodyObject)
     if (request.endpoint == ACCOUNT_GET_LIST_ALL_FILE_PATH) {
         val allowed = setOf("listid", "type", "page", "pagesize", "area_code", "priority_area", "snap")
         if (!featureBodyObject.keySet().containsAll(setOf("listid", "type", "page", "pagesize", "area_code")) ||
@@ -157,11 +158,14 @@ private fun prepareAccountCloudListWire(
     }.toString()
     val query = linkedMapOf<String, String>().apply {
         putAll(request.query)
-        put("appid", KUGOU_APP_ID)
+        put("appid", if (request.endpoint == ACCOUNT_ADD_SONGS_PATH) ACCOUNT_STANDARD_ADD_SONGS_APP_ID else KUGOU_APP_ID)
         put(
             "clientver",
-            if (request.endpoint == ACCOUNT_GET_LIST_ALL_FILE_PATH) ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION
-            else KUGOU_CLIENT_VERSION,
+            when (request.endpoint) {
+                ACCOUNT_GET_LIST_ALL_FILE_PATH -> ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION
+                ACCOUNT_ADD_SONGS_PATH -> ACCOUNT_STANDARD_ADD_SONGS_CLIENT_VERSION
+                else -> KUGOU_CLIENT_VERSION
+            },
         )
         put("mid", device.mid)
         put("uuid", device.uuid)
@@ -207,6 +211,22 @@ private fun prepareAccountCloudListWire(
     )
 }
 
+private fun validateAddSongV7Identities(body: JsonObject) {
+    val listId = body["listid"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+        ?.asString?.toIntOrNull()
+    if (listId == null) rejectAccountCloudList("V7 add_song listid must be an Int JSON number.")
+    val data = body["data"]?.takeIf(JsonElement::isJsonArray)?.asJsonArray
+        ?: rejectAccountCloudList("V7 add_song data must be an array.")
+    if (data.isEmpty) rejectAccountCloudList("V7 add_song data must be nonempty.")
+    data.forEach { item ->
+        val mixSongId = item.takeIf(JsonElement::isJsonObject)?.asJsonObject?.get("mixsongid")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull()
+        if (mixSongId == null || mixSongId <= 0L) {
+            rejectAccountCloudList("V7 add_song mixsongid must be a positive Long JSON number.")
+        }
+    }
+}
+
 private fun parseFeatureBody(body: String): JsonObject {
     val root = try {
         JsonParser.parseString(body)
@@ -240,6 +260,8 @@ private const val ACCOUNT_ADD_SONGS_PATH = "/cloudlist.service/v7/add_song"
 private const val ACCOUNT_DELETE_SONGS_PATH = "/cloudlist.service/v5/delete_songs"
 private const val ACCOUNT_ADD_LIST_LAST_AREA = "gztx"
 private const val ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION = "20829"
+private const val ACCOUNT_STANDARD_ADD_SONGS_APP_ID = "1005"
+private const val ACCOUNT_STANDARD_ADD_SONGS_CLIENT_VERSION = "20809"
 private val ACCOUNT_READ_PATHS = setOf(ACCOUNT_GET_ALL_LIST_PATH, ACCOUNT_GET_LIST_ALL_FILE_PATH)
 private val ACCOUNT_READ_SEMANTIC_QUERY = mapOf("plat" to "1")
 private val PROVIDER_AUTHORITY_KEYS = setOf(
