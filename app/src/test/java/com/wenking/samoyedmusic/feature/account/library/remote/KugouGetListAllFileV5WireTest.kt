@@ -202,10 +202,19 @@ class KugouGetListAllFileV5WireTest {
         assertEquals("Official Artist", projected.artist)
         assertEquals("Official Album", projected.album)
         assertEquals("7000000001", projected.providerAlbumAudioId)
+        assertEquals("8000000002", projected.providerAudioId)
         assertEquals("9000000003", projected.providerAlbumId)
-        assertEquals("42424242", RemoteCatalogRef.parseCanonicalId(projected.id)?.nativeId)
-        assertTrue(projected.providerAlbumAudioId != RemoteCatalogRef.parseCanonicalId(projected.id)?.nativeId)
-        assertTrue(projected.providerAlbumAudioId != "8000000002")
+        val canonicalNativeId = RemoteCatalogRef.parseCanonicalId(projected.id)?.nativeId
+        assertEquals("42424242", canonicalNativeId)
+        assertEquals(
+            4,
+            setOf(
+                canonicalNativeId,
+                projected.providerAlbumAudioId,
+                projected.providerAudioId,
+                projected.providerAlbumId,
+            ).size,
+        )
         assertNull(projected.durationMs)
         assertEquals(AudioQuality.Unknown, projected.quality)
         assertNull(projected.artworkUrl)

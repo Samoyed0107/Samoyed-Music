@@ -299,6 +299,35 @@ class KugouLyricsProviderTest {
     }
 
     @Test
+    fun hashOnlySong_isEligibleAndDispatchesWithoutKeywordAlbumAudioIdOrDuration() = runTest {
+        val requests = mutableListOf<Request>()
+        val song = remoteSong().copy(
+            hash = "Hash-Only-Evidence",
+            title = "   ",
+            artist = "   ",
+            durationMs = null,
+            providerAlbumAudioId = null,
+        )
+        val evidence = requireNotNull(song.lyricsLookupEvidence())
+        assertEquals("Hash-Only-Evidence", evidence.hash)
+        assertNull(evidence.keyword)
+        assertNull(evidence.providerAlbumAudioId)
+        assertNull(evidence.durationMs)
+
+        val result = repository { request ->
+            requests += request
+            RemoteDataResult.Success(KugouHttpResponse(200, """{"status":200,"errcode":200,"candidates":[]}"""))
+        }.load(evidence)
+
+        assertEquals(RemoteDataResult.Success(LyricsContent.None), result)
+        val request = requests.single()
+        assertEquals("Hash-Only-Evidence", request.url.queryParameter("hash"))
+        assertEquals("", request.url.queryParameter("keyword"))
+        assertEquals("0", request.url.queryParameter("album_audio_id"))
+        assertEquals("0", request.url.queryParameter("duration"))
+    }
+
+    @Test
     fun keywordOnlySparseSong_isEligibleAndNoEvidenceFailsClosedWithoutHttp() = runTest {
         val requests = mutableListOf<Request>()
         val sparse = remoteSong().copy(

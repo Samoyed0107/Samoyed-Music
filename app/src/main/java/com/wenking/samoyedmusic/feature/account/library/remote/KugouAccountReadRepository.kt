@@ -422,6 +422,7 @@ internal class KugouAccountReadRepository(
             playbackAccess = PlaybackAccess.Unresolved,
             artistRef = null,
             providerAlbumAudioId = base.albumAudioId?.takeIf { it > 0L }?.toString(),
+            providerAudioId = base.audioId?.takeIf { it > 0L }?.toString(),
             providerAlbumId = base.albumId?.takeIf { it > 0L }?.toString(),
         )
         return EmbeddedMembershipSongEvidence(mappedSong, null)
