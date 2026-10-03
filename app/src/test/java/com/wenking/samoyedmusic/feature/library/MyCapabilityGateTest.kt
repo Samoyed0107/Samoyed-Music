@@ -148,6 +148,56 @@ class MyCapabilityGateTest {
     }
 
     @Test
+    fun recoveringPresentation_retainsOriginalMyStructure_withTruthfulAccountPlaceholders() {
+        val library = File("src/main/java/com/wenking/samoyedmusic/feature/library/LibraryScreen.kt").readText()
+        val recoveringBranch = library
+            .substringAfter("} else if (sessionState == AccountSessionState.Recovering) {")
+            .substringBefore("} else {")
+
+        assertFalse(
+            recoveringBranch.contains("entries = musicSummary.entries.filterNot { it.capability().requiresAccount }"),
+        )
+        assertTrue(recoveringBranch.contains("MyIdentityHeader("))
+        assertTrue(recoveringBranch.contains("MySectionHeading(title = \"我的音乐\")"))
+        assertTrue(recoveringBranch.contains("entries = musicSummary.entries,"))
+        assertTrue(recoveringBranch.contains("ListeningRankEntry("))
+        assertTrue(recoveringBranch.contains("MySectionHeading(title = \"我创建的歌单\")"))
+        assertTrue(recoveringBranch.contains("MySectionHeading(title = \"我收藏的歌单\")"))
+        assertTrue(recoveringBranch.contains("RecoveringAccountPlaceholder()"))
+        assertTrue(library.contains("text = \"账号恢复中\""))
+        assertFalse(recoveringBranch.contains("PlaylistList("))
+    }
+
+    @Test
+    fun recoveringPresentation_genuinelyDisablesAccountInteractions_withoutLoginRequestsOrNoOpClicks() {
+        val library = File("src/main/java/com/wenking/samoyedmusic/feature/library/LibraryScreen.kt").readText()
+        val recoveringBranch = library
+            .substringAfter("} else if (sessionState == AccountSessionState.Recovering) {")
+            .substringBefore("} else {")
+
+        assertTrue(
+            recoveringBranch.contains(
+                "enabled = resolveMyCapability(sessionState, entry.capability()) == MyCapabilityAccess.Available",
+            ),
+        )
+        assertTrue(recoveringBranch.contains("enabled = false"))
+        assertTrue(library.contains(".clickable(enabled = enabled, role = Role.Button, onClick = onClick)"))
+        assertFalse(recoveringBranch.contains("onClick = {}"))
+        assertFalse(recoveringBranch.contains("onLoginRequested"))
+    }
+
+    @Test
+    fun loggedInAndLoggedOutPresentationContractsRemainExplicit() {
+        val library = File("src/main/java/com/wenking/samoyedmusic/feature/library/LibraryScreen.kt").readText()
+
+        assertTrue(library.contains("if (sessionState == AccountSessionState.LoggedIn)"))
+        assertTrue(library.contains("checkNotNull(accountIdentity)"))
+        assertTrue(library.contains("onClick = onProfileClick"))
+        assertTrue(library.contains("resolveMyCapability(sessionState, entry.capability())"))
+        assertTrue(library.contains("is MyCapabilityAccess.LoginRequired -> onLoginRequested(access.request)"))
+    }
+
+    @Test
     fun importPlaylistRemainsUnavailable() {
         listOf(
             AccountSessionState.LoggedIn,

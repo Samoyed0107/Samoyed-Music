@@ -271,23 +271,66 @@ fun LibraryScreen(
                     }
                     }
                 } else if (sessionState == AccountSessionState.Recovering) {
+                    item(key = "my-identity") {
+                        MyIdentityHeader(
+                            identity = MyIdentity(
+                                nickname = "账号恢复中",
+                                levelLabel = "正在恢复登录状态",
+                                vipLabel = "暂不可用",
+                            ),
+                            avatarUrl = null,
+                            onClick = onProfileClick,
+                            enabled = false,
+                        )
+                    }
                     item(key = "my-account-recovering") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
                         Text(
                             text = "正在恢复账号状态；本地音乐和最近播放仍可使用",
                             style = MaterialTheme.typography.bodyLarge,
                             color = KcpTheme.colors.textSecondary,
                         )
                     }
-                    item(key = "my-recovering-music-heading") {
+                    item(key = "my-music-heading") {
                         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-                        MySectionHeading(title = "本机音乐")
+                        MySectionHeading(title = "我的音乐")
                         Spacer(modifier = Modifier.height(MyDensity.HeadingToContentGap))
                     }
-                    item(key = "my-recovering-music-entries") {
+                    item(key = "my-music-entries") {
                         MyMusicEntries(
-                            entries = musicSummary.entries.filterNot { it.capability().requiresAccount },
+                            entries = musicSummary.entries,
                             onEntryClick = { entry -> onMusicEntryClick(entry.destination()) },
+                            recovering = true,
+                            isEntryEnabled = { entry ->
+                                val enabled = resolveMyCapability(sessionState, entry.capability()) == MyCapabilityAccess.Available
+                                enabled
+                            },
                         )
+                    }
+                    item(key = "listening-rank") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        ListeningRankEntry(
+                            title = "我的听歌排行",
+                            detail = "账号恢复中",
+                            onClick = onListeningRankClick,
+                            enabled = false,
+                        )
+                    }
+                    item(key = "owned-playlists-heading") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        MySectionHeading(title = "我创建的歌单")
+                        Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                    }
+                    item(key = "owned-playlists-recovering") {
+                        RecoveringAccountPlaceholder()
+                    }
+                    item(key = "saved-playlists-heading") {
+                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        MySectionHeading(title = "我收藏的歌单")
+                        Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                    }
+                    item(key = "saved-playlists-recovering") {
+                        RecoveringAccountPlaceholder()
                     }
                 } else {
                     loggedOutLibraryItems(
@@ -355,13 +398,14 @@ private fun MyIdentityHeader(
     identity: MyIdentity,
     avatarUrl: String?,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = MyDensity.LoggedInIdentityHeight)
             .clip(RoundedCornerShape(KcpRadii.lg))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "打开个人主页"
@@ -402,11 +446,13 @@ private fun MyIdentityHeader(
                 color = KcpTheme.colors.textSecondary,
             )
         }
-        KcpIcon(
-            graphic = KcpIconGraphic.ChevronRight,
-            tint = KcpTheme.colors.textSecondary,
-            modifier = Modifier.size(18.dp),
-        )
+        if (enabled) {
+            KcpIcon(
+                graphic = KcpIconGraphic.ChevronRight,
+                tint = KcpTheme.colors.textSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
@@ -492,6 +538,8 @@ internal fun MyMusicEntries(
     entries: List<MyMusicEntry>,
     onEntryClick: (MyMusicEntry) -> Unit,
     loggedOut: Boolean = false,
+    recovering: Boolean = false,
+    isEntryEnabled: (MyMusicEntry) -> Boolean = { true },
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columnCount = when {
@@ -516,6 +564,8 @@ internal fun MyMusicEntries(
                             entry = entry,
                             onClick = { onEntryClick(entry) },
                             loggedOut = loggedOut,
+                            recovering = recovering,
+                            enabled = isEntryEnabled(entry),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(cardHeight),
@@ -535,15 +585,21 @@ private fun MyMusicCard(
     entry: MyMusicEntry,
     onClick: () -> Unit,
     loggedOut: Boolean,
+    recovering: Boolean,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val palette = myArtworkPalette(entry.artworkStyle)
-    val detailLabel = if (loggedOut) entry.loggedOutDetailLabel() else entry.countLabel
+    val detailLabel = when {
+        loggedOut -> entry.loggedOutDetailLabel()
+        recovering && entry.capability().requiresAccount -> "账号恢复中"
+        else -> entry.countLabel
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(KcpRadii.lg))
             .background(Brush.linearGradient(palette))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "${entry.title}，$detailLabel"
@@ -572,6 +628,13 @@ private fun MyMusicCard(
                 modifier = Modifier.size(30.dp),
             )
             if (loggedOut && entry.capability().requiresAccount) {
+                MyGraphicIcon(
+                    graphic = MyGraphic.Lock,
+                    tint = KcpTheme.colors.textSecondary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            if (recovering && entry.capability().requiresAccount) {
                 MyGraphicIcon(
                     graphic = MyGraphic.Lock,
                     tint = KcpTheme.colors.textSecondary,
@@ -612,6 +675,22 @@ private fun MyMusicCard(
 internal fun ListeningRankEntry(
     summary: ListeningRankSummary,
     onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    ListeningRankEntry(
+        title = summary.title,
+        detail = summary.summary,
+        onClick = onClick,
+        enabled = enabled,
+    )
+}
+
+@Composable
+private fun ListeningRankEntry(
+    title: String,
+    detail: String,
+    onClick: () -> Unit,
+    enabled: Boolean,
 ) {
     KcpGlassSurface(
         level = GlassLevel.Level1,
@@ -619,7 +698,7 @@ internal fun ListeningRankEntry(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = MyDensity.ListeningRankHeight)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "听歌排行，账号听歌统计"
@@ -650,25 +729,43 @@ internal fun ListeningRankEntry(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = summary.title,
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                     color = KcpTheme.colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = summary.summary,
+                    text = detail,
                     style = MaterialTheme.typography.bodyMedium,
                     color = KcpTheme.colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            KcpIcon(
-                graphic = KcpIconGraphic.ChevronRight,
-                tint = KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(18.dp),
-            )
+            if (enabled) {
+                KcpIcon(
+                    graphic = KcpIconGraphic.ChevronRight,
+                    tint = KcpTheme.colors.textSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun RecoveringAccountPlaceholder() {
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = RoundedCornerShape(KcpRadii.lg),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = "账号恢复中",
+            modifier = Modifier.padding(KcpSpacing.md),
+            style = MaterialTheme.typography.bodyMedium,
+            color = KcpTheme.colors.textSecondary,
+        )
     }
 }
 
