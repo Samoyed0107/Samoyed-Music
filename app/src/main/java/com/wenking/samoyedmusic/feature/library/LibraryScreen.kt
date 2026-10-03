@@ -118,6 +118,111 @@ internal object MyDensity {
     val LoggedOutPlaylistGateIconSize = 40.dp
 }
 
+internal sealed interface RecoveringMyAction {
+    data class Navigate(
+        val destination: AppDestination,
+    ) : RecoveringMyAction
+
+    data object Disabled : RecoveringMyAction
+}
+
+internal enum class RecoveringPlaylistContent {
+    Placeholder,
+}
+
+internal data class RecoveringMyProfilePresentation(
+    val visible: Boolean,
+    val identity: MyIdentity,
+    val avatarUrl: String?,
+    val action: RecoveringMyAction,
+) {
+    val enabled: Boolean
+        get() = action is RecoveringMyAction.Navigate
+}
+
+internal data class RecoveringMyMusicEntryPresentation(
+    val entry: MyMusicEntry,
+    val visible: Boolean,
+    val action: RecoveringMyAction,
+) {
+    val enabled: Boolean
+        get() = action is RecoveringMyAction.Navigate
+}
+
+internal data class RecoveringMyListeningRankPresentation(
+    val visible: Boolean,
+    val title: String,
+    val detail: String,
+    val action: RecoveringMyAction,
+) {
+    val enabled: Boolean
+        get() = action is RecoveringMyAction.Navigate
+}
+
+internal data class RecoveringMyPlaylistSectionPresentation(
+    val visible: Boolean,
+    val title: String,
+    val content: RecoveringPlaylistContent,
+)
+
+internal data class RecoveringMyPresentation(
+    val profile: RecoveringMyProfilePresentation,
+    val musicEntries: List<RecoveringMyMusicEntryPresentation>,
+    val listeningRank: RecoveringMyListeningRankPresentation,
+    val createdPlaylists: RecoveringMyPlaylistSectionPresentation,
+    val savedPlaylists: RecoveringMyPlaylistSectionPresentation,
+)
+
+internal fun recoveringMyPresentation(
+    musicSummary: MyMusicSummaryProjection,
+): RecoveringMyPresentation = RecoveringMyPresentation(
+    profile = RecoveringMyProfilePresentation(
+        visible = true,
+        identity = MyIdentity(
+            nickname = "账号恢复中",
+            levelLabel = "正在恢复登录状态",
+            vipLabel = "暂不可用",
+        ),
+        avatarUrl = null,
+        action = RecoveringMyAction.Disabled,
+    ),
+    musicEntries = musicSummary.entries.map { entry ->
+        val access = resolveMyCapability(AccountSessionState.Recovering, entry.capability())
+        val action = when (access) {
+            MyCapabilityAccess.Available -> RecoveringMyAction.Navigate(entry.destination())
+            MyCapabilityAccess.Unavailable -> RecoveringMyAction.Disabled
+            is MyCapabilityAccess.LoginRequired -> error(
+                "Recovering presentation must not expose account login actions.",
+            )
+        }
+        RecoveringMyMusicEntryPresentation(
+            entry = if (entry.capability().requiresAccount) {
+                entry.copy(countLabel = "账号恢复中")
+            } else {
+                entry
+            },
+            visible = true,
+            action = action,
+        )
+    },
+    listeningRank = RecoveringMyListeningRankPresentation(
+        visible = true,
+        title = "我的听歌排行",
+        detail = "账号恢复中",
+        action = RecoveringMyAction.Disabled,
+    ),
+    createdPlaylists = RecoveringMyPlaylistSectionPresentation(
+        visible = true,
+        title = "我创建的歌单",
+        content = RecoveringPlaylistContent.Placeholder,
+    ),
+    savedPlaylists = RecoveringMyPlaylistSectionPresentation(
+        visible = true,
+        title = "我收藏的歌单",
+        content = RecoveringPlaylistContent.Placeholder,
+    ),
+)
+
 @Composable
 fun LibraryScreen(
     sessionState: AccountSessionState,
@@ -271,17 +376,18 @@ fun LibraryScreen(
                     }
                     }
                 } else if (sessionState == AccountSessionState.Recovering) {
-                    item(key = "my-identity") {
-                        MyIdentityHeader(
-                            identity = MyIdentity(
-                                nickname = "账号恢复中",
-                                levelLabel = "正在恢复登录状态",
-                                vipLabel = "暂不可用",
-                            ),
-                            avatarUrl = null,
-                            onClick = onProfileClick,
-                            enabled = false,
-                        )
+                    val recoveringPresentation = recoveringMyPresentation(musicSummary)
+                    val recoveringMusicBySource = recoveringPresentation.musicEntries
+                        .associateBy { it.entry.source }
+                    if (recoveringPresentation.profile.visible) {
+                        item(key = "my-identity") {
+                            MyIdentityHeader(
+                                identity = recoveringPresentation.profile.identity,
+                                avatarUrl = recoveringPresentation.profile.avatarUrl,
+                                onClick = onProfileClick,
+                                enabled = recoveringPresentation.profile.enabled,
+                            )
+                        }
                     }
                     item(key = "my-account-recovering") {
                         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
@@ -298,39 +404,56 @@ fun LibraryScreen(
                     }
                     item(key = "my-music-entries") {
                         MyMusicEntries(
-                            entries = musicSummary.entries,
-                            onEntryClick = { entry -> onMusicEntryClick(entry.destination()) },
+                            entries = recoveringPresentation.musicEntries
+                                .filter(RecoveringMyMusicEntryPresentation::visible)
+                                .map(RecoveringMyMusicEntryPresentation::entry),
+                            onEntryClick = { entry ->
+                                val action = checkNotNull(recoveringMusicBySource[entry.source]).action
+                                check(action is RecoveringMyAction.Navigate) {
+                                    "Disabled Recovering music entry must not dispatch clicks."
+                                }
+                                onMusicEntryClick(action.destination)
+                            },
                             recovering = true,
                             isEntryEnabled = { entry ->
-                                val enabled = resolveMyCapability(sessionState, entry.capability()) == MyCapabilityAccess.Available
-                                enabled
+                                checkNotNull(recoveringMusicBySource[entry.source]).enabled
                             },
                         )
                     }
-                    item(key = "listening-rank") {
-                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-                        ListeningRankEntry(
-                            title = "我的听歌排行",
-                            detail = "账号恢复中",
-                            onClick = onListeningRankClick,
-                            enabled = false,
-                        )
+                    if (recoveringPresentation.listeningRank.visible) {
+                        item(key = "listening-rank") {
+                            Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                            ListeningRankEntry(
+                                title = recoveringPresentation.listeningRank.title,
+                                detail = recoveringPresentation.listeningRank.detail,
+                                onClick = onListeningRankClick,
+                                enabled = recoveringPresentation.listeningRank.enabled,
+                            )
+                        }
                     }
-                    item(key = "owned-playlists-heading") {
-                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-                        MySectionHeading(title = "我创建的歌单")
-                        Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                    if (recoveringPresentation.createdPlaylists.visible) {
+                        item(key = "owned-playlists-heading") {
+                            Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                            MySectionHeading(title = recoveringPresentation.createdPlaylists.title)
+                            Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                        }
+                        item(key = "owned-playlists-recovering") {
+                            when (recoveringPresentation.createdPlaylists.content) {
+                                RecoveringPlaylistContent.Placeholder -> RecoveringAccountPlaceholder()
+                            }
+                        }
                     }
-                    item(key = "owned-playlists-recovering") {
-                        RecoveringAccountPlaceholder()
-                    }
-                    item(key = "saved-playlists-heading") {
-                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-                        MySectionHeading(title = "我收藏的歌单")
-                        Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
-                    }
-                    item(key = "saved-playlists-recovering") {
-                        RecoveringAccountPlaceholder()
+                    if (recoveringPresentation.savedPlaylists.visible) {
+                        item(key = "saved-playlists-heading") {
+                            Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                            MySectionHeading(title = recoveringPresentation.savedPlaylists.title)
+                            Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                        }
+                        item(key = "saved-playlists-recovering") {
+                            when (recoveringPresentation.savedPlaylists.content) {
+                                RecoveringPlaylistContent.Placeholder -> RecoveringAccountPlaceholder()
+                            }
+                        }
                     }
                 } else {
                     loggedOutLibraryItems(

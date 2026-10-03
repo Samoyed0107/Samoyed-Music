@@ -3,7 +3,7 @@ package com.wenking.samoyedmusic.feature.library
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
-import java.io.File
+import com.wenking.samoyedmusic.core.navigation.AppDestination
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -83,18 +83,6 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun loggedOutCardRenderingAndClicksUseTheCapabilityMatrix() {
-        val library = File("src/main/java/com/wenking/samoyedmusic/feature/library/LibraryScreen.kt").readText()
-
-        assertTrue(library.contains("resolveMyCapability(sessionState, entry.capability())"))
-        assertTrue(library.contains("MyCapabilityAccess.Available -> onMusicEntryClick(entry.destination())"))
-        assertTrue(library.contains("if (loggedOut && entry.capability().requiresAccount)"))
-        assertTrue(library.contains("entry.loggedOutDetailLabel()"))
-        assertTrue(library.contains("MyMusicSource.DevicePlaybackHistory -> AppDestination.RecentPlayback"))
-        assertTrue(library.contains("MyMusicSource.DeviceLocalMedia -> AppDestination.LocalDownload"))
-    }
-
-    @Test
     fun accountCapabilitiesRequestLoginWithOriginAndIntent() {
         val expected = mapOf(
             MyCapability.Favorites to AccountCapability.Favorites,
@@ -148,53 +136,109 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun recoveringPresentation_retainsOriginalMyStructure_withTruthfulAccountPlaceholders() {
-        val library = File("src/main/java/com/wenking/samoyedmusic/feature/library/LibraryScreen.kt").readText()
-        val recoveringBranch = library
-            .substringAfter("} else if (sessionState == AccountSessionState.Recovering) {")
-            .substringBefore("} else {")
-
-        assertFalse(
-            recoveringBranch.contains("entries = musicSummary.entries.filterNot { it.capability().requiresAccount }"),
-        )
-        assertTrue(recoveringBranch.contains("MyIdentityHeader("))
-        assertTrue(recoveringBranch.contains("MySectionHeading(title = \"我的音乐\")"))
-        assertTrue(recoveringBranch.contains("entries = musicSummary.entries,"))
-        assertTrue(recoveringBranch.contains("ListeningRankEntry("))
-        assertTrue(recoveringBranch.contains("MySectionHeading(title = \"我创建的歌单\")"))
-        assertTrue(recoveringBranch.contains("MySectionHeading(title = \"我收藏的歌单\")"))
-        assertTrue(recoveringBranch.contains("RecoveringAccountPlaceholder()"))
-        assertTrue(library.contains("text = \"账号恢复中\""))
-        assertFalse(recoveringBranch.contains("PlaylistList("))
-    }
-
-    @Test
-    fun recoveringPresentation_genuinelyDisablesAccountInteractions_withoutLoginRequestsOrNoOpClicks() {
-        val library = File("src/main/java/com/wenking/samoyedmusic/feature/library/LibraryScreen.kt").readText()
-        val recoveringBranch = library
-            .substringAfter("} else if (sessionState == AccountSessionState.Recovering) {")
-            .substringBefore("} else {")
-
-        assertTrue(
-            recoveringBranch.contains(
-                "enabled = resolveMyCapability(sessionState, entry.capability()) == MyCapabilityAccess.Available",
+    fun recoveringPresentation_keepsProfileAndAccountSectionsVisibleAsTruthfulPlaceholders() {
+        val presentation = recoveringMyPresentation(
+            MyMusicSummaryProjection(
+                favoriteSongCount = 88,
+                recentSongCount = 3,
+                localTrackCount = 5,
+                cloudUploadedCount = 66,
             ),
         )
-        assertTrue(recoveringBranch.contains("enabled = false"))
-        assertTrue(library.contains(".clickable(enabled = enabled, role = Role.Button, onClick = onClick)"))
-        assertFalse(recoveringBranch.contains("onClick = {}"))
-        assertFalse(recoveringBranch.contains("onLoginRequested"))
+
+        assertTrue(presentation.profile.visible)
+        assertFalse(presentation.profile.enabled)
+        assertSame(RecoveringMyAction.Disabled, presentation.profile.action)
+        assertEquals("账号恢复中", presentation.profile.identity.nickname)
+        assertEquals("正在恢复登录状态", presentation.profile.identity.levelLabel)
+        assertEquals("暂不可用", presentation.profile.identity.vipLabel)
+        assertEquals(null, presentation.profile.avatarUrl)
+
+        assertTrue(presentation.listeningRank.visible)
+        assertFalse(presentation.listeningRank.enabled)
+        assertSame(RecoveringMyAction.Disabled, presentation.listeningRank.action)
+        assertEquals("我的听歌排行", presentation.listeningRank.title)
+        assertEquals("账号恢复中", presentation.listeningRank.detail)
+
+        assertTrue(presentation.createdPlaylists.visible)
+        assertEquals("我创建的歌单", presentation.createdPlaylists.title)
+        assertSame(RecoveringPlaylistContent.Placeholder, presentation.createdPlaylists.content)
+        assertTrue(presentation.savedPlaylists.visible)
+        assertEquals("我收藏的歌单", presentation.savedPlaylists.title)
+        assertSame(RecoveringPlaylistContent.Placeholder, presentation.savedPlaylists.content)
     }
 
     @Test
-    fun loggedInAndLoggedOutPresentationContractsRemainExplicit() {
-        val library = File("src/main/java/com/wenking/samoyedmusic/feature/library/LibraryScreen.kt").readText()
+    fun recoveringPresentation_exposesOnlyDeviceNavigationAndDisabledAccountActions() {
+        val presentation = recoveringMyPresentation(
+            MyMusicSummaryProjection(
+                favoriteSongCount = 88,
+                recentSongCount = 3,
+                localTrackCount = 5,
+                cloudUploadedCount = 66,
+            ),
+        )
+        val entries = presentation.musicEntries.associateBy { it.entry.source }
 
-        assertTrue(library.contains("if (sessionState == AccountSessionState.LoggedIn)"))
-        assertTrue(library.contains("checkNotNull(accountIdentity)"))
-        assertTrue(library.contains("onClick = onProfileClick"))
-        assertTrue(library.contains("resolveMyCapability(sessionState, entry.capability())"))
-        assertTrue(library.contains("is MyCapabilityAccess.LoginRequired -> onLoginRequested(access.request)"))
+        val favorite = requireNotNull(entries[MyMusicSource.AccountCollection])
+        assertTrue(favorite.visible)
+        assertFalse(favorite.enabled)
+        assertSame(RecoveringMyAction.Disabled, favorite.action)
+        assertEquals("账号恢复中", favorite.entry.countLabel)
+
+        val recent = requireNotNull(entries[MyMusicSource.DevicePlaybackHistory])
+        assertTrue(recent.visible)
+        assertTrue(recent.enabled)
+        assertEquals(
+            RecoveringMyAction.Navigate(AppDestination.RecentPlayback),
+            recent.action,
+        )
+        assertEquals("本设备 · 3首", recent.entry.countLabel)
+
+        val local = requireNotNull(entries[MyMusicSource.DeviceLocalMedia])
+        assertTrue(local.visible)
+        assertTrue(local.enabled)
+        assertEquals(
+            RecoveringMyAction.Navigate(AppDestination.LocalDownload),
+            local.action,
+        )
+        assertEquals("本设备 · 5首", local.entry.countLabel)
+
+        val cloud = requireNotNull(entries[MyMusicSource.AccountPrivateCloud])
+        assertTrue(cloud.visible)
+        assertFalse(cloud.enabled)
+        assertSame(RecoveringMyAction.Disabled, cloud.action)
+        assertEquals("账号恢复中", cloud.entry.countLabel)
+
+        assertEquals(4, entries.size)
+    }
+
+    @Test
+    fun loggedInAndLoggedOutPresentationContractsRemainBehaviorallyFrozen() {
+        listOf(
+            MyCapability.Favorites,
+            MyCapability.PrivateMusicCloud,
+            MyCapability.ListeningRank,
+            MyCapability.SyncedPlaylists,
+        ).forEach { capability ->
+            assertSame(
+                MyCapabilityAccess.Available,
+                resolveMyCapability(AccountSessionState.LoggedIn, capability),
+            )
+            assertTrue(
+                resolveMyCapability(AccountSessionState.LoggedOut, capability)
+                    is MyCapabilityAccess.LoginRequired,
+            )
+        }
+
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(AccountSessionState.LoggedOut, MyCapability.RecentPlayback),
+        )
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(AccountSessionState.LoggedOut, MyCapability.LocalMedia),
+        )
     }
 
     @Test
