@@ -84,7 +84,12 @@ internal class KugouAccountWriteRepository(
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.MissingMembershipFileId)
         val destination = destinationContext(favorites)
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        val write = execute(context, requestFactory.deleteSongs(destination, listOf(fileId)), false)
+        val request = try {
+            requestFactory.deleteSongs(destination, listOf(fileId))
+        } catch (_: IllegalArgumentException) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(context, request, false)
         val post = readMembership(context, favorites.providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return if (!postSnapshot.contains(song)) AccountWriteOutcome.Succeeded()
@@ -317,7 +322,12 @@ internal class KugouAccountWriteRepository(
         }
         if (preSatisfied.size == requested.size) return AccountWriteOutcome.NoOpAlreadySatisfied
         if (identityFailure != null) return AccountWriteOutcome.Failed(identityFailure!!)
-        val write = execute(context, requestFactory.deleteSongs(destination, providerFileIds), false)
+        val request = try {
+            requestFactory.deleteSongs(destination, providerFileIds)
+        } catch (_: IllegalArgumentException) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(context, request, false)
 
         val post = readMembership(context, providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous

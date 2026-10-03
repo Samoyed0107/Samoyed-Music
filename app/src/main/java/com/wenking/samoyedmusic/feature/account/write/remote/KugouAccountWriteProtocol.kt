@@ -143,9 +143,17 @@ internal class KugouAccountWriteRequestFactory(
 
     fun deleteSongs(destination: AccountWriteDestinationContext, providerFileIds: List<String>): AuthenticatedRequest {
         require(providerFileIds.isNotEmpty())
-        require(providerFileIds.all(String::isNotBlank))
+        val listId = requireNotNull(destination.providerListId.toIntOrNull()) {
+            "ACCOUNT-W V5 delete_songs requires an Int provider listid."
+        }
+        require(listId != 0) { "ACCOUNT-W V5 delete_songs requires a nonzero Int provider listid." }
+        val fileIds = providerFileIds.map { providerFileId ->
+            requireNotNull(providerFileId.toIntOrNull()) {
+                "ACCOUNT-W V5 delete_songs requires Int provider fileids."
+            }.also { require(it > 0) { "ACCOUNT-W V5 delete_songs requires positive Int provider fileids." } }
+        }
         val data = JsonArray().apply {
-            providerFileIds.forEach { providerFileId ->
+            fileIds.forEach { providerFileId ->
                 add(JsonObject().apply { addProperty("fileid", providerFileId) })
             }
         }
@@ -154,9 +162,10 @@ internal class KugouAccountWriteRequestFactory(
             endpoint = ACCOUNT_WRITE_DELETE_SONGS_ENDPOINT,
             method = "POST",
             body = gson.toJson(JsonObject().apply {
-                addProperty("listid", destination.providerListId)
-                addProperty("type", destination.providerType)
+                addProperty("listid", listId)
                 addProperty("list_ver", destination.providerListVersion)
+                addProperty("type", destination.providerType)
+                addProperty("scene", "false,2")
                 add("data", data)
             }),
         )

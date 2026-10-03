@@ -147,6 +147,55 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
     }
 
     @Test
+    fun deleteSongs_enforcesOfficialShapeAndSignsExactlyTheBodyItSends() {
+        val policy = policy(ACCOUNT_WRITE_DELETE_SONGS_PURPOSE)
+        val prepared = policy.prepare(deleteSongs(), credential, device).request
+        val exactBody = authenticatedBody(DELETE_SONGS_BODY)
+
+        assertEquals(
+            "{\"userid\":42,\"token\":\"credential-token\",\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}",
+            prepared.bodyText(),
+        )
+        assertEquals(exactBody, prepared.bodyText())
+        assertEquals("1005", prepared.url.queryParameter("appid"))
+        assertEquals("20809", prepared.url.queryParameter("clientver"))
+        val unsigned = prepared.url.queryParameterNames
+            .filterNot { it == "signature" }
+            .associateWith { name -> requireNotNull(prepared.url.queryParameter(name)) }
+        val signature = requireNotNull(prepared.url.queryParameter("signature"))
+        assertEquals(standardAndroidSignature(unsigned, prepared.bodyText()), signature)
+        assertNotEquals(signature, standardAndroidSignature(unsigned + ("clientver" to "20489"), prepared.bodyText()))
+        assertNotEquals(signature, standardAndroidSignature(unsigned, prepared.bodyText().replace("\"listid\":3003", "\"listid\":\"3003\"")))
+        assertNotEquals(signature, standardAndroidSignature(unsigned, prepared.bodyText().replace("\"fileid\":123", "\"fileid\":\"123\"")))
+        assertNotEquals(signature, standardAndroidSignature(unsigned, prepared.bodyText().replace(",\"scene\":\"false,2\"", "")))
+        assertNotEquals(
+            signature,
+            standardAndroidSignature(
+                unsigned,
+                "{\"userid\":42,\"token\":\"credential-token\",\"list_ver\":7,\"listid\":3003,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}",
+            ),
+        )
+
+        listOf(
+            "{\"listid\":\"3003\",\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}",
+            "{\"listid\":0,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}",
+            "{\"listid\":2147483648,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}",
+            "{\"listid\":-2147483649,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}",
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"data\":[{\"fileid\":123}]}",
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false;2\",\"data\":[{\"fileid\":123}]}",
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[]}",
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":\"123\"}]}",
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":0}]}",
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":-1}]}",
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":2147483648}]}",
+            "{\"listid\":3003,\"type\":0,\"list_ver\":7,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}",
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"mode\":1,\"data\":[{\"fileid\":123}]}",
+        ).forEach { body -> assertRejected(policy, deleteSongs(body = body)) }
+        assertRejected(policy, deleteSongs(query = mapOf("clientver" to "feature-owned")))
+        assertRejected(policy, deleteSongs(body = "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123,\"token\":\"feature-owned\"}]}"))
+    }
+
+    @Test
     fun featureCannotInjectCredentialSigningOrDeviceAuthority() {
         val readPolicy = policy(ACCOUNT_READ_PURPOSE)
         val addListPolicy = policy(ACCOUNT_WRITE_ADD_LIST_PURPOSE)
@@ -252,6 +301,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         assertEquals(when (expectedPath) {
             V5_GET_LIST_ALL_FILE -> "20829"
             V7_ADD_SONGS -> "20809"
+            V5_DELETE_SONGS -> "20809"
             else -> "20489"
         }, unsigned["clientver"])
         assertEquals("authority-mid", unsigned["mid"])
@@ -311,11 +361,16 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         body = body,
     )
 
-    private fun deleteSongs(endpoint: String = V5_DELETE_SONGS) = AuthenticatedRequest(
+    private fun deleteSongs(
+        endpoint: String = V5_DELETE_SONGS,
+        body: String = DELETE_SONGS_BODY,
+        query: Map<String, String> = emptyMap(),
+    ) = AuthenticatedRequest(
         purpose = ACCOUNT_WRITE_DELETE_SONGS_PURPOSE,
         endpoint = endpoint,
         method = "POST",
-        body = DELETE_SONGS_BODY,
+        query = query,
+        body = body,
     )
 
     private fun assertRejected(policy: KugouAuthenticatedRequestPolicy, request: AuthenticatedRequest) {
@@ -357,6 +412,6 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         const val MEMBERSHIP_BODY = "{\"listid\":3003,\"type\":0,\"page\":1,\"pagesize\":300,\"area_code\":\"1\"}"
         const val ADD_LIST_BODY = "{\"total_ver\":0,\"name\":\"Example\",\"type\":0,\"source\":1,\"is_pri\":0,\"list_create_userid\":0,\"list_create_listid\":0,\"list_create_gid\":\"\",\"from_shupinmv\":0}"
         const val ADD_SONGS_BODY = "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false;null\",\"mode\":1,\"slow_upload\":1,\"data\":[{\"name\":\"Example\",\"hash\":\"abcdef\",\"mixsongid\":123,\"timelen\":180000,\"size\":4567890,\"fsort\":1.5,\"bitrate\":320}]}"
-        const val DELETE_SONGS_BODY = "{\"listid\":\"list-1\",\"type\":0,\"list_ver\":7,\"data\":[{\"fileid\":\"file-1\"}]}"
+        const val DELETE_SONGS_BODY = "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}"
     }
 }

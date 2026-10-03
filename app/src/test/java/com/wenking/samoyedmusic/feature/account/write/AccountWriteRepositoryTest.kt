@@ -30,6 +30,34 @@ import org.junit.Test
 
 class AccountWriteRepositoryTest {
     @Test
+    fun unfavoriteInvalidV5DeleteWireIdentitiesFailClosedBeforeDispatchOrPostRead() = runBlocking {
+        listOf(
+            "opaque-list" to "123",
+            "0" to "123",
+            "2147483648" to "123",
+            "3003" to "opaque-file",
+            "3003" to "0",
+            "3003" to "-1",
+            "3003" to "2147483648",
+        ).forEach { (listId, fileId) ->
+            val target = song("song-v5-invalid")
+            val favorite = playlistRow(listId, AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
+            val reads = FakeReadRepository(
+                playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
+                membershipReads = ArrayDeque(listOf(successMembership(listId, membership(target, fileId)))),
+            )
+            val requests = mutableListOf<AuthenticatedRequest>()
+
+            assertEquals(
+                AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+                KugouAccountWriteRepository(reads).unfavoriteSong(context(requests), target),
+            )
+            assertTrue("invalid V5 delete preparation must not dispatch", requests.isEmpty())
+            assertEquals("invalid V5 delete preparation must not perform POST read", 1, reads.membershipReadCount)
+        }
+    }
+
+    @Test
     fun favoriteInvalidV7WireIdentitiesFailClosedBeforeDispatchOrPostRead() = runBlocking {
         listOf(
             "not-a-provider-number" to "123",
@@ -108,10 +136,10 @@ class AccountWriteRepositoryTest {
     @Test
     fun unfavorite_usesCurrentFileId_andFinalAbsenceIsSuccess() = runBlocking {
         val target = song("song-1")
-        val favorite = playlistRow("favorites-current", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
+        val favorite = playlistRow("3003", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
         val absentReads = FakeReadRepository(
             playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
-            membershipReads = ArrayDeque(listOf(successMembership("favorites-current"))),
+            membershipReads = ArrayDeque(listOf(successMembership("3003"))),
         )
         val absentRequests = mutableListOf<AuthenticatedRequest>()
         assertEquals(
@@ -123,8 +151,8 @@ class AccountWriteRepositoryTest {
         val reads = FakeReadRepository(
             playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
             membershipReads = ArrayDeque(listOf(
-                successMembership("favorites-current", membership(target, "file-current")),
-                successMembership("favorites-current"),
+                successMembership("3003", membership(target, "123")),
+                successMembership("3003"),
             )),
         )
         val requests = mutableListOf<AuthenticatedRequest>()
@@ -135,16 +163,18 @@ class AccountWriteRepositoryTest {
 
         assertTrue(result is AccountWriteOutcome.Succeeded)
         val removeBody = body(requests.single())
-        assertEquals("file-current", removeBody["data"].asJsonArray[0].asJsonObject["fileid"].asString)
+        assertTrue(removeBody["data"].asJsonArray[0].asJsonObject["fileid"].asJsonPrimitive.isNumber)
+        assertEquals(123, removeBody["data"].asJsonArray[0].asJsonObject["fileid"].asInt)
         assertEquals(favorite.providerListVersion, removeBody["list_ver"].asInt)
         assertEquals(favorite.providerType, removeBody["type"].asInt)
+        assertEquals("false,2", removeBody["scene"].asString)
         assertEquals("/cloudlist.service/v5/delete_songs", requests.single().endpoint)
     }
 
     @Test
     fun unfavorite_v5ProviderClassification_remainsSubordinateToAuthoritativePostMembership() = runBlocking {
         val target = song("song-v5-delete")
-        val favorite = playlistRow("favorites-v5", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
+        val favorite = playlistRow("3004", AccountPlaylistRelationship.Saved, null, AccountPlaylistSystemKind.Favorites)
 
         suspend fun execute(
             response: AuthenticatedResponse,
@@ -153,7 +183,7 @@ class AccountWriteRepositoryTest {
             val reads = FakeReadRepository(
                 playlistReads = ArrayDeque(listOf(successLibrary(listOf(favorite), favorite))),
                 membershipReads = ArrayDeque(listOf(
-                    successMembership("favorites-v5", membership(target, "file-v5")),
+                    successMembership("3004", membership(target, "124")),
                     post,
                 )),
             )
@@ -170,23 +200,23 @@ class AccountWriteRepositoryTest {
         val accepted = v5DeleteResponse(byteArrayOf(0x08, 0x01, 0x10, 0x2A))
         assertEquals(
             AccountWriteOutcome.Succeeded(),
-            execute(accepted, successMembership("favorites-v5")),
+            execute(accepted, successMembership("3004")),
         )
         assertEquals(
             AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
-            execute(accepted, successMembership("favorites-v5", membership(target, "file-v5"))),
+            execute(accepted, successMembership("3004", membership(target, "124"))),
         )
 
         val rejected = v5DeleteResponse(byteArrayOf(0x08, 0x02, 0x10, 0x2A))
         assertEquals(
             AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
-            execute(rejected, successMembership("favorites-v5", membership(target, "file-v5"))),
+            execute(rejected, successMembership("3004", membership(target, "124"))),
         )
         assertEquals(
             AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse),
             execute(
                 AuthenticatedResponse(200, "binary-v5-delete-response", bodyBytes = null),
-                successMembership("favorites-v5", membership(target, "file-v5")),
+                successMembership("3004", membership(target, "124")),
             ),
         )
     }
@@ -838,31 +868,31 @@ class AccountWriteRepositoryTest {
 
     @Test
     fun multiTrackRemove_batchesCurrentFileIdsWithOneAuthoritativeRevision_andDerivesPartialFromReadback() = runBlocking {
-        val owned = playlistRow("owned", AccountPlaylistRelationship.Owned, null)
+        val owned = playlistRow("3005", AccountPlaylistRelationship.Owned, null)
         val songA = song("a")
         val songB = song("b")
         val reads = FakeReadRepository(
             playlistReads = ArrayDeque(listOf(successLibrary(listOf(owned), null))),
             membershipReads = ArrayDeque(listOf(
                 successMembership(
-                    "owned",
-                    membership(songA, "current-fa"),
-                    membership(songB, "current-fb"),
+                    "3005",
+                    membership(songA, "125"),
+                    membership(songB, "126"),
                 ),
-                successMembership("owned", membership(songB, "replacement-fb")),
+                successMembership("3005", membership(songB, "127")),
             )),
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val result = KugouAccountWriteRepository(reads).removeTracksFromOwnedPlaylists(
             context(requests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))),
-            listOf("owned"),
+            listOf("3005"),
             listOf(songA, songB),
         )
 
         assertEquals(1, requests.size)
         assertEquals(
-            listOf("current-fa", "current-fb"),
-            body(requests.single())["data"].asJsonArray.map { it.asJsonObject["fileid"].asString },
+            listOf(125, 126),
+            body(requests.single())["data"].asJsonArray.map { it.asJsonObject["fileid"].asInt },
         )
         assertEquals(owned.providerListVersion, body(requests.single())["list_ver"].asInt)
         assertEquals(owned.providerType, body(requests.single())["type"].asInt)

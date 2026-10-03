@@ -25,7 +25,7 @@ class KugouAccountWriteProtocolTest {
         val unsave = factory.unsavePlaylist(AccountWriteDeleteContext(8008L, totalVersion = 44L, providerType = 1))
         val destination = AccountWriteDestinationContext("3003", providerListVersion = 17, providerType = 3)
         val add = factory.addSong(destination, song("123", "hash-1"), providerFsort = 12.5)
-        val remove = factory.deleteSongs(destination, listOf("file-1"))
+        val remove = factory.deleteSongs(destination, listOf("123"))
 
         assertEquals("account-write-cloudlist-add-list", create.purpose.value)
         assertEquals(create.purpose, save.purpose)
@@ -106,16 +106,63 @@ class KugouAccountWriteProtocolTest {
         assertEquals(12.5, addItem["fsort"].asDouble, 0.0)
         assertEquals(320, addItem["bitrate"].asInt)
 
-        val remove = json(factory.deleteSongs(destination, listOf("file-1")).body)
+        val remove = json(factory.deleteSongs(destination, listOf("123")).body)
         assertEquals(17, remove["list_ver"].asInt)
         assertEquals(3, remove["type"].asInt)
+        assertEquals("false,2", remove["scene"].asString)
+        assertTrue(remove["listid"].asJsonPrimitive.isNumber)
+        assertEquals(3003, remove["listid"].asInt)
         assertEquals(1, remove["data"].asJsonArray.size())
         assertEquals(setOf("fileid"), remove["data"].asJsonArray[0].asJsonObject.keySet())
-        assertEquals("file-1", remove["data"].asJsonArray[0].asJsonObject["fileid"].asString)
+        assertTrue(remove["data"].asJsonArray[0].asJsonObject["fileid"].asJsonPrimitive.isNumber)
+        assertEquals(123, remove["data"].asJsonArray[0].asJsonObject["fileid"].asInt)
+    }
 
-        val opaqueDelete = json(factory.deleteSongs(AccountWriteDestinationContext("opaque-list", 17, 3), listOf("file-1")).body)
-        assertTrue(opaqueDelete["listid"].asJsonPrimitive.isString)
-        assertEquals("opaque-list", opaqueDelete["listid"].asString)
+    @Test
+    fun deleteSongsV5Request_emitsOfficialNumericIdentitySceneAndExactOrder() {
+        val request = KugouAccountWriteRequestFactory().deleteSongs(
+            AccountWriteDestinationContext("3003", providerListVersion = 7, providerType = 0),
+            listOf("123"),
+        )
+
+        assertEquals(
+            "{\"listid\":3003,\"list_ver\":7,\"type\":0,\"scene\":\"false,2\",\"data\":[{\"fileid\":123}]}",
+            request.body,
+        )
+        val body = json(request.body)
+        assertEquals(listOf("listid", "list_ver", "type", "scene", "data"), body.keySet().toList())
+        assertTrue(body["listid"].asJsonPrimitive.isNumber)
+        assertTrue(body["list_ver"].asJsonPrimitive.isNumber)
+        assertTrue(body["type"].asJsonPrimitive.isNumber)
+        assertTrue(body["scene"].asJsonPrimitive.isString)
+        assertTrue(body["data"].isJsonArray)
+        assertTrue(body["data"].asJsonArray.single().asJsonObject["fileid"].asJsonPrimitive.isNumber)
+    }
+
+    @Test
+    fun deleteSongsV5Request_rejectsInvalidListAndFileIdsBeforeWireCreation() {
+        listOf("", "opaque-list", "0", "2147483648", "-2147483649").forEach { listId ->
+            assertTrue(
+                "invalid V5 delete listid=$listId must fail closed",
+                runCatching {
+                    KugouAccountWriteRequestFactory().deleteSongs(
+                        AccountWriteDestinationContext(listId, providerListVersion = 7, providerType = 0),
+                        listOf("123"),
+                    )
+                }.exceptionOrNull() is IllegalArgumentException,
+            )
+        }
+        listOf("", "opaque", "0", "-1", "2147483648").forEach { fileId ->
+            assertTrue(
+                "invalid V5 delete fileid=$fileId must fail closed",
+                runCatching {
+                    KugouAccountWriteRequestFactory().deleteSongs(
+                        AccountWriteDestinationContext("3003", providerListVersion = 7, providerType = 0),
+                        listOf(fileId),
+                    )
+                }.exceptionOrNull() is IllegalArgumentException,
+            )
+        }
     }
 
     @Test

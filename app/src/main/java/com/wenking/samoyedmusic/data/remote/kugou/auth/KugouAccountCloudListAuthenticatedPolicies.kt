@@ -130,6 +130,7 @@ private fun prepareAccountCloudListWire(
     val featureBody = request.body ?: rejectAccountCloudList("Account CloudList logical JSON body is required.")
     val featureBodyObject = parseFeatureBody(featureBody)
     if (request.endpoint == ACCOUNT_ADD_SONGS_PATH) validateAddSongV7Identities(featureBodyObject)
+    if (request.endpoint == ACCOUNT_DELETE_SONGS_PATH) validateDeleteSongsV5Body(featureBodyObject)
     if (request.endpoint == ACCOUNT_GET_LIST_ALL_FILE_PATH) {
         val allowed = setOf("listid", "type", "page", "pagesize", "area_code", "priority_area", "snap")
         if (!featureBodyObject.keySet().containsAll(setOf("listid", "type", "page", "pagesize", "area_code")) ||
@@ -159,12 +160,20 @@ private fun prepareAccountCloudListWire(
     }.toString()
     val query = linkedMapOf<String, String>().apply {
         putAll(request.query)
-        put("appid", if (request.endpoint == ACCOUNT_ADD_SONGS_PATH) ACCOUNT_STANDARD_ADD_SONGS_APP_ID else KUGOU_APP_ID)
+        put(
+            "appid",
+            when (request.endpoint) {
+                ACCOUNT_ADD_SONGS_PATH -> ACCOUNT_STANDARD_ADD_SONGS_APP_ID
+                ACCOUNT_DELETE_SONGS_PATH -> ACCOUNT_STANDARD_DELETE_SONGS_APP_ID
+                else -> KUGOU_APP_ID
+            },
+        )
         put(
             "clientver",
             when (request.endpoint) {
                 ACCOUNT_GET_LIST_ALL_FILE_PATH -> ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION
                 ACCOUNT_ADD_SONGS_PATH -> ACCOUNT_STANDARD_ADD_SONGS_CLIENT_VERSION
+                ACCOUNT_DELETE_SONGS_PATH -> ACCOUNT_STANDARD_DELETE_SONGS_CLIENT_VERSION
                 else -> KUGOU_CLIENT_VERSION
             },
         )
@@ -228,6 +237,43 @@ private fun validateAddSongV7Identities(body: JsonObject) {
     }
 }
 
+private fun validateDeleteSongsV5Body(body: JsonObject) {
+    val expectedKeys = listOf("listid", "list_ver", "type", "scene", "data")
+    if (body.keySet().toList() != expectedKeys) {
+        rejectAccountCloudList("V5 delete_songs body contains missing, unexpected, or misordered fields.")
+    }
+    val listId = body["listid"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+        ?.asString?.toIntOrNull()
+    if (listId == null || listId == 0) {
+        rejectAccountCloudList("V5 delete_songs listid must be a nonzero Int JSON number.")
+    }
+    if (body["list_ver"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toIntOrNull() == null) {
+        rejectAccountCloudList("V5 delete_songs list_ver must be an Int JSON number.")
+    }
+    if (body["type"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toIntOrNull() == null) {
+        rejectAccountCloudList("V5 delete_songs type must be an Int JSON number.")
+    }
+    val scene = body["scene"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+    if (scene != ACCOUNT_STANDARD_DELETE_SONGS_SCENE) {
+        rejectAccountCloudList("V5 delete_songs scene must match the Standard manual-remove contract.")
+    }
+    val data = body["data"]?.takeIf(JsonElement::isJsonArray)?.asJsonArray
+        ?: rejectAccountCloudList("V5 delete_songs data must be an array.")
+    if (data.isEmpty) rejectAccountCloudList("V5 delete_songs data must be nonempty.")
+    data.forEach { item ->
+        val objectItem = item.takeIf(JsonElement::isJsonObject)?.asJsonObject
+            ?: rejectAccountCloudList("V5 delete_songs data items must be objects.")
+        if (objectItem.keySet() != setOf("fileid")) {
+            rejectAccountCloudList("V5 delete_songs data items contain unexpected fields.")
+        }
+        val fileId = objectItem["fileid"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
+            ?.asString?.toIntOrNull()
+        if (fileId == null || fileId <= 0) {
+            rejectAccountCloudList("V5 delete_songs fileid must be a positive Int JSON number.")
+        }
+    }
+}
+
 private fun parseFeatureBody(body: String): JsonObject {
     val root = try {
         JsonParser.parseString(body)
@@ -263,6 +309,9 @@ private const val ACCOUNT_ADD_LIST_LAST_AREA = "gztx"
 private const val ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION = "20829"
 private const val ACCOUNT_STANDARD_ADD_SONGS_APP_ID = "1005"
 private const val ACCOUNT_STANDARD_ADD_SONGS_CLIENT_VERSION = "20809"
+private const val ACCOUNT_STANDARD_DELETE_SONGS_APP_ID = "1005"
+private const val ACCOUNT_STANDARD_DELETE_SONGS_CLIENT_VERSION = "20809"
+private const val ACCOUNT_STANDARD_DELETE_SONGS_SCENE = "false,2"
 private val ACCOUNT_READ_PATHS = setOf(ACCOUNT_GET_ALL_LIST_PATH, ACCOUNT_GET_LIST_ALL_FILE_PATH)
 private val ACCOUNT_READ_SEMANTIC_QUERY = mapOf("plat" to "1")
 private val PROVIDER_AUTHORITY_KEYS = setOf(
