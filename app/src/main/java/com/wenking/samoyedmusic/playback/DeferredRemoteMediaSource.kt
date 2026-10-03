@@ -75,7 +75,7 @@ internal class DeferredRemoteMediaSourceRegistry {
     fun reconcile(entries: List<PlaybackQueueEntry>) {
         val nextActive = entries
             .asSequence()
-            .filter(PlaybackQueueEntry::requiresRemoteSourceResolution)
+            .filter(PlaybackQueueEntry::requiresDeferredSourceMaterialization)
             .map(PlaybackQueueEntry::occurrenceId)
             .toSet()
         val invalidatedHandles = mutableListOf<DeferredRemoteMediaSourceHandle>()

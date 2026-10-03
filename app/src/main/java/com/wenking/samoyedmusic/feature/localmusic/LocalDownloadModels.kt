@@ -235,7 +235,7 @@ data class LocalPlaybackRequest(
     val entries: List<PlaybackQueueEntry>,
     val startIndex: Int,
 ) {
-    val queue: List<Song> get() = entries.map(PlaybackQueueEntry::song)
+    val queue: List<Song> get() = entries.map { requireNotNull(it.song) }
 }
 
 fun localPlaybackRequest(

@@ -183,10 +183,10 @@ fun LocalDownloadScreen(
     downloadedVideoLibraryState: VideoDownloadLibraryState = VideoDownloadLibraryState.Loading,
     mediaPermissionGranted: Boolean,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
-        onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
+        onPlayQueue(entries.map { requireNotNull(it.song) }, index)
     },
     onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit = { entries ->
-        onQueueNext(entries.map(PlaybackQueueEntry::song))
+        onQueueNext(entries.map { requireNotNull(it.song) })
     },
     modifier: Modifier = Modifier,
     onLocalArtistSongs: ((LocalArtistCollection) -> Unit)? = null,

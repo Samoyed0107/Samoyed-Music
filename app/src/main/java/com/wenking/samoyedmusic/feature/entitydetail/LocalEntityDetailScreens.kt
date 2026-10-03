@@ -112,10 +112,10 @@ fun LocalArtistSongsScreen(
     onRemoveExternalTracks: (List<String>) -> Int,
     onDeleteDownloadTracks: suspend (List<String>) -> ManagedDownloadDeleteSummary,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
-        onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
+        onPlayQueue(entries.map { requireNotNull(it.song) }, index)
     },
     onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit = { entries ->
-        onQueueNext(entries.map(PlaybackQueueEntry::song))
+        onQueueNext(entries.map { requireNotNull(it.song) })
     },
     modifier: Modifier = Modifier,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
@@ -143,10 +143,10 @@ fun LocalAlbumSongsScreen(
     onRemoveExternalTracks: (List<String>) -> Int,
     onDeleteDownloadTracks: suspend (List<String>) -> ManagedDownloadDeleteSummary,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, index ->
-        onPlayQueue(entries.map(PlaybackQueueEntry::song), index)
+        onPlayQueue(entries.map { requireNotNull(it.song) }, index)
     },
     onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit = { entries ->
-        onQueueNext(entries.map(PlaybackQueueEntry::song))
+        onQueueNext(entries.map { requireNotNull(it.song) })
     },
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},

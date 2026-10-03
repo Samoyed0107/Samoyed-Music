@@ -36,6 +36,11 @@ enum class PlaybackQueueSource {
 sealed interface PlaybackSourceContext {
     data object RemoteResolution : PlaybackSourceContext
 
+    data class PrivateMusicCloudResolution(
+        val membershipId: com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId,
+        val sourceRef: CloudPlaybackSourceRef,
+    ) : PlaybackSourceContext
+
     data class LocalMediaLocation(val location: String) : PlaybackSourceContext {
         init {
             require(location.isNotBlank()) { "Local media location must not be blank" }
@@ -95,11 +100,18 @@ data class PlaybackRecentContext(
 
 data class PlaybackQueueEntry(
     val occurrenceId: PlaybackQueueEntryId = PlaybackQueueEntryId.unique(),
-    val song: Song,
+    val song: Song?,
     val source: PlaybackQueueSource,
     val sourceContext: PlaybackSourceContext = PlaybackSourceContext.RemoteResolution,
     val recentContext: PlaybackRecentContext? = null,
+    val presentation: PlaybackPresentation = PlaybackPresentation.from(requireNotNull(song)),
 ) {
+    init {
+        require((source == PlaybackQueueSource.PrivateMusicCloud) == (sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution)) {
+            "Cloud queue source requires its durable Cloud resolution context"
+        }
+        require(song != null || (source == PlaybackQueueSource.PrivateMusicCloud && sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution))
+    }
     fun asNewOccurrence(): PlaybackQueueEntry = copy(occurrenceId = PlaybackQueueEntryId.unique())
 }
 
@@ -125,6 +137,7 @@ object ContextPlaybackSourceResolver : PlaybackSourceResolver {
         is PlaybackSourceContext.DeterministicDemo -> PlaybackSourceResolution.Resolved(
             ResolvedPlaybackSource.DeterministicDemo(context.assetKey),
         )
+        is PlaybackSourceContext.PrivateMusicCloudResolution,
         PlaybackSourceContext.RemoteResolution -> PlaybackSourceResolution.Unavailable(
             PlaybackError.SourceUnavailable("Remote source resolution is not implemented in P1-A"),
         )
@@ -216,21 +229,20 @@ data class PlayerUiState(
     val hasNext: Boolean,
     val qualityInfo: PlaybackQualityInfo?,
     val currentFavoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
-    private val queueProjection: List<Song> = queueEntries.map(PlaybackQueueEntry::song),
+    private val queueProjection: List<Song> = queueEntries.mapNotNull(PlaybackQueueEntry::song),
 ) {
     init {
         require(currentQueueIndex == -1 || currentQueueIndex in queueEntries.indices)
         require(positionMs >= 0L && durationMs >= 0L && bufferedPositionMs >= 0L)
         require(playbackPhase == PlaybackPhase.Error || playbackError == null)
-        require(queueProjection.size == queueEntries.size && queueProjection.indices.all { index ->
-            queueProjection[index] == queueEntries[index].song
-        })
+        require(queueProjection == queueEntries.mapNotNull(PlaybackQueueEntry::song))
     }
 
     /** Compatibility projection only; queueEntries is the sole authoritative queue. */
     val queue: List<Song> get() = queueProjection
     val currentOccurrence: PlaybackQueueEntry? get() = queueEntries.getOrNull(currentQueueIndex)
     val currentSong: Song? get() = currentOccurrence?.song
+    val currentPresentation: PlaybackPresentation? get() = currentOccurrence?.presentation
     val currentPlaybackQuality: AudioQuality? get() = qualityInfo?.currentQuality
     val currentPositionMs: Long get() = positionMs
     val currentQueueSource: PlaybackQueueSource

@@ -143,7 +143,7 @@ class PlaybackQualityOccurrenceSwitchTest {
                 occurrenceId = PlaybackQueueEntryId("cloud"),
                 song = remoteSong("cloud"),
                 source = PlaybackQueueSource.PrivateMusicCloud,
-                sourceContext = PlaybackSourceContext.RemoteResolution,
+                sourceContext = cloudCanonicalTestEntry(remoteSong("cloud")).sourceContext,
             )
             val demo = PlaybackQueueEntry(
                 occurrenceId = PlaybackQueueEntryId("demo"),

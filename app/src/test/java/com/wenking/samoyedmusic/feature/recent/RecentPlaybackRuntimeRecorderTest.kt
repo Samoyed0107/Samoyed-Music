@@ -71,7 +71,7 @@ class RecentPlaybackRuntimeRecorderTest {
 
         assertEquals(1, repository.audioWrites.size)
         assertEquals(
-            played.song.id,
+            played.song!!.id,
             (repository.audioWrites.single() as PlaybackHistoryAudioCommand.SongOnly).song.key,
         )
     }
@@ -109,13 +109,14 @@ class RecentPlaybackRuntimeRecorderTest {
         val cloud = remote.copy(
             occurrenceId = PlaybackQueueEntryId("cloud"),
             source = PlaybackQueueSource.PrivateMusicCloud,
+            sourceContext = com.wenking.samoyedmusic.playback.cloudCanonicalTestEntry(requireNotNull(remote.song)).sourceContext,
         )
 
         val remoteCommand = remote.toPlaybackHistoryCommandOrNull() as PlaybackHistoryAudioCommand.SongOnly
         val managedCommand = managed.toPlaybackHistoryCommandOrNull() as PlaybackHistoryAudioCommand.SongOnly
         val localCommand = local.toPlaybackHistoryCommandOrNull() as PlaybackHistoryAudioCommand.SongOnly
 
-        assertEquals(remote.song.id, remoteCommand.song.key)
+        assertEquals(remote.song!!.id, remoteCommand.song.key)
         assertEquals(remoteCommand.song.key, managedCommand.song.key)
         assertEquals(PlaybackHistorySongIdentityKind.REMOTE_CATALOG, managedCommand.song.identityKind)
         assertEquals(canonicalLocalSongId(localKey), localCommand.song.key)

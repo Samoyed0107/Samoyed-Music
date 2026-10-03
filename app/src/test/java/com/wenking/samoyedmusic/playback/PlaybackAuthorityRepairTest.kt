@@ -140,7 +140,7 @@ class PlaybackAuthorityRepairTest {
         assertEquals(domainIds, engine.items.map { it.occurrenceId.value })
         assertEquals(2, domainIds.toSet().size)
         assertNotEquals(domainIds[0], domainIds[1])
-        assertEquals(listOf("same-song", "same-song"), coordinator.snapshot.queueEntries.map { it.song.id })
+        assertEquals(listOf("same-song", "same-song"), coordinator.snapshot.queueEntries.map { it.song!!.id })
     }
 
     @Test
@@ -380,7 +380,7 @@ class PlaybackAuthorityRepairTest {
             ),
         )
         assertTimelineMatches(coordinator, engine)
-        assertEquals(listOf("a", "next", "b"), coordinator.snapshot.queueEntries.map { it.song.id })
+        assertEquals(listOf("a", "next", "b"), coordinator.snapshot.queueEntries.map { it.song!!.id })
 
         assertTrue(
             dispatcher.dispatch(
@@ -398,7 +398,7 @@ class PlaybackAuthorityRepairTest {
             ),
         )
         assertTimelineMatches(coordinator, engine)
-        assertEquals(listOf("a", "b"), coordinator.snapshot.queueEntries.map { it.song.id })
+        assertEquals(listOf("a", "b"), coordinator.snapshot.queueEntries.map { it.song!!.id })
 
         assertTrue(dispatcher.dispatch(PlaybackSessionContract.CLEAR_QUEUE, PlaybackDomainCommandPayload.None))
         assertTrue(coordinator.snapshot.queueEntries.isEmpty())

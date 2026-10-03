@@ -154,7 +154,7 @@ class AccountProductionRootContractTest {
         assertTrue(player.contains("AccountFavoriteMembership.Unknown -> null"))
         assertTrue(player.contains("AccountFavoriteMembership.Unknown -> \"收藏状态未知\""))
         assertTrue(player.contains("enabled = favoriteEnabled && favoriteMembership != AccountFavoriteMembership.Unknown"))
-        assertTrue(standard.contains("favoriteMembership = favoriteMembership(song)"))
-        assertTrue(immersive.contains("favoriteMembership = favoriteMembership(song)"))
+        assertTrue(standard.contains("favoriteMembership = canonicalSong?.let(favoriteMembership) ?: AccountFavoriteMembership.Unknown"))
+        assertTrue(immersive.contains("favoriteMembership = canonicalSong?.let(favoriteMembership) ?: AccountFavoriteMembership.Unknown"))
     }
 }

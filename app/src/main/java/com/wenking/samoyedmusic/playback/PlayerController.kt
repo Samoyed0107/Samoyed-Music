@@ -276,14 +276,14 @@ class FakePlayerController(
         playbackMode: PlaybackMode,
         phase: PlaybackPhase,
         error: PlaybackError? = null,
-        queueProjection: List<Song> = entries.map(PlaybackQueueEntry::song),
+        queueProjection: List<Song> = entries.mapNotNull(PlaybackQueueEntry::song),
     ): PlayerUiState {
         val song = entries.getOrNull(queueIndex)?.song
-        val durationMs = song?.durationMs?.coerceAtLeast(0L) ?: 0L
+        val durationMs = entries.getOrNull(queueIndex)?.presentation?.durationMs?.coerceAtLeast(0L) ?: 0L
         val base = PlayerUiState(
             queueEntries = entries,
             currentQueueIndex = queueIndex,
-            isPlaying = isPlaying && song != null,
+            isPlaying = isPlaying && entries.getOrNull(queueIndex) != null,
             positionMs = positionMs.coerceIn(0L, durationMs),
             durationMs = durationMs,
             bufferedPositionMs = bufferedPositionMs.coerceIn(0L, durationMs),
@@ -292,7 +292,11 @@ class FakePlayerController(
             playbackError = error,
             hasPrevious = false,
             hasNext = false,
-            qualityInfo = song?.let(PlaybackQualityInfo::forSong),
+            qualityInfo = if (entries.getOrNull(queueIndex)?.requiresPrivateMusicCloudResolution() == true) {
+                PlaybackQualityInfo(AudioQuality.Unknown,
+                    listOf(PlaybackQualityCapability(AudioQuality.Unknown, PlaybackQualityAvailability.Current)),
+                    com.wenking.samoyedmusic.core.model.PlaybackAccess.Unresolved)
+            } else song?.let(PlaybackQualityInfo::forSong),
             queueProjection = queueProjection,
         )
         return base.copy(

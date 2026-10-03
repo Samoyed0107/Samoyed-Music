@@ -16,7 +16,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 internal object PlaybackSessionContract {
-    const val SCHEMA_VERSION = 3
+    const val SCHEMA_VERSION = 4
     private const val PREFIX = "com.wenking.samoyedmusic.playback.v1."
 
     const val PLAY_QUEUE = PREFIX + "PLAY_QUEUE"
@@ -120,16 +120,18 @@ internal object PlaybackSessionCommandPolicy {
 }
 
 internal data class PlaybackQueueSeed(
-    val song: Song,
+    val song: Song?,
     val source: PlaybackQueueSource,
     val sourceContext: PlaybackSourceContext,
     val recentContext: PlaybackRecentContext? = null,
+    val presentation: PlaybackPresentation = PlaybackPresentation.from(requireNotNull(song)),
 ) {
     fun newOccurrence(): PlaybackQueueEntry = PlaybackQueueEntry(
         song = song,
         source = source,
         sourceContext = sourceContext,
         recentContext = recentContext,
+        presentation = presentation,
     )
 
     companion object {
@@ -138,6 +140,7 @@ internal data class PlaybackQueueSeed(
             source = entry.source,
             sourceContext = entry.sourceContext,
             recentContext = entry.recentContext,
+            presentation = entry.presentation,
         )
     }
 }
@@ -440,6 +443,7 @@ internal object PlaybackSessionBundleCodec {
 
     private fun encodeSeed(seed: PlaybackQueueSeed): Bundle = Bundle().apply {
         val song = seed.song
+        if (song != null) {
         putString(KEY_SONG_ID, song.id)
         putString(KEY_HASH, song.hash)
         putString(KEY_TITLE, song.title)
@@ -463,8 +467,20 @@ internal object PlaybackSessionBundleCodec {
         }
         putString(KEY_PROVIDER_ALBUM_AUDIO_ID, song.providerAlbumAudioId)
         putString(KEY_PROVIDER_ALBUM_ID, song.providerAlbumId)
+        }
+        putBundle("presentation", encodePresentation(seed.presentation))
         putString(KEY_SOURCE, seed.source.name)
         when (val context = seed.sourceContext) {
+            is PlaybackSourceContext.PrivateMusicCloudResolution -> {
+                putString(KEY_CONTEXT_TYPE, "private_cloud")
+                putString("cloud_account_provider", context.membershipId.accountIdentity.provider.name)
+                putString("cloud_account_id", context.membershipId.accountIdentity.nativeUserId)
+                putString("cloud_membership_id", context.membershipId.providerKvId)
+                putString("cloud_hash", context.sourceRef.providerHash)
+                putString("cloud_audio_id", context.sourceRef.audioId)
+                putString("cloud_album_audio_id", context.sourceRef.albumAudioId)
+                putString("cloud_file_name", context.sourceRef.fileName)
+            }
             PlaybackSourceContext.RemoteResolution -> putString(KEY_CONTEXT_TYPE, CONTEXT_REMOTE)
             is PlaybackSourceContext.LocalMediaLocation -> {
                 putString(KEY_CONTEXT_TYPE, CONTEXT_LOCAL)
@@ -504,21 +520,26 @@ internal object PlaybackSessionBundleCodec {
             source = seed.source,
             sourceContext = seed.sourceContext,
             recentContext = seed.recentContext,
+            presentation = seed.presentation,
         )
     }
 
     private fun decodeSeed(bundle: Bundle): PlaybackQueueSeed? {
-        val songId = bundle.getString(KEY_SONG_ID)?.takeIf(String::isNotBlank) ?: return null
-        val title = bundle.getString(KEY_TITLE)?.takeIf(String::isNotBlank) ?: return null
-        val artist = bundle.getString(KEY_ARTIST) ?: return null
+        val songId = bundle.getString(KEY_SONG_ID)
+        if (songId != null && songId.isBlank()) return null
+        val presentation = bundle.getBundle("presentation")?.let(::decodePresentation) ?: return null
+        val isCloud = bundle.getString(KEY_SOURCE) == PlaybackQueueSource.PrivateMusicCloud.name
+        if (isCloud && presentation.title.isBlank()) return null
+        val title = bundle.getString(KEY_TITLE)?.takeIf { isCloud || it.isNotBlank() } ?: if (songId == null) presentation.title else return null
+        val artist = bundle.getString(KEY_ARTIST) ?: if (songId == null) presentation.artist else return null
         val quality = bundle.getString(KEY_QUALITY)?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
-            ?: return null
+            ?: if (songId == null) AudioQuality.Unknown else return null
         val access = when (bundle.getString(KEY_ACCESS_TYPE)) {
             ACCESS_FREE -> PlaybackAccess.Free
             ACCESS_VIP -> PlaybackAccess.VipRequired
             ACCESS_UNAVAILABLE -> PlaybackAccess.Unavailable(bundle.getString(KEY_ACCESS_REASON))
             ACCESS_UNRESOLVED -> PlaybackAccess.Unresolved
-            else -> return null
+            else -> if (songId == null) PlaybackAccess.Unresolved else return null
         }
         val artistRefId = bundle.getString(KEY_ARTIST_REF_ID)
         val artistRefName = bundle.getString(KEY_ARTIST_REF_NAME)
@@ -531,6 +552,14 @@ internal object PlaybackSessionBundleCodec {
         val source = bundle.getString(KEY_SOURCE)
             ?.let { name -> PlaybackQueueSource.entries.firstOrNull { it.name == name } } ?: return null
         val sourceContext = when (bundle.getString(KEY_CONTEXT_TYPE)) {
+            "private_cloud" -> runCatching {
+                val provider = com.wenking.samoyedmusic.feature.account.auth.AccountProvider.valueOf(requireNotNull(bundle.getString("cloud_account_provider")))
+                val account = com.wenking.samoyedmusic.feature.account.auth.AccountIdentity(provider, requireNotNull(bundle.getString("cloud_account_id")))
+                PlaybackSourceContext.PrivateMusicCloudResolution(
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId(account, requireNotNull(bundle.getString("cloud_membership_id"))),
+                    CloudPlaybackSourceRef(requireNotNull(bundle.getString("cloud_hash")), bundle.getString("cloud_audio_id"), bundle.getString("cloud_album_audio_id"), bundle.getString("cloud_file_name")),
+                )
+            }.getOrNull() ?: return null
             CONTEXT_REMOTE -> PlaybackSourceContext.RemoteResolution
             CONTEXT_LOCAL -> bundle.getString(KEY_CONTEXT_VALUE)?.takeIf(String::isNotBlank)
                 ?.let(PlaybackSourceContext::LocalMediaLocation) ?: return null
@@ -538,6 +567,8 @@ internal object PlaybackSessionBundleCodec {
                 ?.let(PlaybackSourceContext::DeterministicDemo) ?: return null
             else -> return null
         }
+        if ((source == PlaybackQueueSource.PrivateMusicCloud) != (sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution)) return null
+        if (songId == null && (source != PlaybackQueueSource.PrivateMusicCloud || sourceContext !is PlaybackSourceContext.PrivateMusicCloudResolution)) return null
         val hasLocalVolume = bundle.containsKey(KEY_RECENT_LOCAL_VOLUME)
         val hasLocalId = bundle.containsKey(KEY_RECENT_LOCAL_ID)
         if (hasLocalVolume != hasLocalId) return null
@@ -588,7 +619,7 @@ internal object PlaybackSessionBundleCodec {
             PlaybackRecentContext(localMediaStoreAssetKey = localAssetKey, collection = collection)
         } else null
         return PlaybackQueueSeed(
-            song = Song(
+            song = if (songId == null) null else Song(
                 id = songId,
                 hash = bundle.getString(KEY_HASH),
                 title = title,
@@ -605,8 +636,45 @@ internal object PlaybackSessionBundleCodec {
             source = source,
             sourceContext = sourceContext,
             recentContext = recentContext,
+            presentation = presentation,
         )
     }
+
+    private fun encodePresentation(value: PlaybackPresentation) = Bundle().apply {
+        putString("title", value.title); putString("artist", value.artist)
+        putString("album", value.album); putString("artwork", value.artworkUrl)
+        value.durationMs?.let { putLong("duration", it) }
+        putString("artist_ref_id", value.artistRef?.id); putString("artist_ref_name", value.artistRef?.name)
+        putString("artwork_seed", value.artworkSeed)
+        putString("access", when (value.playbackAccess) {
+            PlaybackAccess.Free -> "free"
+            PlaybackAccess.VipRequired -> "vip"
+            is PlaybackAccess.Unavailable -> "unavailable"
+            PlaybackAccess.Unresolved -> "unresolved"
+        })
+        putString("access_reason", (value.playbackAccess as? PlaybackAccess.Unavailable)?.reason)
+    }
+
+    private fun decodePresentation(bundle: Bundle): PlaybackPresentation? = runCatching {
+        val id = bundle.getString("artist_ref_id")
+        val name = bundle.getString("artist_ref_name")
+        require((id == null) == (name == null))
+        require(!bundle.containsKey("duration") || bundle.getLong("duration") >= 0L)
+        PlaybackPresentation(
+            title = requireNotNull(bundle.getString("title")), artist = requireNotNull(bundle.getString("artist")),
+            album = bundle.getString("album"), artworkUrl = bundle.getString("artwork"),
+            durationMs = if (bundle.containsKey("duration")) bundle.getLong("duration") else null,
+            artistRef = if (id != null && name != null) ArtistRef(id, name) else null,
+            artworkSeed = requireNotNull(bundle.getString("artwork_seed")),
+            playbackAccess = when (bundle.getString("access")) {
+                "free" -> PlaybackAccess.Free
+                "vip" -> PlaybackAccess.VipRequired
+                "unavailable" -> PlaybackAccess.Unavailable(bundle.getString("access_reason"))
+                "unresolved" -> PlaybackAccess.Unresolved
+                else -> error("Invalid presentation access")
+            },
+        )
+    }.getOrNull()
 
     private fun decodeError(bundle: Bundle): PlaybackError? {
         return when (bundle.getString(KEY_ERROR_TYPE)) {

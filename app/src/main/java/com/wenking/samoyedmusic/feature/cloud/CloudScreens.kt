@@ -59,6 +59,9 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
+import com.wenking.samoyedmusic.playback.toCloudPlaybackQueueEntryOrNull
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
 import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
@@ -163,8 +166,8 @@ fun PrivateMusicCloudScreen(
     onUploadAll: () -> Unit,
     onRetry: () -> Unit,
     onDelete: (CloudMembershipId) -> CloudWriteSubmitResult,
-    onPlayQueue: (List<Song>, Int) -> Unit,
-    onQueueNext: (List<Song>) -> Unit,
+    onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onQueueNext: (List<PlaybackQueueEntry>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
@@ -257,7 +260,7 @@ fun CloudSearchScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onDelete: (CloudMembershipId) -> CloudWriteSubmitResult,
-    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     deleteAuthBinding: CloudDeleteAuthBinding? = null,
@@ -467,8 +470,8 @@ private fun CloudReadContent(
     writeState: CloudWriteState,
     playerState: PlayerUiState,
     onUpload: () -> Unit,
-    onPlayQueue: (List<Song>, Int) -> Unit,
-    onQueueNext: (List<Song>) -> Unit,
+    onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onQueueNext: (List<PlaybackQueueEntry>) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
@@ -476,16 +479,16 @@ private fun CloudReadContent(
     modifier: Modifier,
 ) {
     val membership = state.snapshot.orderedItems
-    val queue = membership.mapNotNull(CloudProviderItem::canonicalSong)
+    val queue = membership.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
     val membershipIds = membership.map(CloudProviderItem::membershipId)
     var selection by remember { mutableStateOf(CollectionSelectionState<CloudMembershipId>()) }
     LaunchedEffect(membershipIds) {
         selection = selection.reconcile(membershipIds)
     }
     if (selection.isActive) BackHandler { selection = selection.exit() }
-    val selectedSongs = membership
-        .filter { it.membershipId in selection.selectedIds }
-        .mapNotNull(CloudProviderItem::canonicalSong)
+    val selectedItems = membership.filter { it.membershipId in selection.selectedIds }
+    val selectedSongs = selectedItems.mapNotNull(CloudProviderItem::canonicalSong)
+    val selectedEntries = selectedItems.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
     Column(modifier) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             stickyHeader("cloud-toolbar") {
@@ -517,7 +520,7 @@ private fun CloudReadContent(
             }
                 itemsIndexed(membership, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
                     val song = item.canonicalSong
-                    val queueIndex = song?.let { queueSong -> queue.indexOfFirst { it.id == queueSong.id } } ?: -1
+                    val queueIndex = queue.indexOfFirst { (it.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId }
                     CloudProviderRow(
                         index = index,
                         item = item,
@@ -544,7 +547,7 @@ private fun CloudReadContent(
                 selectedCount = selection.selectedCount,
                 onAction = { action ->
                     when (action) {
-                        CollectionSelectionActionId.PlayNext -> onQueueNext(selectedSongs)
+                        CollectionSelectionActionId.PlayNext -> onQueueNext(selectedEntries)
                         CollectionSelectionActionId.AddTo -> PlaylistAddRequest.of(selectedSongs)?.let(onAddToPlaylist)
                         else -> Unit
                     }
@@ -560,19 +563,19 @@ private fun CloudReadSearchResults(
     results: List<CloudProviderItem>,
     writeState: CloudWriteState,
     playerState: PlayerUiState,
-    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onDeleteRequest: (CloudMembershipId, String) -> Unit,
     modifier: Modifier,
 ) {
-    val queue = results.mapNotNull(CloudProviderItem::canonicalSong)
+    val queue = results.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
     KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xl), modifier.fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = KcpSpacing.sm)) {
             item { CloudSongTableHeader() }
             itemsIndexed(results, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
                 val song = item.canonicalSong
-                val queueIndex = song?.let { queueSong -> queue.indexOfFirst { it.id == queueSong.id } } ?: -1
+                val queueIndex = queue.indexOfFirst { (it.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId }
                 CloudProviderRow(
                     index = index,
                     item = item,
@@ -594,10 +597,10 @@ private fun CloudReadSearchResults(
 private fun CloudProviderRow(
     index: Int,
     item: CloudProviderItem,
-    queue: List<Song>,
+    queue: List<PlaybackQueueEntry>,
     queueIndex: Int,
     playerState: PlayerUiState,
-    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     deleteEnabled: Boolean,
@@ -612,10 +615,13 @@ private fun CloudProviderRow(
     LibrarySongRow(
         rowNumber = index + 1,
         title = displayName,
-        isCurrentSong = song != null && playerState.currentSong?.id == song.id,
-        isPlaying = song != null && playerState.currentSong?.id == song.id && playerState.isPlaying,
+        isCurrentSong = (playerState.currentOccurrence?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId,
+        isPlaying = (playerState.currentOccurrence?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId && playerState.isPlaying,
         onRowPlayback = {
-            if (queueIndex >= 0) dispatchCollectionSongRowPlayback(queue, queueIndex, playerState, onPlayQueue, onPlayPause)
+            if (queueIndex >= 0) {
+                val currentMembership = (playerState.currentOccurrence?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId
+                if (currentMembership == item.membershipId) onPlayPause() else onPlayQueue(queue, queueIndex)
+            }
         },
         onOverflow = { anchor ->
             songActionAnchor = anchor
@@ -638,7 +644,7 @@ private fun CloudProviderRow(
             deleteEnabled = deleteEnabled,
             onSongActions = {
                 actionsOpen = false
-                song?.let { onSongActionRequest(cloudSongActionRequest(it, songActionAnchor)) }
+                song?.let { onSongActionRequest(cloudSongActionRequest(it, songActionAnchor, queue.getOrNull(queueIndex))) }
             },
             onDelete = {
                 actionsOpen = false

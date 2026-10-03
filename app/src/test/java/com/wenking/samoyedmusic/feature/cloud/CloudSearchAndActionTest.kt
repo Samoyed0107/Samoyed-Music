@@ -123,7 +123,7 @@ class CloudSearchAndActionTest {
         val downloadToLocal = actions.single { it.id == SongActionId.DownloadToLocal }
 
         assertEquals(SongActionContext.CloudLibrary, request.context)
-        assertTrue(actions.any { it.id == SongActionId.PlayNext })
+        assertFalse(actions.any { it.id == SongActionId.PlayNext })
         assertTrue(actions.any { it.id == SongActionId.Favorite })
         assertTrue(actions.any { it.id == SongActionId.AddToPlaylist })
         assertTrue(actions.any { it.id == SongActionId.Share })

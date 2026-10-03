@@ -20,7 +20,7 @@ class PlaybackDomainCoreTest {
         val song = songs.first()
         val controller = FakePlayerController(listOf(song))
 
-        controller.enqueueNextFromSource(listOf(song), PlaybackQueueSource.PrivateMusicCloud)
+        controller.enqueueNextEntries(listOf(cloudCanonicalTestEntry(song)))
 
         assertEquals(listOf(song, song), controller.state.queue)
         assertNotEquals(
@@ -171,7 +171,7 @@ class PlaybackDomainCoreTest {
         }
 
         assertEquals(3, visited.distinct().size)
-        assertEquals(2, visited.map { id -> controller.state.queueEntries.first { it.occurrenceId == id }.song.id }.count { it == songs[0].id })
+        assertEquals(2, visited.map { id -> controller.state.queueEntries.first { it.occurrenceId == id }.song!!.id }.count { it == songs[0].id })
     }
 
     @Test
@@ -182,7 +182,7 @@ class PlaybackDomainCoreTest {
         controller.removeQueueItem(2)
         assertTrue(controller.state.queueEntries.none { it.occurrenceId == removedId })
 
-        val addition = PlaybackQueueEntry(song = songs[4], source = PlaybackQueueSource.PrivateMusicCloud)
+        val addition = cloudCanonicalTestEntry(songs[4])
         controller.enqueueNextEntries(listOf(addition))
         val insertedId = controller.state.queueEntries[controller.state.currentQueueIndex + 1].occurrenceId
         controller.playNext()

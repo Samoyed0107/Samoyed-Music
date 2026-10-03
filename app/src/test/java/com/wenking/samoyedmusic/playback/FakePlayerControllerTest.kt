@@ -87,7 +87,7 @@ class FakePlayerControllerTest {
             queue = remoteSongs,
             shuffleOrderGenerator = ShuffleOrderGenerator { ids -> ids.take(1) + ids.drop(1).reversed() },
         )
-        controller.enqueueNextFromSource(listOf(cloudSong), PlaybackQueueSource.PrivateMusicCloud)
+        controller.enqueueNextEntries(listOf(cloudCanonicalTestEntry(cloudSong)))
         val beforeEntries = controller.state.queueEntries
 
         controller.setPlaybackMode(PlaybackMode.Shuffle)
@@ -110,10 +110,7 @@ class FakePlayerControllerTest {
         val songA = FakeMusicData.songs.first()
         val controller = FakePlayerController(queue = listOf(songA))
 
-        controller.enqueueNextFromSource(
-            songs = listOf(songA),
-            source = PlaybackQueueSource.PrivateMusicCloud,
-        )
+        controller.enqueueNextEntries(listOf(cloudCanonicalTestEntry(songA)))
 
         assertEquals(listOf(songA, songA), controller.state.queue)
         assertEquals(2, controller.state.queue.count { it.id == songA.id })
@@ -155,7 +152,7 @@ class FakePlayerControllerTest {
         val controller = FakePlayerController(queue = FakeMusicData.songs)
         val cloudQueue = FakeDiscoverData.todaySongs.take(2)
 
-        controller.playQueueFromSource(cloudQueue, 0, PlaybackQueueSource.PrivateMusicCloud)
+        controller.playQueueEntries(cloudQueue.map(::cloudCanonicalTestEntry), 0)
         controller.playNext()
         controller.playPrevious()
 
@@ -171,7 +168,7 @@ class FakePlayerControllerTest {
         val remoteSongs = FakeMusicData.songs.take(2)
         val cloudSong = FakeDiscoverData.todaySongs.first()
         val controller = FakePlayerController(queue = remoteSongs)
-        controller.enqueueNextFromSource(listOf(cloudSong), PlaybackQueueSource.PrivateMusicCloud)
+        controller.enqueueNextEntries(listOf(cloudCanonicalTestEntry(cloudSong)))
 
         controller.moveQueueItem(fromIndex = 1, toIndex = 2)
 
@@ -191,7 +188,7 @@ class FakePlayerControllerTest {
         val remoteSongs = FakeMusicData.songs.take(2)
         val cloudSong = FakeDiscoverData.todaySongs.first()
         val controller = FakePlayerController(queue = remoteSongs)
-        controller.enqueueNextFromSource(listOf(cloudSong), PlaybackQueueSource.PrivateMusicCloud)
+        controller.enqueueNextEntries(listOf(cloudCanonicalTestEntry(cloudSong)))
 
         controller.removeQueueItem(2)
         assertEquals(listOf(remoteSongs[0], cloudSong), controller.state.queue)
@@ -211,11 +208,7 @@ class FakePlayerControllerTest {
     @Test
     fun clearThenNormalReplacementCannotRetainStaleCloudProvenance() {
         val controller = FakePlayerController(emptyList())
-        controller.playQueueFromSource(
-            FakeDiscoverData.todaySongs.take(2),
-            0,
-            PlaybackQueueSource.PrivateMusicCloud,
-        )
+        controller.playQueueEntries(FakeDiscoverData.todaySongs.take(2).map(::cloudCanonicalTestEntry), 0)
 
         controller.clearQueue()
         assertTrue(controller.state.queueEntries.isEmpty())

@@ -92,10 +92,9 @@ class PlayerMoreContractTest {
     @Test
     fun cloudPlayerMoreRetainsCloudActionsWithoutGenericDownloadOrDelete() {
         val player = FakePlayerController(emptyList())
-        player.playQueueFromSource(
-            Stage1CloudDemoData.remoteMembership.map { it.song },
+        player.playQueueEntries(
+            Stage1CloudDemoData.remoteMembership.map { com.wenking.samoyedmusic.playback.cloudCanonicalTestEntry(it.song) },
             startIndex = 0,
-            source = PlaybackQueueSource.PrivateMusicCloud,
         )
         val request = requireNotNull(
             resolvePlayerMoreRequest(
@@ -127,7 +126,7 @@ class PlayerMoreContractTest {
     fun remoteQueueEnqueueCloudThenAdvanceUsesCloudPlayerMore() {
         val player = FakePlayerController(listOf(song))
         val cloudSong = Stage1CloudDemoData.remoteMembership.first().song
-        val request = cloudSongActionRequest(cloudSong)
+        val request = cloudSongActionRequest(cloudSong, playbackEntry = com.wenking.samoyedmusic.playback.cloudCanonicalTestEntry(cloudSong))
 
         dispatchSongAction(
             songActionsFor(request, false).single { it.id == SongActionId.PlayNext },
@@ -155,11 +154,7 @@ class PlayerMoreContractTest {
     fun cloudQueueEnqueueRemoteThenAdvanceUsesRemotePlayerMore() {
         val cloudSong = Stage1CloudDemoData.remoteMembership.first().song
         val player = FakePlayerController(emptyList())
-        player.playQueueFromSource(
-            listOf(cloudSong),
-            0,
-            PlaybackQueueSource.PrivateMusicCloud,
-        )
+        player.playQueueEntries(listOf(com.wenking.samoyedmusic.playback.cloudCanonicalTestEntry(cloudSong)), 0)
         val request = remoteSongActionRequest(song, SongActionContext.RemoteCatalog)
 
         dispatchSongAction(
@@ -230,7 +225,7 @@ class PlayerMoreContractTest {
         assertTrue(source.contains("清空队列"))
         assertTrue(source.contains("currentQueueIndex"))
         assertTrue(source.contains("onPlaybackModeSelected"))
-        assertTrue(source.contains("itemsIndexed(state.queue) { index, song ->"))
+        assertTrue(source.contains("itemsIndexed(state.queueEntries, key = { _, entry -> entry.occurrenceId.value })"))
         assertFalse(source.contains("itemsIndexed(state.queue, key ="))
         assertEquals(1, Regex("Text\\(\"清空队列\"\\)").findAll(source).count())
         listOf("顺序播放", "列表随机", "单曲循环").forEach { label ->

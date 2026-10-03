@@ -333,16 +333,17 @@ internal class RemotePlaybackSourceStateMachine(
     }
 
     private fun requestFor(entry: PlaybackQueueEntry, requestedQuality: AudioQuality): RemotePlaybackSourceRequest? {
-        val catalogRef = RemoteCatalogRef.parseCanonicalId(entry.song.id)
+        val song = entry.song ?: return null
+        val catalogRef = RemoteCatalogRef.parseCanonicalId(song.id)
             ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Song }
             ?: return null
         return RemotePlaybackSourceRequest(
             catalogRef = catalogRef,
-            fileHash = entry.song.hash,
-            playbackAccess = entry.song.playbackAccess,
+            fileHash = song.hash,
+            playbackAccess = song.playbackAccess,
             requestedQuality = requestedQuality,
-            albumAudioId = entry.song.providerAlbumAudioId,
-            albumId = entry.song.providerAlbumId,
+            albumAudioId = song.providerAlbumAudioId,
+            albumId = song.providerAlbumId,
         )
     }
 
@@ -360,10 +361,10 @@ internal class RemotePlaybackSourceStateMachine(
         PlaybackVipRankDiagnostics.emit(
             PlaybackDiagnosticRecords.hash(
                 attempt = attempt,
-                present = !entry.song.hash.isNullOrBlank(),
-                format = classifyHash(entry.song.hash),
+                present = !entry.song?.hash.isNullOrBlank(),
+                format = classifyHash(entry.song?.hash),
                 alias = when {
-                    entry.song.hash.isNullOrBlank() -> PlaybackHashAlias.NONE
+                    entry.song?.hash.isNullOrBlank() -> PlaybackHashAlias.NONE
                     rank -> PlaybackHashAlias.RANK_HASH
                     else -> PlaybackHashAlias.SONG_HASH
                 },
@@ -379,8 +380,17 @@ internal class RemotePlaybackSourceStateMachine(
     }
 }
 
-internal fun PlaybackQueueEntry.requiresRemoteSourceResolution(): Boolean =
+/** Catalog authority only: privilege, rendition, quality and Favorite remain here. */
+internal fun PlaybackQueueEntry.requiresRemoteSourceResolution(): Boolean = requiresRemoteCatalogResolution()
+
+internal fun PlaybackQueueEntry.requiresRemoteCatalogResolution(): Boolean =
     source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution
+
+internal fun PlaybackQueueEntry.requiresPrivateMusicCloudResolution(): Boolean =
+    source == PlaybackQueueSource.PrivateMusicCloud && sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution
+
+internal fun PlaybackQueueEntry.requiresDeferredSourceMaterialization(): Boolean =
+    requiresRemoteCatalogResolution() || requiresPrivateMusicCloudResolution()
 
 private fun RemotePlaybackSourceState.isRetryable(): Boolean =
     this is RemotePlaybackSourceState.Unresolved || this is RemotePlaybackSourceState.Failed

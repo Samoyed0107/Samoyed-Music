@@ -47,7 +47,7 @@ internal class Media3PlaybackSourceAdapter(
     private val sourceResolver: PlaybackSourceResolver = ContextPlaybackSourceResolver,
 ) {
     fun describe(entry: PlaybackQueueEntry): MediaItemAdaptation {
-        if (entry.requiresRemoteSourceResolution()) {
+        if (entry.requiresDeferredSourceMaterialization()) {
             return MediaItemAdaptation.Available(entry.descriptor(MediaItemDescriptorSource.DeferredRemote))
         }
         return when (val resolution = sourceResolver.resolve(entry)) {
@@ -70,7 +70,7 @@ internal class Media3PlaybackSourceAdapter(
     }
 
     fun describeDeferredRemote(entry: PlaybackQueueEntry, generation: Long): MediaItemDescriptor {
-        require(entry.requiresRemoteSourceResolution()) { "Deferred remote descriptor requires remote-resolution authority" }
+        require(entry.requiresDeferredSourceMaterialization()) { "Deferred remote descriptor requires remote-resolution authority" }
         require(generation >= 0L) { "Deferred remote generation must be non-negative" }
         return entry.descriptor(MediaItemDescriptorSource.DeferredRemote, generation)
     }
@@ -81,10 +81,10 @@ internal class Media3PlaybackSourceAdapter(
     ) = MediaItemDescriptor(
         occurrenceId = occurrenceId,
         source = source,
-        title = song.title,
-        artist = song.artist,
-        album = song.album,
-        durationMs = song.durationMs,
+        title = presentation.title,
+        artist = presentation.artist,
+        album = presentation.album,
+        durationMs = presentation.durationMs,
         deferredGeneration = deferredGeneration,
     )
 }
@@ -301,6 +301,7 @@ internal class ServicePlaybackCoordinator(
     private val shuffleOrderGenerator: ShuffleOrderGenerator = RandomShuffleOrderGenerator,
     private val remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null,
     private val remoteMaterializationRegistry: DeferredRemoteMediaSourceRegistry? = null,
+    private val cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null,
 ) {
     private sealed interface DescriptorPreparation {
         data class Ready(val items: List<MediaItemDescriptor>) : DescriptorPreparation
@@ -349,6 +350,10 @@ internal class ServicePlaybackCoordinator(
         remoteSourceStateMachine?.setStateObserver {
             installAcceptedQualitySwitch()
             deliverAcceptedRemoteSource()
+            if (!coordinatorMutationInProgress) publishSnapshot()
+        }
+        cloudSourceStateMachine?.setStateObserver {
+            deliverAcceptedCloudSource()
             if (!coordinatorMutationInProgress) publishSnapshot()
         }
         publishSnapshot()
@@ -449,6 +454,7 @@ internal class ServicePlaybackCoordinator(
             stableError = null
             reconcileRemoteSources()
             remoteSourceStateMachine?.onReselected(occurrenceId)
+            cloudSourceStateMachine?.onReselected(occurrenceId)
         }
     }
 
@@ -546,12 +552,15 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun onPlayRequested() {
-        if (remoteSourceStateMachine?.onPlayRequested() == true) publishSnapshot()
+        val catalogStarted = remoteSourceStateMachine?.onPlayRequested() == true
+        val cloudStarted = cloudSourceStateMachine?.onPlayRequested() == true
+        if (catalogStarted || cloudStarted) publishSnapshot()
     }
 
     fun release() {
         snapshotObserver = null
         remoteSourceStateMachine?.setStateObserver(null)
+        cloudSourceStateMachine?.setStateObserver(null)
         remoteMaterializationRegistry?.release()
         queueEntries.forEach { RankPlaybackDiagnosticRegistry.removeOccurrence(it.occurrenceId.value) }
         engine.setObserver(null)
@@ -863,15 +872,41 @@ internal class ServicePlaybackCoordinator(
 
     private fun reconcileRemoteSources() {
         RankPlaybackDiagnosticRegistry.retainOccurrences(queueEntries.mapTo(mutableSetOf()) { it.occurrenceId.value })
+        cloudSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         remoteMaterializationRegistry?.reconcile(queueEntries)
         remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         deliverAcceptedRemoteSource()
+        deliverAcceptedCloudSource()
     }
 
     private fun deliverAcceptedRemoteSource() {
         val occurrenceId = currentOccurrenceId ?: return
         val resolved = remoteSourceStateMachine?.stateFor(occurrenceId) as? RemotePlaybackSourceState.Resolved ?: return
         remoteMaterializationRegistry?.materialize(occurrenceId, resolved.source)
+    }
+
+    private fun deliverAcceptedCloudSource() {
+        val owner = cloudSourceStateMachine ?: return
+        val registry = remoteMaterializationRegistry ?: return
+        queueEntries.forEachIndexed { index, entry ->
+            if (!entry.requiresPrivateMusicCloudResolution()) return@forEachIndexed
+            val generation = owner.generationFor(entry.occurrenceId) ?: return@forEachIndexed
+            if (registry.generationFor(entry.occurrenceId) == generation) return@forEachIndexed
+            val wasMutating = coordinatorMutationInProgress
+            coordinatorMutationInProgress = true
+            try {
+                registry.resetGeneration(entry.occurrenceId, generation) ?: return@forEachIndexed
+                engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, generation))
+            } catch (_: Exception) {
+                stableError = PlaybackError.EngineFailure("Cloud deferred source reset failed")
+            } finally {
+                coordinatorMutationInProgress = wasMutating
+            }
+        }
+        val id = currentOccurrenceId ?: return
+        val attempt = owner.attemptIdFor(id) ?: return
+        val resolved = owner.stateFor(id) as? CloudPlaybackSourceState.Resolved ?: return
+        registry.materialize(id, attempt, resolved.source)
     }
 
     private fun currentQueueIndex(): Int = currentOccurrenceId
@@ -885,11 +920,13 @@ internal class ServicePlaybackCoordinator(
         val remoteSourceState = currentId?.let { remoteSourceStateMachine?.stateFor(it) }
         val resolvedPlaybackQuality = (remoteSourceState as? RemotePlaybackSourceState.Resolved)?.source?.resolvedQuality
         val favoriteWriteMetadata = currentId?.let { remoteSourceStateMachine?.favoriteWriteMetadataFor(it) }
-        val remoteSourceError = remoteSourceState.remotePlaybackErrorOrNull()
+        val cloudSourceState = currentId?.let { cloudSourceStateMachine?.stateFor(it) }
+        val cloudPreparing = cloudSourceState is CloudPlaybackSourceState.Unresolved || cloudSourceState is CloudPlaybackSourceState.Resolving
+        val remoteSourceError = remoteSourceState.remotePlaybackErrorOrNull() ?: cloudSourceState.cloudPlaybackErrorOrNull()
         val effectiveError = stableError ?: remoteSourceError ?: engine.error
         val phase = when {
             effectiveError != null -> PlaybackPhase.Error
-            remoteSourceState.isRemoteSourcePreparing() -> PlaybackPhase.Preparing
+            remoteSourceState.isRemoteSourcePreparing() || cloudPreparing -> PlaybackPhase.Preparing
             queueEntries.isNotEmpty() && engine.phase == PlaybackPhase.Idle -> PlaybackPhase.Preparing
             else -> engine.phase
         }
@@ -901,7 +938,7 @@ internal class ServicePlaybackCoordinator(
             qualitySwitchAvailable = currentId != null &&
                 queueEntries.getOrNull(index)?.requiresRemoteSourceResolution() == true &&
                 remoteSourceState is RemotePlaybackSourceState.Resolved,
-            isPlaying = if (remoteSourceState.isRemoteSourcePreparing() || remoteSourceError != null) false else engine.isPlaying,
+            isPlaying = if (remoteSourceState.isRemoteSourcePreparing() || cloudPreparing || remoteSourceError != null) false else engine.isPlaying,
             positionMs = engine.positionMs.nonNegativeTime(),
             durationMs = engine.durationMs.nonNegativeTime(),
             bufferedPositionMs = engine.bufferedPositionMs.nonNegativeTime(),

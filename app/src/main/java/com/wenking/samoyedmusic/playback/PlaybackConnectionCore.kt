@@ -29,7 +29,7 @@ internal fun mergePlaybackControllerState(
     val currentEntry = entries.getOrNull(currentIndex)
     val currentSong = currentEntry?.song
     val duration = timing.durationMs.takeIf { it > 0L }
-        ?: currentSong?.durationMs?.coerceAtLeast(0L)
+        ?: currentEntry?.presentation?.durationMs?.coerceAtLeast(0L)
         ?: previous.durationMs.coerceAtLeast(0L)
     val position = timing.positionMs.coerceAtLeast(0L).let { value ->
         if (duration > 0L) value.coerceAtMost(duration) else value
@@ -47,7 +47,7 @@ internal fun mergePlaybackControllerState(
     return PlayerUiState(
         queueEntries = entries,
         currentQueueIndex = currentIndex,
-        isPlaying = timing.connected && timing.isPlaying && currentSong != null,
+        isPlaying = timing.connected && timing.isPlaying && currentEntry != null,
         positionMs = position,
         durationMs = duration,
         bufferedPositionMs = buffered,
@@ -57,14 +57,18 @@ internal fun mergePlaybackControllerState(
         hasPrevious = if (timing.connected) timing.hasPrevious else previous.hasPrevious,
         hasNext = if (timing.connected) timing.hasNext else previous.hasNext,
         qualityInfo = currentEntry?.let { entry ->
-            if (entry.requiresRemoteSourceResolution()) {
+            if (entry.requiresPrivateMusicCloudResolution()) {
+                PlaybackQualityInfo(AudioQuality.Unknown,
+                    listOf(PlaybackQualityCapability(AudioQuality.Unknown, PlaybackQualityAvailability.Current)),
+                    com.wenking.samoyedmusic.core.model.PlaybackAccess.Unresolved)
+            } else if (entry.requiresRemoteCatalogResolution()) {
                 PlaybackQualityInfo.forResolvedPlayback(
-                    song = entry.song,
+                    song = requireNotNull(entry.song),
                     resolvedQuality = structural?.resolvedPlaybackQuality,
                     manualSwitchSupported = structural?.qualitySwitchAvailable == true,
                 )
             } else {
-                PlaybackQualityInfo.forSong(entry.song)
+                entry.song?.let(PlaybackQualityInfo::forSong)
             }
         },
         currentFavoriteWriteMetadata = structural

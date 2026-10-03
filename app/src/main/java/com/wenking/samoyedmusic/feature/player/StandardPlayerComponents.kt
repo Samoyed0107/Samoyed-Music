@@ -67,6 +67,7 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
 import kotlinx.coroutines.Job
@@ -81,7 +82,9 @@ internal data class PlayerPalette(
     val atmosphere: Color,
 )
 
-internal fun playerPaletteFor(song: Song): PlayerPalette {
+internal fun playerPaletteFor(song: Song): PlayerPalette = playerPaletteFor(PlaybackPresentation.from(song))
+
+internal fun playerPaletteFor(song: PlaybackPresentation): PlayerPalette {
     val palettes = listOf(
         PlayerPalette(
             sky = Color(0xFFAFD9FA),
@@ -112,7 +115,7 @@ internal fun playerPaletteFor(song: Song): PlayerPalette {
             atmosphere = Color(0xFFDDDDF7),
         ),
     )
-    return palettes[(song.id.hashCode() and Int.MAX_VALUE) % palettes.size]
+    return palettes[(song.artworkSeed.hashCode() and Int.MAX_VALUE) % palettes.size]
 }
 
 @Composable
@@ -152,7 +155,7 @@ internal fun PlayerAmbientBackground(
 
 @Composable
 internal fun StandardPlayerArtwork(
-    song: Song,
+    song: PlaybackPresentation,
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -176,7 +179,7 @@ internal fun StandardPlayerArtwork(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val horizonY = this.size.height * 0.67f
-            val seed = (song.id.hashCode() and Int.MAX_VALUE) % 7
+            val seed = (song.artworkSeed.hashCode() and Int.MAX_VALUE) % 7
 
             drawCircle(
                 color = palette.glow.copy(alpha = 0.92f),

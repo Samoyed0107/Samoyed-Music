@@ -47,7 +47,7 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
 
@@ -67,7 +67,7 @@ internal data class MiniPlayerPresentation(
 )
 
 internal fun miniPlayerPresentation(state: PlayerUiState): MiniPlayerPresentation {
-    val song = state.currentSong
+    val song = state.currentPresentation
     return if (song == null) {
         MiniPlayerPresentation(
             title = "暂无播放歌曲",
@@ -108,7 +108,7 @@ fun CanonicalMiniPlayer(
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val song = state.currentSong
+    val song = state.currentPresentation
     val presentation = miniPlayerPresentation(state)
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
@@ -174,7 +174,7 @@ fun CanonicalMiniPlayer(
 
 @Composable
 private fun SingleRowPlayer(
-    song: Song?,
+    song: PlaybackPresentation?,
     presentation: MiniPlayerPresentation,
     state: PlayerUiState,
     onPlayPause: () -> Unit,
@@ -214,7 +214,7 @@ private fun SingleRowPlayer(
 
 @Composable
 private fun StackedPlayer(
-    song: Song?,
+    song: PlaybackPresentation?,
     presentation: MiniPlayerPresentation,
     state: PlayerUiState,
     onPlayPause: () -> Unit,
@@ -264,7 +264,7 @@ private fun StackedPlayer(
 
 @Composable
 private fun SongInfo(
-    song: Song?,
+    song: PlaybackPresentation?,
     presentation: MiniPlayerPresentation,
     artworkSize: Dp,
     modifier: Modifier = Modifier,
@@ -332,13 +332,13 @@ private fun EmptyArtwork(artworkSize: Dp) {
 }
 
 @Composable
-private fun FakeArtwork(song: Song, size: Dp) {
+private fun FakeArtwork(song: PlaybackPresentation, size: Dp) {
     val palettes = listOf(
         listOf(Color(0xFFADDFF8), Color(0xFFD7CFF4), Color(0xFFFFE0EC)),
         listOf(Color(0xFFC7E8FF), Color(0xFFBBD8EE), Color(0xFFE7F4FF)),
         listOf(Color(0xFFD3E4F5), Color(0xFFE4D9F6), Color(0xFFC7F1ED)),
     )
-    val colors = palettes[(song.id.hashCode() and Int.MAX_VALUE) % palettes.size]
+    val colors = palettes[(song.artworkSeed.hashCode() and Int.MAX_VALUE) % palettes.size]
 
     Box(
         modifier = Modifier

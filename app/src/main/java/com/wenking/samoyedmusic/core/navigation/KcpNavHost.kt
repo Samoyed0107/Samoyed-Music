@@ -235,8 +235,8 @@ fun KcpNavHost(
     onPlayerPlayQueue: (List<Song>, Int) -> Unit,
     onPlayerPlayQueueWithDiagnosticSource: (List<Song>, Int, PlaybackQueueDiagnosticSource) -> Unit =
         { songs, startIndex, _ -> onPlayerPlayQueue(songs, startIndex) },
-    onCloudPlayQueue: (List<Song>, Int) -> Unit,
-    onCloudQueueNext: (List<Song>) -> Unit,
+    onCloudPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onCloudQueueNext: (List<PlaybackQueueEntry>) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
     onPlayerPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayerQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit,

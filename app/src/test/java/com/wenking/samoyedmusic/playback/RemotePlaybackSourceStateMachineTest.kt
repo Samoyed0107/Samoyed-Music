@@ -42,11 +42,11 @@ class RemotePlaybackSourceStateMachineTest {
 
             assertEquals(1, harness.repository.calls.size)
             val request = harness.repository.calls.single().request
-            assertEquals(RemoteCatalogRef.parseCanonicalId(entry.song.id), request.catalogRef)
-            assertEquals(entry.song.hash, request.fileHash)
-            assertEquals(entry.song.playbackAccess, request.playbackAccess)
-            assertEquals(entry.song.providerAlbumAudioId, request.albumAudioId)
-            assertEquals(entry.song.providerAlbumId, request.albumId)
+            assertEquals(RemoteCatalogRef.parseCanonicalId(entry.song!!.id), request.catalogRef)
+            assertEquals(entry.song!!.hash, request.fileHash)
+            assertEquals(entry.song!!.playbackAccess, request.playbackAccess)
+            assertEquals(entry.song!!.providerAlbumAudioId, request.albumAudioId)
+            assertEquals(entry.song!!.providerAlbumId, request.albumId)
             assertEquals(AudioQuality.Standard, request.requestedQuality)
             assertEquals(RemotePlaybackSourceState.Resolving(1L), harness.owner.stateFor(entry.occurrenceId))
         }
@@ -72,7 +72,7 @@ class RemotePlaybackSourceStateMachineTest {
             harness.owner.reconcile(listOf(first, second), first.occurrenceId)
 
             assertEquals(1, harness.repository.calls.size)
-            assertEquals(first.song.id, harness.repository.calls.single().request.catalogRef.canonicalId())
+            assertEquals(first.song!!.id, harness.repository.calls.single().request.catalogRef.canonicalId())
             assertNull(harness.owner.stateFor(second.occurrenceId))
         }
     }
@@ -231,7 +231,7 @@ class RemotePlaybackSourceStateMachineTest {
             val song = remoteSong("same-native")
             val first = remoteEntry("first", song = song)
             val second = remoteEntry("second", song = song)
-            assertEquals(first.song.id, second.song.id)
+            assertEquals(first.song!!.id, second.song!!.id)
 
             harness.owner.reconcile(listOf(first, second), first.occurrenceId)
             harness.repository.calls[0].result.complete(success("first"))

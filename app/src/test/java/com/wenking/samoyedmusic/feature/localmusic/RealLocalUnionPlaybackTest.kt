@@ -152,12 +152,12 @@ class RealLocalUnionPlaybackTest {
         val visible: List<LocalDownloadTrack> = listOf(a, b, c)
 
         val request = requireNotNull(localPlaybackRequest(visible, c.id))
-        assertEquals(listOf(a.id, c.id), request.entries.map { it.song.id })
+        assertEquals(listOf(a.id, c.id), request.entries.map { it.song!!.id })
         assertEquals(1, request.startIndex)
         assertNull(localPlaybackRequest(visible, b.id))
 
         val playAll = localSelectionPlan(visible)
-        assertEquals(listOf(a.id, c.id), playAll.playbackEntries.map { it.song.id })
+        assertEquals(listOf(a.id, c.id), playAll.playbackEntries.map { it.song!!.id })
         assertTrue(playAll.playbackEntries.all { it.source == PlaybackQueueSource.LocalLibrary })
         assertEquals(
             listOf(uri(a.mediaStoreAssetKey!!), uri(c.mediaStoreAssetKey!!)),
@@ -170,7 +170,7 @@ class RealLocalUnionPlaybackTest {
 
         val firstOccurrence = a.asPlaybackQueueEntry()
         val secondOccurrence = a.asPlaybackQueueEntry()
-        assertEquals(firstOccurrence.song.id, secondOccurrence.song.id)
+        assertEquals(firstOccurrence.song!!.id, secondOccurrence.song!!.id)
         assertNotEquals(firstOccurrence.occurrenceId, secondOccurrence.occurrenceId)
     }
 

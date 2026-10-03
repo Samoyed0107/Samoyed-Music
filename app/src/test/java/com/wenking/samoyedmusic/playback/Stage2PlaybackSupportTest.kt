@@ -22,10 +22,7 @@ class Stage2PlaybackSupportTest {
         val controller = FakePlayerController(songs.take(3))
         val originalIds = controller.state.queueEntries.map(PlaybackQueueEntry::occurrenceId)
 
-        controller.enqueueNextFromSource(
-            songs = songs.drop(3).take(2),
-            source = PlaybackQueueSource.PrivateMusicCloud,
-        )
+        controller.enqueueNextEntries(songs.drop(3).take(2).map(::cloudCanonicalTestEntry))
 
         val updatedIds = controller.state.queueEntries.map(PlaybackQueueEntry::occurrenceId)
         assertTrue(originalIds.all { it in updatedIds })

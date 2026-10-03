@@ -26,7 +26,7 @@ class Media3PlaybackAdapterTest {
         assertEquals("occurrence-1", firstItem.descriptor.occurrenceId.value)
         assertEquals("occurrence-2", secondItem.descriptor.occurrenceId.value)
         assertNotEquals(firstItem.descriptor.occurrenceId, secondItem.descriptor.occurrenceId)
-        assertEquals(first.song.id, second.song.id)
+        assertEquals(first.song!!.id, second.song!!.id)
     }
 
     @Test

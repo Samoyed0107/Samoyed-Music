@@ -184,6 +184,7 @@ class PlaybackService : MediaSessionService() {
     private var sessionCallback: PlaybackMediaSessionCallback? = null
     private var serviceJob: Job? = null
     private var remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null
+    private var cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -229,10 +230,19 @@ class PlaybackService : MediaSessionService() {
             ),
             requestedQualityProvider = { playbackQualityPreferenceOwner.currentPreference.audioQuality },
         )
+        val cloudSourceStateMachine = CloudPlaybackSourceStateMachine(
+            scope = serviceScope,
+            repository = com.wenking.samoyedmusic.data.remote.kugou.KugouCloudPlaybackSourceRepository(productionAuthRuntime::isCurrent),
+            contextProvider = { productionAuthRuntime.authenticatedRequestContext },
+        )
+        serviceScope.launch {
+            productionAuthRuntime.state.collect { cloudSourceStateMachine.onAuthChanged() }
+        }
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),
             remoteSourceStateMachine = remoteSourceStateMachine,
             remoteMaterializationRegistry = remoteMaterializationRegistry,
+            cloudSourceStateMachine = cloudSourceStateMachine,
         )
         val sessionCallback = PlaybackMediaSessionCallback(
             ownPackageName = packageName,
@@ -258,11 +268,14 @@ class PlaybackService : MediaSessionService() {
         this.sessionCallback = sessionCallback
         this.serviceJob = serviceJob
         this.remoteSourceStateMachine = remoteSourceStateMachine
+        this.cloudSourceStateMachine = cloudSourceStateMachine
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        cloudSourceStateMachine?.release()
+        cloudSourceStateMachine = null
         remoteSourceStateMachine?.release()
         remoteSourceStateMachine = null
         serviceJob?.cancel()

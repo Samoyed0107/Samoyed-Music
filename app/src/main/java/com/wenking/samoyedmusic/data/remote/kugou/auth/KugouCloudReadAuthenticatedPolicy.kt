@@ -33,6 +33,7 @@ internal val CLOUD_READ_AUTHENTICATED_PURPOSE = AuthenticatedRequestPurpose("clo
 internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
     mapOf(
         CLOUD_READ_AUTHENTICATED_PURPOSE to KugouCloudReadAuthenticatedPolicy(),
+        com.wenking.samoyedmusic.data.remote.kugou.CLOUD_SOURCE_RESOLVE_PURPOSE to KugouCloudPlaybackAuthenticatedPolicy(),
         CLOUD_WRITE_UPLOAD_AUTH_PURPOSE to KugouCloudWriteUploadAuthPolicy(),
         CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE to KugouCloudWriteUploadInitiatePolicy(),
         CLOUD_WRITE_UPLOAD_PART_PURPOSE to KugouCloudWriteUploadPartPolicy(),

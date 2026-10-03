@@ -150,7 +150,7 @@ class PlaybackSessionContractTest {
         val decoded = PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, encoded)
             as PlaybackDomainCommandPayload.PlayQueue
 
-        assertEquals(AudioQuality.Unknown, decoded.entries.single().song.quality)
+        assertEquals(AudioQuality.Unknown, decoded.entries.single().song!!.quality)
     }
 
     @Test
@@ -170,11 +170,11 @@ class PlaybackSessionContractTest {
             PlaybackSessionBundleCodec.encodePlayQueue(listOf(seed), 0),
         ) as PlaybackDomainCommandPayload.PlayQueue
         val queueSong = decodedQueue.entries.single().song
-        assertEquals(3, PlaybackSessionContract.SCHEMA_VERSION)
-        assertEquals("mix-identity", RemoteCatalogRef.parseCanonicalId(queueSong.id)?.nativeId)
-        assertEquals("Exact-Playback-Hash", queueSong.hash)
-        assertEquals("album-audio-identity", queueSong.providerAlbumAudioId)
-        assertEquals("album-identity", queueSong.providerAlbumId)
+        assertEquals(4, PlaybackSessionContract.SCHEMA_VERSION)
+        assertEquals("mix-identity", RemoteCatalogRef.parseCanonicalId(queueSong!!.id)?.nativeId)
+        assertEquals("Exact-Playback-Hash", queueSong!!.hash)
+        assertEquals("album-audio-identity", queueSong!!.providerAlbumAudioId)
+        assertEquals("album-identity", queueSong!!.providerAlbumId)
 
         val entry = seed.newOccurrence()
         val snapshot = PlaybackEngineSnapshot(
@@ -186,9 +186,9 @@ class PlaybackSessionContractTest {
         val snapshotSong = requireNotNull(
             PlaybackSessionBundleCodec.decodeSnapshot(PlaybackSessionBundleCodec.encodeSnapshot(snapshot)),
         ).queueEntries.single().song
-        assertEquals("Exact-Playback-Hash", snapshotSong.hash)
-        assertEquals("album-audio-identity", snapshotSong.providerAlbumAudioId)
-        assertEquals("album-identity", snapshotSong.providerAlbumId)
+        assertEquals("Exact-Playback-Hash", snapshotSong!!.hash)
+        assertEquals("album-audio-identity", snapshotSong!!.providerAlbumAudioId)
+        assertEquals("album-identity", snapshotSong!!.providerAlbumId)
     }
 
     @Test

@@ -27,6 +27,7 @@ class PlaybackConnectionCoreTest {
             occurrenceId = PlaybackQueueEntryId("occurrence-2"),
             song = song,
             source = PlaybackQueueSource.PrivateMusicCloud,
+            sourceContext = cloudCanonicalTestEntry(song).sourceContext,
         ),
     )
 

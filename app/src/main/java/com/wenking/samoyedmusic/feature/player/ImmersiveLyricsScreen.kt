@@ -61,6 +61,7 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -91,7 +92,8 @@ fun ImmersiveLyricsScreen(
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val song = playerState.currentSong
+    val canonicalSong = playerState.currentSong
+    val song = playerState.currentPresentation
     val palette = song?.let(::playerPaletteFor)
 
     Box(
@@ -149,13 +151,13 @@ fun ImmersiveLyricsScreen(
                         )
                         StandardPlayerControls(
                             state = playerState,
-                            favoriteMembership = favoriteMembership(song),
-                            favoriteEnabled = isFavoriteActionEnabled(song),
+                            favoriteMembership = canonicalSong?.let(favoriteMembership) ?: AccountFavoriteMembership.Unknown,
+                            favoriteEnabled = canonicalSong?.let(isFavoriteActionEnabled) == true,
                             onRepeat = onRepeat,
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
-                            onFavorite = { onFavorite(song) },
+                            onFavorite = { canonicalSong?.let(onFavorite) },
                             onQueue = onQueue,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )
@@ -200,7 +202,7 @@ internal fun PlayerLyricsBody(
 
 @Composable
 private fun ImmersiveLyricsHeader(
-    song: Song?,
+    song: PlaybackPresentation?,
     currentQuality: AudioQuality,
     isCompact: Boolean,
     onBack: () -> Unit,

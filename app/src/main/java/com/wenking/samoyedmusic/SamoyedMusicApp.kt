@@ -168,6 +168,7 @@ internal fun enqueueSongActionNext(
     playerController: PlayerController,
     request: SongActionRequest,
 ) {
+    if (!request.capabilities.canPlayNext || (request.context == SongActionContext.CloudLibrary && request.playbackEntry == null)) return
     request.playbackEntry?.let { entry ->
         playerController.enqueueNextEntries(listOf(entry))
         return
@@ -230,7 +231,7 @@ internal fun resolvePlayerMoreRequest(
     val externalLocal = externalLocalTracks
         .firstOrNull { track -> track.membershipAuthoritative && track.asPlaybackSong().id == song.id }
     val baseRequest = when {
-        playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud -> cloudSongActionRequest(song, anchor)
+        playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud -> cloudSongActionRequest(song, anchor, playerState.currentOccurrence)
         managedDownload != null -> localTrackSongActionRequest(
             track = managedDownload,
             context = SongActionContext.DownloadCollection,
@@ -729,19 +730,8 @@ fun SamoyedMusicApp(
                     onPlayerPlayQueueWithDiagnosticSource = { songs, startIndex, diagnosticSource ->
                         playerController.playQueue(songs, startIndex, diagnosticSource)
                     },
-                    onCloudPlayQueue = { songs, startIndex ->
-                        playerController.playQueueFromSource(
-                            songs = songs,
-                            startIndex = startIndex,
-                            source = PlaybackQueueSource.PrivateMusicCloud,
-                        )
-                    },
-                    onCloudQueueNext = { songs ->
-                        playerController.enqueueNextFromSource(
-                            songs = songs,
-                            source = PlaybackQueueSource.PrivateMusicCloud,
-                        )
-                    },
+                    onCloudPlayQueue = playerController::playQueueEntries,
+                    onCloudQueueNext = playerController::enqueueNextEntries,
                     onPlayerQueueNext = playerController::enqueueNext,
                     onPlayerPlayQueueEntries = playerController::playQueueEntries,
                     onPlayerQueueNextEntries = playerController::enqueueNextEntries,

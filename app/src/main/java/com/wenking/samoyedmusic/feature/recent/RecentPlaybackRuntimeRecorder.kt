@@ -29,6 +29,7 @@ internal class AudioRecentPlaybackRecorder(
 }
 
 internal fun PlaybackQueueEntry.toPlaybackHistoryCommandOrNull(): PlaybackHistoryAudioCommand? {
+    val song = song ?: return null
     val historySong = when (source) {
         PlaybackQueueSource.RemoteCatalog,
         PlaybackQueueSource.ManagedDownload,

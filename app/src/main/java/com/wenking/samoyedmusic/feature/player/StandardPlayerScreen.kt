@@ -54,6 +54,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -83,7 +84,8 @@ fun StandardPlayerScreen(
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val song = playerState.currentSong
+    val canonicalSong = playerState.currentSong
+    val song = playerState.currentPresentation
     val palette = song?.let(::playerPaletteFor)
 
     Box(
@@ -161,13 +163,13 @@ fun StandardPlayerScreen(
                         Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.xs else KcpSpacing.md))
                         StandardPlayerControls(
                             state = playerState,
-                            favoriteMembership = favoriteMembership(song),
-                            favoriteEnabled = isFavoriteActionEnabled(song),
+                            favoriteMembership = canonicalSong?.let(favoriteMembership) ?: AccountFavoriteMembership.Unknown,
+                            favoriteEnabled = canonicalSong?.let(isFavoriteActionEnabled) == true,
                             onRepeat = onRepeat,
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
-                            onFavorite = { onFavorite(song) },
+                            onFavorite = { canonicalSong?.let(onFavorite) },
                             onQueue = onQueue,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )
@@ -228,7 +230,7 @@ private fun PlayerHeader(
 
 @Composable
 private fun PlayerMainContent(
-    song: Song,
+    song: PlaybackPresentation,
     currentQuality: AudioQuality,
     artworkSize: Dp,
     lyricsState: PlayerLyricsLoadState,
@@ -337,7 +339,7 @@ private fun LyricStatusPane(
 
 @Composable
 private fun PlayerIdentity(
-    song: Song,
+    song: PlaybackPresentation,
     currentQuality: AudioQuality,
     artworkSize: Dp,
     isNarrow: Boolean,
@@ -390,7 +392,7 @@ private fun PlayerIdentity(
 }
 
 internal fun standardPlayerArtistAlbumText(
-    song: Song,
+    song: PlaybackPresentation,
     artistTarget: ArtistRef?,
     onArtistClick: (ArtistRef) -> Unit,
 ) = buildAnnotatedString {
@@ -413,7 +415,7 @@ internal fun standardPlayerArtistAlbumText(
     }
 }
 
-internal fun standardPlayerArtistTarget(song: Song): ArtistRef? {
+internal fun standardPlayerArtistTarget(song: PlaybackPresentation): ArtistRef? {
     val artistRef = song.artistRef ?: return null
     val catalogRef = RemoteCatalogRef.parseCanonicalId(artistRef.id) ?: return null
     return artistRef.takeIf {
@@ -566,3 +568,7 @@ private fun calculateArtworkSize(
         430.dp,
     ).coerceAtLeast(156.dp)
 }
+
+internal fun standardPlayerArtistTarget(song: Song): ArtistRef? = standardPlayerArtistTarget(PlaybackPresentation.from(song))
+internal fun standardPlayerArtistAlbumText(song: Song, artistTarget: ArtistRef?, onArtistClick: (ArtistRef) -> Unit) =
+    standardPlayerArtistAlbumText(PlaybackPresentation.from(song), artistTarget, onArtistClick)

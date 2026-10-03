@@ -282,7 +282,7 @@ class DeferredRemoteMediaSourceRegistryTest {
 
         assertEquals(1, firstHandle.sources.size)
         assertTrue(secondHandle.sources.isEmpty())
-        assertEquals(first.song.id, second.song.id)
+        assertEquals(first.song!!.id, second.song!!.id)
     }
 
     @Test
@@ -612,7 +612,7 @@ class DeferredRemoteMediaSourceRegistryTest {
             entityKind = RemoteCatalogEntityKind.Song,
             nativeId = "native-song",
         )
-        return remoteEntry(occurrenceId).copy(song = remoteEntry(occurrenceId).song.copy(id = ref.canonicalId()))
+        return remoteEntry(occurrenceId).copy(song = remoteEntry(occurrenceId).song!!.copy(id = ref.canonicalId()))
     }
 
     private fun deterministicEntry(occurrenceId: String): PlaybackQueueEntry =

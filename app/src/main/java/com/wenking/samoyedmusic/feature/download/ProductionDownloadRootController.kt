@@ -147,7 +147,7 @@ internal class ProductionDownloadRootController(
         val selected = entries[boundedIndex]
         fun isMissingManaged(entry: PlaybackQueueEntry): Boolean =
             entry.source == PlaybackQueueSource.ManagedDownload &&
-                state.songStates[entry.song.id] is ProductionDownloadState.Missing
+                state.songStates[requireNotNull(entry.song).id] is ProductionDownloadState.Missing
 
         if (isMissingManaged(selected)) return ManagedLocalPlaybackPreparation.MissingSelectedAsset
         val retained = entries.filterNot(::isMissingManaged)

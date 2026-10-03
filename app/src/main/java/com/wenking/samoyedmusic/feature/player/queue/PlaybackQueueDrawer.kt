@@ -61,7 +61,7 @@ import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
 
@@ -147,12 +147,12 @@ private fun PlaybackQueueDrawer(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             QueueHeader(
-                songCount = state.queue.size,
+                songCount = state.queueEntries.size,
                 onDismiss = onDismiss,
             )
             QueueDivider()
 
-            if (state.queue.isEmpty()) {
+            if (state.queueEntries.isEmpty()) {
                 EmptyQueue(modifier = Modifier.weight(1f))
             } else {
                 LazyColumn(
@@ -165,9 +165,9 @@ private fun PlaybackQueueDrawer(
                     ),
                     verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
                 ) {
-                    itemsIndexed(state.queue) { index, song ->
+                    itemsIndexed(state.queueEntries, key = { _, entry -> entry.occurrenceId.value }) { index, entry ->
                         QueueRow(
-                            song = song,
+                            song = entry.presentation,
                             queueIndex = index,
                             isCurrent = index == state.currentQueueIndex,
                             isPlaying = state.isPlaying,
@@ -181,7 +181,7 @@ private fun PlaybackQueueDrawer(
             QueueDivider()
             QueueFooter(
                 playbackMode = state.playbackMode,
-                canClear = state.queue.isNotEmpty(),
+                canClear = state.queueEntries.isNotEmpty(),
                 onPlaybackModeSelected = onPlaybackModeSelected,
                 onClearQueue = onClearQueue,
             )
@@ -228,7 +228,7 @@ private fun QueueHeader(
 
 @Composable
 private fun QueueRow(
-    song: Song,
+    song: PlaybackPresentation,
     queueIndex: Int,
     isCurrent: Boolean,
     isPlaying: Boolean,
@@ -414,14 +414,14 @@ private fun QueueDivider() {
 }
 
 @Composable
-private fun QueueArtwork(song: Song, modifier: Modifier = Modifier) {
+private fun QueueArtwork(song: PlaybackPresentation, modifier: Modifier = Modifier) {
     val palettes = listOf(
         listOf(Color(0xFF9AD4F5), Color(0xFFD5C7F3), Color(0xFFFFD7E4)),
         listOf(Color(0xFFA9DDE8), Color(0xFFB9E2D3), Color(0xFFF8DFC1)),
         listOf(Color(0xFFC2D8F7), Color(0xFFCAD0F4), Color(0xFFE8D7F4)),
         listOf(Color(0xFFF4C7B6), Color(0xFFE9D6A7), Color(0xFFC9D9F0)),
     )
-    val palette = palettes[Math.floorMod(song.id.hashCode(), palettes.size)]
+    val palette = palettes[Math.floorMod(song.artworkSeed.hashCode(), palettes.size)]
     Canvas(modifier = modifier.clip(RoundedCornerShape(KcpRadii.sm))) {
         drawRect(
             brush = Brush.linearGradient(
