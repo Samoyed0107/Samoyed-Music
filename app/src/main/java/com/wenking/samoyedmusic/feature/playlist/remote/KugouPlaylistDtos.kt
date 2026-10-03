@@ -229,6 +229,7 @@ internal class KugouPlaylistTracksResponseParser(
                 quality = AudioQuality.Standard,
                 playbackAccess = PlaybackAccess.Unresolved,
                 artistRef = artistRef,
+                providerAlbumId = dto.albumId?.trim()?.takeIf(String::isNotEmpty),
             ),
         )
     }

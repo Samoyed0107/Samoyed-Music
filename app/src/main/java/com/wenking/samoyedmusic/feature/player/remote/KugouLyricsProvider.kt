@@ -3,10 +3,7 @@ package com.wenking.samoyedmusic.feature.player.remote
 import com.google.gson.Gson
 import com.google.gson.JsonParseException
 import com.google.gson.annotations.SerializedName
-import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
-import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
-import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
-import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.model.LyricsLookupEvidence
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
@@ -388,15 +385,9 @@ internal class KugouRemoteLyricsRepository(
     private val downloadParser: KugouLyricDownloadResponseParser = KugouLyricDownloadResponseParser(),
     private val decoder: KugouLyricPayloadDecoder = KugouLyricPayloadDecoder(),
 ) : PlayerLyricsRepository {
-    override suspend fun load(song: Song): RemoteDataResult<LyricsContent> {
-        val songRef = RemoteCatalogRef.parseCanonicalId(song.id)
-            ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
-            ?: return invalid()
-        val fileHash = song.hash?.trim()?.takeIf(String::isNotEmpty) ?: return invalid()
-        val durationMs = song.durationMs?.takeIf { it >= 0L } ?: return invalid()
-
+    override suspend fun load(evidence: LyricsLookupEvidence): RemoteDataResult<LyricsContent> {
         val searchRequest = try {
-            searchRequestFactory.create(songRef, fileHash, durationMs)
+            searchRequestFactory.create(evidence)
         } catch (_: IllegalArgumentException) {
             return invalid()
         }

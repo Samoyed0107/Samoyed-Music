@@ -73,38 +73,92 @@ internal class KugouListeningRankProtocol {
 
     private fun song(row: JsonObject): Song? {
         val info = if (row.has("info")) row.get("info").takeIf { it.isJsonObject }?.asJsonObject ?: return null else row
-        val nativeId = canonicalNativeId(row, info) ?: return null
-        val artist = info.firstText("SingerName", "singername", "singer", "artist").orEmpty()
-        val rawTitle = info.firstText("SongName", "OriSongName", "songname", "name", "FileName", "filename") ?: return null
+        val identity = identityEvidence(row, info) ?: return null
+        val albumId = when (val parsed = agreedPositiveId(row, info, listOf("AlbumID", "album_id"))) {
+            ParsedProviderId.Invalid -> return null
+            is ParsedProviderId.Valid -> parsed.value
+        }
+        val artist = firstTextAcross(row, info, "SingerName", "singername", "singer", "artist").orEmpty()
+        val rawTitle = firstTextAcross(row, info, "SongName", "OriSongName", "songname", "name", "FileName", "filename") ?: return null
         val title = rawTitle.removePrefix("$artist - ").trim().takeIf(String::isNotEmpty) ?: return null
-        val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, nativeId)
-        val album = info.firstText("AlbumName", "album_name", "albumname")
+        val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, identity.mixSongId)
+        val album = firstTextAcross(row, info, "AlbumName", "album_name", "albumname")
         return Song(
             id = songRef.canonicalId(),
-            hash = info.firstText("Hash", "hash"),
+            hash = firstTextAcross(row, info, "FileHash", "Hash", "hash"),
             title = title,
             artist = artist,
             album = album,
             artworkUrl = null,
-            durationMs = null,
+            durationMs = durationMsAcross(row, info),
             quality = AudioQuality.Unknown,
             playbackAccess = PlaybackAccess.Unresolved,
-            providerAlbumAudioId = nativeId,
+            providerAlbumAudioId = identity.albumAudioId,
+            providerAudioId = identity.audioId,
+            providerAlbumId = albumId,
         )
     }
 
-    private fun canonicalNativeId(row: JsonObject, info: JsonObject): String? {
-        val aliases = listOf("mixsongid", "mix_song_id", "mxid", "MixSongID", "album_audio_id")
+    private fun identityEvidence(row: JsonObject, info: JsonObject): RankIdentityEvidence? {
+        val mixSongId = when (val parsed = agreedPositiveId(row, info, listOf("mixsongid", "mix_song_id", "mxid", "MixSongID"))) {
+            ParsedProviderId.Invalid -> return null
+            is ParsedProviderId.Valid -> parsed.value ?: return null
+        }
+        val albumAudioId = when (val parsed = agreedPositiveId(row, info, listOf("album_audio_id"))) {
+            ParsedProviderId.Invalid -> return null
+            is ParsedProviderId.Valid -> parsed.value
+        }
+        val audioId = when (val parsed = agreedPositiveId(row, info, listOf("audio_id"))) {
+            ParsedProviderId.Invalid -> return null
+            is ParsedProviderId.Valid -> parsed.value
+        }
+        return RankIdentityEvidence(mixSongId, albumAudioId, audioId)
+    }
+
+    private fun agreedPositiveId(row: JsonObject, info: JsonObject, aliases: List<String>): ParsedProviderId {
         var agreedId: Long? = null
         for (source in if (info === row) listOf(row) else listOf(row, info)) {
             for (alias in aliases) {
                 if (!source.has(alias)) continue
-                val candidate = source.long(alias)?.takeIf { it > 0 } ?: return null
-                if (agreedId != null && agreedId != candidate) return null
+                val candidate = source.long(alias)?.takeIf { it > 0 } ?: return ParsedProviderId.Invalid
+                if (agreedId != null && agreedId != candidate) return ParsedProviderId.Invalid
                 agreedId = candidate
             }
         }
-        return agreedId?.toString()
+        return ParsedProviderId.Valid(agreedId?.toString())
+    }
+
+    private fun firstTextAcross(row: JsonObject, info: JsonObject, vararg keys: String): String? {
+        for (source in if (info === row) listOf(row) else listOf(row, info)) {
+            source.firstText(*keys)?.let { return it }
+        }
+        return null
+    }
+
+    private fun durationMsAcross(row: JsonObject, info: JsonObject): Long? {
+        for (source in if (info === row) listOf(row) else listOf(row, info)) {
+            for (key in listOf("Duration", "duration", "timelen", "timelength")) {
+                if (!source.has(key)) continue
+                val value = source.long(key)?.takeIf { it >= 0L } ?: return null
+                return when {
+                    value <= 86_400L -> value * 1_000L
+                    value >= 100_000L -> value
+                    else -> null
+                }
+            }
+        }
+        return null
+    }
+
+    private data class RankIdentityEvidence(
+        val mixSongId: String,
+        val albumAudioId: String?,
+        val audioId: String?,
+    )
+
+    private sealed interface ParsedProviderId {
+        data object Invalid : ParsedProviderId
+        data class Valid(val value: String?) : ParsedProviderId
     }
 
     private fun JsonObject.firstText(vararg keys: String): String? = keys.firstNotNullOfOrNull { text(it) }

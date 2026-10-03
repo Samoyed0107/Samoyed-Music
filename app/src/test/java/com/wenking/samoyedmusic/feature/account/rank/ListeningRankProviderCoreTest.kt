@@ -44,7 +44,7 @@ class ListeningRankProviderCoreTest {
 
     @Test fun providerOrderAliasesTotalsAndUnknownQuality() {
         val parser = KugouListeningRankProtocol()
-        val body = success("""{"total_week":42,"total_history":800,"data_date":"2026-09-23","lists":[{"mxid":2,"SongName":"B","SingerName":"Artist B","hash":"BB"},{"album_audio_id":"1","SongName":"A","SingerName":"Artist A"}]}""")
+        val body = success("""{"total_week":42,"total_history":800,"data_date":"2026-09-23","lists":[{"mxid":2,"SongName":"B","SingerName":"Artist B","hash":"BB"},{"mixsongid":"1","album_audio_id":"101","SongName":"A","SingerName":"Artist A"}]}""")
         val week = (parser.parse(body, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success).value
         val all = (parser.parse(body, context, ListeningRankPeriod.Cumulative) as RemoteDataResult.Success).value
         assertEquals(listOf(1, 2), week.entries.map { it.ordinal })
@@ -53,8 +53,8 @@ class ListeningRankProviderCoreTest {
         assertEquals(RemoteCatalogEntityKind.Song, RemoteCatalogRef.parseCanonicalId(week.entries[0].song.id)!!.entityKind)
         assertEquals("B", week.entries[0].song.title)
         assertEquals("BB", week.entries[0].song.hash)
-        assertEquals("2", week.entries[0].song.providerAlbumAudioId)
-        assertEquals("1", week.entries[1].song.providerAlbumAudioId)
+        assertNull(week.entries[0].song.providerAlbumAudioId)
+        assertEquals("101", week.entries[1].song.providerAlbumAudioId)
         assertEquals(AudioQuality.Unknown, week.entries[0].song.quality)
         assertEquals(42L, week.accountPlayTotal)
         assertEquals(800L, all.accountPlayTotal)
@@ -65,22 +65,48 @@ class ListeningRankProviderCoreTest {
         assertEquals(setOf("ordinal", "song"), entryFields)
     }
 
-    @Test fun allAcceptedIdentityAliasesMapToCanonicalSong() {
-        for (alias in listOf("mixsongid", "mix_song_id", "mxid", "MixSongID", "album_audio_id")) {
+    @Test fun mixLocatorAliasesMapToCanonicalSongWithoutInventingAlbumAudioIdentity() {
+        for (alias in listOf("mixsongid", "mix_song_id", "mxid", "MixSongID")) {
             val body = success("""{"lists":[{"$alias":"23","SongName":"Track"}]}""")
             val rank = (KugouListeningRankProtocol().parse(body, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success).value
             assertEquals(alias, "23", RemoteCatalogRef.parseCanonicalId(rank.entries.single().song.id)!!.nativeId)
-            assertEquals(alias, "23", rank.entries.single().song.providerAlbumAudioId)
+            assertNull(alias, rank.entries.single().song.providerAlbumAudioId)
         }
     }
 
-    @Test fun directAliasesMustAgreeAfterNumericNormalization() {
+    @Test fun mixSongAndAlbumAudioIdentitiesMayDifferAndRemainSeparate() {
         val conflict = success("""{"lists":[{"mixsongid":1,"album_audio_id":2,"SongName":"Track"}]}""")
-        assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse), KugouListeningRankProtocol().parse(conflict, context, ListeningRankPeriod.RecentWeek))
+        val separated = KugouListeningRankProtocol().parse(conflict, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success
+        assertEquals("1", RemoteCatalogRef.parseCanonicalId(separated.value.entries.single().song.id)!!.nativeId)
+        assertEquals("2", separated.value.entries.single().song.providerAlbumAudioId)
 
         val agreement = success("""{"lists":[{"mixsongid":"001","mix_song_id":1,"SongName":"Track"}]}""")
         val result = KugouListeningRankProtocol().parse(agreement, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success
         assertEquals("1", RemoteCatalogRef.parseCanonicalId(result.value.entries.single().song.id)!!.nativeId)
+    }
+
+    @Test fun audioIdIsNeverSubstitutedForAlbumAudioId() {
+        val body = success("""{"lists":[{"mixsongid":111,"audio_id":333,"SongName":"Track"}]}""")
+        val result = KugouListeningRankProtocol().parse(body, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success
+        val song = result.value.entries.single().song
+        assertEquals("111", RemoteCatalogRef.parseCanonicalId(song.id)!!.nativeId)
+        assertNull(song.providerAlbumAudioId)
+        val providerAudioIdField = song.javaClass.declaredFields.singleOrNull { it.name == "providerAudioId" }
+        assertTrue(providerAudioIdField != null)
+        providerAudioIdField!!.isAccessible = true
+        assertEquals("333", providerAudioIdField.get(song))
+    }
+
+    @Test fun rankPreservesHashAndProviderDurationWithoutRequiringDuration() {
+        val richBody = success("""{"lists":[{"mixsongid":111,"FileHash":"ABCDEF","timelen":245000,"SongName":"Track"}]}""")
+        val rich = KugouListeningRankProtocol().parse(richBody, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success
+        assertEquals("ABCDEF", rich.value.entries.single().song.hash)
+        assertEquals(245_000L, rich.value.entries.single().song.durationMs)
+
+        val sparseBody = success("""{"lists":[{"mixsongid":112,"hash":"HASH-ONLY","SongName":"Sparse"}]}""")
+        val sparse = KugouListeningRankProtocol().parse(sparseBody, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success
+        assertEquals("HASH-ONLY", sparse.value.entries.single().song.hash)
+        assertNull(sparse.value.entries.single().song.durationMs)
     }
 
     @Test fun directAndNestedAliasesMustAgreeAfterNumericNormalization() {

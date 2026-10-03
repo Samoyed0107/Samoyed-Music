@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
+import com.wenking.samoyedmusic.core.model.LyricsLookupEvidence
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -16,21 +17,51 @@ class KugouLyricsProtocolTest {
     )
 
     @Test
-    fun search_usesCanonicalNativeSongEvidenceAndAndroidSignature() {
+    fun search_usesExplicitLookupEvidenceAndAndroidSignature() {
         val request = KugouLyricsSearchRequestFactory(context) { FIXED_TIME }
-            .create(songRef, FIXED_HASH, durationMs = 252_000L)
+            .create(
+                LyricsLookupEvidence(
+                    canonicalSongRef = songRef,
+                    providerAlbumAudioId = null,
+                    hash = FIXED_HASH,
+                    durationMs = 252_000L,
+                    keyword = "Artist - Track",
+                ),
+            )
 
         assertEquals("GET", request.method)
         assertEquals("https", request.url.scheme)
         assertEquals("lyrics.kugou.com", request.url.host)
         assertEquals("/v1/search", request.url.encodedPath)
-        assertEquals("32054655", request.url.queryParameter("album_audio_id"))
+        assertEquals("0", request.url.queryParameter("album_audio_id"))
         assertEquals(FIXED_HASH, request.url.queryParameter("hash"))
         assertEquals("252000", request.url.queryParameter("duration"))
-        assertEquals("", request.url.queryParameter("keyword"))
+        assertEquals("Artist - Track", request.url.queryParameter("keyword"))
         assertEquals("0", request.url.queryParameter("userid"))
         assertFalse("title" in request.url.queryParameterNames)
         assertFalse("artist" in request.url.queryParameterNames)
+        assertSignatureIsValid(request.url.queryParameterNames.associateWith { name ->
+            requireNotNull(request.url.queryParameter(name))
+        })
+    }
+
+    @Test
+    fun search_keywordOnlyAndExplicitAlbumAudioIdDoNotRequireCanonicalOrDurationEvidence() {
+        val request = KugouLyricsSearchRequestFactory(context) { FIXED_TIME }
+            .create(
+                LyricsLookupEvidence(
+                    canonicalSongRef = null,
+                    providerAlbumAudioId = "222",
+                    hash = null,
+                    durationMs = null,
+                    keyword = "Artist - Sparse",
+                ),
+            )
+
+        assertEquals("222", request.url.queryParameter("album_audio_id"))
+        assertEquals("", request.url.queryParameter("hash"))
+        assertEquals("0", request.url.queryParameter("duration"))
+        assertEquals("Artist - Sparse", request.url.queryParameter("keyword"))
         assertSignatureIsValid(request.url.queryParameterNames.associateWith { name ->
             requireNotNull(request.url.queryParameter(name))
         })

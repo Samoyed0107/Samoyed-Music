@@ -106,6 +106,8 @@ class KugouPlaylistResponseParserTest {
         assertEquals("HASH", song.hash)
         assertEquals("孙露", song.artist)
         assertEquals("Album", song.album)
+        assertEquals("a-1", song.providerAlbumId)
+        assertNull(song.providerAlbumAudioId)
         assertEquals(269_000L, song.durationMs)
         assertEquals("https://imge.kugou.com/stdmusic/400/cover.jpg", song.artworkUrl)
         assertEquals(
@@ -206,6 +208,7 @@ class KugouPlaylistResponseParserTest {
         assertEquals("", song.artist)
         assertNull(song.album)
         assertNull(song.durationMs)
+        assertNull(song.providerAlbumAudioId)
         assertTrue(song.playbackAccess is PlaybackAccess.Unresolved)
     }
 

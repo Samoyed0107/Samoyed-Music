@@ -156,7 +156,6 @@ internal class KugouSearchResponseParser(
             quality = quality,
             playbackAccess = PlaybackAccess.Unresolved,
             artistRef = artistRef,
-            providerAlbumAudioId = mixSongId,
             providerAlbumId = dto.albumId?.trim()?.takeIf { it.matches(Regex("[1-9][0-9]*")) },
         )
         return SearchSongResult(

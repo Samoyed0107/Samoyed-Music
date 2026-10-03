@@ -29,7 +29,7 @@ class KugouSearchResponseParserTest {
         assertEquals("周杰伦", first.song.artist)
         assertEquals("叶惠美", first.song.album)
         assertEquals("32100650", RemoteCatalogRef.parseCanonicalId(first.song.id)?.nativeId)
-        assertEquals("32100650", first.song.providerAlbumAudioId)
+        assertNull(first.song.providerAlbumAudioId)
         assertEquals("966846", first.song.providerAlbumId)
         assertEquals(269_000L, first.song.durationMs)
         assertEquals("https://imge.kugou.com/stdmusic/400/cover.jpg", first.song.artworkUrl)
@@ -64,15 +64,14 @@ class KugouSearchResponseParserTest {
     }
 
     @Test
-    fun distinctSongId_doesNotAffectProviderAlbumAudioId() {
+    fun searchMixSongIdentity_doesNotInventProviderAlbumAudioId() {
         val song = (parser.parse(singleSongFixture()) as RemoteDataResult.Success<SearchSongResults>)
             .value.songs.single().song
         val nativeId = RemoteCatalogRef.parseCanonicalId(song.id)?.nativeId
 
         assertEquals("32100650", nativeId)
-        assertEquals("32100650", song.providerAlbumAudioId)
+        assertNull(song.providerAlbumAudioId)
         assertFalse(nativeId == "689")
-        assertFalse(song.providerAlbumAudioId == "689")
     }
 
     @Test

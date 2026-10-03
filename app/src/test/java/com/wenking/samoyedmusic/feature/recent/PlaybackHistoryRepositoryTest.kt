@@ -86,6 +86,10 @@ class PlaybackHistoryRepositoryTest {
         val reopened = AtomicFilePlaybackHistoryRepository(file).snapshot().state
         assertTrue(payload.contains("\"schemaVersion\":1"))
         assertTrue(reopened.songsByKey.containsKey(song.key))
+        assertEquals(song.hash, reopened.songsByKey.getValue(song.key).hash)
+        assertEquals(song.durationMs, reopened.songsByKey.getValue(song.key).durationMs)
+        assertEquals(song.title, reopened.songsByKey.getValue(song.key).title)
+        assertEquals(song.artist, reopened.songsByKey.getValue(song.key).artist)
         assertEquals(audio.sequence, reopened.playlistsByKey.getValue(playlist.key).lastPlayedSequence)
         assertEquals(album.key, reopened.albumsByKey.getValue(album.key).key)
         assertEquals(3L, reopened.lastAssignedSequence)

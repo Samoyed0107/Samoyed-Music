@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.wenking.samoyedmusic.core.model.LyricsLookupEvidence
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -188,7 +189,25 @@ private fun List<String>.coalescedRomanizationValue(): String? = asSequence()
     .takeIf(String::isNotEmpty)
 
 internal fun interface PlayerLyricsRepository {
-    suspend fun load(song: Song): RemoteDataResult<LyricsContent>
+    suspend fun load(evidence: LyricsLookupEvidence): RemoteDataResult<LyricsContent>
+}
+
+internal fun Song.lyricsLookupEvidence(): LyricsLookupEvidence? {
+    val canonicalSongRef = RemoteCatalogRef.parseCanonicalId(id)
+        ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
+        ?: return null
+    val normalizedTitle = title.trim().takeIf(String::isNotEmpty)
+    val normalizedArtist = artist.trim().takeIf(String::isNotEmpty)
+    val keyword = normalizedTitle?.let { usableTitle ->
+        normalizedArtist?.let { usableArtist -> "$usableArtist - $usableTitle" } ?: usableTitle
+    }
+    return LyricsLookupEvidence(
+        canonicalSongRef = canonicalSongRef,
+        providerAlbumAudioId = providerAlbumAudioId?.trim()?.takeIf(String::isNotEmpty),
+        hash = hash?.trim()?.takeIf(String::isNotEmpty),
+        durationMs = durationMs?.takeIf { it >= 0L },
+        keyword = keyword,
+    )
 }
 
 @Immutable
@@ -221,6 +240,7 @@ class PlayerLyrics internal constructor(
 ) {
     private val generation = AtomicLong(0L)
     private var currentSong: Song? = null
+    private var currentLookupEvidence: LyricsLookupEvidence? = null
     private var requestJob: Job? = null
 
     var state: PlayerLyricsLoadState by mutableStateOf(PlayerLyricsLoadState.Idle)
@@ -230,46 +250,48 @@ class PlayerLyrics internal constructor(
         get() = (state as? PlayerLyricsLoadState.Content)?.lyrics
 
     internal fun acceptCurrentSong(song: Song?) {
-        if (currentSong?.id == song?.id) return
+        val lookupEvidence = song?.lyricsLookupEvidence()
+        if (currentSong?.id == song?.id && currentLookupEvidence == lookupEvidence) {
+            currentSong = song
+            return
+        }
         requestJob?.cancel()
         requestJob = null
         generation.incrementAndGet()
         currentSong = song
+        currentLookupEvidence = lookupEvidence
 
         if (song == null) {
             state = PlayerLyricsLoadState.Idle
             return
         }
 
-        val remoteRef = RemoteCatalogRef.parseCanonicalId(song.id)
-        if (
-            remoteRef?.provider != RemoteCatalogProvider.Kugou ||
-            remoteRef.entityKind != RemoteCatalogEntityKind.Song
-        ) {
+        if (lookupEvidence == null) {
             state = PlayerLyricsLoadState.Content(song.id, PlayerLyricsCatalog.forSong(song.id))
             return
         }
 
-        startRemoteRequest(song)
+        startRemoteRequest(song.id, lookupEvidence)
     }
 
     internal fun retryCurrentSong() {
         val song = currentSong ?: return
+        val lookupEvidence = currentLookupEvidence ?: return
         val currentState = state
         if (currentState !is PlayerLyricsLoadState.Error || currentState.songId != song.id) return
-        startRemoteRequest(song)
+        startRemoteRequest(song.id, lookupEvidence)
     }
 
-    private fun startRemoteRequest(song: Song) {
+    private fun startRemoteRequest(canonicalSongId: String, lookupEvidence: LyricsLookupEvidence) {
         requestJob?.cancel()
         val requestGeneration = generation.incrementAndGet()
-        val canonicalSongId = song.id
         state = PlayerLyricsLoadState.Loading(canonicalSongId)
         requestJob = requestScope.launch {
-            val result = repository.load(song)
+            val result = repository.load(lookupEvidence)
             if (
                 generation.get() != requestGeneration ||
-                currentSong?.id != canonicalSongId
+                currentSong?.id != canonicalSongId ||
+                currentLookupEvidence != lookupEvidence
             ) return@launch
 
             state = when (result) {

@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.player
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.LyricsLookupEvidence
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
@@ -14,7 +15,9 @@ import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,9 +26,9 @@ class PlayerLyricsRemoteTest {
     @Test
     fun lateSongACompletion_neverOverwritesCurrentSongB() = runTest {
         val pending = mutableMapOf<String, MutableList<Continuation<RemoteDataResult<LyricsContent>>>>()
-        val repository = PlayerLyricsRepository { song ->
+        val repository = PlayerLyricsRepository { evidence ->
             suspendCoroutine { continuation ->
-                pending.getOrPut(song.id, ::mutableListOf).add(continuation)
+                pending.getOrPut(requireNotNull(evidence.canonicalSongRef).canonicalId(), ::mutableListOf).add(continuation)
             }
         }
         val owner = PlayerLyrics(repository, this)
@@ -53,9 +56,9 @@ class PlayerLyricsRemoteTest {
     @Test
     fun lateSongAError_neverPublishesAfterSongBBecomesCurrent() = runTest {
         val pending = mutableMapOf<String, MutableList<Continuation<RemoteDataResult<LyricsContent>>>>()
-        val repository = PlayerLyricsRepository { song ->
+        val repository = PlayerLyricsRepository { evidence ->
             suspendCoroutine { continuation ->
-                pending.getOrPut(song.id, ::mutableListOf).add(continuation)
+                pending.getOrPut(requireNotNull(evidence.canonicalSongRef).canonicalId(), ::mutableListOf).add(continuation)
             }
         }
         val owner = PlayerLyrics(repository, this)
@@ -145,6 +148,57 @@ class PlayerLyricsRemoteTest {
 
         assertEquals(PlayerLyricsCatalog.forSong("song-001"), owner.content)
         assertEquals(0, calls)
+    }
+
+    @Test
+    fun sameCanonicalSongWithRicherLookupEvidence_retriesExactlyOnce() = runTest {
+        val calls = mutableListOf<LyricsLookupEvidence>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
+                RemoteDataResult.Success(LyricsContent.None)
+            },
+            requestScope = this,
+        )
+        val sparse = remoteSong("same-evidence").copy(hash = null, durationMs = null)
+        val richer = sparse.copy(hash = "RICHER-HASH")
+
+        owner.acceptCurrentSong(sparse)
+        runCurrent()
+        owner.acceptCurrentSong(richer)
+        runCurrent()
+        owner.acceptCurrentSong(richer.copy(artworkUrl = "https://example.invalid/changed.jpg"))
+        runCurrent()
+
+        assertEquals(2, calls.size)
+        assertEquals(listOf(null, "RICHER-HASH"), calls.map(LyricsLookupEvidence::hash))
+    }
+
+    @Test
+    fun equivalentLookupEvidenceForSameCanonicalSong_doesNotDuplicateRequest() = runTest {
+        var calls = 0
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository {
+                calls++
+                RemoteDataResult.Success(LyricsContent.None)
+            },
+            requestScope = this,
+        )
+        val song = remoteSong("equivalent")
+
+        owner.acceptCurrentSong(song)
+        runCurrent()
+        owner.acceptCurrentSong(song.copy(artworkUrl = "https://example.invalid/art.jpg", quality = AudioQuality.HiRes))
+        runCurrent()
+
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun appLyricsBindingObservesLookupEvidenceRatherThanSongIdAlone() {
+        val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
+        assertTrue(app.contains("playerState.currentSong?.lyricsLookupEvidence()"))
+        assertFalse(app.contains("LaunchedEffect(playerState.currentSong?.id) {\n        playerLyrics.acceptCurrentSong"))
     }
 
     private fun success(text: String): RemoteDataResult<LyricsContent> =

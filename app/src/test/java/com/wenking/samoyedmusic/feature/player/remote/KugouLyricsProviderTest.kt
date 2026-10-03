@@ -17,6 +17,7 @@ import com.wenking.samoyedmusic.feature.player.LyricsContent
 import com.wenking.samoyedmusic.feature.player.ParsedLyricDocument
 import com.wenking.samoyedmusic.feature.player.ParsedLyricLine
 import com.wenking.samoyedmusic.feature.player.toPlayerLyrics
+import com.wenking.samoyedmusic.feature.player.lyricsLookupEvidence
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -218,7 +219,7 @@ class KugouLyricsProviderTest {
             }
         }
 
-        val result = repository.load(remoteSong()) as RemoteDataResult.Success
+        val result = repository.load(requireNotNull(remoteSong().lyricsLookupEvidence())) as RemoteDataResult.Success
         val lyrics = result.value as LyricsContent.Timed
         assertEquals("Remote line", lyrics.lines.single().text)
         assertEquals(listOf("/v1/search", "/download"), requests.map { it.url.encodedPath })
@@ -236,9 +237,96 @@ class KugouLyricsProviderTest {
             )
         }
 
-        val result = repository.load(remoteSong()) as RemoteDataResult.Success
+        val result = repository.load(requireNotNull(remoteSong().lyricsLookupEvidence())) as RemoteDataResult.Success
         assertEquals(LyricsContent.None, result.value)
         assertEquals(1, calls)
+    }
+
+    @Test
+    fun searchSongWithoutExplicitAlbumAudioId_usesHashDurationKeywordAndZeroAlbumAudioId() = runTest {
+        val requests = mutableListOf<Request>()
+        val song = remoteSong().copy(providerAlbumAudioId = null)
+        val result = repository { request ->
+            requests += request
+            RemoteDataResult.Success(KugouHttpResponse(200, """{"status":200,"errcode":200,"candidates":[]}"""))
+        }.load(requireNotNull(song.lyricsLookupEvidence()))
+
+        assertEquals(RemoteDataResult.Success(LyricsContent.None), result)
+        val request = requests.single()
+        assertEquals("0", request.url.queryParameter("album_audio_id"))
+        assertEquals(song.hash, request.url.queryParameter("hash"))
+        assertEquals(song.durationMs.toString(), request.url.queryParameter("duration"))
+        assertEquals("Artist - Canonical song", request.url.queryParameter("keyword"))
+    }
+
+    @Test
+    fun explicitAlbumAudioId_isIndependentFromCanonicalMixSongId() = runTest {
+        val requests = mutableListOf<Request>()
+        val song = remoteSong().copy(
+            id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "111").canonicalId(),
+            providerAlbumAudioId = "222",
+        )
+        repository { request ->
+            requests += request
+            RemoteDataResult.Success(KugouHttpResponse(200, """{"status":200,"errcode":200,"candidates":[]}"""))
+        }.load(requireNotNull(song.lyricsLookupEvidence()))
+
+        assertEquals("222", requests.single().url.queryParameter("album_audio_id"))
+    }
+
+    @Test
+    fun favoriteShape_explicitAlbumAudioIdAndHashWorksWithoutDuration() = runTest {
+        val requests = mutableListOf<Request>()
+        val song = remoteSong().copy(
+            id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "42424242").canonicalId(),
+            hash = "MiXeD-Resource-Hash",
+            title = "Official Title",
+            artist = "Official Artist",
+            durationMs = null,
+            providerAlbumAudioId = "7000000001",
+            providerAlbumId = "9000000003",
+        )
+        val result = repository { request ->
+            requests += request
+            RemoteDataResult.Success(KugouHttpResponse(200, """{"status":200,"errcode":200,"candidates":[]}"""))
+        }.load(requireNotNull(song.lyricsLookupEvidence()))
+
+        assertEquals(RemoteDataResult.Success(LyricsContent.None), result)
+        val request = requests.single()
+        assertEquals("7000000001", request.url.queryParameter("album_audio_id"))
+        assertEquals("MiXeD-Resource-Hash", request.url.queryParameter("hash"))
+        assertEquals("0", request.url.queryParameter("duration"))
+    }
+
+    @Test
+    fun keywordOnlySparseSong_isEligibleAndNoEvidenceFailsClosedWithoutHttp() = runTest {
+        val requests = mutableListOf<Request>()
+        val sparse = remoteSong().copy(
+            hash = null,
+            durationMs = null,
+            providerAlbumAudioId = null,
+            title = "Sparse title",
+            artist = "Sparse artist",
+        )
+        val sparseResult = repository { request ->
+            requests += request
+            RemoteDataResult.Success(KugouHttpResponse(200, """{"status":200,"errcode":200,"candidates":[]}"""))
+        }.load(requireNotNull(sparse.lyricsLookupEvidence()))
+
+        assertEquals(RemoteDataResult.Success(LyricsContent.None), sparseResult)
+        assertEquals("Sparse artist - Sparse title", requests.single().url.queryParameter("keyword"))
+        assertEquals("", requests.single().url.queryParameter("hash"))
+        assertEquals("0", requests.single().url.queryParameter("duration"))
+        assertEquals("0", requests.single().url.queryParameter("album_audio_id"))
+
+        var forbiddenCalls = 0
+        val noEvidence = sparse.copy(title = "   ", artist = "   ")
+        val noEvidenceResult = repository {
+            forbiddenCalls++
+            error("No-evidence lyrics lookup must fail before HTTP")
+        }.load(requireNotNull(noEvidence.lyricsLookupEvidence()))
+        assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse), noEvidenceResult)
+        assertEquals(0, forbiddenCalls)
     }
 
     private fun repository(

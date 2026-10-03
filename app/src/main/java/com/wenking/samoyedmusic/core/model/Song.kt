@@ -13,6 +13,8 @@ data class Song(
     val artistRef: ArtistRef? = null,
     /** Provider AlbumAudioID used only by protocols that explicitly require that playback identity. */
     val providerAlbumAudioId: String? = null,
+    /** Provider audio identity; distinct from canonical MixSongID and AlbumAudioID. */
+    val providerAudioId: String? = null,
     /** Provider album identity used only when a playback protocol accepts a real catalog AlbumID. */
     val providerAlbumId: String? = null,
 )

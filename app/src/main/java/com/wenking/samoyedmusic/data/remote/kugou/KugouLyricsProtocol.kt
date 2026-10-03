@@ -1,8 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
-import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
-import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
-import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.LyricsLookupEvidence
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
@@ -15,30 +13,25 @@ internal class KugouLyricsSearchRequestFactory(
     private val context: KugouAnonymousContext = KugouAnonymousContext(),
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
 ) {
-    fun create(
-        songRef: RemoteCatalogRef,
-        fileHash: String,
-        durationMs: Long,
-    ): Request {
-        require(songRef.provider == RemoteCatalogProvider.Kugou) {
-            "Kugou lyrics search requires a Kugou catalog reference."
+    fun create(evidence: LyricsLookupEvidence): Request {
+        val normalizedHash = evidence.hash?.trim()?.takeIf(String::isNotEmpty)
+        val normalizedKeyword = evidence.keyword?.trim()?.takeIf(String::isNotEmpty)
+        require(normalizedHash != null || normalizedKeyword != null) {
+            "Kugou lyrics search requires a usable hash or keyword."
         }
-        require(songRef.entityKind == RemoteCatalogEntityKind.Song) {
-            "Kugou lyrics search requires a Song catalog reference."
-        }
-        val normalizedHash = fileHash.trim().takeIf(String::isNotEmpty)
-            ?: throw IllegalArgumentException("Kugou lyrics search requires a Song hash.")
+        val albumAudioId = evidence.providerAlbumAudioId?.trim()?.takeIf(String::isNotEmpty) ?: "0"
+        val durationMs = evidence.durationMs ?: 0L
         require(durationMs >= 0L) { "Kugou lyrics durationMs must be non-negative." }
 
         val clientTime = clockSeconds().toString()
         val parameters = linkedMapOf(
-            "album_audio_id" to songRef.nativeId,
+            "album_audio_id" to albumAudioId,
             "appid" to KUGOU_APP_ID,
             "clienttime" to clientTime,
             "clientver" to KUGOU_CLIENT_VERSION,
             "duration" to durationMs.toString(),
-            "hash" to normalizedHash,
-            "keyword" to "",
+            "hash" to normalizedHash.orEmpty(),
+            "keyword" to normalizedKeyword.orEmpty(),
             "mid" to context.mid,
             "userid" to context.userId,
         )
