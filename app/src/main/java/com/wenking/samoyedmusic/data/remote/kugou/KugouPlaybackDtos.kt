@@ -57,11 +57,13 @@ internal data class KugouPrivilegeEvidence(
     val playbackAccess: PlaybackAccess,
     val qualityHashes: Map<AudioQuality, String>,
     val qualityPlaybackAccesses: List<KugouQualityPlaybackAccessEvidence> = emptyList(),
+    val topRenditionEvidence: KugouQualityPlaybackAccessEvidence? = null,
 )
 
 internal data class KugouQualityPlaybackAccessEvidence(
     val quality: AudioQuality,
     val playbackAccess: PlaybackAccess,
+    val hash: String? = null,
 )
 
 internal fun KugouPrivilegeEvidence.effectivePlaybackAccess(requestedQuality: AudioQuality?): PlaybackAccess =
@@ -106,20 +108,26 @@ internal class KugouPrivilegeResponseParser(
             ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         val access = mapPlaybackAccess(resource.status, resource.privilege, resource.failProcess, resource.payType)
         val qualityHashes = linkedMapOf<AudioQuality, String>()
-        addQualityHash(qualityHashes, resource.quality, resource.hash)
         val qualityPlaybackAccesses = resource.relateGoods.orEmpty().mapNotNull { good ->
             addQualityHash(qualityHashes, good.quality, good.hash)
             val quality = kugouAudioQuality(good.quality) ?: return@mapNotNull null
             KugouQualityPlaybackAccessEvidence(
                 quality = quality,
                 playbackAccess = mapPlaybackAccess(good.status, good.privilege, good.failProcess, good.payType),
+                hash = normalizedRenditionHash(good.hash),
             )
         }
+        // Exact children keep provider order and pair their hash with their access.
+        // The top resource is also independent rendition evidence when no child supplies a hash.
+        addQualityHash(qualityHashes, resource.quality, resource.hash)
         return RemoteDataResult.Success(
             KugouPrivilegeEvidence(
                 playbackAccess = access,
                 qualityHashes = qualityHashes,
                 qualityPlaybackAccesses = qualityPlaybackAccesses,
+                topRenditionEvidence = kugouAudioQuality(resource.quality)?.let { quality ->
+                    KugouQualityPlaybackAccessEvidence(quality, access, normalizedRenditionHash(resource.hash))
+                },
             ),
         )
     }
@@ -205,9 +213,12 @@ private fun addQualityHash(
     hash: String?,
 ) {
     val quality = kugouAudioQuality(providerQuality) ?: return
-    val normalizedHash = hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty) ?: return
-    destination[quality] = normalizedHash
+    val normalizedHash = normalizedRenditionHash(hash) ?: return
+    destination.putIfAbsent(quality, normalizedHash)
 }
+
+internal fun normalizedRenditionHash(hash: String?): String? =
+    hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
 
 private fun <T> parseJson(gson: Gson, body: String, type: Class<T>): T? = try {
     gson.fromJson(body, type)

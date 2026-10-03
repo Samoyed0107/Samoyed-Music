@@ -385,7 +385,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
                 authenticatedCalls += 1
                 assertEquals(request.albumAudioId, albumAudioId)
                 assertEquals(request.albumId, albumId)
-                assertEquals(request.fileHash, fileHash)
+                assertEquals(HIRES_HASH, fileHash)
                 assertEquals(request.requestedQuality, requestedQuality)
                 KugouAuthenticatedTrackerDataResult.Success(source())
             },
@@ -437,6 +437,8 @@ class KugouRemotePlaybackSourceRepositoryTest {
                 topFailProcess = 12,
                 topPayType = 3,
                 relatedGoods = listOf(relatedGood("320", HQ_HASH, 1, 0, 0, 0)),
+                topQuality = "high",
+                topHash = HIRES_HASH,
             ),
             quality = AudioQuality.HiRes,
         )
@@ -453,6 +455,8 @@ class KugouRemotePlaybackSourceRepositoryTest {
                 topFailProcess = 0,
                 topPayType = 0,
                 relatedGoods = listOf(relatedGood("320", HQ_HASH, 0, 10, 12, 3)),
+                topQuality = "high",
+                topHash = HIRES_HASH,
             ),
             quality = AudioQuality.HiRes,
         )
@@ -613,9 +617,11 @@ class KugouRemotePlaybackSourceRepositoryTest {
         topFailProcess: Int,
         topPayType: Int,
         relatedGoods: List<String>,
+        topQuality: String = "128",
+        topHash: String = BASE_HASH,
     ): KugouPrivilegeEvidence {
         val related = relatedGoods.joinToString(prefix = "[", postfix = "]")
-        val body = """{"status":1,"error_code":0,"data":[{"hash":"${BASE_HASH.uppercase()}","quality":"128","status":$topStatus,"privilege":$topPrivilege,"fail_process":$topFailProcess,"pay_type":$topPayType,"relate_goods":$related}]}"""
+        val body = """{"status":1,"error_code":0,"data":[{"hash":"${topHash.uppercase()}","quality":"$topQuality","status":$topStatus,"privilege":$topPrivilege,"fail_process":$topFailProcess,"pay_type":$topPayType,"relate_goods":$related}]}"""
         return (KugouPrivilegeResponseParser().parse(body) as RemoteDataResult.Success<KugouPrivilegeEvidence>).value
     }
 

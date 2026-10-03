@@ -116,7 +116,15 @@ internal class KugouRemotePlaybackSourceRepository(
                 attempt.privilegeEmitted = true
             }
         }
-        val effectivePrivilegeAccess = privilege.effectivePlaybackAccess(request.requestedQuality)
+        val effectiveRendition = privilege.resolveEffectiveRendition(request.requestedQuality)
+        val sourceHash = effectiveRendition.hash ?: fileHash
+        if (effectiveRendition.hash == null && effectiveRendition.quality != null) {
+            val knownHashQuality = privilege.renditionQualityForHash(sourceHash)
+            if (knownHashQuality != null && knownHashQuality != effectiveRendition.quality) {
+                return failure(RemotePlaybackSourceFailure.SourceMissing)
+            }
+        }
+        val effectivePrivilegeAccess = privilege.effectivePlaybackAccess(effectiveRendition.quality)
         val requiresAuthenticatedSource = request.playbackAccess is PlaybackAccess.VipRequired ||
             effectivePrivilegeAccess is PlaybackAccess.VipRequired
         val source = if (requiresAuthenticatedSource) {
@@ -128,8 +136,8 @@ internal class KugouRemotePlaybackSourceRepository(
                 val result = authenticated.fetch(
                     albumAudioId = albumAudioId,
                     albumId = request.albumId,
-                    fileHash = fileHash,
-                    requestedQuality = request.requestedQuality,
+                    fileHash = sourceHash,
+                    requestedQuality = effectiveRendition.quality,
                 )
             ) {
                 is KugouAuthenticatedTrackerDataResult.Failure -> {
@@ -140,7 +148,7 @@ internal class KugouRemotePlaybackSourceRepository(
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
             }
         } else {
-            when (val result = sourceDataSource.fetch(fileHash, request.requestedQuality)) {
+            when (val result = sourceDataSource.fetch(sourceHash, effectiveRendition.quality)) {
                 is RemoteDataResult.Failure -> {
                     val sourceFailure = result.error.toSourceFailure()
                     emitFinal(failureClass = sourceFailure.toDiagnosticFailureClass())
@@ -209,7 +217,7 @@ internal fun resolveKugouQuality(
 ): AudioQuality? {
     val sourceHash = source.hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
     if (sourceHash != null) {
-        privilege.qualityHashes.entries.firstOrNull { (_, hash) -> hash == sourceHash }?.let { return it.key }
+        privilege.renditionQualityForHash(sourceHash)?.let { return it }
     }
     val extension = source.extName?.trim()?.lowercase()
     return when {
