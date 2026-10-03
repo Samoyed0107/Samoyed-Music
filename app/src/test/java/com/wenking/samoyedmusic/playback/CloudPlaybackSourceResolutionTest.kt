@@ -93,7 +93,7 @@ class KugouCloudPlaybackProtocolTest {
         assertEquals("cloud-source-resolve", request.purpose.value)
         assertEquals("https://gateway.kugou.com/bsstrackercdngz/v2/query_musicclound_url", request.endpoint)
         assertEquals("GET", request.method)
-        assertEquals(mapOf("hash" to "ab".repeat(16), "ssa_flag" to "is_fromtrack", "version" to "20102", "ssl" to "0", "album_audio_id" to "601",
+        assertEquals(mapOf("hash" to "ab".repeat(16), "ssa_flag" to "is_fromtrack", "version" to "20102", "ssl" to "1", "album_audio_id" to "601",
             "pid" to "20026", "audio_id" to "501", "kv_id" to "2", "key" to signCloudKey("ab".repeat(16)), "bucket" to "musicclound", "name" to "cloud file.mp3", "with_res_tag" to "0"), request.query)
         val digest = java.security.MessageDigest.getInstance("MD5").digest(("musicclound" + "ab".repeat(16) + "20026" + "ebd1ac3134c880bda6a2194537843caa0162e2e7").toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         assertEquals(digest, request.query["key"])
@@ -110,10 +110,13 @@ class KugouCloudPlaybackProtocolTest {
         assertEquals(KUGOU_APP_ID, params["appid"]); assertEquals(KUGOU_CLIENT_VERSION, params["clientver"])
         assertEquals("123", params["clienttime"]); assertEquals("fixture-token", params["token"]); assertEquals("17", params["userid"])
         assertEquals("final-dfid", params["dfid"]); assertEquals("final-mid", params["mid"]); assertEquals("final-uuid", params["uuid"])
+        assertEquals("1", params["ssl"])
         assertEquals(standardAndroidSignature(params - "signature"), params["signature"])
+        assertEquals("b2b9e10df73b00e9d88a3e4143859c27", params["signature"])
+        assertNotEquals(standardAndroidSignature((params - "signature") + ("ssl" to "0")), params["signature"])
         assertNull(wire.header("Authorization")); assertNull(wire.header("x-router")); assertNull(wire.body)
         assertTrue(productionAuthenticatedRequestPolicies()[request.purpose] is KugouCloudPlaybackAuthenticatedPolicy)
-        for (bad in listOf(request.copy(endpoint = "https://evil.test/"), request.copy(query = request.query + ("kv_id" to "membership")), request.copy(query = request.query + ("token" to "injected")))) {
+        for (bad in listOf(request.copy(endpoint = "https://evil.test/"), request.copy(query = request.query + ("ssl" to "0")), request.copy(query = request.query + ("kv_id" to "membership")), request.copy(query = request.query + ("token" to "injected")))) {
             assertThrows(UnacceptedAuthProviderWireException::class.java) { KugouCloudPlaybackAuthenticatedPolicy().prepare(bad, credential, device) }
         }
     }
@@ -124,6 +127,12 @@ class KugouCloudPlaybackProtocolTest {
             assertEquals("https://media.test/p", result.source.uri)
             assertNull(result.source.resolvedQuality); assertNull(result.source.favoriteWriteMetadata)
         }
+    }
+    @Test fun httpsBackupOnlyIsAcceptedWithoutImportingCatalogHttpUpgrade() {
+        val backup = parseCloudPlaybackResponse("""{"status":1,"data":{"backup_url":["https://backup.test/cloud"]}}""") as CloudPlaybackSourceResult.Success
+        assertEquals("https://backup.test/cloud", backup.source.uri)
+        val catalogHttp = parseCloudPlaybackResponse("""{"status":1,"data":{"url":"http://trackercdn.kugou.com/v5/url"}}""") as CloudPlaybackSourceResult.Failure
+        assertEquals(CloudPlaybackSourceFailure.InvalidResponse, catalogHttp.failure)
     }
     @Test fun malformedInsecureAndMissingResponsesFailTruthfully() {
         for (body in listOf("""{"status":1,"data":{}}""", """{"status":1,"data":{"url":[]}}""", """{"status":1,"data":{"url":["", " ", null]}}"""))
