@@ -47,7 +47,7 @@ import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
-import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
+import com.wenking.samoyedmusic.feature.cloud.cloudPlayerMoreActionRequest
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteStateOwner
@@ -98,6 +98,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionId
 import com.wenking.samoyedmusic.feature.songaction.SongActionConfirmationSurface
 import com.wenking.samoyedmusic.feature.songaction.SongActionHandlers
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.PlayerMoreActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongInformation
 import com.wenking.samoyedmusic.feature.songaction.SongInformationSurface
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowSurface
@@ -105,6 +106,8 @@ import com.wenking.samoyedmusic.feature.songaction.dispatchSongAction
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.playerMoreActionsFor
 import com.wenking.samoyedmusic.feature.songaction.songActionsFor
+import com.wenking.samoyedmusic.feature.songaction.toPlayerMoreActionRequest
+import com.wenking.samoyedmusic.feature.songaction.toSongActionRequestOrNull
 import com.wenking.samoyedmusic.feature.playlist.NewPlaylistSurface
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddTargetState
@@ -179,6 +182,22 @@ internal fun enqueueSongActionNext(
     )
 }
 
+internal fun enqueueSongActionNext(
+    playerController: PlayerController,
+    request: PlayerMoreActionRequest,
+) {
+    if (!request.capabilities.canPlayNext || (request.context == SongActionContext.CloudLibrary && request.playbackEntry == null)) return
+    request.playbackEntry?.let { entry ->
+        playerController.enqueueNextEntries(listOf(entry))
+        return
+    }
+    val song = request.song ?: return
+    playerController.enqueueNextFromSource(
+        songs = listOf(song),
+        source = playbackQueueSourceFor(request.context),
+    )
+}
+
 internal class QueueModalBackHandler(
     onDismissQueue: () -> Unit,
 ) : NavigationEventHandler<NavigationEventInfo.None>(
@@ -224,14 +243,17 @@ internal fun resolvePlayerMoreRequest(
     downloadLibrary: DownloadLibraryProjection,
     externalLocalTracks: List<LocalExternalTrack>,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
-): SongActionRequest? {
+): PlayerMoreActionRequest? {
+    if (playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud) {
+        val current = playerState.currentOccurrence ?: return null
+        return cloudPlayerMoreActionRequest(current, anchor)
+    }
     val song = playerState.currentSong ?: return null
     val managedDownload = downloadLibrary.downloadedTracks
         .firstOrNull { track -> track.song.id == song.id }
     val externalLocal = externalLocalTracks
         .firstOrNull { track -> track.membershipAuthoritative && track.asPlaybackSong().id == song.id }
     val baseRequest = when {
-        playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud -> cloudSongActionRequest(song, anchor, playerState.currentOccurrence)
         managedDownload != null -> localTrackSongActionRequest(
             track = managedDownload,
             context = SongActionContext.DownloadCollection,
@@ -248,7 +270,7 @@ internal fun resolvePlayerMoreRequest(
             anchor = anchor,
         )
     }
-    return downloadLibrary.resolve(baseRequest)
+    return downloadLibrary.resolve(baseRequest).toPlayerMoreActionRequest()
 }
 
 internal fun resolvePlayerMoreRequest(
@@ -258,16 +280,19 @@ internal fun resolvePlayerMoreRequest(
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
     removalInProgress: () -> Boolean = { false },
     onRemoveImportedExternal: (MediaStoreAssetKey) -> Boolean,
-): SongActionRequest? = resolvePlayerMoreRequest(
+): PlayerMoreActionRequest? = resolvePlayerMoreRequest(
     playerState = playerState,
     downloadLibrary = downloadLibrary,
     externalLocalTracks = externalLocalLibrary.externalTracks,
     anchor = anchor,
-)?.withAuthoritativeLocalRemoval(
-    externalLibrary = externalLocalLibrary,
-    removalInProgress = removalInProgress,
-    onRemoveImportedExternal = onRemoveImportedExternal,
-)
+)?.let { request ->
+    val canonicalRequest = request.toSongActionRequestOrNull() ?: return@let request
+    canonicalRequest.withAuthoritativeLocalRemoval(
+        externalLibrary = externalLocalLibrary,
+        removalInProgress = removalInProgress,
+        onRemoveImportedExternal = onRemoveImportedExternal,
+    ).toPlayerMoreActionRequest()
+}
 
 @Composable
 fun SamoyedMusicApp(
@@ -385,7 +410,7 @@ fun SamoyedMusicApp(
         initialFavoriteVideos = FakeFavoritesData.videos,
     )
     var activeSongActionRequest by remember { mutableStateOf<SongActionRequest?>(null) }
-    var activePlayerMoreRequest by remember { mutableStateOf<SongActionRequest?>(null) }
+    var activePlayerMoreRequest by remember { mutableStateOf<PlayerMoreActionRequest?>(null) }
     var activeSongInformation by remember { mutableStateOf<SongInformation?>(null) }
     var activeQualityInformation by remember { mutableStateOf<PlayerQualitySelectorContext?>(null) }
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
@@ -452,6 +477,27 @@ fun SamoyedMusicApp(
         ).isNotEmpty()
     }
     fun productionSongActionRequest(request: SongActionRequest): SongActionRequest {
+        val favoriteAction = request.capabilities.favoriteSong?.let(::accountFavoriteAction)
+        val addReady = request.capabilities.playlistSong?.let(::canAddAccountSong) == true
+        return request.copy(
+            capabilities = request.capabilities.copy(
+                favoriteUnavailableReason = when {
+                    request.capabilities.favoriteSong == null -> request.capabilities.favoriteUnavailableReason
+                    favoriteAction !is AccountFavoriteWriteAction.Unavailable -> null
+                    authenticatedRequestContext == null -> "登录后可管理账号收藏"
+                    else -> "账号收藏状态或写入信息尚未就绪"
+                },
+                canAddToPlaylist = request.capabilities.playlistSong != null && addReady,
+                addToPlaylistUnavailableReason = when {
+                    request.capabilities.playlistSong == null -> request.capabilities.addToPlaylistUnavailableReason
+                    addReady -> null
+                    authenticatedRequestContext == null -> "登录后可添加到账号歌单"
+                    else -> "账号歌单或歌曲写入信息尚未就绪"
+                },
+            ),
+        )
+    }
+    fun productionPlayerMoreActionRequest(request: PlayerMoreActionRequest): PlayerMoreActionRequest {
         val favoriteAction = request.capabilities.favoriteSong?.let(::accountFavoriteAction)
         val addReady = request.capabilities.playlistSong?.let(::canAddAccountSong) == true
         return request.copy(
@@ -804,9 +850,14 @@ fun SamoyedMusicApp(
             )
 
             activePlayerMoreRequest?.let { pendingRequest ->
-                val request = downloadLibrary.resolve(productionSongActionRequest(pendingRequest))
+                val downloadResolvedRequest = pendingRequest.toSongActionRequestOrNull()
+                    ?.let(downloadLibrary::resolve)
+                    ?.toPlayerMoreActionRequest()
+                    ?: pendingRequest
+                val request = productionPlayerMoreActionRequest(downloadResolvedRequest)
                 SongOverflowSurface(
-                    request = request,
+                    title = request.title,
+                    anchor = request.anchor,
                     actions = playerMoreActionsFor(request),
                     onAction = { action ->
                         activePlayerMoreRequest = null
@@ -841,7 +892,7 @@ fun SamoyedMusicApp(
                                     onConfirmationRequired = { destructiveAction, onConfirmed ->
                                         pendingSongConfirmation = PendingSongConfirmation(
                                             action = destructiveAction,
-                                            songTitle = request.song.title,
+                                            songTitle = request.title,
                                             onConfirmed = onConfirmed,
                                         )
                                     },

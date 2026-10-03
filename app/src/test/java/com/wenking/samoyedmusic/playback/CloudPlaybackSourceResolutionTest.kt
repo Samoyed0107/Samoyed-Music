@@ -314,6 +314,66 @@ class CloudPlaybackCoordinatorTest {
         assertTrue(presentation.hasCurrentSong); assertEquals("Cloud title", presentation.title)
         assertTrue(presentation.controls.playPause)
     }
+
+    @Test fun failedGenericMutationRestoresCloudDeferredGenerationAndKeepsStaleHandlesFenced() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val source = RemotePlayableSource("https://media.test/cloud-rollback", null)
+        val cloud = CloudPlaybackSourceStateMachine(
+            scope,
+            CloudPlaybackSourceRepository { _, _ -> CloudPlaybackSourceResult.Success(source) },
+            { cloudTestContext() },
+        )
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val engine = CloudRecordingEngine()
+        val coordinator = ServicePlaybackCoordinator(
+            engine,
+            remoteMaterializationRegistry = registry,
+            cloudSourceStateMachine = cloud,
+        )
+
+        try {
+            assertTrue(coordinator.replaceQueue(listOf(cloudTestEntry()), 0, true))
+            yield()
+            val occurrence = requireNotNull(coordinator.snapshot.currentOccurrence)
+            val id = occurrence.occurrenceId
+            val generation = requireNotNull(registry.generationFor(id))
+            assertTrue(generation > 0L)
+            assertEquals(generation, engine.descriptors.single().deferredGeneration)
+
+            engine.failNextSetQueueAfterMutation = true
+            assertFalse(coordinator.replaceQueue(listOf(cloudTestEntry()), 0, true))
+
+            assertEquals(occurrence, coordinator.snapshot.currentOccurrence)
+            assertEquals(generation, registry.generationFor(id))
+            assertEquals(generation, engine.descriptors.single().deferredGeneration)
+
+            val delivered = mutableListOf<RemotePlayableSource>()
+            var currentInvalidated = false
+            registry.register(object : DeferredRemoteMediaSourceHandle {
+                override val occurrenceId = id
+                override val generation = generation
+                override fun materialize(source: RemotePlayableSource): Boolean { delivered += source; return true }
+                override fun invalidate() { currentInvalidated = true }
+            })
+            assertFalse(currentInvalidated)
+            assertEquals(listOf(source), delivered)
+
+            var staleInvalidated = false
+            var staleMaterialized = false
+            registry.register(object : DeferredRemoteMediaSourceHandle {
+                override val occurrenceId = id
+                override val generation = 0L
+                override fun materialize(source: RemotePlayableSource): Boolean { staleMaterialized = true; return true }
+                override fun invalidate() { staleInvalidated = true }
+            })
+            assertTrue(staleInvalidated)
+            assertFalse(staleMaterialized)
+        } finally {
+            coordinator.release()
+            cloud.release()
+            scope.cancel()
+        }
+    }
 }
 
 class CloudPlaybackActionTest {
@@ -347,6 +407,8 @@ class CloudPlaybackActionTest {
 
 private class CloudRecordingEngine : PlaybackEngine {
     private val items = mutableListOf<MediaItemDescriptor>()
+    val descriptors: List<MediaItemDescriptor> get() = items.toList()
+    var failNextSetQueueAfterMutation = false
     private var index = -1
     private var playing = false
     private var observer: (() -> Unit)? = null
@@ -360,7 +422,13 @@ private class CloudRecordingEngine : PlaybackEngine {
     override val error: PlaybackError.EngineFailure? = null
     override fun setObserver(observer: (() -> Unit)?) { this.observer = observer }
     override fun preflightItems(items: List<MediaItemDescriptor>) = Unit
-    override fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int) { this.items.clear(); this.items.addAll(items); index = startIndex; observer?.invoke() }
+    override fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int) {
+        this.items.clear(); this.items.addAll(items); index = startIndex; observer?.invoke()
+        if (failNextSetQueueAfterMutation) {
+            failNextSetQueueAfterMutation = false
+            error("synthetic setQueue failure")
+        }
+    }
     override fun addItems(index: Int, items: List<MediaItemDescriptor>) { this.items.addAll(index, items); observer?.invoke() }
     override fun removeItem(index: Int) { items.removeAt(index); observer?.invoke() }
     override fun replaceItem(index: Int, item: MediaItemDescriptor) { items[index] = item; observer?.invoke() }

@@ -49,6 +49,22 @@ fun SongOverflowSurface(
     actions: List<SongAction>,
     onAction: (SongAction) -> Unit,
     onDismiss: () -> Unit,
+) = SongOverflowSurface(
+    title = request.song.title,
+    anchor = request.anchor,
+    actions = actions,
+    onAction = onAction,
+    onDismiss = onDismiss,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SongOverflowSurface(
+    title: String,
+    anchor: SongOverflowAnchor?,
+    actions: List<SongAction>,
+    onAction: (SongAction) -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val windowWidthPx = LocalWindowInfo.current.containerSize.width
     val compact = with(LocalDensity.current) { windowWidthPx.toDp() < 600.dp }
@@ -57,7 +73,7 @@ fun SongOverflowSurface(
             Modifier.widthIn(min = 300.dp, max = 360.dp).padding(vertical = KcpSpacing.xs),
         ) {
             Text(
-                text = request.song.title,
+                text = title,
                 modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.sm),
                 style = MaterialTheme.typography.titleMedium,
                 color = KcpTheme.colors.textPrimary,
@@ -77,7 +93,7 @@ fun SongOverflowSurface(
         }
     }
 
-    if (compact || request.anchor == null) {
+    if (compact || anchor == null) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
             containerColor = KcpTheme.colors.glassStrong,
@@ -87,7 +103,7 @@ fun SongOverflowSurface(
     } else {
         val marginPx = with(LocalDensity.current) { KcpSpacing.sm.roundToPx() }
         Popup(
-            popupPositionProvider = SongOverflowPopupPositionProvider(request.anchor, marginPx),
+            popupPositionProvider = SongOverflowPopupPositionProvider(anchor, marginPx),
             onDismissRequest = onDismiss,
             properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
         ) {

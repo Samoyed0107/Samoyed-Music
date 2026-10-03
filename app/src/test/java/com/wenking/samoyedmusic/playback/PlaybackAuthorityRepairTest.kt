@@ -9,6 +9,9 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeEvidence
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
@@ -347,6 +350,54 @@ class PlaybackAuthorityRepairTest {
     }
 
     @Test
+    fun `generic rollback preserves active remote catalog deferred generation`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val stateMachine = RemotePlaybackSourceStateMachine(
+            scope,
+            RemotePlaybackSourceRepository { request ->
+                RemotePlaybackSourceResult.Success(
+                    RemotePlayableSource(
+                        uri = "https://media.test/catalog-${request.requestedQuality?.name?.lowercase() ?: "default"}",
+                        resolvedQuality = request.requestedQuality,
+                    ),
+                )
+            },
+        )
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val engine = FakePlaybackEngine()
+        val coordinator = ServicePlaybackCoordinator(
+            engine = engine,
+            remoteSourceStateMachine = stateMachine,
+            remoteMaterializationRegistry = registry,
+        )
+
+        try {
+            assertTrue(coordinator.replaceQueue(listOf(remoteEntry(remoteSong("rollback-catalog"))), 0, true))
+            yield()
+            val occurrence = requireNotNull(coordinator.snapshot.currentOccurrence)
+            val id = occurrence.occurrenceId
+            assertTrue(coordinator.snapshot.qualitySwitchAvailable)
+            assertTrue(coordinator.requestPlaybackQuality(id, AudioQuality.HighQuality))
+            yield()
+
+            val generation = requireNotNull(registry.generationFor(id))
+            assertTrue(generation > 0L)
+            assertEquals(generation, engine.items.single().deferredGeneration)
+
+            engine.failNextSetQueueAfterMutation = true
+            assertFalse(coordinator.replaceQueue(listOf(remoteEntry(remoteSong("replacement-catalog"))), 0, true))
+
+            assertEquals(occurrence, coordinator.snapshot.currentOccurrence)
+            assertEquals(generation, registry.generationFor(id))
+            assertEquals(generation, engine.items.single().deferredGeneration)
+        } finally {
+            coordinator.release()
+            stateMachine.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `successful replacement publishes only coherent queue timeline generations`() {
         val engine = FakePlaybackEngine()
         val coordinator = coordinator(engine)
@@ -655,6 +706,12 @@ private class FakePlaybackEngine : PlaybackEngine {
             currentIndex > items.lastIndex -> items.lastIndex
             else -> currentIndex
         }
+        observer?.invoke()
+    }
+
+    override fun replaceItem(index: Int, item: MediaItemDescriptor) {
+        clearReportedMediaIdOverride()
+        items[index] = item
         observer?.invoke()
     }
 

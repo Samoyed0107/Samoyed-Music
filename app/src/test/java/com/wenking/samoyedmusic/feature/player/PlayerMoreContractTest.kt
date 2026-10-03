@@ -23,8 +23,10 @@ import com.wenking.samoyedmusic.playback.FakePlayerController
 import com.wenking.samoyedmusic.playback.PlaybackQualityAvailability
 import com.wenking.samoyedmusic.playback.PlaybackMode
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -120,6 +122,47 @@ class PlayerMoreContractTest {
         assertFalse(actions.any { it.id == SongActionId.Download || it.id == SongActionId.DeleteDownload || it.id == SongActionId.Favorite })
         assertFalse(actions.first().enabled)
         assertEquals(cloudDownloadToLocalUnavailableReason, actions.first().supportingText)
+    }
+
+    @Test
+    fun identitylessCloudPlayerMorePreservesOccurrenceWithoutInventingCatalogAuthority() {
+        val entry = com.wenking.samoyedmusic.playback.cloudTestEntry()
+        val player = FakePlayerController(emptyList())
+        player.playQueueEntries(listOf(entry), startIndex = 0)
+
+        assertNull(player.state.currentSong)
+        val current = requireNotNull(player.state.currentOccurrence)
+        val request = requireNotNull(
+            resolvePlayerMoreRequest(
+                playerState = player.state,
+                downloadLibrary = Stage1DownloadLibraryState(emptyList()),
+                externalLocalTracks = emptyList(),
+                anchor = com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor(0, 0, 1, 1),
+            ),
+        )
+        val actions = playerMoreActionsFor(request)
+        val originalSourceContext = entry.sourceContext as PlaybackSourceContext.PrivateMusicCloudResolution
+        val resolvedSourceContext = request.playbackEntry?.sourceContext as PlaybackSourceContext.PrivateMusicCloudResolution
+
+        assertEquals(SongActionContext.CloudLibrary, request.context)
+        assertNull(request.song)
+        assertEquals(entry.presentation.title, request.title)
+        assertEquals(current, request.playbackEntry)
+        assertEquals(PlaybackQueueSource.PrivateMusicCloud, request.playbackEntry?.source)
+        assertEquals(entry.sourceContext, request.playbackEntry?.sourceContext)
+        assertEquals(entry.presentation, request.playbackEntry?.presentation)
+        assertEquals(originalSourceContext.membershipId, resolvedSourceContext.membershipId)
+        assertEquals(originalSourceContext.sourceRef, resolvedSourceContext.sourceRef)
+        assertNull(request.capabilities.favoriteSong)
+        assertNull(request.capabilities.playlistSong)
+        assertFalse(request.capabilities.canAddToPlaylist)
+        assertFalse(request.capabilities.canShare)
+        assertFalse(actions.any { it.id == SongActionId.Favorite })
+        assertFalse(actions.any { it.id == SongActionId.AddToPlaylist })
+        assertFalse(actions.any { it.id == SongActionId.Quality })
+        assertNull(player.state.currentFavoriteWriteMetadata)
+        assertFalse(player.state.qualityInfo?.manualSwitchSupported ?: true)
+        assertTrue(actions.any { it.id == SongActionId.SongInfo })
     }
 
     @Test

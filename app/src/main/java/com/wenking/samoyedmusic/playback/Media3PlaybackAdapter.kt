@@ -566,10 +566,13 @@ internal class ServicePlaybackCoordinator(
         engine.setObserver(null)
     }
 
-    private fun prepareDescriptors(entries: List<PlaybackQueueEntry>): DescriptorPreparation {
+    private fun prepareDescriptors(
+        entries: List<PlaybackQueueEntry>,
+        describeEntry: (PlaybackQueueEntry) -> MediaItemAdaptation = sourceAdapter::describe,
+    ): DescriptorPreparation {
         val items = ArrayList<MediaItemDescriptor>(entries.size)
         for (entry in entries) {
-            when (val result = sourceAdapter.describe(entry)) {
+            when (val result = describeEntry(entry)) {
                 is MediaItemAdaptation.Available -> items += result.descriptor
                 is MediaItemAdaptation.Unavailable -> return DescriptorPreparation.Failed(result.error)
             }
@@ -581,6 +584,13 @@ internal class ServicePlaybackCoordinator(
             )
         }
         return DescriptorPreparation.Ready(items)
+    }
+
+    private fun describeRestoreEntry(entry: PlaybackQueueEntry): MediaItemAdaptation {
+        if (!entry.requiresDeferredSourceMaterialization()) return sourceAdapter.describe(entry)
+        val generation = remoteMaterializationRegistry?.generationFor(entry.occurrenceId)
+            ?: return sourceAdapter.describe(entry)
+        return MediaItemAdaptation.Available(sourceAdapter.describeDeferredRemote(entry, generation))
     }
 
     private fun prepareReplacement(
@@ -625,7 +635,7 @@ internal class ServicePlaybackCoordinator(
         ) as? PlaybackTraversalDecision.Play)?.occurrenceId
 
     private fun prepareRestorePoint(): CoordinatorRestorePoint? {
-        val items = when (val preparation = prepareDescriptors(queueEntries)) {
+        val items = when (val preparation = prepareDescriptors(queueEntries, ::describeRestoreEntry)) {
             is DescriptorPreparation.Ready -> preparation.items
             is DescriptorPreparation.Failed -> {
                 stableError = PlaybackError.EngineFailure(

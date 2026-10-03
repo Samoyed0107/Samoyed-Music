@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 
 enum class SongActionId {
@@ -205,6 +206,40 @@ data class SongActionRequest(
     val playbackEntry: PlaybackQueueEntry? = null,
 )
 
+data class PlayerMoreActionRequest(
+    val song: Song?,
+    val title: String,
+    val context: SongActionContext,
+    val capabilities: SongActionCapabilities,
+    val information: SongInformation,
+    val anchor: SongOverflowAnchor? = null,
+    val sourceRemoval: SongSourceRemoval? = null,
+    val playbackEntry: PlaybackQueueEntry? = null,
+)
+
+fun SongActionRequest.toPlayerMoreActionRequest(): PlayerMoreActionRequest = PlayerMoreActionRequest(
+    song = song,
+    title = song.title,
+    context = context,
+    capabilities = capabilities,
+    information = information,
+    anchor = anchor,
+    sourceRemoval = sourceRemoval,
+    playbackEntry = playbackEntry,
+)
+
+fun PlayerMoreActionRequest.toSongActionRequestOrNull(): SongActionRequest? = song?.let { canonicalSong ->
+    SongActionRequest(
+        song = canonicalSong,
+        context = context,
+        capabilities = capabilities,
+        information = information,
+        anchor = anchor,
+        sourceRemoval = sourceRemoval,
+        playbackEntry = playbackEntry,
+    )
+}
+
 fun songActionsFor(
     request: SongActionRequest,
     isFavorite: Boolean,
@@ -307,7 +342,10 @@ fun songActionsFor(
     }
 }
 
-fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> = buildList {
+fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> =
+    playerMoreActionsFor(request.toPlayerMoreActionRequest())
+
+fun playerMoreActionsFor(request: PlayerMoreActionRequest): List<SongAction> = buildList {
     when (request.capabilities.downloadState) {
         SongDownloadState.Available -> add(
             SongAction(SongActionId.Download, "下载", group = SongActionGroup.PersonalLibrary),
@@ -361,8 +399,10 @@ fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> = buildLi
     if (request.capabilities.canShowInformation) {
         add(SongAction(SongActionId.SongInfo, "歌曲信息", group = SongActionGroup.ExternalInformation))
     }
-    add(SongAction(SongActionId.Quality, "音质", group = SongActionGroup.ExternalInformation))
-    sourceRemovalAction(request)?.let(::add)
+    if (request.song != null) {
+        add(SongAction(SongActionId.Quality, "音质", group = SongActionGroup.ExternalInformation))
+    }
+    request.toSongActionRequestOrNull()?.let(::sourceRemovalAction)?.let(::add)
 }
 
 private fun sourceRemovalAction(request: SongActionRequest): SongAction? {
@@ -448,6 +488,20 @@ fun remoteSongInformation(song: Song): SongInformation = SongInformation(
         }
         if (song.quality != AudioQuality.Standard && song.quality != AudioQuality.Unknown) {
             add(SongInformationField(SongInformationFieldId.Quality, "音质", song.quality.informationLabel()))
+        }
+    },
+)
+
+fun playbackPresentationInformation(presentation: PlaybackPresentation): SongInformation = SongInformation(
+    origin = SongMediaOrigin.Remote,
+    fields = buildList {
+        add(SongInformationField(SongInformationFieldId.Title, "歌曲", presentation.title))
+        add(SongInformationField(SongInformationFieldId.Artist, "歌手", presentation.artist))
+        presentation.album?.takeIf(String::isNotBlank)?.let {
+            add(SongInformationField(SongInformationFieldId.Album, "专辑", it))
+        }
+        presentation.durationMs?.let {
+            add(SongInformationField(SongInformationFieldId.Duration, "时长", formatSongDuration(it)))
         }
     },
 )
@@ -579,5 +633,20 @@ fun dispatchSongAction(
                 handlers.onConfirmationRequired(action, removal.onConfirmed)
             }
         }
+    }
+}
+
+fun dispatchSongAction(
+    action: SongAction,
+    request: PlayerMoreActionRequest,
+    handlers: SongActionHandlers,
+) {
+    if (!action.enabled) return
+    if (action.id == SongActionId.SongInfo) {
+        handlers.onShowInformation(request.information)
+        return
+    }
+    request.toSongActionRequestOrNull()?.let { canonicalRequest ->
+        dispatchSongAction(action, canonicalRequest, handlers)
     }
 }

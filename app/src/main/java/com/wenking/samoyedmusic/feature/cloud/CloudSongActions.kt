@@ -1,10 +1,12 @@
 package com.wenking.samoyedmusic.feature.cloud
 
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.songaction.PlayerMoreActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionCapabilities
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
+import com.wenking.samoyedmusic.feature.songaction.playbackPresentationInformation
 import com.wenking.samoyedmusic.feature.songaction.remoteSongInformation
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
@@ -30,3 +32,31 @@ fun cloudSongActionRequest(
     anchor = anchor,
     playbackEntry = playbackEntry?.takeIf { it.song == song && it.source == PlaybackQueueSource.PrivateMusicCloud },
 )
+
+fun cloudPlayerMoreActionRequest(
+    playbackEntry: PlaybackQueueEntry,
+    anchor: SongOverflowAnchor? = null,
+): PlayerMoreActionRequest? {
+    if (playbackEntry.source != PlaybackQueueSource.PrivateMusicCloud) return null
+    if (playbackEntry.sourceContext !is PlaybackSourceContext.PrivateMusicCloudResolution) return null
+    val canonicalSong = playbackEntry.song
+    return PlayerMoreActionRequest(
+        song = canonicalSong,
+        title = canonicalSong?.title ?: playbackEntry.presentation.title,
+        context = SongActionContext.CloudLibrary,
+        capabilities = SongActionCapabilities(
+            canPlayNext = true,
+            favoriteSong = canonicalSong,
+            playlistSong = canonicalSong,
+            canAddToPlaylist = canonicalSong != null,
+            canDownload = false,
+            cloudDownloadToLocalUnavailableReason = cloudDownloadToLocalUnavailableReason,
+            canShare = canonicalSong != null,
+            canShowInformation = true,
+        ),
+        information = canonicalSong?.let(::remoteSongInformation)
+            ?: playbackPresentationInformation(playbackEntry.presentation),
+        anchor = anchor,
+        playbackEntry = playbackEntry,
+    )
+}
