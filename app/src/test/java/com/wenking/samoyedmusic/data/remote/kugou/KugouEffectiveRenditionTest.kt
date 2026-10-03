@@ -1,5 +1,15 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
+import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
+import com.wenking.samoyedmusic.feature.account.write.accountResolvedPlaybackWriteSongEvidence
+import com.wenking.samoyedmusic.feature.account.write.remote.AccountWriteDestinationContext
+import com.wenking.samoyedmusic.feature.account.write.remote.KugouAccountWriteRequestFactory
+import com.wenking.samoyedmusic.playback.*
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
@@ -16,6 +26,75 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouEffectiveRenditionTest {
+    @Test
+    fun effectiveSuperVipSourceContinuouslySuppliesCurrentFavoriteV7AddTuple() = runBlocking {
+        val privilege = evidence(children = listOf(good("flac", SUPER, VIP3)))
+        assertEquals(null, privilege.qualityHashes[AudioQuality.HiRes])
+        assertEquals(PlaybackAccess.VipRequired, privilege.effectivePlaybackAccess(AudioQuality.SuperQuality))
+        val canonical = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "2147483648")
+        val requests = mutableListOf<Pair<AudioQuality?, String>>()
+        var anonymousCalls = 0
+        val returned = (KugouSourceResponseParser().parse(
+            """{"status":1,"hash":"$SUPER","timeLength":210000,"fileSize":9876543,"bitRate":800000,"url":["https://cdn.example/effective.flac"],"extName":"flac"}""",
+        ) as RemoteDataResult.Success).value
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(privilege) },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                anonymousCalls++
+                RemoteDataResult.Success(returned)
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _, hash, quality ->
+                requests += quality to hash
+                KugouAuthenticatedTrackerDataResult.Success(returned)
+            },
+        )
+        val request = RemotePlaybackSourceRequest(canonical, STANDARD, PlaybackAccess.Unresolved,
+            AudioQuality.HiRes, albumAudioId = "audio-2147483648")
+        val source = (repository.resolve(request) as RemotePlaybackSourceResult.Success).source
+        assertEquals(AudioQuality.HiRes, request.requestedQuality)
+        assertEquals(AudioQuality.SuperQuality, source.resolvedQuality)
+        assertEquals(listOf(AudioQuality.SuperQuality to SUPER), requests)
+        assertEquals(0, anonymousCalls)
+        assertEquals(SUPER, returned.hash)
+        assertEquals("https://cdn.example/effective.flac", source.uri)
+        val tuple = requireNotNull(source.favoriteWriteMetadata)
+        assertEquals(SUPER, tuple.providerHash)
+        assertEquals(210000L, tuple.timelenMs)
+        assertEquals(9876543L, tuple.sizeBytes)
+        assertEquals(800000, tuple.providerBitrate)
+
+        val song = Song(canonical.canonicalId(), STANDARD, "Effective fixture", "Artist", null, null,
+            180000L, AudioQuality.HiRes, PlaybackAccess.Unresolved)
+        val entry = PlaybackQueueEntry(PlaybackQueueEntryId("effective-favorite"), song, PlaybackQueueSource.RemoteCatalog)
+        val current = mergePlaybackControllerState(
+            PlaybackStructuralSnapshot(listOf(entry), 0, entry.occurrenceId,
+                resolvedPlaybackQuality = source.resolvedQuality, favoriteWriteMetadata = tuple,
+                playbackMode = PlaybackMode.Sequential, phase = PlaybackPhase.Ready, error = null),
+            PlaybackControllerTiming(connected = true, phase = PlaybackPhase.Ready),
+            emptyPlaybackControllerState(),
+        )
+        assertEquals(AudioQuality.SuperQuality, current.currentPlaybackQuality)
+        assertEquals(tuple, current.currentFavoriteWriteMetadata)
+        val resolved = requireNotNull(accountResolvedPlaybackWriteSongEvidence(current.currentSong, current.currentFavoriteWriteMetadata))
+        // Competing older membership/requested-quality evidence must lose to the current resolved source.
+        val stale = AccountWriteSong(canonical, STANDARD, song.title, 180000L, 123456L, 128000)
+        val action = accountFavoriteWriteAction(true, false, AccountPlaylistMembershipPresentationState.Empty,
+            canonical, stale, resolved) as AccountFavoriteWriteAction.Favorite
+        assertEquals(resolved, action.song)
+        assertEquals(SUPER, action.song.providerHash)
+        assertEquals(tuple.timelenMs, action.song.timelenMs)
+        assertEquals(tuple.sizeBytes, action.song.sizeBytes)
+        assertEquals(tuple.providerBitrate, action.song.providerBitrate)
+        val logical = KugouAccountWriteRequestFactory().addSong(AccountWriteDestinationContext("3003", 7, 1), action.song, -1.0)
+        val item = JsonParser.parseString(logical.body!!).asJsonObject["data"].asJsonArray.single().asJsonObject
+        assertEquals(SUPER.lowercase(), item["hash"].asString)
+        assertTrue(item["mixsongid"].asJsonPrimitive.isNumber)
+        assertEquals(2147483648L, item["mixsongid"].asLong)
+        assertEquals(tuple.timelenMs, item["timelen"].asLong)
+        assertEquals(tuple.sizeBytes, item["size"].asLong)
+        assertEquals(800, item["bitrate"].asInt)
+    }
+
     @Test
     fun asphyxia_missingHiResUsesSuperVipHashAndAuthenticatedSourceExactlyOnce() {
         checkSource(
