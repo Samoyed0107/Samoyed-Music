@@ -131,14 +131,29 @@ internal class KugouRemotePlaybackSourceRepository(
             val authenticated = authenticatedSourceDataSource
                 ?: return failure(RemotePlaybackSourceFailure.VipRequired)
             val albumAudioId = request.albumAudioId?.trim()?.takeIf(String::isNotEmpty)
-                ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Authenticated playback requires provider AlbumAudioID."))
-            when (
-                val result = authenticated.fetch(
-                    albumAudioId = albumAudioId,
-                    albumId = request.albumId,
+            val authenticatedResult = if (albumAudioId != null) {
+                authenticated.fetch(albumAudioId, request.albumId, sourceHash, effectiveRendition.quality)
+            } else {
+                val mixSongId = positiveKugouIdentity(request.catalogRef.nativeId)
+                    ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Identity hydration requires canonical positive MixSongID."))
+                authenticated.fetchHydrated(
+                    lookup = KugouAudioIdentityLookup(
+                        mixSongId = mixSongId,
+                        expectedStandardHash = privilege.qualityHashes[AudioQuality.Standard],
+                        knownAlbumId = request.albumId,
+                        expectedQualityHashes = buildMap {
+                            putAll(privilege.qualityHashes)
+                            effectiveRendition.quality?.let { quality ->
+                                effectiveRendition.hash?.let { hash -> put(quality, hash) }
+                            }
+                        },
+                    ),
                     fileHash = sourceHash,
                     requestedQuality = effectiveRendition.quality,
                 )
+            }
+            when (
+                val result = authenticatedResult
             ) {
                 is KugouAuthenticatedTrackerDataResult.Failure -> {
                     val sourceFailure = result.failure.toSourceFailure()

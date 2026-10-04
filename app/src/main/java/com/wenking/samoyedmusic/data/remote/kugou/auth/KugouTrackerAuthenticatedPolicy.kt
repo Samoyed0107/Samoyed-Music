@@ -7,6 +7,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_SOURCE_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityRepository
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestSigner
 import com.wenking.samoyedmusic.data.remote.kugou.KugouSourceKeySigner
 import com.wenking.samoyedmusic.data.remote.kugou.KugouTrackerBehavior
@@ -286,6 +288,7 @@ internal class KugouAuthenticatedTrackerClient(
         fileHash: String,
         requestedQuality: AudioQuality?,
         behavior: KugouTrackerBehavior,
+        identityLookup: KugouAudioIdentityLookup? = null,
     ): KugouAuthenticatedTrackerDataResult<String> {
         val diagnostic = coroutineContext[PlaybackDiagnosticAttempt]
         val context = when (val availability = runtime.mediaAuthAvailability()) {
@@ -330,10 +333,17 @@ internal class KugouAuthenticatedTrackerClient(
                 ),
             )
         }
-        val normalizedAlbumAudioId = albumAudioId.trim().takeIf { POSITIVE_ID.matches(it) }
+        val hydratedIdentity = if (identityLookup != null) {
+            when (val result = KugouAudioIdentityRepository().hydrate(identityLookup, context, runtime::isCurrent)) {
+                is KugouAuthenticatedTrackerDataResult.Failure -> return result
+                is KugouAuthenticatedTrackerDataResult.Success -> result.value
+            }
+        } else null
+        val normalizedAlbumAudioId = (hydratedIdentity?.albumAudioId ?: albumAudioId).trim().takeIf { POSITIVE_ID.matches(it) }
             ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
-        val normalizedAlbumId = albumId?.trim()?.takeIf { POSITIVE_ID.matches(it) }
-            ?: if (albumId == null) null else {
+        val sourceAlbumId = albumId ?: hydratedIdentity?.albumId
+        val normalizedAlbumId = sourceAlbumId?.trim()?.takeIf { POSITIVE_ID.matches(it) }
+            ?: if (sourceAlbumId == null) null else {
                 return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
             }
         val normalizedHash = fileHash.trim().lowercase().takeIf { TRACKER_HASH.matches(it) }

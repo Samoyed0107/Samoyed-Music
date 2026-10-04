@@ -1,0 +1,128 @@
+package com.wenking.samoyedmusic.data.remote.kugou
+
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.auth.*
+import com.wenking.samoyedmusic.feature.account.auth.*
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+
+class KugouAudioIdentityProtocolTest {
+    private val lookup = KugouAudioIdentityLookup("111", expectedStandardHash = HASH, knownAlbumId = "444")
+    private val parser = KugouAudioIdentityResponseParser()
+    private val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), token = "fixture-token", credentialVersion = 1)
+    private val device = InstallDeviceIdentity("install", "seed", "123", "uuid", "android-test", "fixture-dfid")
+
+    @Test
+    fun productionPolicySignsFrozenKmrPostWithCurrentStandardDeviceWithoutCookieOrTrackerAuth() {
+        val logical = kugouAudioIdentityRequest(lookup)
+        val request = productionAuthenticatedRequestPolicies().getValue(KUGOU_AUDIO_IDENTITY_PURPOSE)
+            .prepare(logical, credential, device).request
+        assertEquals("POST", request.method)
+        assertEquals("https", request.url.scheme)
+        assertEquals("gateway.kugou.com", request.url.host)
+        assertEquals("/kmr/v2/audio", request.url.encodedPath)
+        assertEquals("openapi.kugou.com", request.header("x-router"))
+        assertEquals("238", request.header("kg-tid"))
+        assertNull(request.header("Cookie"))
+        assertEquals("fixture-dfid", request.header("dfid"))
+        assertEquals(device.mid, request.url.queryParameter("mid"))
+        assertEquals(device.uuid, request.url.queryParameter("uuid"))
+        assertEquals(device.dfid, request.url.queryParameter("dfid"))
+        assertEquals("42", request.url.queryParameter("userid"))
+        assertEquals(KUGOU_APP_ID, request.url.queryParameter("appid"))
+        assertEquals(KUGOU_CLIENT_VERSION, request.url.queryParameter("clientver"))
+        assertFalse(request.url.queryParameterNames.any { it in setOf("auth", "open_time", "authorization", "album_audio_id") })
+        val body = Buffer().also { requireNotNull(request.body).writeTo(it) }.readUtf8()
+        assertEquals(logical.body, body)
+        val root = JsonParser.parseString(body).asJsonObject
+        assertEquals(setOf("data", "fields"), root.keySet())
+        val row = root.getAsJsonArray("data").single().asJsonObject
+        assertEquals(setOf("entity_id"), row.keySet())
+        assertEquals("111", row.get("entity_id").asString)
+        assertTrue(row.get("entity_id").asJsonPrimitive.isNumber)
+        assertEquals("base,audio_info,album_info", root.get("fields").asString)
+        val unsigned = request.url.queryParameterNames.filterNot { it == "signature" }
+            .associateWith { requireNotNull(request.url.queryParameter(it)) }
+        assertEquals(request.url.queryParameter("signature"), KugouRequestSigner.sign(unsigned, body))
+    }
+
+    @Test
+    fun policyRejectsUnsupportedWireAndMissingOrNonStandardDeviceContext() {
+        val policy = KugouAudioIdentityAuthenticatedPolicy()
+        val logical = kugouAudioIdentityRequest(lookup)
+        listOf(
+            logical.copy(method = "GET"), logical.copy(endpoint = "/v5/url"),
+            logical.copy(query = mapOf("signature" to "fixture")),
+            logical.copy(body = "{}"), logical.copy(binaryBody = byteArrayOf(1)),
+        ).forEach { req ->
+            assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(req, credential, device) }
+        }
+        assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(logical, credential, device.copy(dfid = null)) }
+        assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(logical, credential.copy(protocolProfile = "kugou-lite-android"), device) }
+    }
+
+    @Test
+    fun explicitReturnedNamespacesRemainIndependent() {
+        val value = (parser.parse(body(), lookup) as RemoteDataResult.Success).value
+        assertEquals("222", value.albumAudioId)
+        assertEquals("333", value.audioId)
+        assertEquals("444", value.albumId)
+        assertNotEquals(lookup.mixSongId, value.albumAudioId)
+    }
+
+    @Test
+    fun missingCorrelationIsAllowedButMalformedOrContradictoryKnownEvidenceFailsClosed() {
+        assertTrue(parser.parse("""{"status":1,"data":[{"base":{"album_audio_id":222}}]}""", lookup) is RemoteDataResult.Success)
+        listOf(
+            body().replace(HASH, OTHER_HASH), body().replace("\"album_id\":444", "\"album_id\":999"),
+            body().replace("\"base\":{", "\"base\":{\"entity_id\":999,"),
+            body().replace("\"base\":{", "\"base\":{\"mix_song_id\":999,"),
+            body().replace("\"hash\":\"$HASH\"", "\"hash\":{}"),
+            body().replace("\"album_audio_id\":222", "\"album_audio_id\":null"),
+            body().replace("\"album_audio_id\":222", "\"album_audio_id\":\"000\""),
+            body().replace("\"audio_id\":333", "\"audio_id\":true"),
+            body().replace("\"status\":1", "\"status\":0"),
+            body().replace("\"error_code\":0", "\"error_code\":9"),
+            "[]", "broken", """{"status":1,"data":[null]}""",
+        ).forEach { payload -> assertTrue(parser.parse(payload, lookup) is RemoteDataResult.Failure) }
+    }
+
+    @Test
+    fun qualitySpecificHashesAreNotAssumedEqualToBaseHash() {
+        assertTrue(parser.parse(body().replace("\"hash\":\"$HASH\"", "\"hash\":\"$HASH\",\"high_hash\":\"$OTHER_HASH\""), lookup) is RemoteDataResult.Success)
+        assertTrue(parser.parse(body(), lookup.copy(expectedStandardHash = null)) is RemoteDataResult.Success)
+    }
+
+    @Test
+    fun establishedProviderQualityHashesCompareOnlyWithinTheirOwnTier() {
+        mapOf("hash_320" to AudioQuality.HighQuality, "hash_flac" to AudioQuality.SuperQuality,
+            "hash_high" to AudioQuality.HiRes).forEach { (field, quality) ->
+            val sameTierLookup = lookup.copy(expectedQualityHashes = mapOf(quality to OTHER_HASH))
+            val matching = body().replace("\"hash\":\"$HASH\"", "\"hash\":\"$HASH\",\"$field\":\"$OTHER_HASH\"")
+            val conflicting = matching.replace("\"$field\":\"$OTHER_HASH\"", "\"$field\":\"cccccccccccccccccccccccccccccccc\"")
+            assertTrue(parser.parse(matching, sameTierLookup) is RemoteDataResult.Success)
+            assertTrue(parser.parse(conflicting, sameTierLookup) is RemoteDataResult.Failure)
+            assertTrue(parser.parse(conflicting, lookup) is RemoteDataResult.Success)
+        }
+    }
+
+    @Test
+    fun ambiguousDuplicateJsonAndContradictoryStandardAliasFailClosed() {
+        listOf(
+            body().replace("\"album_audio_id\":222", "\"album_audio_id\":999,\"album_audio_id\":222"),
+            body().replace("\"status\":1", "status:1"),
+            body() + "{}",
+            body().replace("\"hash\":\"$HASH\"", "\"hash_128\":\"$OTHER_HASH\""),
+        ).forEach { payload -> assertTrue(parser.parse(payload, lookup) is RemoteDataResult.Failure) }
+    }
+
+    private fun body() = """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"audio_id":333,"album_id":444},"audio_info":{"hash":"$HASH"}}]}"""
+
+    companion object {
+        private const val HASH = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        private const val OTHER_HASH = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+}

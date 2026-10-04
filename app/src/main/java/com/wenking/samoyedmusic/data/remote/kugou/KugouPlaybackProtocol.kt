@@ -198,26 +198,50 @@ internal fun interface KugouAuthenticatedSourceDataSource {
         fileHash: String,
         requestedQuality: AudioQuality?,
     ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence>
+
+    suspend fun fetchHydrated(
+        lookup: KugouAudioIdentityLookup,
+        fileHash: String,
+        requestedQuality: AudioQuality?,
+    ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> =
+        KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
 }
 
 internal class KugouAuthenticatedSourceRemoteDataSource(
     private val client: KugouAuthenticatedTrackerClient,
     private val parser: KugouSourceResponseParser = KugouSourceResponseParser(),
 ) : KugouAuthenticatedSourceDataSource {
+    override suspend fun fetchHydrated(
+        lookup: KugouAudioIdentityLookup,
+        fileHash: String,
+        requestedQuality: AudioQuality?,
+    ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> = parseSource(
+        client.fetch(
+            albumAudioId = "",
+            albumId = lookup.knownAlbumId,
+            fileHash = fileHash,
+            requestedQuality = requestedQuality,
+            behavior = KugouTrackerBehavior.Play,
+            identityLookup = lookup,
+        ),
+    )
+
     override suspend fun fetch(
         albumAudioId: String,
         albumId: String?,
         fileHash: String,
         requestedQuality: AudioQuality?,
-    ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> = when (
-        val result = client.fetch(
+    ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> = parseSource(
+        client.fetch(
             albumAudioId = albumAudioId,
             albumId = albumId,
             fileHash = fileHash,
             requestedQuality = requestedQuality,
             behavior = KugouTrackerBehavior.Play,
-        )
-    ) {
+        ),
+    )
+
+    private fun parseSource(result: KugouAuthenticatedTrackerDataResult<String>): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> = when (result) {
         is KugouAuthenticatedTrackerDataResult.Failure -> result
         is KugouAuthenticatedTrackerDataResult.Success -> when (val parsed = parser.parse(result.value)) {
             is RemoteDataResult.Success -> KugouAuthenticatedTrackerDataResult.Success(parsed.value)

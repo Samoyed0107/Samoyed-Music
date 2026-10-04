@@ -484,7 +484,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
     }
 
     @Test
-    fun knownRestrictedPlaybackWithoutAlbumAudioIdFailsClosedBeforeAuthenticatedTracker() = runBlocking {
+    fun restrictedPlaybackWithUnavailableHydrationFailsClosedBeforeAuthenticatedTracker() = runBlocking {
         var authenticatedCalls = 0
         val repository = KugouRemotePlaybackSourceRepository(
             privilegeDataSource = KugouPrivilegeDataSource {
@@ -501,7 +501,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
             request().copy(playbackAccess = PlaybackAccess.VipRequired, albumAudioId = null),
         ) as RemotePlaybackSourceResult.Failure
 
-        assertTrue(result.failure is RemotePlaybackSourceFailure.InvalidSource)
+        assertEquals(RemotePlaybackSourceFailure.InvalidResponse, result.failure)
         assertEquals(0, authenticatedCalls)
     }
 
