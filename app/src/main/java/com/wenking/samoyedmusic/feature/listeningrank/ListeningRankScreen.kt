@@ -26,15 +26,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
@@ -67,6 +71,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 fun ListeningRankScreen(
@@ -223,13 +228,19 @@ private fun ListeningRankContent(
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
                             onRowPlayback = {
-                                if (current) onPlayPause()
-                                else onPlayQueue(queue, index, PlaybackQueueDiagnosticSource.RANK)
+                                dispatchListeningRankRowPlayback(
+                                    entry = entry,
+                                    queue = queue,
+                                    index = index,
+                                    playerState = playerState,
+                                    onPlayQueue = onPlayQueue,
+                                    onPlayPause = onPlayPause,
+                                )
                             },
                             onOverflow = canonicalSong?.let { song ->
                                 { anchor -> onSongActionRequest(listeningRankSongActionRequest(song, anchor)) }
                             },
-                            artwork = { ListeningRankArtwork(entry.providerListeningRankStableKey()) },
+                            artwork = { ListeningRankArtwork(entry.providerListeningRankStableKey(), entry.artworkUrl) },
                             onMv = canonicalSong?.let { FakeEntityDetailCatalog.videoForSong(it.id) }
                                 ?.let { video -> ({ onVideoClick(video.id) }) },
                             metadata = {
@@ -246,10 +257,23 @@ private fun ListeningRankContent(
 internal fun com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry.isCurrentListeningRankEntry(
     playerState: PlayerUiState,
 ): Boolean {
-    canonicalSong?.let { return playerState.currentSong?.id == it.id }
-    val context = playerState.currentOccurrence?.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution
-        ?: return false
-    return context.rankIdentityKey == providerListeningRankStableKey()
+    val expectedIdentity = providerListeningRankStableKey()
+    val current = playerState.currentOccurrence ?: return false
+    current.rankIdentityKey?.let { return it == expectedIdentity }
+    val context = current.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return false
+    return context.rankIdentityKey == expectedIdentity
+}
+
+internal fun dispatchListeningRankRowPlayback(
+    entry: com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry,
+    queue: List<PlaybackQueueEntry>,
+    index: Int,
+    playerState: PlayerUiState,
+    onPlayQueue: (List<PlaybackQueueEntry>, Int, PlaybackQueueDiagnosticSource) -> Unit,
+    onPlayPause: () -> Unit,
+) {
+    if (entry.isCurrentListeningRankEntry(playerState)) onPlayPause()
+    else onPlayQueue(queue, index, PlaybackQueueDiagnosticSource.RANK)
 }
 
 internal fun listeningRankSongActionRequest(
@@ -310,8 +334,33 @@ private fun ListeningRankSummaryCard(
     }
 }
 
+internal fun listeningRankArtworkModel(artworkUrl: String?, loadFailed: Boolean = false): String? {
+    if (loadFailed) return null
+    val candidate = artworkUrl?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return candidate.takeIf { it.toHttpUrlOrNull() != null }
+}
+
 @Composable
-private fun ListeningRankArtwork(identity: String) {
+private fun ListeningRankArtwork(identity: String, artworkUrl: String?) {
+    var artworkLoadFailed by remember(artworkUrl) { mutableStateOf(false) }
+    val artworkModel = listeningRankArtworkModel(artworkUrl, artworkLoadFailed)
+    if (artworkModel != null) {
+        AsyncImage(
+            model = artworkModel,
+            contentDescription = null,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(KcpRadii.sm)),
+            contentScale = ContentScale.Crop,
+            onError = { artworkLoadFailed = true },
+        )
+    } else {
+        ListeningRankFallbackArtwork(identity)
+    }
+}
+
+@Composable
+private fun ListeningRankFallbackArtwork(identity: String) {
     val seed = identity.hashCode() and Int.MAX_VALUE
     val palettes = listOf(
         listOf(Color(0xFF7E9FC1), Color(0xFFD6E8EF)),

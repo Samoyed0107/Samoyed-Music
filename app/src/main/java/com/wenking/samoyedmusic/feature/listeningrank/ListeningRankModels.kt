@@ -125,17 +125,18 @@ internal fun ProviderListeningRankEntry.providerListeningRankStableKey(): String
 
 internal fun providerListeningRankQueue(entries: List<ProviderListeningRankEntry>): List<PlaybackQueueEntry> =
     entries.map { entry ->
+        val stableKey = entry.providerListeningRankStableKey()
         val canonical = entry.canonicalSong
         if (canonical != null) {
             PlaybackQueueEntry(
                 song = canonical,
                 source = PlaybackQueueSource.RemoteCatalog,
                 sourceContext = PlaybackSourceContext.RemoteResolution,
+                rankIdentityKey = stableKey,
             )
         } else {
             val albumAudioId = requireNotNull(entry.providerAlbumAudioId)
             val hash = requireNotNull(entry.hash?.takeIf(String::isNotBlank))
-            val stableKey = entry.providerListeningRankStableKey()
             PlaybackQueueEntry(
                 song = null,
                 source = PlaybackQueueSource.ProviderNativeRemote,
@@ -155,6 +156,7 @@ internal fun providerListeningRankQueue(entries: List<ProviderListeningRankEntry
                     playbackAccess = PlaybackAccess.Unresolved,
                     artworkSeed = stableKey,
                 ),
+                rankIdentityKey = stableKey,
             )
         }
     }

@@ -241,6 +241,201 @@ class PlayerLyricsRemoteTest {
     }
 
     @Test
+    fun sameProviderNativeOccurrenceWithSameEvidence_doesNotRefetch() = runTest {
+        var calls = 0
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository {
+                calls += 1
+                RemoteDataResult.Success(LyricsContent.None)
+            },
+            requestScope = this,
+        )
+        val entry = providerNativeEntry("rank-same-evidence")
+
+        owner.acceptCurrentPlayback(entry)
+        runCurrent()
+        owner.acceptCurrentPlayback(entry.copy(presentation = entry.presentation.copy(artworkUrl = "https://example.com/new.jpg")))
+        runCurrent()
+
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun sameProviderNativeOccurrenceWithChangedEvidence_refetches() = runTest {
+        val calls = mutableListOf<LyricsLookupEvidence>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
+                RemoteDataResult.Success(LyricsContent.None)
+            },
+            requestScope = this,
+        )
+        val entry = providerNativeEntry("rank-changed-evidence")
+        val changed = entry.copy(
+            sourceContext = (entry.sourceContext as PlaybackSourceContext.KugouProviderNativeResolution).copy(
+                providerHash = "fedcba9876543210fedcba9876543210",
+            ),
+        )
+
+        owner.acceptCurrentPlayback(entry)
+        runCurrent()
+        owner.acceptCurrentPlayback(changed)
+        runCurrent()
+
+        assertEquals(2, calls.size)
+        assertEquals(
+            listOf("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"),
+            calls.map(LyricsLookupEvidence::hash),
+        )
+    }
+
+    @Test
+    fun newProviderNativeOccurrence_supersedesOldEvenWithSameEvidence() = runTest {
+        val pending = mutableListOf<Continuation<RemoteDataResult<LyricsContent>>>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository {
+                suspendCoroutine { continuation -> pending += continuation }
+            },
+            requestScope = this,
+        )
+        val first = providerNativeEntry("rank-occurrence-a")
+        val second = first.copy(occurrenceId = PlaybackQueueEntryId("rank-occurrence-b"))
+
+        owner.acceptCurrentPlayback(first)
+        runCurrent()
+        owner.acceptCurrentPlayback(second)
+        runCurrent()
+
+        assertEquals(2, pending.size)
+        assertEquals(PlayerLyricsLoadState.Loading("rank-occurrence-b"), owner.state)
+        pending[0].resume(success("stale occurrence"))
+        pending[1].resume(success("current occurrence"))
+        runCurrent()
+        assertEquals(LyricsContent.PlainText(listOf("current occurrence")), owner.content)
+    }
+
+    @Test
+    fun staleProviderNativeSuccess_cannotOverwriteCurrentOccurrence() = runTest {
+        val pending = mutableListOf<Continuation<RemoteDataResult<LyricsContent>>>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository {
+                suspendCoroutine { continuation -> pending += continuation }
+            },
+            requestScope = this,
+        )
+        val first = providerNativeEntry("rank-stale-success-a")
+        val second = providerNativeEntry("rank-stale-success-b", providerAlbumAudioId = "999")
+
+        owner.acceptCurrentPlayback(first)
+        runCurrent()
+        owner.acceptCurrentPlayback(second)
+        runCurrent()
+        pending[0].resume(success("stale provider"))
+        runCurrent()
+
+        assertEquals(PlayerLyricsLoadState.Loading("rank-stale-success-b"), owner.state)
+        assertEquals(null, owner.content)
+        pending[1].resume(success("current provider"))
+        runCurrent()
+        assertEquals(LyricsContent.PlainText(listOf("current provider")), owner.content)
+    }
+
+    @Test
+    fun staleProviderNativeFailure_cannotOverwriteCurrentOccurrence() = runTest {
+        val pending = mutableListOf<Continuation<RemoteDataResult<LyricsContent>>>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository {
+                suspendCoroutine { continuation -> pending += continuation }
+            },
+            requestScope = this,
+        )
+        val first = providerNativeEntry("rank-stale-failure-a")
+        val second = providerNativeEntry("rank-stale-failure-b", providerAlbumAudioId = "999")
+
+        owner.acceptCurrentPlayback(first)
+        runCurrent()
+        owner.acceptCurrentPlayback(second)
+        runCurrent()
+        pending[0].resume(RemoteDataResult.Failure(RemoteDataError.Network))
+        runCurrent()
+
+        assertEquals(PlayerLyricsLoadState.Loading("rank-stale-failure-b"), owner.state)
+        assertEquals(null, owner.content)
+        pending[1].resume(success("current provider"))
+        runCurrent()
+        assertEquals(LyricsContent.PlainText(listOf("current provider")), owner.content)
+    }
+
+    @Test
+    fun canonicalAndProviderNativeSwitches_clearPriorLyricsAndUseCurrentEvidence() = runTest {
+        val calls = mutableListOf<LyricsLookupEvidence>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
+                RemoteDataResult.Success(
+                    LyricsContent.PlainText(
+                        listOf(if (evidence.canonicalSongRef == null) "provider" else "canonical"),
+                    ),
+                )
+            },
+            requestScope = this,
+        )
+        val canonical = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("canonical-occurrence"),
+            song = remoteSong("canonical-switch"),
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+        val provider = providerNativeEntry("provider-switch")
+
+        owner.acceptCurrentPlayback(canonical)
+        runCurrent()
+        assertEquals(LyricsContent.PlainText(listOf("canonical")), owner.content)
+        owner.acceptCurrentPlayback(provider)
+        assertEquals(null, owner.content)
+        runCurrent()
+        assertEquals(LyricsContent.PlainText(listOf("provider")), owner.content)
+        owner.acceptCurrentPlayback(canonical)
+        assertEquals(null, owner.content)
+        runCurrent()
+
+        assertEquals(LyricsContent.PlainText(listOf("canonical")), owner.content)
+        assertEquals(listOf(false, true, false), calls.map { it.canonicalSongRef == null })
+    }
+
+    @Test
+    fun providerNativeRetry_onlyRunsFromCurrentErrorAndUsesSameEvidence() = runTest {
+        val pending = mutableListOf<Continuation<RemoteDataResult<LyricsContent>>>()
+        val calls = mutableListOf<LyricsLookupEvidence>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
+                suspendCoroutine { continuation -> pending += continuation }
+            },
+            requestScope = this,
+        )
+        val entry = providerNativeEntry("rank-provider-retry")
+
+        owner.acceptCurrentPlayback(entry)
+        runCurrent()
+        owner.retryCurrentSong()
+        runCurrent()
+        assertEquals(1, pending.size)
+        pending[0].resume(RemoteDataResult.Failure(RemoteDataError.Network))
+        runCurrent()
+        assertTrue(owner.state is PlayerLyricsLoadState.Error)
+
+        owner.retryCurrentSong()
+        runCurrent()
+        assertEquals(2, pending.size)
+        assertEquals(PlayerLyricsLoadState.Loading("rank-provider-retry"), owner.state)
+        assertEquals(calls[0], calls[1])
+        pending[1].resume(success("provider retry"))
+        runCurrent()
+        assertEquals(LyricsContent.PlainText(listOf("provider retry")), owner.content)
+    }
+
+    @Test
     fun appLyricsBindingObservesLookupEvidenceRatherThanSongIdAlone() {
         val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
         assertTrue(app.contains("playerState.currentOccurrence?.lyricsLookupEvidence()"))
@@ -250,6 +445,29 @@ class PlayerLyricsRemoteTest {
 
     private fun success(text: String): RemoteDataResult<LyricsContent> =
         RemoteDataResult.Success(LyricsContent.PlainText(listOf(text)))
+
+    private fun providerNativeEntry(
+        occurrenceId: String,
+        providerAlbumAudioId: String = "222",
+    ): PlaybackQueueEntry = PlaybackQueueEntry(
+        occurrenceId = PlaybackQueueEntryId(occurrenceId),
+        song = null,
+        source = PlaybackQueueSource.ProviderNativeRemote,
+        sourceContext = PlaybackSourceContext.KugouProviderNativeResolution(
+            providerAlbumAudioId = providerAlbumAudioId,
+            providerAudioId = "333",
+            providerAlbumId = "444",
+            providerHash = "0123456789abcdef0123456789abcdef",
+            rankIdentityKey = "rank:1:kugou-album-audio:$providerAlbumAudioId",
+        ),
+        presentation = PlaybackPresentation(
+            title = "Provider Only",
+            artist = "Artist",
+            durationMs = 245_000L,
+            playbackAccess = PlaybackAccess.Unresolved,
+        ),
+        rankIdentityKey = "rank:1:kugou-album-audio:$providerAlbumAudioId",
+    )
 
     private fun remoteSong(nativeId: String) = Song(
         id = RemoteCatalogRef(

@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.playback
 
+import android.os.Bundle
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
@@ -192,7 +193,7 @@ class PlaybackSessionContractTest {
     }
 
     @Test
-    fun providerNativeRankIdentityRoundTripsWithoutFabricatingCanonicalSongAndV4StillDecodes() {
+    fun providerNativeRankIdentityRoundTripsWithoutFabricatingCanonicalSong() {
         val context = PlaybackSourceContext.KugouProviderNativeResolution(
             providerAlbumAudioId = "222",
             providerAudioId = "333",
@@ -204,6 +205,7 @@ class PlaybackSessionContractTest {
             song = null,
             source = PlaybackQueueSource.ProviderNativeRemote,
             sourceContext = context,
+            rankIdentityKey = context.rankIdentityKey,
             presentation = PlaybackPresentation(
                 title = "Provider Only",
                 artist = "Artist",
@@ -225,12 +227,120 @@ class PlaybackSessionContractTest {
         assertEquals(context, roundTripContext)
         assertEquals("Provider Only", roundTrip.presentation.title)
         assertEquals(245_000L, roundTrip.presentation.durationMs)
+        assertEquals(context.rankIdentityKey, roundTrip.rankIdentityKey)
         assertEquals(PlaybackQueueDiagnosticSource.RANK, decoded.diagnosticSource)
+    }
 
-        val legacyV4 = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("legacy-v4")), 0).apply {
+    @Test
+    fun v4RejectsProviderNativePayloadRelabeledFromV5() {
+        val context = PlaybackSourceContext.KugouProviderNativeResolution(
+            providerAlbumAudioId = "222",
+            providerAudioId = "333",
+            providerAlbumId = "444",
+            providerHash = "0123456789abcdef0123456789abcdef",
+            rankIdentityKey = "rank:2:kugou-album-audio:222",
+        )
+        val seed = PlaybackQueueSeed(
+            song = null,
+            source = PlaybackQueueSource.ProviderNativeRemote,
+            sourceContext = context,
+            presentation = PlaybackPresentation(
+                title = "Provider Only",
+                artist = "Artist",
+                album = "Album",
+                durationMs = 245_000L,
+                playbackAccess = PlaybackAccess.Unresolved,
+                artworkSeed = context.rankIdentityKey,
+            ),
+        )
+
+        val relabeled = PlaybackSessionBundleCodec.encodePlayQueue(listOf(seed), 0).apply {
             putInt("schema_version", PlaybackSessionContract.LEGACY_SCHEMA_VERSION)
         }
-        assertNotNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, legacyV4))
+
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, relabeled))
+    }
+
+    @Test
+    fun v4RejectsProviderNativeSourceContextAndV5OnlyFields() {
+        val providerSource = explicitCanonicalV4Fixture().apply {
+            firstEntry().putString("source", PlaybackQueueSource.ProviderNativeRemote.name)
+        }
+        val providerContext = explicitCanonicalV4Fixture().apply {
+            firstEntry().putString("context_type", "kugou_provider_native")
+        }
+        val v5OnlyField = explicitCanonicalV4Fixture().apply {
+            firstEntry().putString("provider_native_album_audio_id", "222")
+        }
+        val malformedMixed = explicitCanonicalV4Fixture().apply {
+            firstEntry().apply {
+                putString("provider_native_hash", "0123456789abcdef0123456789abcdef")
+                putString("provider_native_rank_identity", "rank:1:kugou-album-audio:222")
+            }
+        }
+        val rankOccurrenceIdentity = explicitCanonicalV4Fixture().apply {
+            firstEntry().putString("rank_identity", "rank:1:canonical:legacy")
+        }
+
+        listOf(providerSource, providerContext, v5OnlyField, malformedMixed, rankOccurrenceIdentity).forEach { fixture ->
+            assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, fixture))
+        }
+    }
+
+    @Test
+    fun canonicalRankOccurrenceIdentityRoundTripsWithoutChangingSongIdentity() {
+        val song = remoteSong(
+            nativeId = "duplicate",
+            hash = "0123456789abcdef0123456789abcdef",
+            title = "Duplicate",
+            artist = "Artist",
+        )
+        val first = PlaybackQueueSeed(
+            song = song,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+            rankIdentityKey = "rank:1:canonical:${song.id}",
+        )
+        val second = first.copy(rankIdentityKey = "rank:2:canonical:${song.id}")
+
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            PlaybackSessionBundleCodec.encodePlayQueue(
+                listOf(first, second),
+                1,
+                PlaybackQueueDiagnosticSource.RANK,
+            ),
+        ) as PlaybackDomainCommandPayload.PlayQueue
+
+        assertEquals(listOf(song.id, song.id), decoded.entries.map { it.song?.id })
+        assertEquals(listOf(first.rankIdentityKey, second.rankIdentityKey), decoded.entries.map { it.rankIdentityKey })
+    }
+
+    @Test
+    fun explicitCanonicalRemoteCatalogV4FixtureStillDecodes() {
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            explicitCanonicalV4Fixture(),
+        ) as? PlaybackDomainCommandPayload.PlayQueue
+
+        assertNotNull(decoded)
+        assertEquals(PlaybackQueueSource.RemoteCatalog, decoded?.entries?.single()?.source)
+        assertEquals("Legacy canonical", decoded?.entries?.single()?.song?.title)
+    }
+
+    @Test
+    fun explicitHistoricalCloudV4FixtureStillDecodes() {
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            explicitCloudV4Fixture(),
+        ) as? PlaybackDomainCommandPayload.PlayQueue
+
+        val entry = decoded?.entries?.single()
+        assertNotNull(decoded)
+        assertNull(entry?.song)
+        assertEquals(PlaybackQueueSource.PrivateMusicCloud, entry?.source)
+        assertEquals("Legacy Cloud", entry?.presentation?.title)
+        assertTrue(entry?.sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution)
     }
 
     @Test
@@ -417,4 +527,56 @@ class PlaybackSessionContractTest {
         source = PlaybackQueueSource.RemoteCatalog,
         sourceContext = PlaybackSourceContext.RemoteResolution,
     )
+
+    private fun explicitCanonicalV4Fixture(): Bundle {
+        val entry = Bundle().apply {
+            putString(
+                "song_id",
+                RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "legacy-canonical-v4").canonicalId(),
+            )
+            putString("hash", "0123456789abcdef0123456789abcdef")
+            putString("title", "Legacy canonical")
+            putString("artist", "Legacy Artist")
+            putLong("duration_ms", 180_000L)
+            putString("quality", AudioQuality.Standard.name)
+            putString("access_type", "unresolved")
+            putString("source", PlaybackQueueSource.RemoteCatalog.name)
+            putString("context_type", "remote")
+            putBundle("presentation", legacyPresentation("Legacy canonical", "Legacy Artist", 180_000L))
+        }
+        return playQueueV4Fixture(entry)
+    }
+
+    private fun explicitCloudV4Fixture(): Bundle {
+        val entry = Bundle().apply {
+            putString("source", PlaybackQueueSource.PrivateMusicCloud.name)
+            putString("context_type", "private_cloud")
+            putString("cloud_account_provider", "KUGOU")
+            putString("cloud_account_id", "legacy-user")
+            putString("cloud_membership_id", "legacy-kv")
+            putString("cloud_hash", "0123456789abcdef0123456789abcdef")
+            putString("cloud_audio_id", "legacy-audio")
+            putString("cloud_album_audio_id", "legacy-album-audio")
+            putString("cloud_file_name", "legacy-cloud.mp3")
+            putBundle("presentation", legacyPresentation("Legacy Cloud", "Legacy Cloud Artist", 200_000L))
+        }
+        return playQueueV4Fixture(entry)
+    }
+
+    private fun playQueueV4Fixture(entry: Bundle): Bundle = Bundle().apply {
+        putInt("schema_version", PlaybackSessionContract.LEGACY_SCHEMA_VERSION)
+        putParcelableArrayList("entries", arrayListOf(entry))
+        putInt("start_index", 0)
+    }
+
+    private fun Bundle.firstEntry(): Bundle =
+        requireNotNull(getParcelableArrayList("entries", Bundle::class.java)?.single())
+
+    private fun legacyPresentation(title: String, artist: String, durationMs: Long): Bundle = Bundle().apply {
+        putString("title", title)
+        putString("artist", artist)
+        putLong("duration", durationMs)
+        putString("access", "unresolved")
+        putString("artwork_seed", title)
+    }
 }

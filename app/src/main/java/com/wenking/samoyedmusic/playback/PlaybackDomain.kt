@@ -120,6 +120,7 @@ data class PlaybackQueueEntry(
     val sourceContext: PlaybackSourceContext = PlaybackSourceContext.RemoteResolution,
     val recentContext: PlaybackRecentContext? = null,
     val presentation: PlaybackPresentation = PlaybackPresentation.from(requireNotNull(song)),
+    val rankIdentityKey: String? = null,
 ) {
     init {
         val cloud = sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution
@@ -132,6 +133,7 @@ data class PlaybackQueueEntry(
         }
         require(song != null || cloud || providerNative)
         require(!providerNative || song == null) { "Provider-native identity must not fabricate a canonical Song." }
+        require(rankIdentityKey == null || rankIdentityKey.isNotBlank()) { "Rank occurrence identity must be nonblank when present." }
     }
     fun asNewOccurrence(): PlaybackQueueEntry = copy(occurrenceId = PlaybackQueueEntryId.unique())
 }

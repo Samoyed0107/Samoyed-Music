@@ -126,13 +126,19 @@ internal data class PlaybackQueueSeed(
     val sourceContext: PlaybackSourceContext,
     val recentContext: PlaybackRecentContext? = null,
     val presentation: PlaybackPresentation = PlaybackPresentation.from(requireNotNull(song)),
+    val rankIdentityKey: String? = null,
 ) {
+    init {
+        require(rankIdentityKey == null || rankIdentityKey.isNotBlank())
+    }
+
     fun newOccurrence(): PlaybackQueueEntry = PlaybackQueueEntry(
         song = song,
         source = source,
         sourceContext = sourceContext,
         recentContext = recentContext,
         presentation = presentation,
+        rankIdentityKey = rankIdentityKey,
     )
 
     companion object {
@@ -142,6 +148,7 @@ internal data class PlaybackQueueSeed(
             sourceContext = entry.sourceContext,
             recentContext = entry.recentContext,
             presentation = entry.presentation,
+            rankIdentityKey = entry.rankIdentityKey,
         )
     }
 }
@@ -258,6 +265,7 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_SOURCE = "source"
     private const val KEY_CONTEXT_TYPE = "context_type"
     private const val KEY_CONTEXT_VALUE = "context_value"
+    private const val KEY_RANK_IDENTITY = "rank_identity"
     private const val KEY_RECENT_LOCAL_VOLUME = "recent_local_volume"
     private const val KEY_RECENT_LOCAL_ID = "recent_local_id"
     private const val KEY_RECENT_PLAYLIST_REF = "recent_playlist_ref"
@@ -286,8 +294,8 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_PROVIDER_NATIVE_HASH = "provider_native_hash"
     private const val KEY_PROVIDER_NATIVE_RANK_IDENTITY = "provider_native_rank_identity"
 
-    private fun supportedVersion(bundle: Bundle): Boolean =
-        bundle.getInt(KEY_VERSION, -1) in setOf(PlaybackSessionContract.LEGACY_SCHEMA_VERSION, PlaybackSessionContract.SCHEMA_VERSION)
+    private fun schemaVersion(bundle: Bundle): Int? = bundle.getInt(KEY_VERSION, -1)
+        .takeIf { it in setOf(PlaybackSessionContract.LEGACY_SCHEMA_VERSION, PlaybackSessionContract.SCHEMA_VERSION) }
 
     fun encodePlayQueue(
         entries: List<PlaybackQueueSeed>,
@@ -323,10 +331,10 @@ internal object PlaybackSessionBundleCodec {
     fun encodeNoPayload(): Bundle = versionedBundle()
 
     fun decodeCommand(action: String, args: Bundle): PlaybackDomainCommandPayload? = runCatching {
-        if (!supportedVersion(args)) return null
+        val schemaVersion = schemaVersion(args) ?: return null
         when (action) {
             PlaybackSessionContract.PLAY_QUEUE -> {
-                val entries = decodeSeeds(args) ?: return null
+                val entries = decodeSeeds(args, schemaVersion) ?: return null
                 val startIndex = args.getInt(KEY_START_INDEX, -1)
                 val diagnosticSource = runCatching { args.getString(KEY_DIAGNOSTIC_SOURCE) }
                     .getOrNull()
@@ -336,7 +344,7 @@ internal object PlaybackSessionBundleCodec {
                 else PlaybackDomainCommandPayload.PlayQueue(entries, startIndex, diagnosticSource)
             }
             PlaybackSessionContract.ENQUEUE_NEXT -> {
-                val entries = decodeSeeds(args) ?: return null
+                val entries = decodeSeeds(args, schemaVersion) ?: return null
                 if (entries.isEmpty()) null else PlaybackDomainCommandPayload.EnqueueNext(entries)
             }
             PlaybackSessionContract.PLAY_OCCURRENCE,
@@ -388,9 +396,9 @@ internal object PlaybackSessionBundleCodec {
     }
 
     fun decodeSnapshot(bundle: Bundle): PlaybackStructuralSnapshot? = runCatching {
-        if (!supportedVersion(bundle)) return null
+        val schemaVersion = schemaVersion(bundle) ?: return null
         val encoded = bundle.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java) ?: return null
-        val entries = encoded.map { decodeEntry(it) ?: return null }
+        val entries = encoded.map { decodeEntry(it, schemaVersion) ?: return null }
         val currentIndex = bundle.getInt(KEY_CURRENT_INDEX, -2)
         if (currentIndex != -1 && currentIndex !in entries.indices) return null
         val occurrence = bundle.getString(KEY_OCCURRENCE_ID)?.let(::PlaybackQueueEntryId)
@@ -446,8 +454,8 @@ internal object PlaybackSessionBundleCodec {
         putInt(KEY_VERSION, PlaybackSessionContract.SCHEMA_VERSION)
     }
 
-    private fun decodeSeeds(args: Bundle): List<PlaybackQueueSeed>? =
-        args.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)?.map { decodeSeed(it) ?: return null }
+    private fun decodeSeeds(args: Bundle, schemaVersion: Int): List<PlaybackQueueSeed>? =
+        args.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)?.map { decodeSeed(it, schemaVersion) ?: return null }
 
     private fun encodeEntry(entry: PlaybackQueueEntry): Bundle = encodeSeed(PlaybackQueueSeed.from(entry)).apply {
         putString(KEY_OCCURRENCE_ID, entry.occurrenceId.value)
@@ -483,6 +491,7 @@ internal object PlaybackSessionBundleCodec {
         }
         putBundle("presentation", encodePresentation(seed.presentation))
         putString(KEY_SOURCE, seed.source.name)
+        seed.rankIdentityKey?.let { putString(KEY_RANK_IDENTITY, it) }
         when (val context = seed.sourceContext) {
             is PlaybackSourceContext.PrivateMusicCloudResolution -> {
                 putString(KEY_CONTEXT_TYPE, "private_cloud")
@@ -532,8 +541,8 @@ internal object PlaybackSessionBundleCodec {
         }
     }
 
-    private fun decodeEntry(bundle: Bundle): PlaybackQueueEntry? {
-        val seed = decodeSeed(bundle) ?: return null
+    private fun decodeEntry(bundle: Bundle, schemaVersion: Int): PlaybackQueueEntry? {
+        val seed = decodeSeed(bundle, schemaVersion) ?: return null
         val occurrenceId = bundle.getString(KEY_OCCURRENCE_ID)?.takeIf(String::isNotBlank) ?: return null
         return PlaybackQueueEntry(
             occurrenceId = PlaybackQueueEntryId(occurrenceId),
@@ -542,10 +551,12 @@ internal object PlaybackSessionBundleCodec {
             sourceContext = seed.sourceContext,
             recentContext = seed.recentContext,
             presentation = seed.presentation,
+            rankIdentityKey = seed.rankIdentityKey,
         )
     }
 
-    private fun decodeSeed(bundle: Bundle): PlaybackQueueSeed? {
+    private fun decodeSeed(bundle: Bundle, schemaVersion: Int): PlaybackQueueSeed? {
+        if (!seedFieldsAllowedForSchema(bundle, schemaVersion)) return null
         val songId = bundle.getString(KEY_SONG_ID)
         if (songId != null && songId.isBlank()) return null
         val presentation = bundle.getBundle("presentation")?.let(::decodePresentation) ?: return null
@@ -573,6 +584,8 @@ internal object PlaybackSessionBundleCodec {
         if (durationMs != null && durationMs < 0L) return null
         val source = bundle.getString(KEY_SOURCE)
             ?.let { name -> PlaybackQueueSource.entries.firstOrNull { it.name == name } } ?: return null
+        val rankIdentityKey = bundle.getString(KEY_RANK_IDENTITY)?.takeIf(String::isNotBlank)
+        if (bundle.containsKey(KEY_RANK_IDENTITY) && rankIdentityKey == null) return null
         val sourceContext = when (bundle.getString(KEY_CONTEXT_TYPE)) {
             "private_cloud" -> runCatching {
                 val provider = com.wenking.samoyedmusic.feature.account.auth.AccountProvider.valueOf(requireNotNull(bundle.getString("cloud_account_provider")))
@@ -671,7 +684,25 @@ internal object PlaybackSessionBundleCodec {
             sourceContext = sourceContext,
             recentContext = recentContext,
             presentation = presentation,
+            rankIdentityKey = rankIdentityKey,
         )
+    }
+
+    private fun seedFieldsAllowedForSchema(bundle: Bundle, schemaVersion: Int): Boolean = when (schemaVersion) {
+        PlaybackSessionContract.LEGACY_SCHEMA_VERSION -> {
+            bundle.getString(KEY_SOURCE) != PlaybackQueueSource.ProviderNativeRemote.name &&
+                bundle.getString(KEY_CONTEXT_TYPE) != CONTEXT_KUGOU_PROVIDER_NATIVE &&
+                listOf(
+                    KEY_PROVIDER_NATIVE_ALBUM_AUDIO_ID,
+                    KEY_PROVIDER_NATIVE_AUDIO_ID,
+                    KEY_PROVIDER_NATIVE_ALBUM_ID,
+                    KEY_PROVIDER_NATIVE_HASH,
+                    KEY_PROVIDER_NATIVE_RANK_IDENTITY,
+                    KEY_RANK_IDENTITY,
+                ).none(bundle::containsKey)
+        }
+        PlaybackSessionContract.SCHEMA_VERSION -> true
+        else -> false
     }
 
     private fun encodePresentation(value: PlaybackPresentation) = Bundle().apply {

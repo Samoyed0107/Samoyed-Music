@@ -8,10 +8,13 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry as ProviderRankEntry
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.songaction.SongActionId
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
+import com.wenking.samoyedmusic.feature.songaction.playerMoreActionsFor
 import com.wenking.samoyedmusic.playback.FakePlayerController
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -43,13 +46,26 @@ class ProviderListeningRankIdentityTest {
         assertEquals("Provider Only", player.state.currentPresentation?.title)
         assertTrue(entry.isCurrentListeningRankEntry(player.state))
 
-        val more = com.wenking.samoyedmusic.resolvePlayerMoreRequest(
-            player.state,
-            Stage1DownloadLibraryState(emptyList()),
-            emptyList(),
-            SongOverflowAnchor(0, 0, 1, 1),
+        val more = requireNotNull(
+            com.wenking.samoyedmusic.resolvePlayerMoreRequest(
+                player.state,
+                Stage1DownloadLibraryState(emptyList()),
+                emptyList(),
+                SongOverflowAnchor(0, 0, 1, 1),
+            ),
         )
-        assertNull(more)
+        val actions = playerMoreActionsFor(more)
+        assertNull(more.song)
+        assertEquals(player.state.currentOccurrence, more.playbackEntry)
+        assertEquals("Provider Only", more.title)
+        assertNull(more.capabilities.favoriteSong)
+        assertNull(more.capabilities.playlistSong)
+        assertFalse(more.capabilities.canAddToPlaylist)
+        assertFalse(more.capabilities.canDownload)
+        assertFalse(more.capabilities.canShare)
+        assertTrue(more.capabilities.canShowInformation)
+        assertEquals(listOf(SongActionId.SongInfo), actions.map { it.id })
+        assertEquals("Provider Only", more.information.fields.first().value)
         assertNull(player.state.currentFavoriteWriteMetadata)
     }
 
@@ -88,7 +104,124 @@ class ProviderListeningRankIdentityTest {
         assertEquals(PlaybackSourceContext.RemoteResolution, queued.sourceContext)
     }
 
-    private fun providerEntry(ordinal: Int) = ProviderRankEntry(
+    @Test
+    fun listeningRankScreenConsumesProviderArtworkUrlAtRenderBoundary() {
+        val source = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/listeningrank/ListeningRankScreen.kt",
+        ).readText()
+
+        assertTrue(source.contains("ListeningRankArtwork(entry.providerListeningRankStableKey(), entry.artworkUrl)"))
+        assertTrue(source.contains("AsyncImage("))
+        assertEquals("https://example.com/provider.jpg", listeningRankArtworkModel("https://example.com/provider.jpg"))
+        assertEquals("https://example.com/canonical.jpg", listeningRankArtworkModel(canonicalSong().artworkUrl))
+        assertNull(listeningRankArtworkModel(null))
+        assertNull(listeningRankArtworkModel("   "))
+        assertNull(listeningRankArtworkModel("not a url"))
+        assertNull(listeningRankArtworkModel("https://example.com/provider.jpg", loadFailed = true))
+    }
+
+    @Test
+    fun duplicateCanonicalRankRowsCorrelateCurrentByOccurrenceInsteadOfSongId() {
+        val song = canonicalSong()
+        val first = ProviderRankEntry(ordinal = 1, song = song)
+        val second = ProviderRankEntry(ordinal = 2, song = song)
+        val queue = providerListeningRankQueue(listOf(first, second))
+        val player = FakePlayerController(emptyList())
+
+        player.playQueueEntries(queue, 0)
+
+        assertEquals(2, player.state.queueEntries.map { it.occurrenceId }.distinct().size)
+        assertEquals(first.providerListeningRankStableKey(), player.state.queueEntries[0].rankIdentityKey)
+        assertEquals(second.providerListeningRankStableKey(), player.state.queueEntries[1].rankIdentityKey)
+        assertTrue(first.isCurrentListeningRankEntry(player.state))
+        assertFalse(second.isCurrentListeningRankEntry(player.state))
+        player.playQueueIndex(1)
+        assertFalse(first.isCurrentListeningRankEntry(player.state))
+        assertTrue(second.isCurrentListeningRankEntry(player.state))
+    }
+
+    @Test
+    fun duplicateCanonicalRowClickSelectsRequestedOccurrenceThenCurrentClickToggles() {
+        val song = canonicalSong()
+        val first = ProviderRankEntry(ordinal = 1, song = song)
+        val second = ProviderRankEntry(ordinal = 2, song = song)
+        val queue = providerListeningRankQueue(listOf(first, second))
+        val player = FakePlayerController(emptyList())
+        var queueSelections = 0
+        var playPauseToggles = 0
+        player.playQueueEntries(queue, 0)
+
+        dispatchListeningRankRowPlayback(
+            entry = second,
+            queue = queue,
+            index = 1,
+            playerState = player.state,
+            onPlayQueue = { entries, index, diagnosticSource ->
+                assertEquals(com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource.RANK, diagnosticSource)
+                queueSelections += 1
+                player.playQueueEntries(entries, index)
+            },
+            onPlayPause = { playPauseToggles += 1 },
+        )
+
+        assertEquals(1, queueSelections)
+        assertEquals(0, playPauseToggles)
+        assertEquals(1, player.state.currentQueueIndex)
+        assertFalse(first.isCurrentListeningRankEntry(player.state))
+        assertTrue(second.isCurrentListeningRankEntry(player.state))
+
+        dispatchListeningRankRowPlayback(
+            entry = second,
+            queue = queue,
+            index = 1,
+            playerState = player.state,
+            onPlayQueue = { _, _, _ -> queueSelections += 1 },
+            onPlayPause = { playPauseToggles += 1 },
+        )
+        assertEquals(1, queueSelections)
+        assertEquals(1, playPauseToggles)
+    }
+
+    @Test
+    fun providerNativeDuplicateOccurrenceCorrelationRemainsCorrect() {
+        val first = providerEntry(ordinal = 1)
+        val second = providerEntry(ordinal = 2)
+        val queue = providerListeningRankQueue(listOf(first, second))
+        val player = FakePlayerController(emptyList())
+
+        player.playQueueEntries(queue, 0)
+        assertTrue(first.isCurrentListeningRankEntry(player.state))
+        assertFalse(second.isCurrentListeningRankEntry(player.state))
+        player.playQueueIndex(1)
+        assertFalse(first.isCurrentListeningRankEntry(player.state))
+        assertTrue(second.isCurrentListeningRankEntry(player.state))
+    }
+
+    @Test
+    fun providerOnlyEntryWithArtworkStillHasRenderablePresentationWithoutSong() {
+        val entry = providerEntry(ordinal = 1, artworkUrl = "https://example.com/provider.jpg")
+        val queued = providerListeningRankQueue(listOf(entry)).single()
+
+        assertNull(queued.song)
+        assertEquals("Provider Only", queued.presentation.title)
+        assertEquals("https://example.com/provider.jpg", queued.presentation.artworkUrl)
+        assertEquals("https://example.com/provider.jpg", listeningRankArtworkModel(queued.presentation.artworkUrl))
+    }
+
+    private fun canonicalSong() = Song(
+        id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "111").canonicalId(),
+        hash = HASH,
+        title = "Canonical",
+        artist = "Artist",
+        album = "Album",
+        artworkUrl = "https://example.com/canonical.jpg",
+        durationMs = 120_000L,
+        quality = AudioQuality.Standard,
+        playbackAccess = PlaybackAccess.Unresolved,
+        providerAlbumAudioId = "222",
+    )
+
+    private fun providerEntry(ordinal: Int, artworkUrl: String? = null) = ProviderRankEntry(
         ordinal = ordinal,
         title = "Provider Only",
         artist = "Artist",
@@ -96,7 +229,7 @@ class ProviderListeningRankIdentityTest {
         durationMs = 245_000L,
         hash = HASH,
         quality = AudioQuality.Unknown,
-        artworkUrl = null,
+        artworkUrl = artworkUrl,
         providerAlbumAudioId = "222",
         providerAudioId = "333",
         providerAlbumId = "444",

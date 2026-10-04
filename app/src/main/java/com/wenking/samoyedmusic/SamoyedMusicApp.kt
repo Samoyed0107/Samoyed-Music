@@ -94,6 +94,7 @@ import com.wenking.samoyedmusic.feature.player.rememberFakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileStateOwner
 import com.wenking.samoyedmusic.feature.songaction.SongAction
+import com.wenking.samoyedmusic.feature.songaction.SongActionCapabilities
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
 import com.wenking.samoyedmusic.feature.songaction.SongActionConfirmationSurface
@@ -106,6 +107,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongOverflowSurface
 import com.wenking.samoyedmusic.feature.songaction.dispatchSongAction
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.playerMoreActionsFor
+import com.wenking.samoyedmusic.feature.songaction.playbackPresentationInformation
 import com.wenking.samoyedmusic.feature.songaction.songActionsFor
 import com.wenking.samoyedmusic.feature.songaction.toPlayerMoreActionRequest
 import com.wenking.samoyedmusic.feature.songaction.toSongActionRequestOrNull
@@ -245,6 +247,10 @@ internal fun resolvePlayerMoreRequest(
     externalLocalTracks: List<LocalExternalTrack>,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
 ): PlayerMoreActionRequest? {
+    if (playerState.currentQueueSource == PlaybackQueueSource.ProviderNativeRemote) {
+        val current = playerState.currentOccurrence ?: return null
+        return providerNativePlayerMoreActionRequest(current, anchor)
+    }
     if (playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud) {
         val current = playerState.currentOccurrence ?: return null
         return cloudPlayerMoreActionRequest(current, anchor)
@@ -272,6 +278,32 @@ internal fun resolvePlayerMoreRequest(
         )
     }
     return downloadLibrary.resolve(baseRequest).toPlayerMoreActionRequest()
+}
+
+internal fun providerNativePlayerMoreActionRequest(
+    playbackEntry: com.wenking.samoyedmusic.playback.PlaybackQueueEntry,
+    anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor? = null,
+): PlayerMoreActionRequest? {
+    if (playbackEntry.source != PlaybackQueueSource.ProviderNativeRemote) return null
+    if (playbackEntry.sourceContext !is com.wenking.samoyedmusic.playback.PlaybackSourceContext.KugouProviderNativeResolution) return null
+    if (playbackEntry.song != null) return null
+    return PlayerMoreActionRequest(
+        song = null,
+        title = playbackEntry.presentation.title,
+        context = SongActionContext.RemoteCatalog,
+        capabilities = SongActionCapabilities(
+            canPlayNext = true,
+            favoriteSong = null,
+            playlistSong = null,
+            canAddToPlaylist = false,
+            canDownload = false,
+            canShare = false,
+            canShowInformation = true,
+        ),
+        information = playbackPresentationInformation(playbackEntry.presentation),
+        anchor = anchor,
+        playbackEntry = playbackEntry,
+    )
 }
 
 internal fun resolvePlayerMoreRequest(
