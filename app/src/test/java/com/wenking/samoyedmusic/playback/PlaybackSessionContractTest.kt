@@ -288,6 +288,46 @@ class PlaybackSessionContractTest {
     }
 
     @Test
+    fun explicitHistoricalCloudV4RejectsProviderNativeSourceIndependently() {
+        assertHistoricalCloudV4RejectsSingleField("source", "ProviderNativeRemote")
+    }
+
+    @Test
+    fun explicitHistoricalCloudV4RejectsProviderNativeContextIndependently() {
+        assertHistoricalCloudV4RejectsSingleField("context_type", "kugou_provider_native")
+    }
+
+    @Test
+    fun explicitHistoricalCloudV4RejectsProviderNativeAlbumAudioIdIndependently() {
+        assertHistoricalCloudV4RejectsSingleField("provider_native_album_audio_id", "222")
+    }
+
+    @Test
+    fun explicitHistoricalCloudV4RejectsProviderNativeAudioIdIndependently() {
+        assertHistoricalCloudV4RejectsSingleField("provider_native_audio_id", "333")
+    }
+
+    @Test
+    fun explicitHistoricalCloudV4RejectsProviderNativeAlbumIdIndependently() {
+        assertHistoricalCloudV4RejectsSingleField("provider_native_album_id", "444")
+    }
+
+    @Test
+    fun explicitHistoricalCloudV4RejectsProviderNativeHashIndependently() {
+        assertHistoricalCloudV4RejectsSingleField("provider_native_hash", "0123456789abcdef0123456789abcdef")
+    }
+
+    @Test
+    fun explicitHistoricalCloudV4RejectsProviderNativeRankIdentityIndependently() {
+        assertHistoricalCloudV4RejectsSingleField("provider_native_rank_identity", "rank:1:kugou-album-audio:222")
+    }
+
+    @Test
+    fun explicitHistoricalCloudV4RejectsRankIdentityIndependently() {
+        assertHistoricalCloudV4RejectsSingleField("rank_identity", "rank:1:kugou-album-audio:222")
+    }
+
+    @Test
     fun canonicalRankOccurrenceIdentityRoundTripsWithoutChangingSongIdentity() {
         val song = remoteSong(
             nativeId = "duplicate",
@@ -545,6 +585,27 @@ class PlaybackSessionContractTest {
             putBundle("presentation", legacyPresentation("Legacy canonical", "Legacy Artist", 180_000L))
         }
         return playQueueV4Fixture(entry)
+    }
+
+    private fun assertHistoricalCloudV4RejectsSingleField(key: String, value: String) {
+        // Start from the same literal historical fixture, never a relabeled v5 payload.
+        val clean = explicitCloudV4Fixture()
+        assertNotNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, clean))
+        val contaminated = explicitCloudV4Fixture()
+        contaminated.firstEntry().putString(key, value)
+        assertEquals(clean.keySet(), contaminated.keySet())
+        assertEquals(clean.firstEntry().keySet() + key, contaminated.firstEntry().keySet())
+        clean.firstEntry().keySet().filter { it != key && it != "presentation" }.forEach { legacyKey ->
+            assertEquals(
+                "Unchanged historical field: $legacyKey",
+                clean.firstEntry().getString(legacyKey),
+                contaminated.firstEntry().getString(legacyKey),
+            )
+        }
+        assertNull(
+            "v4 Cloud must reject $key alone",
+            PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, contaminated),
+        )
     }
 
     private fun explicitCloudV4Fixture(): Bundle {
