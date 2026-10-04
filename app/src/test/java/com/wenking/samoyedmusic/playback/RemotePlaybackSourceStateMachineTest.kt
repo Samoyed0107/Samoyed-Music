@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
@@ -42,7 +43,8 @@ class RemotePlaybackSourceStateMachineTest {
 
             assertEquals(1, harness.repository.calls.size)
             val request = harness.repository.calls.single().request
-            assertEquals(RemoteCatalogRef.parseCanonicalId(entry.song!!.id), request.catalogRef)
+            val identity = request.identity as RemotePlaybackSourceIdentity.CanonicalCatalog
+            assertEquals(RemoteCatalogRef.parseCanonicalId(entry.song!!.id), identity.catalogRef)
             assertEquals(entry.song!!.hash, request.fileHash)
             assertEquals(entry.song!!.playbackAccess, request.playbackAccess)
             assertEquals(entry.song!!.providerAlbumAudioId, request.albumAudioId)
@@ -72,8 +74,26 @@ class RemotePlaybackSourceStateMachineTest {
             harness.owner.reconcile(listOf(first, second), first.occurrenceId)
 
             assertEquals(1, harness.repository.calls.size)
-            assertEquals(first.song!!.id, harness.repository.calls.single().request.catalogRef.canonicalId())
+            val identity = harness.repository.calls.single().request.identity as RemotePlaybackSourceIdentity.CanonicalCatalog
+            assertEquals(first.song!!.id, identity.catalogRef.canonicalId())
             assertNull(harness.owner.stateFor(second.occurrenceId))
+        }
+    }
+
+    @Test
+    fun `provider native rank occurrence emits typed request without canonical catalog identity`() = runBlocking {
+        Harness().use { harness ->
+            val entry = providerNativeRankEntry("rank-provider")
+
+            harness.owner.reconcile(listOf(entry), entry.occurrenceId)
+
+            val request = harness.repository.calls.single().request
+            val identity = request.identity as RemotePlaybackSourceIdentity.KugouProviderNative
+            assertEquals("222", identity.albumAudioId)
+            assertEquals("444", identity.albumId)
+            assertEquals("0123456789abcdef0123456789abcdef", request.fileHash)
+            assertEquals(PlaybackAccess.Unresolved, request.playbackAccess)
+            assertNull(entry.song)
         }
     }
 
@@ -148,6 +168,34 @@ class RemotePlaybackSourceStateMachineTest {
             firstCall.result.complete(RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing))
             yield()
             assertEquals(accepted, harness.owner.stateFor(remote.occurrenceId))
+        }
+    }
+
+    @Test
+    fun `provider native rank reselection increments generation and stale source cannot leak`() = runBlocking {
+        Harness(ControlledRemoteRepository(ignoreCancellation = true)).use { harness ->
+            val rank = providerNativeRankEntry("rank-provider-generation")
+            val local = localEntry("local-provider-generation")
+            val entries = listOf(rank, local)
+
+            harness.owner.reconcile(entries, rank.occurrenceId)
+            val firstCall = harness.repository.calls.single()
+            harness.owner.reconcile(entries, local.occurrenceId)
+            harness.owner.reconcile(entries, rank.occurrenceId)
+            val secondCall = harness.repository.calls[1]
+
+            assertEquals(2L, harness.owner.attemptIdFor(rank.occurrenceId))
+            assertTrue(firstCall.request.identity is RemotePlaybackSourceIdentity.KugouProviderNative)
+            assertTrue(secondCall.request.identity is RemotePlaybackSourceIdentity.KugouProviderNative)
+
+            secondCall.result.complete(success("provider-current"))
+            yield()
+            val accepted = harness.owner.stateFor(rank.occurrenceId) as RemotePlaybackSourceState.Resolved
+            assertEquals("https://example.test/provider-current.mp3", accepted.source.uri)
+
+            firstCall.result.complete(success("provider-stale"))
+            yield()
+            assertEquals(accepted, harness.owner.stateFor(rank.occurrenceId))
         }
     }
 
@@ -776,6 +824,25 @@ class RemotePlaybackSourceStateMachineTest {
         song = song ?: remoteSong(nativeId, access, songId),
         source = PlaybackQueueSource.RemoteCatalog,
         sourceContext = PlaybackSourceContext.RemoteResolution,
+    )
+
+    private fun providerNativeRankEntry(occurrence: String): PlaybackQueueEntry = PlaybackQueueEntry(
+        occurrenceId = PlaybackQueueEntryId(occurrence),
+        song = null,
+        source = PlaybackQueueSource.ProviderNativeRemote,
+        sourceContext = PlaybackSourceContext.KugouProviderNativeResolution(
+            providerAlbumAudioId = "222",
+            providerAudioId = "333",
+            providerAlbumId = "444",
+            providerHash = "0123456789abcdef0123456789abcdef",
+            rankIdentityKey = "rank:1:kugou-album-audio:222",
+        ),
+        presentation = PlaybackPresentation(
+            title = "Provider Only",
+            artist = "Artist",
+            durationMs = 245_000L,
+            playbackAccess = PlaybackAccess.Unresolved,
+        ),
     )
 
     private fun remoteSong(

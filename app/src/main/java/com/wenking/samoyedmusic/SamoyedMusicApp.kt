@@ -391,8 +391,11 @@ fun SamoyedMusicApp(
         mutableStateOf(authState is ProductionAuthState.LoggedIn)
     }
     val playerState = playerController.state
-    LaunchedEffect(playerState.currentSong?.id, playerState.currentSong?.lyricsLookupEvidence()) {
-        playerLyrics.acceptCurrentSong(playerState.currentSong)
+    LaunchedEffect(
+        playerState.currentOccurrence?.occurrenceId?.value,
+        playerState.currentOccurrence?.lyricsLookupEvidence(),
+    ) {
+        playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)
     }
     val lyricsState = playerLyrics.state
     var isQueueOpen by rememberSaveable { mutableStateOf(false) }
@@ -776,6 +779,9 @@ fun SamoyedMusicApp(
                     onPlayerPlayQueue = playerController::playQueue,
                     onPlayerPlayQueueWithDiagnosticSource = { songs, startIndex, diagnosticSource ->
                         playerController.playQueue(songs, startIndex, diagnosticSource)
+                    },
+                    onPlayerPlayQueueEntriesWithDiagnosticSource = { entries, startIndex, diagnosticSource ->
+                        playerController.playQueueEntries(entries, startIndex, diagnosticSource)
                     },
                     onCloudPlayQueue = playerController::playQueueEntries,
                     onCloudQueueNext = playerController::enqueueNextEntries,

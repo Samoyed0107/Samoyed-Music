@@ -310,7 +310,7 @@ private fun ListeningRankPreviewCard(
                 entries.forEach { entry ->
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${entry.ordinal}  ${entry.song.title}",
+                            text = "${entry.ordinal}  ${entry.title}",
                             style = MaterialTheme.typography.bodyLarge,
                             color = KcpTheme.colors.textPrimary,
                             fontWeight = FontWeight.Medium,
@@ -318,7 +318,7 @@ private fun ListeningRankPreviewCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = entry.song.artist.ifBlank { "未知歌手" },
+                            text = entry.artist.ifBlank { "未知歌手" },
                             style = MaterialTheme.typography.bodySmall,
                             color = KcpTheme.colors.textSecondary,
                             maxLines = 1,

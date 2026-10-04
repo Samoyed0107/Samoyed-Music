@@ -16,7 +16,8 @@ import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 internal object PlaybackSessionContract {
-    const val SCHEMA_VERSION = 4
+    const val SCHEMA_VERSION = 5
+    internal const val LEGACY_SCHEMA_VERSION = 4
     private const val PREFIX = "com.wenking.samoyedmusic.playback.v1."
 
     const val PLAY_QUEUE = PREFIX + "PLAY_QUEUE"
@@ -252,6 +253,7 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_ARTIST_REF_ID = "artist_ref_id"
     private const val KEY_ARTIST_REF_NAME = "artist_ref_name"
     private const val KEY_PROVIDER_ALBUM_AUDIO_ID = "provider_album_audio_id"
+    private const val KEY_PROVIDER_AUDIO_ID = "provider_audio_id"
     private const val KEY_PROVIDER_ALBUM_ID = "provider_album_id"
     private const val KEY_SOURCE = "source"
     private const val KEY_CONTEXT_TYPE = "context_type"
@@ -274,8 +276,18 @@ internal object PlaybackSessionBundleCodec {
     private const val ACCESS_UNAVAILABLE = "unavailable"
     private const val ACCESS_UNRESOLVED = "unresolved"
     private const val CONTEXT_REMOTE = "remote"
+    private const val CONTEXT_KUGOU_PROVIDER_NATIVE = "kugou_provider_native"
     private const val CONTEXT_LOCAL = "local"
     private const val CONTEXT_DEMO = "demo"
+
+    private const val KEY_PROVIDER_NATIVE_ALBUM_AUDIO_ID = "provider_native_album_audio_id"
+    private const val KEY_PROVIDER_NATIVE_AUDIO_ID = "provider_native_audio_id"
+    private const val KEY_PROVIDER_NATIVE_ALBUM_ID = "provider_native_album_id"
+    private const val KEY_PROVIDER_NATIVE_HASH = "provider_native_hash"
+    private const val KEY_PROVIDER_NATIVE_RANK_IDENTITY = "provider_native_rank_identity"
+
+    private fun supportedVersion(bundle: Bundle): Boolean =
+        bundle.getInt(KEY_VERSION, -1) in setOf(PlaybackSessionContract.LEGACY_SCHEMA_VERSION, PlaybackSessionContract.SCHEMA_VERSION)
 
     fun encodePlayQueue(
         entries: List<PlaybackQueueSeed>,
@@ -311,7 +323,7 @@ internal object PlaybackSessionBundleCodec {
     fun encodeNoPayload(): Bundle = versionedBundle()
 
     fun decodeCommand(action: String, args: Bundle): PlaybackDomainCommandPayload? = runCatching {
-        if (args.getInt(KEY_VERSION, -1) != PlaybackSessionContract.SCHEMA_VERSION) return null
+        if (!supportedVersion(args)) return null
         when (action) {
             PlaybackSessionContract.PLAY_QUEUE -> {
                 val entries = decodeSeeds(args) ?: return null
@@ -376,7 +388,7 @@ internal object PlaybackSessionBundleCodec {
     }
 
     fun decodeSnapshot(bundle: Bundle): PlaybackStructuralSnapshot? = runCatching {
-        if (bundle.getInt(KEY_VERSION, -1) != PlaybackSessionContract.SCHEMA_VERSION) return null
+        if (!supportedVersion(bundle)) return null
         val encoded = bundle.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java) ?: return null
         val entries = encoded.map { decodeEntry(it) ?: return null }
         val currentIndex = bundle.getInt(KEY_CURRENT_INDEX, -2)
@@ -466,6 +478,7 @@ internal object PlaybackSessionBundleCodec {
             putString(KEY_ARTIST_REF_NAME, artistRef.name)
         }
         putString(KEY_PROVIDER_ALBUM_AUDIO_ID, song.providerAlbumAudioId)
+        putString(KEY_PROVIDER_AUDIO_ID, song.providerAudioId)
         putString(KEY_PROVIDER_ALBUM_ID, song.providerAlbumId)
         }
         putBundle("presentation", encodePresentation(seed.presentation))
@@ -482,6 +495,14 @@ internal object PlaybackSessionBundleCodec {
                 putString("cloud_file_name", context.sourceRef.fileName)
             }
             PlaybackSourceContext.RemoteResolution -> putString(KEY_CONTEXT_TYPE, CONTEXT_REMOTE)
+            is PlaybackSourceContext.KugouProviderNativeResolution -> {
+                putString(KEY_CONTEXT_TYPE, CONTEXT_KUGOU_PROVIDER_NATIVE)
+                putString(KEY_PROVIDER_NATIVE_ALBUM_AUDIO_ID, context.providerAlbumAudioId)
+                putString(KEY_PROVIDER_NATIVE_AUDIO_ID, context.providerAudioId)
+                putString(KEY_PROVIDER_NATIVE_ALBUM_ID, context.providerAlbumId)
+                putString(KEY_PROVIDER_NATIVE_HASH, context.providerHash)
+                putString(KEY_PROVIDER_NATIVE_RANK_IDENTITY, context.rankIdentityKey)
+            }
             is PlaybackSourceContext.LocalMediaLocation -> {
                 putString(KEY_CONTEXT_TYPE, CONTEXT_LOCAL)
                 putString(KEY_CONTEXT_VALUE, context.location)
@@ -529,7 +550,8 @@ internal object PlaybackSessionBundleCodec {
         if (songId != null && songId.isBlank()) return null
         val presentation = bundle.getBundle("presentation")?.let(::decodePresentation) ?: return null
         val isCloud = bundle.getString(KEY_SOURCE) == PlaybackQueueSource.PrivateMusicCloud.name
-        if (isCloud && presentation.title.isBlank()) return null
+        val isProviderNative = bundle.getString(KEY_SOURCE) == PlaybackQueueSource.ProviderNativeRemote.name
+        if ((isCloud || isProviderNative) && presentation.title.isBlank()) return null
         val title = bundle.getString(KEY_TITLE)?.takeIf { isCloud || it.isNotBlank() } ?: if (songId == null) presentation.title else return null
         val artist = bundle.getString(KEY_ARTIST) ?: if (songId == null) presentation.artist else return null
         val quality = bundle.getString(KEY_QUALITY)?.let { name -> AudioQuality.entries.firstOrNull { it.name == name } }
@@ -561,6 +583,15 @@ internal object PlaybackSessionBundleCodec {
                 )
             }.getOrNull() ?: return null
             CONTEXT_REMOTE -> PlaybackSourceContext.RemoteResolution
+            CONTEXT_KUGOU_PROVIDER_NATIVE -> runCatching {
+                PlaybackSourceContext.KugouProviderNativeResolution(
+                    providerAlbumAudioId = requireNotNull(bundle.getString(KEY_PROVIDER_NATIVE_ALBUM_AUDIO_ID)),
+                    providerAudioId = bundle.getString(KEY_PROVIDER_NATIVE_AUDIO_ID),
+                    providerAlbumId = bundle.getString(KEY_PROVIDER_NATIVE_ALBUM_ID),
+                    providerHash = requireNotNull(bundle.getString(KEY_PROVIDER_NATIVE_HASH)),
+                    rankIdentityKey = requireNotNull(bundle.getString(KEY_PROVIDER_NATIVE_RANK_IDENTITY)),
+                )
+            }.getOrNull() ?: return null
             CONTEXT_LOCAL -> bundle.getString(KEY_CONTEXT_VALUE)?.takeIf(String::isNotBlank)
                 ?.let(PlaybackSourceContext::LocalMediaLocation) ?: return null
             CONTEXT_DEMO -> bundle.getString(KEY_CONTEXT_VALUE)?.takeIf(String::isNotBlank)
@@ -568,7 +599,9 @@ internal object PlaybackSessionBundleCodec {
             else -> return null
         }
         if ((source == PlaybackQueueSource.PrivateMusicCloud) != (sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution)) return null
-        if (songId == null && (source != PlaybackQueueSource.PrivateMusicCloud || sourceContext !is PlaybackSourceContext.PrivateMusicCloudResolution)) return null
+        if ((source == PlaybackQueueSource.ProviderNativeRemote) != (sourceContext is PlaybackSourceContext.KugouProviderNativeResolution)) return null
+        if (songId == null && source != PlaybackQueueSource.PrivateMusicCloud && source != PlaybackQueueSource.ProviderNativeRemote) return null
+        if (source == PlaybackQueueSource.ProviderNativeRemote && songId != null) return null
         val hasLocalVolume = bundle.containsKey(KEY_RECENT_LOCAL_VOLUME)
         val hasLocalId = bundle.containsKey(KEY_RECENT_LOCAL_ID)
         if (hasLocalVolume != hasLocalId) return null
@@ -631,6 +664,7 @@ internal object PlaybackSessionBundleCodec {
                 playbackAccess = access,
                 artistRef = artistRef,
                 providerAlbumAudioId = bundle.getString(KEY_PROVIDER_ALBUM_AUDIO_ID),
+                providerAudioId = bundle.getString(KEY_PROVIDER_AUDIO_ID),
                 providerAlbumId = bundle.getString(KEY_PROVIDER_ALBUM_ID),
             ),
             source = source,

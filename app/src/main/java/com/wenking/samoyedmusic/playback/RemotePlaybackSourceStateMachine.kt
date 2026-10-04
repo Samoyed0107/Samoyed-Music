@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
@@ -333,6 +334,18 @@ internal class RemotePlaybackSourceStateMachine(
     }
 
     private fun requestFor(entry: PlaybackQueueEntry, requestedQuality: AudioQuality): RemotePlaybackSourceRequest? {
+        if (entry.requiresProviderNativeRemoteResolution()) {
+            val context = entry.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return null
+            return RemotePlaybackSourceRequest(
+                identity = RemotePlaybackSourceIdentity.KugouProviderNative(
+                    albumAudioId = context.providerAlbumAudioId,
+                    albumId = context.providerAlbumId,
+                ),
+                fileHash = context.providerHash,
+                playbackAccess = entry.presentation.playbackAccess,
+                requestedQuality = requestedQuality,
+            )
+        }
         val song = entry.song ?: return null
         val catalogRef = RemoteCatalogRef.parseCanonicalId(song.id)
             ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Song }
@@ -361,10 +374,10 @@ internal class RemotePlaybackSourceStateMachine(
         PlaybackVipRankDiagnostics.emit(
             PlaybackDiagnosticRecords.hash(
                 attempt = attempt,
-                present = !entry.song?.hash.isNullOrBlank(),
-                format = classifyHash(entry.song?.hash),
+                present = !request?.fileHash.isNullOrBlank(),
+                format = classifyHash(request?.fileHash),
                 alias = when {
-                    entry.song?.hash.isNullOrBlank() -> PlaybackHashAlias.NONE
+                    request?.fileHash.isNullOrBlank() -> PlaybackHashAlias.NONE
                     rank -> PlaybackHashAlias.RANK_HASH
                     else -> PlaybackHashAlias.SONG_HASH
                 },
@@ -381,16 +394,20 @@ internal class RemotePlaybackSourceStateMachine(
 }
 
 /** Catalog authority only: privilege, rendition, quality and Favorite remain here. */
-internal fun PlaybackQueueEntry.requiresRemoteSourceResolution(): Boolean = requiresRemoteCatalogResolution()
+internal fun PlaybackQueueEntry.requiresRemoteSourceResolution(): Boolean =
+    requiresRemoteCatalogResolution() || requiresProviderNativeRemoteResolution()
 
 internal fun PlaybackQueueEntry.requiresRemoteCatalogResolution(): Boolean =
     source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution
+
+internal fun PlaybackQueueEntry.requiresProviderNativeRemoteResolution(): Boolean =
+    source == PlaybackQueueSource.ProviderNativeRemote && sourceContext is PlaybackSourceContext.KugouProviderNativeResolution
 
 internal fun PlaybackQueueEntry.requiresPrivateMusicCloudResolution(): Boolean =
     source == PlaybackQueueSource.PrivateMusicCloud && sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution
 
 internal fun PlaybackQueueEntry.requiresDeferredSourceMaterialization(): Boolean =
-    requiresRemoteCatalogResolution() || requiresPrivateMusicCloudResolution()
+    requiresRemoteSourceResolution() || requiresPrivateMusicCloudResolution()
 
 private fun RemotePlaybackSourceState.isRetryable(): Boolean =
     this is RemotePlaybackSourceState.Unresolved || this is RemotePlaybackSourceState.Failed

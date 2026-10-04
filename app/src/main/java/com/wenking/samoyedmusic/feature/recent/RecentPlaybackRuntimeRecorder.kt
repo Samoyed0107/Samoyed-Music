@@ -73,7 +73,9 @@ internal fun PlaybackQueueEntry.toPlaybackHistoryCommandOrNull(): PlaybackHistor
             )
         }
 
-        PlaybackQueueSource.PrivateMusicCloud -> return null
+        PlaybackQueueSource.ProviderNativeRemote,
+        PlaybackQueueSource.PrivateMusicCloud,
+        -> return null
     }
 
     val collections = buildList {

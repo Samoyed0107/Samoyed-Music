@@ -18,6 +18,8 @@ interface PlayerController {
         playQueue(songs, startIndex)
     fun playQueueFromSource(songs: List<Song>, startIndex: Int, source: PlaybackQueueSource)
     fun playQueueEntries(entries: List<PlaybackQueueEntry>, startIndex: Int)
+    fun playQueueEntries(entries: List<PlaybackQueueEntry>, startIndex: Int, diagnosticSource: PlaybackQueueDiagnosticSource) =
+        playQueueEntries(entries, startIndex)
     fun enqueueNext(songs: List<Song>)
     fun enqueueNextFromSource(songs: List<Song>, source: PlaybackQueueSource)
     fun enqueueNextEntries(entries: List<PlaybackQueueEntry>)

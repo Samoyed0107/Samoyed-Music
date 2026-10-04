@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
@@ -290,7 +291,12 @@ class KugouRemotePlaybackSourceRepositoryTest {
         assertTrue(vipRepository.resolve(request()) is RemotePlaybackSourceResult.Success)
         assertEquals(1, authenticatedCalls)
 
-        assertTrue(vipRepository.resolve(request().copy(albumId = null)) is RemotePlaybackSourceResult.Success)
+        val withoutAlbumId = request().let { request ->
+            request.copy(
+                identity = (request.identity as RemotePlaybackSourceIdentity.CanonicalCatalog).copy(albumId = null),
+            )
+        }
+        assertTrue(vipRepository.resolve(withoutAlbumId) is RemotePlaybackSourceResult.Success)
         assertEquals(2, authenticatedCalls)
 
         val freeRepository = KugouRemotePlaybackSourceRepository(
@@ -497,9 +503,13 @@ class KugouRemotePlaybackSourceRepositoryTest {
             },
         )
 
-        val result = repository.resolve(
-            request().copy(playbackAccess = PlaybackAccess.VipRequired, albumAudioId = null),
-        ) as RemotePlaybackSourceResult.Failure
+        val missingAlbumAudioId = request().let { request ->
+            request.copy(
+                identity = (request.identity as RemotePlaybackSourceIdentity.CanonicalCatalog).copy(albumAudioId = null),
+                playbackAccess = PlaybackAccess.VipRequired,
+            )
+        }
+        val result = repository.resolve(missingAlbumAudioId) as RemotePlaybackSourceResult.Failure
 
         assertEquals(RemotePlaybackSourceFailure.InvalidResponse, result.failure)
         assertEquals(0, authenticatedCalls)

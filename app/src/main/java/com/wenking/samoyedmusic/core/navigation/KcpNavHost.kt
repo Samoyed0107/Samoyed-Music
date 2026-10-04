@@ -239,6 +239,8 @@ fun KcpNavHost(
     onCloudQueueNext: (List<PlaybackQueueEntry>) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
     onPlayerPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onPlayerPlayQueueEntriesWithDiagnosticSource: (List<PlaybackQueueEntry>, Int, PlaybackQueueDiagnosticSource) -> Unit =
+        { entries, startIndex, _ -> onPlayerPlayQueueEntries(entries, startIndex) },
     onPlayerQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit,
     onLocalPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
     onLocalQueueNext: (List<PlaybackQueueEntry>) -> Unit,
@@ -1114,7 +1116,7 @@ fun KcpNavHost(
                     playerState = playerState,
                     onBack = navController::navigateUp,
                     onLoginRequested = onLoginRequested,
-                    onPlayQueue = onPlayerPlayQueueWithDiagnosticSource,
+                    onPlayQueue = onPlayerPlayQueueEntriesWithDiagnosticSource,
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },

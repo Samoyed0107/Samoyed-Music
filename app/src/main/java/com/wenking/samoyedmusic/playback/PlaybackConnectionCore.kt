@@ -178,12 +178,20 @@ internal class PlaybackControllerCommandRouter(
         )
     }
 
-    fun playQueueEntries(entries: List<PlaybackQueueEntry>, startIndex: Int) {
+    fun playQueueEntries(entries: List<PlaybackQueueEntry>, startIndex: Int) =
+        playQueueEntries(entries, startIndex, PlaybackQueueDiagnosticSource.NONE)
+
+    fun playQueueEntries(
+        entries: List<PlaybackQueueEntry>,
+        startIndex: Int,
+        diagnosticSource: PlaybackQueueDiagnosticSource,
+    ) {
         if (entries.isEmpty()) return
         custom(
             PlaybackControllerDomainCommand.PlayQueue(
                 entries = entries.map(PlaybackQueueSeed::from),
                 startIndex = startIndex.coerceIn(entries.indices),
+                diagnosticSource = diagnosticSource,
             ),
         )
     }

@@ -248,7 +248,7 @@ fun LibrarySongRow(
     isCurrentSong: Boolean,
     isPlaying: Boolean,
     onRowPlayback: () -> Unit,
-    onOverflow: (SongOverflowAnchor?) -> Unit,
+    onOverflow: ((SongOverflowAnchor?) -> Unit)?,
     artwork: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     onMv: (() -> Unit)? = null,
@@ -383,12 +383,14 @@ fun LibrarySongRow(
                     onMvClick = {
                         dispatchLibrarySongRowTarget(LibrarySongRowTarget.Mv, false, callbacks)
                     },
-                    onOverflow = { anchor ->
-                        dispatchLibrarySongRowTarget(
-                            LibrarySongRowTarget.Overflow,
-                            false,
-                            callbacks.copy(onOverflow = { onOverflow(anchor) }),
-                        )
+                    onOverflow = onOverflow?.let { overflow ->
+                        { anchor ->
+                            dispatchLibrarySongRowTarget(
+                                LibrarySongRowTarget.Overflow,
+                                false,
+                                callbacks.copy(onOverflow = { overflow(anchor) }),
+                            )
+                        }
                     },
                 )
             } else {
@@ -448,7 +450,7 @@ fun LibraryRowActions(
     title: String,
     onMv: (() -> Unit)?,
     onMvClick: () -> Unit,
-    onOverflow: (SongOverflowAnchor?) -> Unit,
+    onOverflow: ((SongOverflowAnchor?) -> Unit)?,
 ) {
     var overflowAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Row(
@@ -462,20 +464,22 @@ fun LibraryRowActions(
                 onClick = onMvClick,
             )
         }
-        LibraryRowAction(
-            graphic = LibraryIconGraphic.More,
-            contentDescription = "${title}的更多操作",
-            modifier = Modifier.onGloballyPositioned { coordinates ->
-                val bounds = coordinates.boundsInWindow()
-                overflowAnchor = SongOverflowAnchor(
-                    left = bounds.left.roundToInt(),
-                    top = bounds.top.roundToInt(),
-                    right = bounds.right.roundToInt(),
-                    bottom = bounds.bottom.roundToInt(),
-                )
-            },
-            onClick = { onOverflow(overflowAnchor) },
-        )
+        if (onOverflow != null) {
+            LibraryRowAction(
+                graphic = LibraryIconGraphic.More,
+                contentDescription = "${title}的更多操作",
+                modifier = Modifier.onGloballyPositioned { coordinates ->
+                    val bounds = coordinates.boundsInWindow()
+                    overflowAnchor = SongOverflowAnchor(
+                        left = bounds.left.roundToInt(),
+                        top = bounds.top.roundToInt(),
+                        right = bounds.right.roundToInt(),
+                        bottom = bounds.bottom.roundToInt(),
+                    )
+                },
+                onClick = { onOverflow(overflowAnchor) },
+            )
+        }
     }
 }
 

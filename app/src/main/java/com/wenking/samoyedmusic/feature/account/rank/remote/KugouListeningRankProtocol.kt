@@ -55,8 +55,8 @@ internal class KugouListeningRankProtocol {
         for (index in 0 until rows.size()) {
             val row = rows[index].takeIf { it.isJsonObject }?.asJsonObject ?: return invalid()
             if (index == 0) PlaybackVipRankDiagnostics.emit(rankRowStructuralFingerprint(row))
-            val song = song(row) ?: return invalid()
-            entries += ListeningRankEntry(index + 1, song)
+            val entry = entry(row, index + 1) ?: return invalid()
+            entries += entry
         }
         RemoteDataResult.Success(ListeningRankSnapshot(
             accountIdentity = context.accountIdentity,
@@ -71,7 +71,7 @@ internal class KugouListeningRankProtocol {
         }
     }
 
-    private fun song(row: JsonObject): Song? {
+    private fun entry(row: JsonObject, ordinal: Int): ListeningRankEntry? {
         val info = if (row.has("info")) row.get("info").takeIf { it.isJsonObject }?.asJsonObject ?: return null else row
         val identity = identityEvidence(row, info) ?: return null
         val albumId = when (val parsed = agreedPositiveId(row, info, listOf("AlbumID", "album_id"))) {
@@ -81,28 +81,49 @@ internal class KugouListeningRankProtocol {
         val artist = firstTextAcross(row, info, "SingerName", "singername", "singer", "artist").orEmpty()
         val rawTitle = firstTextAcross(row, info, "SongName", "OriSongName", "songname", "name", "FileName", "filename") ?: return null
         val title = rawTitle.removePrefix("$artist - ").trim().takeIf(String::isNotEmpty) ?: return null
-        val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, identity.mixSongId)
         val album = firstTextAcross(row, info, "AlbumName", "album_name", "albumname")
-        return Song(
-            id = songRef.canonicalId(),
-            hash = firstTextAcross(row, info, "FileHash", "Hash", "hash"),
+        val hash = firstTextAcross(row, info, "FileHash", "Hash", "hash")
+        if (identity.mixSongId == null && hash.isNullOrBlank()) return null
+        val durationMs = durationMsAcross(row, info)
+        val artworkUrl = firstTextAcross(row, info, "Image", "image", "img", "album_sizable_cover", "sizable_cover")
+        val quality = AudioQuality.Unknown
+        val canonicalSong = identity.mixSongId?.let { mixSongId ->
+            val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, mixSongId)
+            Song(
+                id = songRef.canonicalId(),
+                hash = hash,
+                title = title,
+                artist = artist,
+                album = album,
+                artworkUrl = artworkUrl,
+                durationMs = durationMs,
+                quality = quality,
+                playbackAccess = PlaybackAccess.Unresolved,
+                providerAlbumAudioId = identity.albumAudioId,
+                providerAudioId = identity.audioId,
+                providerAlbumId = albumId,
+            )
+        }
+        return ListeningRankEntry(
+            ordinal = ordinal,
             title = title,
             artist = artist,
             album = album,
-            artworkUrl = null,
-            durationMs = durationMsAcross(row, info),
-            quality = AudioQuality.Unknown,
-            playbackAccess = PlaybackAccess.Unresolved,
+            durationMs = durationMs,
+            hash = hash,
+            quality = quality,
+            artworkUrl = artworkUrl,
             providerAlbumAudioId = identity.albumAudioId,
             providerAudioId = identity.audioId,
             providerAlbumId = albumId,
+            canonicalSong = canonicalSong,
         )
     }
 
     private fun identityEvidence(row: JsonObject, info: JsonObject): RankIdentityEvidence? {
         val mixSongId = when (val parsed = agreedPositiveId(row, info, listOf("mixsongid", "mix_song_id", "mxid", "MixSongID"))) {
             ParsedProviderId.Invalid -> return null
-            is ParsedProviderId.Valid -> parsed.value ?: return null
+            is ParsedProviderId.Valid -> parsed.value
         }
         val albumAudioId = when (val parsed = agreedPositiveId(row, info, listOf("album_audio_id"))) {
             ParsedProviderId.Invalid -> return null
@@ -112,6 +133,7 @@ internal class KugouListeningRankProtocol {
             ParsedProviderId.Invalid -> return null
             is ParsedProviderId.Valid -> parsed.value
         }
+        if (mixSongId == null && albumAudioId == null) return null
         return RankIdentityEvidence(mixSongId, albumAudioId, audioId)
     }
 
@@ -151,7 +173,7 @@ internal class KugouListeningRankProtocol {
     }
 
     private data class RankIdentityEvidence(
-        val mixSongId: String,
+        val mixSongId: String?,
         val albumAudioId: String?,
         val audioId: String?,
     )

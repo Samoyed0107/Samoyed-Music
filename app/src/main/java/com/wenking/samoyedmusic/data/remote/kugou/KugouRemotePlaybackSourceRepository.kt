@@ -9,6 +9,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
@@ -70,10 +71,16 @@ internal class KugouRemotePlaybackSourceRepository(
             )
         }
 
-        if (request.catalogRef.provider != RemoteCatalogProvider.Kugou ||
-            request.catalogRef.entityKind != RemoteCatalogEntityKind.Song
-        ) {
-            return failure(RemotePlaybackSourceFailure.InvalidSource("Unsupported remote catalog identity."))
+        val canonicalIdentity = when (val identity = request.identity) {
+            is RemotePlaybackSourceIdentity.CanonicalCatalog -> {
+                if (identity.catalogRef.provider != RemoteCatalogProvider.Kugou ||
+                    identity.catalogRef.entityKind != RemoteCatalogEntityKind.Song
+                ) {
+                    return failure(RemotePlaybackSourceFailure.InvalidSource("Unsupported remote catalog identity."))
+                }
+                identity
+            }
+            is RemotePlaybackSourceIdentity.KugouProviderNative -> null
         }
         val fileHash = request.fileHash?.trim()?.takeIf(String::isNotEmpty)
             ?: return failure(RemotePlaybackSourceFailure.SourceMissing)
@@ -134,7 +141,9 @@ internal class KugouRemotePlaybackSourceRepository(
             val authenticatedResult = if (albumAudioId != null) {
                 authenticated.fetch(albumAudioId, request.albumId, sourceHash, effectiveRendition.quality)
             } else {
-                val mixSongId = positiveKugouIdentity(request.catalogRef.nativeId)
+                val canonical = canonicalIdentity
+                    ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Provider-native restricted playback requires a real AlbumAudioID."))
+                val mixSongId = positiveKugouIdentity(canonical.catalogRef.nativeId)
                     ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Identity hydration requires canonical positive MixSongID."))
                 authenticated.fetchHydrated(
                     lookup = KugouAudioIdentityLookup(

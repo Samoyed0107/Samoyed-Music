@@ -64,6 +64,8 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.PlayerUiState
 
 @Composable
@@ -74,7 +76,7 @@ fun ListeningRankScreen(
     playerState: PlayerUiState,
     onBack: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
-    onPlayQueue: (List<Song>, Int, PlaybackQueueDiagnosticSource) -> Unit,
+    onPlayQueue: (List<PlaybackQueueEntry>, Int, PlaybackQueueDiagnosticSource) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit = {},
@@ -158,7 +160,7 @@ private fun ListeningRankContent(
     selectedPeriod: ListeningRankPeriod,
     onPeriodSelected: (ListeningRankPeriod) -> Unit,
     playerState: PlayerUiState,
-    onPlayQueue: (List<Song>, Int, PlaybackQueueDiagnosticSource) -> Unit,
+    onPlayQueue: (List<PlaybackQueueEntry>, Int, PlaybackQueueDiagnosticSource) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
@@ -212,39 +214,42 @@ private fun ListeningRankContent(
                 CanonicalCollectionSongTableHeader()
             }
         }
-        itemsIndexed(entries, key = { _, entry -> entry.song.id }) { index, entry ->
-                        val current = playerState.currentSong?.id == entry.song.id
+        itemsIndexed(entries, key = { _, entry -> entry.providerListeningRankStableKey() }) { index, entry ->
+                        val current = entry.isCurrentListeningRankEntry(playerState)
+                        val canonicalSong = entry.canonicalSong
                         LibrarySongRow(
                             rowNumber = entry.ordinal,
-                            title = entry.song.title,
+                            title = entry.title,
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
                             onRowPlayback = {
-                                dispatchCollectionSongRowPlayback(
-                                    collectionQueue = queue,
-                                    selectedIndex = index,
-                                    playerState = playerState,
-                                    onPlayQueue = { songs, startIndex ->
-                                        onPlayQueue(songs, startIndex, PlaybackQueueDiagnosticSource.RANK)
-                                    },
-                                    onToggleCurrentSong = onPlayPause,
-                                )
+                                if (current) onPlayPause()
+                                else onPlayQueue(queue, index, PlaybackQueueDiagnosticSource.RANK)
                             },
-                            onOverflow = { anchor ->
-                                onSongActionRequest(listeningRankSongActionRequest(entry.song, anchor))
+                            onOverflow = canonicalSong?.let { song ->
+                                { anchor -> onSongActionRequest(listeningRankSongActionRequest(song, anchor)) }
                             },
-                            artwork = { ListeningRankArtwork(entry.song.id) },
-                            onMv = FakeEntityDetailCatalog.videoForSong(entry.song.id)
+                            artwork = { ListeningRankArtwork(entry.providerListeningRankStableKey()) },
+                            onMv = canonicalSong?.let { FakeEntityDetailCatalog.videoForSong(it.id) }
                                 ?.let { video -> ({ onVideoClick(video.id) }) },
                             metadata = {
-                                LibraryMetadataCell(entry.song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                                LibraryQualityCell(entry.song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
-                                LibraryMetadataCell(formatLibraryDuration(entry.song.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
+                                LibraryMetadataCell(entry.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                                LibraryQualityCell(entry.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                                LibraryMetadataCell(formatLibraryDuration(entry.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                             },
                         )
         }
         }
     }
+}
+
+internal fun com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry.isCurrentListeningRankEntry(
+    playerState: PlayerUiState,
+): Boolean {
+    canonicalSong?.let { return playerState.currentSong?.id == it.id }
+    val context = playerState.currentOccurrence?.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution
+        ?: return false
+    return context.rankIdentityKey == providerListeningRankStableKey()
 }
 
 internal fun listeningRankSongActionRequest(

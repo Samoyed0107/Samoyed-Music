@@ -143,6 +143,12 @@ class Media3PlaybackController private constructor(
     override fun playQueueEntries(entries: List<PlaybackQueueEntry>, startIndex: Int) =
         onMainThread { commandRouter.playQueueEntries(entries, startIndex) }
 
+    override fun playQueueEntries(
+        entries: List<PlaybackQueueEntry>,
+        startIndex: Int,
+        diagnosticSource: PlaybackQueueDiagnosticSource,
+    ) = onMainThread { commandRouter.playQueueEntries(entries, startIndex, diagnosticSource) }
+
     override fun enqueueNext(songs: List<Song>) = onMainThread { commandRouter.enqueueNext(songs) }
     override fun enqueueNextFromSource(songs: List<Song>, source: PlaybackQueueSource) =
         onMainThread { commandRouter.enqueueNextFromSource(songs, source) }

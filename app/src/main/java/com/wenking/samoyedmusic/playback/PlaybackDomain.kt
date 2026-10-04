@@ -28,6 +28,7 @@ value class PlaybackQueueEntryId(val value: String) {
 
 enum class PlaybackQueueSource {
     RemoteCatalog,
+    ProviderNativeRemote,
     PrivateMusicCloud,
     LocalLibrary,
     ManagedDownload,
@@ -35,6 +36,20 @@ enum class PlaybackQueueSource {
 
 sealed interface PlaybackSourceContext {
     data object RemoteResolution : PlaybackSourceContext
+
+    data class KugouProviderNativeResolution(
+        val providerAlbumAudioId: String,
+        val providerAudioId: String? = null,
+        val providerAlbumId: String? = null,
+        val providerHash: String,
+        val rankIdentityKey: String,
+    ) : PlaybackSourceContext {
+        init {
+            require(providerAlbumAudioId.toLongOrNull()?.let { it > 0L } == true)
+            require(providerHash.isNotBlank())
+            require(rankIdentityKey.isNotBlank())
+        }
+    }
 
     data class PrivateMusicCloudResolution(
         val membershipId: com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId,
@@ -107,10 +122,16 @@ data class PlaybackQueueEntry(
     val presentation: PlaybackPresentation = PlaybackPresentation.from(requireNotNull(song)),
 ) {
     init {
-        require((source == PlaybackQueueSource.PrivateMusicCloud) == (sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution)) {
+        val cloud = sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution
+        val providerNative = sourceContext is PlaybackSourceContext.KugouProviderNativeResolution
+        require((source == PlaybackQueueSource.PrivateMusicCloud) == cloud) {
             "Cloud queue source requires its durable Cloud resolution context"
         }
-        require(song != null || (source == PlaybackQueueSource.PrivateMusicCloud && sourceContext is PlaybackSourceContext.PrivateMusicCloudResolution))
+        require((source == PlaybackQueueSource.ProviderNativeRemote) == providerNative) {
+            "Provider-native remote queue source requires its typed provider resolution context"
+        }
+        require(song != null || cloud || providerNative)
+        require(!providerNative || song == null) { "Provider-native identity must not fabricate a canonical Song." }
     }
     fun asNewOccurrence(): PlaybackQueueEntry = copy(occurrenceId = PlaybackQueueEntryId.unique())
 }
@@ -138,6 +159,7 @@ object ContextPlaybackSourceResolver : PlaybackSourceResolver {
             ResolvedPlaybackSource.DeterministicDemo(context.assetKey),
         )
         is PlaybackSourceContext.PrivateMusicCloudResolution,
+        is PlaybackSourceContext.KugouProviderNativeResolution,
         PlaybackSourceContext.RemoteResolution -> PlaybackSourceResolution.Unavailable(
             PlaybackError.SourceUnavailable("Remote source resolution is not implemented in P1-A"),
         )

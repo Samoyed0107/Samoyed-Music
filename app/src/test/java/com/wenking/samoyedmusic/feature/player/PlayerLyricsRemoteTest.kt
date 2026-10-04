@@ -9,6 +9,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -195,10 +200,52 @@ class PlayerLyricsRemoteTest {
     }
 
     @Test
+    fun providerOnlyRankPlaybackLoadsLyricsFromRealProviderEvidenceWithoutCanonicalSong() = runTest {
+        val calls = mutableListOf<LyricsLookupEvidence>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
+                RemoteDataResult.Success(LyricsContent.PlainText(listOf("provider lyrics")))
+            },
+            requestScope = this,
+        )
+        val entry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("rank-provider-lyrics"),
+            song = null,
+            source = PlaybackQueueSource.ProviderNativeRemote,
+            sourceContext = PlaybackSourceContext.KugouProviderNativeResolution(
+                providerAlbumAudioId = "222",
+                providerAudioId = "333",
+                providerAlbumId = "444",
+                providerHash = "0123456789abcdef0123456789abcdef",
+                rankIdentityKey = "rank:1:kugou-album-audio:222",
+            ),
+            presentation = PlaybackPresentation(
+                title = "Provider Only",
+                artist = "Artist",
+                durationMs = 245_000L,
+                playbackAccess = PlaybackAccess.Unresolved,
+            ),
+        )
+
+        owner.acceptCurrentPlayback(entry)
+        runCurrent()
+
+        val evidence = calls.single()
+        assertEquals(null, evidence.canonicalSongRef)
+        assertEquals("222", evidence.providerAlbumAudioId)
+        assertEquals("0123456789abcdef0123456789abcdef", evidence.hash)
+        assertEquals(245_000L, evidence.durationMs)
+        assertEquals("Artist - Provider Only", evidence.keyword)
+        assertEquals(LyricsContent.PlainText(listOf("provider lyrics")), owner.content)
+    }
+
+    @Test
     fun appLyricsBindingObservesLookupEvidenceRatherThanSongIdAlone() {
         val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
-        assertTrue(app.contains("playerState.currentSong?.lyricsLookupEvidence()"))
-        assertFalse(app.contains("LaunchedEffect(playerState.currentSong?.id) {\n        playerLyrics.acceptCurrentSong"))
+        assertTrue(app.contains("playerState.currentOccurrence?.lyricsLookupEvidence()"))
+        assertTrue(app.contains("playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)"))
+        assertFalse(app.contains("playerLyrics.acceptCurrentSong(playerState.currentSong)"))
     }
 
     private fun success(text: String): RemoteDataResult<LyricsContent> =

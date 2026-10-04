@@ -170,7 +170,7 @@ class PlaybackSessionContractTest {
             PlaybackSessionBundleCodec.encodePlayQueue(listOf(seed), 0),
         ) as PlaybackDomainCommandPayload.PlayQueue
         val queueSong = decodedQueue.entries.single().song
-        assertEquals(4, PlaybackSessionContract.SCHEMA_VERSION)
+        assertEquals(5, PlaybackSessionContract.SCHEMA_VERSION)
         assertEquals("mix-identity", RemoteCatalogRef.parseCanonicalId(queueSong!!.id)?.nativeId)
         assertEquals("Exact-Playback-Hash", queueSong!!.hash)
         assertEquals("album-audio-identity", queueSong!!.providerAlbumAudioId)
@@ -189,6 +189,48 @@ class PlaybackSessionContractTest {
         assertEquals("Exact-Playback-Hash", snapshotSong!!.hash)
         assertEquals("album-audio-identity", snapshotSong!!.providerAlbumAudioId)
         assertEquals("album-identity", snapshotSong!!.providerAlbumId)
+    }
+
+    @Test
+    fun providerNativeRankIdentityRoundTripsWithoutFabricatingCanonicalSongAndV4StillDecodes() {
+        val context = PlaybackSourceContext.KugouProviderNativeResolution(
+            providerAlbumAudioId = "222",
+            providerAudioId = "333",
+            providerAlbumId = "444",
+            providerHash = "0123456789abcdef0123456789abcdef",
+            rankIdentityKey = "rank:2:kugou-album-audio:222",
+        )
+        val seed = PlaybackQueueSeed(
+            song = null,
+            source = PlaybackQueueSource.ProviderNativeRemote,
+            sourceContext = context,
+            presentation = PlaybackPresentation(
+                title = "Provider Only",
+                artist = "Artist",
+                album = "Album",
+                durationMs = 245_000L,
+                playbackAccess = PlaybackAccess.Unresolved,
+                artworkSeed = context.rankIdentityKey,
+            ),
+        )
+
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            PlaybackSessionBundleCodec.encodePlayQueue(listOf(seed), 0, PlaybackQueueDiagnosticSource.RANK),
+        ) as PlaybackDomainCommandPayload.PlayQueue
+        val roundTrip = decoded.entries.single()
+        val roundTripContext = roundTrip.sourceContext as PlaybackSourceContext.KugouProviderNativeResolution
+        assertNull(roundTrip.song)
+        assertEquals(PlaybackQueueSource.ProviderNativeRemote, roundTrip.source)
+        assertEquals(context, roundTripContext)
+        assertEquals("Provider Only", roundTrip.presentation.title)
+        assertEquals(245_000L, roundTrip.presentation.durationMs)
+        assertEquals(PlaybackQueueDiagnosticSource.RANK, decoded.diagnosticSource)
+
+        val legacyV4 = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("legacy-v4")), 0).apply {
+            putInt("schema_version", PlaybackSessionContract.LEGACY_SCHEMA_VERSION)
+        }
+        assertNotNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, legacyV4))
     }
 
     @Test

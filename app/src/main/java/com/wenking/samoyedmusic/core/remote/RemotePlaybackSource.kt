@@ -2,16 +2,65 @@ package com.wenking.samoyedmusic.core.remote
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 
+sealed interface RemotePlaybackSourceIdentity {
+    data class CanonicalCatalog(
+        val catalogRef: RemoteCatalogRef,
+        val albumAudioId: String? = null,
+        val albumId: String? = null,
+    ) : RemotePlaybackSourceIdentity {
+        init { require(catalogRef.entityKind == RemoteCatalogEntityKind.Song) }
+    }
+
+    data class KugouProviderNative(
+        val albumAudioId: String,
+        val albumId: String? = null,
+    ) : RemotePlaybackSourceIdentity {
+        val provider: RemoteCatalogProvider get() = RemoteCatalogProvider.Kugou
+
+        init {
+            require(albumAudioId.toLongOrNull()?.let { it > 0L } == true) {
+                "Provider-native Kugou playback identity requires a positive AlbumAudioID."
+            }
+        }
+    }
+}
+
 data class RemotePlaybackSourceRequest(
-    val catalogRef: RemoteCatalogRef,
+    val identity: RemotePlaybackSourceIdentity,
     val fileHash: String?,
     val playbackAccess: PlaybackAccess,
     val requestedQuality: AudioQuality? = null,
-    val albumAudioId: String? = null,
-    val albumId: String? = null,
-)
+) {
+    constructor(
+        catalogRef: RemoteCatalogRef,
+        fileHash: String?,
+        playbackAccess: PlaybackAccess,
+        requestedQuality: AudioQuality? = null,
+        albumAudioId: String? = null,
+        albumId: String? = null,
+    ) : this(
+        identity = RemotePlaybackSourceIdentity.CanonicalCatalog(catalogRef, albumAudioId, albumId),
+        fileHash = fileHash,
+        playbackAccess = playbackAccess,
+        requestedQuality = requestedQuality,
+    )
+
+    val albumAudioId: String?
+        get() = when (val value = identity) {
+            is RemotePlaybackSourceIdentity.CanonicalCatalog -> value.albumAudioId
+            is RemotePlaybackSourceIdentity.KugouProviderNative -> value.albumAudioId
+        }
+
+    val albumId: String?
+        get() = when (val value = identity) {
+            is RemotePlaybackSourceIdentity.CanonicalCatalog -> value.albumId
+            is RemotePlaybackSourceIdentity.KugouProviderNative -> value.albumId
+        }
+}
 
 data class RemotePlayableSource(
     val uri: String,

@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wenking.samoyedmusic.core.model.FakeMusicData
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
@@ -12,6 +13,10 @@ import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry as ProviderListeningRankEntry
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as ProviderListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState as ProviderListeningRankState
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 
 enum class ListeningRankPeriod(val label: String) {
     Recent7Days("近7天"),
@@ -114,5 +119,42 @@ internal fun ProviderListeningRankState.dataDateFor(period: ProviderListeningRan
         else -> null
     }
 
-internal fun providerListeningRankQueue(entries: List<ProviderListeningRankEntry>): List<Song> =
-    entries.map(ProviderListeningRankEntry::song)
+internal fun ProviderListeningRankEntry.providerListeningRankStableKey(): String =
+    canonicalSong?.let { "rank:$ordinal:canonical:${it.id}" }
+        ?: "rank:$ordinal:kugou-album-audio:${requireNotNull(providerAlbumAudioId)}:hash:${hash.orEmpty()}"
+
+internal fun providerListeningRankQueue(entries: List<ProviderListeningRankEntry>): List<PlaybackQueueEntry> =
+    entries.map { entry ->
+        val canonical = entry.canonicalSong
+        if (canonical != null) {
+            PlaybackQueueEntry(
+                song = canonical,
+                source = PlaybackQueueSource.RemoteCatalog,
+                sourceContext = PlaybackSourceContext.RemoteResolution,
+            )
+        } else {
+            val albumAudioId = requireNotNull(entry.providerAlbumAudioId)
+            val hash = requireNotNull(entry.hash?.takeIf(String::isNotBlank))
+            val stableKey = entry.providerListeningRankStableKey()
+            PlaybackQueueEntry(
+                song = null,
+                source = PlaybackQueueSource.ProviderNativeRemote,
+                sourceContext = PlaybackSourceContext.KugouProviderNativeResolution(
+                    providerAlbumAudioId = albumAudioId,
+                    providerAudioId = entry.providerAudioId,
+                    providerAlbumId = entry.providerAlbumId,
+                    providerHash = hash,
+                    rankIdentityKey = stableKey,
+                ),
+                presentation = PlaybackPresentation(
+                    title = entry.title,
+                    artist = entry.artist,
+                    album = entry.album,
+                    artworkUrl = entry.artworkUrl,
+                    durationMs = entry.durationMs,
+                    playbackAccess = PlaybackAccess.Unresolved,
+                    artworkSeed = stableKey,
+                ),
+            )
+        }
+    }

@@ -67,7 +67,7 @@ class KugouRestrictedIdentityHydrationTest {
     fun knownAlbumAudioIdSkipsHydrationAndKeepsAuthenticatedRoute() = runTest {
         val h = Harness(this)
         advanceUntilIdle()
-        assertTrue(h.repository.resolve(request(searchSong()).copy(albumAudioId = "555")) is RemotePlaybackSourceResult.Success)
+        assertTrue(h.repository.resolve(request(searchSong(), albumAudioId = "555")) is RemotePlaybackSourceResult.Success)
         assertEquals(0, h.kmrCalls.size)
         assertEquals(listOf("/v1/user_verify", "/v1/authorization", "/v5/url"), h.calls.map { it.endpoint })
         assertEquals("555", h.calls.last().query["album_audio_id"])
@@ -81,6 +81,41 @@ class KugouRestrictedIdentityHydrationTest {
         assertEquals("https://cdn.example/fixture.mp3", result.source.uri)
         assertEquals(1, h.anonymousCalls)
         assertEquals(0, h.calls.size)
+    }
+
+    @Test
+    fun providerNativeRankRestrictedUsesRealAlbumAudioIdAndNeverHydratesMixIdentity() = runTest {
+        val h = Harness(this)
+        advanceUntilIdle()
+        val request = RemotePlaybackSourceRequest(
+            identity = RemotePlaybackSourceIdentity.KugouProviderNative(albumAudioId = "555", albumId = "444"),
+            fileHash = HASH,
+            playbackAccess = PlaybackAccess.VipRequired,
+            requestedQuality = AudioQuality.Standard,
+        )
+
+        assertTrue(h.repository.resolve(request) is RemotePlaybackSourceResult.Success)
+        assertEquals(0, h.kmrCalls.size)
+        assertEquals("555", h.calls.last().query["album_audio_id"])
+        assertEquals(HASH, h.calls.last().query["hash"])
+        assertEquals(0, h.anonymousCalls)
+    }
+
+    @Test
+    fun providerNativeRankFreeUsesAnonymousHashRouteAndNeverHydratesMixIdentity() = runTest {
+        val h = Harness(this, access = PlaybackAccess.Free)
+        advanceUntilIdle()
+        val request = RemotePlaybackSourceRequest(
+            identity = RemotePlaybackSourceIdentity.KugouProviderNative(albumAudioId = "555", albumId = "444"),
+            fileHash = HASH,
+            playbackAccess = PlaybackAccess.Unresolved,
+            requestedQuality = AudioQuality.Standard,
+        )
+
+        assertTrue(h.repository.resolve(request) is RemotePlaybackSourceResult.Success)
+        assertEquals(0, h.kmrCalls.size)
+        assertEquals(1, h.anonymousCalls)
+        assertTrue(h.calls.isEmpty())
     }
 
     @Test
@@ -166,10 +201,14 @@ class KugouRestrictedIdentityHydrationTest {
         val h = Harness(this)
         advanceUntilIdle()
         listOf("0", "-1", "bad", "1.5").forEach { id ->
-            val req = request(searchSong()).copy(catalogRef = ref.copy(nativeId = id))
+            val req = request(searchSong(), catalogRef = ref.copy(nativeId = id))
             assertTrue(h.repository.resolve(req) is RemotePlaybackSourceResult.Failure)
         }
-        assertTrue(h.repository.resolve(request(searchSong()).copy(catalogRef = ref.copy(entityKind = RemoteCatalogEntityKind.Album))) is RemotePlaybackSourceResult.Failure)
+        assertTrue(
+            runCatching {
+                request(searchSong(), catalogRef = ref.copy(entityKind = RemoteCatalogEntityKind.Album))
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
         assertEquals(0, h.calls.size)
     }
 
@@ -213,9 +252,13 @@ class KugouRestrictedIdentityHydrationTest {
 
     private var hKmrCount = 0
 
-    private fun request(song: Song) = RemotePlaybackSourceRequest(
-        requireNotNull(RemoteCatalogRef.parseCanonicalId(song.id)), song.hash, song.playbackAccess,
-        AudioQuality.Standard, song.providerAlbumAudioId, song.providerAlbumId,
+    private fun request(
+        song: Song,
+        catalogRef: RemoteCatalogRef = requireNotNull(RemoteCatalogRef.parseCanonicalId(song.id)),
+        albumAudioId: String? = song.providerAlbumAudioId,
+        albumId: String? = song.providerAlbumId,
+    ) = RemotePlaybackSourceRequest(
+        catalogRef, song.hash, song.playbackAccess, AudioQuality.Standard, albumAudioId, albumId,
     )
 
     private fun searchSong(): Song {

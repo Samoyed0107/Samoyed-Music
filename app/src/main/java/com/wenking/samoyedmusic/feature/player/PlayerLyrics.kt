@@ -12,6 +12,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -210,6 +212,23 @@ internal fun Song.lyricsLookupEvidence(): LyricsLookupEvidence? {
     )
 }
 
+internal fun PlaybackQueueEntry.lyricsLookupEvidence(): LyricsLookupEvidence? {
+    song?.let { return it.lyricsLookupEvidence() }
+    val context = sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return null
+    val normalizedTitle = presentation.title.trim().takeIf(String::isNotEmpty)
+    val normalizedArtist = presentation.artist.trim().takeIf(String::isNotEmpty)
+    val keyword = normalizedTitle?.let { usableTitle ->
+        normalizedArtist?.let { usableArtist -> "$usableArtist - $usableTitle" } ?: usableTitle
+    }
+    return LyricsLookupEvidence(
+        canonicalSongRef = null,
+        providerAlbumAudioId = context.providerAlbumAudioId,
+        hash = context.providerHash,
+        durationMs = presentation.durationMs?.takeIf { it >= 0L },
+        keyword = keyword,
+    )
+}
+
 @Immutable
 sealed interface PlayerLyricsLoadState {
     val songId: String?
@@ -240,6 +259,7 @@ class PlayerLyrics internal constructor(
 ) {
     private val generation = AtomicLong(0L)
     private var currentSong: Song? = null
+    private var currentPlaybackKey: String? = null
     private var currentLookupEvidence: LyricsLookupEvidence? = null
     private var requestJob: Job? = null
 
@@ -250,8 +270,21 @@ class PlayerLyrics internal constructor(
         get() = (state as? PlayerLyricsLoadState.Content)?.lyrics
 
     internal fun acceptCurrentSong(song: Song?) {
-        val lookupEvidence = song?.lyricsLookupEvidence()
-        if (currentSong?.id == song?.id && currentLookupEvidence == lookupEvidence) {
+        acceptCurrentPlaybackIdentity(song?.id, song, song?.lyricsLookupEvidence())
+    }
+
+    internal fun acceptCurrentPlayback(entry: PlaybackQueueEntry?) {
+        val song = entry?.song
+        val playbackKey = entry?.let { song?.id ?: it.occurrenceId.value }
+        acceptCurrentPlaybackIdentity(playbackKey, song, entry?.lyricsLookupEvidence())
+    }
+
+    private fun acceptCurrentPlaybackIdentity(
+        playbackKey: String?,
+        song: Song?,
+        lookupEvidence: LyricsLookupEvidence?,
+    ) {
+        if (currentPlaybackKey == playbackKey && currentLookupEvidence == lookupEvidence) {
             currentSong = song
             return
         }
@@ -259,44 +292,48 @@ class PlayerLyrics internal constructor(
         requestJob = null
         generation.incrementAndGet()
         currentSong = song
+        currentPlaybackKey = playbackKey
         currentLookupEvidence = lookupEvidence
 
-        if (song == null) {
+        if (playbackKey == null) {
             state = PlayerLyricsLoadState.Idle
             return
         }
 
         if (lookupEvidence == null) {
-            state = PlayerLyricsLoadState.Content(song.id, PlayerLyricsCatalog.forSong(song.id))
+            state = PlayerLyricsLoadState.Content(
+                playbackKey,
+                song?.let { PlayerLyricsCatalog.forSong(it.id) } ?: LyricsContent.None,
+            )
             return
         }
 
-        startRemoteRequest(song.id, lookupEvidence)
+        startRemoteRequest(playbackKey, lookupEvidence)
     }
 
     internal fun retryCurrentSong() {
-        val song = currentSong ?: return
+        val playbackKey = currentPlaybackKey ?: return
         val lookupEvidence = currentLookupEvidence ?: return
         val currentState = state
-        if (currentState !is PlayerLyricsLoadState.Error || currentState.songId != song.id) return
-        startRemoteRequest(song.id, lookupEvidence)
+        if (currentState !is PlayerLyricsLoadState.Error || currentState.songId != playbackKey) return
+        startRemoteRequest(playbackKey, lookupEvidence)
     }
 
-    private fun startRemoteRequest(canonicalSongId: String, lookupEvidence: LyricsLookupEvidence) {
+    private fun startRemoteRequest(playbackKey: String, lookupEvidence: LyricsLookupEvidence) {
         requestJob?.cancel()
         val requestGeneration = generation.incrementAndGet()
-        state = PlayerLyricsLoadState.Loading(canonicalSongId)
+        state = PlayerLyricsLoadState.Loading(playbackKey)
         requestJob = requestScope.launch {
             val result = repository.load(lookupEvidence)
             if (
                 generation.get() != requestGeneration ||
-                currentSong?.id != canonicalSongId ||
+                currentPlaybackKey != playbackKey ||
                 currentLookupEvidence != lookupEvidence
             ) return@launch
 
             state = when (result) {
-                is RemoteDataResult.Success -> PlayerLyricsLoadState.Content(canonicalSongId, result.value)
-                is RemoteDataResult.Failure -> PlayerLyricsLoadState.Error(canonicalSongId, result.error)
+                is RemoteDataResult.Success -> PlayerLyricsLoadState.Content(playbackKey, result.value)
+                is RemoteDataResult.Failure -> PlayerLyricsLoadState.Error(playbackKey, result.error)
             }
         }
     }

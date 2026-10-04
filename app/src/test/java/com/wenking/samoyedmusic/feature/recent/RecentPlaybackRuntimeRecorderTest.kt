@@ -18,6 +18,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackRecentContext
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -74,6 +75,32 @@ class RecentPlaybackRuntimeRecorderTest {
             played.song!!.id,
             (repository.audioWrites.single() as PlaybackHistoryAudioCommand.SongOnly).song.key,
         )
+    }
+
+    @Test
+    fun providerNativeRankPlaybackNeverFabricatesCanonicalRecent() {
+        val repository = RecordingHistoryRepository()
+        val recorder = AudioRecentPlaybackRecorder(repository)
+        val entry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("rank-provider-only"),
+            song = null,
+            source = PlaybackQueueSource.ProviderNativeRemote,
+            sourceContext = PlaybackSourceContext.KugouProviderNativeResolution(
+                providerAlbumAudioId = "222",
+                providerHash = "0123456789abcdef0123456789abcdef",
+                rankIdentityKey = "rank:1:kugou-album-audio:222",
+            ),
+            presentation = PlaybackPresentation(
+                title = "Provider Only",
+                artist = "Artist",
+                durationMs = 245_000L,
+            ),
+        )
+
+        assertEquals(null, entry.toPlaybackHistoryCommandOrNull())
+        recorder.onSnapshot(snapshot(entry, isPlaying = true, phase = PlaybackPhase.Ready))
+
+        assertTrue(repository.audioWrites.isEmpty())
     }
 
     @Test
