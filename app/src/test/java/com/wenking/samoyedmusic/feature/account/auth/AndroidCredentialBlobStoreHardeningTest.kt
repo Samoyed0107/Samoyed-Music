@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.feature.account.auth
 import android.util.AtomicFile
 import com.google.gson.Gson
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -55,6 +57,50 @@ class AndroidCredentialBlobStoreHardeningTest {
         }
 
         assertTrue(existingDirectory.exists())
+    }
+
+    @Test
+    fun observedCredentialFileThenFileNotFoundRace_failsClosedEvenIfFileLaterAppearsAbsent() {
+        val root = Files.createTempDirectory("samoyed-credential-disappearing-read").toFile()
+        val harness = DisappearingCredentialReadHarness(root)
+
+        val failure = assertThrows(CredentialStoreReadException::class.java) {
+            harness.blobStore.read()
+        }
+
+        assertEquals(1, harness.existsCalls.get())
+        assertFalse(harness.file.exists())
+        assertEquals(2, harness.existsCalls.get())
+        assertNull(failure.cause)
+        assertFalse(failure.message.orEmpty().contains(DisappearingCredentialReadHarness.SECRET_FAILURE_SENTINEL))
+    }
+
+    @Test
+    fun disappearingCredentialPrerequisiteRead_preventsReplacementWrite() {
+        val root = Files.createTempDirectory("samoyed-credential-disappearing-replace").toFile()
+        val harness = DisappearingCredentialReadHarness(root)
+        val recordingBlob = ReplaceRecordingCredentialBlobStore(harness.blobStore)
+        val store = EncryptedAccountCredentialStore(recordingBlob, FirstEncryptGateCipher(), gson)
+
+        assertThrows(CredentialStoreReadException::class.java) {
+            store.replace(KugouSessionNamespace.STANDARD, standard)
+        }
+
+        assertEquals(0, recordingBlob.replaceCalls)
+    }
+
+    @Test
+    fun disappearingCredentialPrerequisiteRead_preventsClearFromTreatingNamespaceAsAbsent() {
+        val root = Files.createTempDirectory("samoyed-credential-disappearing-clear").toFile()
+        val harness = DisappearingCredentialReadHarness(root)
+        val recordingBlob = ReplaceRecordingCredentialBlobStore(harness.blobStore)
+        val store = EncryptedAccountCredentialStore(recordingBlob, FirstEncryptGateCipher(), gson)
+
+        assertThrows(CredentialStoreReadException::class.java) {
+            store.clear(KugouSessionNamespace.STANDARD)
+        }
+
+        assertEquals(0, recordingBlob.replaceCalls)
     }
 
     @Test
@@ -126,6 +172,38 @@ class AndroidCredentialBlobStoreHardeningTest {
 
     private fun atomicCredentialBlobStore(file: File): CredentialBlobStore =
         AtomicFileCredentialBlobStore(AtomicFile(file))
+}
+
+internal class DisappearingCredentialReadHarness(root: File) {
+    val existsCalls = AtomicInteger(0)
+    val file: File = object : File(root, "credentials.enc") {
+        override fun exists(): Boolean = existsCalls.incrementAndGet() == 1
+    }
+    private val storage = object : AtomicFile(file) {
+        override fun openRead(): FileInputStream =
+            throw FileNotFoundException(SECRET_FAILURE_SENTINEL)
+    }
+    val blobStore: CredentialBlobStore = AtomicFileCredentialBlobStore(storage)
+
+    companion object {
+        const val SECRET_FAILURE_SENTINEL = "SECRET_CREDENTIAL_PATH_SENTINEL_F1"
+    }
+}
+
+private class ReplaceRecordingCredentialBlobStore(
+    private val delegate: CredentialBlobStore,
+) : CredentialBlobStore {
+    override val processAuthorityKey: String = delegate.processAuthorityKey
+    var replaceCalls = 0
+
+    override fun read(): String? = delegate.read()
+
+    override fun replace(value: String) {
+        replaceCalls += 1
+        error("Replacement must not occur after a failed prerequisite read.")
+    }
+
+    override fun clear() = delegate.clear()
 }
 
 private class AliasedFileCredentialBlobStore(private val file: File) : CredentialBlobStore {

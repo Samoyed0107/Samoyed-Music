@@ -1,8 +1,10 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
+import java.io.FileNotFoundException
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -231,6 +233,42 @@ class ProductionAuthDurableSessionLifecycleTest {
         val failure = runCatching { controller.restore() }.exceptionOrNull()
 
         assertTrue(failure is CredentialStoreReadException)
+        val after = controller.currentSnapshot()
+        assertEquals(before.revision, after.revision)
+        assertSame(ProductionAuthState.LoggedOut, after.state)
+    }
+
+    @Test
+    fun restoreDisappearingCredentialReadFailure_doesNotPublishLegitimateLoggedOut() = runTest {
+        var observedPresentBeforeRead = false
+        var subsequentExistsObservation: Boolean? = null
+        val credentialStore = object : AccountCredentialStore {
+            override fun load(): AccountCredentialEnvelope? {
+                observedPresentBeforeRead = true
+                try {
+                    throw FileNotFoundException("synthetic disappearing credential read")
+                } catch (_: FileNotFoundException) {
+                    subsequentExistsObservation = false
+                    throw CredentialStoreReadException("Credential store could not be read.")
+                }
+            }
+
+            override fun replace(envelope: AccountCredentialEnvelope) = Unit
+            override fun clear() = Unit
+        }
+        val controller = controller(
+            credentialStore,
+            SharedInstallStore(testDevice(dfid = "durable-dfid")),
+            LifecycleGateway(),
+            RecordingValidator(),
+        )
+        val before = controller.currentSnapshot()
+
+        val failure = runCatching { controller.restore() }.exceptionOrNull()
+
+        assertTrue(failure is CredentialStoreReadException)
+        assertTrue(observedPresentBeforeRead)
+        assertFalse(requireNotNull(subsequentExistsObservation))
         val after = controller.currentSnapshot()
         assertEquals(before.revision, after.revision)
         assertSame(ProductionAuthState.LoggedOut, after.state)

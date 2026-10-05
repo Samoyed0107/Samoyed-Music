@@ -8,7 +8,6 @@ import android.util.Base64
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import java.io.File
-import java.io.FileNotFoundException
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
@@ -416,12 +415,6 @@ private fun AtomicFile.readCredentialUtf8OrNull(): String? {
     if (!baseFile.exists()) return null
     return try {
         openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
-    } catch (_: FileNotFoundException) {
-        if (!baseFile.exists()) {
-            null
-        } else {
-            throw CredentialStoreReadException("Credential store could not be read.")
-        }
     } catch (_: Throwable) {
         throw CredentialStoreReadException("Credential store could not be read.")
     }
