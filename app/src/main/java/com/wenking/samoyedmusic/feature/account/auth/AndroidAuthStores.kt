@@ -6,9 +6,11 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.util.Base64
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -34,6 +36,9 @@ class NoBackupInstallDeviceIdentityStore(
 }
 
 interface CredentialBlobStore {
+    val processAuthorityKey: String
+        get() = "credential-blob:${System.identityHashCode(this)}"
+
     fun read(): String?
     fun replace(value: String)
     fun clear()
@@ -48,34 +53,198 @@ class EncryptedAccountCredentialStore(
     private val blobStore: CredentialBlobStore,
     private val cipher: CredentialEnvelopeCipher,
     private val gson: Gson = Gson(),
-) : AccountCredentialStore {
-    override fun load(): AccountCredentialEnvelope? {
-        val encoded = blobStore.read() ?: return null
-        return runCatching {
-            gson.fromJson(cipher.decrypt(encoded), AccountCredentialEnvelope::class.java)
-        }.getOrNull()
+) : NamespacedAccountCredentialStore {
+    private val mutationLock = CredentialStoreProcessAuthority.lockFor(blobStore.processAuthorityKey)
+
+    override fun load(namespace: KugouSessionNamespace): AccountCredentialEnvelope? =
+        synchronized(mutationLock) { readSnapshotLocked()[namespace] }
+
+    override fun snapshot(): Map<KugouSessionNamespace, AccountCredentialEnvelope> =
+        synchronized(mutationLock) { readSnapshotLocked().toMap() }
+
+    override fun replace(namespace: KugouSessionNamespace, envelope: AccountCredentialEnvelope) {
+        requireNamespaceProfileConsistency(namespace, envelope)
+        synchronized(mutationLock) {
+            val updated = readSnapshotLocked()
+            updated[namespace] = envelope
+            writeSnapshotLocked(updated)
+        }
     }
 
-    override fun replace(envelope: AccountCredentialEnvelope) {
-        val encrypted = cipher.encrypt(gson.toJson(envelope))
+    override fun clear(namespace: KugouSessionNamespace) {
+        synchronized(mutationLock) {
+            val updated = readSnapshotLocked()
+            if (updated.remove(namespace) == null) return@synchronized
+            // Persist an explicit current-format empty snapshot rather than turning a migrated
+            // credential back into an ambiguous legacy/absent state.
+            writeSnapshotLocked(updated)
+        }
+    }
+
+    private fun readSnapshotLocked(): LinkedHashMap<KugouSessionNamespace, AccountCredentialEnvelope> {
+        val encoded = blobStore.read() ?: return linkedMapOf()
+        val plaintext = try {
+            cipher.decrypt(encoded)
+        } catch (failure: Throwable) {
+            throw CredentialStoreReadException("Credential store could not be decrypted.", failure)
+        }
+        return decodePlaintext(plaintext)
+    }
+
+    private fun decodePlaintext(plaintext: String): LinkedHashMap<KugouSessionNamespace, AccountCredentialEnvelope> {
+        val root = try {
+            JsonParser.parseString(plaintext).asJsonObject
+        } catch (failure: Throwable) {
+            throw CredentialStoreReadException("Credential store payload is malformed.", failure)
+        }
+
+        if (!root.has("schemaVersion")) {
+            val rawProfile = root.get("protocolProfile")
+                ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                ?.asString
+            if (rawProfile != STANDARD_CREDENTIAL_PROFILE) {
+                throw CredentialStoreReadException("Legacy credential profile cannot be classified safely.")
+            }
+            val credential = decodeCredential(root.toString())
+            requireNamespaceProfileConsistencyForRead(KugouSessionNamespace.STANDARD, credential)
+            return linkedMapOf(KugouSessionNamespace.STANDARD to credential)
+        }
+
+        val schemaVersion = try {
+            root.get("schemaVersion").asInt
+        } catch (failure: Throwable) {
+            throw CredentialStoreReadException("Credential store schema version is malformed.", failure)
+        }
+        if (schemaVersion != CURRENT_STORE_SCHEMA_VERSION) {
+            throw CredentialStoreReadException("Unsupported credential store schema version.")
+        }
+
+        val credentials = root.get("credentials")
+            ?.takeIf { it.isJsonArray }
+            ?.asJsonArray
+            ?: throw CredentialStoreReadException("Credential store credentials collection is malformed.")
+        val result = linkedMapOf<KugouSessionNamespace, AccountCredentialEnvelope>()
+        try {
+            credentials.forEach { element ->
+                val entry = element.asJsonObject
+                val token = entry.get("namespace")?.asString
+                    ?: throw CredentialStoreReadException("Credential store namespace is missing.")
+                val namespace = KugouSessionNamespace.fromStorageToken(token)
+                    ?: throw CredentialStoreReadException("Credential store namespace is unsupported.")
+                if (result.containsKey(namespace)) {
+                    throw CredentialStoreReadException("Credential store contains a duplicate namespace.")
+                }
+                val credentialElement = entry.get("credential")
+                    ?: throw CredentialStoreReadException("Credential store credential is missing.")
+                val credential = decodeCredential(credentialElement.toString())
+                requireNamespaceProfileConsistencyForRead(namespace, credential)
+                result[namespace] = credential
+            }
+        } catch (failure: CredentialStoreReadException) {
+            throw failure
+        } catch (failure: Throwable) {
+            throw CredentialStoreReadException("Credential store payload is malformed.", failure)
+        }
+        return result
+    }
+
+    private fun decodeCredential(json: String): AccountCredentialEnvelope = try {
+        val decoded = gson.fromJson(json, AccountCredentialEnvelope::class.java)
+            ?: throw IllegalArgumentException("Missing credential envelope.")
+        AccountCredentialEnvelope(
+            accountIdentity = AccountIdentity(
+                provider = decoded.accountIdentity.provider,
+                nativeUserId = decoded.accountIdentity.nativeUserId,
+            ),
+            token = decoded.token,
+            vipToken = decoded.vipToken,
+            protocolProfile = decoded.protocolProfile,
+            credentialVersion = decoded.credentialVersion,
+        )
+    } catch (failure: Throwable) {
+        throw CredentialStoreReadException("Credential envelope is malformed.", failure)
+    }
+
+    private fun writeSnapshotLocked(snapshot: Map<KugouSessionNamespace, AccountCredentialEnvelope>) {
+        val entries = listOf(KugouSessionNamespace.STANDARD, KugouSessionNamespace.LITE)
+            .mapNotNull { namespace ->
+                snapshot[namespace]?.let { credential ->
+                    requireNamespaceProfileConsistency(namespace, credential)
+                    CredentialStoreEntryV2(namespace.storageToken, credential)
+                }
+            }
+        val plaintext = gson.toJson(CredentialStorePayloadV2(CURRENT_STORE_SCHEMA_VERSION, entries))
+        val encrypted = cipher.encrypt(plaintext)
         blobStore.replace(encrypted)
     }
 
-    override fun clear() {
-        blobStore.clear()
+    private companion object {
+        const val CURRENT_STORE_SCHEMA_VERSION = 2
     }
 }
 
+internal class CredentialStoreReadException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+private data class CredentialStorePayloadV2(
+    val schemaVersion: Int,
+    val credentials: List<CredentialStoreEntryV2>,
+)
+
+private data class CredentialStoreEntryV2(
+    val namespace: String,
+    val credential: AccountCredentialEnvelope,
+)
+
+private fun requireNamespaceProfileConsistency(
+    namespace: KugouSessionNamespace,
+    credential: AccountCredentialEnvelope,
+) {
+    require(credential.accountIdentity.provider == AccountProvider.KUGOU) {
+        "Credential provider does not match the KuGou session store."
+    }
+    when (namespace) {
+        KugouSessionNamespace.STANDARD -> require(credential.protocolProfile == STANDARD_CREDENTIAL_PROFILE) {
+            "Credential profile does not match the Standard session namespace."
+        }
+        KugouSessionNamespace.LITE -> require(credential.protocolProfile != STANDARD_CREDENTIAL_PROFILE) {
+            "Standard credential profile cannot be stored in the Lite session namespace."
+        }
+        else -> error("Unsupported KuGou session namespace.")
+    }
+}
+
+private fun requireNamespaceProfileConsistencyForRead(
+    namespace: KugouSessionNamespace,
+    credential: AccountCredentialEnvelope,
+) {
+    try {
+        requireNamespaceProfileConsistency(namespace, credential)
+    } catch (failure: IllegalArgumentException) {
+        throw CredentialStoreReadException("Credential profile contradicts its session namespace.", failure)
+    }
+}
+
+private const val STANDARD_CREDENTIAL_PROFILE = "kugou-standard-android"
+
+private object CredentialStoreProcessAuthority {
+    private val locks = ConcurrentHashMap<String, Any>()
+
+    fun lockFor(key: String): Any = locks.computeIfAbsent(key) { Any() }
+}
+
 /**
- * Stores exactly one encrypted credential envelope as a single AES-GCM blob in no-backup
- * app-private storage, so replacement cannot mix fields from different
- * credential generations and uninstall/device transfer cannot restore an orphaned encrypted blob.
+ * Stores one encrypted, versioned credential snapshot as a single AES-GCM blob in no-backup
+ * app-private storage. The snapshot can contain independent Standard and Lite namespaces while
+ * retaining the existing file, key alias, cipher format, and atomic replacement contract.
  */
 class KeystoreAccountCredentialStore(
     context: Context,
     private val gson: Gson = Gson(),
     private val keyAlias: String = DEFAULT_KEY_ALIAS,
-) : AccountCredentialStore {
+) : NamespacedAccountCredentialStore {
     private val delegate = EncryptedAccountCredentialStore(
         blobStore = AtomicFileCredentialBlobStore(
             AtomicFile(File(context.noBackupFilesDir, FILE_NAME)),
@@ -90,6 +259,15 @@ class KeystoreAccountCredentialStore(
 
     override fun clear() = delegate.clear()
 
+    override fun load(namespace: KugouSessionNamespace): AccountCredentialEnvelope? = delegate.load(namespace)
+
+    override fun replace(namespace: KugouSessionNamespace, envelope: AccountCredentialEnvelope) =
+        delegate.replace(namespace, envelope)
+
+    override fun clear(namespace: KugouSessionNamespace) = delegate.clear(namespace)
+
+    override fun snapshot(): Map<KugouSessionNamespace, AccountCredentialEnvelope> = delegate.snapshot()
+
     private companion object {
         const val FILE_NAME = "samoyed_account_credentials_v1.enc"
         const val DEFAULT_KEY_ALIAS = "samoyed_music_account_credentials_v1"
@@ -99,6 +277,7 @@ class KeystoreAccountCredentialStore(
 private class AtomicFileCredentialBlobStore(
     private val storage: AtomicFile,
 ) : CredentialBlobStore {
+    override val processAuthorityKey: String = "credential-file:${storage.baseFile.absolutePath}"
     override fun read(): String? = storage.readUtf8OrNull()
     override fun replace(value: String) = storage.replaceUtf8(value)
     override fun clear() = storage.delete()

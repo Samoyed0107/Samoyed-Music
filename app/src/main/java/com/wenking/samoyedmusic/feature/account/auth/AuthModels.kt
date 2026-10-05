@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -130,10 +131,52 @@ data class AccountCredentialEnvelope(
     }
 }
 
+class KugouSessionNamespace private constructor(
+    internal val backend: KugouBackend,
+    val storageToken: String,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is KugouSessionNamespace && backend == other.backend && storageToken == other.storageToken
+
+    override fun hashCode(): Int = 31 * backend.hashCode() + storageToken.hashCode()
+
+    override fun toString(): String = "KugouSessionNamespace(backend=$backend, storageToken=$storageToken)"
+
+    companion object {
+        val STANDARD = KugouSessionNamespace(KugouBackend.STANDARD, "standard")
+        val LITE = KugouSessionNamespace(KugouBackend.LITE, "lite")
+
+        internal fun fromBackend(backend: KugouBackend): KugouSessionNamespace = when (backend) {
+            KugouBackend.STANDARD -> STANDARD
+            KugouBackend.LITE -> LITE
+        }
+
+        fun fromStorageToken(token: String): KugouSessionNamespace? = when (token) {
+            STANDARD.storageToken -> STANDARD
+            LITE.storageToken -> LITE
+            else -> null
+        }
+    }
+}
+
 interface AccountCredentialStore {
     fun load(): AccountCredentialEnvelope?
     fun replace(envelope: AccountCredentialEnvelope)
     fun clear()
+}
+
+interface NamespacedAccountCredentialStore : AccountCredentialStore {
+    fun load(namespace: KugouSessionNamespace): AccountCredentialEnvelope?
+    fun replace(namespace: KugouSessionNamespace, envelope: AccountCredentialEnvelope)
+    fun clear(namespace: KugouSessionNamespace)
+    fun snapshot(): Map<KugouSessionNamespace, AccountCredentialEnvelope>
+
+    override fun load(): AccountCredentialEnvelope? = load(KugouSessionNamespace.STANDARD)
+
+    override fun replace(envelope: AccountCredentialEnvelope) =
+        replace(KugouSessionNamespace.STANDARD, envelope)
+
+    override fun clear() = clear(KugouSessionNamespace.STANDARD)
 }
 
 @JvmInline

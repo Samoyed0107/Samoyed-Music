@@ -155,15 +155,15 @@ class AuthDomainContractTest {
     }
 
     @Test
-    fun corruptOrUndecryptableCredentialEnvelope_loadsAsAbsent_andCannotRestoreLoggedIn() = runTest {
+    fun corruptOrUndecryptableCredentialEnvelope_failsClosed_withoutClearingRecoverableBlob() {
         val blobStore = MemoryCredentialBlobStore("corrupt")
         val store = EncryptedAccountCredentialStore(blobStore, ThrowingCredentialCipher(), Gson())
-        val controller = productionController(store, FakeGateway())
 
-        controller.restore()
+        val failure = runCatching { store.load() }.exceptionOrNull()
 
-        assertNull(store.load())
-        assertSame(ProductionAuthState.LoggedOut, controller.state)
+        assertTrue(failure is CredentialStoreReadException)
+        assertFalse(failure?.message.orEmpty().contains("corrupt"))
+        assertEquals("corrupt", blobStore.read())
     }
 
     @Test
