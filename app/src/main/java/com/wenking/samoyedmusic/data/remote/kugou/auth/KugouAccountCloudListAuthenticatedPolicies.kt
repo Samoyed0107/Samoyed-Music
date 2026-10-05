@@ -3,11 +3,9 @@ package com.wenking.samoyedmusic.data.remote.kugou.auth
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
-import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
 import com.wenking.samoyedmusic.data.remote.kugou.kugouAndroidHeaders
-import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
@@ -158,32 +156,22 @@ private fun prepareAccountCloudListWire(
         addProperty("token", credential.token)
         featureBodyObject.entrySet().forEach { (name, value) -> add(name, value.deepCopy()) }
     }.toString()
+    val requestProfile = when (request.endpoint) {
+        ACCOUNT_GET_LIST_ALL_FILE_PATH -> KugouRequestProfiles.STANDARD_ACCOUNT_MEMBERSHIP_1005_20829
+        ACCOUNT_ADD_SONGS_PATH, ACCOUNT_DELETE_SONGS_PATH -> KugouRequestProfiles.STANDARD_ACCOUNT_WRITE_1005_20809
+        else -> KugouRequestProfiles.STANDARD_MAIN_1005_20489
+    }
     val query = linkedMapOf<String, String>().apply {
         putAll(request.query)
-        put(
-            "appid",
-            when (request.endpoint) {
-                ACCOUNT_ADD_SONGS_PATH -> ACCOUNT_STANDARD_ADD_SONGS_APP_ID
-                ACCOUNT_DELETE_SONGS_PATH -> ACCOUNT_STANDARD_DELETE_SONGS_APP_ID
-                else -> KUGOU_APP_ID
-            },
-        )
-        put(
-            "clientver",
-            when (request.endpoint) {
-                ACCOUNT_GET_LIST_ALL_FILE_PATH -> ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION
-                ACCOUNT_ADD_SONGS_PATH -> ACCOUNT_STANDARD_ADD_SONGS_CLIENT_VERSION
-                ACCOUNT_DELETE_SONGS_PATH -> ACCOUNT_STANDARD_DELETE_SONGS_CLIENT_VERSION
-                else -> KUGOU_CLIENT_VERSION
-            },
-        )
+        put("appid", requestProfile.appId)
+        put("clientver", requestProfile.clientVersion)
         put("mid", device.mid)
         put("uuid", device.uuid)
         put("dfid", dfid)
         put("clienttime", clientTime)
         putAll(providerQuery(clientTime))
     }
-    query["signature"] = standardAndroidSignature(query, body)
+    query["signature"] = requestProfile.sign(query, body)
 
     val providerUrl = okhttp3.HttpUrl.Builder()
         .scheme("https")
@@ -306,11 +294,6 @@ private const val ACCOUNT_ADD_LIST_PATH = "/cloudlist.service/v5/add_list"
 private const val ACCOUNT_ADD_SONGS_PATH = "/cloudlist.service/v7/add_song"
 private const val ACCOUNT_DELETE_SONGS_PATH = "/cloudlist.service/v5/delete_songs"
 private const val ACCOUNT_ADD_LIST_LAST_AREA = "gztx"
-private const val ACCOUNT_STANDARD_MEMBERSHIP_CLIENT_VERSION = "20829"
-private const val ACCOUNT_STANDARD_ADD_SONGS_APP_ID = "1005"
-private const val ACCOUNT_STANDARD_ADD_SONGS_CLIENT_VERSION = "20809"
-private const val ACCOUNT_STANDARD_DELETE_SONGS_APP_ID = "1005"
-private const val ACCOUNT_STANDARD_DELETE_SONGS_CLIENT_VERSION = "20809"
 private const val ACCOUNT_STANDARD_DELETE_SONGS_SCENE = "false,2"
 private val ACCOUNT_READ_PATHS = setOf(ACCOUNT_GET_ALL_LIST_PATH, ACCOUNT_GET_LIST_ALL_FILE_PATH)
 private val ACCOUNT_READ_SEMANTIC_QUERY = mapOf("plat" to "1")

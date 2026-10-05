@@ -8,17 +8,14 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
 private const val RECOGNITION_URL = "https://gateway.kugou.com/fingerprint.service/v1/music_trackid_mulit"
-private const val RECOGNITION_APP_ID = "3116"
-private const val RECOGNITION_CLIENT_VERSION = "11350"
-private const val RECOGNITION_APP_KEY = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA"
+private val CURRENT_RECOGNITION_PROFILE = KugouRequestProfiles.LEGACY_RECOGNITION_LITE_3116_11350
 private val OCTET_STREAM = "application/octet-stream".toMediaType()
 
 internal data class KugouRecognitionCandidate(
@@ -55,7 +52,6 @@ internal fun interface KugouRecognitionTransport {
 internal class KugouRecognitionProtocol(
     private val context: KugouAnonymousContext = KugouAnonymousContext(userId = "0"),
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-    private val appKey: String = RECOGNITION_APP_KEY,
 ) {
     fun createRequest(fpid: String, canonicalPcm: ByteArray): Request {
         require(fpid.isNotBlank()) { "Recognition fpid must be nonblank." }
@@ -66,14 +62,14 @@ internal class KugouRecognitionProtocol(
             "area_code" to "1",
             "include_unpublish" to "1",
             "userid" to "0",
-            "appid" to RECOGNITION_APP_ID,
+            "appid" to CURRENT_RECOGNITION_PROFILE.appId,
             "dfid" to context.dfid,
             "mid" to context.mid,
             "uuid" to context.uuid,
-            "clientver" to RECOGNITION_CLIENT_VERSION,
+            "clientver" to CURRENT_RECOGNITION_PROFILE.clientVersion,
             "clienttime" to clientTime,
         )
-        parameters["signature"] = recognitionSignature(parameters, canonicalPcm, appKey)
+        parameters["signature"] = CURRENT_RECOGNITION_PROFILE.sign(parameters, canonicalPcm)
         val url = RECOGNITION_URL.toHttpUrl().newBuilder().apply {
             parameters.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
@@ -101,17 +97,6 @@ internal class KugouRecognitionRemoteDataSource(
 private fun defaultRecognitionTransport(): KugouRecognitionTransport {
     val client = KugouHttpClient()
     return KugouRecognitionTransport(client::execute)
-}
-
-private fun recognitionSignature(parameters: Map<String, String>, body: ByteArray, appKey: String): String {
-    require("signature" !in parameters)
-    val canonical = parameters.entries.sortedBy { it.key }.joinToString(separator = "") { (key, value) -> "$key=$value" }
-    val digest = MessageDigest.getInstance("MD5")
-    digest.update(appKey.toByteArray(StandardCharsets.UTF_8))
-    digest.update(canonical.toByteArray(StandardCharsets.UTF_8))
-    digest.update(body)
-    digest.update(appKey.toByteArray(StandardCharsets.UTF_8))
-    return digest.digest().joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
 }
 
 private fun parseRecognitionResponse(response: KugouHttpResponse): RecognitionRemoteResult {

@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.data.remote.kugou.auth
 
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
@@ -278,6 +279,12 @@ enum class AuthPlatformFlavor {
     LiteAndroid,
 }
 
+internal val AuthPlatformFlavor.kugouBackend: KugouBackend
+    get() = when (this) {
+        AuthPlatformFlavor.StandardAndroid -> KugouBackend.STANDARD
+        AuthPlatformFlavor.LiteAndroid -> KugouBackend.LITE
+    }
+
 enum class AuthFingerprintMode {
     StandardT1T2T3,
     LiteDeviceFingerprint,
@@ -369,6 +376,9 @@ data class AuthPlatformProfile(
         )
     }
 }
+
+internal val AuthPlatformProfile.kugouBackend: KugouBackend
+    get() = flavor.kugouBackend
 
 class KugouAuthRequestFactory(
     private val crypto: KugouAuthCrypto,
