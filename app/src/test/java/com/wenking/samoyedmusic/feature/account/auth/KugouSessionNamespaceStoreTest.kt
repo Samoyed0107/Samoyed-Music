@@ -226,6 +226,108 @@ class KugouSessionNamespaceStoreTest {
         assertEquals(standard, store.load(KugouSessionNamespace.STANDARD))
         assertEquals(lite, store.load(KugouSessionNamespace.LITE))
     }
+
+    @Test
+    fun prerequisiteReadFailure_preventsReplacementAndLeavesPreviousBlobUntouched() {
+        val originalBlob = "encrypted:${gson.toJson(standard)}"
+        val blob = ReadFailingNamespaceCredentialBlobStore(originalBlob)
+        val store = EncryptedAccountCredentialStore(blob, NamespacePrefixCipher(), gson)
+
+        assertThrows(IllegalStateException::class.java) {
+            store.replace(
+                KugouSessionNamespace.STANDARD,
+                standard.copy(token = "replacement-must-not-land", credentialVersion = 8),
+            )
+        }
+
+        assertEquals(originalBlob, blob.rawValue)
+        assertEquals(0, blob.replaceCalls)
+    }
+
+    @Test
+    fun malformedRoot_secretSentinelIsAbsentFromCompleteThrowableChain() {
+        val sentinel = "SECRET_TOKEN_SENTINEL_ROOT_9E2C"
+        val store = storeForPlaintext("\"$sentinel\"")
+
+        val failure = assertThrows(CredentialStoreReadException::class.java) { store.snapshot() }
+
+        assertFalse(throwableDiagnosticText(failure).contains(sentinel))
+    }
+
+    @Test
+    fun malformedCredentialScalar_secretSentinelIsAbsentFromCompleteThrowableChain() {
+        val sentinel = "SECRET_TOKEN_SENTINEL_SCALAR_4A77"
+        val store = storeForPlaintext(
+            currentPayload(
+                standardCredentialJson(credentialVersionJson = "\"$sentinel\""),
+            ),
+        )
+
+        val failure = assertThrows(CredentialStoreReadException::class.java) { store.snapshot() }
+
+        assertFalse(throwableDiagnosticText(failure).contains(sentinel))
+    }
+
+    @Test
+    fun schemaVersion_requiresStrictIntegralJsonNumberAndSupportedValue() {
+        assertEquals(standard, storeForPlaintext(currentPayload(standardCredentialJson(), "2")).load())
+
+        listOf("999", "2.5", "\"2\"", "[2]", "4294967298").forEach { schemaVersionJson ->
+            assertThrows("schemaVersion=$schemaVersionJson", CredentialStoreReadException::class.java) {
+                storeForPlaintext(currentPayload(standardCredentialJson(), schemaVersionJson)).snapshot()
+            }
+        }
+    }
+
+    @Test
+    fun v2LookingRootMissingSchemaVersion_isNotReinterpretedAsLegacy() {
+        val failure = assertThrows(CredentialStoreReadException::class.java) {
+            storeForPlaintext("""{"credentials":[]}""").snapshot()
+        }
+
+        assertEquals("Credential store schema version is missing.", failure.message)
+    }
+
+    @Test
+    fun credentialVersion_mustBeExplicitStrictIntegralJsonNumber() {
+        val missingCredentialVersion = standardCredentialJson(credentialVersionJson = null)
+        val stringCredentialVersion = standardCredentialJson(credentialVersionJson = "\"7\"")
+        val fractionalCredentialVersion = standardCredentialJson(credentialVersionJson = "7.5")
+        val overflowCredentialVersion = standardCredentialJson(credentialVersionJson = "9223372036854775808")
+
+        listOf(
+            missingCredentialVersion,
+            stringCredentialVersion,
+            fractionalCredentialVersion,
+            overflowCredentialVersion,
+        ).forEach { credentialJson ->
+            assertThrows(CredentialStoreReadException::class.java) {
+                storeForPlaintext(currentPayload(credentialJson)).snapshot()
+            }
+        }
+    }
+
+    private fun storeForPlaintext(plaintext: String): EncryptedAccountCredentialStore =
+        EncryptedAccountCredentialStore(
+            MemoryNamespaceCredentialBlobStore("encrypted:$plaintext"),
+            NamespacePrefixCipher(),
+            gson,
+        )
+
+    private fun currentPayload(
+        credentialJson: String,
+        schemaVersionJson: String = "2",
+    ): String = """{"schemaVersion":$schemaVersionJson,"credentials":[{"namespace":"standard","credential":$credentialJson}]}"""
+
+    private fun standardCredentialJson(credentialVersionJson: String? = "7"): String = buildString {
+        append("""{"accountIdentity":{"provider":"KUGOU","nativeUserId":"standard-user"},"token":"fixture-standard-token","protocolProfile":"kugou-standard-android"""")
+        if (credentialVersionJson != null) append(",\"credentialVersion\":$credentialVersionJson")
+        append('}')
+    }
+
+    private fun throwableDiagnosticText(failure: Throwable): String =
+        generateSequence(failure) { it.cause }
+            .joinToString("\n") { throwable -> "${throwable::class.java.name}:${throwable.message.orEmpty()}" }
 }
 
 private class MemoryNamespaceCredentialBlobStore(initial: String? = null) : CredentialBlobStore {
@@ -248,6 +350,22 @@ private class FailingNamespaceCredentialBlobStore : CredentialBlobStore {
         this.value = value
     }
     override fun clear() { value = null }
+}
+
+private class ReadFailingNamespaceCredentialBlobStore(initial: String) : CredentialBlobStore {
+    var rawValue: String = initial
+        private set
+    var replaceCalls: Int = 0
+        private set
+
+    override fun read(): String? = error("simulated existing credential blob read failure")
+
+    override fun replace(value: String) {
+        replaceCalls += 1
+        rawValue = value
+    }
+
+    override fun clear() = Unit
 }
 
 private class NamespacePrefixCipher : CredentialEnvelopeCipher {

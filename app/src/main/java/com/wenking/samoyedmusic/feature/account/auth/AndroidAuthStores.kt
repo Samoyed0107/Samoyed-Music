@@ -8,6 +8,7 @@ import android.util.Base64
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import java.io.File
+import java.io.FileNotFoundException
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
@@ -85,8 +86,8 @@ class EncryptedAccountCredentialStore(
         val encoded = blobStore.read() ?: return linkedMapOf()
         val plaintext = try {
             cipher.decrypt(encoded)
-        } catch (failure: Throwable) {
-            throw CredentialStoreReadException("Credential store could not be decrypted.", failure)
+        } catch (_: Throwable) {
+            throw CredentialStoreReadException("Credential store could not be decrypted.")
         }
         return decodePlaintext(plaintext)
     }
@@ -94,11 +95,14 @@ class EncryptedAccountCredentialStore(
     private fun decodePlaintext(plaintext: String): LinkedHashMap<KugouSessionNamespace, AccountCredentialEnvelope> {
         val root = try {
             JsonParser.parseString(plaintext).asJsonObject
-        } catch (failure: Throwable) {
-            throw CredentialStoreReadException("Credential store payload is malformed.", failure)
+        } catch (_: Throwable) {
+            throw CredentialStoreReadException("Credential store payload is malformed.")
         }
 
         if (!root.has("schemaVersion")) {
+            if (root.has("credentials")) {
+                throw CredentialStoreReadException("Credential store schema version is missing.")
+            }
             val rawProfile = root.get("protocolProfile")
                 ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                 ?.asString
@@ -110,11 +114,10 @@ class EncryptedAccountCredentialStore(
             return linkedMapOf(KugouSessionNamespace.STANDARD to credential)
         }
 
-        val schemaVersion = try {
-            root.get("schemaVersion").asInt
-        } catch (failure: Throwable) {
-            throw CredentialStoreReadException("Credential store schema version is malformed.", failure)
-        }
+        val schemaVersion = strictInt(
+            element = root.get("schemaVersion"),
+            malformedMessage = "Credential store schema version is malformed.",
+        )
         if (schemaVersion != CURRENT_STORE_SCHEMA_VERSION) {
             throw CredentialStoreReadException("Unsupported credential store schema version.")
         }
@@ -142,27 +145,48 @@ class EncryptedAccountCredentialStore(
             }
         } catch (failure: CredentialStoreReadException) {
             throw failure
-        } catch (failure: Throwable) {
-            throw CredentialStoreReadException("Credential store payload is malformed.", failure)
+        } catch (_: Throwable) {
+            throw CredentialStoreReadException("Credential store payload is malformed.")
         }
         return result
     }
 
-    private fun decodeCredential(json: String): AccountCredentialEnvelope = try {
-        val decoded = gson.fromJson(json, AccountCredentialEnvelope::class.java)
-            ?: throw IllegalArgumentException("Missing credential envelope.")
-        AccountCredentialEnvelope(
-            accountIdentity = AccountIdentity(
-                provider = decoded.accountIdentity.provider,
-                nativeUserId = decoded.accountIdentity.nativeUserId,
-            ),
-            token = decoded.token,
-            vipToken = decoded.vipToken,
-            protocolProfile = decoded.protocolProfile,
-            credentialVersion = decoded.credentialVersion,
+    private fun decodeCredential(json: String): AccountCredentialEnvelope {
+        val root = try {
+            JsonParser.parseString(json).asJsonObject
+        } catch (_: Throwable) {
+            throw CredentialStoreReadException("Credential envelope is malformed.")
+        }
+        if (!root.has("credentialVersion")) {
+            throw CredentialStoreReadException("Credential envelope credential version is missing.")
+        }
+        val credentialVersion = strictLong(
+            element = root.get("credentialVersion"),
+            malformedMessage = "Credential envelope credential version is malformed.",
         )
-    } catch (failure: Throwable) {
-        throw CredentialStoreReadException("Credential envelope is malformed.", failure)
+        if (credentialVersion < 0L) {
+            throw CredentialStoreReadException("Credential envelope credential version is malformed.")
+        }
+        val decoded = try {
+            gson.fromJson(root, AccountCredentialEnvelope::class.java)
+                ?: throw IllegalArgumentException("Missing credential envelope.")
+        } catch (_: Throwable) {
+            throw CredentialStoreReadException("Credential envelope is malformed.")
+        }
+        return try {
+            AccountCredentialEnvelope(
+                accountIdentity = AccountIdentity(
+                    provider = decoded.accountIdentity.provider,
+                    nativeUserId = decoded.accountIdentity.nativeUserId,
+                ),
+                token = decoded.token,
+                vipToken = decoded.vipToken,
+                protocolProfile = decoded.protocolProfile,
+                credentialVersion = credentialVersion,
+            )
+        } catch (_: Throwable) {
+            throw CredentialStoreReadException("Credential envelope is malformed.")
+        }
     }
 
     private fun writeSnapshotLocked(snapshot: Map<KugouSessionNamespace, AccountCredentialEnvelope>) {
@@ -185,8 +209,7 @@ class EncryptedAccountCredentialStore(
 
 internal class CredentialStoreReadException(
     message: String,
-    cause: Throwable? = null,
-) : IllegalStateException(message, cause)
+) : IllegalStateException(message)
 
 private data class CredentialStorePayloadV2(
     val schemaVersion: Int,
@@ -222,14 +245,48 @@ private fun requireNamespaceProfileConsistencyForRead(
 ) {
     try {
         requireNamespaceProfileConsistency(namespace, credential)
-    } catch (failure: IllegalArgumentException) {
-        throw CredentialStoreReadException("Credential profile contradicts its session namespace.", failure)
+    } catch (_: IllegalArgumentException) {
+        throw CredentialStoreReadException("Credential profile contradicts its session namespace.")
+    }
+}
+
+private fun strictInt(
+    element: com.google.gson.JsonElement?,
+    malformedMessage: String,
+): Int {
+    val primitive = element
+        ?.takeIf { it.isJsonPrimitive }
+        ?.asJsonPrimitive
+        ?.takeIf { it.isNumber }
+        ?: throw CredentialStoreReadException(malformedMessage)
+    return try {
+        primitive.asBigDecimal.intValueExact()
+    } catch (_: Throwable) {
+        throw CredentialStoreReadException(malformedMessage)
+    }
+}
+
+private fun strictLong(
+    element: com.google.gson.JsonElement?,
+    malformedMessage: String,
+): Long {
+    val primitive = element
+        ?.takeIf { it.isJsonPrimitive }
+        ?.asJsonPrimitive
+        ?.takeIf { it.isNumber }
+        ?: throw CredentialStoreReadException(malformedMessage)
+    return try {
+        primitive.asBigDecimal.longValueExact()
+    } catch (_: Throwable) {
+        throw CredentialStoreReadException(malformedMessage)
     }
 }
 
 private const val STANDARD_CREDENTIAL_PROFILE = "kugou-standard-android"
 
 private object CredentialStoreProcessAuthority {
+    // Production ownership is bounded to durable credential-store paths, not per operation.
+    // Retaining those few path authorities for the process lifetime preserves one lock per file.
     private val locks = ConcurrentHashMap<String, Any>()
 
     fun lockFor(key: String): Any = locks.computeIfAbsent(key) { Any() }
@@ -274,13 +331,22 @@ class KeystoreAccountCredentialStore(
     }
 }
 
-private class AtomicFileCredentialBlobStore(
+internal class AtomicFileCredentialBlobStore(
     private val storage: AtomicFile,
 ) : CredentialBlobStore {
-    override val processAuthorityKey: String = "credential-file:${storage.baseFile.absolutePath}"
-    override fun read(): String? = storage.readUtf8OrNull()
+    override val processAuthorityKey: String = credentialFileProcessAuthorityKey(storage.baseFile)
+    override fun read(): String? = storage.readCredentialUtf8OrNull()
     override fun replace(value: String) = storage.replaceUtf8(value)
     override fun clear() = storage.delete()
+}
+
+internal fun credentialFileProcessAuthorityKey(file: File): String {
+    val canonicalFile = try {
+        file.canonicalFile
+    } catch (_: Throwable) {
+        throw CredentialStoreReadException("Credential store path could not be canonicalized.")
+    }
+    return "credential-file:${canonicalFile.path}"
 }
 
 private class AndroidKeystoreCredentialCipher(
@@ -344,6 +410,21 @@ private fun AtomicFile.readUtf8OrNull(): String? {
     return runCatching {
         openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
     }.getOrNull()
+}
+
+private fun AtomicFile.readCredentialUtf8OrNull(): String? {
+    if (!baseFile.exists()) return null
+    return try {
+        openRead().bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+    } catch (_: FileNotFoundException) {
+        if (!baseFile.exists()) {
+            null
+        } else {
+            throw CredentialStoreReadException("Credential store could not be read.")
+        }
+    } catch (_: Throwable) {
+        throw CredentialStoreReadException("Credential store could not be read.")
+    }
 }
 
 private fun AtomicFile.replaceUtf8(value: String) {

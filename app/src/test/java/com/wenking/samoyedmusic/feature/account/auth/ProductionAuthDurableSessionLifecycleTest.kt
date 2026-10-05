@@ -211,6 +211,31 @@ class ProductionAuthDurableSessionLifecycleTest {
         assertSame(ProductionAuthState.LoggedOut, second.state)
     }
 
+    @Test
+    fun restoreCredentialStoreFailure_doesNotPublishALegitimateLoggedOutTransition() = runTest {
+        val credentialStore = object : AccountCredentialStore {
+            override fun load(): AccountCredentialEnvelope? =
+                throw CredentialStoreReadException("Credential store could not be read.")
+
+            override fun replace(envelope: AccountCredentialEnvelope) = Unit
+            override fun clear() = Unit
+        }
+        val controller = controller(
+            credentialStore,
+            SharedInstallStore(testDevice(dfid = "durable-dfid")),
+            LifecycleGateway(),
+            RecordingValidator(),
+        )
+        val before = controller.currentSnapshot()
+
+        val failure = runCatching { controller.restore() }.exceptionOrNull()
+
+        assertTrue(failure is CredentialStoreReadException)
+        val after = controller.currentSnapshot()
+        assertEquals(before.revision, after.revision)
+        assertSame(ProductionAuthState.LoggedOut, after.state)
+    }
+
     private fun controller(
         credentialStore: AccountCredentialStore,
         installStore: InstallDeviceIdentityStore,
