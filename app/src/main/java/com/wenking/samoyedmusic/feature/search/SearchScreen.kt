@@ -81,28 +81,57 @@ internal fun SearchScreen(
     val isShowingResults = state.contentState == SearchContentState.Results
     val submittedOperation = state.submittedOperation
     val enabledCategoriesForOperation = enabledSearchResultCategoriesFor(submittedOperation)
-    LaunchedEffect(submittedOperation) {
-        submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
+    val effectiveResultCategory = effectiveSearchResultCategoryFor(
+        operation = submittedOperation,
+        selectedCategory = state.selectedResultCategory,
+    )
+    val submittedOperationMatchesPreference = submittedOperation != null &&
+        submittedOperation.requestedBackend == backendPreferenceState.backend &&
+        submittedOperation.preferenceRevision == backendPreferenceState.preferenceRevision
+    LaunchedEffect(
+        submittedOperation,
+        backendPreferenceState.backend,
+        backendPreferenceState.preferenceRevision,
+    ) {
+        val current = state.submittedOperation
+        if (
+            current != null &&
+            (
+                current.requestedBackend != backendPreferenceState.backend ||
+                    current.preferenceRevision != backendPreferenceState.preferenceRevision
+            )
+        ) {
+            state.rebindSubmittedQuery(backendPreferenceState)
+        }
     }
-    LaunchedEffect(submittedOperation, state.selectedResultCategory) {
+    LaunchedEffect(
+        submittedOperation,
+        backendPreferenceState.backend,
+        backendPreferenceState.preferenceRevision,
+    ) {
+        if (submittedOperationMatchesPreference) {
+            submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
+        }
+    }
+    LaunchedEffect(submittedOperation, effectiveResultCategory) {
         val standardQuery = submittedOperation?.query
             ?.takeIf { submittedOperation.requestedBackend == KugouBackend.STANDARD }
         albumStateOwner.acceptSubmittedQuery(standardQuery)
         playlistStateOwner.acceptSubmittedQuery(standardQuery)
         videoStateOwner.acceptSubmittedQuery(standardQuery)
         submittedOperation?.let { operation ->
-            when (state.selectedResultCategory) {
-                SearchResultCategory.Albums -> dispatchStandardOnlySearch(
-                    operation.requestedBackend,
-                    SearchStandardOnlyCapability.ALBUMS,
+            when (effectiveResultCategory) {
+                SearchResultCategory.Albums -> dispatchStandardOnlySearchResultCategory(
+                    operation,
+                    SearchResultCategory.Albums,
                 ) { albumStateOwner.ensureSubmittedQuery(operation.query) }
-                SearchResultCategory.Playlists -> dispatchStandardOnlySearch(
-                    operation.requestedBackend,
-                    SearchStandardOnlyCapability.PLAYLISTS,
+                SearchResultCategory.Playlists -> dispatchStandardOnlySearchResultCategory(
+                    operation,
+                    SearchResultCategory.Playlists,
                 ) { playlistStateOwner.ensureSubmittedQuery(operation.query) }
-                SearchResultCategory.Videos -> dispatchStandardOnlySearch(
-                    operation.requestedBackend,
-                    SearchStandardOnlyCapability.VIDEOS,
+                SearchResultCategory.Videos -> dispatchStandardOnlySearchResultCategory(
+                    operation,
+                    SearchResultCategory.Videos,
                 ) { videoStateOwner.ensureSubmittedQuery(operation.query) }
                 SearchResultCategory.Songs -> Unit
             }
@@ -137,7 +166,7 @@ internal fun SearchScreen(
         resultTabs = if (isShowingResults) {
             {
                 SearchResultTabs(
-                    selectedCategory = state.selectedResultCategory,
+                    selectedCategory = effectiveResultCategory,
                     enabledCategories = enabledCategoriesForOperation,
                     onCategorySelected = { category ->
                         state.selectResultCategory(category, enabledCategoriesForOperation)
@@ -174,7 +203,7 @@ internal fun SearchScreen(
                 )
             }
 
-            SearchContentState.Results -> when (state.selectedResultCategory) {
+            SearchContentState.Results -> when (effectiveResultCategory) {
                 SearchResultCategory.Songs -> {
                     val remoteState = songStateOwner.state
                     val activeOperation = state.submittedOperation
@@ -309,20 +338,41 @@ internal fun SearchScreen(
                             is SearchAlbumRemoteState.Empty -> SearchResultsAlbums(
                                 submittedQuery = submittedQuery,
                                 results = SearchAlbumResults.Empty,
-                                onAlbumClick = onAlbumClick,
+                                onAlbumClick = { result ->
+                                    state.submittedOperation?.let { operation ->
+                                        dispatchStandardOnlySearchResultCategory(
+                                            operation,
+                                            SearchResultCategory.Albums,
+                                        ) { onAlbumClick(result) }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
 
                             is SearchAlbumRemoteState.Error -> SearchRemoteAlbumStatus(
                                 message = "专辑搜索失败，请稍后重试",
-                                onRetry = { albumStateOwner.retrySubmittedQuery(submittedQuery) },
+                                onRetry = {
+                                    state.submittedOperation?.let { operation ->
+                                        dispatchStandardOnlySearchResultCategory(
+                                            operation,
+                                            SearchResultCategory.Albums,
+                                        ) { albumStateOwner.retrySubmittedQuery(operation.query) }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
 
                             is SearchAlbumRemoteState.Content -> SearchResultsAlbums(
                                 submittedQuery = submittedQuery,
                                 results = remoteState.results,
-                                onAlbumClick = onAlbumClick,
+                                onAlbumClick = { result ->
+                                    state.submittedOperation?.let { operation ->
+                                        dispatchStandardOnlySearchResultCategory(
+                                            operation,
+                                            SearchResultCategory.Albums,
+                                        ) { onAlbumClick(result) }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -352,20 +402,41 @@ internal fun SearchScreen(
                             is SearchPlaylistRemoteState.Empty -> SearchResultsPlaylists(
                                 submittedQuery = submittedQuery,
                                 results = emptyList(),
-                                onPlaylistClick = onPlaylistClick,
+                                onPlaylistClick = { result ->
+                                    state.submittedOperation?.let { operation ->
+                                        dispatchStandardOnlySearchResultCategory(
+                                            operation,
+                                            SearchResultCategory.Playlists,
+                                        ) { onPlaylistClick(result) }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
 
                             is SearchPlaylistRemoteState.Error -> SearchRemotePlaylistStatus(
                                 message = "歌单搜索失败，请稍后重试",
-                                onRetry = { playlistStateOwner.retrySubmittedQuery(submittedQuery) },
+                                onRetry = {
+                                    state.submittedOperation?.let { operation ->
+                                        dispatchStandardOnlySearchResultCategory(
+                                            operation,
+                                            SearchResultCategory.Playlists,
+                                        ) { playlistStateOwner.retrySubmittedQuery(operation.query) }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
 
                             is SearchPlaylistRemoteState.Content -> SearchResultsPlaylists(
                                 submittedQuery = submittedQuery,
                                 results = remoteState.results.playlists,
-                                onPlaylistClick = onPlaylistClick,
+                                onPlaylistClick = { result ->
+                                    state.submittedOperation?.let { operation ->
+                                        dispatchStandardOnlySearchResultCategory(
+                                            operation,
+                                            SearchResultCategory.Playlists,
+                                        ) { onPlaylistClick(result) }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -398,13 +469,29 @@ internal fun SearchScreen(
                             )
                             is SearchVideoRemoteState.Error -> SearchRemoteVideoStatus(
                                 message = "视频搜索失败，请稍后重试",
-                                onRetry = { videoStateOwner.retrySubmittedQuery(submittedQuery) },
+                                onRetry = {
+                                    state.submittedOperation?.let { operation ->
+                                        dispatchStandardOnlySearchResultCategory(
+                                            operation,
+                                            SearchResultCategory.Videos,
+                                        ) { videoStateOwner.retrySubmittedQuery(operation.query) }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                             is SearchVideoRemoteState.Content -> SearchResultsVideos(
                                 submittedQuery = submittedQuery,
                                 results = remoteState.results,
-                                onCanonicalVideoClick = onCanonicalVideoClick,
+                                onCanonicalVideoClick = onCanonicalVideoClick?.let { rootOnVideoClick ->
+                                    { result ->
+                                        state.submittedOperation?.let { operation ->
+                                            dispatchStandardOnlySearchResultCategory(
+                                                operation,
+                                                SearchResultCategory.Videos,
+                                            ) { rootOnVideoClick(result) }
+                                        }
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                             )
                         }

@@ -270,7 +270,7 @@ class SettingsUiStateTest {
 
         assertEquals(
             SettingsUiState(
-                selectedCategory = SettingsCategory.DownloadsAndStorage,
+                selectedCategory = SettingsCategory.Playback,
             ),
             SettingsUiStateSaver.restore(legacySavedState),
         )
@@ -410,6 +410,25 @@ class SettingsUiStateTest {
             assertEquals(
                 category,
                 SettingsUiStateSaver.restore(listOf("v2", category.name))?.selectedCategory,
+            )
+        }
+    }
+
+    @Test fun malformedSettingsSaverShapesFailClosedToPlayback() {
+        val malformed = listOf(
+            listOf<Any>(3, "invalid"),
+            listOf<Any>(3, 4),
+            listOf<Any>("v2"),
+            listOf<Any>("v2", "UnknownCategory"),
+            listOf<Any>("v3", SettingsCategory.Personalization.name),
+            listOf<Any>("v2", SettingsCategory.Personalization.name, "extra"),
+            emptyList(),
+        )
+
+        malformed.forEach { payload ->
+            assertEquals(
+                SettingsCategory.Playback,
+                SettingsUiStateSaver.restore(payload)?.selectedCategory,
             )
         }
     }

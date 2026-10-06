@@ -302,9 +302,11 @@ private val legacySettingsCategoryOrder = listOf(
 val SettingsUiStateSaver = listSaver<SettingsUiState, Any>(
     save = { state -> listOf("v2", state.selectedCategory.name) },
     restore = { values ->
-        val selectedCategory = when (val first = values.firstOrNull()) {
-            is Int -> legacySettingsCategoryOrder.getOrNull(first) ?: SettingsCategory.default
-            "v2" -> (values.getOrNull(1) as? String)
+        val selectedCategory = when {
+            values.size == 1 && values[0] is Int ->
+                legacySettingsCategoryOrder.getOrNull(values[0] as Int) ?: SettingsCategory.default
+            values.size == 2 && values[0] == "v2" && values[1] is String ->
+                (values[1] as String)
                 ?.let { name -> SettingsCategory.entries.firstOrNull { it.name == name } }
                 ?: SettingsCategory.default
             else -> SettingsCategory.default

@@ -44,11 +44,14 @@ internal class KugouBackendPreferenceStore(
         Context.MODE_PRIVATE,
     )
 
-    override fun read(): KugouBackendPreferenceState = decodeKugouBackendPreferenceState(
-        schemaVersion = preferences.getInt(KEY_SCHEMA_VERSION, MISSING_SCHEMA_VERSION),
-        backendId = preferences.getString(KEY_BACKEND, null),
-        preferenceRevision = if (preferences.contains(KEY_REVISION)) preferences.getLong(KEY_REVISION, 0L) else null,
-    )
+    override fun read(): KugouBackendPreferenceState {
+        val raw = preferences.all
+        return decodeKugouBackendPreferenceState(
+            schemaVersion = raw[KEY_SCHEMA_VERSION] as? Int,
+            backendId = raw[KEY_BACKEND] as? String,
+            preferenceRevision = raw[KEY_REVISION] as? Long,
+        )
+    }
 
     override fun write(state: KugouBackendPreferenceState): Boolean =
         preferences.edit()
@@ -71,7 +74,6 @@ internal class KugouBackendPreferenceStore(
         internal const val KEY_REVISION = "preference_revision"
         internal const val STORAGE_STANDARD = "standard"
         internal const val STORAGE_LITE = "lite"
-        private const val MISSING_SCHEMA_VERSION = -1
     }
 }
 

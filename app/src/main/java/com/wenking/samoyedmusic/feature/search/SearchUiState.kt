@@ -141,37 +141,53 @@ internal class SearchUiState(
                 )
             },
             restore = { saved ->
-                if (saved.firstOrNull() == "v2") {
-                    val submitted = saved.getOrNull(2)?.ifBlank { null }
-                    val backend = saved.getOrNull(4)
-                        ?.let { name -> KugouBackend.entries.firstOrNull { it.name == name } }
-                    val revision = saved.getOrNull(5)?.toLongOrNull()?.takeIf { it >= 0L }
-                    val operation = if (submitted != null && backend != null && revision != null) {
-                        SearchSubmittedOperation(submitted, backend, revision)
-                    } else {
-                        null
+                when (saved.size) {
+                    3 -> {
+                        // Historical production Search was Standard-only. Exact three-field
+                        // shape is the sole compatibility bridge, regardless of query text.
+                        SearchUiState(
+                            initialQuery = saved[0],
+                            initialSubmittedQuery = saved[1].ifBlank { null },
+                            initialSelectedResultCategory = SearchResultCategory.entries
+                                .firstOrNull { it.name == saved[2] }
+                                ?: SearchResultCategory.Songs,
+                        )
                     }
-                    SearchUiState(
-                        initialQuery = saved.getOrNull(1).orEmpty(),
-                        initialSelectedResultCategory = saved.getOrNull(3)
-                            ?.let { categoryName ->
-                                SearchResultCategory.entries.firstOrNull { it.name == categoryName }
+
+                    6 -> {
+                        val query = saved[1]
+                        if (saved[0] != "v2") {
+                            SearchUiState(initialQuery = query)
+                        } else {
+                            val category = SearchResultCategory.entries
+                                .firstOrNull { it.name == saved[3] }
+                            val submitted = saved[2].ifBlank { null }
+                            val backend = saved[4]
+                                .let { name -> KugouBackend.entries.firstOrNull { it.name == name } }
+                            val revision = saved[5].toLongOrNull()?.takeIf { it >= 0L }
+                            val operation = if (
+                                submitted != null &&
+                                backend != null &&
+                                revision != null
+                            ) {
+                                SearchSubmittedOperation(submitted, backend, revision)
+                            } else {
+                                null
                             }
-                            ?: SearchResultCategory.Songs,
-                        initialSubmittedOperation = operation,
-                    )
-                } else {
-                    // Historical production Search was Standard-only. This is the sole
-                    // compatibility bridge from the old three-string saveable payload.
-                    SearchUiState(
-                        initialQuery = saved.firstOrNull().orEmpty(),
-                        initialSubmittedQuery = saved.getOrNull(1)?.ifBlank { null },
-                        initialSelectedResultCategory = saved.getOrNull(2)
-                            ?.let { categoryName ->
-                                SearchResultCategory.entries.firstOrNull { it.name == categoryName }
+                            val submittedAuthorityIsValid = submitted == null || operation != null
+                            if (category == null || !submittedAuthorityIsValid) {
+                                SearchUiState(initialQuery = query)
+                            } else {
+                                SearchUiState(
+                                    initialQuery = query,
+                                    initialSelectedResultCategory = category,
+                                    initialSubmittedOperation = operation,
+                                )
                             }
-                            ?: SearchResultCategory.Songs,
-                    )
+                        }
+                    }
+
+                    else -> SearchUiState()
                 }
             },
         )

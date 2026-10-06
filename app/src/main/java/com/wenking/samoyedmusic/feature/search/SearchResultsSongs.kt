@@ -176,7 +176,11 @@ internal fun SearchResultsSongs(
                     routedResults?.songs?.getOrNull(index)?.qualifiedRowKey ?: result.id
                 },
             ) { index, result ->
-                val isCurrentSong = playerState.currentSong?.id == result.song.id
+                val isCurrentSong = isSearchResultCurrentSong(
+                    currentSongId = playerState.currentSong?.id,
+                    resultSongId = result.song.id,
+                    routedResult = routedResults?.songs?.getOrNull(index),
+                )
                 val artistTarget = remoteArtistTargetFor(result).takeIf { providerActionsEnabled }
                 SearchSongRow(
                     rowNumber = index + 1,

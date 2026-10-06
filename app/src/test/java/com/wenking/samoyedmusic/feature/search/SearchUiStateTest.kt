@@ -232,6 +232,53 @@ class SearchUiStateTest {
     }
 
     @Test
+    fun unknownNewSaverVersionWithNewShape_neverFallsThroughToLegacyStandardBridge() {
+        val restored = requireNotNull(
+            SearchUiState.Saver.restore(
+                arrayListOf(
+                    "v3",
+                    "Q",
+                    "Q",
+                    SearchResultCategory.Songs.name,
+                    KugouBackend.LITE.name,
+                    "9",
+                ),
+            ),
+        )
+
+        assertEquals(null, restored.submittedOperation)
+        assertEquals(SearchContentState.Suggestions, restored.contentState)
+    }
+
+    @Test
+    fun legacyThreeFieldPayloadWithLiteralV2Query_restoresHistoricalStandardSubmission() {
+        val restored = requireNotNull(
+            SearchUiState.Saver.restore(
+                arrayListOf("v2", "v2", SearchResultCategory.Songs.name),
+            ),
+        )
+
+        assertEquals(
+            SearchSubmittedOperation("v2", KugouBackend.STANDARD, 0L),
+            restored.submittedOperation,
+        )
+    }
+
+    @Test
+    fun legacyThreeFieldPayloadWithLiteralV3Query_restoresHistoricalStandardSubmission() {
+        val restored = requireNotNull(
+            SearchUiState.Saver.restore(
+                arrayListOf("v3", "v3", SearchResultCategory.Songs.name),
+            ),
+        )
+
+        assertEquals(
+            SearchSubmittedOperation("v3", KugouBackend.STANDARD, 0L),
+            restored.submittedOperation,
+        )
+    }
+
+    @Test
     fun rebindSameSubmittedQueryToNewPreference_createsDistinctOperationWithoutChangingHistoryText() {
         val state = SearchUiState()
         state.submitQuery("周杰伦", KugouBackendPreferenceState(KugouBackend.STANDARD, 3L))
@@ -244,6 +291,17 @@ class SearchUiStateTest {
         assertEquals(KugouBackend.STANDARD, before.requestedBackend)
         assertEquals(KugouBackend.LITE, state.submittedOperation?.requestedBackend)
         assertEquals(4L, state.submittedOperation?.preferenceRevision)
+    }
+
+    @Test
+    fun rebindSameSubmittedQueryToSamePreference_isNoOp() {
+        val state = SearchUiState()
+        val preference = KugouBackendPreferenceState(KugouBackend.STANDARD, 3L)
+        state.submitQuery("周杰伦", preference)
+        val before = state.submittedOperation
+
+        assertFalse(state.rebindSubmittedQuery(preference))
+        assertEquals(before, state.submittedOperation)
     }
 
     @Test

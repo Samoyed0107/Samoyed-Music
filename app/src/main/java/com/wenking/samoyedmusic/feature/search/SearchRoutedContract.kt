@@ -154,3 +154,39 @@ internal fun enabledSearchResultCategoriesFor(
     } else {
         enabledSearchResultCategories
     }
+
+internal fun effectiveSearchResultCategoryFor(
+    operation: SearchSubmittedOperation?,
+    selectedCategory: SearchResultCategory,
+): SearchResultCategory {
+    val enabled = enabledSearchResultCategoriesFor(operation)
+    return selectedCategory.takeIf(enabled::contains) ?: SearchResultCategory.Songs
+}
+
+internal inline fun dispatchStandardOnlySearchResultCategory(
+    operation: SearchSubmittedOperation,
+    category: SearchResultCategory,
+    execute: () -> Unit,
+): SearchStandardOnlyDispatch {
+    val capability = when (category) {
+        SearchResultCategory.Albums -> SearchStandardOnlyCapability.ALBUMS
+        SearchResultCategory.Playlists -> SearchStandardOnlyCapability.PLAYLISTS
+        SearchResultCategory.Videos -> SearchStandardOnlyCapability.VIDEOS
+        SearchResultCategory.Songs -> error("Songs are not a Standard-only Search category.")
+    }
+    if (category !in enabledSearchResultCategoriesFor(operation)) {
+        return SearchStandardOnlyDispatch.Rejected(capability, operation.requestedBackend)
+    }
+    return dispatchStandardOnlySearch(operation.requestedBackend, capability, execute)
+}
+
+internal fun isSearchResultCurrentSong(
+    currentSongId: String?,
+    resultSongId: String,
+    routedResult: RoutedSearchSongResult?,
+): Boolean {
+    if (routedResult != null && routedResult.routeBinding.actualBackend != KugouBackend.STANDARD) {
+        return false
+    }
+    return currentSongId != null && currentSongId == resultSongId
+}

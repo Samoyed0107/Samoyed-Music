@@ -71,9 +71,9 @@ class SearchRemoteActionAndUiContractTest {
         assertTrue(screen.contains("albumStateOwner.acceptSubmittedQuery(standardQuery)"))
         assertTrue(screen.contains("playlistStateOwner.acceptSubmittedQuery(standardQuery)"))
         assertTrue(screen.contains("videoStateOwner.acceptSubmittedQuery(standardQuery)"))
-        assertTrue(screen.contains("SearchResultCategory.Albums -> dispatchStandardOnlySearch("))
-        assertTrue(screen.contains("SearchResultCategory.Playlists -> dispatchStandardOnlySearch("))
-        assertTrue(screen.contains("SearchResultCategory.Videos -> dispatchStandardOnlySearch("))
+        assertTrue(screen.contains("SearchResultCategory.Albums -> dispatchStandardOnlySearchResultCategory("))
+        assertTrue(screen.contains("SearchResultCategory.Playlists -> dispatchStandardOnlySearchResultCategory("))
+        assertTrue(screen.contains("SearchResultCategory.Videos -> dispatchStandardOnlySearchResultCategory("))
         assertTrue(screen.contains("SearchStandardOnlyCapability.SUGGESTIONS"))
         assertTrue(screen.contains("suggestionStateOwner.updateInput(state.query, state.submittedQuery)"))
         assertTrue(screen.contains("onSuggestionClick = { suggestion -> submitSelectedText(suggestion.text) }"))
@@ -87,6 +87,35 @@ class SearchRemoteActionAndUiContractTest {
         assertFalse(screen.contains("FakeSearchVideosData.resolve"))
         assertFalse(screen.contains("FakeSearchResultsData.resolve"))
         assertFalse(uiState.contains("FakeSearchResultsData.resolve"))
+    }
+
+    @Test
+    fun productionSearchAutomaticallyRebindsSubmittedQueryWhenPreferenceAuthorityChanges() {
+        val screen = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
+
+        assertTrue(screen.contains("state.rebindSubmittedQuery(backendPreferenceState)"))
+        assertTrue(screen.contains("backendPreferenceState.preferenceRevision"))
+    }
+
+    @Test
+    fun routedLiteRowCannotInheritStandardPlayerHighlightFromBareSongId() {
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchResultsSongs.kt").readText()
+
+        assertFalse(source.contains("val isCurrentSong = playerState.currentSong?.id == result.song.id"))
+        assertTrue(source.contains("isSearchResultCurrentSong("))
+    }
+
+    @Test
+    fun productionNonSongCallbacksRetriesAndEffectiveCategoryAreFinallyGuarded() {
+        val screen = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
+
+        assertTrue(screen.contains("effectiveSearchResultCategoryFor("))
+        assertFalse(screen.contains("onAlbumClick = onAlbumClick"))
+        assertFalse(screen.contains("onPlaylistClick = onPlaylistClick"))
+        assertFalse(screen.contains("onCanonicalVideoClick = onCanonicalVideoClick,"))
+        assertFalse(screen.contains("onRetry = { albumStateOwner.retrySubmittedQuery(submittedQuery) }"))
+        assertFalse(screen.contains("onRetry = { playlistStateOwner.retrySubmittedQuery(submittedQuery) }"))
+        assertFalse(screen.contains("onRetry = { videoStateOwner.retrySubmittedQuery(submittedQuery) }"))
     }
 
     private fun unresolvedSong() = Song(

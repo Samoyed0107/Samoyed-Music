@@ -94,6 +94,59 @@ class SearchPre5rContractTest {
         )
     }
 
+    @Test
+    fun effectiveCategoryAndProductionStandardOnlyDispatchFailClosedForLite() {
+        val lite = SearchSubmittedOperation("Q", KugouBackend.LITE, 2L)
+        assertEquals(
+            SearchResultCategory.Songs,
+            effectiveSearchResultCategoryFor(lite, SearchResultCategory.Playlists),
+        )
+
+        val nonSongCategories = listOf(
+            SearchResultCategory.Albums,
+            SearchResultCategory.Playlists,
+            SearchResultCategory.Videos,
+        )
+        var liteCalls = 0
+        nonSongCategories.forEach { category ->
+            val outcome = dispatchStandardOnlySearchResultCategory(lite, category) {
+                liteCalls += 1
+            }
+            assertTrue(outcome is SearchStandardOnlyDispatch.Rejected)
+        }
+        assertEquals(0, liteCalls)
+
+        val standard = SearchSubmittedOperation("Q", KugouBackend.STANDARD, 2L)
+        var standardCalls = 0
+        nonSongCategories.forEach { category ->
+            assertEquals(
+                SearchStandardOnlyDispatch.Executed,
+                dispatchStandardOnlySearchResultCategory(standard, category) {
+                    standardCalls += 1
+                },
+            )
+        }
+        assertEquals(nonSongCategories.size, standardCalls)
+    }
+
+    @Test
+    fun currentSongHighlightRequiresStandardRouteBindingWhenRouted() {
+        val source = results("123")
+        val standardRow = qualifySearchSongResults(
+            source,
+            binding(KugouBackend.STANDARD, "standard-search-r1"),
+        ).songs.single()
+        val liteRow = qualifySearchSongResults(
+            source,
+            binding(KugouBackend.LITE, "synthetic-lite-search-test"),
+        ).songs.single()
+        val songId = source.songs.single().song.id
+
+        assertTrue(isSearchResultCurrentSong(songId, songId, standardRow))
+        assertFalse(isSearchResultCurrentSong(songId, songId, liteRow))
+        assertFalse(isSearchResultCurrentSong("different", songId, standardRow))
+    }
+
     private fun binding(backend: KugouBackend, revision: String) = KugouOperationRouteBinding(
         capability = KugouCapability.SEARCH_SONGS,
         requestedBackend = backend,
