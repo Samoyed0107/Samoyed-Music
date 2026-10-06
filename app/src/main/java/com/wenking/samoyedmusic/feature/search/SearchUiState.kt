@@ -141,30 +141,52 @@ internal class SearchUiState(
                 )
             },
             restore = { saved ->
-                when (saved.size) {
+                val fields: List<*> = saved
+                when (fields.size) {
                     3 -> {
-                        // Historical production Search was Standard-only. Exact three-field
-                        // shape is the sole compatibility bridge, regardless of query text.
-                        SearchUiState(
-                            initialQuery = saved[0],
-                            initialSubmittedQuery = saved[1].ifBlank { null },
-                            initialSelectedResultCategory = SearchResultCategory.entries
-                                .firstOrNull { it.name == saved[2] }
-                                ?: SearchResultCategory.Songs,
-                        )
+                        val query = fields[0] as? String
+                        val submitted = fields[1] as? String
+                        val categoryName = fields[2] as? String
+                        if (query == null || submitted == null || categoryName == null) {
+                            SearchUiState()
+                        } else {
+                            // Historical production Search was Standard-only. Exact three-field
+                            // shape is the sole compatibility bridge, regardless of query text.
+                            SearchUiState(
+                                initialQuery = query,
+                                initialSubmittedQuery = submitted.ifBlank { null },
+                                initialSelectedResultCategory = SearchResultCategory.entries
+                                    .firstOrNull { it.name == categoryName }
+                                    ?: SearchResultCategory.Songs,
+                            )
+                        }
                     }
 
                     6 -> {
-                        val query = saved[1]
-                        if (saved[0] != "v2") {
+                        val version = fields[0] as? String
+                        val query = fields[1] as? String
+                        val submittedValue = fields[2] as? String
+                        val categoryName = fields[3] as? String
+                        val backendName = fields[4] as? String
+                        val revisionValue = fields[5] as? String
+                        if (
+                            version == null ||
+                            query == null ||
+                            submittedValue == null ||
+                            categoryName == null ||
+                            backendName == null ||
+                            revisionValue == null
+                        ) {
+                            SearchUiState()
+                        } else if (version != "v2") {
                             SearchUiState(initialQuery = query)
                         } else {
                             val category = SearchResultCategory.entries
-                                .firstOrNull { it.name == saved[3] }
-                            val submitted = saved[2].ifBlank { null }
-                            val backend = saved[4]
+                                .firstOrNull { it.name == categoryName }
+                            val submitted = submittedValue.ifBlank { null }
+                            val backend = backendName
                                 .let { name -> KugouBackend.entries.firstOrNull { it.name == name } }
-                            val revision = saved[5].toLongOrNull()?.takeIf { it >= 0L }
+                            val revision = revisionValue.toLongOrNull()?.takeIf { it >= 0L }
                             val operation = if (
                                 submitted != null &&
                                 backend != null &&

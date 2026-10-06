@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
 import java.io.File
+import java.lang.reflect.InvocationTargetException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -279,6 +280,59 @@ class SearchUiStateTest {
     }
 
     @Test
+    fun saver_validV2RawControl_restoresQueryBackendAndRevision() {
+        val restored = restoreRawSaverPayload(
+            arrayListOf("v2", "Q", "Q", SearchResultCategory.Songs.name, KugouBackend.LITE.name, "9"),
+        )
+
+        assertEquals("Q", restored.query)
+        assertEquals("Q", restored.submittedQuery)
+        assertEquals(KugouBackend.LITE, restored.submittedOperation?.requestedBackend)
+        assertEquals(9L, restored.submittedOperation?.preferenceRevision)
+    }
+
+    @Test
+    fun saver_malformedV2RuntimeFieldTypes_failClosedWithoutSubmittedAuthority() {
+        val malformedPayloads = listOf(
+            arrayListOf<Any>(1, "Q", "Q", SearchResultCategory.Songs.name, KugouBackend.LITE.name, "9"),
+            arrayListOf<Any>("v2", 1, "Q", SearchResultCategory.Songs.name, KugouBackend.LITE.name, "9"),
+            arrayListOf<Any>("v2", "Q", 1, SearchResultCategory.Songs.name, KugouBackend.LITE.name, "9"),
+            arrayListOf<Any>("v2", "Q", "Q", 1, KugouBackend.LITE.name, "9"),
+            arrayListOf<Any>("v2", "Q", "Q", SearchResultCategory.Songs.name, 1, "9"),
+            arrayListOf<Any>("v2", "Q", "Q", SearchResultCategory.Songs.name, KugouBackend.LITE.name, 9),
+            arrayListOf<Any>(true, "Q", "Q", SearchResultCategory.Songs.name, KugouBackend.LITE.name, "9"),
+            arrayListOf<Any>("v2", "Q", "Q", SearchResultCategory.Songs.name, KugouBackend.LITE.name, 9L),
+        )
+
+        malformedPayloads.forEach { payload ->
+            val restored = restoreRawSaverPayload(payload)
+
+            assertEquals("", restored.query)
+            assertEquals(null, restored.submittedOperation)
+            assertEquals(SearchContentState.Initial, restored.contentState)
+            assertEquals(SearchResultCategory.Songs, restored.selectedResultCategory)
+        }
+    }
+
+    @Test
+    fun saver_malformedLegacyRuntimeFieldTypes_failClosedWithoutSubmittedAuthority() {
+        val malformedPayloads = listOf(
+            arrayListOf<Any>(1, "Q", SearchResultCategory.Songs.name),
+            arrayListOf<Any>("Q", 1, SearchResultCategory.Songs.name),
+            arrayListOf<Any>("Q", "Q", 1),
+        )
+
+        malformedPayloads.forEach { payload ->
+            val restored = restoreRawSaverPayload(payload)
+
+            assertEquals("", restored.query)
+            assertEquals(null, restored.submittedOperation)
+            assertEquals(SearchContentState.Initial, restored.contentState)
+            assertEquals(SearchResultCategory.Songs, restored.selectedResultCategory)
+        }
+    }
+
+    @Test
     fun rebindSameSubmittedQueryToNewPreference_createsDistinctOperationWithoutChangingHistoryText() {
         val state = SearchUiState()
         state.submitQuery("周杰伦", KugouBackendPreferenceState(KugouBackend.STANDARD, 3L))
@@ -489,5 +543,16 @@ class SearchUiStateTest {
         }
         val saved = with(SearchUiState.Saver) { with(scope) { save(state) } }
         return requireNotNull(SearchUiState.Saver.restore(requireNotNull(saved)))
+    }
+
+    private fun restoreRawSaverPayload(payload: ArrayList<out Any>): SearchUiState {
+        val restore = SearchUiState.Saver.javaClass.methods.single {
+            it.name == "restore" && it.parameterCount == 1
+        }
+        return try {
+            requireNotNull(restore.invoke(SearchUiState.Saver, payload) as SearchUiState?)
+        } catch (error: InvocationTargetException) {
+            throw error.cause ?: error
+        }
     }
 }
