@@ -7,6 +7,7 @@ import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
@@ -44,6 +45,7 @@ internal data class KugouAudioIdentity(
 internal fun kugouAudioIdentityRequest(lookup: KugouAudioIdentityLookup): AuthenticatedRequest {
     require(positiveKugouIdentity(lookup.mixSongId) != null)
     return AuthenticatedRequest(
+        backend = KugouBackend.STANDARD,
         purpose = KUGOU_AUDIO_IDENTITY_PURPOSE,
         endpoint = KUGOU_AUDIO_IDENTITY_ENDPOINT,
         method = "POST",

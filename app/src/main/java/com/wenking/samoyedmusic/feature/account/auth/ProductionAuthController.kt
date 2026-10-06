@@ -434,8 +434,11 @@ class ProductionAuthController internal constructor(
             if (!generationAuthority.isCurrent(generation)) {
                 return@AuthenticatedRequestExecutor staleAuthenticatedResponse()
             }
+            if (KugouSessionNamespace.fromBackend(request.backend) != sessionNamespace) {
+                return@AuthenticatedRequestExecutor authenticatedAuthorityMismatchResponse()
+            }
             val response = if (providerExecutor is DispatchAwareAuthenticatedExecutor) {
-                providerExecutor.executeBound(request, dispatchCoordinator.binding(generation))
+                providerExecutor.executeBound(request, dispatchCoordinator.binding(generation, request.backend))
             } else {
                 providerExecutor.execute(request)
             }

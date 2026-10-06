@@ -131,6 +131,7 @@ class AuthDomainContractTest {
         assertEquals(durableCredential, store.load())
         val staleResponse = previousContext.executor.execute(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = AuthenticatedRequestPurpose("previous-session"),
                 endpoint = "https://example.invalid/previous-session",
             ),
@@ -685,6 +686,7 @@ class AuthDomainContractTest {
         val pending = async(start = CoroutineStart.UNDISPATCHED) {
             context.executor.execute(
                 AuthenticatedRequest(
+                    backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                     purpose = AuthenticatedRequestPurpose("downstream-test"),
                     endpoint = "https://example.invalid/data",
                 ),
@@ -834,6 +836,7 @@ class AuthDomainContractTest {
 
         val usableResponse = context.executor.execute(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = AuthenticatedRequestPurpose("post-restore-usability"),
                 endpoint = "https://example.invalid/post-restore-usability",
             ),
@@ -849,6 +852,7 @@ class AuthDomainContractTest {
         assertFalse(runtime.isCurrent(context))
         val staleResponse = context.executor.execute(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = AuthenticatedRequestPurpose("post-logout-stale-context"),
                 endpoint = "https://example.invalid/post-logout-stale-context",
             ),

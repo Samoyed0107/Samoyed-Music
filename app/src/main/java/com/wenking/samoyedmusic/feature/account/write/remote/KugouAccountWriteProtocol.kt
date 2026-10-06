@@ -5,6 +5,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
@@ -59,6 +60,7 @@ internal class KugouAccountWriteRequestFactory(
     private val gson: Gson = Gson(),
 ) {
     fun createPlaylist(command: CreatePlaylistCommand): AuthenticatedRequest = AuthenticatedRequest(
+        backend = KugouBackend.STANDARD,
         purpose = ACCOUNT_WRITE_ADD_LIST_PURPOSE,
         endpoint = "/cloudlist.service/v5/add_list",
         method = "POST",
@@ -71,6 +73,7 @@ internal class KugouAccountWriteRequestFactory(
     )
 
     fun savePlaylist(command: SavePlaylistCommand): AuthenticatedRequest = AuthenticatedRequest(
+        backend = KugouBackend.STANDARD,
         purpose = ACCOUNT_WRITE_ADD_LIST_PURPOSE,
         endpoint = "/cloudlist.service/v5/add_list",
         method = "POST",
@@ -126,6 +129,7 @@ internal class KugouAccountWriteRequestFactory(
             }
         }
         return AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
             purpose = ACCOUNT_WRITE_ADD_SONGS_PURPOSE,
             endpoint = ACCOUNT_WRITE_ADD_SONGS_ENDPOINT,
             method = "POST",
@@ -158,6 +162,7 @@ internal class KugouAccountWriteRequestFactory(
             }
         }
         return AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
             purpose = ACCOUNT_WRITE_DELETE_SONGS_PURPOSE,
             endpoint = ACCOUNT_WRITE_DELETE_SONGS_ENDPOINT,
             method = "POST",
@@ -190,6 +195,7 @@ internal class KugouAccountWriteRequestFactory(
 
     private fun deleteList(target: AccountWriteDeleteContext): AuthenticatedRequest {
         return AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
             purpose = ACCOUNT_WRITE_DELETE_LIST_PURPOSE,
             endpoint = ACCOUNT_DELETE_LIST_SECURE_URL,
             method = "POST",

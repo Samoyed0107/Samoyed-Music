@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
@@ -24,6 +25,7 @@ import com.wenking.samoyedmusic.feature.account.rank.ListeningRankSnapshot
 internal class KugouListeningRankProtocol {
     companion object {
         fun request(period: ListeningRankPeriod): AuthenticatedRequest = AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
             purpose = AuthenticatedRequestPurpose("listening-rank-read"),
             endpoint = "https://listenservice.kugou.com/v3/get_list",
             method = "POST",

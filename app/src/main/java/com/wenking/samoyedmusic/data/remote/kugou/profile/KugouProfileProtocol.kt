@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.data.remote.kugou.profile
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
@@ -16,6 +17,7 @@ import java.math.BigInteger
 /** Shared Auth policy owns the provider URL, headers, credentials, device context and signing. */
 internal object KugouProfileProtocol {
     fun logicalReadRequest(): AuthenticatedRequest = AuthenticatedRequest(
+        backend = KugouBackend.STANDARD,
         purpose = AuthenticatedRequestPurpose("profile-read"),
         endpoint = "/v3/get_my_info",
         method = "POST",

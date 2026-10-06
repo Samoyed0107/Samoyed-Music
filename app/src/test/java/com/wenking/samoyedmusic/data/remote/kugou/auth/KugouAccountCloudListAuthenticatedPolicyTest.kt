@@ -329,6 +329,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         method: String = "POST",
         query: Map<String, String> = mapOf("plat" to "1"),
     ) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = ACCOUNT_READ_PURPOSE,
         endpoint = endpoint,
         method = method,
@@ -341,6 +342,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         body: String = ADD_LIST_BODY,
         query: Map<String, String> = emptyMap(),
     ) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = ACCOUNT_WRITE_ADD_LIST_PURPOSE,
         endpoint = endpoint,
         method = "POST",
@@ -354,6 +356,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         body: String = ADD_SONGS_BODY,
         query: Map<String, String> = emptyMap(),
     ) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = ACCOUNT_WRITE_ADD_SONGS_PURPOSE,
         endpoint = endpoint,
         method = method,
@@ -366,6 +369,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         body: String = DELETE_SONGS_BODY,
         query: Map<String, String> = emptyMap(),
     ) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = ACCOUNT_WRITE_DELETE_SONGS_PURPOSE,
         endpoint = endpoint,
         method = "POST",

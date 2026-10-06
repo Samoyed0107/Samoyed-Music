@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -373,16 +374,317 @@ class KugouRuntimeSessionScopingTest {
         advanceUntilIdle()
         val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
         val liteContext = requireNotNull(liteRuntime.authenticatedRequestContext)
-        val request = AuthenticatedRequest(AuthenticatedRequestPurpose("3r-test"), "/offline")
+        val standardRequest = AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
+            purpose = AuthenticatedRequestPurpose("3r-test"),
+            endpoint = "/offline",
+        )
+        val liteRequest = AuthenticatedRequest(
+            backend = KugouBackend.LITE,
+            purpose = AuthenticatedRequestPurpose("3r-test"),
+            endpoint = "/offline",
+        )
 
         standardRuntime.logout()
 
         assertEquals(
             AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
-            standardContext.executor.execute(request).statusCode,
+            standardContext.executor.execute(standardRequest).statusCode,
         )
-        assertEquals(200, liteContext.executor.execute(request).statusCode)
+        assertEquals(200, liteContext.executor.execute(liteRequest).statusCode)
         assertTrue(liteRuntime.isCurrent(liteContext))
+    }
+
+    @Test
+    fun backendMapping_isExactAndTyped() {
+        assertEquals(KugouSessionNamespace.STANDARD, KugouSessionNamespace.fromBackend(KugouBackend.STANDARD))
+        assertEquals(KugouSessionNamespace.LITE, KugouSessionNamespace.fromBackend(KugouBackend.LITE))
+    }
+
+    @Test
+    fun explicitBackend_resolvesOnlyMatchingRuntimeContext() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(
+                KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, uid = "same-user", version = 1),
+                KugouSessionNamespace.LITE to credential(KugouSessionNamespace.LITE, uid = "same-user", version = 1),
+            ),
+        )
+        val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        advanceUntilIdle()
+        val resolver = KugouAuthenticatedDispatchResolver(
+            KugouRuntimeSessionRegistry(
+                KugouRuntimeSessionScope.fromRuntime(standardRuntime),
+                KugouRuntimeSessionScope.fromRuntime(liteRuntime),
+            ),
+        )
+
+        val standard = resolver.resolve(KugouBackend.STANDARD) as KugouAuthenticatedDispatchResolution.Ready
+        val lite = resolver.resolve(KugouBackend.LITE) as KugouAuthenticatedDispatchResolution.Ready
+
+        assertEquals(KugouBackend.STANDARD, standard.binding.backend)
+        assertEquals(KugouSessionNamespace.STANDARD, standard.binding.sessionNamespace)
+        assertEquals(KugouSessionNamespace.STANDARD, standard.binding.context.sessionNamespace)
+        assertEquals(KugouBackend.LITE, lite.binding.backend)
+        assertEquals(KugouSessionNamespace.LITE, lite.binding.sessionNamespace)
+        assertEquals(KugouSessionNamespace.LITE, lite.binding.context.sessionNamespace)
+    }
+
+    @Test
+    fun loggedOutLite_isTypedUnavailableAndNeverFallsBackToLoggedInStandard() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 7)),
+        )
+        val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        advanceUntilIdle()
+        val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
+        val resolver = KugouAuthenticatedDispatchResolver(KugouRuntimeSessionRegistry.production(standardRuntime))
+
+        assertEquals(
+            KugouAuthenticatedDispatchResolution.SessionUnavailable(
+                KugouBackend.LITE,
+                KugouSessionNamespace.LITE,
+            ),
+            resolver.resolve(KugouBackend.LITE),
+        )
+        assertTrue(standardRuntime.isCurrent(standardContext))
+        assertTrue(standardRuntime.state.value is ProductionAuthState.LoggedIn)
+    }
+
+    @Test
+    fun namespaceBoundExecutors_rejectCrossBackendRequestsInBothDirections() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(
+                KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, uid = "same-user", version = 1),
+                KugouSessionNamespace.LITE to credential(KugouSessionNamespace.LITE, uid = "same-user", version = 1),
+            ),
+        )
+        val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        advanceUntilIdle()
+        val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
+        val liteContext = requireNotNull(liteRuntime.authenticatedRequestContext)
+        val standardRequest = AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
+            purpose = AuthenticatedRequestPurpose("3d-standard"),
+            endpoint = "/offline",
+        )
+        val liteRequest = AuthenticatedRequest(
+            backend = KugouBackend.LITE,
+            purpose = AuthenticatedRequestPurpose("3d-lite"),
+            endpoint = "/offline",
+        )
+
+        assertEquals(200, standardContext.executor.execute(standardRequest).statusCode)
+        assertEquals(200, liteContext.executor.execute(liteRequest).statusCode)
+        assertEquals(
+            AUTHENTICATED_RESPONSE_AUTHORITY_MISMATCH_STATUS,
+            standardContext.executor.execute(liteRequest).statusCode,
+        )
+        assertEquals(
+            AUTHENTICATED_RESPONSE_AUTHORITY_MISMATCH_STATUS,
+            liteContext.executor.execute(standardRequest).statusCode,
+        )
+    }
+
+    @Test
+    fun sameUidAndSameNumericGeneration_cannotCrossBackendDispatch() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(
+                KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, uid = "same-user", version = 1),
+                KugouSessionNamespace.LITE to credential(KugouSessionNamespace.LITE, uid = "same-user", version = 1),
+            ),
+        )
+        val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        advanceUntilIdle()
+        val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
+        val liteContext = requireNotNull(liteRuntime.authenticatedRequestContext)
+        assertEquals(standardContext.accountIdentity, liteContext.accountIdentity)
+        assertEquals(standardContext.sessionGeneration.value, liteContext.sessionGeneration.value)
+        val resolver = KugouAuthenticatedDispatchResolver(
+            KugouRuntimeSessionRegistry(
+                KugouRuntimeSessionScope.fromRuntime(standardRuntime),
+                KugouRuntimeSessionScope.fromRuntime(liteRuntime),
+            ),
+        )
+
+        assertTrue(
+            resolver.resolve(KugouBackend.LITE, standardContext) is
+                KugouAuthenticatedDispatchResolution.NamespaceMismatch,
+        )
+        assertTrue(
+            resolver.resolve(KugouBackend.STANDARD, liteContext) is
+                KugouAuthenticatedDispatchResolution.NamespaceMismatch,
+        )
+    }
+
+    @Test
+    fun reconstructedOldContext_isRejectedThroughDispatchResolution() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, uid = "same-user", version = 1)),
+        )
+        val firstRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        advanceUntilIdle()
+        val oldContext = requireNotNull(firstRuntime.authenticatedRequestContext)
+        val reconstructedRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        advanceUntilIdle()
+        val currentContext = requireNotNull(reconstructedRuntime.authenticatedRequestContext)
+        assertEquals(oldContext.sessionGeneration.value, currentContext.sessionGeneration.value)
+        assertTrue(oldContext.sessionGeneration.runtimeIncarnation != currentContext.sessionGeneration.runtimeIncarnation)
+        val resolver = KugouAuthenticatedDispatchResolver(
+            KugouRuntimeSessionRegistry(
+                KugouRuntimeSessionScope.fromRuntime(reconstructedRuntime),
+                KugouRuntimeSessionScope.loggedOut(KugouSessionNamespace.LITE),
+            ),
+        )
+
+        assertTrue(
+            resolver.resolve(KugouBackend.STANDARD, oldContext) is
+                KugouAuthenticatedDispatchResolution.StaleContext,
+        )
+        assertTrue(
+            resolver.resolve(KugouBackend.STANDARD, currentContext) is
+                KugouAuthenticatedDispatchResolution.Ready,
+        )
+    }
+
+    @Test
+    fun bindingRejectsRequestBackendMismatch_withoutRetaggingContext() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 7)),
+        )
+        val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        advanceUntilIdle()
+        val resolver = KugouAuthenticatedDispatchResolver(
+            KugouRuntimeSessionRegistry(
+                KugouRuntimeSessionScope.fromRuntime(standardRuntime),
+                KugouRuntimeSessionScope.loggedOut(KugouSessionNamespace.LITE),
+            ),
+        )
+        val binding = (resolver.resolve(KugouBackend.STANDARD) as KugouAuthenticatedDispatchResolution.Ready).binding
+
+        val response = binding.execute(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = AuthenticatedRequestPurpose("3d-backend-mismatch"),
+                endpoint = "/offline",
+            ),
+        )
+
+        assertEquals(AUTHENTICATED_RESPONSE_AUTHORITY_MISMATCH_STATUS, response.statusCode)
+        assertEquals(KugouBackend.STANDARD, binding.backend)
+        assertEquals(KugouSessionNamespace.STANDARD, binding.context.sessionNamespace)
+    }
+
+    @Test
+    fun providerInvalidation_staysBoundToOriginatingNamespace() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(
+                KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 7),
+                KugouSessionNamespace.LITE to credential(KugouSessionNamespace.LITE, version = 3),
+            ),
+        )
+        val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        advanceUntilIdle()
+        val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
+        val resolver = KugouAuthenticatedDispatchResolver(
+            KugouRuntimeSessionRegistry(
+                KugouRuntimeSessionScope.fromRuntime(standardRuntime),
+                KugouRuntimeSessionScope.fromRuntime(liteRuntime),
+            ),
+        )
+        val liteBinding = (resolver.resolve(KugouBackend.LITE) as KugouAuthenticatedDispatchResolution.Ready).binding
+
+        assertEquals(
+            ProviderSessionInvalidationResult.Invalidated,
+            liteBinding.invalidateProviderSession(ProviderSessionInvalidation.Revoked),
+        )
+        assertTrue(liteRuntime.state.value is ProductionAuthState.ReAuthRequired)
+        assertTrue(standardRuntime.isCurrent(standardContext))
+        assertTrue(standardRuntime.state.value is ProductionAuthState.LoggedIn)
+        assertEquals(
+            credential(KugouSessionNamespace.STANDARD, version = 7),
+            store.load(KugouSessionNamespace.STANDARD),
+        )
+        assertNull(store.load(KugouSessionNamespace.LITE))
+    }
+
+    @Test
+    fun capturedStandardBinding_isNotRetaggedByOtherNamespaceStateChange() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(
+                KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 7),
+                KugouSessionNamespace.LITE to credential(KugouSessionNamespace.LITE, version = 3),
+            ),
+        )
+        val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        advanceUntilIdle()
+        val resolver = KugouAuthenticatedDispatchResolver(
+            KugouRuntimeSessionRegistry(
+                KugouRuntimeSessionScope.fromRuntime(standardRuntime),
+                KugouRuntimeSessionScope.fromRuntime(liteRuntime),
+            ),
+        )
+        val binding = (resolver.resolve(KugouBackend.STANDARD) as KugouAuthenticatedDispatchResolution.Ready).binding
+        val generation = binding.context.sessionGeneration
+
+        liteRuntime.logout()
+
+        val response = binding.execute(
+            AuthenticatedRequest(
+                backend = KugouBackend.STANDARD,
+                purpose = AuthenticatedRequestPurpose("3d-in-flight-standard"),
+                endpoint = "/offline",
+            ),
+        )
+        assertEquals(200, response.statusCode)
+        assertEquals(KugouBackend.STANDARD, binding.backend)
+        assertEquals(KugouSessionNamespace.STANDARD, binding.sessionNamespace)
+        assertEquals(generation, binding.context.sessionGeneration)
+    }
+
+    @Test
+    fun concurrentExplicitDispatchResolution_hasNoSharedCurrentBackendSelector() = runTest {
+        val store = MemoryNamespacedCredentialStore(
+            mapOf(
+                KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 7),
+                KugouSessionNamespace.LITE to credential(KugouSessionNamespace.LITE, version = 3),
+            ),
+        )
+        val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        advanceUntilIdle()
+        val resolver = KugouAuthenticatedDispatchResolver(
+            KugouRuntimeSessionRegistry(
+                KugouRuntimeSessionScope.fromRuntime(standardRuntime),
+                KugouRuntimeSessionScope.fromRuntime(liteRuntime),
+            ),
+        )
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val standard = pool.submit<KugouAuthenticatedDispatchBinding> {
+                start.await()
+                (resolver.resolve(KugouBackend.STANDARD) as KugouAuthenticatedDispatchResolution.Ready).binding
+            }
+            val lite = pool.submit<KugouAuthenticatedDispatchBinding> {
+                start.await()
+                (resolver.resolve(KugouBackend.LITE) as KugouAuthenticatedDispatchResolution.Ready).binding
+            }
+            start.countDown()
+
+            val standardBinding = standard.get(3, TimeUnit.SECONDS)
+            val liteBinding = lite.get(3, TimeUnit.SECONDS)
+            assertEquals(KugouBackend.STANDARD, standardBinding.backend)
+            assertEquals(KugouBackend.LITE, liteBinding.backend)
+            assertEquals(KugouSessionNamespace.STANDARD, standardBinding.context.sessionNamespace)
+            assertEquals(KugouSessionNamespace.LITE, liteBinding.context.sessionNamespace)
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     private fun controller(

@@ -190,6 +190,7 @@ class KugouAuthGatewayTest {
 
         val accepted = executor.execute(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = purpose,
                 endpoint = "https://kugouvip.kugou.com/v1/get_union_vip",
                 method = "POST",
@@ -198,6 +199,7 @@ class KugouAuthGatewayTest {
         )
         val rejected = executor.execute(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = AuthenticatedRequestPurpose("unknown-purpose"),
                 endpoint = "https://example.invalid/",
             ),
@@ -241,9 +243,9 @@ class KugouAuthGatewayTest {
         val lock = Any()
         val coordinator = AuthenticatedDispatchCoordinator(lock, authority)
         val generation = authority.advance()
-        val logical = AuthenticatedRequest(purpose, "https://example.invalid/offline")
+        val logical = AuthenticatedRequest(backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD, purpose = purpose, endpoint = "https://example.invalid/offline")
 
-        val current = executor.executeBound(logical, coordinator.binding(generation))
+        val current = executor.executeBound(logical, coordinator.binding(generation, com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD))
         assertEquals(200, current.statusCode)
         assertEquals("AB", current.body)
         assertEquals(1, networkStarts)
@@ -253,7 +255,7 @@ class KugouAuthGatewayTest {
             coordinator.detachSupersededLocked()
         }
         coordinator.cancelDetached()
-        val stale = executor.executeBound(logical, coordinator.binding(generation))
+        val stale = executor.executeBound(logical, coordinator.binding(generation, com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD))
         assertEquals(AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS, stale.statusCode)
         assertEquals(1, networkStarts)
     }

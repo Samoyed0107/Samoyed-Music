@@ -228,6 +228,7 @@ class KugouCloudReadAuthenticatedPolicyTest {
 
         val rejected = executor.execute(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = AuthenticatedRequestPurpose("account-read"),
                 endpoint = "https://mcloudservice.kugou.com/v1/get_list",
                 method = "POST",
@@ -369,6 +370,7 @@ class KugouCloudReadAuthenticatedPolicyTest {
         query: Map<String, String> = emptyMap(),
         body: String = """{"page":2,"pagesize":30,"getkmr":1}""",
     ): AuthenticatedRequest = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = AuthenticatedRequestPurpose("cloud-read"),
         endpoint = endpoint,
         method = method,

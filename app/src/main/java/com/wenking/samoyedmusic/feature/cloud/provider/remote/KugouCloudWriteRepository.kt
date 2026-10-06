@@ -4,6 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_DELETE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_DELETE_URL
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
@@ -122,6 +123,7 @@ internal class KugouCloudWriteRepository(
             add("data", JsonArray().apply { add(row) })
         }
         return AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
             purpose = CLOUD_WRITE_DELETE_PURPOSE,
             endpoint = CLOUD_WRITE_DELETE_URL,
             method = "POST",

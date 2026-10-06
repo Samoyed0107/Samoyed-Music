@@ -303,6 +303,7 @@ class ProductionAuthDurableSessionLifecycleTest {
     )
 
     private fun testRequest() = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = AuthenticatedRequestPurpose("test"),
         endpoint = "/test",
     )

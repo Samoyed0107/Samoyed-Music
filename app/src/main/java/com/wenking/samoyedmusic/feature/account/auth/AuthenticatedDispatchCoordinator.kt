@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+
 /** Opaque transport cancellation authority. It intentionally exposes no request metadata. */
 internal fun interface AuthenticatedDispatchCancellation {
     fun cancel()
@@ -14,8 +16,16 @@ internal class AuthenticatedDispatchCoordinator(
     private val active = mutableMapOf<Long, Lease>()
     private val detached = mutableListOf<Lease>()
 
-    fun binding(generation: SessionGeneration): AuthenticatedDispatchAdmission =
-        AuthenticatedDispatchAdmission(this, generation)
+    fun binding(
+        generation: SessionGeneration,
+        backend: KugouBackend,
+    ): AuthenticatedDispatchAdmission {
+        val namespace = KugouSessionNamespace.fromBackend(backend)
+        require(namespace == generations.namespace) {
+            "Authenticated dispatch backend must match the coordinator session namespace."
+        }
+        return AuthenticatedDispatchAdmission(this, generation, backend, namespace)
+    }
 
     /** Called only while the controller holds transitionLock, after advancing generation. */
     fun detachSupersededLocked() {
@@ -41,12 +51,18 @@ internal class AuthenticatedDispatchCoordinator(
 
     fun admit(
         generation: SessionGeneration,
+        backend: KugouBackend,
+        sessionNamespace: KugouSessionNamespace,
         cancellation: AuthenticatedDispatchCancellation,
         claim: (Lease) -> Boolean,
         start: (Lease) -> Unit,
     ): Lease? = synchronized(transitionLock) {
+        if (KugouSessionNamespace.fromBackend(backend) != sessionNamespace) return@synchronized null
+        if (sessionNamespace != generations.namespace || generation.namespace != sessionNamespace) {
+            return@synchronized null
+        }
         if (!generations.isCurrent(generation)) return@synchronized null
-        val lease = Lease(++nextIdentity, generation, cancellation)
+        val lease = Lease(++nextIdentity, generation, backend, sessionNamespace, cancellation)
         if (!claim(lease)) return@synchronized null
         active[lease.identity] = lease
         try {
@@ -69,6 +85,8 @@ internal class AuthenticatedDispatchCoordinator(
     internal inner class Lease(
         val identity: Long,
         val generation: SessionGeneration,
+        val backend: KugouBackend,
+        val sessionNamespace: KugouSessionNamespace,
         private val cancellation: AuthenticatedDispatchCancellation,
     ) {
         private val cancellationClaimed = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -82,12 +100,15 @@ internal class AuthenticatedDispatchCoordinator(
 internal class AuthenticatedDispatchAdmission internal constructor(
     private val coordinator: AuthenticatedDispatchCoordinator,
     private val generation: SessionGeneration,
+    val backend: KugouBackend,
+    val sessionNamespace: KugouSessionNamespace,
 ) {
     fun admit(
         cancellation: AuthenticatedDispatchCancellation,
         claim: (AuthenticatedDispatchCoordinator.Lease) -> Boolean,
         start: (AuthenticatedDispatchCoordinator.Lease) -> Unit,
-    ): AuthenticatedDispatchCoordinator.Lease? = coordinator.admit(generation, cancellation, claim, start)
+    ): AuthenticatedDispatchCoordinator.Lease? =
+        coordinator.admit(generation, backend, sessionNamespace, cancellation, claim, start)
 
     fun release(lease: AuthenticatedDispatchCoordinator.Lease) = coordinator.release(lease)
 }

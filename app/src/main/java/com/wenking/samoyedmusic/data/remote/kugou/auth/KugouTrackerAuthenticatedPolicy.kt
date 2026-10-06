@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.data.remote.kugou.auth
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_SOURCE_CLIENT_VERSION
@@ -47,6 +48,7 @@ private const val KUGOU_TRACKER_AUTH_CLIENT_VERSION = "11561"
 private const val KUGOU_TRACKER_MODULE_ID = "51"
 
 internal fun kugouTrackerUserVerifyRequest(): AuthenticatedRequest = AuthenticatedRequest(
+    backend = KugouBackend.STANDARD,
     purpose = KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE,
     endpoint = KUGOU_TRACKER_USER_VERIFY_ENDPOINT,
 )
@@ -56,6 +58,7 @@ internal fun kugouTrackerAuthorizationRequest(
     fileHash: String,
     userAuthorization: String,
 ): AuthenticatedRequest = AuthenticatedRequest(
+    backend = KugouBackend.STANDARD,
     purpose = KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE,
     endpoint = KUGOU_TRACKER_AUTHORIZATION_ENDPOINT,
     query = linkedMapOf(
@@ -82,6 +85,7 @@ internal fun kugouAuthenticatedTrackerRequest(
             ?: throw IllegalArgumentException("Unknown audio quality is not an authenticated tracker tier.")
     }
     return AuthenticatedRequest(
+        backend = KugouBackend.STANDARD,
         purpose = KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE,
         endpoint = KUGOU_TRACKER_SOURCE_ENDPOINT,
         method = "GET",

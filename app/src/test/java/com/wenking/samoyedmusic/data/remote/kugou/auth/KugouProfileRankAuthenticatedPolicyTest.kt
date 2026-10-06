@@ -226,6 +226,7 @@ class KugouProfileRankAuthenticatedPolicyTest {
         query: Map<String, String> = emptyMap(),
         body: String? = null,
     ) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = AuthenticatedRequestPurpose("profile-read"),
         endpoint = endpoint,
         method = method,
@@ -240,6 +241,7 @@ class KugouProfileRankAuthenticatedPolicyTest {
         method: String = "POST",
         body: String? = null,
     ) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = AuthenticatedRequestPurpose("listening-rank-read"),
         endpoint = endpoint,
         method = method,

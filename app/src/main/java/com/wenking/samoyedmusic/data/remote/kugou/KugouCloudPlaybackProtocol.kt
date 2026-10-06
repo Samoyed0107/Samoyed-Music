@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.data.remote.kugou
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
@@ -20,6 +21,7 @@ internal fun signCloudKey(providerHash: String): String = MessageDigest.getInsta
     .joinToString("") { "%02x".format(it) }
 
 internal fun cloudPlaybackRequest(ref: CloudPlaybackSourceRef): AuthenticatedRequest = AuthenticatedRequest(
+    backend = KugouBackend.STANDARD,
     purpose = CLOUD_SOURCE_RESOLVE_PURPOSE,
     endpoint = CLOUD_SOURCE_RESOLVE_URL,
     query = linkedMapOf(

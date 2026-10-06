@@ -165,6 +165,7 @@ class KugouAccountDeleteListAuthenticatedPolicyTest {
         query: Map<String, String> = emptyMap(),
         body: String = DELETE_BODY,
     ) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = ACCOUNT_WRITE_DELETE_LIST_PURPOSE,
         endpoint = endpoint,
         method = method,

@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.account.library.remote
 
 import com.google.gson.Gson
 import com.google.gson.JsonObject
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 
@@ -13,6 +14,7 @@ internal class KugouAccountReadRequestFactory(
     fun playlists(page: Int, pageSize: Int): AuthenticatedRequest {
         requireRootPage(page, pageSize)
         return AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
             purpose = ACCOUNT_READ_PURPOSE,
             endpoint = "/cloudlist.service/v8/get_all_list",
             method = "POST",
@@ -40,6 +42,7 @@ internal class KugouAccountReadRequestFactory(
         }
         requireMembershipPage(page, pageSize)
         return AuthenticatedRequest(
+            backend = KugouBackend.STANDARD,
             purpose = ACCOUNT_READ_PURPOSE,
             endpoint = "/cloudlist.service/v5/get_list_all_file",
             method = "POST",

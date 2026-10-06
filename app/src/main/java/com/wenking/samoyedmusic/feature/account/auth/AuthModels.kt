@@ -234,6 +234,7 @@ value class AuthenticatedRequestPurpose(val value: String) {
 }
 
 data class AuthenticatedRequest(
+    val backend: KugouBackend,
     val purpose: AuthenticatedRequestPurpose,
     val endpoint: String,
     val method: String = "GET",
@@ -250,6 +251,12 @@ data class AuthenticatedResponse(
 )
 
 const val AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS = 409
+const val AUTHENTICATED_RESPONSE_AUTHORITY_MISMATCH_STATUS = 409
+
+internal fun authenticatedAuthorityMismatchResponse(): AuthenticatedResponse = AuthenticatedResponse(
+    statusCode = AUTHENTICATED_RESPONSE_AUTHORITY_MISMATCH_STATUS,
+    body = "Authenticated request backend does not match session authority.",
+)
 
 data class AuthenticatedRequestContext(
     val accountIdentity: AccountIdentity,

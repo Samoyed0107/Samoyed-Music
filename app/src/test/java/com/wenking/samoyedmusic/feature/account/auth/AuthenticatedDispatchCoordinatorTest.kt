@@ -29,6 +29,7 @@ import kotlin.reflect.KClass
 
 class AuthenticatedDispatchCoordinatorTest {
     private val request = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = AuthenticatedRequestPurpose("offline-dispatch-test"),
         endpoint = "https://example.invalid/offline",
     )
@@ -73,7 +74,7 @@ class AuthenticatedDispatchCoordinatorTest {
         val result = async(Dispatchers.Default) {
             transport.executeAuthenticated(
                 Request.Builder().url("https://example.invalid/pre-admission-cancel").build(),
-                coordinator.binding(generations.current()),
+                coordinator.binding(generations.current(), com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD),
             )
         }
         assertTrue(callPrepared.await(3, TimeUnit.SECONDS))

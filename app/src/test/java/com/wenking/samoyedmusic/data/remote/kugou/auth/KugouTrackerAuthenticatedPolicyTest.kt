@@ -104,6 +104,7 @@ class KugouTrackerAuthenticatedPolicyTest {
         val error = assertThrows(UnacceptedAuthProviderWireException::class.java) {
             policy.prepare(
                 AuthenticatedRequest(
+                    backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                     purpose = KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE,
                     endpoint = "https://tracker.kugou.com/v5/url",
                     query = logical.query,

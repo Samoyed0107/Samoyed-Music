@@ -67,6 +67,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         val policy = KugouCloudWriteUploadAuthPolicy(clockSeconds = { 1_700_000_000L })
         val prepared = policy.prepare(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = CLOUD_WRITE_UPLOAD_AUTH_PURPOSE,
                 endpoint = CLOUD_WRITE_UPLOAD_AUTH_URL,
                 method = "GET",
@@ -244,6 +245,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         )
         val prepared = policy.prepare(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = CLOUD_WRITE_ADD_FILES_PURPOSE,
                 endpoint = CLOUD_WRITE_ADD_FILES_URL,
                 method = "POST",
@@ -277,6 +279,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         val policy = KugouCloudWriteDeletePolicy(cloudWireFactory = deterministicCloudWireFactory())
         val prepared = policy.prepare(
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = CLOUD_WRITE_DELETE_PURPOSE,
                 endpoint = CLOUD_WRITE_DELETE_URL,
                 method = "POST",
@@ -300,6 +303,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertRejected(
             policy,
             AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = CLOUD_WRITE_DELETE_PURPOSE,
                 endpoint = CLOUD_WRITE_DELETE_URL,
                 method = "POST",
@@ -314,6 +318,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     )
 
     private fun uploadAuthLogical(query: Map<String, String> = mapOf("filename" to FILE_MD5)) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_AUTH_PURPOSE,
         endpoint = CLOUD_WRITE_UPLOAD_AUTH_URL,
         method = "GET",
@@ -321,6 +326,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     )
 
     private fun initiateLogical() = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE,
         endpoint = CLOUD_WRITE_UPLOAD_INITIATE_URL,
         method = "POST",
@@ -338,6 +344,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         externalHost: String = "upload.example.com:443",
         bytes: ByteArray,
     ) = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_PART_PURPOSE,
         endpoint = endpoint,
         method = "POST",
@@ -352,6 +359,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     )
 
     private fun completeLogical() = AuthenticatedRequest(
+        backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE,
         endpoint = CLOUD_WRITE_UPLOAD_COMPLETE_LOGICAL_ENDPOINT,
         method = "POST",
