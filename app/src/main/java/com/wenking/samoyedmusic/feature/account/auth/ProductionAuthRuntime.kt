@@ -43,6 +43,12 @@ class ProductionAuthRuntime internal constructor(
     private val scope: CoroutineScope,
     private val publicationProbe: AuthRuntimePublicationProbe = AuthRuntimePublicationProbe.None,
 ) {
+    val sessionNamespace: KugouSessionNamespace
+        get() = controller.sessionNamespace
+
+    internal val generationAuthority: SessionGenerationAuthority
+        get() = controller.generationAuthority
+
     private val initialSnapshot = controller.initialRuntimeSnapshot()
     private val publicationLock = Any()
     private var lastPublishedSnapshot = initialSnapshot
@@ -102,7 +108,9 @@ class ProductionAuthRuntime internal constructor(
 
     fun isCurrent(context: AuthenticatedRequestContext): Boolean {
         val current = authenticatedRequestContext ?: return false
-        return current.accountIdentity == context.accountIdentity &&
+        return context.sessionNamespace == sessionNamespace &&
+            current.sessionNamespace == sessionNamespace &&
+            current.accountIdentity == context.accountIdentity &&
             current.sessionGeneration == context.sessionGeneration
     }
 
@@ -178,6 +186,7 @@ class ProductionAuthRuntime internal constructor(
                 credentialStore = credentialStore,
                 gateway = gateway,
                 secureSessionValidator = KugouStandardSecureSessionValidator(gateway),
+                generationAuthority = SessionGenerationAuthority(namespace = KugouSessionNamespace.STANDARD),
             )
             return ProductionAuthRuntime(
                 controller = controller,

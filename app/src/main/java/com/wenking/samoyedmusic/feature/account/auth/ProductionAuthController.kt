@@ -19,13 +19,15 @@ internal data class AuthSessionDiagnosticMetadata(
 
 class ProductionAuthController internal constructor(
     private val installIdentityOwner: InstallDeviceIdentityOwner,
-    private val credentialStore: AccountCredentialStore,
+    credentialStore: AccountCredentialStore,
     private val gateway: AuthProviderGateway,
     private val secureSessionValidator: SecureSessionValidator = SecureSessionValidator.Unavailable,
-    private val generationAuthority: SessionGenerationAuthority = SessionGenerationAuthority(),
+    internal val generationAuthority: SessionGenerationAuthority = SessionGenerationAuthority(),
     internal val commitProbe: AuthCommitProbe = AuthCommitProbe.None,
     internal val invalidationProbe: (AuthInvalidationStage) -> Unit = {},
 ) {
+    val sessionNamespace: KugouSessionNamespace = generationAuthority.namespace
+    private val credentialStore: AccountCredentialStore = credentialStore.boundTo(sessionNamespace)
     private val transitionLock = Any()
     private val dispatchCoordinator = AuthenticatedDispatchCoordinator(transitionLock, generationAuthority)
     private var transitionRevision: Long = 0L
@@ -353,7 +355,9 @@ class ProductionAuthController internal constructor(
     ): ProviderSessionInvalidationResult = withTransition {
         fun matchesCurrent(): Boolean {
             val current = (state as? ProductionAuthState.LoggedIn)?.context ?: return false
-            return current.accountIdentity == expected.accountIdentity &&
+            return expected.sessionNamespace == sessionNamespace &&
+                current.sessionNamespace == sessionNamespace &&
+                current.accountIdentity == expected.accountIdentity &&
                 current.sessionGeneration == expected.sessionGeneration &&
                 generationAuthority.isCurrent(expected.sessionGeneration) &&
                 credentialStore.load()?.accountIdentity == expected.accountIdentity
@@ -444,6 +448,7 @@ class ProductionAuthController internal constructor(
                 provider = credential.accountIdentity.provider,
                 deviceContext = device.authenticatedDeviceContext(),
                 executor = generationGuardedExecutor,
+                sessionNamespace = sessionNamespace,
             ),
         )
     }

@@ -180,16 +180,39 @@ interface NamespacedAccountCredentialStore : AccountCredentialStore {
 }
 
 @JvmInline
-value class SessionGeneration(val value: Long)
+value class RuntimeSessionIncarnation internal constructor(val value: Long) {
+    companion object {
+        val LEGACY = RuntimeSessionIncarnation(0L)
+        private val next = AtomicLong(0L)
 
-class SessionGenerationAuthority(initialValue: Long = 0L) {
+        internal fun fresh(): RuntimeSessionIncarnation =
+            RuntimeSessionIncarnation(next.incrementAndGet())
+    }
+}
+
+data class SessionGeneration(
+    val value: Long,
+    val namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
+    val runtimeIncarnation: RuntimeSessionIncarnation = RuntimeSessionIncarnation.LEGACY,
+)
+
+class SessionGenerationAuthority(
+    initialValue: Long = 0L,
+    val namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
+    val runtimeIncarnation: RuntimeSessionIncarnation = RuntimeSessionIncarnation.fresh(),
+) {
     private val generation = AtomicLong(initialValue)
 
-    fun current(): SessionGeneration = SessionGeneration(generation.get())
+    fun current(): SessionGeneration =
+        SessionGeneration(generation.get(), namespace, runtimeIncarnation)
 
-    fun advance(): SessionGeneration = SessionGeneration(generation.incrementAndGet())
+    fun advance(): SessionGeneration =
+        SessionGeneration(generation.incrementAndGet(), namespace, runtimeIncarnation)
 
-    fun isCurrent(candidate: SessionGeneration): Boolean = candidate.value == generation.get()
+    fun isCurrent(candidate: SessionGeneration): Boolean =
+        candidate.namespace == namespace &&
+            candidate.runtimeIncarnation == runtimeIncarnation &&
+            candidate.value == generation.get()
 }
 
 data class AuthenticatedDeviceContext(
@@ -234,6 +257,7 @@ data class AuthenticatedRequestContext(
     val provider: AccountProvider,
     val deviceContext: AuthenticatedDeviceContext,
     val executor: AuthenticatedRequestExecutor,
+    val sessionNamespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
 )
 
 sealed interface AuthFailure {
