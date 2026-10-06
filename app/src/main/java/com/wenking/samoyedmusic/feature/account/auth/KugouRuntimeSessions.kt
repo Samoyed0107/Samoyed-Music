@@ -148,7 +148,8 @@ internal class KugouAuthenticatedDispatchBinding internal constructor(
             return authenticatedAuthorityMismatchResponse()
         }
         if (!runtime.isCurrent(context)) return staleAuthenticatedDispatchResponse()
-        val response = context.executor.execute(request)
+        val lower = (context.executor as? KugouAuthenticatedContextExecutor)?.boundExecutor ?: context.executor
+        val response = lower.execute(request)
         return if (runtime.isCurrent(context)) response else staleAuthenticatedDispatchResponse()
     }
 
@@ -187,6 +188,9 @@ internal class KugouAuthenticatedDispatchResolver(
         val scope = registry.scope(namespace)
         val runtime = scope.authRuntime
             ?: return KugouAuthenticatedDispatchResolution.SessionUnavailable(backend, namespace)
+        if (expectedContext != null && !runtime.isCurrent(expectedContext)) {
+            return KugouAuthenticatedDispatchResolution.StaleContext(backend, namespace)
+        }
         val current = scope.authenticatedRequestContext
             ?: return KugouAuthenticatedDispatchResolution.SessionUnavailable(backend, namespace)
         if (
@@ -200,9 +204,6 @@ internal class KugouAuthenticatedDispatchResolver(
             )
         }
 
-        if (expectedContext != null && !runtime.isCurrent(expectedContext)) {
-            return KugouAuthenticatedDispatchResolution.StaleContext(backend, namespace)
-        }
         if (!scope.generationAuthority.isCurrent(current.sessionGeneration) || !runtime.isCurrent(current)) {
             return KugouAuthenticatedDispatchResolution.StaleContext(backend, namespace)
         }
@@ -227,3 +228,21 @@ private fun staleAuthenticatedDispatchResponse(): AuthenticatedResponse = Authen
     statusCode = AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
     body = "Authenticated session generation is stale.",
 )
+
+/** Upper dispatch layer; the captured controller executor is already generation/coordinator bound. */
+internal class KugouAuthenticatedContextExecutor(
+    private val resolver: () -> KugouAuthenticatedDispatchResolver,
+    private val expectedContext: AuthenticatedRequestContext,
+) : AuthenticatedRequestExecutor {
+    val boundExecutor: AuthenticatedRequestExecutor = expectedContext.executor
+
+    override suspend fun execute(request: AuthenticatedRequest): AuthenticatedResponse =
+        when (val resolution = resolver().resolve(request, expectedContext)) {
+            is KugouAuthenticatedDispatchResolution.Ready -> resolution.binding.execute(request)
+            is KugouAuthenticatedDispatchResolution.NamespaceMismatch -> authenticatedAuthorityMismatchResponse()
+            is KugouAuthenticatedDispatchResolution.StaleContext -> staleAuthenticatedDispatchResponse()
+            is KugouAuthenticatedDispatchResolution.SessionUnavailable -> AuthenticatedResponse(
+                501, "Authenticated session is unavailable for ${resolution.backend}.",
+            )
+        }
+}

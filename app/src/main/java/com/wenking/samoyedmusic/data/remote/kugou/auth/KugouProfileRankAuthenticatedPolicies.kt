@@ -31,8 +31,8 @@ private val LISTENING_RANK_JSON_MEDIA_TYPE = "application/json; charset=utf-8".t
 internal class KugouProfileReadAuthenticatedPolicy(
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val previousVisitSeconds: (AccountIdentity) -> Long? = { null },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -85,8 +85,8 @@ internal class KugouProfileReadAuthenticatedPolicy(
 
 internal class KugouListeningRankReadAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,

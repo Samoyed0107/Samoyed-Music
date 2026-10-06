@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -33,6 +34,46 @@ class AuthenticatedDispatchCoordinatorTest {
         purpose = AuthenticatedRequestPurpose("offline-dispatch-test"),
         endpoint = "https://example.invalid/offline",
     )
+
+    @Test
+    fun concurrentBindings_executeThroughOwnCoordinators_andInvalidateOnlyCapturedRuntime() = kotlinx.coroutines.test.runTest {
+        val standardCalls = RecordingCallFactory()
+        val liteCalls = RecordingCallFactory()
+        val standardFixture = fixture(standardCalls, KugouSessionNamespace.STANDARD, {})
+        val liteFixture = fixture(liteCalls, KugouSessionNamespace.LITE, {})
+        lateinit var registry: KugouRuntimeSessionRegistry
+        val standardRuntime = ProductionAuthRuntime(standardFixture.controller, this, dispatchRegistryFactory = { registry })
+        val liteRuntime = ProductionAuthRuntime(liteFixture.controller, this, dispatchRegistryFactory = { registry })
+        registry = KugouRuntimeSessionRegistry(KugouRuntimeSessionScope.fromRuntime(standardRuntime), KugouRuntimeSessionScope.fromRuntime(liteRuntime))
+        advanceUntilIdle()
+        val resolver = standardRuntime.dispatchResolver
+        val standard = (resolver.resolve(com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD) as KugouAuthenticatedDispatchResolution.Ready).binding
+        val lite = (resolver.resolve(com.wenking.samoyedmusic.core.remote.KugouBackend.LITE) as KugouAuthenticatedDispatchResolution.Ready).binding
+        val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
+        val liteGeneration = lite.context.sessionGeneration
+        val standardRequest = request.copy(endpoint = "https://example.invalid/standard")
+        val liteRequest = request.copy(backend = com.wenking.samoyedmusic.core.remote.KugouBackend.LITE, endpoint = "https://example.invalid/lite")
+        val standardWork = async(Dispatchers.Default) { standardContext.executor.execute(standardRequest) }
+        val liteWork = async(Dispatchers.Default) { lite.execute(liteRequest) }
+        awaitCalls(standardCalls, 1)
+        awaitCalls(liteCalls, 1)
+        assertEquals("/standard", standardCalls.calls.single().request().url.encodedPath)
+        assertEquals("/lite", liteCalls.calls.single().request().url.encodedPath)
+        assertEquals(KugouSessionNamespace.STANDARD, standard.sessionNamespace)
+        assertEquals(KugouSessionNamespace.LITE, lite.sessionNamespace)
+        assertEquals(ProviderSessionInvalidationResult.Invalidated, lite.invalidateProviderSession(ProviderSessionInvalidation.Revoked))
+        assertEquals(1, liteCalls.calls.single().cancelCount.get())
+        assertEquals(0, standardCalls.calls.single().cancelCount.get())
+        assertTrue(standardRuntime.isCurrent(standardContext))
+        assertEquals(liteGeneration, lite.context.sessionGeneration)
+        assertTrue(liteRuntime.state.value is ProductionAuthState.ReAuthRequired)
+        liteCalls.calls.single().lateSuccess()
+        standardCalls.calls.single().lateSuccess()
+        assertEquals(AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS, withTimeout(3000) { liteWork.await() }.statusCode)
+        assertEquals(200, withTimeout(3000) { standardWork.await() }.statusCode)
+        assertEquals(ProviderSessionInvalidationResult.Stale, lite.invalidateProviderSession(ProviderSessionInvalidation.Revoked))
+        assertTrue(standardRuntime.isCurrent(standardContext))
+    }
 
     @Test
     fun transitionBeforeAdmissionRejectsWithoutEnqueue() = runBlocking {
@@ -290,15 +331,17 @@ class AuthenticatedDispatchCoordinatorTest {
 
     private fun fixture(
         calls: RecordingCallFactory,
+        namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
         probe: (AuthenticatedDispatchStage) -> Unit,
     ): Fixture {
         val transport = OkHttpKugouAuthTransport(calls, probe)
-        val gateway = DispatchGateway(transport)
-        val store = object : AccountCredentialStore {
-            private var value: AccountCredentialEnvelope? = credential("user-a", 1)
-            override fun load() = value
-            override fun replace(envelope: AccountCredentialEnvelope) { value = envelope }
-            override fun clear() { value = null }
+        val gateway = DispatchGateway(transport, namespace)
+        val store = object : NamespacedAccountCredentialStore {
+            private var value: AccountCredentialEnvelope? = gateway.nextCredential
+            override fun load(namespace: KugouSessionNamespace) = value
+            override fun replace(namespace: KugouSessionNamespace, envelope: AccountCredentialEnvelope) { value = envelope }
+            override fun clear(namespace: KugouSessionNamespace) { value = null }
+            override fun snapshot(): Map<KugouSessionNamespace, AccountCredentialEnvelope> = value?.let { mapOf(namespace to it) } ?: emptyMap()
         }
         val installStore = object : InstallDeviceIdentityStore {
             private var value: InstallDeviceIdentity? = InstallDeviceIdentity(
@@ -324,6 +367,7 @@ class AuthenticatedDispatchCoordinatorTest {
             credentialStore = store,
             gateway = gateway,
             secureSessionValidator = gateway,
+            generationAuthority = SessionGenerationAuthority(namespace = namespace),
         )
         runBlocking { controller.restore() }
         return Fixture(controller, gateway)
@@ -350,8 +394,9 @@ class AuthenticatedDispatchCoordinatorTest {
         }
     }
 
-    private class DispatchGateway(private val transport: OkHttpKugouAuthTransport) : AuthProviderGateway, SecureSessionValidator {
-        var nextCredential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "user-a"), "offline-token-1", credentialVersion = 1)
+    private class DispatchGateway(private val transport: OkHttpKugouAuthTransport, namespace: KugouSessionNamespace) : AuthProviderGateway, SecureSessionValidator {
+        var nextCredential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "user-a"), "offline-token-1",
+            protocolProfile = if (namespace == KugouSessionNamespace.STANDARD) "kugou-standard-android" else "synthetic-lite-test-profile", credentialVersion = 1)
         override val isConfiguredByEvidence = true
         override suspend fun validate(credential: AccountCredentialEnvelope, device: InstallDeviceIdentity) =
             AuthGatewayResult.Success(credential)

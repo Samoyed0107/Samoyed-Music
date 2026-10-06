@@ -19,6 +19,42 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class KugouRuntimeSessionScopingTest {
     @Test
+    fun publishedExecutor_requiresSharedRegistryAuthority_beforeEnteringCapturedLowerExecutor() = runTest {
+        val gateway = TestGateway()
+        val c = controller(KugouSessionNamespace.STANDARD,
+            MemoryNamespacedCredentialStore(mapOf(KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 1))), gateway)
+        val registry = KugouRuntimeSessionRegistry(
+            KugouRuntimeSessionScope.loggedOut(KugouSessionNamespace.STANDARD),
+            KugouRuntimeSessionScope.loggedOut(KugouSessionNamespace.LITE),
+        )
+        val runtime = ProductionAuthRuntime(c, this, dispatchRegistryFactory = { registry })
+        advanceUntilIdle()
+        val published = requireNotNull(runtime.authenticatedRequestContext)
+        val request = AuthenticatedRequest(KugouBackend.STANDARD, AuthenticatedRequestPurpose("offline"), "/offline")
+        assertEquals(200, (c.state as ProductionAuthState.LoggedIn).context.executor.execute(request).statusCode)
+        assertEquals(1, gateway.executionCount)
+        assertEquals(501, published.executor.execute(request).statusCode)
+        assertEquals(1, gateway.executionCount)
+        assertTrue(runtime.isCurrent(published))
+    }
+
+    @Test
+    fun productionComposition_ownsSharedResolver_andPublishesDispatchFacingExecutor() = runTest {
+        val c = controller(KugouSessionNamespace.STANDARD,
+            MemoryNamespacedCredentialStore(mapOf(KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 1))), TestGateway())
+        val runtime = ProductionAuthRuntime(c, this)
+        advanceUntilIdle()
+        val context = requireNotNull(runtime.authenticatedRequestContext)
+        val lower = (c.state as ProductionAuthState.LoggedIn).context
+        assertNotSame("Published executor must cross shared 3D seam", lower.executor, context.executor)
+        assertSame(runtime.dispatchResolver, runtime.dispatchResolver)
+        assertEquals(200, context.executor.execute(AuthenticatedRequest(KugouBackend.STANDARD, AuthenticatedRequestPurpose("offline"), "/offline")).statusCode)
+        assertEquals(KugouAuthenticatedDispatchResolution.SessionUnavailable(KugouBackend.LITE, KugouSessionNamespace.LITE),
+            runtime.dispatchResolver.resolve(KugouBackend.LITE))
+        assertTrue(runtime.isCurrent(context))
+    }
+
+    @Test
     fun generationAuthorities_areNamespaceQualifiedAndRejectCrossNamespaceTokens() {
         val standard = SessionGenerationAuthority(namespace = KugouSessionNamespace.STANDARD)
         val lite = SessionGenerationAuthority(namespace = KugouSessionNamespace.LITE)
@@ -314,6 +350,7 @@ class KugouRuntimeSessionScopingTest {
         val liteRuntime = ProductionAuthRuntime(
             controller(KugouSessionNamespace.LITE, store, TestGateway()),
             this,
+            dispatchRegistryFactory = ::syntheticLiteRegistry,
         )
         advanceUntilIdle()
         val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
@@ -370,6 +407,7 @@ class KugouRuntimeSessionScopingTest {
         val liteRuntime = ProductionAuthRuntime(
             controller(KugouSessionNamespace.LITE, store, TestGateway()),
             this,
+            dispatchRegistryFactory = ::syntheticLiteRegistry,
         )
         advanceUntilIdle()
         val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
@@ -410,7 +448,7 @@ class KugouRuntimeSessionScopingTest {
             ),
         )
         val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
-        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this, dispatchRegistryFactory = ::syntheticLiteRegistry)
         advanceUntilIdle()
         val resolver = KugouAuthenticatedDispatchResolver(
             KugouRuntimeSessionRegistry(
@@ -460,7 +498,7 @@ class KugouRuntimeSessionScopingTest {
             ),
         )
         val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
-        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this, dispatchRegistryFactory = ::syntheticLiteRegistry)
         advanceUntilIdle()
         val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
         val liteContext = requireNotNull(liteRuntime.authenticatedRequestContext)
@@ -496,7 +534,7 @@ class KugouRuntimeSessionScopingTest {
             ),
         )
         val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
-        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this, dispatchRegistryFactory = ::syntheticLiteRegistry)
         advanceUntilIdle()
         val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
         val liteContext = requireNotNull(liteRuntime.authenticatedRequestContext)
@@ -586,7 +624,7 @@ class KugouRuntimeSessionScopingTest {
             ),
         )
         val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
-        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this, dispatchRegistryFactory = ::syntheticLiteRegistry)
         advanceUntilIdle()
         val standardContext = requireNotNull(standardRuntime.authenticatedRequestContext)
         val resolver = KugouAuthenticatedDispatchResolver(
@@ -620,7 +658,7 @@ class KugouRuntimeSessionScopingTest {
             ),
         )
         val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
-        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this, dispatchRegistryFactory = ::syntheticLiteRegistry)
         advanceUntilIdle()
         val resolver = KugouAuthenticatedDispatchResolver(
             KugouRuntimeSessionRegistry(
@@ -655,7 +693,7 @@ class KugouRuntimeSessionScopingTest {
             ),
         )
         val standardRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, TestGateway()), this)
-        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this)
+        val liteRuntime = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, TestGateway()), this, dispatchRegistryFactory = ::syntheticLiteRegistry)
         advanceUntilIdle()
         val resolver = KugouAuthenticatedDispatchResolver(
             KugouRuntimeSessionRegistry(
@@ -686,6 +724,11 @@ class KugouRuntimeSessionScopingTest {
             pool.shutdownNow()
         }
     }
+
+    private fun syntheticLiteRegistry(runtime: ProductionAuthRuntime) = KugouRuntimeSessionRegistry(
+        KugouRuntimeSessionScope.loggedOut(KugouSessionNamespace.STANDARD),
+        KugouRuntimeSessionScope.fromRuntime(runtime),
+    )
 
     private fun controller(
         namespace: KugouSessionNamespace,
@@ -763,6 +806,8 @@ class KugouRuntimeSessionScopingTest {
         private val validationFailure: AuthFailure? = null,
     ) : AuthProviderGateway, SecureSessionValidator {
         override val isConfiguredByEvidence: Boolean = true
+        var executionCount: Int = 0
+            private set
 
         override suspend fun validate(
             credential: AccountCredentialEnvelope,
@@ -801,6 +846,7 @@ class KugouRuntimeSessionScopingTest {
             credential: AccountCredentialEnvelope,
             device: InstallDeviceIdentity,
         ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor {
+            executionCount++
             AuthenticatedResponse(200, "synthetic-3r-ok")
         }
     }

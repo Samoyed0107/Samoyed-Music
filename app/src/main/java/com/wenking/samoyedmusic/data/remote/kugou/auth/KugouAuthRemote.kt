@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.data.remote.kugou.auth
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.auth.authenticatedAuthorityMismatchResponse
 import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -296,6 +298,13 @@ class KugouAuthProviderGateway(
     private val parser: KugouAuthResponseParser = KugouAuthResponseParser(crypto),
     private val authenticatedRequestPolicies: Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> = emptyMap(),
 ) : AuthProviderGateway {
+    // Raw execution is the pre-publication Standard validation boundary, not a backend router.
+    private val authBackend = KugouBackend.STANDARD
+    private val credentialProfile = AuthPlatformProfile.repositoryStandardEvidenceBacked().id
+    private val policiesByAuthority = authenticatedRequestPolicies.mapKeys { (purpose, policy) ->
+        policy.backend to purpose
+    }
+
     override suspend fun registerDevice(
         device: InstallDeviceIdentity,
         credential: AccountCredentialEnvelope?,
@@ -381,11 +390,23 @@ class KugouAuthProviderGateway(
         device: InstallDeviceIdentity,
         admission: AuthenticatedDispatchAdmission?,
     ): AuthenticatedResponse {
-        val policy = authenticatedRequestPolicies[request.purpose]
+        if (
+            request.backend != authBackend || requestFactory.profile.kugouBackend != authBackend ||
+            requestFactory.profile.id != credentialProfile || credential.protocolProfile != credentialProfile ||
+            credential.accountIdentity.provider != AccountProvider.KUGOU
+        ) return authenticatedAuthorityMismatchResponse()
+        if (admission != null) {
+            if (!admission.matchesBackend(request.backend)) return authenticatedAuthorityMismatchResponse()
+            if (!admission.isCurrent()) return AuthenticatedResponse(
+                AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS, "Authenticated session generation is stale.",
+            )
+        }
+        val policy = policiesByAuthority[request.backend to request.purpose]
             ?: return AuthenticatedResponse(
                 statusCode = 501,
                 body = "No accepted authenticated request policy is configured for ${request.purpose.value}.",
             )
+        if (request.backend != policy.backend) return authenticatedAuthorityMismatchResponse()
         val prepared = try {
             policy.prepare(request, credential, device)
         } catch (error: UnacceptedAuthProviderWireException) {
@@ -615,7 +636,31 @@ data class KugouPreparedAuthenticatedRequest(
 )
 
 fun interface KugouAuthenticatedRequestPolicy {
+    val backend: KugouBackend get() = KugouBackend.STANDARD
+
     fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest
+}
+
+/** Standard-only policy authority, checked before any endpoint proof or wire preparation. */
+internal abstract class StandardKugouAuthenticatedRequestPolicy : KugouAuthenticatedRequestPolicy {
+    final override val backend: KugouBackend = KugouBackend.STANDARD
+
+    final override fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest {
+        if (request.backend != backend || credential.accountIdentity.provider != AccountProvider.KUGOU ||
+            credential.protocolProfile != AuthPlatformProfile.repositoryStandardEvidenceBacked().id
+        ) throw UnacceptedAuthProviderWireException("Authenticated request backend/profile contradicts Standard policy authority.")
+        return prepareStandard(request, credential, device)
+    }
+
+    protected abstract fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,

@@ -28,8 +28,8 @@ internal class KugouAccountDeleteListAuthenticatedPolicy(
     private val seedProvider: () -> String = SecureRandom().let { random ->
         { randomAccountDeleteSeed(random) }
     },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,

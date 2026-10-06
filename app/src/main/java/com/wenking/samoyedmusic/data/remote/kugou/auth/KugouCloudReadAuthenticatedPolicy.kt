@@ -56,10 +56,10 @@ internal class KugouCloudReadAuthenticatedPolicy(
     private val seedProvider: () -> String = SecureRandom().let { random ->
         { randomLowercaseLetters(random, CLOUD_AES_SEED_LENGTH) }
     },
-) : KugouAuthenticatedRequestPolicy {
+) : StandardKugouAuthenticatedRequestPolicy() {
     private val cloudWireFactory = KugouCloudEncryptedWireFactory(clockSeconds, seedProvider)
 
-    override fun prepare(
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,

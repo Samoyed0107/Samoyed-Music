@@ -49,8 +49,8 @@ internal object KugouNoAutomaticReplay
 
 internal class KugouCloudWriteUploadAuthPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -79,8 +79,8 @@ internal class KugouCloudWriteUploadAuthPolicy(
 
 internal class KugouCloudWriteUploadInitiatePolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -122,8 +122,8 @@ internal class KugouCloudWriteUploadInitiatePolicy(
 
 internal class KugouCloudWriteUploadPartPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -170,8 +170,8 @@ internal class KugouCloudWriteUploadPartPolicy(
 
 internal class KugouCloudWriteUploadCompletePolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -213,8 +213,8 @@ internal class KugouCloudWriteUploadCompletePolicy(
 
 internal class KugouCloudWriteAddFilesPolicy(
     private val cloudWireFactory: KugouCloudEncryptedWireFactory = KugouCloudEncryptedWireFactory(),
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -238,8 +238,8 @@ internal class KugouCloudWriteAddFilesPolicy(
 
 internal class KugouCloudWriteDeletePolicy(
     private val cloudWireFactory: KugouCloudEncryptedWireFactory = KugouCloudEncryptedWireFactory(),
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,

@@ -42,6 +42,102 @@ class KugouAuthGatewayTest {
     )
 
     @Test
+    fun productionPolicies_areStandardOnly_andRejectContradictoryBackendOrCredentialBeforeEndpointValidation() {
+        val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "fixture-token", credentialVersion = 1)
+        val request = com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol.logicalReadRequest()
+        for (policy in productionAuthenticatedRequestPolicies().values) {
+            assertEquals(com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD, policy.backend)
+            for ((r, c) in listOf(request.copy(backend = com.wenking.samoyedmusic.core.remote.KugouBackend.LITE) to credential,
+                request to credential.copy(protocolProfile = "contradictory-fixture-profile"))) {
+                val error = org.junit.Assert.assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(r, c, device) }
+                assertTrue(error.message.orEmpty().contains("authority"))
+            }
+        }
+    }
+
+    @Test
+    fun rawBackendMismatch_cannotLookupByPurposeOrInvokePolicyPreparation() = runTest {
+        var preparationCount = 0
+        val transport = RecordingTransport(KugouAuthHttpResponse(200, "unused"))
+        val gateway = KugouAuthProviderGateway(requests, crypto, transport,
+            authenticatedRequestPolicies = mapOf(PROFILE_READ_AUTHENTICATED_PURPOSE to KugouAuthenticatedRequestPolicy { _, _, _ ->
+                preparationCount++
+                KugouPreparedAuthenticatedRequest(Request.Builder().url("https://example.invalid/offline").build())
+            }))
+        val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "fixture-token", credentialVersion = 1)
+        val response = gateway.authenticatedExecutor(credential, device).execute(
+            com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol.logicalReadRequest().copy(backend = com.wenking.samoyedmusic.core.remote.KugouBackend.LITE))
+        assertEquals(409, response.statusCode)
+        assertEquals(0, preparationCount)
+        assertEquals(0, transport.requests.size)
+    }
+
+    @Test
+    fun rawStandardGateway_rejectsLiteRetaggedProfile_beforeTransport() = runTest {
+        val transport = RecordingTransport(KugouAuthHttpResponse(200, "unused"))
+        val gateway = KugouAuthProviderGateway(requests, crypto, transport,
+            authenticatedRequestPolicies = mapOf(PROFILE_READ_AUTHENTICATED_PURPOSE to KugouProfileReadAuthenticatedPolicy()))
+        val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "fixture-token", credentialVersion = 1)
+        val valid = com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol.logicalReadRequest()
+        val response = gateway.authenticatedExecutor(credential, device).execute(valid.copy(backend = com.wenking.samoyedmusic.core.remote.KugouBackend.LITE))
+        assertEquals(409, response.statusCode)
+        assertEquals(0, transport.requests.size)
+    }
+
+    @Test
+    fun standardPolicy_rejectsLiteRetaggedRequest_beforeProofPreparation() {
+        val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "fixture-token", credentialVersion = 1)
+        val request = com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol.logicalReadRequest()
+        org.junit.Assert.assertThrows(UnacceptedAuthProviderWireException::class.java) {
+            KugouProfileReadAuthenticatedPolicy().prepare(request.copy(backend = com.wenking.samoyedmusic.core.remote.KugouBackend.LITE), credential, device)
+        }
+    }
+
+    @Test
+    fun rawStandardGateway_rejectsContradictoryCredentialProfile_withoutTransport() = runTest {
+        val transport = RecordingTransport(KugouAuthHttpResponse(200, "unused"))
+        val gateway = KugouAuthProviderGateway(requests, crypto, transport,
+            authenticatedRequestPolicies = mapOf(PROFILE_READ_AUTHENTICATED_PURPOSE to KugouProfileReadAuthenticatedPolicy()))
+        val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "fixture-token",
+            protocolProfile = "contradictory-fixture-profile", credentialVersion = 1)
+        val response = gateway.authenticatedExecutor(credential, device).execute(com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol.logicalReadRequest())
+        assertEquals(409, response.statusCode)
+        assertEquals(0, transport.requests.size)
+    }
+
+    @Test
+    fun boundGateway_rejectsBothRequestAdmissionBackendMismatchDirections_withoutTransport() = runTest {
+        for (namespace in listOf(com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.STANDARD, com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE)) {
+            val transport = RecordingTransport(KugouAuthHttpResponse(200, "unused"))
+            val gateway = KugouAuthProviderGateway(requests, crypto, transport,
+                authenticatedRequestPolicies = mapOf(PROFILE_READ_AUTHENTICATED_PURPOSE to KugouProfileReadAuthenticatedPolicy()))
+            val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "fixture-token", credentialVersion = 1)
+            val generations = SessionGenerationAuthority(namespace = namespace)
+            val coordinator = AuthenticatedDispatchCoordinator(Any(), generations)
+            val backend = if (namespace == com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.STANDARD)
+                com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD else com.wenking.samoyedmusic.core.remote.KugouBackend.LITE
+            val opposite = if (backend == com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD)
+                com.wenking.samoyedmusic.core.remote.KugouBackend.LITE else com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD
+            val response = (gateway.authenticatedExecutor(credential, device) as DispatchAwareAuthenticatedExecutor).executeBound(
+                com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol.logicalReadRequest().copy(backend = opposite),
+                coordinator.binding(generations.current(), backend))
+            assertEquals(409, response.statusCode)
+            assertEquals(0, transport.requests.size)
+        }
+    }
+
+    @Test
+    fun prePublicationStandardValidator_reachesFakeTransport_withoutLoggedInContext() = runTest {
+        val transport = RecordingTransport(KugouAuthHttpResponse(200,
+            """{"status":1,"error_code":0,"data":{"userid":42,"nickname":"fixture"}}"""))
+        val gateway = KugouAuthProviderGateway(requests, crypto, transport,
+            authenticatedRequestPolicies = mapOf(PROFILE_READ_AUTHENTICATED_PURPOSE to KugouProfileReadAuthenticatedPolicy()))
+        val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "fixture-token", credentialVersion = 1)
+        assertTrue(KugouStandardSecureSessionValidator(gateway).validate(credential, device) is AuthGatewayResult.Success)
+        assertEquals(1, transport.requests.size)
+    }
+
+    @Test
     fun qrCreate_mapsProviderKeyAndImageWithoutPersistedTtl() = runTest {
         val gateway = gatewayWith(
             """{"status":1,"error_code":0,"data":{"qrcode":"qr-key","qrcode_img":"data:image/png;base64,AAAA"}}""",

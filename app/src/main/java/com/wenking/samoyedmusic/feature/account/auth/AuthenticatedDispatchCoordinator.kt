@@ -74,6 +74,12 @@ internal class AuthenticatedDispatchCoordinator(
         lease
     }
 
+    fun isCurrent(generation: SessionGeneration, backend: KugouBackend, namespace: KugouSessionNamespace): Boolean =
+        synchronized(transitionLock) {
+            KugouSessionNamespace.fromBackend(backend) == namespace && namespace == generations.namespace &&
+                generation.namespace == namespace && generations.isCurrent(generation)
+        }
+
     fun release(lease: Lease) {
         synchronized(transitionLock) {
             if (active[lease.identity] === lease) active.remove(lease.identity)
@@ -103,6 +109,11 @@ internal class AuthenticatedDispatchAdmission internal constructor(
     val backend: KugouBackend,
     val sessionNamespace: KugouSessionNamespace,
 ) {
+    fun matchesBackend(requestBackend: KugouBackend): Boolean =
+        requestBackend == backend && KugouSessionNamespace.fromBackend(requestBackend) == sessionNamespace
+
+    fun isCurrent(): Boolean = coordinator.isCurrent(generation, backend, sessionNamespace)
+
     fun admit(
         cancellation: AuthenticatedDispatchCancellation,
         claim: (AuthenticatedDispatchCoordinator.Lease) -> Boolean,

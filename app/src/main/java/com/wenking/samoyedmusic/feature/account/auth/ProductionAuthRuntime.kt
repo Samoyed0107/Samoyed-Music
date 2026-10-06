@@ -42,6 +42,8 @@ class ProductionAuthRuntime internal constructor(
     private val controller: ProductionAuthController,
     private val scope: CoroutineScope,
     private val publicationProbe: AuthRuntimePublicationProbe = AuthRuntimePublicationProbe.None,
+    private val dispatchRegistryFactory: (ProductionAuthRuntime) -> KugouRuntimeSessionRegistry =
+        KugouRuntimeSessionRegistry::production,
 ) {
     val sessionNamespace: KugouSessionNamespace
         get() = controller.sessionNamespace
@@ -52,7 +54,12 @@ class ProductionAuthRuntime internal constructor(
     private val initialSnapshot = controller.initialRuntimeSnapshot()
     private val publicationLock = Any()
     private var lastPublishedSnapshot = initialSnapshot
-    private val mutableState = MutableStateFlow(initialSnapshot.state)
+    // Owned once at the same process lifetime as this runtime. Production Lite remains logged out.
+    private val dispatchRegistry: KugouRuntimeSessionRegistry by lazy { dispatchRegistryFactory(this) }
+    internal val dispatchResolver: KugouAuthenticatedDispatchResolver by lazy {
+        KugouAuthenticatedDispatchResolver(dispatchRegistry)
+    }
+    private val mutableState = MutableStateFlow(dispatchState(initialSnapshot.state))
     val state: StateFlow<ProductionAuthState> = mutableState.asStateFlow()
 
     val authenticatedRequestContext: AuthenticatedRequestContext?
@@ -137,6 +144,15 @@ class ProductionAuthRuntime internal constructor(
         return result
     }
 
+    private fun dispatchState(state: ProductionAuthState): ProductionAuthState = when (state) {
+        is ProductionAuthState.LoggedIn -> state.copy(
+            context = state.context.copy(
+                executor = KugouAuthenticatedContextExecutor({ dispatchResolver }, state.context),
+            ),
+        )
+        else -> state
+    }
+
     private fun publishControllerState() {
         val snapshot = controller.currentSnapshot()
         publicationProbe.beforePublish(snapshot.state)
@@ -152,7 +168,7 @@ class ProductionAuthRuntime internal constructor(
                 }
                 else -> {
                     lastPublishedSnapshot = snapshot
-                    mutableState.value = snapshot.state
+                    mutableState.value = dispatchState(snapshot.state)
                 }
             }
         }

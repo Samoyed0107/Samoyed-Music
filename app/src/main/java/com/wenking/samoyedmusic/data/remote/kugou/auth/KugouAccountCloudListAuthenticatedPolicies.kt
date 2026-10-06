@@ -22,8 +22,8 @@ import java.nio.charset.StandardCharsets
 
 internal class KugouAccountReadAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -43,8 +43,8 @@ internal class KugouAccountReadAuthenticatedPolicy(
 
 internal class KugouAccountAddListAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -68,8 +68,8 @@ internal class KugouAccountAddListAuthenticatedPolicy(
 
 internal class KugouAccountAddSongsAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
@@ -89,8 +89,8 @@ internal class KugouAccountAddSongsAuthenticatedPolicy(
 
 internal class KugouAccountDeleteSongsAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,

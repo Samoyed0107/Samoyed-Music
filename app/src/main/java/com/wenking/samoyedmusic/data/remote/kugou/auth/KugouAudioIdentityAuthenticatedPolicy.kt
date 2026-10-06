@@ -15,8 +15,8 @@ import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 /** Metadata only: the existing tracker remains the entitlement/source authority. */
 internal class KugouAudioIdentityAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
-) : KugouAuthenticatedRequestPolicy {
-    override fun prepare(
+) : StandardKugouAuthenticatedRequestPolicy() {
+    override fun prepareStandard(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
