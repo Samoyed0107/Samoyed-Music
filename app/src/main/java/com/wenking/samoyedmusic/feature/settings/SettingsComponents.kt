@@ -429,6 +429,13 @@ private fun SettingsCategoryIcon(
                 line(Offset(w * 0.66f, h * 0.51f), Offset(w * 0.5f, h * 0.66f))
             }
 
+            SettingsCategory.MusicService -> {
+                drawCircle(tint, w * 0.34f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
+                line(Offset(w * 0.42f, h * 0.24f), Offset(w * 0.42f, h * 0.66f))
+                line(Offset(w * 0.42f, h * 0.24f), Offset(w * 0.68f, h * 0.31f))
+                drawCircle(tint, w * 0.10f, Offset(w * 0.34f, h * 0.69f), style = Stroke(stroke))
+            }
+
             SettingsCategory.Personalization -> {
                 drawCircle(tint, w * 0.36f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
                 line(Offset(w * 0.35f, h * 0.66f), Offset(w * 0.67f, h * 0.34f))

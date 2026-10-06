@@ -3,13 +3,14 @@ package com.wenking.samoyedmusic.feature.settings
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.saveable.listSaver
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MANAGED_DOWNLOAD_RELATIVE_PATH
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
 
 enum class SettingsCategory(val label: String) {
     Playback("播放"), SoundEffects("音效"), DownloadsAndStorage("下载与存储"),
-    Personalization("个性化"), LyricsAndSystem("歌词与系统"),
+    MusicService("音乐服务"), Personalization("个性化"), LyricsAndSystem("歌词与系统"),
     AccountAndPrivacy("账户与隐私"), About("关于");
 
     companion object {
@@ -27,6 +28,7 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     DownloadQuality("下载音质", SettingsControlInteraction.Passive),
     DownloadLocation("下载位置", SettingsControlInteraction.Passive),
     ClearCache("清除缓存", SettingsControlInteraction.Passive),
+    DefaultMusicService("默认音乐服务", SettingsControlInteraction.Choice),
     ThemeStyle("主题风格", SettingsControlInteraction.Passive),
     Language("语言", SettingsControlInteraction.Passive),
     AppNotificationStyle("使用 App 通知栏样式", SettingsControlInteraction.Passive),
@@ -93,7 +95,12 @@ data class SettingsUiState(
     val pageLyricsFont: LyricFontChoice = LyricFontChoice.FollowDefault,
     val pageLyricsSize: LyricSizeLevel = LyricSizeLevel.Standard,
     val playbackQualityPreference: GlobalPlaybackQualityPreference = GlobalPlaybackQualityPreference.Default,
+    val defaultMusicServiceBackend: KugouBackend = KugouBackend.STANDARD,
 )
+
+internal fun SettingsUiState.projectDefaultMusicService(
+    backend: KugouBackend,
+): SettingsUiState = if (defaultMusicServiceBackend == backend) this else copy(defaultMusicServiceBackend = backend)
 
 fun SettingsUiState.projectPlaybackQualityPreference(
     preference: GlobalPlaybackQualityPreference,
@@ -119,6 +126,11 @@ fun SettingsAction.globalPlaybackQualityPreferenceEditOrNull(): GlobalPlaybackQu
     (this as? SettingsAction.SelectChoice)
         ?.takeIf { it.control == SettingsControl.OnlinePlaybackQuality }
         ?.let { GlobalPlaybackQualityPreference.fromOptionId(it.optionId) }
+
+internal fun SettingsAction.defaultMusicServiceBackendEditOrNull(): KugouBackend? =
+    (this as? SettingsAction.SelectChoice)
+        ?.takeIf { it.control == SettingsControl.DefaultMusicService }
+        ?.let { action -> KugouBackend.entries.firstOrNull { it.name == action.optionId } }
 
 internal fun SettingsAction.playbackAudioPreferenceEditOrNull(
     current: PlaybackAudioPreference,
@@ -177,6 +189,10 @@ data class SettingsChoiceOption(
 )
 
 fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = when (control) {
+    SettingsControl.DefaultMusicService -> listOf(
+        SettingsChoiceOption(KugouBackend.STANDARD.name, "酷狗音乐"),
+        SettingsChoiceOption(KugouBackend.LITE.name, "酷狗概念版"),
+    )
     SettingsControl.OnlinePlaybackQuality -> GlobalPlaybackQualityPreference.entries.map { preference ->
         SettingsChoiceOption(
             id = preference.name,
@@ -194,6 +210,7 @@ fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = whe
 }
 
 fun selectedChoiceId(state: SettingsUiState, control: SettingsControl): String? = when (control) {
+    SettingsControl.DefaultMusicService -> state.defaultMusicServiceBackend.name
     SettingsControl.OnlinePlaybackQuality -> state.playbackQualityPreference.name
     SettingsControl.PageLyricsFont -> state.pageLyricsFont.name
     SettingsControl.PageLyricsSize -> state.pageLyricsSize.name
@@ -226,6 +243,16 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
                 supportingText = "已完成音乐发布到系统媒体库；临时传输数据保留在应用专属存储；当前位置不可更改",
             ),
             unavailableRow(SettingsControl.ClearCache),
+        ))
+        SettingsCategory.MusicService -> SettingsPanelContent.Rows(listOf(
+            SettingsRowUiModel(
+                SettingsControl.DefaultMusicService,
+                value = when (state.defaultMusicServiceBackend) {
+                    KugouBackend.STANDARD -> "酷狗音乐"
+                    KugouBackend.LITE -> "酷狗概念版"
+                },
+                supportingText = "用于后续未绑定的歌曲搜索；不会切换账号、迁移登录状态或改变已有结果",
+            ),
         ))
         SettingsCategory.Personalization -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(SettingsControl.ThemeStyle, value = "浅色", supportingText = "当前运行时仅支持浅色主题"),
@@ -262,13 +289,28 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
 private fun unavailableRow(control: SettingsControl): SettingsRowUiModel =
     SettingsRowUiModel(control = control, value = "当前版本暂不支持")
 
+private val legacySettingsCategoryOrder = listOf(
+    SettingsCategory.Playback,
+    SettingsCategory.SoundEffects,
+    SettingsCategory.DownloadsAndStorage,
+    SettingsCategory.Personalization,
+    SettingsCategory.LyricsAndSystem,
+    SettingsCategory.AccountAndPrivacy,
+    SettingsCategory.About,
+)
+
 val SettingsUiStateSaver = listSaver<SettingsUiState, Any>(
-    save = { state -> listOf(state.selectedCategory.ordinal) },
+    save = { state -> listOf("v2", state.selectedCategory.name) },
     restore = { values ->
+        val selectedCategory = when (val first = values.firstOrNull()) {
+            is Int -> legacySettingsCategoryOrder.getOrNull(first) ?: SettingsCategory.default
+            "v2" -> (values.getOrNull(1) as? String)
+                ?.let { name -> SettingsCategory.entries.firstOrNull { it.name == name } }
+                ?: SettingsCategory.default
+            else -> SettingsCategory.default
+        }
         SettingsUiState(
-            selectedCategory = SettingsCategory.entries.getOrElse(values.firstOrNull() as? Int ?: -1) {
-                SettingsCategory.default
-            },
+            selectedCategory = selectedCategory,
         )
     },
 )

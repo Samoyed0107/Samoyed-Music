@@ -140,6 +140,8 @@ private fun ResultTabLabel(
 internal fun SearchResultsSongs(
     submittedQuery: String,
     results: SearchSongResults,
+    routedResults: RoutedSearchSongResults? = null,
+    providerActionsEnabled: Boolean = true,
     playerState: PlayerUiState,
     onPlayAll: () -> Unit,
     onPlayResult: (Int) -> Unit,
@@ -163,34 +165,42 @@ internal fun SearchResultsSongs(
         SearchResultsActionRow(
             totalCount = results.totalCount,
             onPlayAll = onPlayAll,
+            providerActionsEnabled = providerActionsEnabled,
         )
         Spacer(modifier = Modifier.height(KcpSpacing.sm))
         SearchSongTableHeader()
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             itemsIndexed(
                 items = results.songs,
-                key = { _, result -> result.id },
+                key = { index, result ->
+                    routedResults?.songs?.getOrNull(index)?.qualifiedRowKey ?: result.id
+                },
             ) { index, result ->
                 val isCurrentSong = playerState.currentSong?.id == result.song.id
-                val artistTarget = remoteArtistTargetFor(result)
+                val artistTarget = remoteArtistTargetFor(result).takeIf { providerActionsEnabled }
                 SearchSongRow(
                     rowNumber = index + 1,
                     result = result,
                     isCurrentSong = isCurrentSong,
                     isPlaying = isCurrentSong && playerState.isPlaying,
                     onPlayPause = { onPlayResult(index) },
-                    onOverflow = { anchor ->
-                        onSongActionRequest(
-                            remoteSongActionRequest(
-                                song = result.song,
-                                context = SongActionContext.Search,
-                                anchor = anchor,
-                            ),
-                        )
+                    onOverflow = if (providerActionsEnabled) {
+                        { anchor ->
+                            onSongActionRequest(
+                                remoteSongActionRequest(
+                                    song = result.song,
+                                    context = SongActionContext.Search,
+                                    anchor = anchor,
+                                ),
+                            )
+                        }
+                    } else {
+                        null
                     },
                     onMv = null,
                     artistTarget = artistTarget,
                     onArtistClick = onArtistClick,
+                    playbackEnabled = providerActionsEnabled,
                 )
             }
         }
@@ -201,6 +211,7 @@ internal fun SearchResultsSongs(
 private fun SearchResultsActionRow(
     totalCount: Int,
     onPlayAll: () -> Unit,
+    providerActionsEnabled: Boolean,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val compact = maxWidth < 820.dp
@@ -214,7 +225,11 @@ private fun SearchResultsActionRow(
                     style = MaterialTheme.typography.bodyLarge,
                     color = KcpTheme.colors.textSecondary,
                 )
-                SearchPlayAllButton(onClick = onPlayAll)
+                if (providerActionsEnabled) {
+                    SearchPlayAllButton(onClick = onPlayAll)
+                } else {
+                    PassiveResultControl(label = "仅支持查看", glyph = SearchResultGlyph.Play)
+                }
             }
         }
         val rightContent: @Composable () -> Unit = {
@@ -329,10 +344,11 @@ private fun SearchSongRow(
     isCurrentSong: Boolean,
     isPlaying: Boolean,
     onPlayPause: () -> Unit,
-    onOverflow: (SongOverflowAnchor?) -> Unit,
+    onOverflow: ((SongOverflowAnchor?) -> Unit)?,
     onMv: (() -> Unit)?,
     artistTarget: ArtistRef?,
     onArtistClick: (ArtistRef) -> Unit,
+    playbackEnabled: Boolean,
 ) {
     LibrarySongRow(
         rowNumber = rowNumber,
@@ -342,6 +358,7 @@ private fun SearchSongRow(
         onRowPlayback = onPlayPause,
         onOverflow = onOverflow,
         onMv = onMv,
+        playbackEnabled = playbackEnabled,
         artwork = {
             SearchSongArtwork(result)
         },

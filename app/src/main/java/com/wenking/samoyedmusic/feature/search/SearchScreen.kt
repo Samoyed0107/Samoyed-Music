@@ -47,12 +47,14 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 
 @Composable
-fun SearchScreen(
+internal fun SearchScreen(
     onBack: () -> Unit,
     onCancel: () -> Unit,
     searchHistoryStateOwner: SearchHistoryStateOwner,
@@ -64,6 +66,7 @@ fun SearchScreen(
     onArtistClick: (ArtistRef) -> Unit,
     onAlbumClick: (SearchAlbumResult) -> Unit,
     onPlaylistClick: (SearchPlaylistResult) -> Unit,
+    backendPreferenceState: KugouBackendPreferenceState = KugouBackendPreferenceState(),
     modifier: Modifier = Modifier,
     onCanonicalVideoClick: ((SearchVideoResult) -> Unit)? = null,
 ) {
@@ -76,27 +79,49 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
-    LaunchedEffect(state.submittedQuery) {
-        state.submittedQuery?.let(songStateOwner::ensureSubmittedQuery)
+    val submittedOperation = state.submittedOperation
+    val enabledCategoriesForOperation = enabledSearchResultCategoriesFor(submittedOperation)
+    LaunchedEffect(submittedOperation) {
+        submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
     }
-    LaunchedEffect(state.submittedQuery, state.selectedResultCategory) {
-        albumStateOwner.acceptSubmittedQuery(state.submittedQuery)
-        playlistStateOwner.acceptSubmittedQuery(state.submittedQuery)
-        videoStateOwner.acceptSubmittedQuery(state.submittedQuery)
-        state.submittedQuery?.let { submittedQuery ->
+    LaunchedEffect(submittedOperation, state.selectedResultCategory) {
+        val standardQuery = submittedOperation?.query
+            ?.takeIf { submittedOperation.requestedBackend == KugouBackend.STANDARD }
+        albumStateOwner.acceptSubmittedQuery(standardQuery)
+        playlistStateOwner.acceptSubmittedQuery(standardQuery)
+        videoStateOwner.acceptSubmittedQuery(standardQuery)
+        submittedOperation?.let { operation ->
             when (state.selectedResultCategory) {
-                SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedQuery(submittedQuery)
-                SearchResultCategory.Playlists -> playlistStateOwner.ensureSubmittedQuery(submittedQuery)
-                SearchResultCategory.Videos -> videoStateOwner.ensureSubmittedQuery(submittedQuery)
+                SearchResultCategory.Albums -> dispatchStandardOnlySearch(
+                    operation.requestedBackend,
+                    SearchStandardOnlyCapability.ALBUMS,
+                ) { albumStateOwner.ensureSubmittedQuery(operation.query) }
+                SearchResultCategory.Playlists -> dispatchStandardOnlySearch(
+                    operation.requestedBackend,
+                    SearchStandardOnlyCapability.PLAYLISTS,
+                ) { playlistStateOwner.ensureSubmittedQuery(operation.query) }
+                SearchResultCategory.Videos -> dispatchStandardOnlySearch(
+                    operation.requestedBackend,
+                    SearchStandardOnlyCapability.VIDEOS,
+                ) { videoStateOwner.ensureSubmittedQuery(operation.query) }
                 SearchResultCategory.Songs -> Unit
             }
         }
     }
-    LaunchedEffect(state.query, state.submittedQuery) {
-        suggestionStateOwner.updateInput(state.query, state.submittedQuery)
+    LaunchedEffect(state.query, state.submittedQuery, backendPreferenceState.backend) {
+        dispatchStandardOnlySearch(
+            backendPreferenceState.backend,
+            SearchStandardOnlyCapability.SUGGESTIONS,
+        ) {
+            suggestionStateOwner.updateInput(state.query, state.submittedQuery)
+        }.let { outcome ->
+            if (outcome is SearchStandardOnlyDispatch.Rejected) {
+                suggestionStateOwner.updateInput("", null)
+            }
+        }
     }
     val submitSelectedText: (String) -> Unit = { selectedText ->
-        if (submitSearchQuery(state, searchHistoryStateOwner, selectedText)) {
+        if (submitSearchQuery(state, searchHistoryStateOwner, selectedText, backendPreferenceState)) {
             focusManager.clearFocus()
             keyboardController?.hide()
         }
@@ -113,9 +138,9 @@ fun SearchScreen(
             {
                 SearchResultTabs(
                     selectedCategory = state.selectedResultCategory,
-                    enabledCategories = enabledSearchResultCategories,
+                    enabledCategories = enabledCategoriesForOperation,
                     onCategorySelected = { category ->
-                        state.selectResultCategory(category, enabledSearchResultCategories)
+                        state.selectResultCategory(category, enabledCategoriesForOperation)
                     },
                 )
             }
@@ -134,6 +159,7 @@ fun SearchScreen(
 
             SearchContentState.Suggestions -> {
                 val remoteState = suggestionStateOwner.state.takeIf { suggestionState ->
+                    backendPreferenceState.backend == KugouBackend.STANDARD &&
                     suggestionState.query == state.query.trim()
                 }
                 SearchSuggestionsContent(
@@ -151,7 +177,10 @@ fun SearchScreen(
             SearchContentState.Results -> when (state.selectedResultCategory) {
                 SearchResultCategory.Songs -> {
                     val remoteState = songStateOwner.state
-                    if (remoteState.query != state.submittedQuery) {
+                    val activeOperation = state.submittedOperation
+                    val matchesActiveRequest = activeOperation != null &&
+                        remoteState.requestIdentity?.matches(activeOperation) == true
+                    if (!matchesActiveRequest) {
                         SearchRemoteSongStatus(
                             message = "正在搜索…",
                             modifier = Modifier.weight(1f),
@@ -184,28 +213,75 @@ fun SearchScreen(
                                 modifier = Modifier.weight(1f),
                             )
 
-                            is SearchSongRemoteState.Content -> SearchResultsSongs(
-                                submittedQuery = state.submittedQuery.orEmpty(),
-                                results = remoteState.results,
-                                playerState = playerState,
-                                onPlayAll = {
-                                    searchPlaybackRequest(remoteState.results.songs, startIndex = 0)?.let { request ->
-                                        onPlayQueue(request.queue, request.startIndex)
-                                    }
-                                },
-                                onPlayResult = { index ->
-                                    dispatchCollectionSongRowPlayback(
-                                        collectionQueue = remoteState.results.songs.map(SearchSongResult::song),
-                                        selectedIndex = index,
-                                        playerState = playerState,
-                                        onPlayQueue = onPlayQueue,
-                                        onToggleCurrentSong = onPlayPause,
-                                    )
-                                },
-                                onSongActionRequest = onSongActionRequest,
-                                onArtistClick = onArtistClick,
+                            is SearchSongRemoteState.Unavailable -> SearchRemoteSongStatus(
+                                message = "当前默认音乐服务暂不支持歌曲搜索",
                                 modifier = Modifier.weight(1f),
                             )
+
+                            is SearchSongRemoteState.Content -> {
+                                val routed = remoteState.routedResults
+                                val binding = routed?.routeBinding
+                                val providerActionsEnabled = binding?.let(::searchProviderActionsEnabled) == true
+                                SearchResultsSongs(
+                                    submittedQuery = state.submittedQuery.orEmpty(),
+                                    results = remoteState.results,
+                                    routedResults = routed,
+                                    providerActionsEnabled = providerActionsEnabled,
+                                    playerState = playerState,
+                                    onPlayAll = {
+                                        binding?.let { routeBinding ->
+                                            dispatchSearchProviderAction(
+                                                routeBinding,
+                                                SearchProviderAction.PLAY_ALL,
+                                            ) {
+                                                searchPlaybackRequest(
+                                                    remoteState.results.songs,
+                                                    startIndex = 0,
+                                                )?.let { request ->
+                                                    onPlayQueue(request.queue, request.startIndex)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onPlayResult = { index ->
+                                        binding?.let { routeBinding ->
+                                            dispatchSearchProviderAction(
+                                                routeBinding,
+                                                SearchProviderAction.ROW_PLAYBACK,
+                                            ) {
+                                                dispatchCollectionSongRowPlayback(
+                                                    collectionQueue = remoteState.results.songs.map(SearchSongResult::song),
+                                                    selectedIndex = index,
+                                                    playerState = playerState,
+                                                    onPlayQueue = onPlayQueue,
+                                                    onToggleCurrentSong = onPlayPause,
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onSongActionRequest = { request ->
+                                        binding?.let { routeBinding ->
+                                            dispatchSearchProviderAction(
+                                                routeBinding,
+                                                SearchProviderAction.SONG_ACTION,
+                                            ) {
+                                                onSongActionRequest(request)
+                                            }
+                                        }
+                                    },
+                                    onArtistClick = { artist ->
+                                        binding?.let { routeBinding ->
+                                            dispatchSearchProviderAction(
+                                                routeBinding,
+                                                SearchProviderAction.ARTIST_DETAIL,
+                                            ) {
+                                                onArtistClick(artist)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }

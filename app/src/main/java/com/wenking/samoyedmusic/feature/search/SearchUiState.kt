@@ -7,6 +7,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
+
+internal data class SearchSubmittedOperation(
+    val query: String,
+    val requestedBackend: KugouBackend,
+    val preferenceRevision: Long,
+) {
+    init {
+        require(query.isNotBlank())
+        require(preferenceRevision >= 0L)
+    }
+}
 
 enum class SearchContentState {
     Initial,
@@ -24,20 +37,26 @@ fun searchContentStateFor(
 }
 
 @Stable
-class SearchUiState(
+internal class SearchUiState(
     initialQuery: String = "",
     initialSubmittedQuery: String? = null,
     initialSelectedResultCategory: SearchResultCategory = SearchResultCategory.Songs,
+    initialSubmittedOperation: SearchSubmittedOperation? = initialSubmittedQuery
+        ?.takeIf(String::isNotBlank)
+        ?.let { SearchSubmittedOperation(it, KugouBackend.STANDARD, 0L) },
 ) {
     var query by mutableStateOf(initialQuery)
         private set
 
-    var submittedQuery by mutableStateOf(initialSubmittedQuery)
+    var submittedOperation by mutableStateOf(initialSubmittedOperation)
         private set
+
+    val submittedQuery: String?
+        get() = submittedOperation?.query
 
     var selectedResultCategory by mutableStateOf(
         if (
-            searchContentStateFor(initialQuery, initialSubmittedQuery) ==
+            searchContentStateFor(initialQuery, initialSubmittedOperation?.query) ==
             SearchContentState.Results
         ) {
             initialSelectedResultCategory
@@ -52,7 +71,7 @@ class SearchUiState(
 
     fun updateQuery(value: String) {
         if (value != query) {
-            submittedQuery = null
+            submittedOperation = null
             selectedResultCategory = SearchResultCategory.Songs
         }
         query = value
@@ -60,16 +79,39 @@ class SearchUiState(
 
     fun clearQuery() {
         query = ""
-        submittedQuery = null
+        submittedOperation = null
         selectedResultCategory = SearchResultCategory.Songs
     }
 
-    fun submitQuery(value: String = query): Boolean {
+    fun submitQuery(
+        value: String = query,
+        preference: KugouBackendPreferenceState = KugouBackendPreferenceState(),
+    ): Boolean {
         val normalizedQuery = value.trim()
         if (normalizedQuery.isEmpty()) return false
 
         query = normalizedQuery
-        submittedQuery = normalizedQuery
+        submittedOperation = SearchSubmittedOperation(
+            query = normalizedQuery,
+            requestedBackend = preference.backend,
+            preferenceRevision = preference.preferenceRevision,
+        )
+        selectedResultCategory = SearchResultCategory.Songs
+        return true
+    }
+
+    fun rebindSubmittedQuery(preference: KugouBackendPreferenceState): Boolean {
+        val current = submittedOperation ?: return false
+        if (
+            current.requestedBackend == preference.backend &&
+            current.preferenceRevision == preference.preferenceRevision
+        ) {
+            return false
+        }
+        submittedOperation = current.copy(
+            requestedBackend = preference.backend,
+            preferenceRevision = preference.preferenceRevision,
+        )
         selectedResultCategory = SearchResultCategory.Songs
         return true
     }
@@ -90,28 +132,54 @@ class SearchUiState(
         val Saver: Saver<SearchUiState, ArrayList<String>> = Saver(
             save = { state ->
                 arrayListOf(
+                    "v2",
                     state.query,
                     state.submittedQuery.orEmpty(),
                     state.selectedResultCategory.name,
+                    state.submittedOperation?.requestedBackend?.name.orEmpty(),
+                    state.submittedOperation?.preferenceRevision?.toString().orEmpty(),
                 )
             },
             restore = { saved ->
-                SearchUiState(
-                    initialQuery = saved.firstOrNull().orEmpty(),
-                    initialSubmittedQuery = saved.getOrNull(1)?.ifBlank { null },
-                    initialSelectedResultCategory = saved.getOrNull(2)
-                        ?.let { categoryName ->
-                            SearchResultCategory.entries.firstOrNull { it.name == categoryName }
-                        }
-                        ?: SearchResultCategory.Songs,
-                )
+                if (saved.firstOrNull() == "v2") {
+                    val submitted = saved.getOrNull(2)?.ifBlank { null }
+                    val backend = saved.getOrNull(4)
+                        ?.let { name -> KugouBackend.entries.firstOrNull { it.name == name } }
+                    val revision = saved.getOrNull(5)?.toLongOrNull()?.takeIf { it >= 0L }
+                    val operation = if (submitted != null && backend != null && revision != null) {
+                        SearchSubmittedOperation(submitted, backend, revision)
+                    } else {
+                        null
+                    }
+                    SearchUiState(
+                        initialQuery = saved.getOrNull(1).orEmpty(),
+                        initialSelectedResultCategory = saved.getOrNull(3)
+                            ?.let { categoryName ->
+                                SearchResultCategory.entries.firstOrNull { it.name == categoryName }
+                            }
+                            ?: SearchResultCategory.Songs,
+                        initialSubmittedOperation = operation,
+                    )
+                } else {
+                    // Historical production Search was Standard-only. This is the sole
+                    // compatibility bridge from the old three-string saveable payload.
+                    SearchUiState(
+                        initialQuery = saved.firstOrNull().orEmpty(),
+                        initialSubmittedQuery = saved.getOrNull(1)?.ifBlank { null },
+                        initialSelectedResultCategory = saved.getOrNull(2)
+                            ?.let { categoryName ->
+                                SearchResultCategory.entries.firstOrNull { it.name == categoryName }
+                            }
+                            ?: SearchResultCategory.Songs,
+                    )
+                }
             },
         )
     }
 }
 
 @Composable
-fun rememberSearchUiState(): SearchUiState = rememberSaveable(
+internal fun rememberSearchUiState(): SearchUiState = rememberSaveable(
     saver = SearchUiState.Saver,
 ) {
     SearchUiState()

@@ -43,6 +43,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.model.Video
+import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
@@ -289,6 +290,10 @@ fun KcpNavHost(
         PlaybackAudioPreferenceOwner.production(context.applicationContext)
     }
     val playbackAudioPreference by playbackAudioPreferenceOwner.preference.collectAsState()
+    val kugouBackendPreferenceOwner = remember(context.applicationContext) {
+        KugouBackendPreferenceOwner.production(context.applicationContext)
+    }
+    val kugouBackendPreference by kugouBackendPreferenceOwner.state.collectAsState()
     val pageLyricsPresentationPreferenceStore = remember(context.applicationContext) {
         PageLyricsPresentationPreferenceStore(context.applicationContext)
     }
@@ -369,6 +374,7 @@ fun KcpNavHost(
         .projectPlaybackAudioPreference(playbackAudioPreference)
         .projectPageLyricsTypography(pageLyricsTypography)
         .projectPlaybackQualityPreference(globalPlaybackQualityPreference)
+        .projectDefaultMusicService(kugouBackendPreference.backend)
     val messageCenterState = remember { Stage1MessageCenterState() }
     val recentPlaybackStateOwner = remember(context.applicationContext) {
         RecentPlaybackStateOwner(ProductionPlaybackHistoryRepositoryProvider.get(context.applicationContext))
@@ -648,6 +654,7 @@ fun KcpNavHost(
                 onCancel = navController::navigateUp,
                 searchHistoryStateOwner = searchHistoryStateOwner,
                 playerState = playerState,
+                backendPreferenceState = kugouBackendPreference,
                 onPlayQueue = onPlayerPlayQueue,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
@@ -1004,12 +1011,14 @@ fun KcpNavHost(
                 state = projectedSettingsUiState,
                 onAction = { action ->
                     val playbackQualityEdit = action.globalPlaybackQualityPreferenceEditOrNull()
+                    val backendPreferenceEdit = action.defaultMusicServiceBackendEditOrNull()
                     val playbackAudioEdit = action.playbackAudioPreferenceEditOrNull(
                         playbackAudioPreferenceOwner.currentPreference,
                     )
                     val pageLyricsFontEdit = action.pageLyricsFontEditOrNull()
                     val pageLyricsSizeEdit = action.pageLyricsSizeEditOrNull()
                     when {
+                        backendPreferenceEdit != null -> kugouBackendPreferenceOwner.setBackend(backendPreferenceEdit)
                         playbackQualityEdit != null -> playbackQualityPreferenceOwner.setPreference(playbackQualityEdit)
                         playbackAudioEdit != null -> playbackAudioPreferenceOwner.setPlayWithOtherApps(
                             playbackAudioEdit.playWithOtherApps,

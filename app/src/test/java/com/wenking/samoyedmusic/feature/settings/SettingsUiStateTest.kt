@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.settings
 
 import androidx.compose.runtime.saveable.SaverScope
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
@@ -12,7 +13,7 @@ import org.junit.Test
 
 class SettingsUiStateTest {
     @Test fun categories_matchFrozenArtworkOrder() {
-        assertEquals(listOf("播放", "音效", "下载与存储", "个性化", "歌词与系统", "账户与隐私", "关于"),
+        assertEquals(listOf("播放", "音效", "下载与存储", "音乐服务", "个性化", "歌词与系统", "账户与隐私", "关于"),
             SettingsCategory.frozenOrder.map(SettingsCategory::label))
     }
 
@@ -29,6 +30,7 @@ class SettingsUiStateTest {
         val state = SettingsUiState()
         assertEquals(listOf("与其它应用同时播放", "在线播放音质", "定时关闭"), titles(state, SettingsCategory.Playback))
         assertEquals(listOf("下载音质", "下载位置", "清除缓存"), titles(state, SettingsCategory.DownloadsAndStorage))
+        assertEquals(listOf("默认音乐服务"), titles(state, SettingsCategory.MusicService))
         assertEquals(listOf("主题风格", "语言"), titles(state, SettingsCategory.Personalization))
         assertEquals(listOf("使用 App 通知栏样式", "车载蓝牙歌词", "桌面歌词", "锁屏歌词", "状态栏歌词",
             "页面歌词字体", "页面歌词字号", "桌面歌词字体", "桌面歌词字号"),
@@ -250,7 +252,7 @@ class SettingsUiStateTest {
         }
         val saved = with(SettingsUiStateSaver) { with(scope) { save(original) } }
 
-        assertEquals(listOf(SettingsCategory.LyricsAndSystem.ordinal), saved)
+        assertEquals(listOf("v2", SettingsCategory.LyricsAndSystem.name), saved)
         assertEquals(
             SettingsUiState(selectedCategory = SettingsCategory.LyricsAndSystem),
             SettingsUiStateSaver.restore(requireNotNull(saved)),
@@ -367,6 +369,49 @@ class SettingsUiStateTest {
         val quotedStrings = Regex("\\\"([^\\\"]*)\\\"").findAll(source).map { it.groupValues[1] }.toList()
         assertFalse(quotedStrings.any { "Fake" in it || "Mock" in it || "Stage1 Fake State" in it })
         assertFalse(source.contains("CanonicalMiniPlayer"))
+    }
+
+    @Test fun defaultMusicService_projectsDurableOwnerAndUsesProductLabels() {
+        val standard = SettingsUiState().projectDefaultMusicService(KugouBackend.STANDARD)
+        val lite = SettingsUiState().projectDefaultMusicService(KugouBackend.LITE)
+        val standardRow = rows(standard, SettingsCategory.MusicService).single()
+        val liteRow = rows(lite, SettingsCategory.MusicService).single()
+
+        assertEquals(SettingsControl.DefaultMusicService, standardRow.control)
+        assertEquals("酷狗音乐", standardRow.value)
+        assertEquals("酷狗概念版", liteRow.value)
+        assertEquals(
+            listOf("酷狗音乐", "酷狗概念版"),
+            choiceOptionsFor(SettingsControl.DefaultMusicService).map { it.label },
+        )
+        assertEquals(
+            KugouBackend.LITE,
+            SettingsAction.SelectChoice(
+                SettingsControl.DefaultMusicService,
+                KugouBackend.LITE.name,
+            ).defaultMusicServiceBackendEditOrNull(),
+        )
+    }
+
+    @Test fun legacySettingsCategoryOrdinalsRestoreAgainstFrozenPrePre5rOrder() {
+        val expected = listOf(
+            SettingsCategory.Playback,
+            SettingsCategory.SoundEffects,
+            SettingsCategory.DownloadsAndStorage,
+            SettingsCategory.Personalization,
+            SettingsCategory.LyricsAndSystem,
+            SettingsCategory.AccountAndPrivacy,
+            SettingsCategory.About,
+        )
+        expected.forEachIndexed { legacyOrdinal, category ->
+            assertEquals(category, SettingsUiStateSaver.restore(listOf(legacyOrdinal))?.selectedCategory)
+        }
+        SettingsCategory.entries.forEach { category ->
+            assertEquals(
+                category,
+                SettingsUiStateSaver.restore(listOf("v2", category.name))?.selectedCategory,
+            )
+        }
     }
 
     private fun titles(state: SettingsUiState, category: SettingsCategory): List<String> =

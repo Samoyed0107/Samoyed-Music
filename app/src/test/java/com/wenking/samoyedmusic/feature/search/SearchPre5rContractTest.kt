@@ -1,0 +1,117 @@
+package com.wenking.samoyedmusic.feature.search
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.data.remote.kugou.KugouCapability
+import com.wenking.samoyedmusic.data.remote.kugou.KugouEndpointFamily
+import com.wenking.samoyedmusic.data.remote.kugou.KugouOperationRouteBinding
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfileId
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRoutingPolicy
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SearchPre5rContractTest {
+    @Test
+    fun routedResultUsesActualBackendMixIdentityAndQualifiedRowKey() {
+        val source = results("123")
+        val standard = qualifySearchSongResults(source, binding(KugouBackend.STANDARD, "standard-search-r1"))
+        val lite = qualifySearchSongResults(source, binding(KugouBackend.LITE, "synthetic-lite-search-test"))
+        val standardRow = standard.songs.single()
+        val liteRow = lite.songs.single()
+        assertEquals(KugouBackendProvenance.Known(KugouBackend.STANDARD), standardRow.remoteBinding.provenance)
+        assertEquals(KugouBackendProvenance.Known(KugouBackend.LITE), liteRow.remoteBinding.provenance)
+        assertEquals(KugouNativeIdentityRole.MIX_SONG_ID, standardRow.remoteBinding.nativeIdentity.role)
+        assertEquals("123", standardRow.remoteBinding.nativeIdentity.value)
+        assertNotEquals(standardRow.qualifiedRowKey, liteRow.qualifiedRowKey)
+        assertEquals(source.songs.single().song.id, standardRow.result.song.id)
+        assertEquals(source.songs.single().song.id, liteRow.result.song.id)
+    }
+
+    @Test
+    fun liteProviderBoundActionsAreRejectedAtFinalGateWhileStandardRemainsAllowed() {
+        var liteCalls = 0
+        SearchProviderAction.entries.forEach { action ->
+            assertFalse(searchProviderActionsEnabled(binding(KugouBackend.LITE, "synthetic-lite-search-test")))
+            val outcome = dispatchSearchProviderAction(binding(KugouBackend.LITE, "synthetic-lite-search-test"), action) { liteCalls += 1 }
+            assertTrue(outcome is SearchProviderActionDispatch.Rejected)
+        }
+        assertEquals(0, liteCalls)
+        var standardCalls = 0
+        SearchProviderAction.entries.forEach { action ->
+            assertTrue(searchProviderActionsEnabled(binding(KugouBackend.STANDARD, "standard-search-r1")))
+            val outcome = dispatchSearchProviderAction(binding(KugouBackend.STANDARD, "standard-search-r1"), action) { standardCalls += 1 }
+            assertEquals(SearchProviderActionDispatch.Executed, outcome)
+        }
+        assertEquals(SearchProviderAction.entries.size, standardCalls)
+    }
+
+    @Test
+    fun liteSecondarySearchCapabilitiesRejectBeforeAnyStandardOwnerCall() {
+        var liteCalls = 0
+        SearchStandardOnlyCapability.entries.forEach { capability ->
+            val outcome = dispatchStandardOnlySearch(KugouBackend.LITE, capability) {
+                liteCalls += 1
+            }
+            assertTrue(outcome is SearchStandardOnlyDispatch.Rejected)
+        }
+        assertEquals(0, liteCalls)
+
+        var standardCalls = 0
+        SearchStandardOnlyCapability.entries.forEach { capability ->
+            assertEquals(
+                SearchStandardOnlyDispatch.Executed,
+                dispatchStandardOnlySearch(KugouBackend.STANDARD, capability) {
+                    standardCalls += 1
+                },
+            )
+        }
+        assertEquals(SearchStandardOnlyCapability.entries.size, standardCalls)
+    }
+
+    @Test
+    fun liteSubmittedOperationExposesOnlySongsCategory() {
+        assertEquals(
+            setOf(SearchResultCategory.Songs),
+            enabledSearchResultCategoriesFor(
+                SearchSubmittedOperation("Q", KugouBackend.LITE, 1L),
+            ),
+        )
+        assertEquals(
+            enabledSearchResultCategories,
+            enabledSearchResultCategoriesFor(
+                SearchSubmittedOperation("Q", KugouBackend.STANDARD, 1L),
+            ),
+        )
+    }
+
+    private fun binding(backend: KugouBackend, revision: String) = KugouOperationRouteBinding(
+        capability = KugouCapability.SEARCH_SONGS,
+        requestedBackend = backend,
+        actualBackend = backend,
+        profileId = KugouRequestProfileId(backend, KugouEndpointFamily.MAIN, revision),
+        routingPolicy = KugouRoutingPolicy.PreferenceBasedNewOperation,
+    )
+
+    private fun results(nativeId: String): SearchSongResults {
+        val ref = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, nativeId)
+        val song = Song(
+            id = ref.canonicalId(), hash = null, title = "Test", artist = "Artist", album = null,
+            artworkUrl = null, durationMs = null, quality = AudioQuality.Standard,
+            playbackAccess = PlaybackAccess.Unresolved,
+        )
+        return SearchSongResults(
+            totalCount = 1,
+            songs = listOf(SearchSongResult(song.id, song, null, null, song.id)),
+        )
+    }
+}

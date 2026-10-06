@@ -9,6 +9,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.navigation.AppDestination
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -176,9 +178,12 @@ class SearchUiStateTest {
     }
 
     @Test
-    fun saver_roundTripsRouteLocalQuerySubmissionAndCategoryOnly() {
+    fun saver_roundTripsRouteLocalQuerySubmissionBackendRevisionAndCategory() {
         val state = SearchUiState(initialQuery = "arbitrary / real ? query")
-        state.submitQuery("  周杰伦  ")
+        state.submitQuery(
+            "  周杰伦  ",
+            KugouBackendPreferenceState(KugouBackend.LITE, 17L),
+        )
         state.selectResultCategory(
             category = SearchResultCategory.Playlists,
             enabledCategories = enabledSearchResultCategories,
@@ -188,7 +193,57 @@ class SearchUiStateTest {
 
         assertEquals("周杰伦", restored.query)
         assertEquals("周杰伦", restored.submittedQuery)
+        assertEquals(KugouBackend.LITE, restored.submittedOperation?.requestedBackend)
+        assertEquals(17L, restored.submittedOperation?.preferenceRevision)
         assertEquals(SearchResultCategory.Playlists, restored.selectedResultCategory)
+    }
+
+    @Test
+    fun legacySaverPayload_migratesProvenHistoricalSearchSubmissionToExplicitStandard() {
+        val restored = requireNotNull(
+            SearchUiState.Saver.restore(
+                arrayListOf("周杰伦", "周杰伦", SearchResultCategory.Songs.name),
+            ),
+        )
+
+        assertEquals(
+            SearchSubmittedOperation("周杰伦", KugouBackend.STANDARD, 0L),
+            restored.submittedOperation,
+        )
+    }
+
+    @Test
+    fun malformedNewSaverPayload_discardsSubmittedOperationRatherThanGuessingProvenance() {
+        val restored = requireNotNull(
+            SearchUiState.Saver.restore(
+                arrayListOf(
+                    "v2",
+                    "周杰伦",
+                    "周杰伦",
+                    SearchResultCategory.Songs.name,
+                    "NOT_A_BACKEND",
+                    "9",
+                ),
+            ),
+        )
+
+        assertEquals(null, restored.submittedOperation)
+        assertEquals(SearchContentState.Suggestions, restored.contentState)
+    }
+
+    @Test
+    fun rebindSameSubmittedQueryToNewPreference_createsDistinctOperationWithoutChangingHistoryText() {
+        val state = SearchUiState()
+        state.submitQuery("周杰伦", KugouBackendPreferenceState(KugouBackend.STANDARD, 3L))
+        val before = requireNotNull(state.submittedOperation)
+
+        assertTrue(state.rebindSubmittedQuery(KugouBackendPreferenceState(KugouBackend.LITE, 4L)))
+
+        assertEquals("周杰伦", state.query)
+        assertEquals("周杰伦", state.submittedQuery)
+        assertEquals(KugouBackend.STANDARD, before.requestedBackend)
+        assertEquals(KugouBackend.LITE, state.submittedOperation?.requestedBackend)
+        assertEquals(4L, state.submittedOperation?.preferenceRevision)
     }
 
     @Test

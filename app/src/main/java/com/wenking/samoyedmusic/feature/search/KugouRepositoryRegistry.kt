@@ -80,6 +80,52 @@ internal data class RoutedSearchExecution(
     val result: RemoteDataResult<SearchSongResults>,
 )
 
+internal sealed interface SearchSongsPortResult {
+    data class Routed(
+        val binding: KugouOperationRouteBinding,
+        val result: RemoteDataResult<SearchSongResults>,
+    ) : SearchSongsPortResult
+
+    data class Unavailable(
+        val route: KugouRouteOutcome.Unavailable,
+    ) : SearchSongsPortResult
+}
+
+internal class SearchSongsPort(
+    private val registry: KugouRepositoryRegistry = KugouRepositoryRegistry(),
+) {
+    private val router = KugouCapabilityRouter(registry)
+
+    suspend fun search(
+        query: String,
+        requestedBackend: KugouBackend,
+    ): SearchSongsPortResult = when (
+        val route = router.route(
+            capability = KugouCapability.SEARCH_SONGS,
+            requestedBackend = requestedBackend,
+        )
+    ) {
+        is KugouRouteOutcome.Unavailable -> SearchSongsPortResult.Unavailable(route)
+        is KugouRouteOutcome.Ready -> {
+            val repository = registry.searchSongsRepository(route.binding.actualBackend)
+                ?: return SearchSongsPortResult.Routed(
+                    binding = route.binding,
+                    result = RemoteDataResult.Failure(
+                        RemoteDataError.Unknown(
+                            "Kugou Search route ready without adapter for ${route.binding.actualBackend}",
+                        ),
+                    ),
+                )
+            SearchSongsPortResult.Routed(
+                binding = route.binding,
+                result = repository.searchSongs(query),
+            )
+        }
+    }
+}
+
+internal fun defaultSearchSongsPort(): SearchSongsPort = SearchSongsPort()
+
 internal class RoutedSearchRepository(
     val binding: KugouOperationRouteBinding,
     private val delegate: SearchRepository,
