@@ -312,14 +312,113 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_PROVIDER_NATIVE_HASH = "provider_native_hash"
     private const val KEY_PROVIDER_NATIVE_RANK_IDENTITY = "provider_native_rank_identity"
 
-    private fun schemaVersion(bundle: Bundle): Int? = bundle.getInt(KEY_VERSION, -1)
-        .takeIf {
+    private enum class V6RuntimeType {
+        STRING,
+        INT,
+        LONG,
+        BOOLEAN,
+        BUNDLE,
+        BUNDLE_LIST,
+    }
+
+    private data class V6Field(
+        val key: String,
+        val type: V6RuntimeType,
+        val required: Boolean = false,
+        val nullable: Boolean = true,
+    )
+
+    @Suppress("DEPRECATION")
+    private fun Bundle.rawRuntimeValue(key: String): Any? = get(key)
+
+    private fun Bundle.hasExactRuntimeTypes(fields: List<V6Field>): Boolean =
+        fields.all { field ->
+            if (!containsKey(field.key)) {
+                !field.required
+            } else {
+                val value = rawRuntimeValue(field.key)
+                if (value == null) {
+                    field.nullable
+                } else {
+                    when (field.type) {
+                        V6RuntimeType.STRING -> value is String
+                        V6RuntimeType.INT -> value is Int
+                        V6RuntimeType.LONG -> value is Long
+                        V6RuntimeType.BOOLEAN -> value is Boolean
+                        V6RuntimeType.BUNDLE -> value is Bundle
+                        V6RuntimeType.BUNDLE_LIST ->
+                            value is ArrayList<*> && value.all { it is Bundle }
+                    }
+                }
+            }
+        }
+
+    private fun Bundle.strictBundleList(key: String): List<Bundle>? {
+        val raw = rawRuntimeValue(key) as? ArrayList<*> ?: return null
+        if (raw.any { it !is Bundle }) return null
+        @Suppress("UNCHECKED_CAST")
+        return raw as ArrayList<Bundle>
+    }
+
+    private fun schemaVersion(bundle: Bundle): Int? {
+        if (
+            !bundle.hasExactRuntimeTypes(
+                listOf(V6Field(KEY_VERSION, V6RuntimeType.INT, required = true, nullable = false)),
+            )
+        ) return null
+        return (bundle.rawRuntimeValue(KEY_VERSION) as Int).takeIf {
             it in setOf(
                 PlaybackSessionContract.LEGACY_SCHEMA_VERSION,
                 PlaybackSessionContract.PREVIOUS_SCHEMA_VERSION,
                 PlaybackSessionContract.SCHEMA_VERSION,
             )
         }
+    }
+
+    private fun v6CommandEnvelopeTypesValid(action: String, args: Bundle): Boolean {
+        val fields = when (action) {
+            PlaybackSessionContract.PLAY_QUEUE -> listOf(
+                V6Field(KEY_ENTRIES, V6RuntimeType.BUNDLE_LIST, required = true, nullable = false),
+                V6Field(KEY_START_INDEX, V6RuntimeType.INT, required = true, nullable = false),
+                V6Field(KEY_DIAGNOSTIC_SOURCE, V6RuntimeType.STRING),
+            )
+            PlaybackSessionContract.ENQUEUE_NEXT -> listOf(
+                V6Field(KEY_ENTRIES, V6RuntimeType.BUNDLE_LIST, required = true, nullable = false),
+            )
+            PlaybackSessionContract.PLAY_OCCURRENCE,
+            PlaybackSessionContract.REMOVE_OCCURRENCE,
+            -> listOf(V6Field(KEY_OCCURRENCE_ID, V6RuntimeType.STRING, required = true, nullable = false))
+            PlaybackSessionContract.CLEAR_QUEUE -> emptyList()
+            PlaybackSessionContract.SET_PLAYBACK_MODE ->
+                listOf(V6Field(KEY_MODE, V6RuntimeType.STRING, required = true, nullable = false))
+            PlaybackSessionContract.REQUEST_PLAYBACK_QUALITY -> listOf(
+                V6Field(KEY_OCCURRENCE_ID, V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field(KEY_REQUESTED_QUALITY, V6RuntimeType.STRING, required = true, nullable = false),
+            )
+            else -> return true
+        }
+        return args.hasExactRuntimeTypes(fields)
+    }
+
+    private fun v6SnapshotEnvelopeTypesValid(bundle: Bundle): Boolean =
+        bundle.hasExactRuntimeTypes(
+            listOf(
+                V6Field(KEY_ENTRIES, V6RuntimeType.BUNDLE_LIST, required = true, nullable = false),
+                V6Field(KEY_CURRENT_INDEX, V6RuntimeType.INT, required = true, nullable = false),
+                V6Field(KEY_OCCURRENCE_ID, V6RuntimeType.STRING),
+                V6Field(KEY_RESOLVED_PLAYBACK_QUALITY, V6RuntimeType.STRING),
+                V6Field(KEY_FAVORITE_OCCURRENCE_ID, V6RuntimeType.STRING),
+                V6Field(KEY_FAVORITE_HASH, V6RuntimeType.STRING),
+                V6Field(KEY_FAVORITE_TIMELEN_MS, V6RuntimeType.LONG, nullable = false),
+                V6Field(KEY_FAVORITE_SIZE_BYTES, V6RuntimeType.LONG, nullable = false),
+                V6Field(KEY_FAVORITE_BITRATE, V6RuntimeType.INT, nullable = false),
+                V6Field(KEY_QUALITY_SWITCH_AVAILABLE, V6RuntimeType.BOOLEAN, required = true, nullable = false),
+                V6Field(KEY_MODE, V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field(KEY_PHASE, V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field(KEY_ERROR_TYPE, V6RuntimeType.STRING),
+                V6Field(KEY_ERROR_DETAIL, V6RuntimeType.STRING),
+            ),
+        )
 
     fun encodePlayQueue(
         entries: List<PlaybackQueueSeed>,
@@ -356,6 +455,10 @@ internal object PlaybackSessionBundleCodec {
 
     fun decodeCommand(action: String, args: Bundle): PlaybackDomainCommandPayload? = runCatching {
         val schemaVersion = schemaVersion(args) ?: return null
+        if (
+            schemaVersion == PlaybackSessionContract.SCHEMA_VERSION &&
+            !v6CommandEnvelopeTypesValid(action, args)
+        ) return null
         when (action) {
             PlaybackSessionContract.PLAY_QUEUE -> {
                 val entries = decodeSeeds(args, schemaVersion) ?: return null
@@ -421,11 +524,25 @@ internal object PlaybackSessionBundleCodec {
 
     fun decodeSnapshot(bundle: Bundle): PlaybackStructuralSnapshot? = runCatching {
         val schemaVersion = schemaVersion(bundle) ?: return null
-        val encoded = bundle.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java) ?: return null
+        if (
+            schemaVersion == PlaybackSessionContract.SCHEMA_VERSION &&
+            !v6SnapshotEnvelopeTypesValid(bundle)
+        ) return null
+        val encoded = if (schemaVersion == PlaybackSessionContract.SCHEMA_VERSION) {
+            bundle.strictBundleList(KEY_ENTRIES)
+        } else {
+            bundle.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)
+        } ?: return null
         val entries = encoded.map { decodeEntry(it, schemaVersion) ?: return null }
+        if (entries.map(PlaybackQueueEntry::occurrenceId).toSet().size != entries.size) return null
         val currentIndex = bundle.getInt(KEY_CURRENT_INDEX, -2)
         if (currentIndex != -1 && currentIndex !in entries.indices) return null
-        val occurrence = bundle.getString(KEY_OCCURRENCE_ID)?.let(::PlaybackQueueEntryId)
+        val occurrence = bundle.getString(KEY_OCCURRENCE_ID)
+            ?.takeIf(String::isNotBlank)
+            ?.let(::PlaybackQueueEntryId)
+        if (bundle.containsKey(KEY_OCCURRENCE_ID) && bundle.getString(KEY_OCCURRENCE_ID) != null && occurrence == null) {
+            return null
+        }
         if (occurrence != entries.getOrNull(currentIndex)?.occurrenceId) return null
         val resolvedPlaybackQuality = if (bundle.containsKey(KEY_RESOLVED_PLAYBACK_QUALITY)) {
             bundle.getString(KEY_RESOLVED_PLAYBACK_QUALITY)
@@ -478,12 +595,88 @@ internal object PlaybackSessionBundleCodec {
         putInt(KEY_VERSION, PlaybackSessionContract.SCHEMA_VERSION)
     }
 
-    private fun decodeSeeds(args: Bundle, schemaVersion: Int): List<PlaybackQueueSeed>? =
-        args.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)?.map { decodeSeed(it, schemaVersion) ?: return null }
+    private fun decodeSeeds(args: Bundle, schemaVersion: Int): List<PlaybackQueueSeed>? {
+        val encoded = if (schemaVersion == PlaybackSessionContract.SCHEMA_VERSION) {
+            args.strictBundleList(KEY_ENTRIES)
+        } else {
+            args.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)
+        } ?: return null
+        return encoded.map { decodeSeed(it, schemaVersion) ?: return null }
+    }
 
     private fun encodeEntry(entry: PlaybackQueueEntry): Bundle = encodeSeed(PlaybackQueueSeed.from(entry)).apply {
         putString(KEY_OCCURRENCE_ID, entry.occurrenceId.value)
     }
+
+    private fun v6SeedRuntimeTypesValid(bundle: Bundle): Boolean =
+        bundle.hasExactRuntimeTypes(
+            listOf(
+                V6Field(KEY_SONG_ID, V6RuntimeType.STRING),
+                V6Field(KEY_HASH, V6RuntimeType.STRING),
+                V6Field(KEY_TITLE, V6RuntimeType.STRING),
+                V6Field(KEY_ARTIST, V6RuntimeType.STRING),
+                V6Field(KEY_ALBUM, V6RuntimeType.STRING),
+                V6Field(KEY_ARTWORK_URL, V6RuntimeType.STRING),
+                V6Field(KEY_DURATION_MS, V6RuntimeType.LONG, nullable = false),
+                V6Field(KEY_QUALITY, V6RuntimeType.STRING),
+                V6Field(KEY_ACCESS_TYPE, V6RuntimeType.STRING),
+                V6Field(KEY_ACCESS_REASON, V6RuntimeType.STRING),
+                V6Field(KEY_ARTIST_REF_ID, V6RuntimeType.STRING),
+                V6Field(KEY_ARTIST_REF_NAME, V6RuntimeType.STRING),
+                V6Field(KEY_PROVIDER_ALBUM_AUDIO_ID, V6RuntimeType.STRING),
+                V6Field(KEY_PROVIDER_AUDIO_ID, V6RuntimeType.STRING),
+                V6Field(KEY_PROVIDER_ALBUM_ID, V6RuntimeType.STRING),
+                V6Field("presentation", V6RuntimeType.BUNDLE, required = true, nullable = false),
+                V6Field(KEY_SOURCE, V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field(KEY_KUGOU_BINDING_TYPE, V6RuntimeType.STRING),
+                V6Field(KEY_KUGOU_BINDING_BACKEND, V6RuntimeType.STRING),
+                V6Field(KEY_KUGOU_BINDING_NATIVE_ROLE, V6RuntimeType.STRING),
+                V6Field(KEY_KUGOU_BINDING_NATIVE_VALUE, V6RuntimeType.STRING),
+                V6Field(KEY_RANK_IDENTITY, V6RuntimeType.STRING),
+                V6Field(KEY_CONTEXT_TYPE, V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field(KEY_CONTEXT_VALUE, V6RuntimeType.STRING),
+                V6Field("cloud_account_provider", V6RuntimeType.STRING),
+                V6Field("cloud_account_id", V6RuntimeType.STRING),
+                V6Field("cloud_membership_id", V6RuntimeType.STRING),
+                V6Field("cloud_hash", V6RuntimeType.STRING),
+                V6Field("cloud_audio_id", V6RuntimeType.STRING),
+                V6Field("cloud_album_audio_id", V6RuntimeType.STRING),
+                V6Field("cloud_file_name", V6RuntimeType.STRING),
+                V6Field(KEY_PROVIDER_NATIVE_ALBUM_AUDIO_ID, V6RuntimeType.STRING),
+                V6Field(KEY_PROVIDER_NATIVE_AUDIO_ID, V6RuntimeType.STRING),
+                V6Field(KEY_PROVIDER_NATIVE_ALBUM_ID, V6RuntimeType.STRING),
+                V6Field(KEY_PROVIDER_NATIVE_HASH, V6RuntimeType.STRING),
+                V6Field(KEY_PROVIDER_NATIVE_RANK_IDENTITY, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_LOCAL_VOLUME, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_LOCAL_ID, V6RuntimeType.LONG, nullable = false),
+                V6Field(KEY_RECENT_PLAYLIST_REF, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_PLAYLIST_TITLE, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_PLAYLIST_CREATOR, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_PLAYLIST_COUNT, V6RuntimeType.INT, nullable = false),
+                V6Field(KEY_RECENT_PLAYLIST_ARTWORK, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_ALBUM_REF, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_ALBUM_TITLE, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_ALBUM_ARTIST, V6RuntimeType.STRING),
+                V6Field(KEY_RECENT_ALBUM_COUNT, V6RuntimeType.INT, nullable = false),
+                V6Field(KEY_RECENT_ALBUM_ARTWORK, V6RuntimeType.STRING),
+            ),
+        )
+
+    private fun v6PresentationRuntimeTypesValid(bundle: Bundle): Boolean =
+        bundle.hasExactRuntimeTypes(
+            listOf(
+                V6Field("title", V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field("artist", V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field("album", V6RuntimeType.STRING),
+                V6Field("artwork", V6RuntimeType.STRING),
+                V6Field("duration", V6RuntimeType.LONG, nullable = false),
+                V6Field("artist_ref_id", V6RuntimeType.STRING),
+                V6Field("artist_ref_name", V6RuntimeType.STRING),
+                V6Field("artwork_seed", V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field("access", V6RuntimeType.STRING, required = true, nullable = false),
+                V6Field("access_reason", V6RuntimeType.STRING),
+            ),
+        )
 
     private fun encodeSeed(seed: PlaybackQueueSeed): Bundle = Bundle().apply {
         val song = seed.song
@@ -567,6 +760,12 @@ internal object PlaybackSessionBundleCodec {
     }
 
     private fun decodeEntry(bundle: Bundle, schemaVersion: Int): PlaybackQueueEntry? {
+        if (
+            schemaVersion == PlaybackSessionContract.SCHEMA_VERSION &&
+            !bundle.hasExactRuntimeTypes(
+                listOf(V6Field(KEY_OCCURRENCE_ID, V6RuntimeType.STRING, required = true, nullable = false)),
+            )
+        ) return null
         val seed = decodeSeed(bundle, schemaVersion) ?: return null
         val occurrenceId = bundle.getString(KEY_OCCURRENCE_ID)?.takeIf(String::isNotBlank) ?: return null
         return PlaybackQueueEntry(
@@ -583,9 +782,15 @@ internal object PlaybackSessionBundleCodec {
 
     private fun decodeSeed(bundle: Bundle, schemaVersion: Int): PlaybackQueueSeed? {
         if (!seedFieldsAllowedForSchema(bundle, schemaVersion)) return null
+        if (
+            schemaVersion == PlaybackSessionContract.SCHEMA_VERSION &&
+            !v6SeedRuntimeTypesValid(bundle)
+        ) return null
         val songId = bundle.getString(KEY_SONG_ID)
         if (songId != null && songId.isBlank()) return null
-        val presentation = bundle.getBundle("presentation")?.let(::decodePresentation) ?: return null
+        val presentation = bundle.getBundle("presentation")
+            ?.let { decodePresentation(it, strictV6Types = schemaVersion == PlaybackSessionContract.SCHEMA_VERSION) }
+            ?: return null
         val isCloud = bundle.getString(KEY_SOURCE) == PlaybackQueueSource.PrivateMusicCloud.name
         val isProviderNative = bundle.getString(KEY_SOURCE) == PlaybackQueueSource.ProviderNativeRemote.name
         if ((isCloud || isProviderNative) && presentation.title.isBlank()) return null
@@ -842,7 +1047,11 @@ internal object PlaybackSessionBundleCodec {
         putString("access_reason", (value.playbackAccess as? PlaybackAccess.Unavailable)?.reason)
     }
 
-    private fun decodePresentation(bundle: Bundle): PlaybackPresentation? = runCatching {
+    private fun decodePresentation(
+        bundle: Bundle,
+        strictV6Types: Boolean,
+    ): PlaybackPresentation? = runCatching {
+        if (strictV6Types && !v6PresentationRuntimeTypesValid(bundle)) return null
         val id = bundle.getString("artist_ref_id")
         val name = bundle.getString("artist_ref_name")
         require((id == null) == (name == null))

@@ -237,6 +237,47 @@ class RemotePlaybackSourceStateMachineTest {
     }
 
     @Test
+    fun `reentrant authority replacement keeps new active job owned after old finalizer`() = runBlocking {
+        Harness(ControlledRemoteRepository(ignoreCancellation = true)).use { harness ->
+            val occurrence = "reentrant-authority"
+            val original = remoteEntry(occurrence).copy(
+                remoteBinding = KugouRemoteBinding(
+                    provenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+                    nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, occurrence),
+                ),
+            )
+            val replacement = original.copy(
+                remoteBinding = KugouRemoteBinding(
+                    provenance = KugouBackendProvenance.UnknownLegacy,
+                    nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, occurrence),
+                ),
+            )
+            var replaced = false
+            harness.owner.setStateObserver {
+                if (!replaced && harness.owner.stateFor(original.occurrenceId) is RemotePlaybackSourceState.Resolved) {
+                    replaced = true
+                    harness.owner.reconcile(listOf(replacement), replacement.occurrenceId)
+                }
+            }
+
+            harness.owner.reconcile(listOf(original), original.occurrenceId)
+            val oldCall = harness.repository.calls.single()
+            oldCall.result.complete(success("old-authority"))
+            yield()
+
+            assertTrue(replaced)
+            assertEquals(2, harness.repository.calls.size)
+            assertEquals(RemotePlaybackSourceState.Resolving(1L), harness.owner.stateFor(original.occurrenceId))
+
+            harness.repository.calls[1].result.complete(success("new-authority"))
+            yield()
+
+            val resolved = harness.owner.stateFor(original.occurrenceId) as? RemotePlaybackSourceState.Resolved
+            assertEquals("https://example.test/new-authority.mp3", resolved?.source?.uri)
+        }
+    }
+
+    @Test
     fun `remove deletes only removed occurrence source slot`() = runBlocking {
         Harness().use { harness ->
             val first = remoteEntry("a")

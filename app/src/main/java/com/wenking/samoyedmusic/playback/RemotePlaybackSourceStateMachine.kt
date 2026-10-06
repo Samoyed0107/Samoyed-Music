@@ -66,12 +66,14 @@ internal class RemotePlaybackSourceStateMachine(
 
     private data class ActiveJob(
         val attemptId: Long,
+        val runtimeAttemptToken: Long,
         val authorityBinding: KugouRemoteBinding?,
         val job: Job,
     )
 
     private data class PendingQualitySwitch(
         val attemptId: Long,
+        val runtimeAttemptToken: Long,
         val requestedQuality: AudioQuality,
         var candidate: RemotePlaybackQualitySwitchCandidate? = null,
     )
@@ -83,6 +85,7 @@ internal class RemotePlaybackSourceStateMachine(
     private var queueByOccurrence = emptyMap<PlaybackQueueEntryId, PlaybackQueueEntry>()
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
     private var stateObserver: (() -> Unit)? = null
+    private var nextRuntimeAttemptToken: Long = 0L
 
     fun setStateObserver(observer: (() -> Unit)?) {
         stateObserver = observer
@@ -172,8 +175,10 @@ internal class RemotePlaybackSourceStateMachine(
 
         val attemptId = slot.lastAttemptId + 1L
         slot.lastAttemptId = attemptId
+        val runtimeAttemptToken = newRuntimeAttemptToken()
         activeJobs.remove(occurrenceId)?.job?.cancel()
-        pendingQualitySwitches[occurrenceId] = PendingQualitySwitch(attemptId, requestedQuality)
+        pendingQualitySwitches[occurrenceId] =
+            PendingQualitySwitch(attemptId, runtimeAttemptToken, requestedQuality)
         slot.favoriteWriteMetadataFenced = true
         stateObserver?.invoke()
         val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
@@ -185,11 +190,11 @@ internal class RemotePlaybackSourceStateMachine(
             } catch (_: Exception) {
                 RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.Unknown())
             }
-            acceptQualitySwitchResult(occurrenceId, attemptId, result)
+            acceptQualitySwitchResult(occurrenceId, attemptId, runtimeAttemptToken, result)
             val active = activeJobs[occurrenceId]
-            if (active?.attemptId == attemptId) activeJobs.remove(occurrenceId)
+            if (active?.runtimeAttemptToken == runtimeAttemptToken) activeJobs.remove(occurrenceId)
         }
-        activeJobs[occurrenceId] = ActiveJob(attemptId, entry.remoteBinding, job)
+        activeJobs[occurrenceId] = ActiveJob(attemptId, runtimeAttemptToken, entry.remoteBinding, job)
         job.start()
         return true
     }
@@ -213,7 +218,10 @@ internal class RemotePlaybackSourceStateMachine(
     fun rollbackQualitySwitch(occurrenceId: PlaybackQueueEntryId, attemptId: Long): Boolean {
         val pending = pendingQualitySwitches[occurrenceId]?.takeIf { it.attemptId == attemptId } ?: return false
         pendingQualitySwitches.remove(occurrenceId)
-        activeJobs[occurrenceId]?.takeIf { it.attemptId == pending.attemptId }?.let { active ->
+        activeJobs[occurrenceId]?.takeIf {
+            it.attemptId == pending.attemptId &&
+                it.runtimeAttemptToken == pending.runtimeAttemptToken
+        }?.let { active ->
             activeJobs.remove(occurrenceId)
             active.job.cancel()
         }
@@ -252,6 +260,7 @@ internal class RemotePlaybackSourceStateMachine(
 
         val attemptId = slot.lastAttemptId + 1L
         slot.lastAttemptId = attemptId
+        val runtimeAttemptToken = newRuntimeAttemptToken()
         slot.favoriteWriteMetadataFenced = true
         val request = requestFor(entry, effectiveRequestedQualityFor(occurrenceId))
         val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
@@ -270,11 +279,11 @@ internal class RemotePlaybackSourceStateMachine(
             } catch (_: Exception) {
                 RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.Unknown())
             }
-            acceptResult(occurrenceId, attemptId, result)
+            acceptResult(occurrenceId, attemptId, runtimeAttemptToken, result)
             val active = activeJobs[occurrenceId]
-            if (active?.attemptId == attemptId) activeJobs.remove(occurrenceId)
+            if (active?.runtimeAttemptToken == runtimeAttemptToken) activeJobs.remove(occurrenceId)
         }
-        activeJobs[occurrenceId] = ActiveJob(attemptId, entry.remoteBinding, job)
+        activeJobs[occurrenceId] = ActiveJob(attemptId, runtimeAttemptToken, entry.remoteBinding, job)
         job.start()
         return true
     }
@@ -282,6 +291,7 @@ internal class RemotePlaybackSourceStateMachine(
     private fun acceptResult(
         occurrenceId: PlaybackQueueEntryId,
         attemptId: Long,
+        runtimeAttemptToken: Long,
         result: RemotePlaybackSourceResult,
     ) {
         val entry = queueByOccurrence[occurrenceId] ?: return
@@ -293,6 +303,7 @@ internal class RemotePlaybackSourceStateMachine(
             currentOccurrenceId != occurrenceId ||
             resolving.attemptId != attemptId ||
             active?.attemptId != attemptId ||
+            active.runtimeAttemptToken != runtimeAttemptToken ||
             active.authorityBinding != entry.remoteBinding
         ) return
 
@@ -307,6 +318,7 @@ internal class RemotePlaybackSourceStateMachine(
     private fun acceptQualitySwitchResult(
         occurrenceId: PlaybackQueueEntryId,
         attemptId: Long,
+        runtimeAttemptToken: Long,
         result: RemotePlaybackSourceResult,
     ) {
         val entry = queueByOccurrence[occurrenceId] ?: return
@@ -318,8 +330,10 @@ internal class RemotePlaybackSourceStateMachine(
             currentOccurrenceId != occurrenceId ||
             slot.state !is RemotePlaybackSourceState.Resolved ||
             pending.attemptId != attemptId ||
+            pending.runtimeAttemptToken != runtimeAttemptToken ||
             slot.lastAttemptId != attemptId ||
             active?.attemptId != attemptId ||
+            active.runtimeAttemptToken != runtimeAttemptToken ||
             active.authorityBinding != entry.remoteBinding
         ) return
 
@@ -356,10 +370,18 @@ internal class RemotePlaybackSourceStateMachine(
     private fun clearOccurrenceOverrideAndPendingSwitch(occurrenceId: PlaybackQueueEntryId) {
         occurrenceOverrides.remove(occurrenceId)
         val pending = pendingQualitySwitches.remove(occurrenceId) ?: return
-        activeJobs[occurrenceId]?.takeIf { it.attemptId == pending.attemptId }?.let { active ->
+        activeJobs[occurrenceId]?.takeIf {
+            it.attemptId == pending.attemptId &&
+                it.runtimeAttemptToken == pending.runtimeAttemptToken
+        }?.let { active ->
             activeJobs.remove(occurrenceId)
             active.job.cancel()
         }
+    }
+
+    private fun newRuntimeAttemptToken(): Long {
+        nextRuntimeAttemptToken += 1L
+        return nextRuntimeAttemptToken
     }
 
     private fun requestFor(entry: PlaybackQueueEntry, requestedQuality: AudioQuality): RemotePlaybackSourceRequest? {

@@ -56,7 +56,7 @@ class PlaybackSessionContractTest {
     }
 
     @Test
-    fun playQueueUnknownNullAndMalformedDiagnosticMetadataFallsBackToNone() {
+    fun playQueueUnknownAndNullDiagnosticMetadataFallsBackButWrongRuntimeTypeIsRejected() {
         val unknown = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("unknown")), startIndex = 0).apply {
             putString("diagnostic_source", "FUTURE_DIAGNOSTIC_SOURCE")
         }
@@ -67,12 +67,13 @@ class PlaybackSessionContractTest {
             putInt("diagnostic_source", 7)
         }
 
-        listOf(unknown, explicitNull, malformed).forEach { bundle ->
+        listOf(unknown, explicitNull).forEach { bundle ->
             val decoded = PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, bundle)
                 as? PlaybackDomainCommandPayload.PlayQueue
             assertNotNull(decoded)
             assertEquals(PlaybackQueueDiagnosticSource.NONE, decoded?.diagnosticSource)
         }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, malformed))
     }
 
     @Test
@@ -511,6 +512,98 @@ class PlaybackSessionContractTest {
         assertEquals("Playlist", recent?.collection?.playlist?.title)
         assertEquals(albumRef, recent?.collection?.album?.albumRef)
         assertEquals("Album", recent?.collection?.album?.title)
+    }
+
+    @Test
+    fun malformedV6RuntimeTypesFailClosedAcrossNumericBooleanBindingAndOccurrenceFields() {
+        fun freshPlayQueue() = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("strict-v6")), 0)
+
+        val duration = freshPlayQueue().apply {
+            firstEntry().putString("duration_ms", "227030")
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, duration))
+
+        val presentationDuration = freshPlayQueue().apply {
+            firstEntry().getBundle("presentation")!!.putString("duration", "227030")
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, presentationDuration))
+
+        val queueIndex = freshPlayQueue().apply {
+            putLong("start_index", 0L)
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, queueIndex))
+
+        val backend = freshPlayQueue().apply {
+            firstEntry().putLong("kugou_binding_backend", 1L)
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, backend))
+
+        val nativeRole = freshPlayQueue().apply {
+            firstEntry().putLong("kugou_binding_native_role", 1L)
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, nativeRole))
+
+        val nativeValue = freshPlayQueue().apply {
+            firstEntry().putLong("kugou_binding_native_value", 1L)
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, nativeValue))
+
+        val occurrence = PlaybackSessionBundleCodec.encodeOccurrence(PlaybackQueueEntryId("strict-occurrence")).apply {
+            putLong("occurrence_id", 1L)
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_OCCURRENCE, occurrence))
+
+        val snapshotEntry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("strict-snapshot"),
+            song = remoteSong("strict-snapshot", "STRICT-HASH", "Strict", "Artist"),
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+        val snapshot = PlaybackSessionBundleCodec.encodeSnapshot(
+            PlaybackEngineSnapshot(
+                queueEntries = listOf(snapshotEntry),
+                currentQueueIndex = 0,
+                qualitySwitchAvailable = true,
+            ),
+        ).apply {
+            putString("quality_switch_available", "true")
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeSnapshot(snapshot))
+    }
+
+    @Test
+    fun malformedV6LocalAssetIdentityAndDuplicateOccurrenceIdsAreRejected() {
+        val localRecentSeed = remoteSeed("strict-local-id").copy(
+            recentContext = PlaybackRecentContext(
+                localMediaStoreAssetKey = MediaStoreAssetKey("external_primary", 91L),
+            ),
+        )
+        val malformedLocalId = PlaybackSessionBundleCodec.encodePlayQueue(listOf(localRecentSeed), 0).apply {
+            firstEntry().putString("recent_local_id", "91")
+        }
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, malformedLocalId))
+
+        val duplicateId = PlaybackQueueEntryId("duplicate-occurrence")
+        val first = PlaybackQueueEntry(
+            occurrenceId = duplicateId,
+            song = remoteSong("dup-a", "DUP-A", "A", "Artist"),
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+        val second = PlaybackQueueEntry(
+            occurrenceId = duplicateId,
+            song = remoteSong("dup-b", "DUP-B", "B", "Artist"),
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+        val duplicateSnapshot = PlaybackSessionBundleCodec.encodeSnapshot(
+            PlaybackEngineSnapshot(
+                queueEntries = listOf(first, second),
+                currentQueueIndex = 0,
+            ),
+        )
+
+        assertNull(PlaybackSessionBundleCodec.decodeSnapshot(duplicateSnapshot))
     }
 
     @Test

@@ -12,9 +12,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import java.util.concurrent.atomic.AtomicLong
@@ -233,6 +235,24 @@ internal fun PlaybackQueueEntry.lyricsLookupEvidence(): LyricsLookupEvidence? {
 }
 
 @Immutable
+internal data class QualifiedLyricsNotificationIdentity(
+    val occurrenceId: PlaybackQueueEntryId,
+    val source: PlaybackQueueSource,
+    val remoteBinding: KugouRemoteBinding?,
+    val lookupEvidence: LyricsLookupEvidence?,
+    val unavailable: Boolean,
+)
+
+internal fun PlaybackQueueEntry.qualifiedLyricsNotificationIdentity(): QualifiedLyricsNotificationIdentity =
+    QualifiedLyricsNotificationIdentity(
+        occurrenceId = occurrenceId,
+        source = source,
+        remoteBinding = remoteBinding,
+        lookupEvidence = lyricsLookupEvidence(),
+        unavailable = isKnownLiteLyricsUnavailable(),
+    )
+
+@Immutable
 sealed interface PlayerLyricsLoadState {
     val songId: String?
 
@@ -265,6 +285,7 @@ class PlayerLyrics internal constructor(
     private var currentSong: Song? = null
     private var currentPlaybackKey: String? = null
     private var currentLookupEvidence: LyricsLookupEvidence? = null
+    private var currentQualifiedLyricsIdentity: QualifiedLyricsNotificationIdentity? = null
     private var requestJob: Job? = null
 
     var state: PlayerLyricsLoadState by mutableStateOf(PlayerLyricsLoadState.Idle)
@@ -274,19 +295,25 @@ class PlayerLyrics internal constructor(
         get() = (state as? PlayerLyricsLoadState.Content)?.lyrics
 
     internal fun acceptCurrentSong(song: Song?) {
-        acceptCurrentPlaybackIdentity(song?.id, song, song?.lyricsLookupEvidence(), unavailable = false)
+        acceptCurrentPlaybackIdentity(
+            playbackKey = song?.id,
+            song = song,
+            lookupEvidence = song?.lyricsLookupEvidence(),
+            unavailable = false,
+            qualifiedIdentity = null,
+        )
     }
 
     internal fun acceptCurrentPlayback(entry: PlaybackQueueEntry?) {
         val song = entry?.song
         val playbackKey = entry?.lyricsPlaybackKey()
-        val unavailable = entry?.isKnownLiteLyricsUnavailable() == true
-        val localOnly = entry?.isLocalLyricsOnly() == true
+        val qualifiedIdentity = entry?.qualifiedLyricsNotificationIdentity()
         acceptCurrentPlaybackIdentity(
-            playbackKey,
-            song,
-            if (localOnly) null else entry?.lyricsLookupEvidence(),
-            unavailable = unavailable,
+            playbackKey = playbackKey,
+            song = song,
+            lookupEvidence = qualifiedIdentity?.lookupEvidence,
+            unavailable = qualifiedIdentity?.unavailable == true,
+            qualifiedIdentity = qualifiedIdentity,
         )
     }
 
@@ -295,8 +322,13 @@ class PlayerLyrics internal constructor(
         song: Song?,
         lookupEvidence: LyricsLookupEvidence?,
         unavailable: Boolean,
+        qualifiedIdentity: QualifiedLyricsNotificationIdentity?,
     ) {
-        if (currentPlaybackKey == playbackKey && currentLookupEvidence == lookupEvidence) {
+        if (
+            currentPlaybackKey == playbackKey &&
+            currentLookupEvidence == lookupEvidence &&
+            currentQualifiedLyricsIdentity == qualifiedIdentity
+        ) {
             currentSong = song
             return
         }
@@ -306,6 +338,7 @@ class PlayerLyrics internal constructor(
         currentSong = song
         currentPlaybackKey = playbackKey
         currentLookupEvidence = lookupEvidence
+        currentQualifiedLyricsIdentity = qualifiedIdentity
 
         if (playbackKey == null) {
             state = PlayerLyricsLoadState.Idle
@@ -325,7 +358,7 @@ class PlayerLyrics internal constructor(
             return
         }
 
-        startRemoteRequest(playbackKey, lookupEvidence)
+        startRemoteRequest(playbackKey, lookupEvidence, qualifiedIdentity)
     }
 
     internal fun retryCurrentSong() {
@@ -333,10 +366,14 @@ class PlayerLyrics internal constructor(
         val lookupEvidence = currentLookupEvidence ?: return
         val currentState = state
         if (currentState !is PlayerLyricsLoadState.Error || currentState.songId != playbackKey) return
-        startRemoteRequest(playbackKey, lookupEvidence)
+        startRemoteRequest(playbackKey, lookupEvidence, currentQualifiedLyricsIdentity)
     }
 
-    private fun startRemoteRequest(playbackKey: String, lookupEvidence: LyricsLookupEvidence) {
+    private fun startRemoteRequest(
+        playbackKey: String,
+        lookupEvidence: LyricsLookupEvidence,
+        qualifiedIdentity: QualifiedLyricsNotificationIdentity?,
+    ) {
         requestJob?.cancel()
         val requestGeneration = generation.incrementAndGet()
         state = PlayerLyricsLoadState.Loading(playbackKey)
@@ -345,7 +382,8 @@ class PlayerLyrics internal constructor(
             if (
                 generation.get() != requestGeneration ||
                 currentPlaybackKey != playbackKey ||
-                currentLookupEvidence != lookupEvidence
+                currentLookupEvidence != lookupEvidence ||
+                currentQualifiedLyricsIdentity != qualifiedIdentity
             ) return@launch
 
             state = when (result) {
@@ -392,12 +430,6 @@ private fun PlaybackQueueEntry.isKnownLiteLyricsUnavailable(): Boolean {
     if (!providerBound) return false
     return (remoteBinding?.provenance as? KugouBackendProvenance.Known)?.backend == KugouBackend.LITE
 }
-
-private fun PlaybackQueueEntry.isLocalLyricsOnly(): Boolean =
-    source == PlaybackQueueSource.LocalLibrary ||
-        source == PlaybackQueueSource.ManagedDownload ||
-        sourceContext is PlaybackSourceContext.LocalMediaLocation ||
-        sourceContext is PlaybackSourceContext.DeterministicDemo
 
 object PlayerLyricsCatalog {
     private val lyricsBySongId: Map<String, LyricsContent> = mapOf(
