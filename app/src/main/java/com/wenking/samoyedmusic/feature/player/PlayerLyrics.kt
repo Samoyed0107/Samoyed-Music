@@ -10,9 +10,12 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -246,6 +249,7 @@ sealed interface PlayerLyricsLoadState {
         override val songId: String,
         val error: RemoteDataError,
     ) : PlayerLyricsLoadState
+    data class Unavailable(override val songId: String) : PlayerLyricsLoadState
 }
 
 /**
@@ -270,19 +274,27 @@ class PlayerLyrics internal constructor(
         get() = (state as? PlayerLyricsLoadState.Content)?.lyrics
 
     internal fun acceptCurrentSong(song: Song?) {
-        acceptCurrentPlaybackIdentity(song?.id, song, song?.lyricsLookupEvidence())
+        acceptCurrentPlaybackIdentity(song?.id, song, song?.lyricsLookupEvidence(), unavailable = false)
     }
 
     internal fun acceptCurrentPlayback(entry: PlaybackQueueEntry?) {
         val song = entry?.song
-        val playbackKey = entry?.let { song?.id ?: it.occurrenceId.value }
-        acceptCurrentPlaybackIdentity(playbackKey, song, entry?.lyricsLookupEvidence())
+        val playbackKey = entry?.lyricsPlaybackKey()
+        val unavailable = entry?.isKnownLiteLyricsUnavailable() == true
+        val localOnly = entry?.isLocalLyricsOnly() == true
+        acceptCurrentPlaybackIdentity(
+            playbackKey,
+            song,
+            if (localOnly) null else entry?.lyricsLookupEvidence(),
+            unavailable = unavailable,
+        )
     }
 
     private fun acceptCurrentPlaybackIdentity(
         playbackKey: String?,
         song: Song?,
         lookupEvidence: LyricsLookupEvidence?,
+        unavailable: Boolean,
     ) {
         if (currentPlaybackKey == playbackKey && currentLookupEvidence == lookupEvidence) {
             currentSong = song
@@ -297,6 +309,11 @@ class PlayerLyrics internal constructor(
 
         if (playbackKey == null) {
             state = PlayerLyricsLoadState.Idle
+            return
+        }
+
+        if (unavailable) {
+            state = PlayerLyricsLoadState.Unavailable(playbackKey)
             return
         }
 
@@ -343,8 +360,44 @@ internal fun PlayerLyricsLoadState.presentationMessage(): String? = when (this) 
     PlayerLyricsLoadState.Idle -> "暂无歌词"
     is PlayerLyricsLoadState.Loading -> "歌词加载中…"
     is PlayerLyricsLoadState.Error -> "歌词加载失败，请稍后重试"
+    is PlayerLyricsLoadState.Unavailable -> "当前播放来源暂不支持歌词"
     is PlayerLyricsLoadState.Content -> if (lyrics == LyricsContent.None) "暂无歌词" else null
 }
+
+private fun PlaybackQueueEntry.lyricsPlaybackKey(): String = buildString {
+    append("occ=")
+    append(occurrenceId.value)
+    append("|source=")
+    append(source.name)
+    remoteBinding?.let { binding ->
+        append("|backend=")
+        append(
+            when (val provenance = binding.provenance) {
+                is KugouBackendProvenance.Known -> provenance.backend.name
+                KugouBackendProvenance.UnknownLegacy -> "LEGACY_UNKNOWN"
+            },
+        )
+        append("|native=")
+        append(binding.nativeIdentity.role.name)
+        append(':')
+        append(binding.nativeIdentity.value)
+    }
+}
+
+private fun PlaybackQueueEntry.isKnownLiteLyricsUnavailable(): Boolean {
+    val providerBound =
+        (source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution) ||
+            (source == PlaybackQueueSource.ProviderNativeRemote &&
+                sourceContext is PlaybackSourceContext.KugouProviderNativeResolution)
+    if (!providerBound) return false
+    return (remoteBinding?.provenance as? KugouBackendProvenance.Known)?.backend == KugouBackend.LITE
+}
+
+private fun PlaybackQueueEntry.isLocalLyricsOnly(): Boolean =
+    source == PlaybackQueueSource.LocalLibrary ||
+        source == PlaybackQueueSource.ManagedDownload ||
+        sourceContext is PlaybackSourceContext.LocalMediaLocation ||
+        sourceContext is PlaybackSourceContext.DeterministicDemo
 
 object PlayerLyricsCatalog {
     private val lyricsBySongId: Map<String, LyricsContent> = mapOf(

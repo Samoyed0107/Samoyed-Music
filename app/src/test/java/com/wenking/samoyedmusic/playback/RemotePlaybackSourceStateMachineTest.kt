@@ -7,6 +7,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
@@ -196,6 +201,38 @@ class RemotePlaybackSourceStateMachineTest {
             firstCall.result.complete(success("provider-stale"))
             yield()
             assertEquals(accepted, harness.owner.stateFor(rank.occurrenceId))
+        }
+    }
+
+    @Test
+    fun `stale Standard result cannot publish after same occurrence authority changes to Lite`() = runBlocking {
+        Harness(ControlledRemoteRepository(ignoreCancellation = true)).use { harness ->
+            val occurrence = "backend-authority"
+            val standard = remoteEntry(occurrence).copy(
+                remoteBinding = KugouRemoteBinding(
+                    provenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+                    nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, occurrence),
+                ),
+            )
+            val lite = standard.copy(
+                remoteBinding = KugouRemoteBinding(
+                    provenance = KugouBackendProvenance.Known(KugouBackend.LITE),
+                    nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, occurrence),
+                ),
+            )
+
+            harness.owner.reconcile(listOf(standard), standard.occurrenceId)
+            val standardCall = harness.repository.calls.single()
+
+            harness.owner.reconcile(listOf(lite), lite.occurrenceId)
+            assertEquals(1, harness.repository.calls.size)
+            assertTrue(harness.owner.stateFor(lite.occurrenceId) is RemotePlaybackSourceState.Failed)
+
+            standardCall.result.complete(success("stale-standard"))
+            yield()
+
+            assertEquals(1, harness.repository.calls.size)
+            assertTrue(harness.owner.stateFor(lite.occurrenceId) is RemotePlaybackSourceState.Failed)
         }
     }
 

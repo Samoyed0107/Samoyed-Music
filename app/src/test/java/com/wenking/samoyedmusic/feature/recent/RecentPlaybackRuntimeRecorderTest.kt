@@ -110,6 +110,7 @@ class RecentPlaybackRuntimeRecorderTest {
             occurrenceId = PlaybackQueueEntryId("managed"),
             source = PlaybackQueueSource.ManagedDownload,
             sourceContext = PlaybackSourceContext.LocalMediaLocation("/managed/shared.mp3"),
+            remoteBinding = null,
         )
         val localKey = MediaStoreAssetKey("external_primary", 73L)
         val local = PlaybackQueueEntry(
@@ -137,6 +138,7 @@ class RecentPlaybackRuntimeRecorderTest {
             occurrenceId = PlaybackQueueEntryId("cloud"),
             source = PlaybackQueueSource.PrivateMusicCloud,
             sourceContext = com.wenking.samoyedmusic.playback.cloudCanonicalTestEntry(requireNotNull(remote.song)).sourceContext,
+            remoteBinding = null,
         )
 
         val remoteCommand = remote.toPlaybackHistoryCommandOrNull() as PlaybackHistoryAudioCommand.SongOnly

@@ -12,11 +12,17 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 internal object PlaybackSessionContract {
-    const val SCHEMA_VERSION = 5
+    const val SCHEMA_VERSION = 6
+    internal const val PREVIOUS_SCHEMA_VERSION = 5
     internal const val LEGACY_SCHEMA_VERSION = 4
     private const val PREFIX = "com.wenking.samoyedmusic.playback.v1."
 
@@ -124,18 +130,21 @@ internal data class PlaybackQueueSeed(
     val song: Song?,
     val source: PlaybackQueueSource,
     val sourceContext: PlaybackSourceContext,
+    val remoteBinding: KugouRemoteBinding? = legacyPlaybackRemoteBinding(song, source, sourceContext),
     val recentContext: PlaybackRecentContext? = null,
     val presentation: PlaybackPresentation = PlaybackPresentation.from(requireNotNull(song)),
     val rankIdentityKey: String? = null,
 ) {
     init {
         require(rankIdentityKey == null || rankIdentityKey.isNotBlank())
+        validatePlaybackRemoteBinding(song, source, sourceContext, remoteBinding)
     }
 
     fun newOccurrence(): PlaybackQueueEntry = PlaybackQueueEntry(
         song = song,
         source = source,
         sourceContext = sourceContext,
+        remoteBinding = remoteBinding,
         recentContext = recentContext,
         presentation = presentation,
         rankIdentityKey = rankIdentityKey,
@@ -146,6 +155,7 @@ internal data class PlaybackQueueSeed(
             song = entry.song,
             source = entry.source,
             sourceContext = entry.sourceContext,
+            remoteBinding = entry.remoteBinding,
             recentContext = entry.recentContext,
             presentation = entry.presentation,
             rankIdentityKey = entry.rankIdentityKey,
@@ -262,6 +272,10 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_PROVIDER_ALBUM_AUDIO_ID = "provider_album_audio_id"
     private const val KEY_PROVIDER_AUDIO_ID = "provider_audio_id"
     private const val KEY_PROVIDER_ALBUM_ID = "provider_album_id"
+    private const val KEY_KUGOU_BINDING_TYPE = "kugou_binding_type"
+    private const val KEY_KUGOU_BINDING_BACKEND = "kugou_binding_backend"
+    private const val KEY_KUGOU_BINDING_NATIVE_ROLE = "kugou_binding_native_role"
+    private const val KEY_KUGOU_BINDING_NATIVE_VALUE = "kugou_binding_native_value"
     private const val KEY_SOURCE = "source"
     private const val KEY_CONTEXT_TYPE = "context_type"
     private const val KEY_CONTEXT_VALUE = "context_value"
@@ -287,6 +301,10 @@ internal object PlaybackSessionBundleCodec {
     private const val CONTEXT_KUGOU_PROVIDER_NATIVE = "kugou_provider_native"
     private const val CONTEXT_LOCAL = "local"
     private const val CONTEXT_DEMO = "demo"
+    private const val BINDING_TYPE_KUGOU_REMOTE = "kugou_remote"
+    private const val BACKEND_STANDARD = "standard"
+    private const val BACKEND_LITE = "lite"
+    private const val BACKEND_LEGACY_UNKNOWN = "legacy_unknown"
 
     private const val KEY_PROVIDER_NATIVE_ALBUM_AUDIO_ID = "provider_native_album_audio_id"
     private const val KEY_PROVIDER_NATIVE_AUDIO_ID = "provider_native_audio_id"
@@ -295,7 +313,13 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_PROVIDER_NATIVE_RANK_IDENTITY = "provider_native_rank_identity"
 
     private fun schemaVersion(bundle: Bundle): Int? = bundle.getInt(KEY_VERSION, -1)
-        .takeIf { it in setOf(PlaybackSessionContract.LEGACY_SCHEMA_VERSION, PlaybackSessionContract.SCHEMA_VERSION) }
+        .takeIf {
+            it in setOf(
+                PlaybackSessionContract.LEGACY_SCHEMA_VERSION,
+                PlaybackSessionContract.PREVIOUS_SCHEMA_VERSION,
+                PlaybackSessionContract.SCHEMA_VERSION,
+            )
+        }
 
     fun encodePlayQueue(
         entries: List<PlaybackQueueSeed>,
@@ -491,6 +515,7 @@ internal object PlaybackSessionBundleCodec {
         }
         putBundle("presentation", encodePresentation(seed.presentation))
         putString(KEY_SOURCE, seed.source.name)
+        seed.remoteBinding?.let { binding -> encodeRemoteBinding(binding) }
         seed.rankIdentityKey?.let { putString(KEY_RANK_IDENTITY, it) }
         when (val context = seed.sourceContext) {
             is PlaybackSourceContext.PrivateMusicCloudResolution -> {
@@ -549,6 +574,7 @@ internal object PlaybackSessionBundleCodec {
             song = seed.song,
             source = seed.source,
             sourceContext = seed.sourceContext,
+            remoteBinding = seed.remoteBinding,
             recentContext = seed.recentContext,
             presentation = seed.presentation,
             rankIdentityKey = seed.rankIdentityKey,
@@ -664,8 +690,7 @@ internal object PlaybackSessionBundleCodec {
         val recentContext = if (localAssetKey != null || collection != null) {
             PlaybackRecentContext(localMediaStoreAssetKey = localAssetKey, collection = collection)
         } else null
-        return PlaybackQueueSeed(
-            song = if (songId == null) null else Song(
+        val song = if (songId == null) null else Song(
                 id = songId,
                 hash = bundle.getString(KEY_HASH),
                 title = title,
@@ -679,13 +704,109 @@ internal object PlaybackSessionBundleCodec {
                 providerAlbumAudioId = bundle.getString(KEY_PROVIDER_ALBUM_AUDIO_ID),
                 providerAudioId = bundle.getString(KEY_PROVIDER_AUDIO_ID),
                 providerAlbumId = bundle.getString(KEY_PROVIDER_ALBUM_ID),
-            ),
+            )
+        val providerBound =
+            (source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution) ||
+                (source == PlaybackQueueSource.ProviderNativeRemote &&
+                    sourceContext is PlaybackSourceContext.KugouProviderNativeResolution)
+        val remoteBinding = when (schemaVersion) {
+            PlaybackSessionContract.SCHEMA_VERSION -> {
+                if (providerBound) {
+                    decodeRemoteBindingV6(bundle) ?: return null
+                } else {
+                    if (bindingKeys.any(bundle::containsKey)) return null
+                    null
+                }
+            }
+            PlaybackSessionContract.PREVIOUS_SCHEMA_VERSION,
+            PlaybackSessionContract.LEGACY_SCHEMA_VERSION,
+            -> {
+                if (bindingKeys.any(bundle::containsKey)) return null
+                legacyPlaybackRemoteBinding(song, source, sourceContext)
+            }
+            else -> return null
+        }
+        return runCatching {
+            PlaybackQueueSeed(
+            song = song,
             source = source,
             sourceContext = sourceContext,
+            remoteBinding = remoteBinding,
             recentContext = recentContext,
             presentation = presentation,
             rankIdentityKey = rankIdentityKey,
+            )
+        }.getOrNull()
+    }
+
+    private val bindingKeys = listOf(
+        KEY_KUGOU_BINDING_TYPE,
+        KEY_KUGOU_BINDING_BACKEND,
+        KEY_KUGOU_BINDING_NATIVE_ROLE,
+        KEY_KUGOU_BINDING_NATIVE_VALUE,
+    )
+
+    private fun Bundle.encodeRemoteBinding(binding: KugouRemoteBinding) {
+        putString(KEY_KUGOU_BINDING_TYPE, BINDING_TYPE_KUGOU_REMOTE)
+        putString(
+            KEY_KUGOU_BINDING_BACKEND,
+            when (val provenance = binding.provenance) {
+                is KugouBackendProvenance.Known -> when (provenance.backend) {
+                    KugouBackend.STANDARD -> BACKEND_STANDARD
+                    KugouBackend.LITE -> BACKEND_LITE
+                }
+                KugouBackendProvenance.UnknownLegacy -> BACKEND_LEGACY_UNKNOWN
+            },
         )
+        putString(KEY_KUGOU_BINDING_NATIVE_ROLE, binding.nativeIdentity.role.toWireValue())
+        putString(KEY_KUGOU_BINDING_NATIVE_VALUE, binding.nativeIdentity.value)
+    }
+
+    private fun decodeRemoteBindingV6(bundle: Bundle): KugouRemoteBinding? {
+        if (!bindingKeys.all(bundle::containsKey)) return null
+        if (bundle.getString(KEY_KUGOU_BINDING_TYPE) != BINDING_TYPE_KUGOU_REMOTE) return null
+        val provenance = when (bundle.getString(KEY_KUGOU_BINDING_BACKEND)) {
+            BACKEND_STANDARD -> KugouBackendProvenance.Known(KugouBackend.STANDARD)
+            BACKEND_LITE -> KugouBackendProvenance.Known(KugouBackend.LITE)
+            BACKEND_LEGACY_UNKNOWN -> KugouBackendProvenance.UnknownLegacy
+            else -> return null
+        }
+        val role = bundle.getString(KEY_KUGOU_BINDING_NATIVE_ROLE)
+            ?.let(::kugouNativeIdentityRoleFromWireValue)
+            ?: return null
+        val value = bundle.getString(KEY_KUGOU_BINDING_NATIVE_VALUE)?.takeIf(String::isNotBlank) ?: return null
+        return runCatching {
+            KugouRemoteBinding(provenance, KugouNativeIdentity(role, value))
+        }.getOrNull()
+    }
+
+    private fun KugouNativeIdentityRole.toWireValue(): String = when (this) {
+        KugouNativeIdentityRole.MIX_SONG_ID -> "mix_song_id"
+        KugouNativeIdentityRole.SONG_ID -> "song_id"
+        KugouNativeIdentityRole.ALBUM_ID -> "album_id"
+        KugouNativeIdentityRole.ALBUM_AUDIO_ID -> "album_audio_id"
+        KugouNativeIdentityRole.AUDIO_ID -> "audio_id"
+        KugouNativeIdentityRole.TRACK_ID -> "track_id"
+        KugouNativeIdentityRole.ARTIST_ID -> "artist_id"
+        KugouNativeIdentityRole.VIDEO_ID -> "video_id"
+        KugouNativeIdentityRole.PLAYLIST_ID -> "playlist_id"
+        KugouNativeIdentityRole.FILE_ID -> "file_id"
+        KugouNativeIdentityRole.HASH -> "hash"
+    }
+
+    private fun kugouNativeIdentityRoleFromWireValue(value: String): KugouNativeIdentityRole? = when (value) {
+        "mix_song_id" -> KugouNativeIdentityRole.MIX_SONG_ID
+        "song_id" -> KugouNativeIdentityRole.SONG_ID
+        "album_id" -> KugouNativeIdentityRole.ALBUM_ID
+        "album_audio_id" -> KugouNativeIdentityRole.ALBUM_AUDIO_ID
+        "audio_id" -> KugouNativeIdentityRole.AUDIO_ID
+        "track_id" -> KugouNativeIdentityRole.TRACK_ID
+        "artist_id" -> KugouNativeIdentityRole.ARTIST_ID
+        "video_id" -> KugouNativeIdentityRole.VIDEO_ID
+        "playlist_id" -> KugouNativeIdentityRole.PLAYLIST_ID
+        "file_id" -> KugouNativeIdentityRole.FILE_ID
+        "hash" -> KugouNativeIdentityRole.HASH
+        else -> null
     }
 
     private fun seedFieldsAllowedForSchema(bundle: Bundle, schemaVersion: Int): Boolean = when (schemaVersion) {
@@ -701,6 +822,7 @@ internal object PlaybackSessionBundleCodec {
                     KEY_RANK_IDENTITY,
                 ).none(bundle::containsKey)
         }
+        PlaybackSessionContract.PREVIOUS_SCHEMA_VERSION -> bindingKeys.none(bundle::containsKey)
         PlaybackSessionContract.SCHEMA_VERSION -> true
         else -> false
     }

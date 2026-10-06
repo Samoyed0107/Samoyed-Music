@@ -3,6 +3,9 @@ package com.wenking.samoyedmusic.playback
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
@@ -63,6 +66,7 @@ internal class RemotePlaybackSourceStateMachine(
 
     private data class ActiveJob(
         val attemptId: Long,
+        val authorityBinding: KugouRemoteBinding?,
         val job: Job,
     )
 
@@ -88,6 +92,12 @@ internal class RemotePlaybackSourceStateMachine(
         val nextQueue = entries.associateBy(PlaybackQueueEntry::occurrenceId)
         val nextCurrent = currentOccurrenceId?.takeIf(nextQueue::containsKey)
         val previousCurrent = this.currentOccurrenceId
+        val authorityChanged = nextQueue.keys.filterTo(mutableSetOf()) { occurrenceId ->
+            val previous = queueByOccurrence[occurrenceId] ?: return@filterTo false
+            previous.remoteExecutionAuthorityDiffersFrom(nextQueue.getValue(occurrenceId))
+        }
+
+        authorityChanged.forEach(::removeSlot)
 
         sourceSlots.keys.toList().forEach { occurrenceId ->
             val entry = nextQueue[occurrenceId]
@@ -110,7 +120,7 @@ internal class RemotePlaybackSourceStateMachine(
         val currentEntry = nextCurrent?.let(nextQueue::get)
         if (currentEntry != null && currentEntry.requiresRemoteSourceResolution()) {
             val slot = sourceSlots.getOrPut(nextCurrent) { SourceSlot() }
-            if (previousCurrent != nextCurrent && slot.state.isRetryable()) {
+            if ((previousCurrent != nextCurrent || nextCurrent in authorityChanged) && slot.state.isRetryable()) {
                 startResolution(nextCurrent, slot)
             }
         }
@@ -155,6 +165,7 @@ internal class RemotePlaybackSourceStateMachine(
         val entry = queueByOccurrence[occurrenceId]
             ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
             ?: return false
+        if (!entry.isEligibleForCurrentStandardResolver()) return false
         val slot = sourceSlots[occurrenceId] ?: return false
         if (slot.state !is RemotePlaybackSourceState.Resolved) return false
         val request = requestFor(entry, requestedQuality) ?: return false
@@ -178,7 +189,7 @@ internal class RemotePlaybackSourceStateMachine(
             val active = activeJobs[occurrenceId]
             if (active?.attemptId == attemptId) activeJobs.remove(occurrenceId)
         }
-        activeJobs[occurrenceId] = ActiveJob(attemptId, job)
+        activeJobs[occurrenceId] = ActiveJob(attemptId, entry.remoteBinding, job)
         job.start()
         return true
     }
@@ -230,6 +241,14 @@ internal class RemotePlaybackSourceStateMachine(
             ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
             ?: return false
         if (currentOccurrenceId != occurrenceId) return false
+        if (!entry.isEligibleForCurrentStandardResolver()) {
+            slot.state = RemotePlaybackSourceState.Failed(
+                RemotePlaybackSourceFailure.Unavailable("Playback backend is unavailable."),
+            )
+            slot.favoriteWriteMetadataFenced = true
+            stateObserver?.invoke()
+            return true
+        }
 
         val attemptId = slot.lastAttemptId + 1L
         slot.lastAttemptId = attemptId
@@ -255,7 +274,7 @@ internal class RemotePlaybackSourceStateMachine(
             val active = activeJobs[occurrenceId]
             if (active?.attemptId == attemptId) activeJobs.remove(occurrenceId)
         }
-        activeJobs[occurrenceId] = ActiveJob(attemptId, job)
+        activeJobs[occurrenceId] = ActiveJob(attemptId, entry.remoteBinding, job)
         job.start()
         return true
     }
@@ -268,7 +287,14 @@ internal class RemotePlaybackSourceStateMachine(
         val entry = queueByOccurrence[occurrenceId] ?: return
         val slot = sourceSlots[occurrenceId] ?: return
         val resolving = slot.state as? RemotePlaybackSourceState.Resolving ?: return
-        if (!entry.requiresRemoteSourceResolution() || currentOccurrenceId != occurrenceId || resolving.attemptId != attemptId) return
+        val active = activeJobs[occurrenceId]
+        if (
+            !entry.requiresRemoteSourceResolution() ||
+            currentOccurrenceId != occurrenceId ||
+            resolving.attemptId != attemptId ||
+            active?.attemptId != attemptId ||
+            active.authorityBinding != entry.remoteBinding
+        ) return
 
         slot.state = when (result) {
             is RemotePlaybackSourceResult.Success -> RemotePlaybackSourceState.Resolved(result.source)
@@ -286,12 +312,15 @@ internal class RemotePlaybackSourceStateMachine(
         val entry = queueByOccurrence[occurrenceId] ?: return
         val slot = sourceSlots[occurrenceId] ?: return
         val pending = pendingQualitySwitches[occurrenceId] ?: return
+        val active = activeJobs[occurrenceId]
         if (
             !entry.requiresRemoteSourceResolution() ||
             currentOccurrenceId != occurrenceId ||
             slot.state !is RemotePlaybackSourceState.Resolved ||
             pending.attemptId != attemptId ||
-            slot.lastAttemptId != attemptId
+            slot.lastAttemptId != attemptId ||
+            active?.attemptId != attemptId ||
+            active.authorityBinding != entry.remoteBinding
         ) return
 
         when (result) {
@@ -396,6 +425,21 @@ internal class RemotePlaybackSourceStateMachine(
 /** Catalog authority only: privilege, rendition, quality and Favorite remain here. */
 internal fun PlaybackQueueEntry.requiresRemoteSourceResolution(): Boolean =
     requiresRemoteCatalogResolution() || requiresProviderNativeRemoteResolution()
+
+internal fun PlaybackQueueEntry.isEligibleForCurrentStandardResolver(): Boolean =
+    when (val provenance = remoteBinding?.provenance) {
+        KugouBackendProvenance.UnknownLegacy -> true
+        is KugouBackendProvenance.Known -> provenance.backend == KugouBackend.STANDARD
+        null -> false
+    }
+
+private fun PlaybackQueueEntry.remoteExecutionAuthorityDiffersFrom(other: PlaybackQueueEntry): Boolean =
+    source != other.source ||
+        sourceContext != other.sourceContext ||
+        remoteBinding != other.remoteBinding ||
+        song != other.song ||
+        presentation != other.presentation ||
+        rankIdentityKey != other.rankIdentityKey
 
 internal fun PlaybackQueueEntry.requiresRemoteCatalogResolution(): Boolean =
     source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution

@@ -9,6 +9,9 @@ import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.data.remote.kugou.KugouOperationRouteBinding
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 
 internal data class RoutedSearchSongResult(
     val result: SearchSongResult,
@@ -27,6 +30,27 @@ internal data class RoutedSearchSongResults(
             totalCount = totalCount,
             songs = songs.map(RoutedSearchSongResult::result),
         )
+}
+
+internal fun RoutedSearchSongResults.toPlaybackQueueEntries(): List<PlaybackQueueEntry> =
+    songs.map { routed ->
+        PlaybackQueueEntry(
+            song = routed.result.song,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+            remoteBinding = routed.remoteBinding,
+        )
+    }
+
+internal fun selectsCurrentQualifiedPlayback(
+    currentOccurrence: PlaybackQueueEntry?,
+    selected: PlaybackQueueEntry?,
+): Boolean {
+    if (currentOccurrence == null || selected == null) return false
+    return currentOccurrence.song?.id == selected.song?.id &&
+        currentOccurrence.source == selected.source &&
+        currentOccurrence.sourceContext == selected.sourceContext &&
+        currentOccurrence.remoteBinding == selected.remoteBinding
 }
 
 internal fun qualifySearchSongResults(

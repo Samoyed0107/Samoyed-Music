@@ -655,7 +655,7 @@ fun KcpNavHost(
                 searchHistoryStateOwner = searchHistoryStateOwner,
                 playerState = playerState,
                 backendPreferenceState = kugouBackendPreference,
-                onPlayQueue = onPlayerPlayQueue,
+                onPlayQueueEntries = onPlayerPlayQueueEntries,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },

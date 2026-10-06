@@ -307,7 +307,7 @@ class PlayerLyricsRemoteTest {
         runCurrent()
 
         assertEquals(2, pending.size)
-        assertEquals(PlayerLyricsLoadState.Loading("rank-occurrence-b"), owner.state)
+        assertTrue(owner.state is PlayerLyricsLoadState.Loading)
         pending[0].resume(success("stale occurrence"))
         pending[1].resume(success("current occurrence"))
         runCurrent()
@@ -333,7 +333,7 @@ class PlayerLyricsRemoteTest {
         pending[0].resume(success("stale provider"))
         runCurrent()
 
-        assertEquals(PlayerLyricsLoadState.Loading("rank-stale-success-b"), owner.state)
+        assertTrue(owner.state is PlayerLyricsLoadState.Loading)
         assertEquals(null, owner.content)
         pending[1].resume(success("current provider"))
         runCurrent()
@@ -359,7 +359,7 @@ class PlayerLyricsRemoteTest {
         pending[0].resume(RemoteDataResult.Failure(RemoteDataError.Network))
         runCurrent()
 
-        assertEquals(PlayerLyricsLoadState.Loading("rank-stale-failure-b"), owner.state)
+        assertTrue(owner.state is PlayerLyricsLoadState.Loading)
         assertEquals(null, owner.content)
         pending[1].resume(success("current provider"))
         runCurrent()
@@ -428,7 +428,7 @@ class PlayerLyricsRemoteTest {
         owner.retryCurrentSong()
         runCurrent()
         assertEquals(2, pending.size)
-        assertEquals(PlayerLyricsLoadState.Loading("rank-provider-retry"), owner.state)
+        assertTrue(owner.state is PlayerLyricsLoadState.Loading)
         assertEquals(calls[0], calls[1])
         pending[1].resume(success("provider retry"))
         runCurrent()

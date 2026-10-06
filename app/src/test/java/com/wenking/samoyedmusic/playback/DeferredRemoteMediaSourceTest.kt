@@ -484,7 +484,13 @@ class DeferredRemoteMediaSourceTest {
             entityKind = com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song,
             nativeId = "native-song",
         )
-        return remoteEntry(occurrenceId).copy(song = remoteEntry(occurrenceId).song!!.copy(id = ref.canonicalId()))
+        val song = remoteEntry(occurrenceId).song!!.copy(id = ref.canonicalId())
+        return PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId(occurrenceId),
+            song = song,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
     }
 
     private fun awaitCondition(condition: () -> Boolean) {

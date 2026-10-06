@@ -49,7 +49,7 @@ import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
-import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 
@@ -59,7 +59,7 @@ internal fun SearchScreen(
     onCancel: () -> Unit,
     searchHistoryStateOwner: SearchHistoryStateOwner,
     playerState: PlayerUiState,
-    onPlayQueue: (List<Song>, Int) -> Unit,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
@@ -263,12 +263,9 @@ internal fun SearchScreen(
                                                 routeBinding,
                                                 SearchProviderAction.PLAY_ALL,
                                             ) {
-                                                searchPlaybackRequest(
-                                                    remoteState.results.songs,
-                                                    startIndex = 0,
-                                                )?.let { request ->
-                                                    onPlayQueue(request.queue, request.startIndex)
-                                                }
+                                                routed?.toPlaybackQueueEntries()
+                                                    ?.takeIf(List<PlaybackQueueEntry>::isNotEmpty)
+                                                    ?.let { entries -> onPlayQueueEntries(entries, 0) }
                                             }
                                         }
                                     },
@@ -278,13 +275,14 @@ internal fun SearchScreen(
                                                 routeBinding,
                                                 SearchProviderAction.ROW_PLAYBACK,
                                             ) {
-                                                dispatchCollectionSongRowPlayback(
-                                                    collectionQueue = remoteState.results.songs.map(SearchSongResult::song),
-                                                    selectedIndex = index,
-                                                    playerState = playerState,
-                                                    onPlayQueue = onPlayQueue,
-                                                    onToggleCurrentSong = onPlayPause,
-                                                )
+                                                val entries = routed?.toPlaybackQueueEntries().orEmpty()
+                                                val selected = entries.getOrNull(index)
+                                                val currentOccurrence = playerState.currentOccurrence
+                                                if (selectsCurrentQualifiedPlayback(currentOccurrence, selected)) {
+                                                    onPlayPause()
+                                                } else if (selected != null) {
+                                                    onPlayQueueEntries(entries, index)
+                                                }
                                             }
                                         }
                                     },

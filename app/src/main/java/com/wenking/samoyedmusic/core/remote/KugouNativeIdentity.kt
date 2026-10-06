@@ -1,6 +1,6 @@
 package com.wenking.samoyedmusic.core.remote
 
-internal enum class KugouNativeIdentityRole {
+enum class KugouNativeIdentityRole {
     MIX_SONG_ID,
     SONG_ID,
     ALBUM_ID,
@@ -14,7 +14,7 @@ internal enum class KugouNativeIdentityRole {
     HASH,
 }
 
-internal data class KugouNativeIdentity(
+data class KugouNativeIdentity(
     val role: KugouNativeIdentityRole,
     val value: String,
 ) {
@@ -23,7 +23,7 @@ internal data class KugouNativeIdentity(
     }
 }
 
-internal data class KugouRemoteBinding(
+data class KugouRemoteBinding(
     val provenance: KugouBackendProvenance,
     val nativeIdentity: KugouNativeIdentity,
 )

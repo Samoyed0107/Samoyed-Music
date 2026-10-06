@@ -57,7 +57,7 @@ class CloudPlaybackSessionTest {
         val bundle = PlaybackSessionBundleCodec.encodeSnapshot(snapshot)
         val decoded = requireNotNull(PlaybackSessionBundleCodec.decodeSnapshot(bundle))
         assertEquals(entry, decoded.queueEntries.single())
-        assertEquals(5, PlaybackSessionContract.SCHEMA_VERSION)
+        assertEquals(6, PlaybackSessionContract.SCHEMA_VERSION)
         assertNull(decoded.queueEntries.single().song)
         val command = PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE,
             PlaybackSessionBundleCodec.encodePlayQueue(listOf(PlaybackQueueSeed.from(entry)), 0)) as PlaybackDomainCommandPayload.PlayQueue

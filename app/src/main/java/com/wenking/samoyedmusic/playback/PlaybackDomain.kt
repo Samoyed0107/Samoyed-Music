@@ -3,8 +3,13 @@ package com.wenking.samoyedmusic.playback
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.util.UUID
@@ -113,11 +118,82 @@ data class PlaybackRecentContext(
     val collection: AudioPlaybackCollectionContext? = null,
 )
 
+internal fun legacyPlaybackRemoteBinding(
+    song: Song?,
+    source: PlaybackQueueSource,
+    sourceContext: PlaybackSourceContext,
+): KugouRemoteBinding? = when {
+    source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution && song != null -> {
+        val ref = RemoteCatalogRef.parseCanonicalId(song.id)
+            ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
+        KugouRemoteBinding(
+            provenance = KugouBackendProvenance.UnknownLegacy,
+            nativeIdentity = if (ref != null) {
+                KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, ref.nativeId)
+            } else {
+                KugouNativeIdentity(KugouNativeIdentityRole.SONG_ID, song.id)
+            },
+        )
+    }
+    source == PlaybackQueueSource.ProviderNativeRemote &&
+        sourceContext is PlaybackSourceContext.KugouProviderNativeResolution ->
+        KugouRemoteBinding(
+            provenance = KugouBackendProvenance.UnknownLegacy,
+            nativeIdentity = KugouNativeIdentity(
+                KugouNativeIdentityRole.ALBUM_AUDIO_ID,
+                sourceContext.providerAlbumAudioId,
+            ),
+        )
+    else -> null
+}
+
+internal fun validatePlaybackRemoteBinding(
+    song: Song?,
+    source: PlaybackQueueSource,
+    sourceContext: PlaybackSourceContext,
+    remoteBinding: KugouRemoteBinding?,
+) {
+    val catalogRemote = source == PlaybackQueueSource.RemoteCatalog &&
+        sourceContext == PlaybackSourceContext.RemoteResolution
+    val providerNative = source == PlaybackQueueSource.ProviderNativeRemote &&
+        sourceContext is PlaybackSourceContext.KugouProviderNativeResolution
+    if (!catalogRemote && !providerNative) {
+        require(remoteBinding == null) {
+            "Only Kugou remote catalog/provider-native queue sources may carry Kugou playback binding."
+        }
+        return
+    }
+
+    val binding = requireNotNull(remoteBinding) {
+        "Remote Kugou queue authority requires an explicit or LegacyUnknown binding."
+    }
+    if (catalogRemote) {
+        val canonical = song?.let { RemoteCatalogRef.parseCanonicalId(it.id) }
+            ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
+        when {
+            canonical != null -> {
+                require(binding.nativeIdentity.role == KugouNativeIdentityRole.MIX_SONG_ID)
+                require(binding.nativeIdentity.value == canonical.nativeId)
+            }
+            binding.provenance == KugouBackendProvenance.UnknownLegacy && song != null -> {
+                require(binding.nativeIdentity.role == KugouNativeIdentityRole.SONG_ID)
+                require(binding.nativeIdentity.value == song.id)
+            }
+            else -> error("Known Kugou catalog binding requires canonical Kugou Mix Song identity.")
+        }
+    } else {
+        val context = sourceContext as PlaybackSourceContext.KugouProviderNativeResolution
+        require(binding.nativeIdentity.role == KugouNativeIdentityRole.ALBUM_AUDIO_ID)
+        require(binding.nativeIdentity.value == context.providerAlbumAudioId)
+    }
+}
+
 data class PlaybackQueueEntry(
     val occurrenceId: PlaybackQueueEntryId = PlaybackQueueEntryId.unique(),
     val song: Song?,
     val source: PlaybackQueueSource,
     val sourceContext: PlaybackSourceContext = PlaybackSourceContext.RemoteResolution,
+    val remoteBinding: KugouRemoteBinding? = legacyPlaybackRemoteBinding(song, source, sourceContext),
     val recentContext: PlaybackRecentContext? = null,
     val presentation: PlaybackPresentation = PlaybackPresentation.from(requireNotNull(song)),
     val rankIdentityKey: String? = null,
@@ -134,6 +210,7 @@ data class PlaybackQueueEntry(
         require(song != null || cloud || providerNative)
         require(!providerNative || song == null) { "Provider-native identity must not fabricate a canonical Song." }
         require(rankIdentityKey == null || rankIdentityKey.isNotBlank()) { "Rank occurrence identity must be nonblank when present." }
+        validatePlaybackRemoteBinding(song, source, sourceContext, remoteBinding)
     }
     fun asNewOccurrence(): PlaybackQueueEntry = copy(occurrenceId = PlaybackQueueEntryId.unique())
 }

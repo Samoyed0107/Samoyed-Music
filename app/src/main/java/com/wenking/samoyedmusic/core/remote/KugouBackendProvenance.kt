@@ -1,6 +1,6 @@
 package com.wenking.samoyedmusic.core.remote
 
-internal sealed interface KugouBackendProvenance {
+sealed interface KugouBackendProvenance {
     val backendOrNull: KugouBackend?
 
     data class Known(
