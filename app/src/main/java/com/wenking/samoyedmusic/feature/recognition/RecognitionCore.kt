@@ -304,19 +304,21 @@ internal class RecognitionRepository(
                         RecognitionAudioSource.ReadResult.End -> return RecognitionResult.AudioUnavailable
                         RecognitionAudioSource.ReadResult.AudioUnavailable -> return RecognitionResult.AudioUnavailable
                         is RecognitionAudioSource.ReadResult.Data -> {
-                            currentCoroutineContext().ensureActive()
-                            if (read.pcm.size != RECOGNITION_CANONICAL_BYTES_PER_SECOND) {
+                            try {
+                                currentCoroutineContext().ensureActive()
+                                if (read.pcm.size != RECOGNITION_CANONICAL_BYTES_PER_SECOND) {
+                                    return RecognitionResult.AudioUnavailable
+                                }
+                                read.pcm.copyInto(buffer, destinationOffset = pcmByteCount)
+                                pcmByteCount += read.pcm.size
+                                publishBufferDiagnosticsIfOwned(
+                                    token,
+                                    retainedByteCount = pcmByteCount,
+                                    bufferCleared = false,
+                                )
+                            } finally {
                                 read.pcm.fill(0)
-                                return RecognitionResult.AudioUnavailable
                             }
-                            read.pcm.copyInto(buffer, destinationOffset = pcmByteCount)
-                            pcmByteCount += read.pcm.size
-                            publishBufferDiagnosticsIfOwned(
-                                token,
-                                retainedByteCount = pcmByteCount,
-                                bufferCleared = false,
-                            )
-                            read.pcm.fill(0)
                         }
                     }
                     currentCoroutineContext().ensureActive()

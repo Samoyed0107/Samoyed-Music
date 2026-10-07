@@ -642,6 +642,125 @@ class RecognitionCoreTest {
     }
 
     @Test
+    fun repository_cancellationAfterFinalSliceClearsReturnedPcm() = runTest {
+        val source = FakeAudioSource(
+            slices = 12,
+            onSlice = { index ->
+                if (index == 12) currentCoroutineContext()[Job]?.cancel()
+            },
+        )
+        val remote = RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+
+        assertEquals(RecognitionResult.Cancelled, repository.recognize())
+        assertTrue(remote.pcmLengths.isEmpty())
+        assertTrue(source.session.closed)
+        assertEquals(0, repository.retainedPcmByteCount)
+        assertTrue(repository.lastSessionBufferCleared)
+        assertEquals(12, source.session.returnedSlices.size)
+        val finalSlice = source.session.returnedSlices.last()
+        assertTrue(
+            "Returned final PCM still has ${finalSlice.count { it != 0.toByte() }} nonzero bytes",
+            finalSlice.all { it == 0.toByte() },
+        )
+    }
+
+    @Test
+    fun repository_validSlicesAreCopiedBeforeReturnedPcmIsCleared() = runTest {
+        val source = FakeAudioSource(slices = 12)
+        var requestBody: ByteArray? = null
+        val remote = RecordingRemote { _, pcm ->
+            requestBody = pcm
+            assertEquals(192_000, pcm.size)
+            repeat(12) { index ->
+                assertTrue(
+                    "Canonical slice ${index + 1} was not copied before cleanup",
+                    (index * 16_000 until (index + 1) * 16_000).all {
+                        pcm[it] == (index + 1).toByte()
+                    },
+                )
+            }
+            assertTrue(source.session.returnedSlices.all { slice -> slice.all { it == 0.toByte() } })
+            RecognitionRemoteResult.NoMatch
+        }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+
+        assertEquals(RecognitionResult.NoMatch, repository.recognize())
+        assertEquals(listOf(192_000), remote.pcmLengths)
+        assertEquals(12, source.session.returnedSlices.size)
+        assertTrue(checkNotNull(requestBody).all { it == 0.toByte() })
+        assertTrue(source.session.closed)
+        assertEquals(0, repository.retainedPcmByteCount)
+        assertTrue(repository.lastSessionBufferCleared)
+    }
+
+    @Test
+    fun repository_wrongSizedReturnedPcmIsClearedOnAudioUnavailable() = runTest {
+        val malformedPcm = ByteArray(15_999) { 7 }
+        var closed = false
+        val session = object : RecognitionAudioSource.Session {
+            override suspend fun readCanonicalSecond(): RecognitionAudioSource.ReadResult =
+                RecognitionAudioSource.ReadResult.Data(malformedPcm)
+
+            override fun cancel() = Unit
+            override fun close() { closed = true }
+        }
+        val source = object : RecognitionAudioSource {
+            override suspend fun open(): RecognitionAudioSource.OpenResult =
+                RecognitionAudioSource.OpenResult.Ready(session)
+        }
+        val remote = RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+
+        assertEquals(RecognitionResult.AudioUnavailable, repository.recognize())
+        assertTrue(malformedPcm.all { it == 0.toByte() })
+        assertTrue(remote.pcmLengths.isEmpty())
+        assertTrue(closed)
+        assertEquals(0, repository.retainedPcmByteCount)
+        assertTrue(repository.lastSessionBufferCleared)
+    }
+
+    @Test
+    fun repository_cancellationAfterEarlierSliceClearsReturnedPcm() = runTest {
+        val source = FakeAudioSource(
+            slices = 12,
+            onSlice = { index ->
+                if (index == 3) currentCoroutineContext()[Job]?.cancel()
+            },
+        )
+        val remote = RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+
+        assertEquals(RecognitionResult.Cancelled, repository.recognize())
+        assertEquals(3, source.session.returnedSlices.size)
+        assertTrue(source.session.returnedSlices.all { slice -> slice.all { it == 0.toByte() } })
+        assertTrue(remote.pcmLengths.isEmpty())
+        assertTrue(source.session.closed)
+        assertEquals(0, repository.retainedPcmByteCount)
+        assertTrue(repository.lastSessionBufferCleared)
+    }
+
+    @Test
     fun repository_invalidFpidClockFailsClosed_withoutOpeningMicrophoneOrProvider() = runTest {
         var opens = 0
         val source = object : RecognitionAudioSource {
@@ -809,13 +928,16 @@ class RecognitionCoreTest {
         private var index = 0
         var cancelled = false
         var closed = false
+        val returnedSlices = mutableListOf<ByteArray>()
 
         override suspend fun readCanonicalSecond(): RecognitionAudioSource.ReadResult {
             if (perSliceDelayMillis > 0) delay(perSliceDelayMillis)
             if (cancelled || index >= slices) return RecognitionAudioSource.ReadResult.End
             index += 1
             onSlice(index)
-            return RecognitionAudioSource.ReadResult.Data(ByteArray(RECOGNITION_CANONICAL_BYTES_PER_SECOND) { index.toByte() })
+            val pcm = ByteArray(RECOGNITION_CANONICAL_BYTES_PER_SECOND) { index.toByte() }
+            returnedSlices += pcm
+            return RecognitionAudioSource.ReadResult.Data(pcm)
         }
 
         override fun cancel() { cancelled = true }
