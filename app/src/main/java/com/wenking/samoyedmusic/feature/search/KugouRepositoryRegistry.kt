@@ -16,6 +16,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRouteOutcome
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRoutingPolicy
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRuntimeAvailability
+import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionRemoteDataSource
+import com.wenking.samoyedmusic.data.remote.kugou.recognition.RecognitionRemoteDataSource
 import com.wenking.samoyedmusic.feature.search.remote.KugouSearchRemoteDataSource
 
 /**
@@ -25,6 +27,7 @@ import com.wenking.samoyedmusic.feature.search.remote.KugouSearchRemoteDataSourc
 internal class KugouRepositoryRegistry(
     private val standardSearchRepository: SearchRepository = KugouSearchRemoteDataSource(),
     private val liteSearchRepository: SearchRepository? = null,
+    private val standardRecognitionRemote: RecognitionRemoteDataSource = KugouRecognitionRemoteDataSource(),
 ) : KugouCapabilityRegistry {
     private val searchRouteSpec = KugouCapabilityRouteSpec(
         capability = KugouCapability.SEARCH_SONGS,
@@ -51,22 +54,60 @@ internal class KugouRepositoryRegistry(
         profileId = null,
     )
 
-    override fun routeSpec(capability: KugouCapability): KugouCapabilityRouteSpec? =
-        if (capability == KugouCapability.SEARCH_SONGS) searchRouteSpec else null
+    private val recognitionRouteSpec = KugouCapabilityRouteSpec(
+        capability = KugouCapability.RECOGNIZE_AUDIO,
+        routingPolicy = KugouRoutingPolicy.FixedBackend(KugouBackend.STANDARD),
+    )
+
+    private val standardRecognitionDescriptor = KugouCapabilityDescriptor(
+        capability = KugouCapability.RECOGNIZE_AUDIO,
+        backend = KugouBackend.STANDARD,
+        providerEvidence = KugouProviderEvidenceEligibility.ACCEPTED,
+        implementationStatus = KugouImplementationStatus.IMPLEMENTED,
+        authenticationRequirement = KugouAuthenticationRequirement.ANONYMOUS,
+        runtimeAvailability = KugouRuntimeAvailability.AVAILABLE,
+        profileId = KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.id,
+    )
+
+    private val liteRecognitionDescriptor = KugouCapabilityDescriptor(
+        capability = KugouCapability.RECOGNIZE_AUDIO,
+        backend = KugouBackend.LITE,
+        providerEvidence = KugouProviderEvidenceEligibility.ACCEPTED,
+        implementationStatus = KugouImplementationStatus.NOT_IMPLEMENTED,
+        authenticationRequirement = KugouAuthenticationRequirement.ANONYMOUS,
+        runtimeAvailability = KugouRuntimeAvailability.UNAVAILABLE,
+        profileId = KugouRequestProfiles.ACCEPTED_RECOGNITION_LITE_3116_11440.id,
+    )
+
+    override fun routeSpec(capability: KugouCapability): KugouCapabilityRouteSpec? = when (capability) {
+        KugouCapability.SEARCH_SONGS -> searchRouteSpec
+        KugouCapability.RECOGNIZE_AUDIO -> recognitionRouteSpec
+        else -> null
+    }
 
     override fun descriptor(
         capability: KugouCapability,
         backend: KugouBackend,
-    ): KugouCapabilityDescriptor? = when {
-        capability != KugouCapability.SEARCH_SONGS -> null
-        backend == KugouBackend.STANDARD -> standardSearchDescriptor
-        backend == KugouBackend.LITE -> liteSearchDescriptor
+    ): KugouCapabilityDescriptor? = when (capability) {
+        KugouCapability.SEARCH_SONGS -> when (backend) {
+            KugouBackend.STANDARD -> standardSearchDescriptor
+            KugouBackend.LITE -> liteSearchDescriptor
+        }
+        KugouCapability.RECOGNIZE_AUDIO -> when (backend) {
+            KugouBackend.STANDARD -> standardRecognitionDescriptor
+            KugouBackend.LITE -> liteRecognitionDescriptor
+        }
         else -> null
     }
 
     fun searchSongsRepository(backend: KugouBackend): SearchRepository? = when (backend) {
         KugouBackend.STANDARD -> standardSearchRepository
         KugouBackend.LITE -> liteSearchRepository
+    }
+
+    fun recognitionRemoteDataSource(backend: KugouBackend): RecognitionRemoteDataSource? = when (backend) {
+        KugouBackend.STANDARD -> standardRecognitionRemote
+        KugouBackend.LITE -> null
     }
 }
 

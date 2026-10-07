@@ -100,22 +100,27 @@ class KugouRequestProfileTest {
     }
 
     @Test
-    fun inactiveAcceptedRecognitionProfiles_doNotChangeCurrentRecognitionWire() {
+    fun acceptedStandardRecognitionProfile_isNowTheProductionWire_whileLiteRemainsInactive() {
         val body = byteArrayOf(0, 1, 2, 0xff.toByte())
         val request = KugouRecognitionProtocol(
             context = KugouAnonymousContext(mid = "mid-1", uuid = "uuid-1", dfid = "-", userId = "0"),
             clockSeconds = { 1_700_000_000L },
         ).createRequest("fpid-1", body)
 
-        assertEquals("3116", request.url.queryParameter("appid"))
-        assertEquals("11350", request.url.queryParameter("clientver"))
-        assertEquals("0", request.url.queryParameter("userid"))
-        assertFalse(request.url.queryParameterNames.contains("useid"))
-        assertFalse(request.url.queryParameterNames.contains("multi_result"))
-        assertEquals("8ff4997efd4b5b7c73bf8cefa708beee", request.url.queryParameter("signature"))
+        assertEquals("1005", request.url.queryParameter("appid"))
+        assertEquals("20489", request.url.queryParameter("clientver"))
+        assertEquals("0", request.url.queryParameter("useid"))
+        assertEquals("1", request.url.queryParameter("multi_result"))
+        assertFalse(request.url.queryParameterNames.contains("userid"))
+        assertFalse(request.url.queryParameterNames.contains("token"))
+        assertFalse(request.url.queryParameterNames.contains("x-router"))
 
         assertEquals("11440", KugouRequestProfiles.ACCEPTED_RECOGNITION_LITE_3116_11440.clientVersion)
         assertEquals("20489", KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.clientVersion)
+        assertEquals(
+            KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.clientVersion,
+            request.url.queryParameter("clientver"),
+        )
         assertTrue(request.url.queryParameter("clientver") != KugouRequestProfiles.ACCEPTED_RECOGNITION_LITE_3116_11440.clientVersion)
     }
 

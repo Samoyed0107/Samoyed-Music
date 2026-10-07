@@ -6,9 +6,18 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
+import com.wenking.samoyedmusic.data.remote.kugou.KugouCapability
+import com.wenking.samoyedmusic.data.remote.kugou.KugouOperationRouteBinding
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRoutingPolicy
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.domain.canonicalLocalSongId
+import com.wenking.samoyedmusic.feature.recognition.RecognitionResolvedMatch
 import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
 import com.wenking.samoyedmusic.playback.AudioPlaybackCollectionContext
 import com.wenking.samoyedmusic.playback.AudioPlaybackPlaylistContext
@@ -26,6 +35,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecentPlaybackRuntimeRecorderTest {
+    @Test
+    fun recognitionQualifiedMatchWritesNoRecentUntilPlaying_thenPersistsKnownStandardMixIdentity() {
+        val repository = RecordingHistoryRepository()
+        val recorder = AudioRecentPlaybackRecorder(repository)
+        val nativeId = "recognition-recent"
+        val remoteBinding = KugouRemoteBinding(
+            provenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+            nativeIdentity = KugouNativeIdentity(
+                role = KugouNativeIdentityRole.MIX_SONG_ID,
+                value = nativeId,
+            ),
+        )
+        val match = RecognitionResolvedMatch(
+            song = remoteSong(nativeId),
+            routeBinding = KugouOperationRouteBinding(
+                capability = KugouCapability.RECOGNIZE_AUDIO,
+                requestedBackend = KugouBackend.LITE,
+                actualBackend = KugouBackend.STANDARD,
+                profileId = KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.id,
+                routingPolicy = KugouRoutingPolicy.FixedBackend(KugouBackend.STANDARD),
+            ),
+            remoteBinding = remoteBinding,
+        )
+        val occurrence = match.toPlaybackQueueEntry().copy(
+            occurrenceId = PlaybackQueueEntryId("recognition-occurrence"),
+        )
+
+        recorder.onSnapshot(snapshot(occurrence, isPlaying = false, phase = PlaybackPhase.Ready))
+        assertTrue(repository.audioWrites.isEmpty())
+
+        recorder.onSnapshot(snapshot(occurrence, isPlaying = true, phase = PlaybackPhase.Ready))
+
+        val persisted = (repository.audioWrites.single() as PlaybackHistoryAudioCommand.SongOnly).song
+        assertEquals(match.song.id, persisted.canonicalSongId)
+        assertEquals(KugouBackendProvenance.Known(KugouBackend.STANDARD), persisted.remoteAuthority?.provenance)
+        assertEquals(KugouNativeIdentityRole.MIX_SONG_ID, persisted.remoteAuthority?.nativeIdentity?.role)
+        assertEquals(nativeId, persisted.remoteAuthority?.nativeIdentity?.value)
+        assertTrue(persisted.key != persisted.canonicalSongId)
+    }
+
     @Test
     fun authoritativePlayingAdmissionIsOncePerOccurrenceAcrossRepeatedSnapshotsAndResume() {
         val repository = RecordingHistoryRepository()

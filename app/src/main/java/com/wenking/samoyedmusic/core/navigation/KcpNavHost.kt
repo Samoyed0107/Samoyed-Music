@@ -619,8 +619,10 @@ fun KcpNavHost(
         composable(AppDestination.Recognition.route) {
             RecognitionScreen(
                 onBack = navController::navigateUp,
+                backendPreferenceState = kugouBackendPreference,
+                onPauseCanonicalAudio = onPauseCanonicalAudio,
                 onMatchedSong = { match ->
-                    onPlayerPlayQueue(listOf(match.song), 0)
+                    onPlayerPlayQueueEntries(listOf(match.toPlaybackQueueEntry()), 0)
                     navController.navigateToFullPlayer()
                 },
                 onMatchedArtist = { artistRef ->

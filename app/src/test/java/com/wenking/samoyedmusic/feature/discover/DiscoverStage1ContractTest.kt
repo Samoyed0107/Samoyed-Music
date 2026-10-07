@@ -167,7 +167,7 @@ class DiscoverStage1ContractTest {
             RecognitionState.Idle,
             RecognitionState.Capturing,
             RecognitionState.Matching,
-            RecognitionState.Matched(listOf(FakeDiscoverData.recognitionMatch.song)),
+            RecognitionState.Matched(emptyList()),
             RecognitionState.NoMatch,
             RecognitionState.PermissionDenied,
             RecognitionState.AudioUnavailable,
@@ -211,7 +211,8 @@ class DiscoverStage1ContractTest {
         assertTrue(screen.contains("contentDescription = RECOGNITION_ORB_START_DESCRIPTION"))
         assertTrue(screen.contains("RecognitionStateOwner("))
         assertTrue(screen.contains("AndroidRecognitionAudioSource("))
-        assertTrue(screen.contains("KugouRecognitionRemoteDataSource()"))
+        assertFalse(screen.contains("KugouRecognitionRemoteDataSource()"))
+        assertTrue(screen.contains("RecognitionRepository("))
         assertTrue(screen.contains("owner.states.collectAsState()"))
         assertFalse(screen.contains("deterministicRecognitionAdvance("))
         assertFalse(screen.contains("FakeDiscoverData.recognitionMatch"))
@@ -233,7 +234,7 @@ class DiscoverStage1ContractTest {
         assertTrue(screen.contains("Manifest.permission.RECORD_AUDIO"))
         assertTrue(screen.contains("ActivityResultContracts.RequestPermission()"))
         assertFalse(screen.contains("RECOGNITION_DEMO_DISCLOSURE"))
-        assertTrue(navHost.contains("onPlayerPlayQueue(listOf(match.song), 0)"))
+        assertTrue(navHost.contains("onPlayerPlayQueueEntries(listOf(match.toPlaybackQueueEntry()), 0)"))
         assertTrue(navHost.contains("navController.navigateToFullPlayer()"))
         assertTrue(navHost.contains("AppDestination.ArtistDetail.routeFor(artistRef.id)"))
         assertFalse(navHost.contains("artist.name =="))
@@ -248,8 +249,8 @@ class DiscoverStage1ContractTest {
         assertTrue(screen.contains("播放${'$'}{result.song.title}并打开完整播放器"))
         assertTrue(screen.contains(".clickable(role = Role.Button) { onSong(result) }"))
         assertTrue(screen.contains("Button(onClick = { onSong(result) }) { Text(\"播放\") }"))
-        assertTrue(screen.contains("onArtist(result.artistRef)"))
-        assertTrue(navHost.contains("onPlayerPlayQueue(listOf(match.song), 0)"))
+        assertTrue(screen.contains("onArtist(result.song.artistRef)"))
+        assertTrue(navHost.contains("onPlayerPlayQueueEntries(listOf(match.toPlaybackQueueEntry()), 0)"))
         assertTrue(navHost.contains("navController.navigateToFullPlayer()"))
     }
 

@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.search.KugouRepositoryRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -145,6 +146,42 @@ class KugouCapabilityRouterTest {
         assertEquals(KugouBackend.STANDARD, first.binding.requestedBackend)
         assertEquals(KugouBackend.STANDARD, first.binding.actualBackend)
         assertEquals(KugouRequestProfiles.STANDARD_MAIN_1005_20489.id, first.binding.profileId)
+    }
+
+    @Test
+    fun productionRecognitionRoute_isFixedStandard_forBothRequestedPreferences() {
+        val registry = KugouRepositoryRegistry()
+        val router = KugouCapabilityRouter(registry)
+
+        listOf(KugouBackend.STANDARD, KugouBackend.LITE).forEach { requested ->
+            val ready = router.route(
+                capability = KugouCapability.RECOGNIZE_AUDIO,
+                requestedBackend = requested,
+            ) as KugouRouteOutcome.Ready
+
+            assertEquals(requested, ready.binding.requestedBackend)
+            assertEquals(KugouBackend.STANDARD, ready.binding.actualBackend)
+            assertEquals(
+                KugouRoutingPolicy.FixedBackend(KugouBackend.STANDARD),
+                ready.binding.routingPolicy,
+            )
+            assertEquals(
+                KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.id,
+                ready.binding.profileId,
+            )
+        }
+
+        val standard = registry.descriptor(KugouCapability.RECOGNIZE_AUDIO, KugouBackend.STANDARD)!!
+        assertEquals(KugouProviderEvidenceEligibility.ACCEPTED, standard.providerEvidence)
+        assertEquals(KugouImplementationStatus.IMPLEMENTED, standard.implementationStatus)
+        assertEquals(KugouAuthenticationRequirement.ANONYMOUS, standard.authenticationRequirement)
+        assertEquals(KugouRuntimeAvailability.AVAILABLE, standard.runtimeAvailability)
+
+        val lite = registry.descriptor(KugouCapability.RECOGNIZE_AUDIO, KugouBackend.LITE)!!
+        assertEquals(KugouProviderEvidenceEligibility.ACCEPTED, lite.providerEvidence)
+        assertEquals(KugouImplementationStatus.NOT_IMPLEMENTED, lite.implementationStatus)
+        assertEquals(KugouRuntimeAvailability.UNAVAILABLE, lite.runtimeAvailability)
+        assertNull(registry.recognitionRemoteDataSource(KugouBackend.LITE))
     }
 
     private fun standardSearchDescriptor() = KugouCapabilityDescriptor(

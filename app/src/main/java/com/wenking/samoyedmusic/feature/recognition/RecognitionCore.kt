@@ -6,10 +6,23 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
+import com.wenking.samoyedmusic.data.remote.kugou.KugouCapability
+import com.wenking.samoyedmusic.data.remote.kugou.KugouCapabilityRouter
+import com.wenking.samoyedmusic.data.remote.kugou.KugouOperationRouteBinding
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRouteOutcome
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionCandidate
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.RecognitionRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.RecognitionRemoteResult
-import java.util.UUID
+import com.wenking.samoyedmusic.feature.search.KugouRepositoryRegistry
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -22,15 +35,67 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 private const val RECOGNITION_DEADLINE_MS = 25_000L
-private const val RECOGNITION_MAX_SECONDS = 15
-private val RECOGNITION_REQUEST_SECONDS = setOf(3, 6, 9, 12, 15)
+private const val RECOGNITION_CAPTURE_SECONDS = 12
+
+internal sealed interface RecognitionOperationBinding {
+    data class Ready(
+        val routeBinding: KugouOperationRouteBinding,
+        val remote: RecognitionRemoteDataSource,
+    ) : RecognitionOperationBinding
+    data class Unavailable(val detail: String) : RecognitionOperationBinding
+}
+
+internal fun interface RecognitionOperationPort {
+    fun bind(requestedBackend: KugouBackend): RecognitionOperationBinding
+}
+
+internal class RoutedRecognitionOperationPort(
+    private val registry: KugouRepositoryRegistry = KugouRepositoryRegistry(),
+) : RecognitionOperationPort {
+    private val router = KugouCapabilityRouter(registry)
+    override fun bind(requestedBackend: KugouBackend): RecognitionOperationBinding =
+        when (val route = router.route(KugouCapability.RECOGNIZE_AUDIO, requestedBackend)) {
+            is KugouRouteOutcome.Unavailable ->
+                RecognitionOperationBinding.Unavailable("Recognition route unavailable: " + route.reason)
+            is KugouRouteOutcome.Ready -> {
+                if (route.binding.actualBackend != KugouBackend.STANDARD ||
+                    route.binding.profileId != KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.id
+                ) {
+                    RecognitionOperationBinding.Unavailable("Recognition route did not resolve to accepted Standard.")
+                } else {
+                    val remote = registry.recognitionRemoteDataSource(route.binding.actualBackend)
+                        ?: return RecognitionOperationBinding.Unavailable("Recognition Standard adapter missing.")
+                    RecognitionOperationBinding.Ready(route.binding, remote)
+                }
+            }
+        }
+}
+
+internal data class RecognitionResolvedMatch(
+    val song: Song,
+    val routeBinding: KugouOperationRouteBinding,
+    val remoteBinding: KugouRemoteBinding,
+) {
+    init {
+        require(routeBinding.actualBackend == KugouBackend.STANDARD)
+        require(routeBinding.profileId == KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.id)
+        require(remoteBinding.provenance == KugouBackendProvenance.Known(KugouBackend.STANDARD))
+        require(remoteBinding.nativeIdentity.role == KugouNativeIdentityRole.MIX_SONG_ID)
+    }
+    fun toPlaybackQueueEntry() = PlaybackQueueEntry(
+        song = song,
+        source = PlaybackQueueSource.RemoteCatalog,
+        sourceContext = PlaybackSourceContext.RemoteResolution,
+        remoteBinding = remoteBinding,
+    )
+}
 
 internal class RecognitionCanonicalMapper {
-    internal fun map(candidate: KugouRecognitionCandidate): Song? {
+    internal fun map(candidate: KugouRecognitionCandidate, routeBinding: KugouOperationRouteBinding): RecognitionResolvedMatch? {
         val nativeId = candidate.mixSongId?.trim()?.takeIf(String::isNotBlank) ?: return null
         val title = candidate.songName?.takeIf(String::isNotBlank) ?: return null
         val ref = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, nativeId)
-        return Song(
+        val song = Song(
             id = ref.canonicalId(),
             hash = candidate.hash128?.takeIf(String::isNotBlank)
                 ?: candidate.hash192?.takeIf(String::isNotBlank)
@@ -44,11 +109,19 @@ internal class RecognitionCanonicalMapper {
             playbackAccess = PlaybackAccess.Unresolved,
             artistRef = null,
         )
+        return RecognitionResolvedMatch(
+            song = song,
+            routeBinding = routeBinding,
+            remoteBinding = KugouRemoteBinding(
+                provenance = KugouBackendProvenance.Known(routeBinding.actualBackend),
+                nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, nativeId),
+            ),
+        )
     }
 }
 
-sealed interface RecognitionResult {
-    data class Matched(val songs: List<Song>) : RecognitionResult
+internal sealed interface RecognitionResult {
+    data class Matched(val matches: List<RecognitionResolvedMatch>) : RecognitionResult
     data object NoMatch : RecognitionResult
     data object PermissionDenied : RecognitionResult
     data object AudioUnavailable : RecognitionResult
@@ -62,9 +135,9 @@ internal enum class RecognitionPhase { Capturing, Matching }
 
 internal class RecognitionRepository(
     private val audioSource: RecognitionAudioSource,
-    private val remote: RecognitionRemoteDataSource,
+    private val operationPort: RecognitionOperationPort = RoutedRecognitionOperationPort(),
     private val mapper: RecognitionCanonicalMapper,
-    private val fpidProvider: () -> String = { UUID.randomUUID().toString() },
+    private val fpidClockMillis: () -> Long = System::currentTimeMillis,
     private val timeoutMillis: Long = RECOGNITION_DEADLINE_MS,
 ) {
     @Volatile private var activeSession: RecognitionAudioSource.Session? = null
@@ -74,10 +147,13 @@ internal class RecognitionRepository(
     @Volatile internal var lastSessionBufferCleared: Boolean = true
         private set
 
-    internal suspend fun recognize(onPhase: (RecognitionPhase) -> Unit = {}): RecognitionResult {
+    internal suspend fun recognize(
+        requestedBackend: KugouBackend = KugouBackend.STANDARD,
+        onPhase: (RecognitionPhase) -> Unit = {},
+    ): RecognitionResult {
         activeJob = currentCoroutineContext()[Job]
         return try {
-            withTimeout(timeoutMillis) { recognizeWithinDeadline(onPhase) }
+            withTimeout(timeoutMillis) { recognizeWithinDeadline(requestedBackend, onPhase) }
         } catch (_: TimeoutCancellationException) {
             RecognitionResult.TimedOut
         } catch (_: CancellationException) {
@@ -93,8 +169,17 @@ internal class RecognitionRepository(
         activeJob?.cancel(CancellationException("Recognition cancelled"))
     }
 
-    private suspend fun recognizeWithinDeadline(onPhase: (RecognitionPhase) -> Unit): RecognitionResult {
-        val buffer = ByteArray(RECOGNITION_CANONICAL_BYTES_PER_SECOND * RECOGNITION_MAX_SECONDS)
+    private suspend fun recognizeWithinDeadline(
+        requestedBackend: KugouBackend,
+        onPhase: (RecognitionPhase) -> Unit,
+    ): RecognitionResult {
+        val bound = when (val operation = operationPort.bind(requestedBackend)) {
+            is RecognitionOperationBinding.Ready -> operation
+            is RecognitionOperationBinding.Unavailable ->
+                return RecognitionResult.ProviderFailure(null, operation.detail)
+        }
+        val fpid = fpidClockMillis().also { require(it >= 0L) }.toString()
+        val buffer = ByteArray(RECOGNITION_CANONICAL_BYTES_PER_SECOND * RECOGNITION_CAPTURE_SECONDS)
         retainedPcmByteCount = 0
         lastSessionBufferCleared = false
         try {
@@ -106,10 +191,8 @@ internal class RecognitionRepository(
             }
             activeSession = session
             try {
-                val fpid = fpidProvider().takeIf(String::isNotBlank)
-                    ?: return RecognitionResult.ProviderFailure(null, "Recognition session identity unavailable")
                 onPhase(RecognitionPhase.Capturing)
-                for (second in 1..RECOGNITION_MAX_SECONDS) {
+                for (second in 1..RECOGNITION_CAPTURE_SECONDS) {
                     when (val read = session.readCanonicalSecond()) {
                         RecognitionAudioSource.ReadResult.End -> return RecognitionResult.NoMatch
                         RecognitionAudioSource.ReadResult.AudioUnavailable -> return RecognitionResult.AudioUnavailable
@@ -123,34 +206,27 @@ internal class RecognitionRepository(
                             read.pcm.fill(0)
                         }
                     }
-                    if (second !in RECOGNITION_REQUEST_SECONDS) continue
-                    val prefix = buffer.copyOf(retainedPcmByteCount)
-                    val remoteResult = try {
-                        onPhase(RecognitionPhase.Matching)
-                        remote.recognize(fpid, prefix)
-                    } finally {
-                        prefix.fill(0)
-                    }
-                    when (remoteResult) {
-                        RecognitionRemoteResult.NoMatch -> if (second < RECOGNITION_MAX_SECONDS) {
-                            onPhase(RecognitionPhase.Capturing)
-                        }
-                        RecognitionRemoteResult.NetworkFailure -> return RecognitionResult.NetworkFailure
-                        RecognitionRemoteResult.TimedOut -> return RecognitionResult.TimedOut
-                        is RecognitionRemoteResult.ProviderFailure -> return RecognitionResult.ProviderFailure(
-                            remoteResult.code,
-                            remoteResult.message,
-                        )
-                        is RecognitionRemoteResult.Matched -> {
-                            val songs = remoteResult.candidates.mapNotNull(mapper::map)
-                            if (songs.isEmpty()) {
-                                return RecognitionResult.ProviderFailure(null, "Recognition response lacked canonical mixsongid")
-                            }
-                            return RecognitionResult.Matched(songs)
-                        }
+                }
+                val requestBody = buffer.copyOf(retainedPcmByteCount)
+                val remoteResult = try {
+                    onPhase(RecognitionPhase.Matching)
+                    bound.remote.recognize(fpid, requestBody)
+                } finally {
+                    requestBody.fill(0)
+                }
+                return when (remoteResult) {
+                    RecognitionRemoteResult.NoMatch -> RecognitionResult.NoMatch
+                    RecognitionRemoteResult.NetworkFailure -> RecognitionResult.NetworkFailure
+                    RecognitionRemoteResult.TimedOut -> RecognitionResult.TimedOut
+                    is RecognitionRemoteResult.ProviderFailure ->
+                        RecognitionResult.ProviderFailure(remoteResult.code, remoteResult.message)
+                    is RecognitionRemoteResult.Matched -> {
+                        val matches = remoteResult.candidates.mapNotNull { mapper.map(it, bound.routeBinding) }
+                        if (matches.isEmpty()) {
+                            RecognitionResult.ProviderFailure(null, "Recognition response lacked canonical mixsongid")
+                        } else RecognitionResult.Matched(matches)
                     }
                 }
-                return RecognitionResult.NoMatch
             } finally {
                 session.close()
                 activeSession = null
@@ -163,11 +239,11 @@ internal class RecognitionRepository(
     }
 }
 
-sealed interface RecognitionState {
+internal sealed interface RecognitionState {
     data object Idle : RecognitionState
     data object Capturing : RecognitionState
     data object Matching : RecognitionState
-    data class Matched(val songs: List<Song>) : RecognitionState
+    data class Matched(val matches: List<RecognitionResolvedMatch>) : RecognitionState
     data object NoMatch : RecognitionState
     data object PermissionDenied : RecognitionState
     data object AudioUnavailable : RecognitionState
@@ -188,13 +264,13 @@ internal class RecognitionStateOwner(
     private var job: Job? = null
     private var generation: Long = 0L
 
-    fun start() {
+    fun start(requestedBackend: KugouBackend = KugouBackend.STANDARD) {
         if (job?.isActive == true) return
         generation += 1L
         val commandGeneration = generation
         mutableState.value = RecognitionState.Capturing
         job = scope.launch {
-            val result = repository.recognize { phase ->
+            val result = repository.recognize(requestedBackend) { phase ->
                 if (generation == commandGeneration) {
                     mutableState.value = when (phase) {
                         RecognitionPhase.Capturing -> RecognitionState.Capturing
@@ -217,6 +293,20 @@ internal class RecognitionStateOwner(
         mutableState.value = RecognitionState.Cancelled
     }
 
+    fun cancelActive(): Boolean {
+        if (job?.isActive != true) return false
+        cancel()
+        return true
+    }
+
+    fun permissionDenied() {
+        generation += 1L
+        if (job?.isActive == true) repository.cancel()
+        job?.cancel()
+        job = null
+        mutableState.value = RecognitionState.PermissionDenied
+    }
+
     fun reset() {
         generation += 1L
         if (job?.isActive == true) repository.cancel()
@@ -227,7 +317,7 @@ internal class RecognitionStateOwner(
 }
 
 private fun RecognitionResult.toState(): RecognitionState = when (this) {
-    is RecognitionResult.Matched -> RecognitionState.Matched(songs)
+    is RecognitionResult.Matched -> RecognitionState.Matched(matches)
     RecognitionResult.NoMatch -> RecognitionState.NoMatch
     RecognitionResult.PermissionDenied -> RecognitionState.PermissionDenied
     RecognitionResult.AudioUnavailable -> RecognitionState.AudioUnavailable

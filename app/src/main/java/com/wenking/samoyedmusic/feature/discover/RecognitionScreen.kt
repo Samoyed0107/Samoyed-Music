@@ -26,8 +26,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,58 +48,85 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.ArtistRef
-import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionRemoteDataSource
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.recognition.AndroidRecognitionAudioSource
 import com.wenking.samoyedmusic.feature.recognition.RecognitionCanonicalMapper
 import com.wenking.samoyedmusic.feature.recognition.RecognitionRepository
+import com.wenking.samoyedmusic.feature.recognition.RecognitionResolvedMatch
 import com.wenking.samoyedmusic.feature.recognition.RecognitionState
 import com.wenking.samoyedmusic.feature.recognition.RecognitionStateOwner
 
 @Composable
-fun RecognitionScreen(
+internal fun RecognitionScreen(
     onBack: () -> Unit,
-    onMatchedSong: (RecognitionMatch) -> Unit,
+    backendPreferenceState: KugouBackendPreferenceState,
+    onPauseCanonicalAudio: () -> Unit,
+    onMatchedSong: (RecognitionResolvedMatch) -> Unit,
     onMatchedArtist: (ArtistRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val owner = remember(context.applicationContext, scope) {
         RecognitionStateOwner(
             repository = RecognitionRepository(
                 audioSource = AndroidRecognitionAudioSource(context.applicationContext),
-                remote = KugouRecognitionRemoteDataSource(),
                 mapper = RecognitionCanonicalMapper(),
             ),
             scope = scope,
         )
     }
     val state = owner.states.collectAsState().value
+    var pendingRequestedBackend by remember { mutableStateOf<KugouBackend?>(null) }
     val microphonePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { _ ->
-        owner.start()
+    ) { granted ->
+        val requestedBackend = pendingRequestedBackend
+        pendingRequestedBackend = null
+        completeRecognitionPermissionRequest(
+            granted = granted,
+            requestedBackend = requestedBackend,
+            onCapture = owner::start,
+            onDenied = owner::permissionDenied,
+        )
     }
     val startRecognition: () -> Unit = {
-        if (
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            owner.start()
-        } else {
-            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
+        val requestedBackend = backendPreferenceState.backend
+        beginRecognitionStart(
+            requestedBackend = requestedBackend,
+            permissionGranted =
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED,
+            onPauseCanonicalAudio = onPauseCanonicalAudio,
+            onCapture = owner::start,
+            onPermissionRequired = { capturedBackend ->
+                pendingRequestedBackend = capturedBackend
+                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
+        )
     }
-    DisposableEffect(owner) {
-        onDispose { owner.cancel() }
+    DisposableEffect(lifecycleOwner, owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            handleRecognitionLifecycleEvent(event, owner::cancelActive)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            owner.cancelActive()
+        }
     }
 
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Editorial) {
@@ -128,13 +158,40 @@ fun RecognitionScreen(
     }
 }
 
+internal fun beginRecognitionStart(
+    requestedBackend: KugouBackend,
+    permissionGranted: Boolean,
+    onPauseCanonicalAudio: () -> Unit,
+    onCapture: (KugouBackend) -> Unit,
+    onPermissionRequired: (KugouBackend) -> Unit,
+) {
+    onPauseCanonicalAudio()
+    if (permissionGranted) onCapture(requestedBackend) else onPermissionRequired(requestedBackend)
+}
+
+internal fun completeRecognitionPermissionRequest(
+    granted: Boolean,
+    requestedBackend: KugouBackend?,
+    onCapture: (KugouBackend) -> Unit,
+    onDenied: () -> Unit,
+) {
+    if (granted && requestedBackend != null) onCapture(requestedBackend) else onDenied()
+}
+
+internal fun handleRecognitionLifecycleEvent(
+    event: Lifecycle.Event,
+    onStop: () -> Unit,
+) {
+    if (event == Lifecycle.Event.ON_STOP) onStop()
+}
+
 @Composable
 private fun RecognitionStateContent(
     state: RecognitionState,
     onStart: () -> Unit,
     onCancel: () -> Unit,
     onReset: () -> Unit,
-    onMatchedSong: (RecognitionMatch) -> Unit,
+    onMatchedSong: (RecognitionResolvedMatch) -> Unit,
     onMatchedArtist: (ArtistRef) -> Unit,
 ) {
     Column(
@@ -167,9 +224,9 @@ private fun RecognitionStateContent(
             -> OutlinedButton(onClick = onCancel) { Text("停止识曲") }
 
             is RecognitionState.Matched -> {
-                state.songs.firstOrNull()?.let { song ->
+                state.matches.firstOrNull()?.let { match ->
                     RecognitionMatchedActions(
-                        result = RecognitionMatch(song = song, artistRef = song.artistRef),
+                        result = match,
                         onSong = onMatchedSong,
                         onArtist = onMatchedArtist,
                         onRetry = onReset,
@@ -190,8 +247,8 @@ private fun RecognitionStateContent(
 
 @Composable
 private fun RecognitionMatchedActions(
-    result: RecognitionMatch,
-    onSong: (RecognitionMatch) -> Unit,
+    result: RecognitionResolvedMatch,
+    onSong: (RecognitionResolvedMatch) -> Unit,
     onArtist: (ArtistRef) -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -238,10 +295,10 @@ private fun RecognitionMatchedActions(
                 )
                 Text(
                     text = result.song.artist,
-                    modifier = if (result.artistRef != null) {
+                    modifier = if (result.song.artistRef != null) {
                         Modifier
                             .clip(RoundedCornerShape(KcpRadii.sm))
-                            .clickable(role = Role.Button) { onArtist(result.artistRef) }
+                            .clickable(role = Role.Button) { onArtist(result.song.artistRef) }
                             .semantics {
                                 role = Role.Button
                                 contentDescription = "打开歌手${result.song.artist}"
@@ -251,7 +308,7 @@ private fun RecognitionMatchedActions(
                         Modifier
                     },
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (result.artistRef != null) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
+                    color = if (result.song.artistRef != null) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
                 )
             }
             Button(onClick = { onSong(result) }) { Text("播放") }

@@ -4,9 +4,16 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouCapability
+import com.wenking.samoyedmusic.data.remote.kugou.KugouOperationRouteBinding
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRoutingPolicy
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionCandidate
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionProtocol
@@ -14,6 +21,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionRe
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionTransport
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.RecognitionRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.RecognitionRemoteResult
+import com.wenking.samoyedmusic.playback.isEligibleForCurrentStandardResolver
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CompletableDeferred
@@ -72,7 +80,7 @@ class RecognitionCoreTest {
         )
         val body = byteArrayOf(0, 1, 2, 0xff.toByte())
 
-        val request = protocol.createRequest(fpid = "fpid-1", canonicalPcm = body)
+        val request = protocol.createRequest(fpid = "1700000000123", canonicalPcm = body)
 
         assertEquals("POST", request.method)
         assertEquals("https", request.url.scheme)
@@ -80,25 +88,47 @@ class RecognitionCoreTest {
         assertEquals(443, request.url.port)
         assertEquals("/fingerprint.service/v1/music_trackid_mulit", request.url.encodedPath)
         assertEquals(
-            setOf("fpid", "area_code", "include_unpublish", "userid", "appid", "dfid", "mid", "uuid", "clientver", "clienttime", "signature"),
+            setOf(
+                "fpid",
+                "area_code",
+                "include_unpublish",
+                "useid",
+                "multi_result",
+                "appid",
+                "dfid",
+                "mid",
+                "uuid",
+                "clientver",
+                "clienttime",
+                "signature",
+            ),
             request.url.queryParameterNames,
         )
-        assertEquals("fpid-1", request.url.queryParameter("fpid"))
+        assertEquals("1700000000123", request.url.queryParameter("fpid"))
         assertEquals("1", request.url.queryParameter("area_code"))
         assertEquals("1", request.url.queryParameter("include_unpublish"))
-        assertEquals("0", request.url.queryParameter("userid"))
-        assertEquals("3116", request.url.queryParameter("appid"))
-        assertEquals("11350", request.url.queryParameter("clientver"))
+        assertEquals("0", request.url.queryParameter("useid"))
+        assertEquals("1", request.url.queryParameter("multi_result"))
+        assertNull(request.url.queryParameter("userid"))
+        assertEquals("1005", request.url.queryParameter("appid"))
+        assertEquals("20489", request.url.queryParameter("clientver"))
         assertEquals("-", request.url.queryParameter("dfid"))
         assertEquals("mid-1", request.url.queryParameter("mid"))
         assertEquals("uuid-1", request.url.queryParameter("uuid"))
         assertEquals("1700000000", request.url.queryParameter("clienttime"))
-        assertEquals("8ff4997efd4b5b7c73bf8cefa708beee", request.url.queryParameter("signature"))
+        val signedParameters = request.url.queryParameterNames
+            .filterNot { it == "signature" }
+            .associateWith { checkNotNull(request.url.queryParameter(it)) }
+        assertEquals(
+            KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.sign(signedParameters, body),
+            request.url.queryParameter("signature"),
+        )
         assertEquals("application/octet-stream", request.body?.contentType().toString())
         assertTrue(request.bodyBytes().contentEquals(body))
         assertNull(request.url.queryParameter("token"))
+        assertNull(request.header("x-router"))
 
-        val changed = protocol.createRequest("fpid-1", body.copyOf().also { it[3] = 3 })
+        val changed = protocol.createRequest("1700000000123", body.copyOf().also { it[3] = 3 })
         assertNotEquals(request.url.queryParameter("signature"), changed.url.queryParameter("signature"))
     }
 
@@ -147,33 +177,54 @@ class RecognitionCoreTest {
     }
 
     @Test
-    fun repository_resendsFullCumulativePrefixesAt3_6_9_12_15_withOneFpid_andClearsBuffer() = runTest {
+    fun repository_capturesExactly12Seconds_thenMakesOneRequest_withOneFpid_andClearsBuffer() = runTest {
         val source = FakeAudioSource(slices = 15)
         val remote = RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }
         val repository = RecognitionRepository(
             audioSource = source,
-            remote = remote,
+            operationPort = operationPort(remote),
             mapper = RecognitionCanonicalMapper(),
-            fpidProvider = { "run-fpid" },
+            fpidClockMillis = { 1_700_000_000_123L },
         )
 
         val result = repository.recognize()
 
         assertEquals(RecognitionResult.NoMatch, result)
-        assertEquals(listOf(48_000, 96_000, 144_000, 192_000, 240_000), remote.pcmLengths)
-        assertEquals(List(5) { "run-fpid" }, remote.fpids)
+        assertEquals(listOf(192_000), remote.pcmLengths)
+        assertEquals(listOf("1700000000123"), remote.fpids)
         assertEquals(0, repository.retainedPcmByteCount)
         assertTrue(repository.lastSessionBufferCleared)
         assertTrue(source.session.closed)
     }
 
     @Test
+    fun productionClosure_requiresTypedRecognition_fixedStandard_pauseLifecycle_andQualifiedQueueHandoff() {
+        val capabilitySource = File(
+            "src/main/java/com/wenking/samoyedmusic/data/remote/kugou/KugouCapabilityRouting.kt",
+        ).readText()
+        val screenSource = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/discover/RecognitionScreen.kt",
+        ).readText()
+        val navHostSource = File(
+            "src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt",
+        ).readText()
+
+        assertTrue(capabilitySource.contains("RECOGNIZE_AUDIO"))
+        assertTrue(screenSource.contains("onPauseCanonicalAudio"))
+        assertTrue(screenSource.contains("Lifecycle.Event.ON_STOP"))
+        val recognitionBlock = navHostSource.substringAfter("composable(AppDestination.Recognition.route)")
+            .substringBefore("composable(AppDestination.Library.route)")
+        assertTrue(recognitionBlock.contains("onPlayerPlayQueueEntries"))
+        assertFalse(recognitionBlock.contains("onPlayerPlayQueue(listOf(match.song), 0)"))
+    }
+
+    @Test
     fun repository_distinguishesNoMatch_network_provider_andTimeout() = runTest {
         suspend fun run(remoteResult: RecognitionRemoteResult): RecognitionResult = RecognitionRepository(
-            audioSource = FakeAudioSource(slices = 3),
-            remote = RecordingRemote { _, _ -> remoteResult },
+            audioSource = FakeAudioSource(slices = 12),
+            operationPort = operationPort(RecordingRemote { _, _ -> remoteResult }),
             mapper = RecognitionCanonicalMapper(),
-            fpidProvider = { "fpid" },
+            fpidClockMillis = { 42L },
         ).recognize()
 
         assertEquals(RecognitionResult.NoMatch, run(RecognitionRemoteResult.NoMatch))
@@ -186,9 +237,9 @@ class RecognitionCoreTest {
         val slowSource = FakeAudioSource(slices = 1, perSliceDelayMillis = 26_000L)
         val timed = RecognitionRepository(
             audioSource = slowSource,
-            remote = RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch },
+            operationPort = operationPort(RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }),
             mapper = RecognitionCanonicalMapper(),
-            fpidProvider = { "fpid" },
+            fpidClockMillis = { 42L },
         )
         assertEquals(RecognitionResult.TimedOut, timed.recognize())
         assertEquals(0, timed.retainedPcmByteCount)
@@ -212,7 +263,8 @@ class RecognitionCoreTest {
             duration128Ms = 123_456L,
         )
 
-        val song = mapper.map(candidate)
+        val match = mapper.map(candidate, standardBinding())
+        val song = match?.song
 
         val ref = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "987654")
         assertEquals(ref.canonicalId(), song?.id)
@@ -223,7 +275,26 @@ class RecognitionCoreTest {
         assertEquals(123_456L, song?.durationMs)
         assertEquals(PlaybackAccess.Unresolved, song?.playbackAccess)
         assertFalse(song?.id.orEmpty().contains("track-must-not-be-canonical"))
-        assertNull(mapper.map(candidate.copy(mixSongId = null)))
+        assertEquals(KugouBackendProvenance.Known(KugouBackend.STANDARD), match?.remoteBinding?.provenance)
+        assertEquals(KugouNativeIdentityRole.MIX_SONG_ID, match?.remoteBinding?.nativeIdentity?.role)
+        assertEquals("987654", match?.remoteBinding?.nativeIdentity?.value)
+        assertEquals(match?.remoteBinding, match?.toPlaybackQueueEntry()?.remoteBinding)
+        assertTrue(match?.toPlaybackQueueEntry()?.isEligibleForCurrentStandardResolver() == true)
+        assertNull(mapper.map(candidate.copy(mixSongId = null), standardBinding()))
+    }
+
+    @Test
+    fun idleLifecycleCancellation_doesNotFabricateCancelledState() = runTest {
+        val repository = RecognitionRepository(
+            audioSource = FakeAudioSource(slices = 12),
+            operationPort = operationPort(RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+        val owner = RecognitionStateOwner(repository, backgroundScope)
+
+        assertFalse(owner.cancelActive())
+        assertEquals(RecognitionState.Idle, owner.state)
     }
 
     @Test
@@ -241,10 +312,12 @@ class RecognitionCoreTest {
             duration128Ms = null,
         )
         val repository = RecognitionRepository(
-            audioSource = FakeAudioSource(slices = 3),
-            remote = RecordingRemote { _, _ -> RecognitionRemoteResult.Matched(listOf(candidate)) },
+            audioSource = FakeAudioSource(slices = 12),
+            operationPort = operationPort(
+                RecordingRemote { _, _ -> RecognitionRemoteResult.Matched(listOf(candidate)) },
+            ),
             mapper = RecognitionCanonicalMapper(),
-            fpidProvider = { "fpid" },
+            fpidClockMillis = { 42L },
         )
 
         val result = repository.recognize()
@@ -264,9 +337,9 @@ class RecognitionCoreTest {
         }
         val repository = RecognitionRepository(
             audioSource = source,
-            remote = remote,
+            operationPort = operationPort(remote),
             mapper = RecognitionCanonicalMapper(),
-            fpidProvider = { "cancel-fpid" },
+            fpidClockMillis = { 42L },
         )
         val owner = RecognitionStateOwner(repository, backgroundScope)
 
@@ -292,9 +365,9 @@ class RecognitionCoreTest {
         }
         val repository = RecognitionRepository(
             audioSource = source,
-            remote = remote,
+            operationPort = operationPort(remote),
             mapper = RecognitionCanonicalMapper(),
-            fpidProvider = { "reset-fpid" },
+            fpidClockMillis = { 42L },
         )
         val owner = RecognitionStateOwner(repository, backgroundScope)
 
@@ -306,6 +379,74 @@ class RecognitionCoreTest {
 
         assertEquals(RecognitionState.Idle, owner.state)
         assertTrue(source.session.cancelled)
+    }
+
+    @Test
+    fun inFlightAttemptKeepsCapturedRequestedBackend_whenPreferenceChanges_andLaterAttemptCapturesNewValue() = runTest {
+        val source = FakeAudioSource(slices = 24)
+        val firstRequestStarted = CompletableDeferred<Unit>()
+        val releaseFirstRequest = CompletableDeferred<Unit>()
+        val secondRequestStarted = CompletableDeferred<Unit>()
+        var requestCount = 0
+        val candidate = KugouRecognitionCandidate(
+            mixSongId = "route-capture",
+            trackId = "not-canonical",
+            songName = "Captured",
+            singerName = "Artist",
+            albumName = null,
+            artworkUrl = null,
+            hash128 = "HASH",
+            hash192 = null,
+            hash320 = null,
+            duration128Ms = null,
+        )
+        val remote = RecordingRemote { _, _ ->
+            requestCount += 1
+            if (requestCount == 1) {
+                firstRequestStarted.complete(Unit)
+                releaseFirstRequest.await()
+            } else {
+                secondRequestStarted.complete(Unit)
+            }
+            RecognitionRemoteResult.Matched(listOf(candidate))
+        }
+        val capturedRequests = mutableListOf<KugouBackend>()
+        val port = RecognitionOperationPort { requestedBackend ->
+            capturedRequests += requestedBackend
+            RecognitionOperationBinding.Ready(
+                routeBinding = standardBinding(requestedBackend),
+                remote = remote,
+            )
+        }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = port,
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+        val owner = RecognitionStateOwner(repository, backgroundScope)
+        var preference = KugouBackend.LITE
+
+        owner.start(preference)
+        firstRequestStarted.await()
+        preference = KugouBackend.STANDARD
+        assertEquals(listOf(KugouBackend.LITE), capturedRequests)
+
+        releaseFirstRequest.complete(Unit)
+        yield()
+        val firstMatch = (owner.state as RecognitionState.Matched).matches.single()
+        assertEquals(KugouBackend.LITE, firstMatch.routeBinding.requestedBackend)
+        assertEquals(KugouBackend.STANDARD, firstMatch.routeBinding.actualBackend)
+
+        owner.reset()
+        owner.start(preference)
+        secondRequestStarted.await()
+        yield()
+
+        assertEquals(listOf(KugouBackend.LITE, KugouBackend.STANDARD), capturedRequests)
+        val secondMatch = (owner.state as RecognitionState.Matched).matches.single()
+        assertEquals(KugouBackend.STANDARD, secondMatch.routeBinding.requestedBackend)
+        assertEquals(KugouBackend.STANDARD, secondMatch.routeBinding.actualBackend)
     }
 
     private class FakeAudioSource(
@@ -346,6 +487,24 @@ class RecognitionCoreTest {
             return result(fpid, canonicalPcm)
         }
     }
+
+    private fun operationPort(remote: RecognitionRemoteDataSource): RecognitionOperationPort =
+        RecognitionOperationPort { requestedBackend ->
+            RecognitionOperationBinding.Ready(
+                routeBinding = standardBinding(requestedBackend),
+                remote = remote,
+            )
+        }
+
+    private fun standardBinding(
+        requestedBackend: KugouBackend = KugouBackend.STANDARD,
+    ): KugouOperationRouteBinding = KugouOperationRouteBinding(
+        capability = KugouCapability.RECOGNIZE_AUDIO,
+        requestedBackend = requestedBackend,
+        actualBackend = KugouBackend.STANDARD,
+        profileId = KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.id,
+        routingPolicy = KugouRoutingPolicy.FixedBackend(KugouBackend.STANDARD),
+    )
 
     private class FakeRecognitionTransport(
         private val response: RemoteDataResult<KugouHttpResponse>,
