@@ -13,10 +13,12 @@ class RecognitionProductionContractTest {
     @Test
     fun grantedStart_pausesBeforeCapture_andCapturesRequestedBackend() {
         val events = mutableListOf<String>()
+        val pendingGate = RecognitionPendingPermissionGate()
 
         beginRecognitionStart(
             requestedBackend = KugouBackend.LITE,
             permissionGranted = true,
+            pendingPermissionGate = pendingGate,
             onPauseCanonicalAudio = { events += "pause" },
             onCapture = { events += "capture:" + it.name },
             onPermissionRequired = { events += "permission:" + it.name },
@@ -28,21 +30,19 @@ class RecognitionProductionContractTest {
     @Test
     fun permissionStart_pausesBeforeLauncher_andDenialDoesNotCapture() {
         val events = mutableListOf<String>()
-        var capturedBackend: KugouBackend? = null
+        val pendingGate = RecognitionPendingPermissionGate()
 
         beginRecognitionStart(
             requestedBackend = KugouBackend.STANDARD,
             permissionGranted = false,
+            pendingPermissionGate = pendingGate,
             onPauseCanonicalAudio = { events += "pause" },
             onCapture = { events += "capture" },
-            onPermissionRequired = {
-                capturedBackend = it
-                events += "permission"
-            },
+            onPermissionRequired = { events += "permission" },
         )
         completeRecognitionPermissionRequest(
             granted = false,
-            requestedBackend = capturedBackend,
+            pendingPermissionGate = pendingGate,
             onCapture = { events += "capture" },
             onDenied = { events += "denied" },
         )
@@ -51,13 +51,113 @@ class RecognitionProductionContractTest {
     }
 
     @Test
-    fun lifecycleStop_isTheOnlyBackgroundCancellationSignal() {
+    fun duplicateStartsWhilePermissionPending_doNotLaunchTwiceOrOverwriteBackend() {
+        val pendingGate = RecognitionPendingPermissionGate()
         val events = mutableListOf<String>()
-        handleRecognitionLifecycleEvent(Lifecycle.Event.ON_PAUSE) { events += "cancel" }
-        handleRecognitionLifecycleEvent(Lifecycle.Event.ON_STOP) { events += "cancel" }
-        handleRecognitionLifecycleEvent(Lifecycle.Event.ON_START) { events += "cancel" }
+        var captured: KugouBackend? = null
+        val start: (KugouBackend) -> Unit = { requested ->
+            beginRecognitionStart(
+                requestedBackend = requested,
+                permissionGranted = false,
+                pendingPermissionGate = pendingGate,
+                onPauseCanonicalAudio = { events += "pause" },
+                onCapture = { captured = it },
+                onPermissionRequired = { events += "launch:" + it.name },
+            )
+        }
 
-        assertEquals(listOf("cancel"), events)
+        start(KugouBackend.LITE)
+        start(KugouBackend.STANDARD)
+        completeRecognitionPermissionRequest(
+            granted = true,
+            pendingPermissionGate = pendingGate,
+            onCapture = { captured = it },
+            onDenied = { events += "denied" },
+        )
+
+        assertEquals(listOf("pause", "launch:LITE"), events)
+        assertEquals(KugouBackend.LITE, captured)
+        assertFalse(pendingGate.hasUnresolvedRequest)
+    }
+
+    @Test
+    fun lifecycleStop_invalidatesPendingBeforeCancellingActive_andOtherEventsDoNothing() {
+        val events = mutableListOf<String>()
+        fun handle(event: Lifecycle.Event) = handleRecognitionLifecycleEvent(
+            event = event,
+            onInvalidatePendingPermission = { events += "invalidate" },
+            onStopActiveRecognition = { events += "cancel" },
+        )
+
+        handle(Lifecycle.Event.ON_PAUSE)
+        handle(Lifecycle.Event.ON_STOP)
+        handle(Lifecycle.Event.ON_START)
+
+        assertEquals(listOf("invalidate", "cancel"), events)
+    }
+
+    @Test
+    fun pendingPermission_lateGrantAfterStopOrDisposeCannotStart_andFreshHumanStartCanRearm() {
+        val pendingGate = RecognitionPendingPermissionGate()
+        val events = mutableListOf<String>()
+
+        beginRecognitionStart(
+            requestedBackend = KugouBackend.LITE,
+            permissionGranted = false,
+            pendingPermissionGate = pendingGate,
+            onPauseCanonicalAudio = { events += "pause-1" },
+            onCapture = { events += "capture:" + it.name },
+            onPermissionRequired = { events += "launch-1:" + it.name },
+        )
+        handleRecognitionLifecycleEvent(
+            event = Lifecycle.Event.ON_STOP,
+            onInvalidatePendingPermission = pendingGate::invalidate,
+            onStopActiveRecognition = { events += "cancel-active" },
+        )
+        completeRecognitionPermissionRequest(
+            granted = true,
+            pendingPermissionGate = pendingGate,
+            onCapture = { events += "capture:" + it.name },
+            onDenied = { events += "denied" },
+        )
+
+        beginRecognitionStart(
+            requestedBackend = KugouBackend.STANDARD,
+            permissionGranted = false,
+            pendingPermissionGate = pendingGate,
+            onPauseCanonicalAudio = { events += "pause-2" },
+            onCapture = { events += "capture:" + it.name },
+            onPermissionRequired = { events += "launch-2:" + it.name },
+        )
+        pendingGate.invalidate()
+        completeRecognitionPermissionRequest(
+            granted = true,
+            pendingPermissionGate = pendingGate,
+            onCapture = { events += "capture:" + it.name },
+            onDenied = { events += "denied" },
+        )
+        beginRecognitionStart(
+            requestedBackend = KugouBackend.STANDARD,
+            permissionGranted = false,
+            pendingPermissionGate = pendingGate,
+            onPauseCanonicalAudio = { events += "pause-3" },
+            onCapture = { events += "capture:" + it.name },
+            onPermissionRequired = { events += "launch-3:" + it.name },
+        )
+
+        assertEquals(
+            listOf(
+                "pause-1",
+                "launch-1:LITE",
+                "cancel-active",
+                "pause-2",
+                "launch-2:STANDARD",
+                "pause-3",
+                "launch-3:STANDARD",
+            ),
+            events,
+        )
+        assertEquals(KugouBackend.STANDARD, pendingGate.requestedBackend)
     }
 
     @Test

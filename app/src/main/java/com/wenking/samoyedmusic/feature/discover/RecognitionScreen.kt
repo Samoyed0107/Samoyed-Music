@@ -26,11 +26,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,15 +87,13 @@ internal fun RecognitionScreen(
         )
     }
     val state = owner.states.collectAsState().value
-    var pendingRequestedBackend by remember { mutableStateOf<KugouBackend?>(null) }
+    val pendingPermissionGate = remember { RecognitionPendingPermissionGate() }
     val microphonePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val requestedBackend = pendingRequestedBackend
-        pendingRequestedBackend = null
         completeRecognitionPermissionRequest(
             granted = granted,
-            requestedBackend = requestedBackend,
+            pendingPermissionGate = pendingPermissionGate,
             onCapture = owner::start,
             onDenied = owner::permissionDenied,
         )
@@ -110,21 +105,26 @@ internal fun RecognitionScreen(
             permissionGranted =
                 ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED,
+            pendingPermissionGate = pendingPermissionGate,
             onPauseCanonicalAudio = onPauseCanonicalAudio,
             onCapture = owner::start,
-            onPermissionRequired = { capturedBackend ->
-                pendingRequestedBackend = capturedBackend
+            onPermissionRequired = {
                 microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
         )
     }
-    DisposableEffect(lifecycleOwner, owner) {
+    DisposableEffect(lifecycleOwner, owner, pendingPermissionGate) {
         val observer = LifecycleEventObserver { _, event ->
-            handleRecognitionLifecycleEvent(event, owner::cancelActive)
+            handleRecognitionLifecycleEvent(
+                event = event,
+                onInvalidatePendingPermission = pendingPermissionGate::invalidate,
+                onStopActiveRecognition = owner::cancelActive,
+            )
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            pendingPermissionGate.invalidate()
             owner.cancelActive()
         }
     }
@@ -158,31 +158,82 @@ internal fun RecognitionScreen(
     }
 }
 
+internal class RecognitionPendingPermissionGate {
+    private data class PendingAuthority(
+        val token: Long,
+        val requestedBackend: KugouBackend,
+    )
+
+    private var nextToken: Long = 0L
+    private var inFlightToken: Long? = null
+    private var activeAuthority: PendingAuthority? = null
+
+    internal val hasUnresolvedRequest: Boolean
+        get() = inFlightToken != null
+
+    internal val requestedBackend: KugouBackend?
+        get() = activeAuthority?.requestedBackend
+
+    fun begin(requestedBackend: KugouBackend): Boolean {
+        if (inFlightToken != null) return false
+        check(nextToken != Long.MAX_VALUE) { "Recognition permission token exhausted." }
+        nextToken += 1L
+        inFlightToken = nextToken
+        activeAuthority = PendingAuthority(nextToken, requestedBackend)
+        return true
+    }
+
+    fun invalidate() {
+        activeAuthority = null
+    }
+
+    fun complete(): KugouBackend? {
+        val completingToken = inFlightToken ?: return null
+        inFlightToken = null
+        val authority = activeAuthority
+        activeAuthority = null
+        return authority
+            ?.takeIf { it.token == completingToken }
+            ?.requestedBackend
+    }
+}
+
 internal fun beginRecognitionStart(
     requestedBackend: KugouBackend,
     permissionGranted: Boolean,
+    pendingPermissionGate: RecognitionPendingPermissionGate,
     onPauseCanonicalAudio: () -> Unit,
     onCapture: (KugouBackend) -> Unit,
     onPermissionRequired: (KugouBackend) -> Unit,
 ) {
+    if (pendingPermissionGate.hasUnresolvedRequest) return
     onPauseCanonicalAudio()
-    if (permissionGranted) onCapture(requestedBackend) else onPermissionRequired(requestedBackend)
+    if (permissionGranted) {
+        onCapture(requestedBackend)
+    } else if (pendingPermissionGate.begin(requestedBackend)) {
+        onPermissionRequired(requestedBackend)
+    }
 }
 
 internal fun completeRecognitionPermissionRequest(
     granted: Boolean,
-    requestedBackend: KugouBackend?,
+    pendingPermissionGate: RecognitionPendingPermissionGate,
     onCapture: (KugouBackend) -> Unit,
     onDenied: () -> Unit,
 ) {
-    if (granted && requestedBackend != null) onCapture(requestedBackend) else onDenied()
+    val requestedBackend = pendingPermissionGate.complete() ?: return
+    if (granted) onCapture(requestedBackend) else onDenied()
 }
 
 internal fun handleRecognitionLifecycleEvent(
     event: Lifecycle.Event,
-    onStop: () -> Unit,
+    onInvalidatePendingPermission: () -> Unit,
+    onStopActiveRecognition: () -> Unit,
 ) {
-    if (event == Lifecycle.Event.ON_STOP) onStop()
+    if (event == Lifecycle.Event.ON_STOP) {
+        onInvalidatePendingPermission()
+        onStopActiveRecognition()
+    }
 }
 
 @Composable

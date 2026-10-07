@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,10 +78,19 @@ internal data class RecognitionResolvedMatch(
     val remoteBinding: KugouRemoteBinding,
 ) {
     init {
+        require(routeBinding.capability == KugouCapability.RECOGNIZE_AUDIO)
         require(routeBinding.actualBackend == KugouBackend.STANDARD)
         require(routeBinding.profileId == KugouRequestProfiles.ACCEPTED_RECOGNITION_STANDARD_1005_20489.id)
         require(remoteBinding.provenance == KugouBackendProvenance.Known(KugouBackend.STANDARD))
         require(remoteBinding.nativeIdentity.role == KugouNativeIdentityRole.MIX_SONG_ID)
+        val nativeRef = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Song,
+            remoteBinding.nativeIdentity.value,
+        )
+        require(song.id == nativeRef.canonicalId()) {
+            "Recognition Song identity must equal the bound native MixSongID."
+        }
     }
     fun toPlaybackQueueEntry() = PlaybackQueueEntry(
         song = song,
@@ -140,8 +150,16 @@ internal class RecognitionRepository(
     private val fpidClockMillis: () -> Long = System::currentTimeMillis,
     private val timeoutMillis: Long = RECOGNITION_DEADLINE_MS,
 ) {
-    @Volatile private var activeSession: RecognitionAudioSource.Session? = null
-    @Volatile private var activeJob: Job? = null
+    private data class ActiveAttempt(
+        val token: Long,
+        val job: Job,
+        val session: RecognitionAudioSource.Session?,
+    )
+
+    private val ownershipLock = Any()
+    private var nextRuntimeAttemptToken: Long = 0L
+    private var activeAttempt: ActiveAttempt? = null
+
     @Volatile internal var retainedPcmByteCount: Int = 0
         private set
     @Volatile internal var lastSessionBufferCleared: Boolean = true
@@ -151,25 +169,91 @@ internal class RecognitionRepository(
         requestedBackend: KugouBackend = KugouBackend.STANDARD,
         onPhase: (RecognitionPhase) -> Unit = {},
     ): RecognitionResult {
-        activeJob = currentCoroutineContext()[Job]
+        val job = currentCoroutineContext()[Job]
+            ?: return RecognitionResult.ProviderFailure(null, "Recognition coroutine identity unavailable")
+        val token = registerAttempt(job)
         return try {
-            withTimeout(timeoutMillis) { recognizeWithinDeadline(requestedBackend, onPhase) }
+            withTimeout(timeoutMillis) { recognizeWithinDeadline(token, job, requestedBackend, onPhase) }
         } catch (_: TimeoutCancellationException) {
             RecognitionResult.TimedOut
         } catch (_: CancellationException) {
             RecognitionResult.Cancelled
         } finally {
-            activeSession = null
-            activeJob = null
+            clearAttemptIfOwned(token)
         }
     }
 
     fun cancel() {
-        activeSession?.cancel()
-        activeJob?.cancel(CancellationException("Recognition cancelled"))
+        val current = synchronized(ownershipLock) { activeAttempt }
+        current?.session?.cancel()
+        current?.job?.cancel(CancellationException("Recognition cancelled"))
+    }
+
+    private fun registerAttempt(job: Job): Long {
+        var previous: ActiveAttempt? = null
+        val token = synchronized(ownershipLock) {
+            check(nextRuntimeAttemptToken != Long.MAX_VALUE) {
+                "Recognition runtime attempt token exhausted."
+            }
+            nextRuntimeAttemptToken += 1L
+            previous = activeAttempt
+            activeAttempt = ActiveAttempt(nextRuntimeAttemptToken, job, session = null)
+            nextRuntimeAttemptToken
+        }
+        previous?.takeIf { it.job !== job }?.let { stale ->
+            stale.session?.cancel()
+            stale.job.cancel(CancellationException("Recognition attempt superseded"))
+        }
+        return token
+    }
+
+    private fun attachSessionIfOwned(
+        token: Long,
+        job: Job,
+        session: RecognitionAudioSource.Session,
+    ): Boolean = synchronized(ownershipLock) {
+        val current = activeAttempt
+        if (current?.token == token && current.job === job) {
+            activeAttempt = current.copy(session = session)
+            true
+        } else {
+            false
+        }
+    }
+
+    private fun detachSessionIfOwned(token: Long, session: RecognitionAudioSource.Session) {
+        synchronized(ownershipLock) {
+            val current = activeAttempt
+            if (current?.token == token && current.session === session) {
+                activeAttempt = current.copy(session = null)
+            }
+        }
+    }
+
+    private fun publishBufferDiagnosticsIfOwned(
+        token: Long,
+        retainedByteCount: Int,
+        bufferCleared: Boolean,
+    ) {
+        synchronized(ownershipLock) {
+            if (activeAttempt?.token == token) {
+                retainedPcmByteCount = retainedByteCount
+                lastSessionBufferCleared = bufferCleared
+            }
+        }
+    }
+
+    private fun clearAttemptIfOwned(token: Long) {
+        synchronized(ownershipLock) {
+            if (activeAttempt?.token == token) {
+                activeAttempt = null
+            }
+        }
     }
 
     private suspend fun recognizeWithinDeadline(
+        token: Long,
+        job: Job,
         requestedBackend: KugouBackend,
         onPhase: (RecognitionPhase) -> Unit,
     ): RecognitionResult {
@@ -178,38 +262,71 @@ internal class RecognitionRepository(
             is RecognitionOperationBinding.Unavailable ->
                 return RecognitionResult.ProviderFailure(null, operation.detail)
         }
-        val fpid = fpidClockMillis().also { require(it >= 0L) }.toString()
+        val fpidMillis = try {
+            fpidClockMillis()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            return RecognitionResult.ProviderFailure(null, "Recognition request identity unavailable")
+        }
+        if (fpidMillis < 0L) {
+            return RecognitionResult.ProviderFailure(null, "Recognition request identity unavailable")
+        }
+        val fpid = fpidMillis.toString()
         val buffer = ByteArray(RECOGNITION_CANONICAL_BYTES_PER_SECOND * RECOGNITION_CAPTURE_SECONDS)
-        retainedPcmByteCount = 0
-        lastSessionBufferCleared = false
+        var pcmByteCount = 0
+        publishBufferDiagnosticsIfOwned(token, retainedByteCount = 0, bufferCleared = false)
         try {
+            currentCoroutineContext().ensureActive()
             val opened = audioSource.open()
             val session = when (opened) {
-                RecognitionAudioSource.OpenResult.PermissionDenied -> return RecognitionResult.PermissionDenied
-                RecognitionAudioSource.OpenResult.AudioUnavailable -> return RecognitionResult.AudioUnavailable
+                RecognitionAudioSource.OpenResult.PermissionDenied -> {
+                    currentCoroutineContext().ensureActive()
+                    return RecognitionResult.PermissionDenied
+                }
+                RecognitionAudioSource.OpenResult.AudioUnavailable -> {
+                    currentCoroutineContext().ensureActive()
+                    return RecognitionResult.AudioUnavailable
+                }
                 is RecognitionAudioSource.OpenResult.Ready -> opened.session
             }
-            activeSession = session
+            if (!attachSessionIfOwned(token, job, session)) {
+                session.cancel()
+                session.close()
+                throw CancellationException("Recognition attempt superseded before session registration")
+            }
             try {
+                currentCoroutineContext().ensureActive()
                 onPhase(RecognitionPhase.Capturing)
                 for (second in 1..RECOGNITION_CAPTURE_SECONDS) {
+                    currentCoroutineContext().ensureActive()
                     when (val read = session.readCanonicalSecond()) {
-                        RecognitionAudioSource.ReadResult.End -> return RecognitionResult.NoMatch
+                        RecognitionAudioSource.ReadResult.End -> return RecognitionResult.AudioUnavailable
                         RecognitionAudioSource.ReadResult.AudioUnavailable -> return RecognitionResult.AudioUnavailable
                         is RecognitionAudioSource.ReadResult.Data -> {
+                            currentCoroutineContext().ensureActive()
                             if (read.pcm.size != RECOGNITION_CANONICAL_BYTES_PER_SECOND) {
                                 read.pcm.fill(0)
                                 return RecognitionResult.AudioUnavailable
                             }
-                            read.pcm.copyInto(buffer, destinationOffset = retainedPcmByteCount)
-                            retainedPcmByteCount += read.pcm.size
+                            read.pcm.copyInto(buffer, destinationOffset = pcmByteCount)
+                            pcmByteCount += read.pcm.size
+                            publishBufferDiagnosticsIfOwned(
+                                token,
+                                retainedByteCount = pcmByteCount,
+                                bufferCleared = false,
+                            )
                             read.pcm.fill(0)
                         }
                     }
+                    currentCoroutineContext().ensureActive()
                 }
-                val requestBody = buffer.copyOf(retainedPcmByteCount)
+                currentCoroutineContext().ensureActive()
+                val requestBody = buffer.copyOf(pcmByteCount)
                 val remoteResult = try {
+                    currentCoroutineContext().ensureActive()
                     onPhase(RecognitionPhase.Matching)
+                    currentCoroutineContext().ensureActive()
                     bound.remote.recognize(fpid, requestBody)
                 } finally {
                     requestBody.fill(0)
@@ -229,12 +346,15 @@ internal class RecognitionRepository(
                 }
             } finally {
                 session.close()
-                activeSession = null
+                detachSessionIfOwned(token, session)
             }
         } finally {
             buffer.fill(0)
-            retainedPcmByteCount = 0
-            lastSessionBufferCleared = buffer.all { it == 0.toByte() }
+            publishBufferDiagnosticsIfOwned(
+                token,
+                retainedByteCount = 0,
+                bufferCleared = buffer.all { it == 0.toByte() },
+            )
         }
     }
 }

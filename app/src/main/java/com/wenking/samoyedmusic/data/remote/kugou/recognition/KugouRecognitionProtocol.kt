@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.KugouEndpointFamily
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfile
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
+import java.math.BigInteger
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -117,10 +118,12 @@ private fun parseRecognitionResponse(response: KugouHttpResponse): RecognitionRe
     }
     val root = runCatching { JsonParser.parseString(response.body).asJsonObject }.getOrNull()
         ?: return RecognitionRemoteResult.ProviderFailure(null, "Malformed recognition response")
-    val status = root.flexibleInt("status")
-    val code = root.flexibleInt("error_code")
-    val message = root.flexibleString("error_description")
-    if (status != 1 || (code != null && code != 0)) {
+    val status = root.strictInt("status")
+        ?: return RecognitionRemoteResult.ProviderFailure(null, "Malformed recognition response envelope")
+    val code = root.strictInt("error_code")
+        ?: return RecognitionRemoteResult.ProviderFailure(null, "Malformed recognition response envelope")
+    val message = root.stringField("error_description")
+    if (status != 1 || code != 0) {
         return RecognitionRemoteResult.ProviderFailure(code, message)
     }
     val data = root.get("data")
@@ -145,36 +148,88 @@ private fun RemoteDataError.toRecognitionFailure(): RecognitionRemoteResult = wh
     else -> RecognitionRemoteResult.ProviderFailure(null, null)
 }
 
-private fun JsonObject.toRecognitionCandidate(): KugouRecognitionCandidate = KugouRecognitionCandidate(
-    mixSongId = flexibleString("mixsongid"),
-    trackId = flexibleString("trackid"),
-    songName = flexibleString("songname"),
-    singerName = flexibleString("singername"),
-    albumName = albumName(),
-    artworkUrl = flexibleString("union_cover"),
-    hash128 = flexibleString("hash_128"),
-    hash192 = flexibleString("hash_192"),
-    hash320 = flexibleString("hash_320"),
-    duration128Ms = flexibleLong("timelength_128"),
-    duration192Ms = flexibleLong("timelength_192"),
-    duration320Ms = flexibleLong("timelength_320"),
-)
+private fun JsonObject.toRecognitionCandidate(): KugouRecognitionCandidate? {
+    val mixSongId = authorityIdentifier("mixsongid") ?: return null
+    return KugouRecognitionCandidate(
+        mixSongId = mixSongId,
+        trackId = nonBooleanScalarText("trackid"),
+        songName = stringField("songname"),
+        singerName = stringField("singername"),
+        albumName = albumName(),
+        artworkUrl = stringField("union_cover"),
+        hash128 = stringField("hash_128"),
+        hash192 = stringField("hash_192"),
+        hash320 = stringField("hash_320"),
+        duration128Ms = nonNegativeLong("timelength_128"),
+        duration192Ms = nonNegativeLong("timelength_192"),
+        duration320Ms = nonNegativeLong("timelength_320"),
+    )
+}
 
 private fun JsonObject.albumName(): String? {
     val album = get("album") ?: return null
     return when {
-        album.isJsonPrimitive -> album.asString.takeIf(String::isNotBlank)
+        album.isJsonPrimitive -> album.asJsonPrimitive
+            .takeIf { it.isString }
+            ?.asString
+            ?.trim()
+            ?.takeIf(String::isNotBlank)
         album.isJsonArray -> album.asJsonArray.firstOrNull()
             ?.takeIf(JsonElement::isJsonObject)
             ?.asJsonObject
-            ?.flexibleString("albumname")
+            ?.stringField("albumname")
         else -> null
     }
 }
 
-private fun JsonObject.flexibleString(name: String): String? = get(name)?.let { value ->
-    if (value.isJsonNull || !value.isJsonPrimitive) null else runCatching { value.asString.trim() }.getOrNull()?.takeIf(String::isNotBlank)
+private val SIGNED_DECIMAL_INTEGER = Regex("-?\\d+")
+private val UNSIGNED_DECIMAL_INTEGER = Regex("\\d+")
+
+private fun JsonObject.strictInt(name: String): Int? {
+    val value = get(name) ?: return null
+    if (value.isJsonNull || !value.isJsonPrimitive) return null
+    val primitive = value.asJsonPrimitive
+    if (!primitive.isString && !primitive.isNumber) return null
+    val raw = runCatching { primitive.asString.trim() }.getOrNull() ?: return null
+    if (!SIGNED_DECIMAL_INTEGER.matches(raw)) return null
+    return raw.toIntOrNull()
 }
 
-private fun JsonObject.flexibleLong(name: String): Long? = flexibleString(name)?.toLongOrNull()?.takeIf { it >= 0L }
-private fun JsonObject.flexibleInt(name: String): Int? = flexibleString(name)?.toIntOrNull()
+private fun JsonObject.authorityIdentifier(name: String): String? {
+    val value = get(name) ?: return null
+    if (value.isJsonNull || !value.isJsonPrimitive) return null
+    val primitive = value.asJsonPrimitive
+    if (!primitive.isString && !primitive.isNumber) return null
+    val raw = runCatching { primitive.asString.trim() }.getOrNull() ?: return null
+    if (!UNSIGNED_DECIMAL_INTEGER.matches(raw)) return null
+    return runCatching { BigInteger(raw) }
+        .getOrNull()
+        ?.takeIf { it.signum() >= 0 }
+        ?.toString()
+}
+
+private fun JsonObject.nonBooleanScalarText(name: String): String? {
+    val value = get(name) ?: return null
+    if (value.isJsonNull || !value.isJsonPrimitive) return null
+    val primitive = value.asJsonPrimitive
+    if (!primitive.isString && !primitive.isNumber) return null
+    return runCatching { primitive.asString.trim() }.getOrNull()?.takeIf(String::isNotBlank)
+}
+
+private fun JsonObject.stringField(name: String): String? {
+    val value = get(name) ?: return null
+    if (value.isJsonNull || !value.isJsonPrimitive) return null
+    val primitive = value.asJsonPrimitive
+    if (!primitive.isString) return null
+    return runCatching { primitive.asString.trim() }.getOrNull()?.takeIf(String::isNotBlank)
+}
+
+private fun JsonObject.nonNegativeLong(name: String): Long? {
+    val value = get(name) ?: return null
+    if (value.isJsonNull || !value.isJsonPrimitive) return null
+    val primitive = value.asJsonPrimitive
+    if (!primitive.isString && !primitive.isNumber) return null
+    val raw = runCatching { primitive.asString.trim() }.getOrNull() ?: return null
+    if (!UNSIGNED_DECIMAL_INTEGER.matches(raw)) return null
+    return raw.toLongOrNull()
+}

@@ -6,7 +6,9 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
@@ -25,8 +27,14 @@ import com.wenking.samoyedmusic.playback.isEligibleForCurrentStandardResolver
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
@@ -449,17 +457,354 @@ class RecognitionCoreTest {
         assertEquals(KugouBackend.STANDARD, secondMatch.routeBinding.actualBackend)
     }
 
+    @Test
+    fun androidCapture_contractUsesNonBlockingReads() {
+        val source = recognitionCoreSource("RecognitionAudioSource.kt")
+        assertTrue(source.contains("AudioRecord.READ_NON_BLOCKING"))
+        assertFalse(source.contains("AudioRecord.READ_BLOCKING"))
+    }
+
+    @Test
+    fun androidCapture_readPumpPollsZeroBytes_cancelsCooperatively_assemblesOneSecond_andFailsClosed() = runTest {
+        val expected = ByteArray(RECOGNITION_CANONICAL_BYTES_PER_SECOND) { (it % 113).toByte() }
+        var sourceOffset = 0
+        var readCalls = 0
+        var waits = 0
+        val assembled = readCanonicalRecognitionSecond(
+            captureRateHz = RECOGNITION_SAMPLE_RATE_HZ,
+            isClosed = { false },
+            readPrimitive = RecognitionAudioReadPrimitive { buffer, offset, byteCount ->
+                readCalls += 1
+                if (readCalls <= 2) {
+                    0
+                } else {
+                    val count = minOf(1_024, byteCount, expected.size - sourceOffset)
+                    expected.copyInto(buffer, offset, sourceOffset, sourceOffset + count)
+                    sourceOffset += count
+                    count
+                }
+            },
+            waitForMoreData = {
+                waits += 1
+                yield()
+            },
+        )
+        assertTrue(assembled is RecognitionAudioSource.ReadResult.Data)
+        assertTrue((assembled as RecognitionAudioSource.ReadResult.Data).pcm.contentEquals(expected))
+        assertEquals(2, waits)
+
+        val error = readCanonicalRecognitionSecond(
+            captureRateHz = RECOGNITION_SAMPLE_RATE_HZ,
+            isClosed = { false },
+            readPrimitive = RecognitionAudioReadPrimitive { _, _, _ -> -3 },
+            waitForMoreData = {},
+        )
+        assertEquals(RecognitionAudioSource.ReadResult.AudioUnavailable, error)
+
+        val waiting = CompletableDeferred<Unit>()
+        var cancellationReads = 0
+        val cancelled = launch(start = CoroutineStart.UNDISPATCHED) {
+            readCanonicalRecognitionSecond(
+                captureRateHz = RECOGNITION_SAMPLE_RATE_HZ,
+                isClosed = { false },
+                readPrimitive = RecognitionAudioReadPrimitive { _, _, _ ->
+                    cancellationReads += 1
+                    0
+                },
+                waitForMoreData = {
+                    waiting.complete(Unit)
+                    awaitCancellation()
+                },
+            )
+        }
+        waiting.await()
+        cancelled.cancel()
+        yield()
+        assertTrue(cancelled.isCancelled)
+        assertEquals(1, cancellationReads)
+    }
+
+    @Test
+    fun remoteParser_rejectsMalformedEnvelopeAndAuthorityBearingIdentity() = runTest {
+        suspend fun parse(body: String): RecognitionRemoteResult {
+            val transport = FakeRecognitionTransport(RemoteDataResult.Success(KugouHttpResponse(200, body)))
+            return KugouRecognitionRemoteDataSource(
+                protocol = KugouRecognitionProtocol(
+                    context = KugouAnonymousContext(mid = "mid-1", uuid = "uuid-1", dfid = "-", userId = "0"),
+                    clockSeconds = { 1_700_000_000L },
+                ),
+                transport = transport,
+            ).recognize("fpid", byteArrayOf(1))
+        }
+
+        listOf(
+            """{"status":1,"error_code":0,"data":{}}""",
+            """{"status":"1","error_code":"0","data":[]}""",
+        ).forEach { body ->
+            assertEquals(RecognitionRemoteResult.NoMatch, parse(body))
+        }
+
+        listOf(
+            """{"status":true,"error_code":0,"data":{}}""",
+            """{"status":"garbage","error_code":0,"data":{}}""",
+            """{"error_code":0,"data":{}}""",
+            """{"status":null,"error_code":0,"data":{}}""",
+            """{"status":1.5,"error_code":0,"data":{}}""",
+            """{"status":1,"error_code":true,"data":{}}""",
+            """{"status":1,"error_code":"garbage","data":{}}""",
+            """{"status":1,"data":{}}""",
+            """{"status":1,"error_code":null,"data":{}}""",
+            """{"status":1,"error_code":0.5,"data":{}}""",
+            """{"status":999999999999999999999,"error_code":0,"data":{}}""",
+            """{"status":{},"error_code":0,"data":{}}""",
+            """{"status":[],"error_code":0,"data":{}}""",
+            """{"status":1,"error_code":999999999999999999999,"data":{}}""",
+            """{"status":1,"error_code":{},"data":{}}""",
+            """{"status":1,"error_code":[],"data":{}}""",
+            """{"status":1,"error_code":0,"data":true}""",
+            """{"status":1,"error_code":0,"data":{"unexpected":1}}""",
+        ).forEach { body ->
+            assertTrue(body, parse(body) is RecognitionRemoteResult.ProviderFailure)
+        }
+
+        val numericId = parse(
+            """{"status":1,"error_code":0,"data":[{"mixsongid":123,"songname":"Song","timelength_128":456}]}""",
+        ) as RecognitionRemoteResult.Matched
+        assertEquals("123", numericId.candidates.single().mixSongId)
+        assertEquals(456L, numericId.candidates.single().duration128Ms)
+
+        val stringId = parse(
+            """{"status":1,"error_code":0,"data":[{"mixsongid":"00123","songname":"Song","timelength_128":"789"}]}""",
+        ) as RecognitionRemoteResult.Matched
+        assertEquals("123", stringId.candidates.single().mixSongId)
+        assertEquals(789L, stringId.candidates.single().duration128Ms)
+
+        listOf(
+            "true",
+            "\"garbage\"",
+            "\"\"",
+            "-1",
+            "12.5",
+            "{}",
+            "[]",
+        ).forEach { malformedId ->
+            val body = """{"status":1,"error_code":0,"data":[{"mixsongid":$malformedId,"songname":"Song"}]}"""
+            assertTrue(body, parse(body) is RecognitionRemoteResult.ProviderFailure)
+        }
+
+        listOf("true", "12.5", "\"garbage\"", "-1", "\"999999999999999999999999999999\"").forEach { duration ->
+            val body = """{"status":1,"error_code":0,"data":[{"mixsongid":"123","songname":"Song","timelength_128":$duration}]}"""
+            val matched = parse(body) as RecognitionRemoteResult.Matched
+            assertNull(matched.candidates.single().duration128Ms)
+        }
+
+        val displayTypes = parse(
+            """{"status":1,"error_code":0,"data":[{"mixsongid":"123","songname":true,"singername":{},"union_cover":[]}]}""",
+        ) as RecognitionRemoteResult.Matched
+        assertNull(displayTypes.candidates.single().songName)
+        assertNull(displayTypes.candidates.single().singerName)
+        assertNull(displayTypes.candidates.single().artworkUrl)
+    }
+
+    @Test
+    fun repository_earlyEndIsLocalAudioUnavailable_withoutProviderCall() = runTest {
+        val source = FakeAudioSource(slices = 3)
+        val remote = RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+
+        assertEquals(RecognitionResult.AudioUnavailable, repository.recognize())
+        assertTrue(remote.pcmLengths.isEmpty())
+    }
+
+    @Test
+    fun repository_cancellationAfterFinalSliceFencesRemoteInvocation() = runTest {
+        val source = FakeAudioSource(
+            slices = 12,
+            onSlice = { index ->
+                if (index == 12) currentCoroutineContext()[Job]?.cancel()
+            },
+        )
+        val remote = RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+
+        repository.recognize()
+        assertTrue(remote.pcmLengths.isEmpty())
+    }
+
+    @Test
+    fun repository_invalidFpidClockFailsClosed_withoutOpeningMicrophoneOrProvider() = runTest {
+        var opens = 0
+        val source = object : RecognitionAudioSource {
+            override suspend fun open(): RecognitionAudioSource.OpenResult {
+                opens += 1
+                return RecognitionAudioSource.OpenResult.AudioUnavailable
+            }
+        }
+        val remote = RecordingRemote { _, _ -> RecognitionRemoteResult.NoMatch }
+
+        suspend fun run(clock: () -> Long): RecognitionResult = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = clock,
+        ).recognize()
+
+        assertTrue(run { -1L } is RecognitionResult.ProviderFailure)
+        assertTrue(run { throw IllegalStateException("clock") } is RecognitionResult.ProviderFailure)
+        assertEquals(0, opens)
+        assertTrue(remote.pcmLengths.isEmpty())
+    }
+
+    @Test
+    fun repository_oldAttemptFinalizerCannotEraseNewAttemptOwnership() = runTest {
+        val secondHalfReached = CompletableDeferred<Unit>()
+        val releaseSecondHalf = CompletableDeferred<Unit>()
+        val sessions = listOf(
+            FakeSession(12, 0L),
+            FakeSession(12, 0L) { index ->
+                if (index == 6) {
+                    secondHalfReached.complete(Unit)
+                    releaseSecondHalf.await()
+                }
+            },
+        )
+        var openIndex = 0
+        val source = object : RecognitionAudioSource {
+            override suspend fun open(): RecognitionAudioSource.OpenResult =
+                RecognitionAudioSource.OpenResult.Ready(sessions[openIndex++])
+        }
+        var remoteCalls = 0
+        val firstStarted = CompletableDeferred<Unit>()
+        val secondStarted = CompletableDeferred<Unit>()
+        val remote = RecordingRemote { _, _ ->
+            remoteCalls += 1
+            if (remoteCalls == 1) firstStarted.complete(Unit) else secondStarted.complete(Unit)
+            awaitCancellation()
+        }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+
+        val first = launch { repository.recognize() }
+        firstStarted.await()
+        repository.cancel()
+        val second = launch(start = CoroutineStart.UNDISPATCHED) { repository.recognize() }
+        secondHalfReached.await()
+        yield()
+        assertTrue(first.isCompleted)
+
+        releaseSecondHalf.complete(Unit)
+        secondStarted.await()
+        assertEquals(192_000, remote.pcmLengths.last())
+
+        repository.cancel()
+        yield()
+
+        assertTrue(sessions[1].cancelled)
+        assertTrue(second.isCancelled)
+        first.cancel()
+        second.cancel()
+    }
+
+    @Test
+    fun repository_lateOldSessionCannotInstallOverNewAttempt() = runTest {
+        val firstOpenStarted = CompletableDeferred<Unit>()
+        val releaseFirstOpen = CompletableDeferred<Unit>()
+        val secondRemoteStarted = CompletableDeferred<Unit>()
+        val staleSession = FakeSession(12, 0L)
+        val currentSession = FakeSession(12, 0L)
+        var opens = 0
+        val source = object : RecognitionAudioSource {
+            override suspend fun open(): RecognitionAudioSource.OpenResult {
+                opens += 1
+                return if (opens == 1) {
+                    firstOpenStarted.complete(Unit)
+                    withContext(NonCancellable) { releaseFirstOpen.await() }
+                    RecognitionAudioSource.OpenResult.Ready(staleSession)
+                } else {
+                    RecognitionAudioSource.OpenResult.Ready(currentSession)
+                }
+            }
+        }
+        val remote = RecordingRemote { _, _ ->
+            secondRemoteStarted.complete(Unit)
+            awaitCancellation()
+        }
+        val repository = RecognitionRepository(
+            audioSource = source,
+            operationPort = operationPort(remote),
+            mapper = RecognitionCanonicalMapper(),
+            fpidClockMillis = { 42L },
+        )
+
+        val first = launch { repository.recognize() }
+        firstOpenStarted.await()
+        val second = launch(start = CoroutineStart.UNDISPATCHED) { repository.recognize() }
+        secondRemoteStarted.await()
+        releaseFirstOpen.complete(Unit)
+        yield()
+
+        assertTrue(staleSession.cancelled)
+        repository.cancel()
+        yield()
+        assertTrue(currentSession.cancelled)
+        assertTrue(second.isCancelled)
+        first.cancel()
+        second.cancel()
+    }
+
+    @Test
+    fun resolvedMatch_rejectsSongIdentityThatDiffersFromNativeMixSongId() {
+        val candidate = KugouRecognitionCandidate(
+            mixSongId = "123",
+            trackId = null,
+            songName = "Song",
+            singerName = "Artist",
+            albumName = null,
+            artworkUrl = null,
+            hash128 = null,
+            hash192 = null,
+            hash320 = null,
+            duration128Ms = null,
+        )
+        val match = checkNotNull(RecognitionCanonicalMapper().map(candidate, standardBinding()))
+        val invalid = runCatching {
+            match.copy(
+                remoteBinding = KugouRemoteBinding(
+                    provenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+                    nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, "999"),
+                ),
+            )
+        }
+        assertTrue(invalid.isFailure)
+    }
+
     private class FakeAudioSource(
         private val slices: Int,
         private val perSliceDelayMillis: Long = 0L,
+        private val onSlice: suspend (Int) -> Unit = {},
     ) : RecognitionAudioSource {
-        val session = FakeSession(slices, perSliceDelayMillis)
+        val session = FakeSession(slices, perSliceDelayMillis, onSlice)
         override suspend fun open(): RecognitionAudioSource.OpenResult = RecognitionAudioSource.OpenResult.Ready(session)
     }
 
     private class FakeSession(
         private val slices: Int,
         private val perSliceDelayMillis: Long,
+        private val onSlice: suspend (Int) -> Unit = {},
     ) : RecognitionAudioSource.Session {
         private var index = 0
         var cancelled = false
@@ -469,6 +814,7 @@ class RecognitionCoreTest {
             if (perSliceDelayMillis > 0) delay(perSliceDelayMillis)
             if (cancelled || index >= slices) return RecognitionAudioSource.ReadResult.End
             index += 1
+            onSlice(index)
             return RecognitionAudioSource.ReadResult.Data(ByteArray(RECOGNITION_CANONICAL_BYTES_PER_SECOND) { index.toByte() })
         }
 

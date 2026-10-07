@@ -8,6 +8,10 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlin.math.max
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 internal const val RECOGNITION_SAMPLE_RATE_HZ = 8_000
 internal const val RECOGNITION_CANONICAL_BYTES_PER_SECOND = 16_000
@@ -106,46 +110,79 @@ class AndroidRecognitionAudioSource(
     }
 }
 
+internal fun interface RecognitionAudioReadPrimitive {
+    fun read(buffer: ByteArray, offset: Int, byteCount: Int): Int
+}
+
+internal suspend fun readCanonicalRecognitionSecond(
+    captureRateHz: Int,
+    isClosed: () -> Boolean,
+    readPrimitive: RecognitionAudioReadPrimitive,
+    waitForMoreData: suspend () -> Unit = { delay(5L) },
+): RecognitionAudioSource.ReadResult {
+    currentCoroutineContext().ensureActive()
+    if (isClosed()) return RecognitionAudioSource.ReadResult.End
+    val raw = ByteArray(captureRateHz * 2)
+    return try {
+        var offset = 0
+        while (offset < raw.size) {
+            currentCoroutineContext().ensureActive()
+            if (isClosed()) return RecognitionAudioSource.ReadResult.End
+            val remaining = raw.size - offset
+            val count = try {
+                readPrimitive.read(raw, offset, remaining)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                if (isClosed()) return RecognitionAudioSource.ReadResult.End
+                return RecognitionAudioSource.ReadResult.AudioUnavailable
+            }
+            currentCoroutineContext().ensureActive()
+            when {
+                count > remaining -> return RecognitionAudioSource.ReadResult.AudioUnavailable
+                count > 0 -> offset += count
+                count == 0 -> {
+                    currentCoroutineContext().ensureActive()
+                    if (isClosed()) return RecognitionAudioSource.ReadResult.End
+                    waitForMoreData()
+                    currentCoroutineContext().ensureActive()
+                }
+                isClosed() -> return RecognitionAudioSource.ReadResult.End
+                else -> return RecognitionAudioSource.ReadResult.AudioUnavailable
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        if (isClosed()) return RecognitionAudioSource.ReadResult.End
+        val canonical = if (captureRateHz == RECOGNITION_SAMPLE_RATE_HZ) {
+            raw.copyOf()
+        } else {
+            resamplePcm16Mono(raw, captureRateHz, RECOGNITION_SAMPLE_RATE_HZ)
+        }
+        if (canonical.size == RECOGNITION_CANONICAL_BYTES_PER_SECOND) {
+            RecognitionAudioSource.ReadResult.Data(canonical)
+        } else {
+            canonical.fill(0)
+            RecognitionAudioSource.ReadResult.AudioUnavailable
+        }
+    } finally {
+        raw.fill(0)
+    }
+}
+
 private class AndroidRecognitionSession(
     private val recorder: AudioRecord,
     private val captureRateHz: Int,
 ) : RecognitionAudioSource.Session {
     @Volatile private var closed = false
 
-    override suspend fun readCanonicalSecond(): RecognitionAudioSource.ReadResult {
-        if (closed) return RecognitionAudioSource.ReadResult.End
-        val raw = ByteArray(captureRateHz * 2)
-        var offset = 0
-        while (offset < raw.size && !closed) {
-            val count = runCatching {
-                recorder.read(raw, offset, raw.size - offset, AudioRecord.READ_BLOCKING)
-            }.getOrElse {
-                raw.fill(0)
-                return RecognitionAudioSource.ReadResult.AudioUnavailable
-            }
-            if (count <= 0) {
-                raw.fill(0)
-                return RecognitionAudioSource.ReadResult.AudioUnavailable
-            }
-            offset += count
-        }
-        if (closed) {
-            raw.fill(0)
-            return RecognitionAudioSource.ReadResult.End
-        }
-        val canonical = if (captureRateHz == RECOGNITION_SAMPLE_RATE_HZ) {
-            raw.copyOf()
-        } else {
-            resamplePcm16Mono(raw, captureRateHz, RECOGNITION_SAMPLE_RATE_HZ)
-        }
-        raw.fill(0)
-        return if (canonical.size == RECOGNITION_CANONICAL_BYTES_PER_SECOND) {
-            RecognitionAudioSource.ReadResult.Data(canonical)
-        } else {
-            canonical.fill(0)
-            RecognitionAudioSource.ReadResult.AudioUnavailable
-        }
-    }
+    override suspend fun readCanonicalSecond(): RecognitionAudioSource.ReadResult =
+        readCanonicalRecognitionSecond(
+            captureRateHz = captureRateHz,
+            isClosed = { closed },
+            readPrimitive = RecognitionAudioReadPrimitive { buffer, offset, byteCount ->
+                recorder.read(buffer, offset, byteCount, AudioRecord.READ_NON_BLOCKING)
+            },
+        )
 
     override fun cancel() {
         if (closed) return
