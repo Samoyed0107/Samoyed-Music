@@ -91,10 +91,13 @@ internal class PlaybackHistoryDiskCodec(
         } catch (error: RuntimeException) {
             throw PlaybackHistoryStorageException("Playback-history state is malformed", error)
         }
-        val schemaVersion = root.requiredInt("schemaVersion")
+        val schemaVersion = root.requiredExactInt("schemaVersion")
         val v2Root = when (schemaVersion) {
-            PLAYBACK_HISTORY_SCHEMA_VERSION -> root
-            PLAYBACK_HISTORY_LEGACY_SCHEMA_VERSION -> migrateV1ToV2(root)
+            PLAYBACK_HISTORY_SCHEMA_VERSION -> root.also { validateJsonShape(it, isV2 = true) }
+            PLAYBACK_HISTORY_LEGACY_SCHEMA_VERSION -> {
+                validateJsonShape(root, isV2 = false)
+                migrateV1ToV2(root)
+            }
             else -> throw PlaybackHistoryStorageException(
                 "Unsupported playback-history schema version: $schemaVersion",
             )
@@ -109,6 +112,60 @@ internal class PlaybackHistoryDiskCodec(
             throw error
         } catch (error: Exception) {
             throw PlaybackHistoryStorageException("Playback-history state is malformed", error)
+        }
+    }
+
+    /** Validate untrusted runtime types before migration or Gson can supply defaults/coercions. */
+    private fun validateJsonShape(root: JsonObject, isV2: Boolean) {
+        root.requiredExactLong("lastAssignedSequence")
+        fun rows(name: String, validate: (JsonObject) -> Unit) {
+            root.requiredObject(name).entrySet().forEach { (mapKey, element) ->
+                val row = element.asObjectOrStorageFailure("$name row '$mapKey' must be an object")
+                row.requiredString("key")
+                row.requiredString("title")
+                row.optionalString("artworkUrl")
+                row.requiredExactLong("lastPlayedSequence")
+                validate(row)
+            }
+        }
+        rows("songsByKey") { row ->
+            row.requiredString("identityKind")
+            row.requiredString("artist")
+            row.requiredString("quality")
+            listOf("localVolumeName", "hash", "album", "artistRefId", "artistRefName")
+                .forEach(row::optionalString)
+            row.optionalExactLong("localMediaStoreId")
+            row.optionalExactLong("durationMs")
+            if (isV2) {
+                row.optionalString("canonicalSongId")
+                row.requiredStringArray("legacyKeyAliases")
+                row.optionalObject("remoteAuthority")?.let { authority ->
+                    authority.requiredString("provenance")
+                    listOf("backend", "nativeRole", "nativeValue").forEach(authority::optionalString)
+                }
+                row.optionalObject("metadataEvidence")?.let { evidence ->
+                    val revision = evidence.requiredExactInt("revision")
+                    if (revision != PLAYBACK_HISTORY_METADATA_EVIDENCE_REVISION) {
+                        throw PlaybackHistoryStorageException("Unsupported playback-history metadata evidence revision: $revision")
+                    }
+                    evidence.optionalString("albumAudioId")
+                    evidence.optionalString("audioId")
+                }
+            }
+        }
+        rows("playlistsByKey") { row ->
+            row.optionalString("creator")
+            row.optionalExactInt("songCount")
+        }
+        rows("albumsByKey") { row ->
+            row.requiredString("routeKind")
+            row.optionalString("artist")
+            row.optionalExactInt("songCount")
+        }
+        rows("videosByKey") { row ->
+            row.requiredString("relationSongKey")
+            row.requiredString("artistDisplayName")
+            row.optionalExactLong("durationMs")
         }
     }
 
@@ -247,37 +304,62 @@ private object PlaybackHistoryRemoteAuthorityJsonAdapter :
     }
 }
 
-private fun JsonObject.requiredInt(name: String): Int = try {
-    get(name)?.takeUnless { it.isJsonNull }?.asInt
-        ?: throw PlaybackHistoryStorageException("Playback-history $name is missing")
-} catch (error: PlaybackHistoryStorageException) {
-    throw error
-} catch (error: RuntimeException) {
-    throw PlaybackHistoryStorageException("Playback-history $name is malformed", error)
+private fun JsonObject.requiredValue(name: String): JsonElement =
+    get(name)?.takeUnless { it.isJsonNull }
+        ?: throw PlaybackHistoryStorageException("Playback-history $name is missing or null")
+
+private fun JsonObject.optionalValue(name: String): JsonElement? = get(name)?.takeUnless { it.isJsonNull }
+
+private fun JsonElement.strictString(name: String): String {
+    if (!isJsonPrimitive || !asJsonPrimitive.isString) {
+        throw PlaybackHistoryStorageException("Playback-history $name must be a JSON string")
+    }
+    return asString
 }
 
-private fun JsonObject.requiredString(name: String): String = try {
-    get(name)?.takeUnless { it.isJsonNull }?.asString
-        ?: throw PlaybackHistoryStorageException("Playback-history $name is missing")
-} catch (error: PlaybackHistoryStorageException) {
-    throw error
-} catch (error: RuntimeException) {
-    throw PlaybackHistoryStorageException("Playback-history $name is malformed", error)
+private fun JsonObject.requiredString(name: String): String = requiredValue(name).strictString(name)
+
+private fun JsonObject.optionalString(name: String): String? = optionalValue(name)?.strictString(name)
+
+/** Number typing, integrality and target range are separate from subsequent model semantics. */
+private fun <T> JsonElement.exactNumber(name: String, convert: (java.math.BigDecimal) -> T): T {
+    if (!isJsonPrimitive || !asJsonPrimitive.isNumber) {
+        throw PlaybackHistoryStorageException("Playback-history $name must be a JSON number")
+    }
+    return try {
+        convert(asBigDecimal)
+    } catch (error: RuntimeException) {
+        throw PlaybackHistoryStorageException("Playback-history $name must be an exact integer in range", error)
+    }
 }
 
-private fun JsonObject.requiredObject(name: String): JsonObject = try {
-    get(name)?.takeUnless { it.isJsonNull }?.asJsonObject
-        ?: throw PlaybackHistoryStorageException("Playback-history $name is missing")
-} catch (error: PlaybackHistoryStorageException) {
-    throw error
-} catch (error: RuntimeException) {
-    throw PlaybackHistoryStorageException("Playback-history $name is malformed", error)
+private fun JsonObject.requiredExactInt(name: String): Int =
+    requiredValue(name).exactNumber(name) { it.intValueExact() }
+
+private fun JsonObject.optionalExactInt(name: String): Int? =
+    optionalValue(name)?.exactNumber(name) { it.intValueExact() }
+
+private fun JsonObject.requiredExactLong(name: String): Long =
+    requiredValue(name).exactNumber(name) { it.longValueExact() }
+
+private fun JsonObject.optionalExactLong(name: String): Long? =
+    optionalValue(name)?.exactNumber(name) { it.longValueExact() }
+
+private fun JsonObject.requiredObject(name: String): JsonObject =
+    requiredValue(name).asObjectOrStorageFailure("Playback-history $name must be a JSON object")
+
+private fun JsonObject.optionalObject(name: String): JsonObject? =
+    optionalValue(name)?.asObjectOrStorageFailure("Playback-history $name must be a JSON object")
+
+private fun JsonObject.requiredStringArray(name: String) {
+    val value = requiredValue(name)
+    if (!value.isJsonArray) throw PlaybackHistoryStorageException("Playback-history $name must be a JSON array")
+    value.asJsonArray.forEach { it.strictString("$name member") }
 }
 
-private fun JsonElement.asObjectOrStorageFailure(message: String): JsonObject = try {
-    asJsonObject
-} catch (error: RuntimeException) {
-    throw PlaybackHistoryStorageException(message, error)
+private fun JsonElement.asObjectOrStorageFailure(message: String): JsonObject {
+    if (!isJsonObject) throw PlaybackHistoryStorageException(message)
+    return asJsonObject
 }
 
 private fun JsonElement.asObjectOrJsonParse(message: String): JsonObject = try {
@@ -290,7 +372,7 @@ private fun JsonObject.requiredJsonString(name: String): String =
     optionalJsonString(name) ?: throw JsonParseException("Missing '$name'")
 
 private fun JsonObject.optionalJsonString(name: String): String? = try {
-    get(name)?.takeUnless { it.isJsonNull }?.asString
+    optionalString(name)
 } catch (error: RuntimeException) {
     throw JsonParseException("'$name' is malformed", error)
 }
