@@ -7,6 +7,10 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.domain.canonicalLocalSongId
 import java.io.IOException
@@ -60,7 +64,7 @@ class PlaybackHistoryRepositoryTest {
     }
 
     @Test
-    fun v1CodecRoundTripPreservesAllCategoriesAndSharedSequence() {
+    fun v2CodecRoundTripPreservesAllCategoriesAndSharedSequence() {
         val file = MemoryHistoryStateFile()
         val repository = AtomicFilePlaybackHistoryRepository(file)
         val song = remoteSong("song-a", title = "A")
@@ -84,7 +88,7 @@ class PlaybackHistoryRepositoryTest {
 
         val payload = requireNotNull(file.committed)
         val reopened = AtomicFilePlaybackHistoryRepository(file).snapshot().state
-        assertTrue(payload.contains("\"schemaVersion\":1"))
+        assertTrue(payload.contains("\"schemaVersion\":2"))
         assertTrue(reopened.songsByKey.containsKey(song.key))
         assertEquals(song.hash, reopened.songsByKey.getValue(song.key).hash)
         assertEquals(song.durationMs, reopened.songsByKey.getValue(song.key).durationMs)
@@ -112,19 +116,21 @@ class PlaybackHistoryRepositoryTest {
     }
 
     @Test
-    fun corruptStateFailsClosedToEmptyWithoutFakeFallbackAndCanBeRepairedByLaterWrite() {
+    fun corruptStateFailsClosedAndCannotBeOverwrittenByLaterMutation() {
         val file = MemoryHistoryStateFile("not-json")
         val repository = AtomicFilePlaybackHistoryRepository(file)
+        val original = file.committed
 
         val corrupt = repository.snapshot()
         assertTrue(corrupt.state.songsByKey.isEmpty())
         assertTrue(corrupt.storageCondition is PlaybackHistoryStorageCondition.ReadFailure)
 
         val song = remoteSong("after-corruption")
-        assertTrue(repository.recordAudio(PlaybackHistoryAudioCommand.SongOnly(song)) is PlaybackHistoryWriteResult.Applied)
-        val repaired = repository.snapshot()
-        assertEquals(null, repaired.storageCondition)
-        assertEquals(listOf(song.key), repaired.state.songsByKey.keys.toList())
+        val result = repository.recordAudio(PlaybackHistoryAudioCommand.SongOnly(song))
+        assertTrue(result is PlaybackHistoryWriteResult.StorageFailure)
+        assertTrue((result as PlaybackHistoryWriteResult.StorageFailure).condition is PlaybackHistoryStorageCondition.ReadFailure)
+        assertEquals(original, file.committed)
+        assertTrue(repository.snapshot().storageCondition is PlaybackHistoryStorageCondition.ReadFailure)
     }
 
     @Test
@@ -692,20 +698,29 @@ class PlaybackHistoryRepositoryTest {
         }
     }
 
-    private fun remoteSong(nativeId: String, title: String = nativeId): PlaybackHistorySong = PlaybackHistorySong(
-        key = remoteRef(RemoteCatalogEntityKind.Song, nativeId).canonicalId(),
-        identityKind = PlaybackHistorySongIdentityKind.REMOTE_CATALOG,
-        title = title,
-        artist = "Artist $nativeId",
-        album = "Album $nativeId",
-        artworkUrl = null,
-        durationMs = 180_000L,
-        quality = AudioQuality.HighQuality,
-        hash = "hash-$nativeId",
-        artistRefId = null,
-        artistRefName = null,
-        lastPlayedSequence = 0L,
-    )
+    private fun remoteSong(nativeId: String, title: String = nativeId): PlaybackHistorySong {
+        val canonical = remoteRef(RemoteCatalogEntityKind.Song, nativeId).canonicalId()
+        val binding = KugouRemoteBinding(
+            provenance = KugouBackendProvenance.UnknownLegacy,
+            nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, nativeId),
+        )
+        return PlaybackHistorySong(
+            key = playbackHistoryQualifiedRemoteKey(binding),
+            identityKind = PlaybackHistorySongIdentityKind.REMOTE_CATALOG,
+            canonicalSongId = canonical,
+            remoteAuthority = PlaybackHistoryRemoteAuthority.from(binding),
+            title = title,
+            artist = "Artist $nativeId",
+            album = "Album $nativeId",
+            artworkUrl = null,
+            durationMs = 180_000L,
+            quality = AudioQuality.HighQuality,
+            hash = "hash-$nativeId",
+            artistRefId = null,
+            artistRefName = null,
+            lastPlayedSequence = 0L,
+        )
+    }
 
     private fun localSong(key: MediaStoreAssetKey): PlaybackHistorySong = PlaybackHistorySong(
         key = canonicalLocalSongId(key),

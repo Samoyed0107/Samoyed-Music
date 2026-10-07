@@ -2,6 +2,10 @@ package com.wenking.samoyedmusic.feature.recent
 
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.feature.localmusic.domain.canonicalLocalSongId
 import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
 import com.wenking.samoyedmusic.playback.AudioPlaybackPlaylistContext
@@ -37,9 +41,22 @@ internal fun PlaybackQueueEntry.toPlaybackHistoryCommandOrNull(): PlaybackHistor
             val remoteRef = RemoteCatalogRef.parseCanonicalId(song.id)
                 ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Song }
                 ?: return null
+            val binding = when (source) {
+                PlaybackQueueSource.RemoteCatalog -> remoteBinding ?: return null
+                PlaybackQueueSource.ManagedDownload -> KugouRemoteBinding(
+                    provenance = KugouBackendProvenance.UnknownLegacy,
+                    nativeIdentity = KugouNativeIdentity(
+                        KugouNativeIdentityRole.MIX_SONG_ID,
+                        remoteRef.nativeId,
+                    ),
+                )
+                else -> error("Unreachable remote history source.")
+            }
             PlaybackHistorySong(
-                key = remoteRef.canonicalId(),
+                key = playbackHistoryQualifiedRemoteKey(binding),
                 identityKind = PlaybackHistorySongIdentityKind.REMOTE_CATALOG,
+                canonicalSongId = remoteRef.canonicalId(),
+                remoteAuthority = PlaybackHistoryRemoteAuthority.from(binding),
                 hash = song.hash,
                 title = song.title,
                 artist = song.artist,

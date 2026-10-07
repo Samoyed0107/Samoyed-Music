@@ -26,12 +26,14 @@ internal fun ProductionRecentSongEntry.toPlaybackQueueEntryOrNull(
         )
     }
 
-    val remoteRef = RemoteCatalogRef.parseCanonicalId(key)
+    val remoteRef = RemoteCatalogRef.parseCanonicalId(song.id)
         ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Song }
         ?: return null
+    val binding = remoteBinding ?: return null
     return PlaybackQueueEntry(
         song = song,
         source = PlaybackQueueSource.RemoteCatalog,
         sourceContext = PlaybackSourceContext.RemoteResolution,
+        remoteBinding = binding,
     )
 }

@@ -4,6 +4,10 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
@@ -217,18 +221,27 @@ class RecentClosureTest {
         assertEquals(playbackBefore, player.state)
     }
 
-    private fun productionHistorySong(nativeId: String): PlaybackHistorySong = PlaybackHistorySong(
-        key = RemoteCatalogRef(
+    private fun productionHistorySong(nativeId: String): PlaybackHistorySong {
+        val canonical = RemoteCatalogRef(
             RemoteCatalogProvider.Kugou,
             RemoteCatalogEntityKind.Song,
             nativeId,
-        ).canonicalId(),
-        identityKind = PlaybackHistorySongIdentityKind.REMOTE_CATALOG,
-        title = nativeId,
-        artist = "Samoyed",
-        quality = AudioQuality.Standard,
-        lastPlayedSequence = 0L,
-    )
+        ).canonicalId()
+        val binding = KugouRemoteBinding(
+            provenance = KugouBackendProvenance.UnknownLegacy,
+            nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, nativeId),
+        )
+        return PlaybackHistorySong(
+            key = playbackHistoryQualifiedRemoteKey(binding),
+            identityKind = PlaybackHistorySongIdentityKind.REMOTE_CATALOG,
+            canonicalSongId = canonical,
+            remoteAuthority = PlaybackHistoryRemoteAuthority.from(binding),
+            title = nativeId,
+            artist = "Samoyed",
+            quality = AudioQuality.Standard,
+            lastPlayedSequence = 0L,
+        )
+    }
 }
 
 private class RecentClosureMemoryStateFile : PlaybackHistoryStateFile {

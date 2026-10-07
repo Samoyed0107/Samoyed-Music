@@ -1,17 +1,61 @@
 package com.wenking.samoyedmusic.feature.recent
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 
-internal const val PLAYBACK_HISTORY_SCHEMA_VERSION = 1
+internal const val PLAYBACK_HISTORY_LEGACY_SCHEMA_VERSION = 1
+internal const val PLAYBACK_HISTORY_SCHEMA_VERSION = 2
+internal const val PLAYBACK_HISTORY_METADATA_EVIDENCE_REVISION = 1
 
 enum class PlaybackHistorySongIdentityKind {
     REMOTE_CATALOG,
     LOCAL_MEDIASTORE,
 }
 
+/**
+ * Durable Recent authority carrier.
+ *
+ * V1 did not persist provider-native evidence, so UnknownLegacy must be able to exist without a
+ * native identity. Fresh PRE5Q-bound rows carry an exact native identity and round-trip back into
+ * [KugouRemoteBinding].
+ */
+data class PlaybackHistoryRemoteAuthority(
+    val provenance: KugouBackendProvenance,
+    val nativeIdentity: KugouNativeIdentity? = null,
+) {
+    fun toRemoteBindingOrNull(): KugouRemoteBinding? =
+        nativeIdentity?.let { KugouRemoteBinding(provenance = provenance, nativeIdentity = it) }
+
+    companion object {
+        fun from(binding: KugouRemoteBinding): PlaybackHistoryRemoteAuthority =
+            PlaybackHistoryRemoteAuthority(
+                provenance = binding.provenance,
+                nativeIdentity = binding.nativeIdentity,
+            )
+    }
+}
+
+/**
+ * Narrow V2 extension seam for later proven remote metadata/native evidence.
+ *
+ * PRE5H never hydrates these values. The envelope is absent unless a caller already possesses
+ * truthful evidence.
+ */
+data class PlaybackHistoryMetadataEvidenceEnvelope(
+    val revision: Int = PLAYBACK_HISTORY_METADATA_EVIDENCE_REVISION,
+    val albumAudioId: String? = null,
+    val audioId: String? = null,
+)
+
 data class PlaybackHistorySong(
     val key: String,
     val identityKind: PlaybackHistorySongIdentityKind,
+    val canonicalSongId: String? = null,
+    val remoteAuthority: PlaybackHistoryRemoteAuthority? = null,
+    val legacyKeyAliases: Set<String> = emptySet(),
+    val metadataEvidence: PlaybackHistoryMetadataEvidenceEnvelope? = null,
     val localVolumeName: String? = null,
     val localMediaStoreId: Long? = null,
     val hash: String? = null,
@@ -114,5 +158,5 @@ sealed interface PlaybackHistoryWriteResult {
     ) : PlaybackHistoryWriteResult
 
     data class Rejected(val reason: String) : PlaybackHistoryWriteResult
-    data class StorageFailure(val condition: PlaybackHistoryStorageCondition.WriteFailure) : PlaybackHistoryWriteResult
+    data class StorageFailure(val condition: PlaybackHistoryStorageCondition) : PlaybackHistoryWriteResult
 }

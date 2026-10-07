@@ -9,7 +9,14 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.PlaylistOrigin
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.PlaylistWriteOwnership
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 data class ProductionRecentSongEntry(
@@ -17,7 +24,11 @@ data class ProductionRecentSongEntry(
     val song: Song,
     val localAssetKey: MediaStoreAssetKey?,
     val lastPlayedSequence: Long,
-)
+    val canonicalSongId: String? = null,
+    val remoteBinding: KugouRemoteBinding? = null,
+) {
+    val historyEntryId: String get() = key
+}
 
 data class ProductionRecentPlaylistEntry(
     val key: String,
@@ -62,10 +73,15 @@ fun PlaybackHistorySnapshot.toProductionRecentPlaybackProjection(): ProductionRe
         songs = state.songsByKey.values
             .sortedRecent(PlaybackHistorySong::lastPlayedSequence, PlaybackHistorySong::key)
             .map { entry ->
+            val canonicalSongId = if (entry.identityKind == PlaybackHistorySongIdentityKind.REMOTE_CATALOG) {
+                entry.canonicalSongId ?: entry.key
+            } else {
+                null
+            }
             ProductionRecentSongEntry(
                 key = entry.key,
                 song = Song(
-                    id = entry.key,
+                    id = canonicalSongId ?: entry.key,
                     hash = entry.hash,
                     title = entry.title,
                     artist = entry.artist,
@@ -86,6 +102,12 @@ fun PlaybackHistorySnapshot.toProductionRecentPlaybackProjection(): ProductionRe
                     null
                 },
                 lastPlayedSequence = entry.lastPlayedSequence,
+                canonicalSongId = canonicalSongId,
+                remoteBinding = if (canonicalSongId != null) {
+                    entry.remoteAuthority.toPlaybackBindingForRecentReplay(canonicalSongId)
+                } else {
+                    null
+                },
             )
         },
         playlists = state.playlistsByKey.values
@@ -139,6 +161,27 @@ private fun <T> Collection<T>.sortedRecent(
     sequence: (T) -> Long,
     key: (T) -> String,
 ): List<T> = sortedWith(compareByDescending(sequence).thenBy(key))
+
+private fun PlaybackHistoryRemoteAuthority?.toPlaybackBindingForRecentReplay(
+    canonicalSongId: String,
+): KugouRemoteBinding? {
+    this ?: return null
+    toRemoteBindingOrNull()?.let { return it }
+    if (provenance != KugouBackendProvenance.UnknownLegacy) return null
+    val ref = RemoteCatalogRef.parseCanonicalId(canonicalSongId)
+        ?.takeIf {
+            it.provider == RemoteCatalogProvider.Kugou &&
+                it.entityKind == RemoteCatalogEntityKind.Song
+        }
+        ?: return null
+    return KugouRemoteBinding(
+        provenance = KugouBackendProvenance.UnknownLegacy,
+        nativeIdentity = KugouNativeIdentity(
+            KugouNativeIdentityRole.MIX_SONG_ID,
+            ref.nativeId,
+        ),
+    )
+}
 
 @Stable
 class RecentPlaybackStateOwner(

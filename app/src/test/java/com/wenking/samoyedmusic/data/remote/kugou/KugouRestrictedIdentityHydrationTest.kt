@@ -59,7 +59,7 @@ class KugouRestrictedIdentityHydrationTest {
         assertEquals(1, h.kmrCalls.size)
         assertEquals("222", h.calls.last().query["album_audio_id"])
         assertNull(recent.song.providerAlbumAudioId)
-        assertEquals(1, state.schemaVersion)
+        assertEquals(PLAYBACK_HISTORY_SCHEMA_VERSION, state.schemaVersion)
         machine.release()
     }
 

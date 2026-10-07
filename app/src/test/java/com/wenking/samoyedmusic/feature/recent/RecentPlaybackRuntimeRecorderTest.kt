@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.domain.canonicalLocalSongId
 import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
@@ -71,10 +72,9 @@ class RecentPlaybackRuntimeRecorderTest {
         recorder.onSnapshot(snapshot(played, isPlaying = true, phase = PlaybackPhase.Ready))
 
         assertEquals(1, repository.audioWrites.size)
-        assertEquals(
-            played.song!!.id,
-            (repository.audioWrites.single() as PlaybackHistoryAudioCommand.SongOnly).song.key,
-        )
+        val persisted = (repository.audioWrites.single() as PlaybackHistoryAudioCommand.SongOnly).song
+        assertEquals(played.song!!.id, persisted.canonicalSongId)
+        assertTrue(persisted.key != played.song!!.id)
     }
 
     @Test
@@ -145,11 +145,15 @@ class RecentPlaybackRuntimeRecorderTest {
         val managedCommand = managed.toPlaybackHistoryCommandOrNull() as PlaybackHistoryAudioCommand.SongOnly
         val localCommand = local.toPlaybackHistoryCommandOrNull() as PlaybackHistoryAudioCommand.SongOnly
 
-        assertEquals(remote.song!!.id, remoteCommand.song.key)
+        assertEquals(remote.song!!.id, remoteCommand.song.canonicalSongId)
+        assertTrue(remoteCommand.song.key != remote.song!!.id)
+        assertEquals(KugouBackendProvenance.UnknownLegacy, remoteCommand.song.remoteAuthority?.provenance)
+        assertEquals(KugouBackendProvenance.UnknownLegacy, managedCommand.song.remoteAuthority?.provenance)
         assertEquals(remoteCommand.song.key, managedCommand.song.key)
         assertEquals(PlaybackHistorySongIdentityKind.REMOTE_CATALOG, managedCommand.song.identityKind)
         assertEquals(canonicalLocalSongId(localKey), localCommand.song.key)
         assertEquals(PlaybackHistorySongIdentityKind.LOCAL_MEDIASTORE, localCommand.song.identityKind)
+        assertEquals(null, localCommand.song.remoteAuthority)
         assertEquals(null, localWithoutCanonicalIdentity.toPlaybackHistoryCommandOrNull())
         assertEquals(null, cloud.toPlaybackHistoryCommandOrNull())
     }
@@ -193,11 +197,14 @@ class RecentPlaybackRuntimeRecorderTest {
     @Test
     fun recentReplayIsSourceAwareAndMissingLocalAssetFailsClosed() {
         val remoteSong = remoteSong("replay-remote")
+        val remoteBinding = requireNotNull(remoteEntry("replay-remote", "replay-binding").remoteBinding)
         val remote = ProductionRecentSongEntry(
             key = remoteSong.id,
             song = remoteSong,
             localAssetKey = null,
             lastPlayedSequence = 1L,
+            canonicalSongId = remoteSong.id,
+            remoteBinding = remoteBinding,
         )
         val localKey = MediaStoreAssetKey("external_primary", 104L)
         val localSong = Song(
@@ -226,6 +233,7 @@ class RecentPlaybackRuntimeRecorderTest {
 
         assertEquals(PlaybackQueueSource.RemoteCatalog, remoteEntry?.source)
         assertTrue(remoteEntry?.sourceContext is PlaybackSourceContext.RemoteResolution)
+        assertEquals(remoteBinding, remoteEntry?.remoteBinding)
         assertEquals(PlaybackQueueSource.LocalLibrary, localEntry?.source)
         assertTrue(localEntry?.sourceContext is PlaybackSourceContext.LocalMediaLocation)
         assertEquals(localKey, localEntry?.recentContext?.localMediaStoreAssetKey)
