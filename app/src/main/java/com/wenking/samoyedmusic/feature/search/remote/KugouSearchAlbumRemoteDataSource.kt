@@ -92,8 +92,11 @@ internal class KugouSearchAlbumResponseParser(
         ) return invalid()
 
         val albums = ArrayList<SearchAlbumResult>(rows.size)
+        val mappedIds = HashSet<String>(rows.size)
         for (row in rows) {
-            albums += mapAlbum(row) ?: return invalid()
+            val album = mapAlbum(row) ?: return invalid()
+            if (!mappedIds.add(album.id)) return invalid()
+            albums += album
         }
         return RemoteDataResult.Success(SearchAlbumResults(totalCount = total, albums = albums))
     }

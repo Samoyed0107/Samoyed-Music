@@ -14,6 +14,21 @@ import org.junit.Test
 
 class KugouRequestProfileTest {
     @Test
+    fun acceptedLiteSearchProfile_isEndpointScopedAndDoesNotMutateOtherLiteProfiles() {
+        val search = KugouRequestProfiles.ACCEPTED_LITE_SEARCH_3116_11520
+        val recognition = KugouRequestProfiles.ACCEPTED_RECOGNITION_LITE_3116_11440
+
+        assertEquals(KugouBackend.LITE, search.id.backend)
+        assertEquals(KugouEndpointFamily.SEARCH_SONGS, search.id.endpointFamily)
+        assertEquals("accepted-lite-search-3116-11520-r1", search.id.contractRevision)
+        assertEquals("3116", search.appId)
+        assertEquals("11520", search.clientVersion)
+        assertEquals(KugouSigningProfile.LITE_ANDROID, search.signingProfile)
+        assertEquals("11440", recognition.clientVersion)
+        assertNotEquals(search.id, recognition.id)
+    }
+
+    @Test
     fun catalog_modelsDistinctImmutableRecipes_withoutFlatteningEndpointFamilies() {
         val main = KugouRequestProfiles.STANDARD_MAIN_1005_20489
         val source = KugouRequestProfiles.STANDARD_SOURCE_1005_11430

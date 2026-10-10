@@ -6,6 +6,10 @@ import java.security.MessageDigest
 
 internal enum class KugouEndpointFamily {
     MAIN,
+    SEARCH_SONGS,
+    SEARCH_VIDEOS,
+    SEARCH_ALBUMS,
+    SEARCH_PUBLIC_PLAYLISTS,
     PLAYBACK_SOURCE,
     ACCOUNT_MEMBERSHIP,
     ACCOUNT_WRITE,
@@ -89,6 +93,69 @@ internal object KugouRequestProfiles {
         appId = "1005",
         clientVersion = "20489",
         signingProfile = KugouSigningProfile.STANDARD_ANDROID,
+    )
+
+    val ACCEPTED_LITE_SEARCH_3116_11520 = profile(
+        backend = KugouBackend.LITE,
+        endpointFamily = KugouEndpointFamily.SEARCH_SONGS,
+        contractRevision = "accepted-lite-search-3116-11520-r1",
+        appId = "3116",
+        clientVersion = "11520",
+        signingProfile = KugouSigningProfile.LITE_ANDROID,
+    )
+
+    val STANDARD_SEARCH_VIDEOS_1005_20489 = profile(
+        backend = KugouBackend.STANDARD,
+        endpointFamily = KugouEndpointFamily.SEARCH_VIDEOS,
+        contractRevision = "standard-search-videos-1005-20489-r1",
+        appId = "1005",
+        clientVersion = "20489",
+        signingProfile = KugouSigningProfile.STANDARD_ANDROID,
+    )
+
+    val ACCEPTED_LITE_SEARCH_VIDEOS_3116_11440 = profile(
+        backend = KugouBackend.LITE,
+        endpointFamily = KugouEndpointFamily.SEARCH_VIDEOS,
+        contractRevision = "accepted-lite-search-videos-3116-11440-r1",
+        appId = "3116",
+        clientVersion = "11440",
+        signingProfile = KugouSigningProfile.LITE_ANDROID,
+    )
+
+    val STANDARD_SEARCH_ALBUMS_1005_20489 = profile(
+        backend = KugouBackend.STANDARD,
+        endpointFamily = KugouEndpointFamily.SEARCH_ALBUMS,
+        contractRevision = "standard-search-albums-1005-20489-r1",
+        appId = "1005",
+        clientVersion = "20489",
+        signingProfile = KugouSigningProfile.STANDARD_ANDROID,
+    )
+
+    val ACCEPTED_LITE_SEARCH_ALBUMS_3116_201 = profile(
+        backend = KugouBackend.LITE,
+        endpointFamily = KugouEndpointFamily.SEARCH_ALBUMS,
+        contractRevision = "accepted-lite-search-albums-3116-201-r1",
+        appId = "3116",
+        clientVersion = "201",
+        signingProfile = KugouSigningProfile.LITE_ANDROID,
+    )
+
+    val STANDARD_SEARCH_PUBLIC_PLAYLISTS_1005_20489 = profile(
+        backend = KugouBackend.STANDARD,
+        endpointFamily = KugouEndpointFamily.SEARCH_PUBLIC_PLAYLISTS,
+        contractRevision = "standard-search-public-playlists-1005-20489-r1",
+        appId = "1005",
+        clientVersion = "20489",
+        signingProfile = KugouSigningProfile.STANDARD_ANDROID,
+    )
+
+    val ACCEPTED_LITE_SEARCH_PUBLIC_PLAYLISTS_3116_11440 = profile(
+        backend = KugouBackend.LITE,
+        endpointFamily = KugouEndpointFamily.SEARCH_PUBLIC_PLAYLISTS,
+        contractRevision = "accepted-lite-search-public-playlists-3116-11440-r1",
+        appId = "3116",
+        clientVersion = "11440",
+        signingProfile = KugouSigningProfile.LITE_ANDROID,
     )
 
     val STANDARD_SOURCE_1005_11430 = profile(

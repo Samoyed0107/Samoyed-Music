@@ -79,9 +79,9 @@ class SearchPre5rContractTest {
     }
 
     @Test
-    fun liteSubmittedOperationExposesOnlySongsCategory() {
+    fun liteSubmittedOperationExposesAllAcceptedCentralCategories() {
         assertEquals(
-            setOf(SearchResultCategory.Songs),
+            enabledSearchResultCategories,
             enabledSearchResultCategoriesFor(
                 SearchSubmittedOperation("Q", KugouBackend.LITE, 1L),
             ),
@@ -95,10 +95,10 @@ class SearchPre5rContractTest {
     }
 
     @Test
-    fun effectiveCategoryAndProductionStandardOnlyDispatchFailClosedForLite() {
+    fun effectiveCategorySupportsLiteWhileExplicitStandardOnlyDispatchStillFailsClosed() {
         val lite = SearchSubmittedOperation("Q", KugouBackend.LITE, 2L)
         assertEquals(
-            SearchResultCategory.Songs,
+            SearchResultCategory.Playlists,
             effectiveSearchResultCategoryFor(lite, SearchResultCategory.Playlists),
         )
 

@@ -333,29 +333,19 @@ class SearchUiStateTest {
     }
 
     @Test
-    fun rebindSameSubmittedQueryToNewPreference_createsDistinctOperationWithoutChangingHistoryText() {
+    fun preferenceChangeDoesNotMutateSubmittedOperation_untilExplicitResubmit() {
         val state = SearchUiState()
         state.submitQuery("周杰伦", KugouBackendPreferenceState(KugouBackend.STANDARD, 3L))
         val before = requireNotNull(state.submittedOperation)
+        val changedPreference = KugouBackendPreferenceState(KugouBackend.LITE, 4L)
 
-        assertTrue(state.rebindSubmittedQuery(KugouBackendPreferenceState(KugouBackend.LITE, 4L)))
-
+        assertEquals(before, state.submittedOperation)
         assertEquals("周杰伦", state.query)
         assertEquals("周杰伦", state.submittedQuery)
         assertEquals(KugouBackend.STANDARD, before.requestedBackend)
+        assertTrue(state.submitQuery("周杰伦", changedPreference))
         assertEquals(KugouBackend.LITE, state.submittedOperation?.requestedBackend)
         assertEquals(4L, state.submittedOperation?.preferenceRevision)
-    }
-
-    @Test
-    fun rebindSameSubmittedQueryToSamePreference_isNoOp() {
-        val state = SearchUiState()
-        val preference = KugouBackendPreferenceState(KugouBackend.STANDARD, 3L)
-        state.submitQuery("周杰伦", preference)
-        val before = state.submittedOperation
-
-        assertFalse(state.rebindSubmittedQuery(preference))
-        assertEquals(before, state.submittedOperation)
     }
 
     @Test

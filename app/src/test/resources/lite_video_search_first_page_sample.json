@@ -1,0 +1,33 @@
+{
+  "status": 1,
+  "error_code": 0,
+  "error_msg": "",
+  "data": {
+    "page": 1,
+    "pagesize": 30,
+    "from": 0,
+    "size": 2,
+    "total": 500,
+    "lists": [
+      {
+        "MvID": 117613,
+        "MvName": "晴天",
+        "SingerName": "周杰伦",
+        "Duration": 317,
+        "Pic": "20200620174316264397.jpg",
+        "MvHash": "3B1F32C55F9774501794213C09168A18",
+        "MixSongID": 1111,
+        "AudioID": 2222,
+        "AlbumID": 3333
+      },
+      {
+        "MvID": 592096,
+        "MvName": "青花瓷",
+        "SingerName": "周杰伦",
+        "Duration": 243,
+        "Pic": "20231213174015731863.jpg",
+        "MvHash": "F973F02AEDA7F6B0F90F0872F27F040E"
+      }
+    ]
+  }
+}

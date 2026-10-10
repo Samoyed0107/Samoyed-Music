@@ -2,6 +2,10 @@ package com.wenking.samoyedmusic.feature.search
 
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSearchAlbumRequestFactory
+import com.wenking.samoyedmusic.feature.search.remote.KugouSearchAlbumRemoteDataSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
@@ -137,6 +141,31 @@ class SearchAlbumStateOwnerTest {
         assertEquals(SearchResultCategory.Songs, uiState.selectedResultCategory)
         assertEquals(listOf("B", "A"), history.recentSearches.map(RecentSearch::text))
         assertEquals(listOf("A"), repository.queries)
+    }
+
+    @Test
+    fun actualStandardDuplicateParserFailure_reachesOwnerErrorWithoutEscapingCoroutine() = runBlocking {
+        val repository = KugouSearchAlbumRemoteDataSource(
+            requestFactory = KugouSearchAlbumRequestFactory(
+                context = KugouAnonymousContext(mid = "123"),
+                clockSeconds = { 1_760_000_000L },
+            ),
+            executeRequest = {
+                RemoteDataResult.Success(
+                    KugouHttpResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"albumid":7,"albumname":"A"},{"albumid":"7","albumname":"B"}]}}""",
+                    ),
+                )
+            },
+        )
+        val owner = owner(repository)
+
+        owner.acceptSubmittedQuery("Q")
+        owner.ensureSubmittedQuery("Q")
+        yield()
+
+        assertEquals(SearchAlbumRemoteState.Error("Q", RemoteDataError.InvalidResponse), owner.state)
     }
 
     private fun CoroutineScope.owner(repository: SearchAlbumRepository): SearchAlbumStateOwner =

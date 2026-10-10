@@ -14,6 +14,18 @@ data class SearchSongResult(
     val albumTitle: String?,
     val qualityLabel: String?,
     val artworkIdentity: String,
+    val providerMetadata: SearchSongProviderMetadata? = null,
+)
+
+@Immutable
+data class SearchSongProviderMetadata(
+    val mixSongId: String,
+    val providerSongId: String?,
+    val albumId: String?,
+    val fileHash: String?,
+    val highQualityFileHash: String?,
+    val superQualityFileHash: String?,
+    val privilege: Int?,
 )
 
 @Immutable

@@ -99,6 +99,20 @@ class KugouSearchAlbumResponseParserTest {
         assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse), parser.parse("{broken"))
     }
 
+    @Test
+    fun duplicateMappedAlbumIds_failClosed_withoutWeakeningDistinctControls() {
+        val invalid = RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        listOf(
+            """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"albumid":7,"albumname":"A"},{"albumid":"7","albumname":"A"}]}}""",
+            """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"albumid":"dup","albumname":"A"},{"albumid":"dup","albumname":"B"}]}}""",
+        ).forEach { body -> assertEquals(invalid, parser.parse(body)) }
+
+        val distinct = parser.parse(
+            """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"albumid":7,"albumname":"A"},{"albumid":8,"albumname":"B"}]}}""",
+        ) as RemoteDataResult.Success
+        assertEquals(2, distinct.value.albums.size)
+    }
+
     private fun envelope(total: Int, rows: String, size: Int = if (rows.isBlank()) 0 else 1): String =
         """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":$size,"total":$total,"lists":[${rows}]}}"""
 

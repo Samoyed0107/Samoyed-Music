@@ -42,6 +42,19 @@ class KugouSearchAlbumRemoteDataSourceTest {
         assertEquals(RemoteDataResult.Failure(RemoteDataError.AuthRequired), auth)
     }
 
+    @Test
+    fun duplicateMappedIdsFromHttp200_areTypedInvalidResponse() = runBlocking {
+        val result = repository {
+            RemoteDataResult.Success(
+                KugouHttpResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"albumid":7,"albumname":"A"},{"albumid":"7","albumname":"B"}]}}""",
+                ),
+            )
+        }.searchAlbums("Q")
+        assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse), result)
+    }
+
     private fun repository(
         execute: suspend (Request) -> RemoteDataResult<KugouHttpResponse>,
     ) = KugouSearchAlbumRemoteDataSource(

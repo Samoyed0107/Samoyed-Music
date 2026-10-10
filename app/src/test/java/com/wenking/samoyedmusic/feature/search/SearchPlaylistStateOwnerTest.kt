@@ -5,6 +5,10 @@ import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.PlaylistWriteOwnership
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSearchPlaylistRequestFactory
+import com.wenking.samoyedmusic.feature.search.remote.KugouSearchPlaylistRemoteDataSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
@@ -114,6 +118,31 @@ class SearchPlaylistStateOwnerTest {
         assertEquals(listOf("Q"), repository.queries)
         assertTrue(owner.state is SearchPlaylistRemoteState.Content)
         assertEquals(listOf("Q"), history.recentSearches.map(RecentSearch::text))
+    }
+
+    @Test
+    fun actualStandardDuplicateParserFailure_reachesOwnerErrorWithoutEscapingCoroutine() = runBlocking {
+        val repository = KugouSearchPlaylistRemoteDataSource(
+            requestFactory = KugouSearchPlaylistRequestFactory(
+                context = KugouAnonymousContext(mid = "123"),
+                clockSeconds = { 1_760_000_000L },
+            ),
+            executeRequest = {
+                RemoteDataResult.Success(
+                    KugouHttpResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"gid":"7","specialname":"A"},{"gid":"7","specialname":"B"}]}}""",
+                    ),
+                )
+            },
+        )
+        val owner = owner(repository)
+
+        owner.acceptSubmittedQuery("Q")
+        owner.ensureSubmittedQuery("Q")
+        yield()
+
+        assertEquals(SearchPlaylistRemoteState.Error("Q", RemoteDataError.InvalidResponse), owner.state)
     }
 
     private fun CoroutineScope.owner(repository: SearchPlaylistRepository): SearchPlaylistStateOwner =

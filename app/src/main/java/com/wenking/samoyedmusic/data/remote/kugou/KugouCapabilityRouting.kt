@@ -4,6 +4,9 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 
 internal enum class KugouCapability {
     SEARCH_SONGS,
+    SEARCH_VIDEOS,
+    SEARCH_ALBUMS,
+    SEARCH_PUBLIC_PLAYLISTS,
     RECOGNIZE_AUDIO,
     READ_ACCOUNT_MEMBERSHIP,
 }

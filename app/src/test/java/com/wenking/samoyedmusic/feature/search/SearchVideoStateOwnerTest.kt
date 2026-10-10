@@ -5,6 +5,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.SongVideoRelation
 import com.wenking.samoyedmusic.core.model.Video
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.video.VideoRelationBatch
@@ -296,6 +297,39 @@ class SearchVideoStateOwnerTest {
         assertEquals(listOf(listOf(songA)), relationRepository.requests)
         pending.complete(RemoteDataResult.Success(emptyBatch()))
         yield()
+    }
+
+    @Test
+    fun routedLiteVideoNeverDispatchesStandardRelationEnrichment() = runBlocking {
+        val songRef = song("song-a")
+        val relationRepository = RecordingRelationRepository {
+            RemoteDataResult.Success(emptyBatch())
+        }
+        val owner = owner(
+            repository = RecordingRepository {
+                RemoteDataResult.Success(
+                    SearchVideoResults(
+                        1,
+                        listOf(
+                            SearchVideoResult(
+                                video = video("mv-a", "Lite MV"),
+                                relatedSongRef = songRef,
+                            ),
+                        ),
+                    ),
+                )
+            },
+            relationRepository = relationRepository,
+        )
+        val operation = SearchSubmittedOperation("Q", KugouBackend.LITE, 7L)
+
+        owner.ensureSubmittedOperation(operation)
+        yield()
+
+        val content = owner.state as SearchVideoRemoteState.Content
+        assertEquals(KugouBackend.LITE, content.requestIdentity?.routeBinding?.actualBackend)
+        assertTrue(relationRepository.requests.isEmpty())
+        assertEquals(null, content.results.videos.single().relationArtworkUrl)
     }
 
     private fun CoroutineScope.owner(

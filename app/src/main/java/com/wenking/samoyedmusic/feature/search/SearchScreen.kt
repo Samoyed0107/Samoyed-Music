@@ -85,54 +85,21 @@ internal fun SearchScreen(
         operation = submittedOperation,
         selectedCategory = state.selectedResultCategory,
     )
-    val submittedOperationMatchesPreference = submittedOperation != null &&
-        submittedOperation.requestedBackend == backendPreferenceState.backend &&
-        submittedOperation.preferenceRevision == backendPreferenceState.preferenceRevision
-    LaunchedEffect(
-        submittedOperation,
-        backendPreferenceState.backend,
-        backendPreferenceState.preferenceRevision,
-    ) {
-        val current = state.submittedOperation
-        if (
-            current != null &&
-            (
-                current.requestedBackend != backendPreferenceState.backend ||
-                    current.preferenceRevision != backendPreferenceState.preferenceRevision
-            )
-        ) {
-            state.rebindSubmittedQuery(backendPreferenceState)
-        }
-    }
-    LaunchedEffect(
-        submittedOperation,
-        backendPreferenceState.backend,
-        backendPreferenceState.preferenceRevision,
-    ) {
-        if (submittedOperationMatchesPreference) {
-            submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
-        }
+    LaunchedEffect(submittedOperation) {
+        submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
     }
     LaunchedEffect(submittedOperation, effectiveResultCategory) {
-        val standardQuery = submittedOperation?.query
-            ?.takeIf { submittedOperation.requestedBackend == KugouBackend.STANDARD }
-        albumStateOwner.acceptSubmittedQuery(standardQuery)
-        playlistStateOwner.acceptSubmittedQuery(standardQuery)
-        videoStateOwner.acceptSubmittedQuery(standardQuery)
+        val albumOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Albums }
+        val playlistOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Playlists }
+        val videoOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Videos }
+        albumStateOwner.acceptSubmittedOperation(albumOperation)
+        playlistStateOwner.acceptSubmittedOperation(playlistOperation)
+        videoStateOwner.acceptSubmittedOperation(videoOperation)
         submittedOperation?.let { operation ->
             when (effectiveResultCategory) {
-                SearchResultCategory.Albums -> dispatchStandardOnlySearchResultCategory(
-                    operation,
-                    SearchResultCategory.Albums,
-                ) { albumStateOwner.ensureSubmittedQuery(operation.query) }
-                SearchResultCategory.Playlists -> dispatchStandardOnlySearchResultCategory(
-                    operation,
-                    SearchResultCategory.Playlists,
-                ) { playlistStateOwner.ensureSubmittedQuery(operation.query) }
-                SearchResultCategory.Videos -> dispatchStandardOnlySearchResultCategory(
-                    operation,
-                    SearchResultCategory.Videos,
-                ) { videoStateOwner.ensureSubmittedQuery(operation.query) }
+                SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedOperation(operation)
+                SearchResultCategory.Playlists -> playlistStateOwner.ensureSubmittedOperation(operation)
+                SearchResultCategory.Videos -> videoStateOwner.ensureSubmittedOperation(operation)
                 SearchResultCategory.Songs -> Unit
             }
         }
@@ -150,16 +117,32 @@ internal fun SearchScreen(
         }
     }
     val submitSelectedText: (String) -> Unit = { selectedText ->
-        if (submitSearchQuery(state, searchHistoryStateOwner, selectedText, backendPreferenceState)) {
+        if (submitSearchQuery(state, searchHistoryStateOwner, selectedText, backendPreferenceState, songStateOwner)) {
             focusManager.clearFocus()
             keyboardController?.hide()
+        }
+    }
+    val updateQuery: (String) -> Unit = { value ->
+        val previousOperation = state.submittedOperation
+        val changed = value != state.query
+        state.updateQuery(value)
+        if (changed && previousOperation != null) {
+            songStateOwner.invalidateSubmittedOperation(previousOperation)
+        }
+    }
+    val clearQuery: () -> Unit = {
+        val previousOperation = state.submittedOperation
+        val changed = state.query.isNotEmpty()
+        state.clearQuery()
+        if (changed && previousOperation != null) {
+            songStateOwner.invalidateSubmittedOperation(previousOperation)
         }
     }
 
     SearchScaffold(
         query = state.query,
-        onQueryChange = state::updateQuery,
-        onClearQuery = state::clearQuery,
+        onQueryChange = updateQuery,
+        onClearQuery = clearQuery,
         onBack = onBack,
         onCancel = onCancel,
         onSubmit = submitSelectedText,
@@ -239,6 +222,9 @@ internal fun SearchScreen(
 
                             is SearchSongRemoteState.Error -> SearchRemoteSongStatus(
                                 message = "搜索失败，请稍后重试",
+                                onRetry = {
+                                    activeOperation?.let(songStateOwner::retrySubmittedOperation)
+                                },
                                 modifier = Modifier.weight(1f),
                             )
 
@@ -314,9 +300,11 @@ internal fun SearchScreen(
                 }
 
                 SearchResultCategory.Albums -> {
-                    val submittedQuery = state.submittedQuery.orEmpty()
+                    val activeOperation = state.submittedOperation
                     val remoteState = albumStateOwner.state
-                    if (remoteState.query != null && remoteState.query != submittedQuery) {
+                    val matchesActiveRequest = activeOperation != null &&
+                        remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Albums) == true
+                    if (!matchesActiveRequest) {
                         SearchRemoteAlbumStatus(
                             message = "正在搜索专辑…",
                             modifier = Modifier.weight(1f),
@@ -327,60 +315,48 @@ internal fun SearchScreen(
                                 message = "正在搜索专辑…",
                                 modifier = Modifier.weight(1f),
                             )
-
                             is SearchAlbumRemoteState.Loading -> SearchRemoteAlbumStatus(
                                 message = "正在搜索专辑…",
                                 modifier = Modifier.weight(1f),
                             )
-
                             is SearchAlbumRemoteState.Empty -> SearchResultsAlbums(
-                                submittedQuery = submittedQuery,
+                                submittedQuery = activeOperation.query,
                                 results = SearchAlbumResults.Empty,
-                                onAlbumClick = { result ->
-                                    state.submittedOperation?.let { operation ->
-                                        dispatchStandardOnlySearchResultCategory(
-                                            operation,
-                                            SearchResultCategory.Albums,
-                                        ) { onAlbumClick(result) }
-                                    }
-                                },
+                                onAlbumClick = null,
                                 modifier = Modifier.weight(1f),
                             )
-
                             is SearchAlbumRemoteState.Error -> SearchRemoteAlbumStatus(
                                 message = "专辑搜索失败，请稍后重试",
-                                onRetry = {
-                                    state.submittedOperation?.let { operation ->
-                                        dispatchStandardOnlySearchResultCategory(
-                                            operation,
-                                            SearchResultCategory.Albums,
-                                        ) { albumStateOwner.retrySubmittedQuery(operation.query) }
-                                    }
-                                },
+                                onRetry = { albumStateOwner.retrySubmittedOperation(activeOperation) },
                                 modifier = Modifier.weight(1f),
                             )
-
-                            is SearchAlbumRemoteState.Content -> SearchResultsAlbums(
-                                submittedQuery = submittedQuery,
-                                results = remoteState.results,
-                                onAlbumClick = { result ->
-                                    state.submittedOperation?.let { operation ->
-                                        dispatchStandardOnlySearchResultCategory(
-                                            operation,
-                                            SearchResultCategory.Albums,
-                                        ) { onAlbumClick(result) }
-                                    }
-                                },
+                            is SearchAlbumRemoteState.Unavailable -> SearchRemoteAlbumStatus(
+                                message = "当前默认音乐服务暂不支持专辑搜索",
                                 modifier = Modifier.weight(1f),
                             )
+                            is SearchAlbumRemoteState.Content -> {
+                                val routed = remoteState.routedResults
+                                val standardActions = routed?.routeBinding?.actualBackend == KugouBackend.STANDARD
+                                SearchResultsAlbums(
+                                    submittedQuery = activeOperation.query,
+                                    results = remoteState.results,
+                                    onAlbumClick = if (standardActions) onAlbumClick else null,
+                                    qualifiedRowKeys = routed?.albums
+                                        ?.associate { row -> row.result.id to row.qualifiedRowKey }
+                                        .orEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
 
                 SearchResultCategory.Playlists -> {
-                    val submittedQuery = state.submittedQuery.orEmpty()
+                    val activeOperation = state.submittedOperation
                     val remoteState = playlistStateOwner.state
-                    if (remoteState.query != null && remoteState.query != submittedQuery) {
+                    val matchesActiveRequest = activeOperation != null &&
+                        remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Playlists) == true
+                    if (!matchesActiveRequest) {
                         SearchRemotePlaylistStatus(
                             message = "正在搜索歌单…",
                             modifier = Modifier.weight(1f),
@@ -391,60 +367,48 @@ internal fun SearchScreen(
                                 message = "正在搜索歌单…",
                                 modifier = Modifier.weight(1f),
                             )
-
                             is SearchPlaylistRemoteState.Loading -> SearchRemotePlaylistStatus(
                                 message = "正在搜索歌单…",
                                 modifier = Modifier.weight(1f),
                             )
-
                             is SearchPlaylistRemoteState.Empty -> SearchResultsPlaylists(
-                                submittedQuery = submittedQuery,
+                                submittedQuery = activeOperation.query,
                                 results = emptyList(),
-                                onPlaylistClick = { result ->
-                                    state.submittedOperation?.let { operation ->
-                                        dispatchStandardOnlySearchResultCategory(
-                                            operation,
-                                            SearchResultCategory.Playlists,
-                                        ) { onPlaylistClick(result) }
-                                    }
-                                },
+                                onPlaylistClick = null,
                                 modifier = Modifier.weight(1f),
                             )
-
                             is SearchPlaylistRemoteState.Error -> SearchRemotePlaylistStatus(
                                 message = "歌单搜索失败，请稍后重试",
-                                onRetry = {
-                                    state.submittedOperation?.let { operation ->
-                                        dispatchStandardOnlySearchResultCategory(
-                                            operation,
-                                            SearchResultCategory.Playlists,
-                                        ) { playlistStateOwner.retrySubmittedQuery(operation.query) }
-                                    }
-                                },
+                                onRetry = { playlistStateOwner.retrySubmittedOperation(activeOperation) },
                                 modifier = Modifier.weight(1f),
                             )
-
-                            is SearchPlaylistRemoteState.Content -> SearchResultsPlaylists(
-                                submittedQuery = submittedQuery,
-                                results = remoteState.results.playlists,
-                                onPlaylistClick = { result ->
-                                    state.submittedOperation?.let { operation ->
-                                        dispatchStandardOnlySearchResultCategory(
-                                            operation,
-                                            SearchResultCategory.Playlists,
-                                        ) { onPlaylistClick(result) }
-                                    }
-                                },
+                            is SearchPlaylistRemoteState.Unavailable -> SearchRemotePlaylistStatus(
+                                message = "当前默认音乐服务暂不支持公开歌单搜索",
                                 modifier = Modifier.weight(1f),
                             )
+                            is SearchPlaylistRemoteState.Content -> {
+                                val routed = remoteState.routedResults
+                                val standardActions = routed?.routeBinding?.actualBackend == KugouBackend.STANDARD
+                                SearchResultsPlaylists(
+                                    submittedQuery = activeOperation.query,
+                                    results = remoteState.results.playlists,
+                                    onPlaylistClick = if (standardActions) onPlaylistClick else null,
+                                    qualifiedRowKeys = routed?.playlists
+                                        ?.associate { row -> row.result.playlist.id to row.qualifiedRowKey }
+                                        .orEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
 
                 SearchResultCategory.Videos -> {
-                    val submittedQuery = state.submittedQuery.orEmpty()
+                    val activeOperation = state.submittedOperation
                     val remoteState = videoStateOwner.state
-                    if (remoteState.query != null && remoteState.query != submittedQuery) {
+                    val matchesActiveRequest = activeOperation != null &&
+                        remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Videos) == true
+                    if (!matchesActiveRequest) {
                         SearchRemoteVideoStatus(
                             message = "正在搜索视频…",
                             modifier = Modifier.weight(1f),
@@ -460,38 +424,33 @@ internal fun SearchScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             is SearchVideoRemoteState.Empty -> SearchResultsVideos(
-                                submittedQuery = submittedQuery,
+                                submittedQuery = activeOperation.query,
                                 results = SearchVideoResults.Empty,
                                 onCanonicalVideoClick = null,
                                 modifier = Modifier.weight(1f),
                             )
                             is SearchVideoRemoteState.Error -> SearchRemoteVideoStatus(
                                 message = "视频搜索失败，请稍后重试",
-                                onRetry = {
-                                    state.submittedOperation?.let { operation ->
-                                        dispatchStandardOnlySearchResultCategory(
-                                            operation,
-                                            SearchResultCategory.Videos,
-                                        ) { videoStateOwner.retrySubmittedQuery(operation.query) }
-                                    }
-                                },
+                                onRetry = { videoStateOwner.retrySubmittedOperation(activeOperation) },
                                 modifier = Modifier.weight(1f),
                             )
-                            is SearchVideoRemoteState.Content -> SearchResultsVideos(
-                                submittedQuery = submittedQuery,
-                                results = remoteState.results,
-                                onCanonicalVideoClick = onCanonicalVideoClick?.let { rootOnVideoClick ->
-                                    { result ->
-                                        state.submittedOperation?.let { operation ->
-                                            dispatchStandardOnlySearchResultCategory(
-                                                operation,
-                                                SearchResultCategory.Videos,
-                                            ) { rootOnVideoClick(result) }
-                                        }
-                                    }
-                                },
+                            is SearchVideoRemoteState.Unavailable -> SearchRemoteVideoStatus(
+                                message = "当前默认音乐服务暂不支持视频搜索",
                                 modifier = Modifier.weight(1f),
                             )
+                            is SearchVideoRemoteState.Content -> {
+                                val routed = remoteState.routedResults
+                                val standardActions = routed?.routeBinding?.actualBackend == KugouBackend.STANDARD
+                                SearchResultsVideos(
+                                    submittedQuery = activeOperation.query,
+                                    results = remoteState.results,
+                                    onCanonicalVideoClick = if (standardActions) onCanonicalVideoClick else null,
+                                    qualifiedRowKeys = routed?.videos
+                                        ?.associate { row -> row.result.video.id to row.qualifiedRowKey }
+                                        .orEmpty(),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
                 }
@@ -503,17 +462,23 @@ internal fun SearchScreen(
 @Composable
 private fun SearchRemoteSongStatus(
     message: String,
+    onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textSecondary,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textSecondary,
+            )
+            onRetry?.let { retry ->
+                TextButton(onClick = retry) { Text("重试") }
+            }
+        }
     }
 }
 

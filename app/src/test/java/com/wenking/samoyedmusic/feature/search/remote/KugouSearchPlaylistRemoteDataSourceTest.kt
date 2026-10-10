@@ -52,6 +52,19 @@ class KugouSearchPlaylistRemoteDataSourceTest {
         }
     }
 
+    @Test
+    fun duplicateMappedIdsFromHttp200_areTypedInvalidResponse() = runBlocking {
+        val result = repository {
+            RemoteDataResult.Success(
+                KugouHttpResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"gid":"7","specialname":"A"},{"gid":"7","specialname":"B"}]}}""",
+                ),
+            )
+        }.searchPlaylists("Q")
+        assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse), result)
+    }
+
     private fun repository(
         execute: suspend (Request) -> RemoteDataResult<KugouHttpResponse>,
     ) = KugouSearchPlaylistRemoteDataSource(

@@ -45,6 +45,7 @@ internal fun SearchResultsVideos(
     submittedQuery: String,
     results: SearchVideoResults,
     onCanonicalVideoClick: ((SearchVideoResult) -> Unit)?,
+    qualifiedRowKeys: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     if (results.videos.isEmpty()) {
@@ -89,7 +90,7 @@ internal fun SearchResultsVideos(
         ) {
             items(
                 items = results.videos,
-                key = { result -> result.video.id },
+                key = { result -> qualifiedRowKeys[result.video.id] ?: result.video.id },
             ) { result ->
                 SearchVideoCard(
                     result = result,
@@ -111,15 +112,17 @@ private fun SearchVideoCard(
     val artworkModel = searchVideoArtworkModel(result.relationArtworkUrl, artworkLoadFailed)
     val artistDisplay = video.artistDisplayNames.takeIf(List<String>::isNotEmpty)?.joinToString("、")
 
+    val cardModifier = modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(KcpRadii.md))
+        .background(KcpTheme.colors.surfaceElevated)
+        .let { base ->
+            onCanonicalVideoClick?.let { callback ->
+                base.clickable(role = Role.Button) { callback(result) }
+            } ?: base
+        }
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(KcpRadii.md))
-            .background(KcpTheme.colors.surfaceElevated)
-            .clickable(
-                enabled = onCanonicalVideoClick != null,
-                role = Role.Button,
-            ) { onCanonicalVideoClick?.invoke(result) },
+        modifier = cardModifier,
     ) {
         Box(
             modifier = Modifier

@@ -122,6 +122,19 @@ internal class SearchSongStateOwner(
         startRoutedRequest(operation.copy(query = normalized))
     }
 
+    /**
+     * Ends the authority of the currently accepted routed Song operation after a meaningful UI
+     * edit/clear. Generation invalidation is authoritative even if cancellation is late or
+     * non-cooperative; a later explicit submission of the same query/backend/revision is therefore
+     * a fresh request occurrence rather than a deduplicated continuation of stale Loading/Error.
+     */
+    fun invalidateSubmittedOperation(operation: SearchSubmittedOperation) {
+        val currentIdentity = state.requestIdentity ?: return
+        if (!currentIdentity.matches(operation)) return
+        generation.incrementAndGet()
+        state = SearchSongRemoteState.Idle
+    }
+
     private fun startLegacyRequest(normalized: String) {
         val requestGeneration = generation.incrementAndGet()
         state = SearchSongRemoteState.Loading(normalized)

@@ -152,6 +152,20 @@ class KugouSearchPlaylistResponseParserTest {
         assertNull(normalizeKugouSearchPlaylistArtwork("not-a-url"))
     }
 
+    @Test
+    fun duplicateMappedPlaylistIds_failClosed_withoutSilentDeduplication() {
+        val invalid = RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        listOf(
+            """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"gid":"7","specialname":"A"},{"gid":"7","specialname":"A"}]}}""",
+            """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"gid":"7","specialname":"A"},{"gid":"7","specialname":"B"}]}}""",
+        ).forEach { body -> assertEquals(invalid, parser.parse(body)) }
+
+        val distinct = parser.parse(
+            """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":2,"total":2,"lists":[{"gid":"7","specialname":"A"},{"gid":"8","specialname":"B"}]}}""",
+        ) as RemoteDataResult.Success
+        assertEquals(2, distinct.value.playlists.size)
+    }
+
     private fun envelope(total: Int, rows: List<String>, size: Int = rows.size): String =
         """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":$size,"total":$total,"lists":[${rows.joinToString()}]}}"""
 

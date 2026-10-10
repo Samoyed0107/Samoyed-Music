@@ -46,7 +46,8 @@ import java.util.Locale
 internal fun SearchResultsAlbums(
     submittedQuery: String,
     results: SearchAlbumResults,
-    onAlbumClick: (SearchAlbumResult) -> Unit,
+    onAlbumClick: ((SearchAlbumResult) -> Unit)?,
+    qualifiedRowKeys: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     if (results.albums.isEmpty()) {
@@ -72,9 +73,12 @@ internal fun SearchResultsAlbums(
         ) {
             items(
                 items = results.albums,
-                key = SearchAlbumResult::id,
+                key = { album -> qualifiedRowKeys[album.id] ?: album.id },
             ) { album ->
-                SearchAlbumItem(album = album, onClick = { onAlbumClick(album) })
+                SearchAlbumItem(
+                    album = album,
+                    onClick = onAlbumClick?.let { callback -> { callback(album) } },
+                )
             }
         }
     }
@@ -104,13 +108,16 @@ private fun AlbumResultsHeader(totalCount: Int) {
 }
 
 @Composable
-private fun SearchAlbumItem(album: SearchAlbumResult, onClick: () -> Unit) {
+private fun SearchAlbumItem(album: SearchAlbumResult, onClick: (() -> Unit)?) {
     val metadata = listOfNotNull(
         album.releaseLabel,
         album.songCount?.let { count -> "$count 首" },
     ).joinToString(separator = " · ")
+    val itemModifier = Modifier.fillMaxWidth().let { base ->
+        if (onClick != null) base.clickable(onClick = onClick) else base
+    }
     Column(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = itemModifier,
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
         val artworkModifier = Modifier.fillMaxWidth().aspectRatio(1f)

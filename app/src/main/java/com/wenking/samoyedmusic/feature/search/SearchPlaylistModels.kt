@@ -20,6 +20,7 @@ data class SearchPlaylistResults(
 ) {
     init {
         require(totalCount >= playlists.size)
+        require(playlists.distinctBy { it.playlist.id }.size == playlists.size)
     }
 
     companion object {

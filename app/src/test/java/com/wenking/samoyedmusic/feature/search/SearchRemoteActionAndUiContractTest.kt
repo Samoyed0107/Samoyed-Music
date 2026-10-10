@@ -65,15 +65,13 @@ class SearchRemoteActionAndUiContractTest {
         assertFalse(screen.contains("SearchHistoryStateOwner = viewModel()"))
         assertFalse(uiState.contains("recentSearches"))
         assertFalse(uiState.contains("initialRecentSearches"))
-        assertTrue(screen.contains("ensureSubmittedQuery"))
-        assertTrue(screen.contains("val standardQuery = submittedOperation?.query"))
-        assertTrue(screen.contains("submittedOperation.requestedBackend == KugouBackend.STANDARD"))
-        assertTrue(screen.contains("albumStateOwner.acceptSubmittedQuery(standardQuery)"))
-        assertTrue(screen.contains("playlistStateOwner.acceptSubmittedQuery(standardQuery)"))
-        assertTrue(screen.contains("videoStateOwner.acceptSubmittedQuery(standardQuery)"))
-        assertTrue(screen.contains("SearchResultCategory.Albums -> dispatchStandardOnlySearchResultCategory("))
-        assertTrue(screen.contains("SearchResultCategory.Playlists -> dispatchStandardOnlySearchResultCategory("))
-        assertTrue(screen.contains("SearchResultCategory.Videos -> dispatchStandardOnlySearchResultCategory("))
+        assertTrue(screen.contains("albumStateOwner.acceptSubmittedOperation(albumOperation)"))
+        assertTrue(screen.contains("playlistStateOwner.acceptSubmittedOperation(playlistOperation)"))
+        assertTrue(screen.contains("videoStateOwner.acceptSubmittedOperation(videoOperation)"))
+        assertTrue(screen.contains("SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedOperation(operation)"))
+        assertTrue(screen.contains("SearchResultCategory.Playlists -> playlistStateOwner.ensureSubmittedOperation(operation)"))
+        assertTrue(screen.contains("SearchResultCategory.Videos -> videoStateOwner.ensureSubmittedOperation(operation)"))
+        assertFalse(screen.contains("dispatchStandardOnlySearchResultCategory("))
         assertTrue(screen.contains("SearchStandardOnlyCapability.SUGGESTIONS"))
         assertTrue(screen.contains("suggestionStateOwner.updateInput(state.query, state.submittedQuery)"))
         assertTrue(screen.contains("onSuggestionClick = { suggestion -> submitSelectedText(suggestion.text) }"))
@@ -90,11 +88,13 @@ class SearchRemoteActionAndUiContractTest {
     }
 
     @Test
-    fun productionSearchAutomaticallyRebindsSubmittedQueryWhenPreferenceAuthorityChanges() {
+    fun productionSearchNeverRebindsSubmittedOperationWhenPreferenceAuthorityChanges() {
         val screen = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchScreen.kt").readText()
 
-        assertTrue(screen.contains("state.rebindSubmittedQuery(backendPreferenceState)"))
-        assertTrue(screen.contains("backendPreferenceState.preferenceRevision"))
+        assertFalse(screen.contains("state.rebindSubmittedQuery"))
+        assertFalse(screen.contains("submittedOperationMatchesPreference"))
+        assertTrue(screen.contains("LaunchedEffect(submittedOperation)"))
+        assertTrue(screen.contains("submittedOperation?.let(songStateOwner::ensureSubmittedOperation)"))
     }
 
     @Test

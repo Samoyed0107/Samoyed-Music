@@ -16,11 +16,51 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchSongStateOwnerTest {
+    @Test
+    fun oldCompletionAfterExplicitRetry_cannotOverwriteNewEpoch_forEitherBackend() = runBlocking {
+        KugouBackend.entries.forEach { backend ->
+            val old = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
+            val repository = CountingRepository {
+                when (count) {
+                    1 -> old.await()
+                    2 -> RemoteDataResult.Failure(RemoteDataError.Network)
+                    else -> RemoteDataResult.Success(canonicalResults("123", "retry-success"))
+                }
+            }
+            val owner = SearchSongStateOwner(searchPort = SearchSongsPort(KugouRepositoryRegistry(
+                standardSearchRepository = repository, liteSearchRepository = repository,
+            )), requestScope = this)
+            owner.ensureSubmittedOperation(SearchSubmittedOperation("Q", backend, 6L))
+            yield()
+            val oldestEpoch = owner.state.requestIdentity!!.requestEpoch
+            val failedOperation = SearchSubmittedOperation("Q", backend, 7L)
+            owner.ensureSubmittedOperation(failedOperation)
+            yield()
+            val failedEpoch = owner.state.requestIdentity!!.requestEpoch
+            owner.ensureSubmittedOperation(failedOperation)
+            yield()
+            assertEquals(2, repository.count)
+            owner.retrySubmittedOperation(failedOperation)
+            yield()
+            val retryIdentity = owner.state.requestIdentity!!
+            assertTrue(oldestEpoch < failedEpoch && failedEpoch < retryIdentity.requestEpoch)
+            assertEquals(backend, retryIdentity.requestedBackend)
+            assertEquals(7L, retryIdentity.preferenceRevision)
+            old.complete(RemoteDataResult.Success(canonicalResults("123", "late-old")))
+            yield()
+            assertEquals(retryIdentity, owner.state.requestIdentity)
+            assertEquals("retry-success", (owner.state as SearchSongRemoteState.Content).results.songs.single().song.title)
+            assertEquals(3, repository.count)
+        }
+    }
+
     @Test
     fun firstEnsure_startsExactlyOneRequest_andCompletesWithoutUiCollector() = runBlocking {
         val pending = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
@@ -203,12 +243,18 @@ class SearchSongStateOwnerTest {
 
     @Test
     fun sameQuerySamePreferenceDoesNotDuplicate_butBackendRevisionChangeStartsNewTypedRequestWithoutFallback() = runBlocking {
-        val repository = CountingRepository {
-            RemoteDataResult.Success(canonicalResults("123", "Q"))
+        val standardRepository = CountingRepository {
+            RemoteDataResult.Success(canonicalResults("123", "standard"))
+        }
+        val liteRepository = CountingRepository {
+            RemoteDataResult.Success(canonicalResults("456", "lite"))
         }
         val owner = SearchSongStateOwner(
             searchPort = SearchSongsPort(
-                KugouRepositoryRegistry(standardSearchRepository = repository),
+                KugouRepositoryRegistry(
+                    standardSearchRepository = standardRepository,
+                    liteSearchRepository = liteRepository,
+                ),
             ),
             requestScope = this,
         )
@@ -226,26 +272,42 @@ class SearchSongStateOwnerTest {
 
         owner.ensureSubmittedOperation(standard)
         yield()
-        assertEquals(1, repository.count)
+        assertEquals(1, standardRepository.count)
+        assertEquals(0, liteRepository.count)
 
         owner.ensureSubmittedOperation(
             SearchSubmittedOperation("Q", KugouBackend.LITE, 4L),
         )
         yield()
 
-        val unavailable = owner.state as SearchSongRemoteState.Unavailable
-        assertEquals(KugouBackend.LITE, unavailable.requestIdentity.requestedBackend)
-        assertTrue(unavailable.requestIdentity.requestEpoch > standardEpoch)
-        assertEquals(1, repository.count)
+        val liteContent = owner.state as SearchSongRemoteState.Content
+        val liteIdentity = requireNotNull(liteContent.requestIdentity)
+        val liteRouted = requireNotNull(liteContent.routedResults)
+        val liteRow = liteRouted.songs.single()
+        assertEquals(KugouBackend.LITE, liteIdentity.requestedBackend)
+        assertTrue(liteIdentity.requestEpoch > standardEpoch)
+        assertEquals(KugouBackend.LITE, liteRouted.routeBinding.actualBackend)
+        assertEquals(KugouRequestProfiles.ACCEPTED_LITE_SEARCH_3116_11520.id, liteRouted.routeBinding.profileId)
+        assertEquals(KugouBackendProvenance.Known(KugouBackend.LITE), liteRow.remoteBinding.provenance)
+        assertEquals(KugouNativeIdentityRole.MIX_SONG_ID, liteRow.remoteBinding.nativeIdentity.role)
+        assertEquals("456", liteRow.remoteBinding.nativeIdentity.value)
+        assertEquals(1, standardRepository.count)
+        assertEquals(1, liteRepository.count)
     }
 
     @Test
-    fun lateStandardResultCannotOverwriteNewLiteUnavailableStateForSameQuery() = runBlocking {
-        val pending = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
-        val repository = CountingRepository { pending.await() }
+    fun lateStandardResultCannotOverwriteNewLiteContentStateForSameQuery() = runBlocking {
+        val pendingStandard = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
+        val standardRepository = CountingRepository { pendingStandard.await() }
+        val liteRepository = CountingRepository {
+            RemoteDataResult.Success(canonicalResults("456", "new-lite"))
+        }
         val owner = SearchSongStateOwner(
             searchPort = SearchSongsPort(
-                KugouRepositoryRegistry(standardSearchRepository = repository),
+                KugouRepositoryRegistry(
+                    standardSearchRepository = standardRepository,
+                    liteSearchRepository = liteRepository,
+                ),
             ),
             requestScope = this,
         )
@@ -258,14 +320,175 @@ class SearchSongStateOwnerTest {
             SearchSubmittedOperation("Q", KugouBackend.LITE, 11L),
         )
         yield()
-        assertTrue(owner.state is SearchSongRemoteState.Unavailable)
+        val liteBeforeLateResult = owner.state as SearchSongRemoteState.Content
+        assertEquals(KugouBackend.LITE, requireNotNull(liteBeforeLateResult.routedResults).routeBinding.actualBackend)
 
-        pending.complete(RemoteDataResult.Success(canonicalResults("123", "old-standard")))
+        pendingStandard.complete(RemoteDataResult.Success(canonicalResults("123", "old-standard")))
         yield()
 
-        val current = owner.state as SearchSongRemoteState.Unavailable
-        assertEquals(KugouBackend.LITE, current.requestIdentity.requestedBackend)
-        assertEquals(1, repository.count)
+        val current = owner.state as SearchSongRemoteState.Content
+        assertEquals(KugouBackend.LITE, requireNotNull(current.routedResults).routeBinding.actualBackend)
+        assertEquals("new-lite", current.results.songs.single().song.title)
+        assertEquals(1, standardRepository.count)
+        assertEquals(1, liteRepository.count)
+    }
+
+    @Test
+    fun lateLiteResultCannotOverwriteNewStandardContentStateForSameQuery() = runBlocking {
+        val pendingLite = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
+        val liteRepository = CountingRepository { pendingLite.await() }
+        val standardRepository = CountingRepository {
+            RemoteDataResult.Success(canonicalResults("123", "new-standard"))
+        }
+        val owner = SearchSongStateOwner(
+            searchPort = SearchSongsPort(
+                KugouRepositoryRegistry(
+                    standardSearchRepository = standardRepository,
+                    liteSearchRepository = liteRepository,
+                ),
+            ),
+            requestScope = this,
+        )
+
+        owner.ensureSubmittedOperation(
+            SearchSubmittedOperation("Q", KugouBackend.LITE, 20L),
+        )
+        yield()
+        owner.ensureSubmittedOperation(
+            SearchSubmittedOperation("Q", KugouBackend.STANDARD, 21L),
+        )
+        yield()
+        val standardBeforeLateResult = owner.state as SearchSongRemoteState.Content
+        assertEquals(
+            KugouBackend.STANDARD,
+            requireNotNull(standardBeforeLateResult.routedResults).routeBinding.actualBackend,
+        )
+
+        pendingLite.complete(RemoteDataResult.Success(canonicalResults("456", "old-lite")))
+        yield()
+
+        val current = owner.state as SearchSongRemoteState.Content
+        assertEquals(KugouBackend.STANDARD, requireNotNull(current.routedResults).routeBinding.actualBackend)
+        assertEquals("new-standard", current.results.songs.single().song.title)
+        assertEquals(1, standardRepository.count)
+        assertEquals(1, liteRepository.count)
+    }
+
+    @Test
+    fun invalidationMakesSameOperationFresh_andRejectsLateContentEmptyAndError_forBothBackends() = runBlocking {
+        KugouBackend.entries.forEach { backend ->
+            val staleResults = listOf<RemoteDataResult<SearchSongResults>>(
+                RemoteDataResult.Success(canonicalResults("123", "stale-content")),
+                RemoteDataResult.Success(SearchSongResults.Empty),
+                RemoteDataResult.Failure(RemoteDataError.Network),
+            )
+            staleResults.forEach { stale ->
+                val old = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
+                val repository = CountingRepository {
+                    if (count == 1) {
+                        suspendCoroutine { continuation ->
+                            old.invokeOnCompletion {
+                                continuation.resume(stale)
+                            }
+                        }
+                    }
+                    else RemoteDataResult.Success(canonicalResults("456", "fresh"))
+                }
+                val owner = SearchSongStateOwner(
+                    searchPort = SearchSongsPort(
+                        KugouRepositoryRegistry(
+                            standardSearchRepository = repository,
+                            liteSearchRepository = repository,
+                        ),
+                    ),
+                    requestScope = this,
+                )
+                val operation = SearchSubmittedOperation("Q", backend, 7L)
+                owner.ensureSubmittedOperation(operation)
+                yield()
+                val oldEpoch = requireNotNull(owner.state.requestIdentity).requestEpoch
+
+                owner.invalidateSubmittedOperation(operation)
+                assertEquals(SearchSongRemoteState.Idle, owner.state)
+                owner.ensureSubmittedOperation(operation)
+                yield()
+
+                val fresh = owner.state as SearchSongRemoteState.Content
+                val freshIdentity = requireNotNull(fresh.requestIdentity)
+                assertTrue(freshIdentity.requestEpoch > oldEpoch)
+                assertEquals(2, repository.count)
+                assertEquals("fresh", fresh.results.songs.single().song.title)
+
+                old.complete(stale)
+                yield()
+                val afterLate = owner.state as SearchSongRemoteState.Content
+                assertEquals(freshIdentity, afterLate.requestIdentity)
+                assertEquals("fresh", afterLate.results.songs.single().song.title)
+            }
+        }
+    }
+
+    @Test
+    fun invalidatingOldError_allowsSameOperationExplicitSubmission_forBothBackends() = runBlocking {
+        KugouBackend.entries.forEach { backend ->
+            val repository = CountingRepository {
+                if (count == 1) RemoteDataResult.Failure(RemoteDataError.Network)
+                else RemoteDataResult.Success(canonicalResults("456", "recovered"))
+            }
+            val owner = SearchSongStateOwner(
+                searchPort = SearchSongsPort(
+                    KugouRepositoryRegistry(
+                        standardSearchRepository = repository,
+                        liteSearchRepository = repository,
+                    ),
+                ),
+                requestScope = this,
+            )
+            val operation = SearchSubmittedOperation("Q", backend, 7L)
+            owner.ensureSubmittedOperation(operation)
+            yield()
+            val errorEpoch = requireNotNull(owner.state.requestIdentity).requestEpoch
+            assertTrue(owner.state is SearchSongRemoteState.Error)
+
+            owner.invalidateSubmittedOperation(operation)
+            owner.ensureSubmittedOperation(operation)
+            yield()
+
+            val recovered = owner.state as SearchSongRemoteState.Content
+            assertEquals("recovered", recovered.results.songs.single().song.title)
+            assertTrue(requireNotNull(recovered.requestIdentity).requestEpoch > errorEpoch)
+            assertEquals(2, repository.count)
+        }
+    }
+
+    @Test
+    fun missingSelectedLiteAdapter_isUnavailableAtOwner_andNeverCallsStandard() = runBlocking {
+        val standardRepository = CountingRepository {
+            RemoteDataResult.Success(canonicalResults("123", "must-not-run"))
+        }
+        val owner = SearchSongStateOwner(
+            searchPort = SearchSongsPort(
+                KugouRepositoryRegistry(
+                    standardSearchRepository = standardRepository,
+                    liteSearchRepository = null,
+                ),
+            ),
+            requestScope = this,
+        )
+
+        owner.ensureSubmittedOperation(
+            SearchSubmittedOperation("Q", KugouBackend.LITE, 9L),
+        )
+        yield()
+
+        val unavailable = owner.state as SearchSongRemoteState.Unavailable
+        assertEquals(KugouBackend.LITE, unavailable.requestIdentity.requestedBackend)
+        assertEquals(9L, unavailable.requestIdentity.preferenceRevision)
+        assertEquals(
+            com.wenking.samoyedmusic.data.remote.kugou.KugouRouteUnavailableReason.RUNTIME_UNAVAILABLE,
+            unavailable.route.reason,
+        )
+        assertEquals(0, standardRepository.count)
     }
 
     private fun CoroutineScope.owner(repository: SearchRepository): SearchSongStateOwner =

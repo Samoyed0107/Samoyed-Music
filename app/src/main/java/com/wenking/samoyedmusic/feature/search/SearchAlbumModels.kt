@@ -42,6 +42,7 @@ data class SearchAlbumResults(
 ) {
     init {
         require(totalCount >= albums.size)
+        require(albums.distinctBy(SearchAlbumResult::id).size == albums.size)
     }
 
     companion object {

@@ -172,12 +172,7 @@ internal inline fun dispatchStandardOnlySearch(
 
 internal fun enabledSearchResultCategoriesFor(
     operation: SearchSubmittedOperation?,
-): Set<SearchResultCategory> =
-    if (operation?.requestedBackend == KugouBackend.LITE) {
-        setOf(SearchResultCategory.Songs)
-    } else {
-        enabledSearchResultCategories
-    }
+): Set<SearchResultCategory> = enabledSearchResultCategories
 
 internal fun effectiveSearchResultCategoryFor(
     operation: SearchSubmittedOperation?,

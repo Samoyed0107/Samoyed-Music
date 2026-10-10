@@ -87,7 +87,13 @@ internal class KugouSearchPlaylistResponseParser(
             total < rows.size
         ) return invalid()
 
-        val playlists = rows.mapNotNull(::mapPlaylist)
+        val playlists = ArrayList<SearchPlaylistResult>(rows.size)
+        val mappedIds = HashSet<String>(rows.size)
+        for (row in rows) {
+            val playlist = mapPlaylist(row) ?: continue
+            if (!mappedIds.add(playlist.playlist.id)) return invalid()
+            playlists += playlist
+        }
         return RemoteDataResult.Success(SearchPlaylistResults(totalCount = total, playlists = playlists))
     }
 

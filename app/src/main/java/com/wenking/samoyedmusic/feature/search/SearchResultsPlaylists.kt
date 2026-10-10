@@ -42,7 +42,8 @@ import java.util.Locale
 internal fun SearchResultsPlaylists(
     submittedQuery: String,
     results: List<SearchPlaylistResult>,
-    onPlaylistClick: (SearchPlaylistResult) -> Unit,
+    onPlaylistClick: ((SearchPlaylistResult) -> Unit)?,
+    qualifiedRowKeys: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     if (results.isEmpty()) {
@@ -73,11 +74,11 @@ internal fun SearchResultsPlaylists(
         ) {
             items(
                 items = results,
-                key = { result -> result.playlist.id },
+                key = { result -> qualifiedRowKeys[result.playlist.id] ?: result.playlist.id },
             ) { result ->
                 SearchPlaylistCard(
                     result = result,
-                    onClick = { onPlaylistClick(result) },
+                    onClick = onPlaylistClick?.let { callback -> { callback(result) } },
                 )
             }
         }
@@ -87,21 +88,29 @@ internal fun SearchResultsPlaylists(
 @Composable
 private fun SearchPlaylistCard(
     result: SearchPlaylistResult,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val cardModifier = modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(KcpRadii.md))
+        .let { base ->
+            if (onClick == null) {
+                base
+            } else {
+                base
+                    .clickable(role = Role.Button, onClick = onClick)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = buildString {
+                            append("打开歌单").append(result.playlist.title)
+                            result.playlist.songCount?.let { append("，").append(it).append(" 首") }
+                        }
+                    }
+            }
+        }
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(KcpRadii.md))
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics {
-                role = Role.Button
-                contentDescription = buildString {
-                    append("打开歌单").append(result.playlist.title)
-                    result.playlist.songCount?.let { append("，").append(it).append(" 首") }
-                }
-            },
+        modifier = cardModifier,
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
         Box(

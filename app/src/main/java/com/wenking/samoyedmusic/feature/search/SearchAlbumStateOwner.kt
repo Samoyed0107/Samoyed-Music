@@ -6,58 +6,93 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-sealed interface SearchAlbumRemoteState {
+internal sealed interface SearchAlbumRemoteState {
     val query: String?
+    val requestIdentity: SearchCategoryRequestIdentity? get() = null
 
     data object Idle : SearchAlbumRemoteState {
         override val query: String? = null
     }
 
-    data class Loading(override val query: String) : SearchAlbumRemoteState
+    data class Loading(
+        override val query: String,
+        override val requestIdentity: SearchCategoryRequestIdentity? = null,
+    ) : SearchAlbumRemoteState
+
     data class Content(
         override val query: String,
         val results: SearchAlbumResults,
+        val routedResults: RoutedSearchAlbumResults? = null,
+        override val requestIdentity: SearchCategoryRequestIdentity? = null,
     ) : SearchAlbumRemoteState
-    data class Empty(override val query: String) : SearchAlbumRemoteState
+
+    data class Empty(
+        override val query: String,
+        override val requestIdentity: SearchCategoryRequestIdentity? = null,
+    ) : SearchAlbumRemoteState
+
     data class Error(
         override val query: String,
         val error: RemoteDataError,
+        override val requestIdentity: SearchCategoryRequestIdentity? = null,
+    ) : SearchAlbumRemoteState
+
+    data class Unavailable(
+        override val query: String,
+        val reason: String,
+        override val requestIdentity: SearchCategoryRequestIdentity? = null,
     ) : SearchAlbumRemoteState
 }
 
 @Stable
-class SearchAlbumStateOwner(
-    private val repository: SearchAlbumRepository = defaultSearchAlbumRepository(),
+internal class SearchAlbumStateOwner(
+    private val repository: SearchAlbumRepository? = null,
     private val requestScope: CoroutineScope? = null,
 ) : ViewModel() {
     private val generation = AtomicLong(0L)
     private var acceptedQuery: String? = null
+    private var acceptedOperation: SearchSubmittedOperation? = null
+    private val routedPort: SearchAlbumsPort by lazy {
+        repository?.let { injected ->
+            SearchAlbumsPort(
+                KugouRepositoryRegistry(
+                    standardAlbumSearchRepository = injected,
+                    liteAlbumSearchRepository = injected,
+                ),
+            )
+        } ?: defaultSearchAlbumsPort()
+    }
 
     var state: SearchAlbumRemoteState by mutableStateOf(SearchAlbumRemoteState.Idle)
         private set
 
+    /** Compatibility seam retained for existing Standard-only tests/callers. */
     fun acceptSubmittedQuery(query: String?) {
         val normalized = query?.trim()?.takeIf(String::isNotEmpty)
         if (acceptedQuery == normalized) return
         generation.incrementAndGet()
         acceptedQuery = normalized
+        acceptedOperation = normalized?.let { SearchSubmittedOperation(it, KugouBackend.STANDARD, 0L) }
         state = SearchAlbumRemoteState.Idle
     }
 
+    /** Compatibility seam retained for existing Standard-only tests/callers. */
     fun ensureSubmittedQuery(query: String) {
         val normalized = query.trim()
         if (normalized.isEmpty()) return
         if (acceptedQuery != normalized) acceptSubmittedQuery(normalized)
         if (state.query == normalized) return
-        startRequest(normalized)
+        startLegacyRequest(normalized)
     }
 
+    /** Compatibility seam retained for existing Standard-only tests/callers. */
     fun retrySubmittedQuery(query: String) {
         val normalized = query.trim()
         val current = state
@@ -67,14 +102,38 @@ class SearchAlbumStateOwner(
             current !is SearchAlbumRemoteState.Error ||
             current.query != normalized
         ) return
-        startRequest(normalized)
+        startLegacyRequest(normalized)
     }
 
-    private fun startRequest(normalized: String) {
+    fun acceptSubmittedOperation(operation: SearchSubmittedOperation?) {
+        if (acceptedOperation == operation) return
+        generation.incrementAndGet()
+        acceptedOperation = operation
+        acceptedQuery = operation?.query
+        state = SearchAlbumRemoteState.Idle
+    }
+
+    fun ensureSubmittedOperation(operation: SearchSubmittedOperation) {
+        if (acceptedOperation != operation) acceptSubmittedOperation(operation)
+        if (state.requestIdentity?.matches(operation, SearchResultCategory.Albums) == true) return
+        startOperation(operation)
+    }
+
+    fun retrySubmittedOperation(operation: SearchSubmittedOperation) {
+        val current = state
+        if (
+            acceptedOperation != operation ||
+            current !is SearchAlbumRemoteState.Error ||
+            current.requestIdentity?.matches(operation, SearchResultCategory.Albums) != true
+        ) return
+        startOperation(operation)
+    }
+
+    private fun startLegacyRequest(normalized: String) {
         val requestGeneration = generation.incrementAndGet()
         state = SearchAlbumRemoteState.Loading(normalized)
         (requestScope ?: viewModelScope).launch {
-            val result = repository.searchAlbums(normalized)
+            val result = (repository ?: defaultSearchAlbumRepository()).searchAlbums(normalized)
             if (generation.get() != requestGeneration || acceptedQuery != normalized) return@launch
             state = when (result) {
                 is RemoteDataResult.Failure -> SearchAlbumRemoteState.Error(normalized, result.error)
@@ -86,4 +145,55 @@ class SearchAlbumStateOwner(
             }
         }
     }
+
+    private fun startOperation(operation: SearchSubmittedOperation) {
+        val requestEpoch = generation.incrementAndGet()
+        val pending = SearchCategoryRequestIdentity(operation, SearchResultCategory.Albums, requestEpoch)
+        state = SearchAlbumRemoteState.Loading(operation.query, pending)
+        (requestScope ?: viewModelScope).launch {
+            when (val portResult = routedPort.search(operation.query, operation.requestedBackend)) {
+                is SearchCategoryPortResult.Unavailable -> {
+                    if (!isCurrent(operation, requestEpoch)) return@launch
+                    state = SearchAlbumRemoteState.Unavailable(
+                        query = operation.query,
+                        reason = portResult.route.reason.toString(),
+                        requestIdentity = pending,
+                    )
+                }
+                is SearchCategoryPortResult.Routed -> {
+                    if (!isCurrent(operation, requestEpoch)) return@launch
+                    val identity = pending.copy(routeBinding = portResult.binding)
+                    state = when (val result = portResult.result) {
+                        is RemoteDataResult.Failure -> SearchAlbumRemoteState.Error(
+                            query = operation.query,
+                            error = result.error,
+                            requestIdentity = identity,
+                        )
+                        is RemoteDataResult.Success -> try {
+                            val routed = qualifySearchAlbumResults(result.value, portResult.binding)
+                            if (routed.albums.isEmpty()) {
+                                SearchAlbumRemoteState.Empty(operation.query, identity)
+                            } else {
+                                SearchAlbumRemoteState.Content(
+                                    query = operation.query,
+                                    results = routed.unqualifiedResults,
+                                    routedResults = routed,
+                                    requestIdentity = identity,
+                                )
+                            }
+                        } catch (_: RuntimeException) {
+                            SearchAlbumRemoteState.Error(
+                                query = operation.query,
+                                error = RemoteDataError.InvalidResponse,
+                                requestIdentity = identity,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isCurrent(operation: SearchSubmittedOperation, epoch: Long): Boolean =
+        generation.get() == epoch && acceptedOperation == operation
 }

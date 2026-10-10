@@ -100,22 +100,6 @@ internal class SearchUiState(
         return true
     }
 
-    fun rebindSubmittedQuery(preference: KugouBackendPreferenceState): Boolean {
-        val current = submittedOperation ?: return false
-        if (
-            current.requestedBackend == preference.backend &&
-            current.preferenceRevision == preference.preferenceRevision
-        ) {
-            return false
-        }
-        submittedOperation = current.copy(
-            requestedBackend = preference.backend,
-            preferenceRevision = preference.preferenceRevision,
-        )
-        selectedResultCategory = SearchResultCategory.Songs
-        return true
-    }
-
     fun selectResultCategory(
         category: SearchResultCategory,
         enabledCategories: Set<SearchResultCategory>,
