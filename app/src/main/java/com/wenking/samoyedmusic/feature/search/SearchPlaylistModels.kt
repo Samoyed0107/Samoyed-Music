@@ -11,6 +11,7 @@ data class SearchPlaylistResult(
     val artworkIdentity: String? = null,
     val artworkUrl: String? = null,
     val creatorId: String? = null,
+    val qualifiedLiteSelection: com.wenking.samoyedmusic.feature.playlist.LitePlaylistSearchSnapshot? = null,
 )
 
 @Immutable

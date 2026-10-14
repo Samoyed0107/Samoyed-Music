@@ -414,7 +414,11 @@ internal fun SearchScreen(
                                             val target = com.wenking.samoyedmusic.data.remote.kugou.LitePlaylistDetailTarget
                                                 .fromSearchId(result.playlist.id)
                                             if (target != null && row?.remoteBinding?.nativeIdentity?.value == target.specialId.toString()) {
-                                                onPlaylistClick(result)
+                                                com.wenking.samoyedmusic.feature.playlist.LitePlaylistSearchSnapshot
+                                                    .fromQualifiedClick(result, row.qualifiedRowKey, activeOperation.query)
+                                                    ?.let { selected ->
+                                                        onPlaylistClick(result.copy(qualifiedLiteSelection = selected))
+                                                    }
                                             }
                                         }
                                         else -> null

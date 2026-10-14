@@ -30,10 +30,16 @@ data class PlaylistDetail(
     val creatorId: String? = null,
     val sourceTrackCount: Int = tracks.size,
     val creatorVerified: Boolean = true,
+    val searchReportedSongCount: Int? = null,
+    val songListUnavailable: Boolean = false,
 ) {
     val id: String get() = playlist.id
     val title: String get() = playlist.title
-    val songCountLabel: String get() = "${sourceTrackCount}首歌曲"
+    val songCountLabel: String get() = when {
+        songListUnavailable -> "歌曲列表暂不可用"
+        searchReportedSongCount != null -> "${sourceTrackCount}首已验证 · 搜索报告${searchReportedSongCount}首"
+        else -> "${sourceTrackCount}首歌曲"
+    }
     val artworkIdentity: String get() = artworkUrl ?: "playlist-cover-$id"
 
     val playAllSelection: PlaylistPlaybackSelection

@@ -420,6 +420,8 @@ fun KcpNavHost(
         else -> PlayerCommentsState.Loading(checkNotNull(playerCommentsSong).id, CommentSortMode.Hot)
     }
     val remotePlaylistArtworkHints = remember { mutableStateMapOf<String, String>() }
+    // Not Saveable: restored Lite routes must not reconstruct a qualified clicked row.
+    val litePlaylistSelections = remember { mutableStateMapOf<String, com.wenking.samoyedmusic.feature.playlist.LitePlaylistSearchSnapshot>() }
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudUploadPickerState = remember { Stage1CloudLibraryState(emptyList()) }
     val myMusicSummary = MyMusicSummaryProjection(
@@ -691,10 +693,21 @@ fun KcpNavHost(
                     navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
                 },
                 onPlaylistClick = { result ->
+                    if (result.playlist.id.startsWith("lite-public-search-specialid:")) {
+                        val selected = result.qualifiedLiteSelection
+                        if (selected?.matches(result.playlist.id) != true) return@SearchScreen
+                        litePlaylistSelections.clear()
+                        val token = java.util.UUID.randomUUID().toString()
+                        litePlaylistSelections[token] = selected
+                    }
                     result.artworkUrl?.let { artworkUrl ->
                         remotePlaylistArtworkHints[result.playlist.id] = artworkUrl
                     }
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(result.playlist.id))
+                    if (result.qualifiedLiteSelection != null) {
+                        val token = litePlaylistSelections.entries.singleOrNull()?.key
+                        if (token != null) navController.currentBackStackEntry?.savedStateHandle?.set("litePlaylistSearchToken", token)
+                    }
                 },
             )
         }
@@ -1354,6 +1367,7 @@ fun KcpNavHost(
                 }
                 is PlaylistRouteAuthority.LitePublic -> RemotePlaylistDetailDestination(
                     canonicalPlaylistId = authority.searchId,
+                    liteSearchSnapshot = entry.savedStateHandle.getStateFlow("litePlaylistSearchToken", "").collectAsState().value.takeIf(String::isNotBlank)?.let(litePlaylistSelections::get),
                     onBack = navController::navigateUp,
                     content = { detail ->
                         PlaylistDetailScreen(

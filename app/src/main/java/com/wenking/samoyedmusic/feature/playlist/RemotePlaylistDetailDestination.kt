@@ -22,12 +22,26 @@ internal fun RemotePlaylistDetailDestination(
     canonicalPlaylistId: String,
     onBack: () -> Unit,
     artworkUrlHint: String? = null,
+    liteSearchSnapshot: LitePlaylistSearchSnapshot? = null,
     modifier: Modifier = Modifier,
     stateOwner: RemotePlaylistStateOwner = viewModel(factory = RemotePlaylistStateOwner.productionFactory(LocalContext.current)),
     content: @Composable (PlaylistDetail) -> Unit,
 ) {
-    LaunchedEffect(canonicalPlaylistId) {
-        stateOwner.ensurePlaylist(canonicalPlaylistId)
+    if (canonicalPlaylistId.startsWith("lite-public-search-specialid:") &&
+        liteSearchSnapshot?.matches(canonicalPlaylistId) != true) {
+        RemotePlaylistStatus(
+            message = "搜索来源信息已失效，请返回搜索结果重新打开。",
+            onBack = onBack,
+            modifier = modifier,
+        )
+        return
+    }
+    LaunchedEffect(canonicalPlaylistId, liteSearchSnapshot) {
+        if (canonicalPlaylistId.startsWith("lite-public-search-specialid:")) {
+            stateOwner.ensureSelectedPlaylist(canonicalPlaylistId, liteSearchSnapshot)
+        } else {
+            stateOwner.ensurePlaylist(canonicalPlaylistId)
+        }
     }
     when (val state = stateOwner.state) {
         RemotePlaylistState.Idle -> RemotePlaylistStatus(
@@ -40,7 +54,19 @@ internal fun RemotePlaylistDetailDestination(
             onBack = onBack,
             modifier = modifier,
         )
-        is RemotePlaylistState.Content -> content(state.detail.withTrustedArtworkHint(artworkUrlHint))
+        is RemotePlaylistState.Content -> {
+            if (state.detail.songListUnavailable) {
+                Column(modifier = modifier.fillMaxSize()) {
+                    Text("歌曲列表暂时不可用；歌单简介来自搜索结果。", color = KcpTheme.colors.textSecondary)
+                    TextButton(onClick = { stateOwner.retry(canonicalPlaylistId) }) { Text("重试歌曲列表") }
+                    androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+                        content(state.detail.withTrustedArtworkHint(artworkUrlHint))
+                    }
+                }
+            } else {
+                content(state.detail.withTrustedArtworkHint(artworkUrlHint))
+            }
+        }
         is RemotePlaylistState.Empty -> RemotePlaylistStatus(
             message = "这个歌单暂时没有歌曲。",
             onBack = onBack,

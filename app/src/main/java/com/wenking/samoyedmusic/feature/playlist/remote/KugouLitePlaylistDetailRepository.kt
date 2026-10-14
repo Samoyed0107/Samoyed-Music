@@ -166,6 +166,35 @@ internal class KugouLitePlaylistDetailRepository(
     private val parser: KugouLitePlaylistDetailResponseParser = KugouLitePlaylistDetailResponseParser(),
     private val diagnostics: LitePlaylistDetailDiagnosticSink = LitePlaylistDetailDiagnosticSink(),
 ) : RemotePlaylistRepository {
+    override suspend fun loadSelectedPlaylist(
+        canonicalPlaylistId: String,
+        snapshot: LitePlaylistSearchSnapshot?,
+    ): RemoteDataResult<PlaylistDetail> {
+        if (snapshot?.matches(canonicalPlaylistId) != true) return invalidDetail()
+        val target = LitePlaylistDetailTarget.fromSearchId(canonicalPlaylistId) ?: return invalidDetail()
+        // Qualified Search4 evidence supplies the summary. Rejected metadata never gates Membership.
+        val summary = snapshot.summary()
+        val result = membershipSource?.load(target)
+        val membership = (result as? RemoteDataResult.Success)?.value
+            ?: return RemoteDataResult.Success(summary.copy(songListUnavailable = true))
+        if (membership.specialId != target.specialId || membership.total < 0 ||
+            membership.songs.size > membership.total ||
+            membership.songs.distinctBy(Song::id).size != membership.songs.size ||
+            membership.songs.any { song ->
+                val ref = RemoteCatalogRef.parseCanonicalId(song.id)
+                ref?.provider != RemoteCatalogProvider.Kugou ||
+                    ref.entityKind != RemoteCatalogEntityKind.Song
+            }
+        ) return RemoteDataResult.Success(summary.copy(songListUnavailable = true))
+        return RemoteDataResult.Success(
+            summary.copy(
+                tracks = membership.songs,
+                sourceTrackCount = membership.total,
+                downloadCapabilities = emptyList(),
+            ),
+        )
+    }
+
     override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> {
         val target = LitePlaylistDetailTarget.fromSearchId(canonicalPlaylistId) ?: return invalidDetail()
         // Always establish the accepted metadata route first; Membership is a separate

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -232,6 +233,13 @@ fun PlaylistDetailScreen(
                     },
                     catalogActionsEnabled = catalogActionsEnabled,
                 )
+                if (detail.searchReportedSongCount != null) {
+                    Text(
+                        text = detail.songCountLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
                 }
                 interactionState.feedback?.let { message ->
                     item("playlist-feedback") {
@@ -267,7 +275,7 @@ fun PlaylistDetailScreen(
 
                         else -> LibraryListToolbar(
                             songCount = displayedTracks.size,
-                            playAllEnabled = catalogActionsEnabled,
+                            playAllEnabled = catalogActionsEnabled && displayedTracks.isNotEmpty(),
                             onPlayAll = {
                                 if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                             },

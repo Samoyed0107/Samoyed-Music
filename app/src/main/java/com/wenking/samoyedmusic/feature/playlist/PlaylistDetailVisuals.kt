@@ -112,7 +112,7 @@ internal fun PlaylistHeader(
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlaylistAction("播放全部", LibraryIconGraphic.Play, true, onPlayAll)
+                    PlaylistAction("播放全部", LibraryIconGraphic.Play, detail.tracks.isNotEmpty(), onPlayAll)
                     PlaylistAction("下载", LibraryIconGraphic.Download, false, onDownload)
                     if (showSaveAction) {
                         PlaylistAction(

@@ -51,32 +51,53 @@ class RemotePlaylistStateOwner(
         }
     }
     private val generation = AtomicLong(0L)
+    private var selectedLiteSnapshot: LitePlaylistSearchSnapshot? = null
 
     var state: RemotePlaylistState by mutableStateOf(RemotePlaylistState.Idle)
         private set
 
     fun ensurePlaylist(canonicalPlaylistId: String) {
+        selectedLiteSnapshot = null
         if (state.canonicalPlaylistId == canonicalPlaylistId) return
-        startRequest(canonicalPlaylistId)
+        startRequest(canonicalPlaylistId, null)
+    }
+
+    fun ensureSelectedPlaylist(canonicalPlaylistId: String, snapshot: LitePlaylistSearchSnapshot?) {
+        if (snapshot?.matches(canonicalPlaylistId) != true) {
+            generation.incrementAndGet()
+            selectedLiteSnapshot = null
+            state = RemotePlaylistState.Error(canonicalPlaylistId, RemoteDataError.InvalidResponse)
+            return
+        }
+        if (state.canonicalPlaylistId == canonicalPlaylistId && selectedLiteSnapshot == snapshot &&
+            state !is RemotePlaylistState.Error) return
+        selectedLiteSnapshot = snapshot
+        startRequest(canonicalPlaylistId, snapshot)
     }
 
     fun retry(canonicalPlaylistId: String) {
         val current = state
-        if (current !is RemotePlaylistState.Error || current.canonicalPlaylistId != canonicalPlaylistId) return
-        startRequest(canonicalPlaylistId)
+        if (current !is RemotePlaylistState.Error && (current !is RemotePlaylistState.Content ||
+                !current.detail.songListUnavailable)) return
+        if (current.canonicalPlaylistId != canonicalPlaylistId) return
+        if (canonicalPlaylistId.startsWith("lite-public-search-specialid:") &&
+            selectedLiteSnapshot?.matches(canonicalPlaylistId) != true) return
+        startRequest(canonicalPlaylistId, selectedLiteSnapshot)
     }
 
-    private fun startRequest(canonicalPlaylistId: String) {
+    private fun startRequest(canonicalPlaylistId: String, snapshot: LitePlaylistSearchSnapshot?) {
         val requestGeneration = generation.incrementAndGet()
         state = RemotePlaylistState.Loading(canonicalPlaylistId)
         (requestScope ?: viewModelScope).launch {
-            val result = repository.loadPlaylist(canonicalPlaylistId)
+            val result = if (snapshot == null) repository.loadPlaylist(canonicalPlaylistId)
+                else repository.loadSelectedPlaylist(canonicalPlaylistId, snapshot)
             if (generation.get() != requestGeneration) return@launch
             state = when (result) {
                 is RemoteDataResult.Failure -> RemotePlaylistState.Error(canonicalPlaylistId, result.error)
                 is RemoteDataResult.Success -> {
                     val detail = result.value
-                    if (detail.sourceTrackCount == 0) {
+                    if (detail.sourceTrackCount == 0 && !detail.songListUnavailable &&
+                        detail.searchReportedSongCount == null && selectedLiteSnapshot == null) {
                         RemotePlaylistState.Empty(canonicalPlaylistId)
                     } else {
                         RemotePlaylistState.Content(canonicalPlaylistId, detail)

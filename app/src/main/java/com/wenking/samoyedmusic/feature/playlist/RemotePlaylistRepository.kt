@@ -7,14 +7,26 @@ import com.wenking.samoyedmusic.feature.playlist.remote.defaultKugouLitePlaylist
 
 fun interface RemotePlaylistRepository {
     suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail>
+
+    suspend fun loadSelectedPlaylist(
+        canonicalPlaylistId: String,
+        snapshot: LitePlaylistSearchSnapshot?,
+    ): RemoteDataResult<PlaylistDetail> = loadPlaylist(canonicalPlaylistId)
 }
 
 internal fun defaultRemotePlaylistRepository(context: Context? = null): RemotePlaylistRepository {
     val standard by lazy { defaultKugouRemotePlaylistRepository() }
     val lite by lazy { defaultKugouLitePlaylistDetailRepository(context) }
-    return RemotePlaylistRepository { id ->
-        // Namespace is captured in the accepted Search4 ID, never the mutable UI preference.
-        if (id.startsWith("lite-public-search-specialid:")) lite.loadPlaylist(id)
-        else standard.loadPlaylist(id)
+    return object : RemotePlaylistRepository {
+        override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> =
+            if (canonicalPlaylistId.startsWith("lite-public-search-specialid:")) lite.loadPlaylist(canonicalPlaylistId)
+            else standard.loadPlaylist(canonicalPlaylistId)
+
+        override suspend fun loadSelectedPlaylist(canonicalPlaylistId: String, snapshot: LitePlaylistSearchSnapshot?): RemoteDataResult<PlaylistDetail> =
+            if (canonicalPlaylistId.startsWith("lite-public-search-specialid:")) {
+                lite.loadSelectedPlaylist(canonicalPlaylistId, snapshot)
+            } else {
+                standard.loadPlaylist(canonicalPlaylistId)
+            }
     }
 }

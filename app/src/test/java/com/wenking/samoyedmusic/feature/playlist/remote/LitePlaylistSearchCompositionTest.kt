@@ -1,0 +1,159 @@
+package com.wenking.samoyedmusic.feature.playlist.remote
+
+import com.wenking.samoyedmusic.core.model.*
+import com.wenking.samoyedmusic.core.remote.*
+import com.wenking.samoyedmusic.feature.playlist.*
+import com.wenking.samoyedmusic.feature.search.SearchPlaylistResult
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Offline tests against the actual selected-Detail repository and StateOwner paths. */
+class LitePlaylistSearchCompositionTest {
+    private fun result(specialId: Int, title: String = "真实搜索歌单"): SearchPlaylistResult =
+        SearchPlaylistResult(
+            playlist = PlaylistSummary(
+                id = "lite-public-search-specialid:$specialId", title = title,
+                songCount = 27, description = "Search4 简介",
+                origin = PlaylistOrigin.RemoteCatalog, writeOwnership = PlaylistWriteOwnership.ReadOnly,
+            ),
+            creator = "搜索作者", creatorId = "39", playCount = 1234,
+            artworkUrl = "https://example.org/cover.png",
+        )
+
+    private fun selection(specialId: Int): LitePlaylistSearchSnapshot =
+        LitePlaylistSearchSnapshot.fromQualifiedClick(result(specialId), "qualified:$specialId", "secret base")!!
+
+    private fun song(number: Int) = Song(
+        RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "$number").canonicalId(),
+        null, "Song $number", "Artist", null, null, 180000,
+        AudioQuality.Unknown, PlaybackAccess.Unresolved,
+    )
+
+    private fun repository(source: LitePlaylistMembershipSource?) =
+        KugouLitePlaylistDetailRepository(
+            currentContext = { error("Detail metadata/credential path MUST NOT be touched") },
+            membershipSource = source,
+        )
+
+    @Test fun selectionCarriesRealSearchEvidenceAndMissingMetadataStaysMissing() {
+        val snapshot = selection(6409645)
+        assertEquals(6409645, snapshot.nativeSpecialId)
+        assertTrue(snapshot.matches(result(6409645).playlist.id))
+        assertEquals("搜索作者", snapshot.summary().creator)
+        assertEquals("Search4 简介", snapshot.summary().description)
+        assertEquals(27, snapshot.summary().searchReportedSongCount)
+        assertEquals(0, snapshot.summary().sourceTrackCount)
+        assertNull(snapshot.summary().creatorArtworkUrl)
+        assertFalse(snapshot.summary().creatorVerified)
+        assertTrue(snapshot.summary().tags.isEmpty())
+    }
+
+    @Test fun distinctSelectionsCannotAttachToDifferentSpecialIdsOrStandardRoutes() {
+        val one = selection(6409645)
+        val two = selection(6409646)
+        assertFalse(one.matches(two.canonicalId))
+        assertFalse(two.matches(one.canonicalId))
+        assertFalse(one.copy(sourceBackend = KugouBackend.STANDARD).matches(one.canonicalId))
+        assertNull(LitePlaylistSearchSnapshot.fromQualifiedClick(
+            result(6409645).copy(playlist = result(6409645).playlist.copy(id = "standard:6409645")),
+            "qualified", "operation",
+        ))
+        assertNull(LitePlaylistSearchSnapshot.fromQualifiedClick(result(6409645), "", "operation"))
+        assertNull(LitePlaylistSearchSnapshot.fromQualifiedClick(result(6409645), "qualified", ""))
+    }
+
+    @Test fun successfulMembershipIsIndependentOfRejectedDetailEndpoint() = runBlocking {
+        val selected = selection(6409645)
+        val songs = listOf(song(123), song(124))
+        var requestedSpecialId = 0
+        val repo = repository(LitePlaylistMembershipSource { target ->
+            requestedSpecialId = target.specialId
+            RemoteDataResult.Success(LitePlaylistMembership(target.specialId, 2, songs))
+        })
+        val loaded = repo.loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success
+        assertEquals(6409645, requestedSpecialId)
+        assertEquals(songs.map(Song::id), loaded.value.tracks.map(Song::id))
+        assertEquals(2, loaded.value.sourceTrackCount)
+        assertEquals(27, loaded.value.searchReportedSongCount)
+        assertEquals(1, loaded.value.playbackSelectionForIndex(1)?.startIndex)
+        assertEquals(songs, loaded.value.playAllSelection.queue)
+        assertFalse(loaded.value.songListUnavailable)
+    }
+
+    @Test fun membershipFailureKeepsSummaryAndShowsUnavailableRatherThanEmpty() = runBlocking {
+        val selected = selection(6409645)
+        val repo = repository(LitePlaylistMembershipSource {
+            RemoteDataResult.Failure(RemoteDataError.ProviderFailure(20006, null))
+        })
+        val loaded = repo.loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success
+        assertTrue(loaded.value.songListUnavailable)
+        assertEquals("真实搜索歌单", loaded.value.title)
+        assertTrue(loaded.value.tracks.isEmpty())
+        assertNull(loaded.value.playbackSelectionForIndex(0))
+        assertEquals("歌曲列表暂不可用", loaded.value.songCountLabel)
+    }
+
+    @Test fun verifiedEmptyIsNotAnErrorOrSearchReportedTotal() = runBlocking {
+        val selected = selection(6409645)
+        val loaded = repository(LitePlaylistMembershipSource {
+            RemoteDataResult.Success(LitePlaylistMembership(it.specialId, 0, emptyList()))
+        }).loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success
+        assertFalse(loaded.value.songListUnavailable)
+        assertTrue(loaded.value.tracks.isEmpty())
+        assertEquals(0, loaded.value.sourceTrackCount)
+        assertEquals(27, loaded.value.searchReportedSongCount)
+    }
+
+    @Test fun missingMismatchedAndDuplicatedMembershipFailClosed() = runBlocking {
+        val selected = selection(6409645)
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            repository(null).loadSelectedPlaylist(selected.canonicalId, null),
+        )
+        assertTrue(repository(null).loadSelectedPlaylist(selection(6409646).canonicalId, selected) is RemoteDataResult.Failure)
+        for (membership in listOf(
+            LitePlaylistMembership(6409646, 1, listOf(song(123))),
+            LitePlaylistMembership(6409645, 1, listOf(song(123), song(123))),
+            LitePlaylistMembership(6409645, 2, listOf(song(123), song(123))),
+        )) {
+            val loaded = repository(LitePlaylistMembershipSource {
+                RemoteDataResult.Success(membership)
+            }).loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success
+            assertTrue(loaded.value.songListUnavailable)
+            assertTrue(loaded.value.tracks.isEmpty())
+        }
+    }
+
+    @Test fun actualStateOwnerRetriesUnavailableMembershipWithoutCallingDetail() = runBlocking {
+        val selected = selection(6409645)
+        var attempts = 0
+        val repo = repository(LitePlaylistMembershipSource {
+            attempts++
+            if (attempts == 1) RemoteDataResult.Failure(RemoteDataError.Network)
+            else RemoteDataResult.Success(LitePlaylistMembership(it.specialId, 1, listOf(song(123))))
+        })
+        val owner = RemotePlaylistStateOwner(repo, this)
+        owner.ensureSelectedPlaylist(selected.canonicalId, selected)
+        yield()
+        assertTrue((owner.state as RemotePlaylistState.Content).detail.songListUnavailable)
+        owner.retry(selected.canonicalId)
+        yield()
+        assertEquals(2, attempts)
+        assertFalse((owner.state as RemotePlaylistState.Content).detail.songListUnavailable)
+    }
+
+    @Test fun stateOwnerRejectsMissingRestoredSelectionWithoutDispatch() = runBlocking {
+        var calls = 0
+        val repo = repository(LitePlaylistMembershipSource {
+            calls++
+            RemoteDataResult.Success(LitePlaylistMembership(it.specialId, 0, emptyList()))
+        })
+        val owner = RemotePlaylistStateOwner(repo, this)
+        owner.ensureSelectedPlaylist(selection(6409645).canonicalId, null)
+        yield()
+        assertTrue(owner.state is RemotePlaylistState.Error)
+        assertEquals(0, calls)
+    }
+}
