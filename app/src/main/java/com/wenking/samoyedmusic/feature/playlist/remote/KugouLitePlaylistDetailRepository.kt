@@ -9,11 +9,20 @@ import com.wenking.samoyedmusic.data.remote.kugou.*
 import com.wenking.samoyedmusic.feature.playlist.*
 import com.wenking.samoyedmusic.feature.search.remote.safeLitePlaylistArtwork
 import android.content.Context
+import com.wenking.samoyedmusic.BuildConfig
+import android.util.Log
 import java.io.StringReader
+import java.util.concurrent.atomic.AtomicLong
 
 /** Original PlaylistInfoNewProtocol.b metadata schema. Detail contains no membership rows. */
 internal class KugouLitePlaylistDetailResponseParser {
-    fun parse(body: String, target: LitePlaylistDetailTarget): RemoteDataResult<KugouPlaylistDetailEvidence> = try {
+    fun parse(body: String, target: LitePlaylistDetailTarget): RemoteDataResult<KugouPlaylistDetailEvidence> =
+        parse(body, target) { }
+
+    internal fun parse(body: String, target: LitePlaylistDetailTarget, unsafeDiagnostic: (String) -> Unit): RemoteDataResult<KugouPlaylistDetailEvidence> {
+        val diagnostic: (String) -> Unit = { message -> runCatching { unsafeDiagnostic(message) }; Unit }
+        var stage = "JSON_ENVELOPE"
+        return try {
         require(body.length <= 1_048_576)
         val root = JsonReader(StringReader(body)).use { reader ->
             reader.strictness = Strictness.STRICT
@@ -21,17 +30,24 @@ internal class KugouLitePlaylistDetailResponseParser {
             require(reader.peek() == JsonToken.END_DOCUMENT && value.isJsonObject)
             value.asJsonObject
         }
+        diagnostic("fields=status:${root.kind("status")},error_code:${root.kind("error_code")},data:${root.kind("data")}")
+        stage = "PROVIDER_STATUS"
         val status = root.integer("status", true)!!
         // Original PlaylistInfoNewProtocol.b reads error_code only on its failure branch.
         // Successful envelopes may omit it; a supplied value must still be an exact integer.
         val code = root.integer("error_code", required = status != 1) ?: 0
         require(status in 0..1 && code >= 0)
+        diagnostic("provider_status=$status error_code=$code")
         if (status != 1 || code != 0) {
+            diagnostic("rejection=PROVIDER_BUSINESS_FAILURE")
             RemoteDataResult.Failure(RemoteDataError.ProviderFailure(code, null))
         } else {
+            stage = "DATA_SHAPE"
             val rows = root.get("data")?.takeIf { it.isJsonArray }?.asJsonArray ?: error("data")
             require(rows.size() == 1 && rows[0].isJsonObject)
             val row = rows[0].asJsonObject
+            diagnostic("fields=row:object,specialid:${row.kind("specialid")},name:${row.kind("name")},count:${row.kind("count")},global_collection_id:${row.kind("global_collection_id")},musiclib_tags:${row.kind("musiclib_tags")}")
+            stage = "METADATA_FIELDS"
             require(row.integer("specialid", true) == target.specialId)
             val gid = row.text("global_collection_id")
             require(target.globalCollectionId == null || gid == target.globalCollectionId)
@@ -56,12 +72,40 @@ internal class KugouLitePlaylistDetailResponseParser {
                 ),
             )
         }
-    } catch (_: RuntimeException) {
-        invalidDetail()
-    } catch (_: java.io.IOException) {
-        invalidDetail()
+        } catch (_: RuntimeException) {
+            diagnostic("rejection=$stage")
+            invalidDetail()
+        } catch (_: java.io.IOException) {
+            diagnostic("rejection=$stage")
+            invalidDetail()
+        }
     }
 }
+
+private fun JsonObject.kind(name: String): String = when (val value = get(name)) {
+    null -> "absent"
+    is JsonNull -> "null"
+    is JsonArray -> "array"
+    is JsonObject -> "object"
+    is JsonPrimitive -> when {
+        value.isString -> "string"
+        value.isBoolean -> "boolean"
+        else -> "number"
+    }
+    else -> "unknown"
+}
+
+/** Only constant labels, types and validated integers may enter this debug channel. */
+internal class LitePlaylistDetailDiagnosticSink(
+    private val enabled: Boolean = BuildConfig.DEBUG,
+    private val output: (String) -> Unit = { line -> runCatching { Log.d("SAMOYED_PLAYLIST_DETAIL_DIAG", line) }; Unit },
+) {
+    fun emit(id: Long, message: String) {
+        if (enabled) runCatching { output("correlation_id=$id profile=LITE_529 endpoint=PLAYLIST_DETAIL_METADATA $message") }
+    }
+}
+
+private val detailDiagnosticIds = AtomicLong()
 
 private fun readUniqueDetailJson(reader: JsonReader, depth: Int = 0): JsonElement {
     require(depth < 64)
@@ -120,6 +164,7 @@ internal class KugouLitePlaylistDetailRepository(
     private val http: KugouHttpClient = KugouHttpClient(newKugouLitePlaylistDetailHttpClient()),
     private val factory: KugouLitePlaylistDetailRequestFactory = KugouLitePlaylistDetailRequestFactory(),
     private val parser: KugouLitePlaylistDetailResponseParser = KugouLitePlaylistDetailResponseParser(),
+    private val diagnostics: LitePlaylistDetailDiagnosticSink = LitePlaylistDetailDiagnosticSink(),
 ) : RemotePlaylistRepository {
     override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> {
         val target = LitePlaylistDetailTarget.fromSearchId(canonicalPlaylistId) ?: return invalidDetail()
@@ -189,13 +234,22 @@ internal class KugouLitePlaylistDetailRepository(
      * Song rows, playback, or permission to contact the public Provider.
      */
     internal suspend fun loadMetadata(target: LitePlaylistDetailTarget): RemoteDataResult<KugouPlaylistDetailEvidence> {
-        val context = currentContext() ?: return unavailable("LITE_PLAYLIST_OWNED_RUNTIME_UNAVAILABLE")
-        val request = try { factory.create(target, context) } catch (_: IllegalArgumentException) { return invalidDetail() }
+        val id = detailDiagnosticIds.incrementAndGet()
+        fun emit(message: String) = diagnostics.emit(id, message)
+        fun fail(error: RemoteDataError): RemoteDataResult.Failure {
+            emit("final_error=${error.javaClass.simpleName}")
+            return RemoteDataResult.Failure(error)
+        }
+        val context = currentContext()
+        emit("context_available=${context != null} registered_dfid_present=${context?.dfid?.let { it != "-" && it.isNotBlank() } == true}")
+        if (context == null) return fail(RemoteDataError.Unknown("LITE_PLAYLIST_OWNED_RUNTIME_UNAVAILABLE"))
+        val request = try { factory.create(target, context) } catch (_: IllegalArgumentException) { return fail(RemoteDataError.InvalidResponse) }
         val response = when (val result = http.execute(request)) {
-            is RemoteDataResult.Failure -> return result
+            is RemoteDataResult.Failure -> return fail(result.error)
             is RemoteDataResult.Success -> result.value
         }
-        if (response.statusCode !in 200..299) return RemoteDataResult.Failure(
+        emit("http_status=${response.statusCode}")
+        if (response.statusCode !in 200..299) return fail(
             when (response.statusCode) {
                 401 -> RemoteDataError.AuthRequired
                 403 -> RemoteDataError.AccessDenied
@@ -204,7 +258,9 @@ internal class KugouLitePlaylistDetailRepository(
                 else -> RemoteDataError.ProviderFailure(response.statusCode, null)
             },
         )
-        return parser.parse(response.body, target)
+        val parsed = parser.parse(response.body, target, ::emit)
+        emit("final_error=${when (parsed) { is RemoteDataResult.Success -> "NONE"; is RemoteDataResult.Failure -> parsed.error.javaClass.simpleName }}")
+        return parsed
     }
 }
 

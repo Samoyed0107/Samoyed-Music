@@ -1,0 +1,15 @@
+{
+  "privileges": {
+    "9dc24f0a2633f6e451389549b9c5ee87": 0
+  },
+  "status": 1,
+  "data": {
+    "9dc24f0a2633f6e451389549b9c5ee87": {
+      "backupdownurl": [
+        "http://fsmvpc.kugou.com/sanitized/backup.mp4"
+      ],
+      "filesize": "25324955",
+      "downurl": "http://fsmvpc.tx.kugou.com/sanitized/primary.mp4"
+    }
+  }
+}

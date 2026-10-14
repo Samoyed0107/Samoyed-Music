@@ -59,6 +59,35 @@ class LiteVideoMvSessionOwnerTest {
         return owner.snapshot() as LiteVideoMvOwnerState.Candidate
     }
 
+    @Test fun privilegeDecisionDiagnosticsAreDistinctAndJvmSafe() {
+        for (decision in listOf(LiteVideoMvRightsDecision.DENIED,
+            LiteVideoMvRightsDecision.UNVERIFIED, LiteVideoMvRightsDecision.ALLOWED_BY_ACCEPTED_POLICY)) {
+            val events = mutableListOf<LiteVideoPrivilegeDiagnostic>()
+            val transport = FakeTransport()
+            val owner = LiteVideoMvSessionOwner(transport, LiteVideoMvRightsPolicy { decision },
+                LiteVideoPrivilegeDiagnosticSink { events += it })
+            owner.select(selection())
+            transport.at(0, LiteVideoMvPhase.DETAIL).deliver(detail)
+            transport.at(1, LiteVideoMvPhase.PRIVILEGE).deliver(privilege)
+            val event = events.single()
+            assertEquals("SUCCESS", event.parser)
+            assertEquals("MATCH", event.consistency)
+            assertEquals(decision == LiteVideoMvRightsDecision.ALLOWED_BY_ACCEPTED_POLICY,
+                event.sourceAdmitted)
+            assertEquals(if (event.sourceAdmitted) 3 else 2, transport.sent.size)
+            assertFalse(event.toString().contains(sd))
+        }
+        val transport = FakeTransport()
+        val events = mutableListOf<LiteVideoPrivilegeDiagnostic>()
+        val owner = LiteVideoMvSessionOwner(transport, explicitSyntheticTestPermit,
+            LiteVideoPrivilegeDiagnosticSink { events += it })
+        owner.select(selection())
+        transport.at(0, LiteVideoMvPhase.DETAIL).deliver(detail)
+        transport.at(1, LiteVideoMvPhase.PRIVILEGE).deliver("invalid-json")
+        assertEquals("PRIVILEGE_PARSE", events.single().failure)
+        assertFalse(events.single().sourceAdmitted)
+    }
+
     @Test fun correctlyOrderedFixtureFlowPublishesOnlyCandidateNotPlayback() {
         val transport = FakeTransport()
         val owner = LiteVideoMvSessionOwner(transport, explicitSyntheticTestPermit)

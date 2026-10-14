@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -183,6 +184,18 @@ class SearchVideo1ProductionIntegrationTest {
         assertEquals(result.searchMvHash, handoff.provisionalRendition.providerHash)
         assertNotNull(handoff.sourceRepository {})
         assertNull(LiteVideoForegroundNavigationHandoffRegistry.consume(result.video.remoteRef))
+        // No new Search2 request: the saved result list must re-arm on a fresh click.
+        assertTrue(owner.prepareLiteVideo1ForegroundNavigation(result))
+        assertEquals(2, transport.sent.size)
+        assertNotEquals(transport.sent[0].generation, transport.sent[1].generation)
+        assertNotNull(LiteVideoForegroundNavigationHandoffRegistry.consume(result.video.remoteRef))
+        val another = (owner.state as SearchVideoRemoteState.Content).results.videos
+            .firstOrNull { it.video.id != result.video.id }
+        if (another != null) {
+            assertTrue(owner.prepareLiteVideo1ForegroundNavigation(another))
+            assertEquals(3, transport.sent.size)
+            assertNotNull(LiteVideoForegroundNavigationHandoffRegistry.consume(another.video.remoteRef))
+        }
         LiteVideoForegroundNavigationHandoffRegistry.clear()
     }
 

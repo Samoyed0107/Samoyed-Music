@@ -1,0 +1,31 @@
+{
+  "data": [
+    {
+      "relate_goods": [],
+      "hash": "9DC24F0A2633F6E451389549B9C5EE87",
+      "level": 2,
+      "trans_param": {
+        "prohibit_play_stopscreen": 1
+      },
+      "name": "周杰伦 - 晴天",
+      "fail_process": 0,
+      "pay_type": 0,
+      "cid": 135001,
+      "info": {
+        "filesize": 25324955,
+        "bitrate": 638310
+      },
+      "privilege": 0,
+      "prices": {
+        "rgl": 0
+      },
+      "singer_name": "周杰伦",
+      "status": 1,
+      "id": 117613,
+      "sale_mode": 0
+    }
+  ],
+  "error_code": 0,
+  "status": 1,
+  "message": ""
+}

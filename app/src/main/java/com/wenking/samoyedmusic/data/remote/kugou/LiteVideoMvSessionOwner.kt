@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.data.remote.kugou
 
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.BuildConfig
 import java.util.UUID
 
 /**
@@ -102,6 +103,30 @@ internal enum class LiteVideoMvRightsDecision {
     ALLOWED_BY_ORIGINAL_CLIENT_CONSUMER,
 }
 
+/** Privilege decision summary contains no Provider response, credential, or media URL. */
+internal data class LiteVideoPrivilegeDiagnostic(
+    val occurrence: String,
+    val authorityKind: String,
+    val parser: String,
+    val providerCode: Int?,
+    val consistency: String,
+    val rights: String,
+    val failure: String,
+    val sourceAdmitted: Boolean,
+)
+
+internal fun interface LiteVideoPrivilegeDiagnosticSink {
+    fun emit(event: LiteVideoPrivilegeDiagnostic)
+
+    companion object {
+        val Debug = LiteVideoPrivilegeDiagnosticSink { event ->
+            if (BuildConfig.DEBUG) runCatching {
+                android.util.Log.d("LiteMvPrivilege", event.toString())
+            }
+        }
+    }
+}
+
 internal sealed interface LiteVideoMvOwnerState {
     data object Idle : LiteVideoMvOwnerState
     data class Pending(val request: LiteVideoMvRequest) : LiteVideoMvOwnerState
@@ -120,6 +145,7 @@ internal sealed interface LiteVideoMvOwnerState {
 internal class LiteVideoMvSessionOwner(
     private val transport: LiteVideoMvTransport,
     private val rightsPolicy: LiteVideoMvRightsPolicy = LiteVideoOriginalForegroundRightsPolicy,
+    private val diagnostics: LiteVideoPrivilegeDiagnosticSink = LiteVideoPrivilegeDiagnosticSink.Debug,
 ) {
     private val lock = Any()
     private val incarnation = UUID.randomUUID().toString()
@@ -268,10 +294,31 @@ internal class LiteVideoMvSessionOwner(
                     reply.body, acceptedDetail, request.selection.mvId,
                     request.selection.searchMkvHash, request.selection.role,
                 )
+                fun record(parser: String, consistency: String, rights: String,
+                           failure: String, admitted: Boolean) {
+                    val event = LiteVideoPrivilegeDiagnostic(
+                        occurrence = "${request.ownerIncarnation.take(8)}:${request.generation}:${request.attempt}",
+                        authorityKind = if (request.selection.endpointProfile ==
+                            LiteVideoEndpointProfile.SYNTHETIC_OFFLINE_TEST) "SYNTHETIC_TEST" else
+                            LiteVideoProductionAuthorityRegistry.current()
+                                ?.takeIf { it.matches(request.selection) }
+                                ?.deviceContext?.kind?.name ?: "UNVERIFIED",
+                        parser = parser,
+                        providerCode = null, // Parser currently has no trustworthy business-code projection.
+                        consistency = consistency,
+                        rights = rights,
+                        failure = failure,
+                        sourceAdmitted = admitted,
+                    )
+                    runCatching { diagnostics.emit(event) }
+                }
                 val next = synchronized(lock) {
                     if (!live(request)) return@synchronized null
                     when (result) {
                         is RemoteDataResult.Failure -> {
+                            if (request.phase == LiteVideoMvPhase.PRIVILEGE) {
+                                record("FAILURE", "NOT_EVALUATED", "UNVERIFIED", "PRIVILEGE_PARSE", false)
+                            }
                             fail(request.selection, result.error)
                             null
                         }
@@ -280,6 +327,7 @@ internal class LiteVideoMvSessionOwner(
                                 result.value.mvId != request.selection.mvId.value ||
                                 result.value.renditionHash.role != request.selection.role
                             ) {
+                                record("SUCCESS", "MISMATCH", "UNVERIFIED", "PRIVILEGE_CONSISTENCY", false)
                                 fail(request.selection, RemoteDataError.InvalidResponse)
                                 null
                             } else {
@@ -294,9 +342,11 @@ internal class LiteVideoMvSessionOwner(
                                     decision == LiteVideoMvRightsDecision.ALLOWED_BY_ACCEPTED_POLICY ||
                                         decision == LiteVideoMvRightsDecision.ALLOWED_BY_ORIGINAL_CLIENT_CONSUMER
                                 if (!mayInspectSource) {
+                                    record("SUCCESS", "MATCH", if (decision == LiteVideoMvRightsDecision.DENIED) "DENIED" else "UNVERIFIED", "RIGHTS_NOT_ALLOWED", false)
                                     current = LiteVideoMvOwnerState.Denied(request.selection, decision)
                                     null
                                 } else {
+                                    record("SUCCESS", "MATCH", "ALLOWED", "NONE", true)
                                     acceptedPrivilege = result.value
                                     acceptedRightsDecision = decision
                                     request(request.selection, LiteVideoMvPhase.SOURCE, request.renditionHash)

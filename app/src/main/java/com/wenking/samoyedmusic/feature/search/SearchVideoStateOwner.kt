@@ -199,6 +199,17 @@ internal class SearchVideoStateOwner(
             it.result.video.id == result.video.id
         } ?: return false
         val candidate = row.liteVideo1RouteCandidateOrNull() ?: return false
+        // Returning from Single Video does not rerun Search2. Re-arm the retained result set
+        // only on an explicit new row click; this retires the old owner and its callbacks.
+        if (liteVideo1Integration.snapshot() !is LiteVideoSearch2IntegrationState.AwaitingRenditionRole) {
+            liteVideo1Integration.observeSearch2Candidates(
+                observedBackend = content.routedResults.routeBinding.actualBackend,
+                epochContext = liteVideoEpochContext,
+                candidates = content.routedResults.videos.mapNotNull {
+                    it.liteVideo1RouteCandidateOrNull()
+                },
+            )
+        }
         val opened = liteVideo1Integration.openCandidate(
             candidate = candidate,
             role = LiteVideoRenditionRole.Mp4Sd,
