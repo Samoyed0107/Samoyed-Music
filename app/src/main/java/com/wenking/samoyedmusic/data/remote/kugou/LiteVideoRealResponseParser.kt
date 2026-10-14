@@ -207,6 +207,21 @@ internal enum class LiteVideoPrivilegeRejection {
     PARSE_OR_SCHEMA, RESOURCE_HASH_MISMATCH, MV_ID_MISMATCH, RENDITION_CONSISTENCY,
 }
 
+/** Fixed labels only. No Provider identifiers, strings or response fragments. */
+internal enum class LiteVideoPrivilegeParseStage {
+    ROOT_JSON, PROVIDER_BUSINESS_ENVELOPE, ROOT_STATUS, DATA_ARRAY, ROW_OBJECT,
+    HASH_FIELD, HASH_RESOURCE_MISMATCH, ID_FIELD, MV_ID_MISMATCH,
+    PRICES_FIELD, RELATE_GOODS_FIELD, TRANS_PARAM_FIELD, INFO_FIELD,
+    RESOURCE_STATUS_FIELD, PRIVILEGE_FIELD, LEVEL_FIELD, PAY_TYPE_FIELD,
+    SALE_MODE_FIELD, FAIL_PROCESS_FIELD, CID_FIELD, DETAIL_RENDITION_CONSISTENCY,
+}
+
+internal data class LiteVideoPrivilegeParseDiagnostic(
+    val stage: LiteVideoPrivilegeParseStage,
+    val providerStatus: Int? = null,
+    val providerErrorCode: Int? = null,
+)
+
 internal class LiteVideoRealPrivilegeResponseParser {
     fun parse(
         body: String,
@@ -215,9 +230,14 @@ internal class LiteVideoRealPrivilegeResponseParser {
         expectedSearchMvHash: LiteSearchMvHash,
         expectedRole: LiteVideoRenditionRole,
         onRejection: (LiteVideoPrivilegeRejection) -> Unit = {},
+        onParseFailure: (LiteVideoPrivilegeParseDiagnostic) -> Unit = {},
     ): RemoteDataResult<LiteVideoProviderPrivilegeEvidence> {
+        var stage = LiteVideoPrivilegeParseStage.DETAIL_RENDITION_CONSISTENCY
+        var providerStatus: Int? = null
+        var providerErrorCode: Int? = null
         fun reject(reason: LiteVideoPrivilegeRejection): RemoteDataResult<LiteVideoProviderPrivilegeEvidence> {
-            onRejection(reason)
+            runCatching { onRejection(reason) }
+            runCatching { onParseFailure(LiteVideoPrivilegeParseDiagnostic(stage, providerStatus, providerErrorCode)) }
             return invalid()
         }
         val expectedRendition = deriveDetailRendition(
@@ -228,48 +248,98 @@ internal class LiteVideoRealPrivilegeResponseParser {
         ) ?: return reject(LiteVideoPrivilegeRejection.RENDITION_CONSISTENCY)
 
         return providerInputBoundary {
-            val root = parseObject(body) ?: return@providerInputBoundary invalid()
-            providerFailure(root)?.let { return@providerInputBoundary it }
-            if (root.strictInt("status") != 1) return@providerInputBoundary invalid()
-            val data = root.strictArray("data") ?: return@providerInputBoundary invalid()
-            if (data.size() != 1) return@providerInputBoundary invalid()
-            val row = data[0].asObjectOrNull() ?: return@providerInputBoundary invalid()
-            val hash = row.strictString("hash") ?: return@providerInputBoundary invalid()
-            if (!VIDEO_HASH.matches(hash)) return@providerInputBoundary invalid()
+            stage = LiteVideoPrivilegeParseStage.ROOT_JSON
+            val root = parseObject(body) ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.PROVIDER_BUSINESS_ENVELOPE
+            providerErrorCode = root.strictInt("error_code")
+            if (providerErrorCode == null) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            providerFailure(root)?.let {
+                reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+                return@providerInputBoundary it
+            }
+            stage = LiteVideoPrivilegeParseStage.ROOT_STATUS
+            providerStatus = root.strictInt("status")
+            if (providerStatus != 1) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.DATA_ARRAY
+            val data = root.strictArray("data") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            if (data.size() != 1) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.ROW_OBJECT
+            val row = data[0].asObjectOrNull() ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.HASH_FIELD
+            val hash = row.strictString("hash") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            if (!VIDEO_HASH.matches(hash)) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.HASH_RESOURCE_MISMATCH
             if (!expectedRendition.sameResource(hash))
                 return@providerInputBoundary reject(LiteVideoPrivilegeRejection.RESOURCE_HASH_MISMATCH)
 
-            val id = row.strictLongNumber("id") ?: return@providerInputBoundary invalid()
-            val expectedId = expectedMvId.value.toLongOrNull() ?: return@providerInputBoundary invalid()
+            stage = LiteVideoPrivilegeParseStage.ID_FIELD
+            val id = row.strictLongNumber("id") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val expectedId = expectedMvId.value.toLongOrNull() ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.MV_ID_MISMATCH
             if (id != expectedId) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.MV_ID_MISMATCH)
 
-            val prices = row.strictObject("prices") ?: return@providerInputBoundary invalid()
-            val relateGoods = row.strictArray("relate_goods") ?: return@providerInputBoundary invalid()
-            val transParam = row.strictObject("trans_param") ?: return@providerInputBoundary invalid()
-            val info = row.strictObject("info") ?: return@providerInputBoundary invalid()
+            stage = LiteVideoPrivilegeParseStage.PRICES_FIELD
+            val prices = row.strictObject("prices") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.RELATE_GOODS_FIELD
+            val relateGoods = row.strictArray("relate_goods") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.TRANS_PARAM_FIELD
+            val transParam = row.strictObject("trans_param") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.INFO_FIELD
+            val info = row.strictObject("info") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
 
+            try {
+            stage = LiteVideoPrivilegeParseStage.RESOURCE_STATUS_FIELD
+            val resourceStatus = row.strictInt("status")?.takeIf { it >= 0 }
+                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.PRIVILEGE_FIELD
+            val privilege = row.strictInt("privilege")
+                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.LEVEL_FIELD
+            val level = row.strictInt("level")
+                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.PAY_TYPE_FIELD
+            val payType = row.strictInt("pay_type")
+                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.SALE_MODE_FIELD
+            val saleMode = row.strictInt("sale_mode")
+                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.FAIL_PROCESS_FIELD
+            val failProcess = row.strictInt("fail_process")
+                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.CID_FIELD
+            val cid = row.strictLongNumber("cid")
+                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            stage = LiteVideoPrivilegeParseStage.PRICES_FIELD
+            val pricesRgl = prices.optionalNonNegativeLong("rgl")
+            stage = LiteVideoPrivilegeParseStage.TRANS_PARAM_FIELD
+            val prohibit = transParam.optionalStrictInt("prohibit_play_stopscreen")
+            stage = LiteVideoPrivilegeParseStage.INFO_FIELD
+            val fileSize = info.optionalPositiveLong("filesize")
+            val bitrate = info.optionalPositiveLong("bitrate")
             RemoteDataResult.Success(
                 LiteVideoProviderPrivilegeEvidence(
                     renditionHash = expectedRendition,
                     mvId = expectedMvId.value,
-                    resourceStatus = row.strictInt("status")?.takeIf { it >= 0 }
-                        ?: return invalid(),
-                    privilege = row.strictInt("privilege") ?: return invalid(),
-                    level = row.strictInt("level") ?: return invalid(),
-                    payType = row.strictInt("pay_type") ?: return invalid(),
-                    saleMode = row.strictInt("sale_mode") ?: return invalid(),
-                    failProcess = row.strictInt("fail_process") ?: return invalid(),
-                    cid = row.strictLongNumber("cid") ?: return invalid(),
+                    resourceStatus = resourceStatus,
+                    privilege = privilege,
+                    level = level,
+                    payType = payType,
+                    saleMode = saleMode,
+                    failProcess = failProcess,
+                    cid = cid,
                     pricesRawJson = prices.toString(),
-                    pricesRgl = prices.optionalNonNegativeLong("rgl"),
+                    pricesRgl = pricesRgl,
                     relateGoodsRawJson = relateGoods.toString(),
                     transParamRawJson = transParam.toString(),
-                    prohibitPlayStopscreen = transParam.optionalStrictInt("prohibit_play_stopscreen"),
+                    prohibitPlayStopscreen = prohibit,
                     infoRawJson = info.toString(),
-                    infoFileSizeBytes = info.optionalPositiveLong("filesize"),
-                    infoBitrate = info.optionalPositiveLong("bitrate"),
+                    infoFileSizeBytes = fileSize,
+                    infoBitrate = bitrate,
                 ),
             )
+            } catch (_: LiteVideoResponseSchemaException) {
+                reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            }
         }
     }
 }

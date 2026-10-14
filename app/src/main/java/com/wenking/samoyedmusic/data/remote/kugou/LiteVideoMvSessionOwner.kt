@@ -109,6 +109,8 @@ internal data class LiteVideoPrivilegeDiagnostic(
     val authorityKind: String,
     val parser: String,
     val providerCode: Int?,
+    val parseStage: LiteVideoPrivilegeParseStage? = null,
+    val providerStatus: Int? = null,
     val consistency: String,
     val rights: String,
     val failure: String,
@@ -291,10 +293,12 @@ internal class LiteVideoMvSessionOwner(
                 val acceptedDetail = synchronized(lock) { if (live(request)) detailBody else null }
                     ?: return
                 var rejection = LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA
+                var parseFailure: LiteVideoPrivilegeParseDiagnostic? = null
                 val result = LiteVideoRealPrivilegeResponseParser().parse(
                     reply.body, acceptedDetail, request.selection.mvId,
                     request.selection.searchMkvHash, request.selection.role,
                     onRejection = { rejection = it },
+                    onParseFailure = { parseFailure = it },
                 )
                 fun record(parser: String, consistency: String, rights: String,
                            failure: String, admitted: Boolean) {
@@ -306,7 +310,9 @@ internal class LiteVideoMvSessionOwner(
                                 ?.takeIf { it.matches(request.selection) }
                                 ?.deviceContext?.kind?.name ?: "UNVERIFIED",
                         parser = parser,
-                        providerCode = null, // Parser currently has no trustworthy business-code projection.
+                        providerCode = parseFailure?.providerErrorCode,
+                        parseStage = if (parser == "FAILURE") parseFailure?.stage else null,
+                        providerStatus = parseFailure?.providerStatus,
                         consistency = consistency,
                         rights = rights,
                         failure = failure,
