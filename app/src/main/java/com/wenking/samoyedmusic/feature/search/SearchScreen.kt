@@ -241,11 +241,13 @@ internal fun SearchScreen(
                                 val routed = remoteState.routedResults
                                 val binding = routed?.routeBinding
                                 val providerActionsEnabled = binding?.let(::searchProviderActionsEnabled) == true
+                                val audioPlaybackEnabled = binding?.let(::searchAudioPlaybackActionsEnabled) == true
                                 SearchResultsSongs(
                                     submittedQuery = state.submittedQuery.orEmpty(),
                                     results = remoteState.results,
                                     routedResults = routed,
                                     providerActionsEnabled = providerActionsEnabled,
+                                    audioPlaybackEnabled = audioPlaybackEnabled,
                                     playerState = playerState,
                                     onPlayAll = {
                                         binding?.let { routeBinding ->

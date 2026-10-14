@@ -30,7 +30,7 @@ class SearchPre5qPlaybackHandoffTest {
     }
 
     @Test
-    fun syntheticLiteCarrierCanBeRepresentedButPre5rActionGateStillPreventsPlaybackCallback() {
+    fun liteQueuePreservesBackendIdentityAndAllowsAudioActionsOnly() {
         val routed = qualifySearchSongResults(results(), binding(KugouBackend.LITE))
         val entries = routed.toPlaybackQueueEntries()
         val standardEntry = qualifySearchSongResults(
@@ -45,14 +45,21 @@ class SearchPre5qPlaybackHandoffTest {
             callbacks += entries.size
         }
 
-        assertEquals(0, callbacks)
+        assertEquals(1, callbacks)
         assertEquals(KugouBackendProvenance.Known(KugouBackend.LITE), entries.single().remoteBinding!!.provenance)
         assertEquals(false, selectsCurrentQualifiedPlayback(standardEntry, entries.single()))
+        assertEquals(true, searchAudioPlaybackActionsEnabled(routed.routeBinding))
+        assertEquals(false, searchProviderActionsEnabled(routed.routeBinding))
+        assertEquals(SearchProviderActionDispatch.Executed, result)
+        assertEquals(SearchProviderActionDispatch.Executed, dispatchSearchProviderAction(routed.routeBinding, SearchProviderAction.PLAY_ALL) { callbacks++ })
+        assertEquals(2, callbacks)
+        assertEquals(SearchProviderActionUnavailableReason.LITE_SEARCH_READ_ONLY,
+            (dispatchSearchProviderAction(routed.routeBinding, SearchProviderAction.SONG_ACTION) { callbacks++ } as SearchProviderActionDispatch.Rejected).reason)
+        assertEquals(2, callbacks)
         assertNotEquals(
             standardEntry.remoteBinding,
             entries.single().remoteBinding,
         )
-        assertEquals(SearchProviderActionUnavailableReason.LITE_SEARCH_READ_ONLY, (result as SearchProviderActionDispatch.Rejected).reason)
     }
 
     private fun binding(backend: KugouBackend) = KugouOperationRouteBinding(
