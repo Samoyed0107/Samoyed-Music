@@ -35,6 +35,28 @@ internal class KugouLitePlaylistMembershipRequestFactory(
             endpoint.username.isEmpty() && endpoint.password.isEmpty())
     }
 
+    /** R13-proven anonymous public Search4 profile; never infer a device identity. */
+    fun createAnonymous(target: LitePlaylistDetailTarget, beginIndex: Int): Request {
+        require(beginIndex in 0..10_000 && beginIndex % LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE == 0)
+        val canonical = linkedMapOf(
+            "appid" to "3116", "clientver" to "5290", "specialid" to target.specialId.toString(),
+            "need_sort" to "1", "module" to "CloudMusic", "pagesize" to "100",
+            "need_rd" to "0", "userid" to "0", "mode" to "1", "type" to "0",
+            "area_code" to "1", "begin_idx" to beginIndex.toString(),
+        )
+        val signedText = canonical.toSortedMap().entries.joinToString("") { "${it.key}=${it.value}" }
+        val signature = md5Hex(MEMBERSHIP_SALT + signedText + MEMBERSHIP_SALT)
+        val params = canonical + ("signature" to signature)
+        val url = endpoint.newBuilder().apply {
+            listOf(
+                "specialid", "need_sort", "module", "signature", "clientver",
+                "pagesize", "need_rd", "userid", "mode", "type",
+                "area_code", "begin_idx", "appid",
+            ).forEach { addQueryParameter(it, params.getValue(it)) }
+        }.build()
+        return Request.Builder().get().url(url).build()
+    }
+
     fun create(
         target: LitePlaylistDetailTarget,
         beginIndex: Int,

@@ -34,6 +34,7 @@ data class RemotePlaybackSourceRequest(
     val fileHash: String?,
     val playbackAccess: PlaybackAccess,
     val requestedQuality: AudioQuality? = null,
+    val remoteBinding: KugouRemoteBinding? = null,
 ) {
     constructor(
         catalogRef: RemoteCatalogRef,
@@ -42,11 +43,13 @@ data class RemotePlaybackSourceRequest(
         requestedQuality: AudioQuality? = null,
         albumAudioId: String? = null,
         albumId: String? = null,
+        remoteBinding: KugouRemoteBinding? = null,
     ) : this(
         identity = RemotePlaybackSourceIdentity.CanonicalCatalog(catalogRef, albumAudioId, albumId),
         fileHash = fileHash,
         playbackAccess = playbackAccess,
         requestedQuality = requestedQuality,
+        remoteBinding = remoteBinding,
     )
 
     val albumAudioId: String?
@@ -66,7 +69,14 @@ data class RemotePlayableSource(
     val uri: String,
     val resolvedQuality: AudioQuality?,
     val favoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
+    /** Ephemeral authority, never part of Song, queue serialization or durable history. */
+    val guard: RemotePlaybackSourceGuard? = null,
 )
+
+interface RemotePlaybackSourceGuard {
+    val exactUri: String
+    fun isCurrent(): Boolean
+}
 
 data class RemoteFavoriteWriteMetadata(
     val providerHash: String,

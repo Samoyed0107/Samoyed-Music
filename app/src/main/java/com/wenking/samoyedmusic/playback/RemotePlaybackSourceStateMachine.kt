@@ -82,6 +82,7 @@ internal class RemotePlaybackSourceStateMachine(
     private val activeJobs = mutableMapOf<PlaybackQueueEntryId, ActiveJob>()
     private val occurrenceOverrides = mutableMapOf<PlaybackQueueEntryId, OccurrencePlaybackQualityOverride>()
     private val pendingQualitySwitches = mutableMapOf<PlaybackQueueEntryId, PendingQualitySwitch>()
+    private val retiredSourceOccurrences = mutableSetOf<PlaybackQueueEntryId>()
     private var queueByOccurrence = emptyMap<PlaybackQueueEntryId, PlaybackQueueEntry>()
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
     private var stateObserver: (() -> Unit)? = null
@@ -142,6 +143,23 @@ internal class RemotePlaybackSourceStateMachine(
         val slot = sourceSlots.getOrPut(entry.occurrenceId) { SourceSlot() }
         return if (slot.state.isRetryable()) startResolution(entry.occurrenceId, slot) else false
     }
+
+    fun expireInvalidSources() {
+        var changed = false
+        sourceSlots.forEach { (id, slot) ->
+            val resolved = slot.state as? RemotePlaybackSourceState.Resolved
+            if (resolved?.source?.guard?.isCurrent() == false) {
+                slot.state = RemotePlaybackSourceState.Failed(RemotePlaybackSourceFailure.AccessDenied)
+                slot.favoriteWriteMetadataFenced = true
+                retiredSourceOccurrences += id
+                changed = true
+            }
+        }
+        if (changed) stateObserver?.invoke()
+    }
+
+    fun takeRetiredSourceOccurrences(): Set<PlaybackQueueEntryId> =
+        retiredSourceOccurrences.toSet().also { retiredSourceOccurrences.clear() }
 
     fun stateFor(occurrenceId: PlaybackQueueEntryId): RemotePlaybackSourceState? = sourceSlots[occurrenceId]?.state
 
@@ -229,6 +247,7 @@ internal class RemotePlaybackSourceStateMachine(
     }
 
     fun release() {
+        retiredSourceOccurrences.clear()
         activeJobs.values.forEach { it.job.cancel() }
         activeJobs.clear()
         sourceSlots.clear()
@@ -249,7 +268,7 @@ internal class RemotePlaybackSourceStateMachine(
             ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
             ?: return false
         if (currentOccurrenceId != occurrenceId) return false
-        if (!entry.isEligibleForCurrentStandardResolver()) {
+        if (entry.remoteBinding == null) {
             slot.state = RemotePlaybackSourceState.Failed(
                 RemotePlaybackSourceFailure.Unavailable("Playback backend is unavailable."),
             )
@@ -308,7 +327,11 @@ internal class RemotePlaybackSourceStateMachine(
         ) return
 
         slot.state = when (result) {
-            is RemotePlaybackSourceResult.Success -> RemotePlaybackSourceState.Resolved(result.source)
+            is RemotePlaybackSourceResult.Success -> if (
+                (entry.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE) || result.source.guard != null) &&
+                result.source.guard?.isCurrent() != false
+            ) RemotePlaybackSourceState.Resolved(result.source)
+            else RemotePlaybackSourceState.Failed(RemotePlaybackSourceFailure.AccessDenied)
             is RemotePlaybackSourceResult.Failure -> RemotePlaybackSourceState.Failed(result.failure)
         }
         slot.favoriteWriteMetadataFenced = result !is RemotePlaybackSourceResult.Success
@@ -395,6 +418,7 @@ internal class RemotePlaybackSourceStateMachine(
                 fileHash = context.providerHash,
                 playbackAccess = entry.presentation.playbackAccess,
                 requestedQuality = requestedQuality,
+                remoteBinding = entry.remoteBinding,
             )
         }
         val song = entry.song ?: return null
@@ -408,6 +432,7 @@ internal class RemotePlaybackSourceStateMachine(
             requestedQuality = requestedQuality,
             albumAudioId = song.providerAlbumAudioId,
             albumId = song.providerAlbumId,
+            remoteBinding = entry.remoteBinding,
         )
     }
 

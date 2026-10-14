@@ -1,0 +1,201 @@
+package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.*
+import java.io.IOException
+import java.net.Proxy
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Authenticator
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.CookieJar
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okio.Buffer
+
+internal sealed interface LiteAudioSourceExchangeResult {
+    data class Response(val httpStatus: Int, val body: ByteArray) : LiteAudioSourceExchangeResult
+    data class Transport(val timeout: Boolean) : LiteAudioSourceExchangeResult
+    data object InvalidResponse : LiteAudioSourceExchangeResult
+}
+
+internal fun interface LiteAudioSourceExchange {
+    suspend fun execute(request: Request): LiteAudioSourceExchangeResult
+}
+
+internal class KugouLiteProductionAudioSourceProvider(
+    private val exchange: LiteAudioSourceExchange = OkHttpLiteAudioSourceExchange(),
+    private val elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+    private val sourceUriPolicy: (String) -> Boolean = String::isRestrictedLiteAudioUri,
+) : LiteQualifiedAudioSourceProvider {
+    override suspend fun resolve(
+        request: RemotePlaybackSourceRequest,
+        credentials: LiteAudioRegistrationCredentials,
+    ): LiteQualifiedAudioSourceProviderResult {
+        if ((request.requestedQuality ?: AudioQuality.Standard) != AudioQuality.Standard) {
+            return failure(RemotePlaybackSourceFailure.Unavailable("Requested Lite audio bitrate is unavailable."))
+        }
+        val hash = request.fileHash
+            ?.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }
+            ?.lowercase()
+            ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Lite source requires a FileHash."))
+        val identity = runCatching {
+            val albumId = request.albumId?.let {
+                require(it.matches(Regex("[0-9]+")))
+                it.toLong().also { value -> require(value >= 0L) }
+            } ?: 0L
+            val albumAudioBinding = request.albumAudioId?.let {
+                require(it.matches(Regex("[1-9][0-9]*")) && it.toLongOrNull() != null)
+                KugouRemoteBinding(
+                    KugouBackendProvenance.Known(KugouBackend.LITE),
+                    KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, it),
+                )
+            }
+            KugouLiteAudioSourceIdentity(
+                fileHashBinding = KugouRemoteBinding(
+                    KugouBackendProvenance.Known(KugouBackend.LITE),
+                    KugouNativeIdentity(KugouNativeIdentityRole.HASH, hash),
+                ),
+                rendition = KugouLiteAudioRendition.STANDARD_128,
+                albumId = albumId,
+                albumAudioBinding = albumAudioBinding,
+                isFreePart = false,
+            )
+        }.getOrElse {
+            return failure(RemotePlaybackSourceFailure.InvalidSource("Lite provider-native identity is malformed."))
+        }
+        val wireRequest = runCatching {
+            KugouLiteAudioSourceRequestFactory(credentials.namespace, clockSeconds).create(identity)
+        }.getOrElse {
+            return failure(RemotePlaybackSourceFailure.InvalidSource("Lite source request construction failed."))
+        }
+        return when (val response = exchange.execute(wireRequest)) {
+            is LiteAudioSourceExchangeResult.Transport -> failure(
+                RemotePlaybackSourceFailure.Transport(
+                    if (response.timeout) RemoteDataError.Timeout else RemoteDataError.Network,
+                ),
+            )
+            LiteAudioSourceExchangeResult.InvalidResponse ->
+                failure(RemotePlaybackSourceFailure.InvalidResponse)
+            is LiteAudioSourceExchangeResult.Response -> when (
+                val outcome = KugouLiteAudioSourceAdmission.admit(
+                    response.httpStatus,
+                    response.body,
+                    hash,
+                    sourceUriPolicy,
+                )
+            ) {
+                is KugouLiteAudioSourceOutcome.Playable -> {
+                    val now = elapsedMs()
+                    val expiry = if (now <= Long.MAX_VALUE - SOURCE_LEASE_MS) now + SOURCE_LEASE_MS else Long.MAX_VALUE
+                    LiteQualifiedAudioSourceProviderResult.Success(
+                        LiteQualifiedAudioSource(
+                            identity = request.identity,
+                            remoteBinding = requireNotNull(request.remoteBinding),
+                            fileHash = hash,
+                            registration = credentials.snapshot,
+                            uri = outcome.uri,
+                            quality = AudioQuality.Standard,
+                            expiresAtElapsedMs = expiry,
+                        ),
+                    )
+                }
+                KugouLiteAudioSourceOutcome.Paywall -> failure(RemotePlaybackSourceFailure.VipRequired)
+                KugouLiteAudioSourceOutcome.VerificationRequired ->
+                    failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+                KugouLiteAudioSourceOutcome.Unauthorized ->
+                    failure(RemotePlaybackSourceFailure.AccessDenied)
+                KugouLiteAudioSourceOutcome.SourceMissing ->
+                    failure(RemotePlaybackSourceFailure.SourceMissing)
+                KugouLiteAudioSourceOutcome.InvalidResponse ->
+                    failure(RemotePlaybackSourceFailure.InvalidResponse)
+                KugouLiteAudioSourceOutcome.Unavailable ->
+                    failure(RemotePlaybackSourceFailure.Unavailable("Lite source Provider did not return a playable rendition."))
+            }
+        }
+    }
+
+    private fun failure(failure: RemotePlaybackSourceFailure) =
+        LiteQualifiedAudioSourceProviderResult.Failure(failure)
+
+    companion object {
+        /** Conservative source lease independently accepted by R15; the URI itself is never persisted. */
+        const val SOURCE_LEASE_MS = 30L * 60_000L
+    }
+}
+
+private class OkHttpLiteAudioSourceExchange(
+    private val client: OkHttpClient = newKugouLiteAudioSourceHttpClient(),
+) : LiteAudioSourceExchange {
+    override suspend fun execute(request: Request): LiteAudioSourceExchangeResult =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!continuation.isActive) return
+                    continuation.resume(
+                        LiteAudioSourceExchangeResult.Transport(
+                            e is SocketTimeoutException ||
+                                e.message?.contains("timeout", ignoreCase = true) == true,
+                        ),
+                    )
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { reply ->
+                        if (!continuation.isActive) return
+                        val body = reply.body
+                        if (body.contentLength() > KugouLiteAudioSourceAdmission.RESPONSE_CAP_BYTES) {
+                            continuation.resume(LiteAudioSourceExchangeResult.InvalidResponse)
+                            return
+                        }
+                        try {
+                            val buffer = Buffer()
+                            val source = body.source()
+                            while (true) {
+                                val remaining = KugouLiteAudioSourceAdmission.RESPONSE_CAP_BYTES + 1L - buffer.size
+                                if (remaining <= 0L) {
+                                    continuation.resume(LiteAudioSourceExchangeResult.InvalidResponse)
+                                    return
+                                }
+                                val count = source.read(buffer, minOf(8192L, remaining))
+                                if (count == -1L) break
+                                if (buffer.size > KugouLiteAudioSourceAdmission.RESPONSE_CAP_BYTES) {
+                                    continuation.resume(LiteAudioSourceExchangeResult.InvalidResponse)
+                                    return
+                                }
+                            }
+                            if (continuation.isActive) {
+                                continuation.resume(
+                                    LiteAudioSourceExchangeResult.Response(reply.code, buffer.readByteArray()),
+                                )
+                            }
+                        } catch (_: IOException) {
+                            if (continuation.isActive) {
+                                continuation.resume(LiteAudioSourceExchangeResult.Transport(timeout = false))
+                            }
+                        }
+                    }
+                }
+            })
+        }
+}
+
+private fun newKugouLiteAudioSourceHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(15, TimeUnit.SECONDS)
+    .writeTimeout(10, TimeUnit.SECONDS)
+    .callTimeout(20, TimeUnit.SECONDS)
+    .followRedirects(false)
+    .followSslRedirects(false)
+    .retryOnConnectionFailure(false)
+    .cookieJar(CookieJar.NO_COOKIES)
+    .authenticator(Authenticator.NONE)
+    .proxy(Proxy.NO_PROXY)
+    .build()

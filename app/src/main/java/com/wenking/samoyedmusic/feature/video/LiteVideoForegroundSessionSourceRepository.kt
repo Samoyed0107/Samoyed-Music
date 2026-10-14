@@ -17,6 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal interface LiteForegroundVideoSourceRepository : VideoSourceRepository {
     fun revalidateCurrentAuthority(): Boolean
+    fun isCurrentAuthority(): Boolean = revalidateCurrentAuthority()
 }
 
 internal data class LiteVideoCurrentSessionAuthority(
@@ -80,6 +81,9 @@ internal class LiteVideoForegroundSessionSourceRepository(
 
     override fun revalidateCurrentAuthority(): Boolean =
         adapter?.revalidateCurrentAuthority() == true
+
+    override fun isCurrentAuthority(): Boolean =
+        adapter?.isCurrentAuthority() == true
 
     override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult {
         // Do not dispatch if a wrong MV/identity or stale/mismatched epoch was supplied.

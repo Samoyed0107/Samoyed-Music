@@ -1,0 +1,186 @@
+package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
+
+import android.content.Context
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.*
+import java.net.URI
+import java.security.MessageDigest
+
+/** Read-only authority facts. This reader never calls an identity-creating registration API. */
+internal data class LiteAudioRegistrationSnapshot(
+    val installKey: String,
+    val credentialEpoch: Long,
+    val generation: Long,
+    val dfidPresent: Boolean,
+    val sourceVerifiedMid: Boolean,
+    val credentialBindingSha256: String = "",
+)
+
+internal data class LiteAudioRegistrationCredentials(
+    val snapshot: LiteAudioRegistrationSnapshot,
+    val namespace: OwnKugouLiteAudioNamespaceBinding,
+)
+
+internal fun readExistingLiteAudioRegistration(context: Context): LiteAudioRegistrationSnapshot? =
+    readExistingLiteAudioRegistrationCredentials(context)?.snapshot
+
+internal fun readExistingLiteAudioRegistrationCredentials(context: Context): LiteAudioRegistrationCredentials? {
+    val prefs = context.getSharedPreferences("samoyed_lite_registration_v1", Context.MODE_PRIVATE)
+    val install = prefs.getString("install_uuid", null)?.takeIf(String::isNotBlank) ?: return null
+    val dfid = prefs.getString("dfid", null)?.takeIf { it.isNotBlank() && it != "-" } ?: return null
+    val mid = prefs.getString("mid", null)
+        ?.takeIf { it.matches(Regex("[0-9]{15,42}")) }
+        ?: return null
+    if (prefs.getString("mid_provenance", null) != "SOURCE_VERIFIED_SAMOYED") return null
+    val epoch = prefs.getLong("credential_epoch", 0)
+    val generation = maxOf(prefs.getLong("generation", 0), prefs.getLong("recovery_generation", 0))
+    val credentialBinding = sha256("$install\u0000$epoch\u0000$generation\u0000$mid\u0000$dfid")
+    val snapshot = LiteAudioRegistrationSnapshot(
+        installKey = install,
+        credentialEpoch = epoch,
+        generation = generation,
+        dfidPresent = true,
+        sourceVerifiedMid = true,
+        credentialBindingSha256 = credentialBinding,
+    )
+    return runCatching {
+        LiteAudioRegistrationCredentials(snapshot, OwnKugouLiteAudioNamespaceBinding(mid, dfid))
+    }.getOrNull()
+}
+
+/** Provider output after strict wire admission; raw Provider response bytes are never retained here. */
+internal data class LiteQualifiedAudioSource(
+    val identity: RemotePlaybackSourceIdentity,
+    val remoteBinding: KugouRemoteBinding,
+    val fileHash: String,
+    val registration: LiteAudioRegistrationSnapshot,
+    val uri: String,
+    val quality: AudioQuality,
+    val expiresAtElapsedMs: Long,
+)
+
+internal sealed interface LiteQualifiedAudioSourceProviderResult {
+    data class Success(val source: LiteQualifiedAudioSource) : LiteQualifiedAudioSourceProviderResult
+    data class Failure(val failure: RemotePlaybackSourceFailure) : LiteQualifiedAudioSourceProviderResult
+}
+
+internal fun interface LiteQualifiedAudioSourceProvider {
+    suspend fun resolve(
+        request: RemotePlaybackSourceRequest,
+        credentials: LiteAudioRegistrationCredentials,
+    ): LiteQualifiedAudioSourceProviderResult
+}
+
+internal class KugouLitePlaybackSourceRepository(
+    private val credentials: () -> LiteAudioRegistrationCredentials?,
+    private val elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val provider: LiteQualifiedAudioSourceProvider? = null,
+    private val sourceUriPolicy: (String) -> Boolean = String::isRestrictedLiteAudioUri,
+) : RemotePlaybackSourceRepository {
+    override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
+        val binding = request.remoteBinding
+        if (binding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE) ||
+            !identityMatches(request, binding) ||
+            request.fileHash?.matches(Regex("[0-9a-fA-F]{32}")) != true
+        ) {
+            return failure(RemotePlaybackSourceFailure.InvalidSource("Lite audio identity is unqualified."))
+        }
+        if ((request.requestedQuality ?: AudioQuality.Standard) != AudioQuality.Standard) {
+            return failure(RemotePlaybackSourceFailure.Unavailable("Requested Lite audio quality is not independently qualified."))
+        }
+        val captured = credentials()
+            ?: return failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+        val port = provider ?: return failure(RemotePlaybackSourceFailure.SourceMissing)
+        val candidate = when (val providerResult = port.resolve(request, captured)) {
+            is LiteQualifiedAudioSourceProviderResult.Success -> providerResult.source
+            is LiteQualifiedAudioSourceProviderResult.Failure -> return failure(providerResult.failure)
+        }
+        val current: () -> Boolean = {
+            credentials()?.snapshot == captured.snapshot && elapsedMs() < candidate.expiresAtElapsedMs
+        }
+        if (!current() ||
+            candidate.registration != captured.snapshot ||
+            candidate.identity != request.identity ||
+            candidate.remoteBinding != binding ||
+            !candidate.fileHash.equals(request.fileHash, ignoreCase = true) ||
+            candidate.quality != AudioQuality.Standard ||
+            !sourceUriPolicy(candidate.uri)
+        ) {
+            return failure(RemotePlaybackSourceFailure.InvalidSource("Lite audio source qualification expired or mismatched."))
+        }
+        val guard = object : RemotePlaybackSourceGuard {
+            private val retired = java.util.concurrent.atomic.AtomicBoolean(false)
+            override val exactUri: String = candidate.uri
+            override fun isCurrent(): Boolean {
+                if (!current()) retired.set(true)
+                return !retired.get()
+            }
+        }
+        return RemotePlaybackSourceResult.Success(
+            RemotePlayableSource(candidate.uri, candidate.quality, guard = guard),
+        )
+    }
+
+    private fun failure(reason: RemotePlaybackSourceFailure) = RemotePlaybackSourceResult.Failure(reason)
+
+    companion object {
+        fun production(context: Context): KugouLitePlaybackSourceRepository =
+            KugouLitePlaybackSourceRepository(
+                credentials = { readExistingLiteAudioRegistrationCredentials(context) },
+                provider = KugouLiteProductionAudioSourceProvider(),
+            )
+
+        fun offline(context: Context): KugouLitePlaybackSourceRepository =
+            KugouLitePlaybackSourceRepository(
+                credentials = { readExistingLiteAudioRegistrationCredentials(context) },
+                provider = null,
+            )
+    }
+}
+
+private fun identityMatches(request: RemotePlaybackSourceRequest, binding: KugouRemoteBinding): Boolean =
+    when (val identity = request.identity) {
+        is RemotePlaybackSourceIdentity.CanonicalCatalog ->
+            binding.nativeIdentity.role == KugouNativeIdentityRole.MIX_SONG_ID &&
+                binding.nativeIdentity.value == identity.catalogRef.nativeId
+        is RemotePlaybackSourceIdentity.KugouProviderNative ->
+            binding.nativeIdentity.role == KugouNativeIdentityRole.ALBUM_AUDIO_ID &&
+                binding.nativeIdentity.value == identity.albumAudioId
+    }
+
+internal fun String.isRestrictedLiteAudioUri(): Boolean {
+    val parsed = runCatching { URI(this) }.getOrNull() ?: return false
+    if (parsed.rawUserInfo != null || parsed.rawFragment != null || parsed.host.isNullOrBlank()) return false
+    val host = parsed.host.lowercase()
+    if (parsed.scheme == "https") {
+        return (host == "kugou.com" || host.endsWith(".kugou.com")) &&
+            parsed.port in setOf(-1, 443) &&
+            parsed.rawPath == parsed.path &&
+            parsed.path.startsWith("/") &&
+            parsed.path.lowercase().endsWith(".mp3")
+    }
+    return parsed.scheme == "http" &&
+        host in setOf("fs.youthandroid2.kugou.com", "fs.youthandroid.kugou.com") &&
+        parsed.port == -1 &&
+        parsed.rawQuery == null &&
+        parsed.rawPath == parsed.path &&
+        parsed.path.startsWith("/") &&
+        parsed.path.lowercase().endsWith(".mp3")
+}
+
+/** Routing is chosen once from the queue entry; a Lite failure can never invoke Standard. */
+internal class BackendBoundAudioSourceRepository(
+    private val standard: RemotePlaybackSourceRepository,
+    private val lite: RemotePlaybackSourceRepository,
+) : RemotePlaybackSourceRepository {
+    override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult =
+        when (request.remoteBinding?.provenance?.backendOrNull) {
+            KugouBackend.LITE -> lite.resolve(request)
+            KugouBackend.STANDARD, null -> standard.resolve(request)
+        }
+}
+
+private fun sha256(value: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }

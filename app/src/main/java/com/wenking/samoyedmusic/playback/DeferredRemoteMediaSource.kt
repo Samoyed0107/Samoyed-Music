@@ -401,7 +401,18 @@ private class DeferredChildMediaSource(
             attachmentStarted = true
         }
         val resolvedItem = originalMediaItem.buildUpon().setUri(source.uri).build()
-        val createdChild = childFactory.createMediaSource(resolvedItem)
+        val guard = source.guard
+        if (guard != null && (!guard.isCurrent() || guard.exactUri != source.uri)) {
+            sourceInfoError = IOException("Remote source authority expired before attachment")
+            return
+        }
+        val createdChild = if (guard == null) childFactory.createMediaSource(resolvedItem)
+        else androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory {
+            LiteAudioMediaDataSource(guard)
+        }.setLoadErrorHandlingPolicy(object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0) {
+            override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+                androidx.media3.common.C.TIME_UNSET
+        }).createMediaSource(resolvedItem)
         synchronized(stateLock) {
             if (invalidated) return
             childSource = createdChild

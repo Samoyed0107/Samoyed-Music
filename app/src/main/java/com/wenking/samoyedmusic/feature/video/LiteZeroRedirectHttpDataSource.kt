@@ -58,15 +58,17 @@ internal class LiteZeroRedirectHttpDataSourceFactory(
         .build(),
     private val observer: LiteVideoTransportObserver = LiteVideoTransportObserver.None,
     private val dataSpecTransform: (DataSpec) -> DataSpec = { it },
+    private val currentAuthority: () -> Boolean = { true },
 ) : DataSource.Factory {
     override fun createDataSource(): DataSource =
-        LiteZeroRedirectHttpDataSource(client, observer, dataSpecTransform)
+        LiteZeroRedirectHttpDataSource(client, observer, dataSpecTransform, currentAuthority)
 }
 
 internal class LiteZeroRedirectHttpDataSource(
     private val client: OkHttpClient,
     private val observer: LiteVideoTransportObserver = LiteVideoTransportObserver.None,
     private val dataSpecTransform: (DataSpec) -> DataSpec = { it },
+    private val currentAuthority: () -> Boolean = { true },
 ) : BaseDataSource(true) {
     private var response: Response? = null
     private var input: InputStream? = null
@@ -79,6 +81,7 @@ internal class LiteZeroRedirectHttpDataSource(
     override fun open(dataSpec: DataSpec): Long {
         check(!opened) { "Lite zero-redirect DataSource is already open." }
         val effectiveDataSpec = dataSpecTransform(dataSpec)
+        requireCurrentAuthority(effectiveDataSpec.position.positionCategory())
         observer.onOpen(
             position = effectiveDataSpec.position,
             length = effectiveDataSpec.length,
@@ -157,6 +160,7 @@ internal class LiteZeroRedirectHttpDataSource(
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+        requireCurrentAuthority(activePositionCategory)
         val source = input ?: throw IOException("Lite zero-redirect DataSource is not open.")
         val requested = if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
             length
@@ -211,6 +215,15 @@ internal class LiteZeroRedirectHttpDataSource(
         closeResponseOnly()
         opened = false
         if (wasOpened) transferEnded()
+    }
+
+    private fun requireCurrentAuthority(positionCategory: String?) {
+        val current = runCatching(currentAuthority).getOrDefault(false)
+        if (current) return
+        throw LiteVideoTransportException(
+            invariant = "LITE_AUTHORITY_NOT_CURRENT",
+            requestPositionCategory = positionCategory,
+        )
     }
 
     private fun closeResponseOnly() {

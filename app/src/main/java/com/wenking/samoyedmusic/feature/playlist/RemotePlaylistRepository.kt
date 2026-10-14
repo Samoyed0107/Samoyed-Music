@@ -14,7 +14,7 @@ internal fun defaultRemotePlaylistRepository(context: Context? = null): RemotePl
     val lite by lazy { defaultKugouLitePlaylistDetailRepository(context) }
     return RemotePlaylistRepository { id ->
         // Namespace is captured in the accepted Search4 ID, never the mutable UI preference.
-        if (id.startsWith("lite-public-search-specialid:")) lite.loadMetadataPlaylist(id)
+        if (id.startsWith("lite-public-search-specialid:")) lite.loadPlaylist(id)
         else standard.loadPlaylist(id)
     }
 }

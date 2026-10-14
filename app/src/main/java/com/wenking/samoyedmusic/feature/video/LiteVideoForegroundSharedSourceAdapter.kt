@@ -48,12 +48,15 @@ internal class LiteVideoForegroundSharedSourceAdapter(
 
     fun revalidateCurrentAuthority(): Boolean {
         if (invalidated) return false
-        if (!lease.isCurrent(currentContext())) {
+        if (!isCurrentAuthority()) {
             invalidate()
             return false
         }
         return true
     }
+
+    fun isCurrentAuthority(): Boolean =
+        !invalidated && lease.isCurrent(currentContext())
 
     private fun invalidate() {
         if (invalidated) return

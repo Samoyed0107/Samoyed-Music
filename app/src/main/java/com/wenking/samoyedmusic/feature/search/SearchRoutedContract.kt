@@ -48,6 +48,7 @@ internal fun selectsCurrentQualifiedPlayback(
 ): Boolean {
     if (currentOccurrence == null || selected == null) return false
     return currentOccurrence.song?.id == selected.song?.id &&
+        currentOccurrence.song?.hash == selected.song?.hash &&
         currentOccurrence.source == selected.source &&
         currentOccurrence.sourceContext == selected.sourceContext &&
         currentOccurrence.remoteBinding == selected.remoteBinding
@@ -128,12 +129,20 @@ internal sealed interface SearchProviderActionDispatch {
 internal fun searchProviderActionsEnabled(binding: KugouOperationRouteBinding): Boolean =
     binding.actualBackend == KugouBackend.STANDARD
 
+internal fun searchAudioPlaybackActionsEnabled(binding: KugouOperationRouteBinding): Boolean =
+    binding.actualBackend in setOf(KugouBackend.STANDARD, KugouBackend.LITE)
+
+internal fun SearchProviderAction.isAudioPlaybackAction(): Boolean = this in setOf(
+    SearchProviderAction.PLAY_ALL, SearchProviderAction.ROW_PLAYBACK,
+    SearchProviderAction.QUEUE, SearchProviderAction.PLAYER_HANDOFF,
+)
+
 internal inline fun dispatchSearchProviderAction(
     binding: KugouOperationRouteBinding,
     action: SearchProviderAction,
     execute: () -> Unit,
 ): SearchProviderActionDispatch {
-    if (!searchProviderActionsEnabled(binding)) {
+    if (!searchProviderActionsEnabled(binding) && !(action.isAudioPlaybackAction() && searchAudioPlaybackActionsEnabled(binding))) {
         return SearchProviderActionDispatch.Rejected(
             action = action,
             reason = SearchProviderActionUnavailableReason.LITE_SEARCH_READ_ONLY,

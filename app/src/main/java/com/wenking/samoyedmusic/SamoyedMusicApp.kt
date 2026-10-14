@@ -247,6 +247,17 @@ internal fun resolvePlayerMoreRequest(
     externalLocalTracks: List<LocalExternalTrack>,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
 ): PlayerMoreActionRequest? {
+    val current = playerState.currentOccurrence
+    if (current?.remoteBinding?.provenance == com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
+            com.wenking.samoyedmusic.core.remote.KugouBackend.LITE)) {
+        return PlayerMoreActionRequest(
+            song = current.song, title = current.presentation.title,
+            context = SongActionContext.RemoteCatalog,
+            capabilities = SongActionCapabilities(canPlayNext = true, canShare = false),
+            information = playbackPresentationInformation(current.presentation),
+            anchor = anchor, playbackEntry = current,
+        )
+    }
     if (playerState.currentQueueSource == PlaybackQueueSource.ProviderNativeRemote) {
         val current = playerState.currentOccurrence ?: return null
         return providerNativePlayerMoreActionRequest(current, anchor)
@@ -304,6 +315,15 @@ internal fun providerNativePlayerMoreActionRequest(
         anchor = anchor,
         playbackEntry = playbackEntry,
     )
+}
+
+internal fun resolvePlayerMoreDownload(
+    request: PlayerMoreActionRequest,
+    resolve: (SongActionRequest) -> SongActionRequest,
+): PlayerMoreActionRequest {
+    if (request.playbackEntry?.remoteBinding?.provenance == com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
+            com.wenking.samoyedmusic.core.remote.KugouBackend.LITE)) return request
+    return request.toSongActionRequestOrNull()?.let(resolve)?.toPlayerMoreActionRequest() ?: request
 }
 
 internal fun resolvePlayerMoreRequest(
@@ -888,10 +908,7 @@ fun SamoyedMusicApp(
             )
 
             activePlayerMoreRequest?.let { pendingRequest ->
-                val downloadResolvedRequest = pendingRequest.toSongActionRequestOrNull()
-                    ?.let(downloadLibrary::resolve)
-                    ?.toPlayerMoreActionRequest()
-                    ?: pendingRequest
+                val downloadResolvedRequest = resolvePlayerMoreDownload(pendingRequest, downloadLibrary::resolve)
                 val request = productionPlayerMoreActionRequest(downloadResolvedRequest)
                 SongOverflowSurface(
                     title = request.title,

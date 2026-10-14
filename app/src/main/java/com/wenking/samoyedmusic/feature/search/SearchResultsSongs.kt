@@ -142,6 +142,7 @@ internal fun SearchResultsSongs(
     results: SearchSongResults,
     routedResults: RoutedSearchSongResults? = null,
     providerActionsEnabled: Boolean = true,
+    audioPlaybackEnabled: Boolean = providerActionsEnabled,
     playerState: PlayerUiState,
     onPlayAll: () -> Unit,
     onPlayResult: (Int) -> Unit,
@@ -165,7 +166,7 @@ internal fun SearchResultsSongs(
         SearchResultsActionRow(
             totalCount = results.totalCount,
             onPlayAll = onPlayAll,
-            providerActionsEnabled = providerActionsEnabled,
+            audioPlaybackEnabled = audioPlaybackEnabled,
         )
         Spacer(modifier = Modifier.height(KcpSpacing.sm))
         SearchSongTableHeader()
@@ -204,7 +205,7 @@ internal fun SearchResultsSongs(
                     onMv = null,
                     artistTarget = artistTarget,
                     onArtistClick = onArtistClick,
-                    playbackEnabled = providerActionsEnabled,
+                    playbackEnabled = audioPlaybackEnabled,
                 )
             }
         }
@@ -215,7 +216,7 @@ internal fun SearchResultsSongs(
 private fun SearchResultsActionRow(
     totalCount: Int,
     onPlayAll: () -> Unit,
-    providerActionsEnabled: Boolean,
+    audioPlaybackEnabled: Boolean,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val compact = maxWidth < 820.dp
@@ -229,7 +230,7 @@ private fun SearchResultsActionRow(
                     style = MaterialTheme.typography.bodyLarge,
                     color = KcpTheme.colors.textSecondary,
                 )
-                if (providerActionsEnabled) {
+                if (audioPlaybackEnabled) {
                     SearchPlayAllButton(onClick = onPlayAll)
                 } else {
                     PassiveResultControl(label = "仅支持查看", glyph = SearchResultGlyph.Play)

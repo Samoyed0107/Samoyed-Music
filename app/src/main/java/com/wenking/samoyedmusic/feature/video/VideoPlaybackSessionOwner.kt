@@ -419,6 +419,7 @@ class VideoPlaybackSessionOwner internal constructor(
                 if (mediaGeneration != activeMediaGeneration) return
                 val prepared = state.preparedSource ?: return
                 if (prepared.videoRef != mediaGeneration.videoRef) return
+                if (!ensureCurrentLitePreparedAuthority()) return
                 engineReportedPlaying = false
                 stopPositionProjection()
                 state = state.copy(
@@ -559,6 +560,7 @@ class VideoPlaybackSessionOwner internal constructor(
             state = state.copy(userPlayIntent = true)
             return
         }
+        if (!ensureCurrentLitePreparedAuthority()) return
         if (state.userPlayIntent && state.phase == VideoPlaybackPhase.Playing) return
         pauseCanonicalAudio()
         engine.play()
@@ -598,6 +600,7 @@ class VideoPlaybackSessionOwner internal constructor(
         if (!state.hasPlaybackIdentity() || !state.userPlayIntent || state.failure != null ||
             state.phase == VideoPlaybackPhase.Ended || state.preparedSource == null
         ) return
+        if (!ensureCurrentLitePreparedAuthority()) return
         pauseCanonicalAudio()
         engine.play()
         state = state.copy(phase = VideoPlaybackPhase.Playing)
@@ -606,6 +609,7 @@ class VideoPlaybackSessionOwner internal constructor(
 
     fun seekTo(positionMs: Long) {
         if (state.preparedSource == null) return
+        if (!ensureCurrentLitePreparedAuthority()) return
         val target = positionMs.coerceAtLeast(0L)
         engine.seekTo(target)
         state = state.copy(positionMs = target)
@@ -642,6 +646,28 @@ class VideoPlaybackSessionOwner internal constructor(
         engine.pause()
         engine.clear()
         state = VideoPlaybackSessionState()
+    }
+
+    internal fun retireInvalidLitePreparedSource() {
+        val prepared = state.preparedSource as? VideoPlaybackPreparedSource.Remote ?: return
+        if (prepared.resolvedSource.remoteTransportPolicy !=
+            VideoRemoteTransportPolicy.LiteZeroRedirectNoCredentials
+        ) return
+        requestGeneration.incrementAndGet()
+        lifecycleSuspended = false
+        engineReportedPlaying = false
+        stopPositionProjection()
+        activeMediaGeneration = null
+        activeHistoryVideo = null
+        activeRecentAdmissionSession = null
+        engine.pause()
+        engine.clear()
+        state = state.copy(
+            preparedSource = null,
+            userPlayIntent = false,
+            phase = VideoPlaybackPhase.Error,
+            failure = VideoPlaybackFailure.TransportPolicyRejected,
+        )
     }
 
     private fun resolveDownloadedAndPrepare(
@@ -862,9 +888,22 @@ class VideoPlaybackSessionOwner internal constructor(
                 ) {
                     break
                 }
+                if (!ensureCurrentLitePreparedAuthority()) break
                 state = state.copy(positionMs = engine.currentPositionMs)
             }
         }
+    }
+
+    private fun ensureCurrentLitePreparedAuthority(): Boolean {
+        val repository = sourceRepository as? LiteForegroundVideoSourceRepository ?: return true
+        val prepared = state.preparedSource as? VideoPlaybackPreparedSource.Remote ?: return true
+        if (prepared.resolvedSource.remoteTransportPolicy !=
+            VideoRemoteTransportPolicy.LiteZeroRedirectNoCredentials
+        ) return true
+        val current = runCatching(repository::revalidateCurrentAuthority).getOrDefault(false)
+        if (current) return true
+        if (state.preparedSource == prepared) retireInvalidLitePreparedSource()
+        return false
     }
 
     private fun stopPositionProjection() {
@@ -902,8 +941,14 @@ class VideoPlaybackSessionOwner internal constructor(
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
                     require(modelClass.isAssignableFrom(VideoPlaybackSessionOwner::class.java))
+                    val liteRepository = sourceRepository as? LiteForegroundVideoSourceRepository
                     return VideoPlaybackSessionOwner(
-                        engine = Media3VideoPlaybackEngine(appContext),
+                        engine = Media3VideoPlaybackEngine(
+                            context = appContext,
+                            liteZeroRedirectDataSourceFactory = LiteZeroRedirectHttpDataSourceFactory(
+                                currentAuthority = { liteRepository?.isCurrentAuthority() ?: true },
+                            ),
+                        ),
                         sourceRepository = sourceRepository,
                         pauseCanonicalAudio = pauseCanonicalAudio,
                         historyRepository = ProductionPlaybackHistoryRepositoryProvider.get(appContext),

@@ -123,37 +123,28 @@ internal class KugouLitePlaylistDetailRepository(
 ) : RemotePlaylistRepository {
     override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> {
         val target = LitePlaylistDetailTarget.fromSearchId(canonicalPlaylistId) ?: return invalidDetail()
-        if (currentContext() == null) return unavailable("LITE_PLAYLIST_OWNED_RUNTIME_UNAVAILABLE")
-        // A nonempty Detail response cannot supply Song rows. Require the dependency before POST.
-        val membership = membershipSource ?: return unavailable("LITE_PLAYLIST_MEMBERSHIP_RUNTIME_UNAVAILABLE")
-        val detail = when (val result = loadMetadata(target)) {
+        // Always establish the accepted metadata route first; Membership is a separate
+        // capability and must never make an otherwise valid Detail page disappear.
+        val metadata = when (val result = loadMetadataPlaylist(canonicalPlaylistId)) {
             is RemoteDataResult.Failure -> return result
             is RemoteDataResult.Success -> result.value
         }
-        val tracks = when (val result = membership.load(target)) {
-            is RemoteDataResult.Failure -> return result
+        val rows = when (val result = membershipSource?.load(target)) {
             is RemoteDataResult.Success -> result.value
+            else -> return RemoteDataResult.Success(metadata)
         }
-        if (tracks.specialId != target.specialId || tracks.total != detail.detailCount || tracks.total < 0 ||
-            tracks.songs.size != tracks.total || tracks.songs.distinctBy(Song::id).size != tracks.songs.size ||
-            tracks.songs.any { song ->
+        if (rows.specialId != target.specialId || rows.total < 0 ||
+            rows.songs.size > rows.total || rows.songs.distinctBy(Song::id).size != rows.songs.size ||
+            rows.songs.any { song ->
                 val ref = RemoteCatalogRef.parseCanonicalId(song.id)
                 ref?.provider != RemoteCatalogProvider.Kugou || ref.entityKind != RemoteCatalogEntityKind.Song
             }
-        ) return invalidDetail()
+        ) return RemoteDataResult.Success(metadata)
         return RemoteDataResult.Success(
-            PlaylistDetail(
-                PlaylistSummary(
-                    id = canonicalPlaylistId, title = detail.title, songCount = detail.detailCount,
-                    description = detail.description, origin = PlaylistOrigin.RemoteCatalog,
-                    writeOwnership = PlaylistWriteOwnership.ReadOnly,
-                ),
-                creator = detail.creatorName, description = detail.description, tags = detail.tags,
-                tracks = tracks.songs,
-                // Lite media authority is not established by metadata/membership fixtures.
-                downloadCapabilities = emptyList(), artworkUrl = detail.artworkUrl,
-                creatorArtworkUrl = detail.creatorArtworkUrl, creatorId = detail.creatorId,
-                sourceTrackCount = tracks.total, creatorVerified = false,
+            metadata.copy(
+                tracks = rows.songs,
+                // Playback sources are resolved lazily by the existing shared Audio resolver.
+                downloadCapabilities = emptyList(),
             ),
         )
     }
@@ -222,11 +213,15 @@ internal fun defaultKugouLitePlaylistDetailRepository(
     context: Context? = null,
     http: KugouHttpClient = KugouHttpClient(newKugouLitePlaylistDetailHttpClient()),
     factory: KugouLitePlaylistDetailRequestFactory = KugouLitePlaylistDetailRequestFactory(),
+    membershipSource: LitePlaylistMembershipSource = KugouLitePlaylistMembershipSource(
+        currentContext = { null },
+        anonymousPublic = true,
+    ),
 ): KugouLitePlaylistDetailRepository {
     val owned = context?.applicationContext?.let(::LitePlaylistOwnedRuntime)
     return KugouLitePlaylistDetailRepository(
         currentContext = { owned?.currentDetailContext() },
-        membershipSource = null,
+        membershipSource = membershipSource,
         http = http,
         factory = factory,
     )

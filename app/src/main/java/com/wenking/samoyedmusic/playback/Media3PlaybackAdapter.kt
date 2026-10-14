@@ -348,6 +348,7 @@ internal class ServicePlaybackCoordinator(
     init {
         engine.setObserver(::onEngineChanged)
         remoteSourceStateMachine?.setStateObserver {
+            retireFailedLiteSource()
             installAcceptedQualitySwitch()
             deliverAcceptedRemoteSource()
             if (!coordinatorMutationInProgress) publishSnapshot()
@@ -895,6 +896,25 @@ internal class ServicePlaybackCoordinator(
         remoteMaterializationRegistry?.materialize(occurrenceId, resolved.source)
     }
 
+    private fun retireFailedLiteSource() {
+        val retired = remoteSourceStateMachine?.takeRetiredSourceOccurrences().orEmpty()
+        val registry = remoteMaterializationRegistry ?: return
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        try {
+            retired.forEach { id ->
+                val index = queueEntries.indexOfFirst { it.occurrenceId == id }
+                val entry = queueEntries.getOrNull(index) ?: return@forEach
+                val generation = registry.generationFor(id) ?: return@forEach
+                registry.resetGeneration(id, generation + 1)
+                engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, generation + 1))
+                if (id == currentOccurrenceId) engine.prepare(false)
+            }
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
+    }
+
     private fun deliverAcceptedCloudSource() {
         val owner = cloudSourceStateMachine ?: return
         val registry = remoteMaterializationRegistry ?: return
@@ -947,6 +967,7 @@ internal class ServicePlaybackCoordinator(
             favoriteWriteMetadata = favoriteWriteMetadata,
             qualitySwitchAvailable = currentId != null &&
                 queueEntries.getOrNull(index)?.requiresRemoteSourceResolution() == true &&
+                queueEntries.getOrNull(index)?.isEligibleForCurrentStandardResolver() == true &&
                 remoteSourceState is RemotePlaybackSourceState.Resolved,
             isPlaying = if (remoteSourceState.isRemoteSourcePreparing() || cloudPreparing || remoteSourceError != null) false else engine.isPlaying,
             positionMs = engine.positionMs.nonNegativeTime(),

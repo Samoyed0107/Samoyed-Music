@@ -27,6 +27,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -208,6 +210,7 @@ class PlaybackService : MediaSessionService() {
             .build()
             .also { exoPlayer ->
             exoPlayer.setHandleAudioBecomingNoisy(true)
+            if (com.wenking.samoyedmusic.BuildConfig.DEBUG) exoPlayer.addAnalyticsListener(SharedAudioRuntimeDiagnostics())
         }
         val audioPolicyApplier = PlaybackAudioPolicyApplier(
             audioAttributes = audioAttributes,
@@ -220,23 +223,45 @@ class PlaybackService : MediaSessionService() {
             }
         }
         val playbackQualityPreferenceOwner = GlobalPlaybackQualityPreferenceOwner.production(this)
-        val productionAuthRuntime = ProductionAuthRuntime.production(application)
+        // Local playback must remain usable when this package has no network authority.
+        // Do not start account restoration or construct a remotely executable Standard port then.
+        val providerNetworkAllowed = checkSelfPermission(android.Manifest.permission.INTERNET) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val productionAuthRuntime = if (providerNetworkAllowed) ProductionAuthRuntime.production(application) else null
         val remoteSourceStateMachine = RemotePlaybackSourceStateMachine(
             scope = serviceScope,
-            repository = KugouRemotePlaybackSourceRepository(
-                authenticatedSourceDataSource = KugouAuthenticatedSourceRemoteDataSource(
-                    KugouAuthenticatedTrackerClient(productionAuthRuntime),
+            repository = BackendBoundAudioSourceRepository(
+                standard = if (productionAuthRuntime == null) com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository {
+                    com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult.Failure(
+                        com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure.Unavailable("Network authority is unavailable."))
+                } else KugouRemotePlaybackSourceRepository(
+                    authenticatedSourceDataSource = KugouAuthenticatedSourceRemoteDataSource(
+                        KugouAuthenticatedTrackerClient(productionAuthRuntime),
+                    ),
                 ),
+                lite = if (providerNetworkAllowed) {
+                    KugouLitePlaybackSourceRepository.production(this)
+                } else {
+                    KugouLitePlaybackSourceRepository.offline(this)
+                },
             ),
             requestedQualityProvider = { playbackQualityPreferenceOwner.currentPreference.audioQuality },
         )
+        serviceScope.launch {
+            while (true) {
+                delay(250)
+                remoteSourceStateMachine.expireInvalidSources()
+            }
+        }
         val cloudSourceStateMachine = CloudPlaybackSourceStateMachine(
             scope = serviceScope,
-            repository = com.wenking.samoyedmusic.data.remote.kugou.KugouCloudPlaybackSourceRepository(productionAuthRuntime::isCurrent),
-            contextProvider = { productionAuthRuntime.authenticatedRequestContext },
+            repository = com.wenking.samoyedmusic.data.remote.kugou.KugouCloudPlaybackSourceRepository {
+                productionAuthRuntime?.isCurrent(it) == true
+            },
+            contextProvider = { productionAuthRuntime?.authenticatedRequestContext },
         )
-        serviceScope.launch {
-            productionAuthRuntime.state.collect { cloudSourceStateMachine.onAuthChanged() }
+        productionAuthRuntime?.let { runtime ->
+            serviceScope.launch { runtime.state.collect { cloudSourceStateMachine.onAuthChanged() } }
         }
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),

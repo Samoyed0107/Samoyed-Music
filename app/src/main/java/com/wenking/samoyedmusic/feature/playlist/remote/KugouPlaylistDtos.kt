@@ -68,6 +68,7 @@ private data class KugouPlaylistTracksDataDto(
     val pagesize: Int?,
     val count: Int?,
     val songs: List<KugouPlaylistTrackDto>?,
+    val info: List<KugouPlaylistTrackDto>?,
 )
 
 private data class KugouPlaylistTrackDto(
@@ -82,6 +83,7 @@ private data class KugouPlaylistTrackDto(
     @SerializedName("trans_param") val transParam: KugouPlaylistTransParamDto?,
     val shield: Int?,
     val fileid: String?,
+    @SerializedName("audio_id") val audioId: String?,
 )
 
 private data class KugouPlaylistSingerDto(
@@ -142,6 +144,7 @@ internal class KugouPlaylistDetailResponseParser(
 
 internal class KugouPlaylistTracksResponseParser(
     private val gson: Gson = Gson(),
+    private val liteAnonymous: Boolean = false,
 ) {
     fun parse(body: String): RemoteDataResult<KugouPlaylistTrackPage> {
         val envelope = try {
@@ -157,7 +160,9 @@ internal class KugouPlaylistTracksResponseParser(
         val beginIndex = data.beginIndex?.takeIf { it >= 0 } ?: return invalid()
         val pageSize = data.pagesize?.takeIf { it > 0 } ?: return invalid()
         val totalCount = data.count?.takeIf { it >= 0 } ?: return invalid()
-        val rows = data.songs ?: return invalid()
+        // R13 observed data.songs; original BillsDetailProtocol also has data.info.
+        // Do not change Standard response admission with a Lite-specific fallback.
+        val rows = data.songs ?: (if (liteAnonymous) data.info else null) ?: return invalid()
         if (rows.size > pageSize || beginIndex > totalCount) return invalid()
 
         val songs = ArrayList<Song>(rows.size)
@@ -226,10 +231,12 @@ internal class KugouPlaylistTracksResponseParser(
                         ?: dto.transParam?.unionCover?.takeIf(String::isNotBlank),
                 ),
                 durationMs = durationMs,
-                quality = AudioQuality.Standard,
+                quality = if (liteAnonymous) AudioQuality.Unknown else AudioQuality.Standard,
                 playbackAccess = PlaybackAccess.Unresolved,
                 artistRef = artistRef,
-                providerAlbumId = dto.albumId?.trim()?.takeIf(String::isNotEmpty),
+                providerAlbumId = (dto.albumId ?: dto.albuminfo?.albumId ?: dto.albuminfo?.id)
+                    ?.trim()?.takeIf(String::isNotEmpty),
+                providerAudioId = dto.audioId?.trim()?.takeIf(String::isNotEmpty),
             ),
         )
     }

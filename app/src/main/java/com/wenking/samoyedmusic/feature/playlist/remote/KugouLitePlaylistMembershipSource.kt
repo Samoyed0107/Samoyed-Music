@@ -8,26 +8,27 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.*
 
-/**
- * Bounded candidate response adapter: data.songs mapping follows the existing
- * typed parser. The original Lite Membership response shape is NOT yet qualified.
- * Keep this source outside the production default pending original response proof.
- */
+/** R13-proven public anonymous Membership; registered/private mode remains separate. */
 internal class KugouLitePlaylistMembershipSource(
     private val currentContext: () -> LitePlaylistMembershipWireContext?,
     private val factory: KugouLitePlaylistMembershipRequestFactory = KugouLitePlaylistMembershipRequestFactory(),
     private val http: KugouHttpClient = KugouHttpClient(newKugouLitePlaylistDetailHttpClient()),
-    private val parser: KugouPlaylistTracksResponseParser = KugouPlaylistTracksResponseParser(),
+    private val parser: KugouPlaylistTracksResponseParser = KugouPlaylistTracksResponseParser(liteAnonymous = true),
+    private val anonymousPublic: Boolean = false,
 ) : LitePlaylistMembershipSource {
     override suspend fun load(target: LitePlaylistDetailTarget): RemoteDataResult<LitePlaylistMembership> {
-        val context = currentContext() ?: return failure("LITE_PLAYLIST_MEMBERSHIP_IDENTITY_UNAVAILABLE")
+        val context = if (anonymousPublic) null
+            else currentContext() ?: return failure("LITE_PLAYLIST_MEMBERSHIP_IDENTITY_UNAVAILABLE")
         var beginIndex = 0
         var total: Int? = null
         val songs = ArrayList<Song>()
         val seen = HashSet<String>()
         while (true) {
             if (beginIndex > 10_000) return invalid()
-            val request = try { factory.create(target, beginIndex, context) }
+            val request = try {
+                if (anonymousPublic) factory.createAnonymous(target, beginIndex)
+                else factory.create(target, beginIndex, context!!)
+            }
                 catch (_: IllegalArgumentException) { return invalid() }
             val response = when (val result = http.execute(request)) {
                 is RemoteDataResult.Failure -> return result
