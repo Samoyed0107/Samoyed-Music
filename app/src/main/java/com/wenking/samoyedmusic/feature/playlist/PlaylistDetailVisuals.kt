@@ -48,6 +48,7 @@ internal fun PlaylistHeader(
     onToggleSaved: () -> Unit,
     showDeleteAction: Boolean,
     onDeletePlaylist: () -> Unit,
+    catalogActionsEnabled: Boolean = true,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 1_020.dp
@@ -107,7 +108,7 @@ internal fun PlaylistHeader(
                     }
                     Spacer(Modifier.height(KcpSpacing.xxs))
                 }
-                Row(
+                if (catalogActionsEnabled) Row(
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

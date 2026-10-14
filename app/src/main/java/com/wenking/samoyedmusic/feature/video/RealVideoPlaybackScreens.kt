@@ -129,8 +129,9 @@ suspend fun resolveRemoteVideoEntry(
 fun RemoteSingleVideoPlaybackScreen(
     request: RemoteVideoRouteRequest?,
     owner: VideoPlaybackSessionOwner,
-    downloadOwner: VideoDownloadProductOwner,
+    downloadOwner: VideoDownloadProductOwner?,
     relationRepository: VideoRelationRepository,
+    entryResolutionOverride: RemoteVideoEntryResolution? = null,
     onBack: () -> Unit,
     onFullscreen: () -> Unit,
     isFavorite: Boolean,
@@ -142,6 +143,7 @@ fun RemoteSingleVideoPlaybackScreen(
     var resolution by remember(request) { mutableStateOf<RemoteVideoEntryResolution?>(null) }
     LaunchedEffect(request, relationRepository, owner) {
         resolution = when {
+            entryResolutionOverride != null -> entryResolutionOverride
             request == null -> RemoteVideoEntryResolution.Unavailable
             owner.state.video?.remoteRef == request.videoRef -> RemoteVideoEntryResolution.Ready(
                 video = requireNotNull(owner.state.video),
@@ -163,7 +165,8 @@ fun RemoteSingleVideoPlaybackScreen(
             }
     }
     LaunchedEffect(ready?.video?.remoteRef, request?.relationSongRef, downloadOwner) {
-        ready?.let { downloadOwner.open(it.video, request?.relationSongRef).join() }
+        val downloads = downloadOwner ?: return@LaunchedEffect
+        ready?.let { downloads.open(it.video, request?.relationSongRef).join() }
     }
     DisposableEffect(owner) {
         owner.enterSingle()
@@ -198,22 +201,22 @@ fun RemoteSingleVideoPlaybackScreen(
                         modifier = Modifier.fillMaxWidth().height(frameHeight),
                     )
                     if (displayVideo != null) {
-                        val downloadAction = compactDownloadAction(downloadOwner.state.phase)
+                        val downloadAction = downloadOwner?.let { compactDownloadAction(it.state.phase) }
                         RemoteVideoMetadataActions(
                             video = displayVideo,
                             isFavorite = isFavorite,
                             onFavoriteToggle = onFavoriteToggle,
-                            downloadLabel = downloadAction.label,
-                            downloadEnabled = downloadAction.enabled,
+                            downloadLabel = downloadAction?.label ?: "下载暂不可用",
+                            downloadEnabled = downloadAction?.enabled == true,
                             onDownload = {
-                                if (downloadOwner.state.phase == VideoDownloadProductPhase.Available) {
+                                if (downloadOwner?.state?.phase == VideoDownloadProductPhase.Available) {
                                     downloadOwner.download(onVideoDownloadScheduled)
                                 }
                             },
                             onShare = onShare,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        if (downloadOwner.state.phase == VideoDownloadProductPhase.ChoosingRendition) {
+                        if (downloadOwner?.state?.phase == VideoDownloadProductPhase.ChoosingRendition) {
                             VideoDownloadRenditionChooser(
                                 options = downloadOwner.state.options,
                                 onSelect = { downloadOwner.selectRendition(it, onVideoDownloadScheduled) },

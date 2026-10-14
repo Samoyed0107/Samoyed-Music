@@ -9,6 +9,8 @@ import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.data.remote.kugou.KugouOperationRouteBinding
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfileId
+import com.wenking.samoyedmusic.feature.entitydetail.liteAlbumDetailRouteId
 
 internal data class SearchCategoryRequestIdentity(
     val submittedOperation: SearchSubmittedOperation,
@@ -54,6 +56,29 @@ internal data class RoutedSearchAlbumResults(
         get() = SearchAlbumResults(totalCount, albums.map(RoutedSearchAlbumResult::result))
 }
 
+internal fun RoutedSearchAlbumResult.albumDetailRouteIdOrNull(): String? {
+    if (remoteBinding.provenance.backendOrNull != routeBinding.actualBackend) return null
+    if (remoteBinding.nativeIdentity.role != KugouNativeIdentityRole.ALBUM_ID) return null
+    val nativeId = remoteBinding.nativeIdentity.value
+    return when (routeBinding.actualBackend) {
+        KugouBackend.LITE -> {
+            if (result.id != nativeId) return null
+            runCatching { liteAlbumDetailRouteId(nativeId) }.getOrNull()
+        }
+        KugouBackend.STANDARD -> {
+            val ref = RemoteCatalogRef.parseCanonicalId(result.id) ?: return null
+            if (
+                ref.provider != RemoteCatalogProvider.Kugou ||
+                ref.entityKind != RemoteCatalogEntityKind.Album ||
+                ref.nativeId != nativeId
+            ) null else result.id
+        }
+    }
+}
+
+internal fun RoutedSearchAlbumResults.albumDetailRouteIdFor(result: SearchAlbumResult): String? =
+    albums.singleOrNull { row -> row.result.id == result.id }?.albumDetailRouteIdOrNull()
+
 internal data class RoutedSearchPlaylistResult(
     val result: SearchPlaylistResult,
     val routeBinding: KugouOperationRouteBinding,
@@ -70,18 +95,30 @@ internal data class RoutedSearchPlaylistResults(
         get() = SearchPlaylistResults(totalCount, playlists.map(RoutedSearchPlaylistResult::result))
 }
 
-private fun qualifiedSearchRowKey(
+internal fun qualifiedSearchRowKey(
     category: SearchResultCategory,
     binding: KugouOperationRouteBinding,
     remoteBinding: KugouRemoteBinding,
+): String = qualifiedSearchRowKey(
+    category = category,
+    backend = binding.actualBackend,
+    nativeIdentity = remoteBinding.nativeIdentity,
+    profileId = binding.profileId,
+)
+
+internal fun qualifiedSearchRowKey(
+    category: SearchResultCategory,
+    backend: KugouBackend,
+    nativeIdentity: KugouNativeIdentity,
+    profileId: KugouRequestProfileId,
 ): String = listOf(
     RemoteCatalogProvider.Kugou.name,
-    binding.actualBackend.name,
+    backend.name,
     category.name,
-    remoteBinding.nativeIdentity.role.name,
-    remoteBinding.nativeIdentity.value,
-    binding.profileId.endpointFamily.name,
-    binding.profileId.contractRevision,
+    nativeIdentity.role.name,
+    nativeIdentity.value,
+    profileId.endpointFamily.name,
+    profileId.contractRevision,
 ).joinToString("|")
 
 internal fun qualifySearchVideoResults(

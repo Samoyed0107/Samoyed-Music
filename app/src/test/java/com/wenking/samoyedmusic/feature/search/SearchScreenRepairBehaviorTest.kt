@@ -285,8 +285,25 @@ class SearchScreenRepairBehaviorTest {
         assertEquals(listOf("queue:STANDARD:0"), rootEvents.toList())
     }
 
+    @Test fun litePlaylistDetailClickRetainsSearch4IdentityAfterPreferenceChanges() {
+        val playlistId = "lite-public-search-specialid:6409645"
+        val rows = SearchPlaylistResults(1, listOf(SearchPlaylistResult(
+            PlaylistSummary(playlistId, "Lite Detail Route", 1, null, PlaylistOrigin.RemoteCatalog, PlaylistWriteOwnership.ReadOnly),
+            null, null,
+        )))
+        render(playlistResults = rows) { _, _ -> success("lite-song") }
+        submit("Q")
+        compose.runOnIdle { preference.value = KugouBackendPreferenceState(KugouBackend.STANDARD, 8L) }
+        compose.onNode(hasText("歌单") and hasClickAction()).performClick()
+        compose.onNodeWithText("Lite Detail Route").performClick()
+        assertEquals(listOf("playlist:$playlistId"), rootEvents.toList())
+        assertEquals(listOf("playlists:Q"), categoryCalls.toList())
+        assertEquals(listOf("Q" to KugouBackend.LITE), calls.toList())
+    }
+
     private fun render(
         restoration: StateRestorationTester? = null,
+        playlistResults: SearchPlaylistResults = SearchPlaylistResults.Empty,
         response: suspend (String, KugouBackend) -> RemoteDataResult<SearchSongResults>,
     ) {
         fun repository(backend: KugouBackend) = SearchRepository { query ->
@@ -309,7 +326,7 @@ class SearchScreenRepairBehaviorTest {
         }, requestScope = scope))
         put(SearchPlaylistStateOwner(repository = SearchPlaylistRepository {
             categoryCalls += "playlists:$it"
-            RemoteDataResult.Success(SearchPlaylistResults.Empty)
+            RemoteDataResult.Success(playlistResults)
         }, requestScope = scope))
         put(SearchVideoStateOwner(repository = SearchVideoRepository {
             categoryCalls += "videos:$it"
@@ -329,7 +346,7 @@ class SearchScreenRepairBehaviorTest {
                     onVideoClick = { rootEvents += "video" },
                     onArtistClick = { rootEvents += "artist" },
                     onAlbumClick = { rootEvents += "album" },
-                    onPlaylistClick = { rootEvents += "playlist" },
+                    onPlaylistClick = { rootEvents += "playlist:${it.playlist.id}" },
                     onCanonicalVideoClick = { rootEvents += "canonical-video" },
                     backendPreferenceState = preference.value,
                 )

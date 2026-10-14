@@ -23,6 +23,17 @@ class AlbumDetailRouteSourceTest {
     }
 
     @Test
+    fun liteRouteIsBackendQualifiedAndNakedNativeIdNeverRoutes() {
+        val qualified = liteAlbumDetailRouteId("960399")
+        val lite = resolveAlbumDetailRouteSource(qualified) as AlbumDetailRouteSource.Lite
+        assertEquals(960399L, lite.albumId.value)
+
+        assertEquals(AlbumDetailRouteSource.Missing, resolveAlbumDetailRouteSource("960399"))
+        assertEquals(AlbumDetailRouteSource.Missing, resolveAlbumDetailRouteSource("lite_kugou_album_0"))
+        assertEquals(AlbumDetailRouteSource.Missing, resolveAlbumDetailRouteSource("lite_kugou_album_bad"))
+    }
+
+    @Test
     fun existingDemoAlbum_remainsDeferredFakeAndUnknownNonRemoteIsMissing() {
         assertTrue(resolveAlbumDetailRouteSource(FakeEntityDetailCatalog.ALBUM_TIDES) is AlbumDetailRouteSource.DeferredFake)
         assertEquals(AlbumDetailRouteSource.Missing, resolveAlbumDetailRouteSource("not-an-album"))

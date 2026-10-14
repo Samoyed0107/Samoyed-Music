@@ -53,93 +53,54 @@ fun AlbumDetailScreen(
         onExitSelection = { selectionState = selectionState.exit() },
     )
 
-    KcpPage(modifier, KcpContentLane.Library) {
-        DetailAtmosphere(Modifier.matchParentSize())
-        Column(Modifier.fillMaxSize()) {
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(vertical = KcpSpacing.xs),
-            ) {
-                item("album-header") {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val compact = maxWidth < 980.dp
-                    Row(Modifier.fillMaxWidth().heightIn(min = 210.dp), verticalAlignment = Alignment.CenterVertically) {
-                        LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
-                        Spacer(Modifier.width(if (compact) KcpSpacing.sm else KcpSpacing.xl))
-                        EntityArtwork(
-                            detail.id,
-                            detail.title,
-                            if (compact) 148.dp else 184.dp,
-                            artworkUrl = detail.artworkUrl,
-                        )
-                        Spacer(Modifier.width(if (compact) KcpSpacing.md else KcpSpacing.xxl))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
-                            Text(detail.title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
-                            val artistInteraction = detail.artistRef?.let { artistRef ->
-                                Modifier.clickable { onArtistClick(artistRef) }
-                            } ?: Modifier
-                            Text(
-                                text = detail.artist + if (detail.artistRef != null) "  ›" else "",
-                                modifier = artistInteraction,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = KcpTheme.colors.textPrimary,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            val albumMetadata = buildList {
-                                detail.year?.takeIf(String::isNotBlank)?.let(::add)
-                                add("${detail.songs.size}首歌")
-                                detail.genre?.takeIf(String::isNotBlank)?.let(::add)
-                            }
-                            Text(
-                                albumMetadata.joinToString("  |  "),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = KcpTheme.colors.textSecondary,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
-                                DetailAction("播放全部", LibraryIconGraphic.Play, { onPlayQueue(detail.songs, 0) }, true)
-                                DetailAction("下载", LibraryIconGraphic.Download, { notice = "已选择整张专辑下载" })
-                                DetailAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪" })
-                                DetailAction(
-                                    if (isFavorite) "已收藏" else "收藏",
-                                    LibraryIconGraphic.EmptyCollection,
-                                    onFavoriteToggle,
-                                )
-                            }
-                            DetailNotice(notice)
-                        }
-                        LibraryCircleAction(LibraryIconGraphic.More, "专辑更多操作", { notice = "暂无更多可用操作" }, glass = false)
-                    }
-                }
-            }
-                stickyHeader("album-toolbar") {
-                    Column(Modifier.background(KcpTheme.colors.background)) {
-                    if (selectionState.isActive) {
-                        LibrarySelectionHeader(
-                            selectedCount = selectionState.selectedCount,
-                            allSelected = selectionState.isAllSelected(detail.songs.map(Song::id)),
-                            onToggleAll = {
-                                selectionState = if (selectionState.isAllSelected(detail.songs.map(Song::id))) {
-                                    selectionState.deselectAll()
-                                } else {
-                                    selectionState.selectAll(detail.songs.map(Song::id))
-                                }
-                            },
-                            onDone = { selectionState = selectionState.exit() },
-                        )
+    SharedAlbumPresentation(
+        modifier = modifier,
+        identity = detail.id,
+        title = detail.title,
+        artist = detail.artist,
+        metadata = buildList {
+            detail.year?.takeIf(String::isNotBlank)?.let(::add)
+            add("${detail.songs.size}首歌")
+            detail.genre?.takeIf(String::isNotBlank)?.let(::add)
+        }.joinToString("  |  "),
+        artworkUrl = detail.artworkUrl,
+        onBack = onBack,
+        onArtistClick = detail.artistRef?.let { artistRef -> { onArtistClick(artistRef) } },
+        headerActions = listOf(
+            SharedAlbumAction("播放全部", LibraryIconGraphic.Play, { onPlayQueue(detail.songs, 0) }, emphasized = true),
+            SharedAlbumAction("下载", LibraryIconGraphic.Download, { notice = "已选择整张专辑下载" }),
+            SharedAlbumAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪" }),
+            SharedAlbumAction(if (isFavorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, onFavoriteToggle),
+        ),
+        headerNotice = notice,
+        trailing = {
+            LibraryCircleAction(LibraryIconGraphic.More, "专辑更多操作", { notice = "暂无更多可用操作" }, glass = false)
+        },
+        songCount = detail.songs.size,
+        playAllEnabled = detail.songs.isNotEmpty(),
+        onPlayAll = { if (detail.songs.isNotEmpty()) onPlayQueue(detail.songs, 0) },
+        toolbarActions = listOf(
+            LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = {
+                selectionState = selectionState.enter()
+            }),
+        ),
+        selection = if (selectionState.isActive) {
+            SharedAlbumSelectionPresentation(
+                selectedCount = selectionState.selectedCount,
+                allSelected = selectionState.isAllSelected(detail.songs.map(Song::id)),
+                onToggleAll = {
+                    selectionState = if (selectionState.isAllSelected(detail.songs.map(Song::id))) {
+                        selectionState.deselectAll()
                     } else {
-                        LibraryListToolbar(
-                            songCount = detail.songs.size,
-                            onPlayAll = { if (detail.songs.isNotEmpty()) onPlayQueue(detail.songs, 0) },
-                            actions = listOf(
-                                LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = {
-                                    selectionState = selectionState.enter()
-                                }),
-                            ),
-                        )
+                        selectionState.selectAll(detail.songs.map(Song::id))
                     }
-                    DetailSongTableHeader()
-                    }
-                }
+                },
+                onDone = { selectionState = selectionState.exit() },
+            )
+        } else {
+            null
+        },
+        rows = {
                 itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
                     val current = playerState.currentSong?.id == song.id
                     LibrarySongRow(
@@ -178,7 +139,8 @@ fun AlbumDetailScreen(
                         },
                     )
                 }
-            }
+        },
+        bottomBar = {
             if (capabilities.canMultiSelect && selectionState.isActive) {
                 LibrarySelectionActionBar(
                     policy = selectionPolicy,
@@ -198,6 +160,6 @@ fun AlbumDetailScreen(
                     },
                 )
             }
-        }
-    }
+        },
+    )
 }

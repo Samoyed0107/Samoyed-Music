@@ -99,6 +99,27 @@ class KugouLiteAlbumSearchProtocolTest {
     }
 
     @Test
+    fun directChineseAlbumKeyword_isEncodedOnceAndSignedAsDecodedKeyword() {
+        var signed: Map<String, String>? = null
+        val request = KugouLiteAlbumSearchRequestFactory(
+            context = KugouAnonymousContext(mid = "12345678901234567890"),
+            clockSeconds = { 1_760_000_000L },
+            signParameters = { parameters ->
+                signed = parameters.toMap()
+                "offline-signature"
+            },
+        ).create("魔杰座")
+
+        assertEquals("魔杰座", request.url.queryParameter("keyword"))
+        assertTrue(request.url.encodedQuery.orEmpty().contains("keyword=%E9%AD%94%E6%9D%B0%E5%BA%A7"))
+        assertEquals("魔杰座", signed?.get("keyword"))
+        assertEquals("offline-signature", request.url.queryParameter("signature"))
+        assertEquals("1", request.url.queryParameter("category"))
+        assertEquals("0", request.url.queryParameter("sorttype"))
+        assertEquals("0", request.url.queryParameter("searchsong"))
+    }
+
+    @Test
     fun anonymousAndSyntheticDeviceBoundary_failsClosed() {
         fun rejects(context: KugouAnonymousContext): Boolean = runCatching {
             KugouLiteAlbumSearchRequestFactory(context = context)

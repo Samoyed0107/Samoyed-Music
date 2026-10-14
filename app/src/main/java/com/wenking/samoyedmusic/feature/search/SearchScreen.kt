@@ -69,6 +69,7 @@ internal fun SearchScreen(
     backendPreferenceState: KugouBackendPreferenceState = KugouBackendPreferenceState(),
     modifier: Modifier = Modifier,
     onCanonicalVideoClick: ((SearchVideoResult) -> Unit)? = null,
+    onLiteCanonicalVideoClick: ((SearchVideoResult) -> Unit)? = null,
 ) {
     val state = rememberSearchUiState()
     val songStateOwner: SearchSongStateOwner = viewModel()
@@ -85,6 +86,9 @@ internal fun SearchScreen(
         operation = submittedOperation,
         selectedCategory = state.selectedResultCategory,
     )
+    LaunchedEffect(backendPreferenceState.backend, backendPreferenceState.preferenceRevision) {
+        videoStateOwner.updateLiteVideo1Authority(backendPreferenceState)
+    }
     LaunchedEffect(submittedOperation) {
         submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
     }
@@ -336,11 +340,19 @@ internal fun SearchScreen(
                             )
                             is SearchAlbumRemoteState.Content -> {
                                 val routed = remoteState.routedResults
-                                val standardActions = routed?.routeBinding?.actualBackend == KugouBackend.STANDARD
                                 SearchResultsAlbums(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results,
-                                    onAlbumClick = if (standardActions) onAlbumClick else null,
+                                    onAlbumClick = routed?.let { routedResults ->
+                                        { album ->
+                                            val row = routedResults.albums.singleOrNull {
+                                                it.result.id == album.id
+                                            }
+                                            row?.albumDetailRouteIdOrNull()?.let { routeId ->
+                                                onAlbumClick(album.copy(id = routeId))
+                                            }
+                                        }
+                                    },
                                     qualifiedRowKeys = routed?.albums
                                         ?.associate { row -> row.result.id to row.qualifiedRowKey }
                                         .orEmpty(),
@@ -389,10 +401,22 @@ internal fun SearchScreen(
                             is SearchPlaylistRemoteState.Content -> {
                                 val routed = remoteState.routedResults
                                 val standardActions = routed?.routeBinding?.actualBackend == KugouBackend.STANDARD
+                                val liteDetail = routed?.routeBinding?.actualBackend == KugouBackend.LITE
                                 SearchResultsPlaylists(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results.playlists,
-                                    onPlaylistClick = if (standardActions) onPlaylistClick else null,
+                                    onPlaylistClick = when {
+                                        standardActions -> onPlaylistClick
+                                        liteDetail -> { result ->
+                                            val row = routed.playlists.singleOrNull { it.result == result }
+                                            val target = com.wenking.samoyedmusic.data.remote.kugou.LitePlaylistDetailTarget
+                                                .fromSearchId(result.playlist.id)
+                                            if (target != null && row?.remoteBinding?.nativeIdentity?.value == target.specialId.toString()) {
+                                                onPlaylistClick(result)
+                                            }
+                                        }
+                                        else -> null
+                                    },
                                     qualifiedRowKeys = routed?.playlists
                                         ?.associate { row -> row.result.playlist.id to row.qualifiedRowKey }
                                         .orEmpty(),
@@ -440,11 +464,27 @@ internal fun SearchScreen(
                             )
                             is SearchVideoRemoteState.Content -> {
                                 val routed = remoteState.routedResults
-                                val standardActions = routed?.routeBinding?.actualBackend == KugouBackend.STANDARD
+                                val routedClick = routed?.let { routedResults ->
+                                    { result: SearchVideoResult ->
+                                        val row = routedResults.videos.singleOrNull {
+                                            it.result.video.id == result.video.id
+                                        }
+                                        when (row?.searchVideo1ActionMode()) {
+                                            SearchVideo1ActionMode.STANDARD_SHARED_VIDEO ->
+                                                onCanonicalVideoClick?.invoke(result)
+                                            SearchVideo1ActionMode.LITE_REAL_VIDEO_CANDIDATE ->
+                                                if (videoStateOwner.prepareLiteVideo1ForegroundNavigation(result)) {
+                                                    onLiteCanonicalVideoClick?.invoke(result)
+                                                }
+                                            SearchVideo1ActionMode.INVALID, null -> Unit
+                                        }
+                                        Unit
+                                    }
+                                }
                                 SearchResultsVideos(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results,
-                                    onCanonicalVideoClick = if (standardActions) onCanonicalVideoClick else null,
+                                    onCanonicalVideoClick = routedClick,
                                     qualifiedRowKeys = routed?.videos
                                         ?.associate { row -> row.result.video.id to row.qualifiedRowKey }
                                         .orEmpty(),

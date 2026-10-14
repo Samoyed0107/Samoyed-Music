@@ -96,20 +96,26 @@ internal fun EntityArtwork(
 internal fun DetailAction(
     label: String,
     graphic: LibraryIconGraphic,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     emphasized: Boolean = false,
 ) {
+    val enabled = onClick != null
+    val foreground = when {
+        !enabled -> KcpTheme.colors.textSecondary
+        emphasized -> KcpTheme.colors.accent
+        else -> KcpTheme.colors.textPrimary
+    }
     Row(
         Modifier.height(48.dp).clip(RoundedCornerShape(KcpRadii.md))
             .background(if (emphasized) KcpTheme.colors.accentSoft else KcpTheme.colors.glassStrong.copy(alpha = .75f))
             .border(1.dp, if (emphasized) KcpTheme.colors.accent.copy(alpha = .20f) else KcpTheme.colors.glassBorder, RoundedCornerShape(KcpRadii.md))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button) { onClick?.invoke() }
             .padding(horizontal = KcpSpacing.lg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
     ) {
-        LibraryIcon(graphic, if (emphasized) KcpTheme.colors.accent else KcpTheme.colors.textPrimary, Modifier.size(20.dp))
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = if (emphasized) KcpTheme.colors.accent else KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+        LibraryIcon(graphic, foreground, Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = foreground, fontWeight = FontWeight.SemiBold)
     }
 }
 

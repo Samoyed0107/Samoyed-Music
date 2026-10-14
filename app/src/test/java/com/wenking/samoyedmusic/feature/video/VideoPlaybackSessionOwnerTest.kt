@@ -663,6 +663,16 @@ class VideoPlaybackSessionOwnerTest {
         engine.emitPlayerErrorForPrepared(index = 1, message = "current-B")
         assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
         assertEquals("current-B", (owner.state.failure as VideoPlaybackFailure.PlayerFailure).message)
+
+        engine.emitPlaybackChangedForPrepared(index = 1, isPlaying = false, positionMs = 13_000L)
+        engine.emitPlaybackStateChangedForPrepared(
+            index = 1,
+            isPlaying = false,
+            isBuffering = false,
+            positionMs = 13_500L,
+        )
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+        assertEquals("current-B", (owner.state.failure as VideoPlaybackFailure.PlayerFailure).message)
     }
 
     @Test

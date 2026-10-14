@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -22,7 +23,7 @@ internal fun RemotePlaylistDetailDestination(
     onBack: () -> Unit,
     artworkUrlHint: String? = null,
     modifier: Modifier = Modifier,
-    stateOwner: RemotePlaylistStateOwner = viewModel(),
+    stateOwner: RemotePlaylistStateOwner = viewModel(factory = RemotePlaylistStateOwner.productionFactory(LocalContext.current)),
     content: @Composable (PlaylistDetail) -> Unit,
 ) {
     LaunchedEffect(canonicalPlaylistId) {

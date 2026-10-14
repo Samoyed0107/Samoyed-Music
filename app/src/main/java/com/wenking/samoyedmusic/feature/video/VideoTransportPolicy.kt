@@ -4,11 +4,15 @@ import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
+import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoSourceTransportDecision
+import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoSourceTransportPolicy
 import java.io.IOException
 import java.net.URI
 
 internal object VideoTransportPolicy {
     private val approvedCleartextHosts = setOf(
+        "fsmvandroid.kugou.com",
+        "fsmvandroid.tx.kugou.com",
         "fsmvpc.kugou.com",
         "fsmvpc.tx.kugou.com",
     )
@@ -33,7 +37,17 @@ internal object VideoTransportPolicy {
 
     fun approvedUrls(source: ResolvedVideoSource): List<String> =
         (listOf(source.primaryUrl) + source.backupUrls)
-            .filter(::isApproved)
+            .filter { rawUrl ->
+                when (source.remoteTransportPolicy) {
+                    VideoRemoteTransportPolicy.SharedDefault -> isApproved(rawUrl)
+                    VideoRemoteTransportPolicy.LiteZeroRedirectNoCredentials -> {
+                        val uri = runCatching { URI(rawUrl) }.getOrNull()
+                        uri != null &&
+                            LiteVideoSourceTransportPolicy.classify(uri, redirectCount = 0) ==
+                            LiteVideoSourceTransportDecision.ACCEPTED_EVIDENCED_HTTP
+                    }
+                }
+            }
             .distinct()
 
     fun shouldAttemptBackup(failure: Throwable): Boolean = failure is IOException

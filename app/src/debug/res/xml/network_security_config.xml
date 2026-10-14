@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+
+    <!-- Debug/instrumentation-only loopback transport. Release keeps the main config. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">fsmvpc.kugou.com</domain>
+        <domain includeSubdomains="false">fsmvpc.tx.kugou.com</domain>
+    </domain-config>
+</network-security-config>

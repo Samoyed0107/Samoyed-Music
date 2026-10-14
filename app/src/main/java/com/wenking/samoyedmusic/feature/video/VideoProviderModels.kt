@@ -60,6 +60,7 @@ data class ResolvedVideoSource(
     val backupUrls: List<String>,
     val expectedFileSize: Long?,
     val containerFamily: String?,
+    val remoteTransportPolicy: VideoRemoteTransportPolicy = VideoRemoteTransportPolicy.SharedDefault,
 ) {
     init {
         require(videoRef == rendition.videoRef)
@@ -67,6 +68,15 @@ data class ResolvedVideoSource(
         require(backupUrls.all(String::isNotBlank))
         require(expectedFileSize == null || expectedFileSize >= 0L)
     }
+}
+
+/**
+ * Transport behavior belongs to source authority, not a global player setting.
+ * Standard/shared sources retain their existing behavior; Lite may opt into a stricter executor.
+ */
+enum class VideoRemoteTransportPolicy {
+    SharedDefault,
+    LiteZeroRedirectNoCredentials,
 }
 
 sealed interface VideoSourceResolutionFailure {

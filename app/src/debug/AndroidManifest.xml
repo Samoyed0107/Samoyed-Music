@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".feature.video.Media3LocalRuntimeTestActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+        <activity
+            android:name=".feature.video.Media3BoundedPlaybackTestActivity"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+        <provider
+            android:name=".feature.video.Media3LocalRuntimeFixtureProvider"
+            android:authorities="${applicationId}.media3.localruntime"
+            android:exported="false"
+            android:grantUriPermissions="false" />
+    </application>
+</manifest>

@@ -1,10 +1,12 @@
 package com.wenking.samoyedmusic.feature.playlist
 
+import android.content.Context
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
@@ -39,6 +41,15 @@ class RemotePlaylistStateOwner(
     private val repository: RemotePlaylistRepository = defaultRemotePlaylistRepository(),
     private val requestScope: CoroutineScope? = null,
 ) : ViewModel() {
+    companion object {
+        fun productionFactory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(RemotePlaylistStateOwner::class.java))
+                return RemotePlaylistStateOwner(defaultRemotePlaylistRepository(context.applicationContext)) as T
+            }
+        }
+    }
     private val generation = AtomicLong(0L)
 
     var state: RemotePlaylistState by mutableStateOf(RemotePlaylistState.Idle)

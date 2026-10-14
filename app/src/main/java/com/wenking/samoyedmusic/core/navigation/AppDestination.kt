@@ -237,8 +237,12 @@ sealed interface AppDestination {
     data object RemoteVideoGraph : AppDestination {
         const val videoRefArgument = "videoRef"
         const val relationSongRefArgument = "relationSongRef"
+        const val playbackModeArgument = "playbackMode"
+        const val litePlaybackMode = "lite"
         const val routePrefix = "video/remote/"
-        override val route = "$routePrefix{$videoRefArgument}?$relationSongRefArgument={$relationSongRefArgument}"
+        override val route =
+            "$routePrefix{$videoRefArgument}?$relationSongRefArgument={$relationSongRefArgument}" +
+                "&$playbackModeArgument={$playbackModeArgument}"
         override val label = "远程视频播放"
         override val isTopLevel = false
 
@@ -256,6 +260,27 @@ sealed interface AppDestination {
                     append('=')
                     append(it)
                 }
+            }
+        }
+
+        fun liteRouteFor(videoRef: String, relationSongRef: String? = null): String {
+            requireCanonicalRemoteRef(videoRef, com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Video)
+            relationSongRef?.let {
+                requireCanonicalRemoteRef(it, com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song)
+            }
+            return buildString {
+                append(routePrefix)
+                append(videoRef)
+                append('?')
+                relationSongRef?.let {
+                    append(relationSongRefArgument)
+                    append('=')
+                    append(it)
+                    append('&')
+                }
+                append(playbackModeArgument)
+                append('=')
+                append(litePlaybackMode)
             }
         }
     }

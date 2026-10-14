@@ -7,11 +7,21 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoProductionAuthorityRegistry
+import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoRealPlaybackAuthorityProvider
+import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoRenditionRole
+import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.feature.search.remote.normalizeKugouArtwork
+import com.wenking.samoyedmusic.feature.video.LiteVideoForegroundNavigationHandoff
+import com.wenking.samoyedmusic.feature.video.LiteVideoForegroundNavigationHandoffRegistry
+import com.wenking.samoyedmusic.feature.video.LiteVideoSearch2IntegrationState
+import com.wenking.samoyedmusic.feature.video.LiteVideoSearch2OwnerIntegration
 import com.wenking.samoyedmusic.feature.video.VideoRelationBatch
 import com.wenking.samoyedmusic.feature.video.VideoRelationRepository
+import com.wenking.samoyedmusic.feature.video.defaultLiteVideoSearch2OwnerIntegration
 import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -59,10 +69,18 @@ internal class SearchVideoStateOwner(
     private val repository: SearchVideoRepository? = null,
     private val videoRelationRepository: VideoRelationRepository = defaultVideoRelationRepository(),
     private val requestScope: CoroutineScope? = null,
+    private val liteVideo1Integration: LiteVideoSearch2OwnerIntegration =
+        defaultLiteVideoSearch2OwnerIntegration(),
+    private val liteVideoRealAuthorityProvider: LiteVideoRealPlaybackAuthorityProvider =
+        LiteVideoProductionAuthorityRegistry,
 ) : ViewModel() {
     private val generation = AtomicLong(0L)
     private var acceptedQuery: String? = null
     private var acceptedOperation: SearchSubmittedOperation? = null
+    private var liteVideoAuthorityPreference: KugouBackendPreferenceState? = null
+    private var liteVideoAuthorityRevision = 0L
+    private var liteVideoEpochContext = LiteVideoSearch2EpochContext.anonymous(0L)
+    private var liteVideoEpochFromRealAuthority = false
     private val routedPort: SearchVideosPort by lazy {
         repository?.let { injected ->
             SearchVideosPort(
@@ -76,6 +94,40 @@ internal class SearchVideoStateOwner(
 
     var state: SearchVideoRemoteState by mutableStateOf(SearchVideoRemoteState.Idle)
         private set
+
+    /** Search composition refreshes backend preference and, when present, the current registered
+     * Lite 5.2.9 namespace/credential epoch. Absence of real authority remains an anonymous
+     * lifecycle fence and therefore cannot pass the real dispatch admission.
+     */
+    fun updateLiteVideo1Authority(preference: KugouBackendPreferenceState) {
+        val current = liteVideoAuthorityPreference
+        if (current != null && preference.preferenceRevision < current.preferenceRevision) return
+        val realEpoch = if (preference.backend == KugouBackend.LITE) {
+            liteVideoRealAuthorityProvider.current()?.let { authority ->
+                LiteVideoSearch2EpochContext(
+                    namespace = authority.namespace,
+                    namespaceEpoch = authority.namespaceEpoch,
+                    credentialSubject = authority.credentialSubject,
+                    credentialEpoch = authority.credentialEpoch,
+                )
+            }
+        } else {
+            null
+        }
+        val preferenceChanged = current != preference
+        val authorityChanged = when {
+            realEpoch != null -> !liteVideoEpochFromRealAuthority || liteVideoEpochContext != realEpoch
+            else -> liteVideoEpochFromRealAuthority
+        }
+        if (!preferenceChanged && !authorityChanged) return
+        liteVideoAuthorityPreference = preference
+        liteVideoAuthorityRevision = Math.addExact(liteVideoAuthorityRevision, 1L)
+        liteVideoEpochFromRealAuthority = realEpoch != null
+        liteVideoEpochContext = realEpoch
+            ?: LiteVideoSearch2EpochContext.anonymous(liteVideoAuthorityRevision)
+        liteVideo1Integration.onBackendChanged(preference.backend)
+        liteVideo1Integration.onEpochChanged(liteVideoEpochContext)
+    }
 
     fun acceptSubmittedQuery(query: String?) {
         val normalized = query?.trim()?.takeIf(String::isNotEmpty)
@@ -109,8 +161,19 @@ internal class SearchVideoStateOwner(
     fun acceptSubmittedOperation(operation: SearchSubmittedOperation?) {
         if (acceptedOperation == operation) return
         generation.incrementAndGet()
+        liteVideo1Integration.invalidate()
         acceptedOperation = operation
         acceptedQuery = operation?.query
+        // Historical submitted metadata only bootstraps when no live preference exists.
+        // Equal revision does not equate conflicting backend authority on category reentry.
+        operation?.takeIf { liteVideoAuthorityPreference == null }?.let {
+            updateLiteVideo1Authority(
+                KugouBackendPreferenceState(
+                    backend = it.requestedBackend,
+                    preferenceRevision = it.preferenceRevision,
+                ),
+            )
+        }
         state = SearchVideoRemoteState.Idle
     }
 
@@ -128,6 +191,37 @@ internal class SearchVideoStateOwner(
             current.requestIdentity?.matches(operation, SearchResultCategory.Videos) != true
         ) return
         startOperation(operation)
+    }
+
+    fun prepareLiteVideo1ForegroundNavigation(result: SearchVideoResult): Boolean {
+        val content = state as? SearchVideoRemoteState.Content ?: return false
+        val row = content.routedResults?.videos?.singleOrNull {
+            it.result.video.id == result.video.id
+        } ?: return false
+        val candidate = row.liteVideo1RouteCandidateOrNull() ?: return false
+        val opened = liteVideo1Integration.openCandidate(
+            candidate = candidate,
+            role = LiteVideoRenditionRole.Mp4Sd,
+        ) as? LiteVideoSearch2IntegrationState.OwnerActive ?: return false
+        if (opened.binding.qualifiedRowKey != row.qualifiedRowKey) return false
+
+        val provisionalRendition = VideoRendition(
+            videoRef = result.video.remoteRef,
+            providerFamily = result.video.remoteRef.provider,
+            codecFamily = "AVC_H264",
+            providerTier = "lite-mp4-sd-detail-pending",
+            providerHash = opened.binding.selection.searchMkvHash.value,
+            containerFamily = "mp4",
+        )
+        LiteVideoForegroundNavigationHandoffRegistry.publish(
+            LiteVideoForegroundNavigationHandoff(
+                video = result.video,
+                relationSongRef = result.relatedSongRef,
+                provisionalRendition = provisionalRendition,
+                integration = liteVideo1Integration,
+            ),
+        )
+        return true
     }
 
     private fun startLegacyRequest(normalized: String) {
@@ -172,6 +266,7 @@ internal class SearchVideoStateOwner(
 
     private fun startOperation(operation: SearchSubmittedOperation) {
         val requestEpoch = generation.incrementAndGet()
+        val liteVideoEpochAtDispatch = liteVideoEpochContext
         val pending = SearchCategoryRequestIdentity(operation, SearchResultCategory.Videos, requestEpoch)
         state = SearchVideoRemoteState.Loading(operation.query, pending)
         (requestScope ?: viewModelScope).launch {
@@ -214,6 +309,13 @@ internal class SearchVideoStateOwner(
                                 routedResults = routed,
                                 requestIdentity = identity,
                             )
+                            liteVideo1Integration.observeSearch2Candidates(
+                                observedBackend = portResult.binding.actualBackend,
+                                epochContext = liteVideoEpochAtDispatch,
+                                candidates = routed.videos.mapNotNull {
+                                    it.liteVideo1RouteCandidateOrNull()
+                                },
+                            )
                             if (portResult.binding.actualBackend == KugouBackend.STANDARD) {
                                 enrichRoutedRelations(operation, requestEpoch, routed, identity)
                             }
@@ -253,6 +355,11 @@ internal class SearchVideoStateOwner(
 
     private fun isCurrent(operation: SearchSubmittedOperation, epoch: Long): Boolean =
         generation.get() == epoch && acceptedOperation == operation
+
+    override fun onCleared() {
+        liteVideo1Integration.dispose()
+        super.onCleared()
+    }
 }
 
 private fun SearchVideoResult.withRelationArtwork(batch: VideoRelationBatch): SearchVideoResult {

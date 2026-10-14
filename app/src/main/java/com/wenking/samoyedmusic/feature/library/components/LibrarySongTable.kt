@@ -260,6 +260,7 @@ fun LibrarySongRow(
     metadata: @Composable RowScope.() -> Unit = {},
     indexWidth: Dp = CanonicalSongColumnMetrics.indexWidth,
     playbackEnabled: Boolean = true,
+    dimTitleWhenPlaybackUnavailable: Boolean = true,
 ) {
     val callbacks = LibrarySongRowCallbacks(
         onPlayback = onRowPlayback,
@@ -364,7 +365,7 @@ fun LibrarySongRow(
                                 matchRanges = titleMatchRanges,
                                 modifier = Modifier.weight(1f, fill = false),
                                 color = when {
-                                    !playbackEnabled -> KcpTheme.colors.textSecondary
+                                    !playbackEnabled && dimTitleWhenPlaybackUnavailable -> KcpTheme.colors.textSecondary
                                     librarySongTitleUsesAccent(isCurrentSong) -> KcpTheme.colors.accent
                                     else -> KcpTheme.colors.textPrimary
                                 },

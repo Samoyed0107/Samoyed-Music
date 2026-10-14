@@ -157,10 +157,13 @@ import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.feature.video.DownloadedFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.DownloadedSingleVideoPlaybackScreen
+import com.wenking.samoyedmusic.feature.video.LiteVideoForegroundNavigationHandoffRegistry
 import com.wenking.samoyedmusic.feature.video.RemoteFullscreenVideoPlaybackScreen
+import com.wenking.samoyedmusic.feature.video.RemoteVideoEntryResolution
 import com.wenking.samoyedmusic.feature.video.RemoteSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.VideoPlaybackSessionOwner
 import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
+import com.wenking.samoyedmusic.feature.video.failClosedLiteVideoSourceRepository
 import com.wenking.samoyedmusic.feature.video.parseDownloadedVideoOperationId
 import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
 import com.wenking.samoyedmusic.feature.video.remoteVideoArtistLabel
@@ -263,6 +266,10 @@ fun KcpNavHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    remember(context.applicationContext) {
+        com.wenking.samoyedmusic.data.remote.kugou.LiteVideoProductionAuthorityRegistry.bindRegisteredStore(context.applicationContext)
+        Unit
+    }
     var videoDownloadNotificationPermissionAttempted by rememberSaveable { mutableStateOf(false) }
     val videoDownloadNotificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -664,6 +671,14 @@ fun KcpNavHost(
                 onCanonicalVideoClick = { result ->
                     navController.navigate(
                         AppDestination.RemoteVideoGraph.routeFor(
+                            videoRef = result.video.id,
+                            relationSongRef = result.relatedSongRef?.canonicalId(),
+                        ),
+                    )
+                },
+                onLiteCanonicalVideoClick = { result ->
+                    navController.navigate(
+                        AppDestination.RemoteVideoGraph.liteRouteFor(
                             videoRef = result.video.id,
                             relationSongRef = result.relatedSongRef?.canonicalId(),
                         ),
@@ -1337,6 +1352,20 @@ fun KcpNavHost(
                         }
                     }
                 }
+                is PlaylistRouteAuthority.LitePublic -> RemotePlaylistDetailDestination(
+                    canonicalPlaylistId = authority.searchId,
+                    onBack = navController::navigateUp,
+                    content = { detail ->
+                        PlaylistDetailScreen(
+                            detail = detail, playerState = playerState, onBack = navController::navigateUp,
+                            onPlayQueue = { _, _ -> }, onEnqueueNext = {}, onPlayPause = {},
+                            onSongActionRequest = {}, onVideoClick = {},
+                            canAddToPlaylist = false, canRemoveFromSource = false,
+                            showSaveAction = false, catalogActionsEnabled = false,
+                            onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                        )
+                    },
+                )
                 is PlaylistRouteAuthority.CanonicalRemote -> {
                     val remoteWriteAction = accountRemotePlaylistWriteAction(
                         presentation = accountLibraryPresentation,
@@ -1443,6 +1472,10 @@ fun KcpNavHost(
         composable(AppDestination.AlbumDetail.route) { entry ->
             val albumId = entry.arguments?.getString(AppDestination.AlbumDetail.albumIdArgument)
             when (val source = resolveAlbumDetailRouteSource(albumId)) {
+                is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
+                    albumId = source.albumId,
+                    onBack = navController::navigateUp,
+                )
                 is AlbumDetailRouteSource.Remote -> RemoteAlbumDetailDestination(
                     canonicalAlbumId = source.canonicalAlbumId,
                     playerState = playerState,
@@ -1508,22 +1541,65 @@ fun KcpNavHost(
                     nullable = true
                     defaultValue = null
                 },
+                navArgument(AppDestination.RemoteVideoGraph.playbackModeArgument) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
             ),
         ) {
             composable(AppDestination.RemoteVideoPlayback.route) { entry ->
                 val parentEntry = remember(entry) {
                     navController.getBackStackEntry(AppDestination.RemoteVideoGraph.route)
                 }
-                val ownerFactory = remember(parentEntry, context.applicationContext, onPauseCanonicalAudio) {
+                val request = parseRemoteVideoRouteRequest(
+                    videoRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.videoRefArgument),
+                    relationSongRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.relationSongRefArgument),
+                )
+                val litePlayback =
+                    parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.playbackModeArgument) ==
+                        AppDestination.RemoteVideoGraph.litePlaybackMode
+                val liteHandoff = remember(parentEntry, request?.videoRef, litePlayback) {
+                    if (litePlayback && request != null) {
+                        LiteVideoForegroundNavigationHandoffRegistry.consume(request.videoRef)
+                    } else {
+                        null
+                    }
+                }
+                val liteOwnerRef = remember(parentEntry) {
+                    java.util.concurrent.atomic.AtomicReference<VideoPlaybackSessionOwner?>()
+                }
+                val liteRepository = remember(parentEntry, liteHandoff, litePlayback) {
+                    if (litePlayback) {
+                        liteHandoff?.sourceRepository {
+                            liteOwnerRef.get()?.leaveVideoRouteFamily()
+                        }
+                    } else {
+                        null
+                    }
+                }
+                val ownerFactory = remember(
+                    parentEntry,
+                    context.applicationContext,
+                    onPauseCanonicalAudio,
+                    litePlayback,
+                    liteRepository,
+                ) {
                     VideoPlaybackSessionOwner.productionFactory(
                         context = context.applicationContext,
                         pauseCanonicalAudio = onPauseCanonicalAudio,
+                        sourceRepository = if (litePlayback) {
+                            liteRepository ?: failClosedLiteVideoSourceRepository()
+                        } else {
+                            com.wenking.samoyedmusic.feature.video.defaultVideoSourceRepository()
+                        },
                     )
                 }
                 val videoOwner: VideoPlaybackSessionOwner = viewModel(
                     viewModelStoreOwner = parentEntry,
                     factory = ownerFactory,
                 )
+                if (litePlayback) liteOwnerRef.set(videoOwner)
                 RemoteVideoActivityStopPolicy(videoOwner)
                 val relationRepository = remember(parentEntry) { defaultVideoRelationRepository() }
                 val downloadOwnerFactory = remember(parentEntry, context.applicationContext, relationRepository) {
@@ -1533,16 +1609,31 @@ fun KcpNavHost(
                     viewModelStoreOwner = parentEntry,
                     factory = downloadOwnerFactory,
                 )
-                val request = parseRemoteVideoRouteRequest(
-                    videoRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.videoRefArgument),
-                    relationSongRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.relationSongRefArgument),
-                )
+                val liteEntryResolution = if (litePlayback) {
+                    val existingVideo = videoOwner.state.video?.takeIf { it.remoteRef == request?.videoRef }
+                    if (existingVideo != null) {
+                        RemoteVideoEntryResolution.Ready(
+                            video = existingVideo,
+                            renditions = videoOwner.state.availableRenditions,
+                        )
+                    } else {
+                        liteHandoff?.let {
+                            RemoteVideoEntryResolution.Ready(
+                                video = it.video,
+                                renditions = listOf(it.provisionalRendition),
+                            )
+                        } ?: RemoteVideoEntryResolution.Unavailable
+                    }
+                } else {
+                    null
+                }
                 val remoteVideo = videoOwner.state.video?.takeIf { it.remoteRef == request?.videoRef }
                 RemoteSingleVideoPlaybackScreen(
                     request = request,
                     owner = videoOwner,
-                    downloadOwner = downloadOwner,
+                    downloadOwner = if (litePlayback) null else downloadOwner,
                     relationRepository = relationRepository,
+                    entryResolutionOverride = liteEntryResolution,
                     onBack = navController::navigateUp,
                     onFullscreen = {
                         navController.navigate(AppDestination.RemoteFullscreenVideoPlayback.route)
@@ -1561,10 +1652,18 @@ fun KcpNavHost(
                 val parentEntry = remember(entry) {
                     navController.getBackStackEntry(AppDestination.RemoteVideoGraph.route)
                 }
-                val ownerFactory = remember(parentEntry, context.applicationContext, onPauseCanonicalAudio) {
+                val litePlayback =
+                    parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.playbackModeArgument) ==
+                        AppDestination.RemoteVideoGraph.litePlaybackMode
+                val ownerFactory = remember(parentEntry, context.applicationContext, onPauseCanonicalAudio, litePlayback) {
                     VideoPlaybackSessionOwner.productionFactory(
                         context = context.applicationContext,
                         pauseCanonicalAudio = onPauseCanonicalAudio,
+                        sourceRepository = if (litePlayback) {
+                            failClosedLiteVideoSourceRepository()
+                        } else {
+                            com.wenking.samoyedmusic.feature.video.defaultVideoSourceRepository()
+                        },
                     )
                 }
                 val videoOwner: VideoPlaybackSessionOwner = viewModel(

@@ -7,11 +7,13 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistPresentation
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistRouteRef
+import com.wenking.samoyedmusic.data.remote.kugou.LitePlaylistDetailTarget
 
 /** Headless route authority for future Account root convergence. */
 internal sealed interface PlaylistRouteAuthority {
     data class Account(val presentation: AccountPlaylistPresentation) : PlaylistRouteAuthority
     data class CanonicalRemote(val ref: RemoteCatalogRef) : PlaylistRouteAuthority
+    data class LitePublic(val searchId: String) : PlaylistRouteAuthority
     data class HistoricalStage1(val playlistId: String) : PlaylistRouteAuthority
     data object Missing : PlaylistRouteAuthority
 }
@@ -22,6 +24,11 @@ internal fun resolvePlaylistRouteAuthority(
     accountSnapshot: AccountLibrarySnapshot?,
 ): PlaylistRouteAuthority {
     if (playlistId.isNullOrBlank() || '/' in playlistId) return PlaylistRouteAuthority.Missing
+
+    if (playlistId.startsWith("lite-public-search-specialid:")) {
+        val target = LitePlaylistDetailTarget.fromSearchId(playlistId) ?: return PlaylistRouteAuthority.Missing
+        return PlaylistRouteAuthority.LitePublic(target.searchId)
+    }
 
     if (AccountPlaylistRouteRef.isAccountSegment(playlistId)) {
         val routeRef = AccountPlaylistRouteRef.parse(playlistId) ?: return PlaylistRouteAuthority.Missing

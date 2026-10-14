@@ -104,6 +104,7 @@ fun PlaylistDetailScreen(
     optimisticRemovalFeedbackEnabled: Boolean = true,
     isDownloadRootReady: Boolean = false,
     downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository = remember { KugouDownloadQualityCapabilityRepository() },
+    catalogActionsEnabled: Boolean = true,
     onDownloadsAdmitted: suspend (
         Collection<Song>,
         com.wenking.samoyedmusic.core.model.AudioQuality?,
@@ -223,6 +224,7 @@ fun PlaylistDetailScreen(
                     onDeletePlaylist = {
                         interactionState = interactionState.openPlaylistDeleteConfirmation()
                     },
+                    catalogActionsEnabled = catalogActionsEnabled,
                 )
                 }
                 interactionState.feedback?.let { message ->
@@ -259,6 +261,7 @@ fun PlaylistDetailScreen(
 
                         else -> LibraryListToolbar(
                             songCount = displayedTracks.size,
+                            playAllEnabled = catalogActionsEnabled,
                             onPlayAll = {
                                 if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                             },
@@ -286,7 +289,7 @@ fun PlaylistDetailScreen(
                                         )
                                     }))
                                 }
-                                if (capabilities.canMultiSelect) {
+                                if (capabilities.canMultiSelect && catalogActionsEnabled) {
                                     add(LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = {
                                         sortPickerOpen = false
                                         selectionState = selectionState.enter()
@@ -310,13 +313,14 @@ fun PlaylistDetailScreen(
                             val row = result.item.value
                             val track = row.song
                             val collectionIndex = row.queueIndex
-                            val current = playerState.currentSong?.id == track.id
+                            val current = catalogActionsEnabled && playerState.currentSong?.id == track.id
                             LibrarySongRow(
                                 rowNumber = playlistDisplayedIndex(collectionIndex),
                                 indexWidth = playlistIndexWidth,
                                 title = track.title,
                                 isCurrentSong = current,
                                 isPlaying = current && playerState.isPlaying,
+                                playbackEnabled = catalogActionsEnabled,
                                 onRowPlayback = {
                                     dispatchCollectionSongRowPlayback(
                                         collectionQueue = sortedTracks,
@@ -326,7 +330,7 @@ fun PlaylistDetailScreen(
                                         onToggleCurrentSong = onPlayPause,
                                     )
                                 },
-                                onOverflow = { anchor ->
+                                onOverflow = if (!catalogActionsEnabled) null else { anchor ->
                                     val access = if (effectiveCanRemoveFromSource && canRemoveTrack(track)) {
                                         SongCollectionAccess.OwnedWritable
                                     } else {
@@ -350,7 +354,7 @@ fun PlaylistDetailScreen(
                                         ),
                                     )
                                 },
-                                onMv = FakeEntityDetailCatalog.videoForSong(track.id)
+                                onMv = FakeEntityDetailCatalog.videoForSong(track.id).takeIf { catalogActionsEnabled }
                                     ?.let { video -> ({ onVideoClick(video.id) }) },
                                 selection = if (selectionState.isActive) {
                                     LibrarySongRowSelection(

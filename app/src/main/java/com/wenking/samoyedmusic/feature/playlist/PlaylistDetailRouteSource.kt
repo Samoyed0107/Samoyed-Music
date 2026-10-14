@@ -20,7 +20,7 @@ internal fun resolvePlaylistDetailRouteSource(
             FakePlaylistDetailData.ownedDetail(ownedSummary, playlistLibrary.songs(ownedSummary.id)),
         )
     }
-    if (playlistId.startsWith("remote_")) {
+    if (playlistId.startsWith("remote_") || playlistId.startsWith("lite-public-search-specialid:")) {
         return PlaylistDetailRouteSource.Remote(playlistId)
     }
     return FakePlaylistDetailData.detail(playlistId)

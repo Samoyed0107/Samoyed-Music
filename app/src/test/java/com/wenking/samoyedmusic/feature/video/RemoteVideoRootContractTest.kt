@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.SongVideoRelation
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.core.navigation.remoteVideoActivityLifecycleObserver
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import java.io.File
@@ -30,6 +31,40 @@ class RemoteVideoRootContractTest {
         assertNull(parseRemoteVideoRouteRequest(songRef.canonicalId(), null))
         assertNull(parseRemoteVideoRouteRequest("not-canonical", null))
         assertNull(parseRemoteVideoRouteRequest(videoRef.canonicalId(), videoRef.canonicalId()))
+    }
+
+    @Test
+    fun liteRemoteRouteIsExplicitAndStandardRouteRemainsUnchanged() {
+        assertEquals(
+            "video/remote/${videoRef.canonicalId()}",
+            AppDestination.RemoteVideoGraph.routeFor(videoRef.canonicalId()),
+        )
+        assertEquals(
+            "video/remote/${videoRef.canonicalId()}?playbackMode=lite",
+            AppDestination.RemoteVideoGraph.liteRouteFor(videoRef.canonicalId()),
+        )
+        assertEquals(
+            "video/remote/${videoRef.canonicalId()}?relationSongRef=${songRef.canonicalId()}&playbackMode=lite",
+            AppDestination.RemoteVideoGraph.liteRouteFor(videoRef.canonicalId(), songRef.canonicalId()),
+        )
+    }
+
+    @Test
+    fun missingLiteNavigationHandoffSourceRepositoryFailsClosed() = runBlocking {
+        val result = failClosedLiteVideoSourceRepository().resolve(
+            VideoRendition(
+                videoRef = videoRef,
+                providerFamily = RemoteCatalogProvider.Kugou,
+                codecFamily = "AVC_H264",
+                providerHash = "3B1F32C55F9774501794213C09168A18",
+                containerFamily = "mp4",
+            ),
+        )
+        assertTrue(result is VideoSourceResolutionResult.Failure)
+        assertEquals(
+            VideoSourceResolutionFailure.InvalidResponse,
+            (result as VideoSourceResolutionResult.Failure).reason,
+        )
     }
 
     @Test

@@ -14,6 +14,8 @@ class VideoTransportPolicyTest {
     fun httpCleartextRequiresExactCanonicalKugouVideoHosts() {
         assertTrue(VideoTransportPolicy.isApproved("http://fsmvpc.kugou.com/a.mp4"))
         assertTrue(VideoTransportPolicy.isApproved("http://fsmvpc.tx.kugou.com/a.mp4"))
+        assertTrue(VideoTransportPolicy.isApproved("http://fsmvandroid.kugou.com/a.mp4"))
+        assertTrue(VideoTransportPolicy.isApproved("http://fsmvandroid.tx.kugou.com/a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("http://evil.fsmvpc.kugou.com/a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("http://fsmvpc.kugou.com.evil.example/a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("http://FSMVPC.KUGOU.COM/a.mp4"))
@@ -98,7 +100,7 @@ class VideoTransportPolicyTest {
     }
 
     @Test
-    fun networkSecurityConfigAllowsCleartextOnlyForTwoExactHosts() {
+    fun networkSecurityConfigAllowsCleartextOnlyForAcceptedLiteVideoHosts() {
         val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/res/xml/network_security_config.xml"))
         val base = document.getElementsByTagName("base-config").item(0) as Element
@@ -112,6 +114,10 @@ class VideoTransportPolicyTest {
         }
         assertEquals(
             mapOf(
+                "kmr.service.kugou.com" to "false",
+                "trackermv.kugou.com" to "false",
+                "fsmvandroid.kugou.com" to "false",
+                "fsmvandroid.tx.kugou.com" to "false",
                 "fsmvpc.kugou.com" to "false",
                 "fsmvpc.tx.kugou.com" to "false",
             ),

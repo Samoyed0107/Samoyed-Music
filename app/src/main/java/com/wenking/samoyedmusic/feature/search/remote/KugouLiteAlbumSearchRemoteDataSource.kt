@@ -79,7 +79,21 @@ internal data class KugouLiteAlbumSearchAdaptedPage(
 }
 
 internal class KugouLiteAlbumSearchResponseParser {
+    /**
+     * Internal, opt-in diagnostic. Contains schema paths and types only, never provider values.
+     * A production caller without a sink retains the existing strict parser behaviour.
+     */
+    internal var rejectionSink: ((LiteAlbumRejection) -> Unit)? = null
+
     fun parse(body: String): RemoteDataResult<KugouLiteAlbumSearchPage> {
+        val result = parseStrict(body)
+        if (result == RemoteDataResult.Failure(RemoteDataError.InvalidResponse)) {
+            rejectionSink?.invoke(classifyLiteAlbumRejection(body))
+        }
+        return result
+    }
+
+    private fun parseStrict(body: String): RemoteDataResult<KugouLiteAlbumSearchPage> {
         val root = try {
             JsonReader(StringReader(body)).use { reader ->
                 reader.strictness = Strictness.STRICT
@@ -124,7 +138,13 @@ internal class KugouLiteAlbumSearchResponseParser {
             val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return invalid()
             val albumId = row.requiredPositiveProviderId("albumid") ?: return invalid()
             val albumName = row.requiredExactText("albumname") ?: return invalid()
-            val singer = row.optionalExactText("singer") ?: if (row.hasNonNull("singer")) return invalid() else null
+            val singer = when (val singerValue = row.get("singer")) {
+                null, is JsonNull -> null
+                else -> {
+                    if (!singerValue.isJsonPrimitive || !singerValue.asJsonPrimitive.isString) return invalid()
+                    singerValue.asString.trim().takeIf(String::isNotEmpty)
+                }
+            }
             val singerId = row.optionalProviderIdAllowZero("singerid")
                 ?: if (row.hasNonNull("singerid")) return invalid() else null
             val image = row.optionalExactText("img") ?: if (row.hasNonNull("img")) return invalid() else null
@@ -253,7 +273,7 @@ private fun readLiteAlbumJson(reader: JsonReader, depth: Int = 0): JsonElement {
             reader.beginObject()
             while (reader.hasNext()) {
                 val name = reader.nextName()
-                require(!has(name)) { "Duplicate Lite Album response field" }
+                if (has(name)) throw LiteAlbumDuplicateField(reader.path)
                 add(name, readLiteAlbumJson(reader, depth + 1))
             }
             reader.endObject()
@@ -272,6 +292,111 @@ private fun readLiteAlbumJson(reader: JsonReader, depth: Int = 0): JsonElement {
         }
         else -> throw IllegalArgumentException("Invalid Lite Album JSON value")
     }
+}
+
+private class LiteAlbumDuplicateField(val location: String) : IllegalArgumentException()
+
+internal data class LiteAlbumRejection(
+    val path: String,
+    val rowIndex: Int?,
+    val expectedType: String,
+    val observedType: String,
+    val presence: String,
+    val duplicateKeyCategory: String?,
+    val invariant: String,
+)
+
+/** Opt-in failure-only schema inspection; never records provider field values. */
+private fun classifyLiteAlbumRejection(body: String): LiteAlbumRejection {
+    fun problem(path: String, expected: String, actual: JsonElement?, reason: String): LiteAlbumRejection {
+        val row = Regex("""lists\[(\d+)]""").find(path)?.groupValues?.get(1)?.toIntOrNull()
+        val observed = when {
+            actual == null -> "missing"
+            actual.isJsonNull -> "null"
+            actual.isJsonObject -> "object"
+            actual.isJsonArray -> "array"
+            actual.asJsonPrimitive.isString -> "string"
+            actual.asJsonPrimitive.isNumber -> "number"
+            else -> "boolean"
+        }
+        return LiteAlbumRejection(path, row, expected, observed,
+            when (observed) { "missing" -> "missing"; "null" -> "null"; else -> "present" },
+            null, reason)
+    }
+    val json = try {
+        JsonReader(StringReader(body)).use { reader ->
+            reader.strictness = Strictness.STRICT
+            val element = readLiteAlbumJson(reader)
+            if (reader.peek() != JsonToken.END_DOCUMENT) return problem("$", "single document", element, "trailing_content")
+            element
+        }
+    } catch (e: LiteAlbumDuplicateField) {
+        return LiteAlbumRejection(e.location,
+            Regex("""lists\[(\d+)]""").find(e.location)?.groupValues?.get(1)?.toIntOrNull(),
+            "unique object member", "duplicate key", "present", "object_member", "duplicate_member")
+    } catch (_: Exception) {
+        return LiteAlbumRejection("$", null, "strict JSON", "malformed", "unknown", null, "syntax_or_depth")
+    }
+    if (!json.isJsonObject) return problem("$", "object", json, "root_type")
+    val root = json.asJsonObject
+    if (root.requiredExactInt("error_code") == null) return problem("$.error_code", "exact integer", root.get("error_code"), "envelope_error_code")
+    if (root.requiredExactInt("status") != 1) return problem("$.status", "exact integer 1", root.get("status"), "envelope_status")
+    if (root.hasNonNull("error_msg") && root.optionalExactText("error_msg", allowEmpty = true) == null)
+        return problem("$.error_msg", "optional string", root.get("error_msg"), "error_message_type")
+    val data = root.get("data")
+    if (data == null || !data.isJsonObject) return problem("$.data", "object", data, "data_type")
+    val d = data.asJsonObject
+    val total = d.requiredExactInt("total")
+    if (total == null || total < 0) return problem("$.data.total", "nonnegative exact integer", d.get("total"), "total")
+    for ((key, number) in listOf("page" to 1, "pagesize" to 20)) {
+        if (!d.optionalExactIntMatches(key, number)) return problem("$.data.$key", "optional exact integer $number", d.get(key), "pagination")
+    }
+    val lists = d.get("lists")
+    if (lists == null || !lists.isJsonArray) return problem("$.data.lists", "array", lists, "list_type")
+    val rows = lists.asJsonArray
+    if (rows.size() > 20) return problem("$.data.lists", "at most 20 rows", lists, "page_bound")
+    val ids = HashSet<String>()
+    rows.forEachIndexed { index, entry ->
+        val path = "$.data.lists[$index]"
+        if (!entry.isJsonObject) return problem(path, "object", entry, "row_type")
+        val row = entry.asJsonObject
+        val id = row.requiredPositiveProviderId("albumid")
+        if (id == null) return problem("$path.albumid", "positive provider id", row.get("albumid"), "native_identity")
+        if (row.requiredExactText("albumname") == null)
+            return problem("$path.albumname", "nonempty string", row.get("albumname"), "album_name")
+        val singerValue = row.get("singer")
+        if (
+            singerValue != null &&
+            !singerValue.isJsonNull &&
+            (!singerValue.isJsonPrimitive || !singerValue.asJsonPrimitive.isString)
+        ) {
+            return problem("$path.singer", "optional string; blank means absent", singerValue, "display_text")
+        }
+        for (key in listOf("img", "publish_time")) {
+            if (row.hasNonNull(key) && row.optionalExactText(key) == null)
+                return problem("$path.$key", "optional nonempty string", row.get(key), "display_text")
+        }
+        if (row.hasNonNull("singerid") && row.optionalProviderIdAllowZero("singerid") == null)
+            return problem("$path.singerid", "optional provider id including zero", row.get("singerid"), "singer_id")
+        val count = row.optionalExactInt("songcount")
+        if (row.hasNonNull("songcount") && (count == null || count < 0))
+            return problem("$path.songcount", "optional nonnegative exact integer", row.get("songcount"), "song_count")
+        val singers = row.get("singers")
+        if (singers != null && !singers.isJsonNull) {
+            if (!singers.isJsonArray) return problem("$path.singers", "array", singers, "singers_type")
+            singers.asJsonArray.forEachIndexed { nestedIndex, nested ->
+                val nestedPath = "$path.singers[$nestedIndex]"
+                if (!nested.isJsonObject) return problem(nestedPath, "object", nested, "nested_singer_type")
+                val singer = nested.asJsonObject
+                if (singer.hasNonNull("name") && singer.optionalExactText("name") == null)
+                    return problem("$nestedPath.name", "optional nonempty string", singer.get("name"), "nested_singer_name")
+            }
+        }
+        if (!ids.add(id)) return problem("$path.albumid", "unique album id", row.get("albumid"), "duplicate_native_identity")
+    }
+    if (total < rows.size()) return problem("$.data.total", "at least row count", d.get("total"), "total_less_than_page")
+    if (rows.size() == 0 && total != 0) return problem("$.data.lists", "nonempty for positive total", lists, "empty_page")
+    return LiteAlbumRejection("$", null, "known accepted schema", "unknown", "unknown", null, "classifier_gap")
 }
 
 private val LITE_ALBUM_INTEGER = Regex("-?(0|[1-9][0-9]*)")

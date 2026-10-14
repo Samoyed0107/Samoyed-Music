@@ -1,0 +1,88 @@
+package com.wenking.samoyedmusic.data.remote.kugou
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LiteVideoRegisteredAuthorityStoreTest {
+    private val valid = LiteVideoRegisteredIdentity(
+        installUuid = "install-r6-0001",
+        generation = 7L,
+        credentialEpoch = 3L,
+        dfid = "REGISTERED_DFID.R6_0001",
+        mid = "12345678901234567890123456789012",
+        midProvenance = "SOURCE_VERIFIED_SAMOYED",
+    )
+
+    @Test
+    fun acceptedRegistrationSnapshotBecomesFreshTypedLiteVideoAuthority() {
+        val authority = requireNotNull(valid.toPlaybackAuthorityOrNull())
+        assertEquals(LiteVideoBackend.LITE, authority.deviceContext.backend)
+        assertEquals(LiteVideoContextKind.REGISTERED_LITE_529, authority.deviceContext.kind)
+        assertEquals(
+            LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND,
+            authority.deviceContext.endpointProfile,
+        )
+        assertEquals(valid.mid, authority.deviceContext.mid)
+        assertEquals(valid.dfid, authority.deviceContext.dfid)
+        assertEquals("samoyed-lite-529:${valid.installUuid}", authority.namespace)
+        assertEquals(valid.generation, authority.namespaceEpoch)
+        assertEquals(valid.installUuid, authority.credentialSubject)
+        assertEquals(valid.credentialEpoch, authority.credentialEpoch)
+    }
+
+    @Test
+    fun partialUnverifiedOrResetRegistrationStateNeverBecomesPlaybackAuthority() {
+        assertNull(valid.copy(midProvenance = "UNKNOWN").toPlaybackAuthorityOrNull())
+        assertNull(valid.copy(mid = "not-decimal").toPlaybackAuthorityOrNull())
+        assertNull(valid.copy(dfid = "-").toPlaybackAuthorityOrNull())
+        assertNull(valid.copy(dfid = "bad dfid").toPlaybackAuthorityOrNull())
+        assertNull(valid.copy(installUuid = "").toPlaybackAuthorityOrNull())
+        assertNull(valid.copy(generation = 0L).toPlaybackAuthorityOrNull())
+        assertNull(valid.copy(credentialEpoch = -1L).toPlaybackAuthorityOrNull())
+    }
+
+    @Test
+    fun absentDfidProjectsOnlySourceVerifiedInstallationIntoTypedAnonymousAuthority() {
+        val absent = valid.copy(dfid = null)
+        val authority = requireNotNull(absent.toAnonymousPlaybackAuthorityOrNull())
+        assertEquals(LiteVideoContextKind.ANONYMOUS_LITE_529, authority.deviceContext.kind)
+        assertEquals(absent.mid, authority.deviceContext.mid)
+        assertEquals("-", authority.deviceContext.dfid)
+        assertEquals("samoyed-lite-529-anonymous:${absent.installUuid}", authority.namespace)
+        assertTrue(authority.namespace != requireNotNull(valid.toPlaybackAuthorityOrNull()).namespace)
+        assertNull(absent.toPlaybackAuthorityOrNull())
+        assertNull(valid.toAnonymousPlaybackAuthorityOrNull())
+        assertNull(absent.copy(midProvenance = "UNKNOWN").toAnonymousPlaybackAuthorityOrNull())
+        assertNull(absent.copy(mid = "not-decimal").toAnonymousPlaybackAuthorityOrNull())
+        assertEquals(
+            LiteVideoContextKind.ANONYMOUS_LITE_529,
+            requireNotNull(absent.copy(dfid = "-").toAnonymousPlaybackAuthorityOrNull()).deviceContext.kind,
+        )
+    }
+
+    @Test
+    fun authorityStillMatchesOnlyExactSelectionEpochAndNamespace() {
+        val authority = requireNotNull(valid.toPlaybackAuthorityOrNull())
+        val selection = LiteVideoMvSelection(
+            mvId = LiteSearchMvId.fromNumber(
+                117613,
+                LiteVideoBackend.LITE,
+                LiteVideoLeafPolicy.REAL_SEARCH_ID_PROOF,
+            ),
+            searchMkvHash = LiteSearchMvHash(
+                LiteVideoBackend.LITE,
+                "3B1F32C55F9774501794213C09168A18",
+            ),
+            role = LiteVideoRenditionRole.Mp4Sd,
+            endpointProfile = LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND,
+            namespace = authority.namespace,
+            namespaceEpoch = authority.namespaceEpoch,
+            credentialSubject = authority.credentialSubject,
+            credentialEpoch = authority.credentialEpoch,
+        )
+        assertTrue(authority.matches(selection))
+        assertTrue(!authority.matches(selection.copy(credentialEpoch = selection.credentialEpoch + 1L)))
+    }
+}

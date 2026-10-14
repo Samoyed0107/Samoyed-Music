@@ -17,6 +17,45 @@ import org.junit.Test
 
 class KugouLiteAlbumSearchRemoteDataSourceTest {
     @Test
+    fun rejectionDiagnostic_reportsFirstInvalidRowWithoutExposingValues() {
+        val parser = KugouLiteAlbumSearchResponseParser()
+        val reports = mutableListOf<LiteAlbumRejection>()
+        parser.rejectionSink = reports::add
+        val body = """{"status":1,"error_code":0,"data":{"total":2,"lists":[{"albumid":1,"albumname":"valid"},{"albumid":960399,"albumname":"secret","songcount":"secret"}]}}"""
+        assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse), parser.parse(body))
+        assertEquals(1, reports.size)
+        assertEquals("$.data.lists[1].songcount", reports.single().path)
+        assertEquals(1, reports.single().rowIndex)
+        assertEquals("string", reports.single().observedType)
+        assertEquals("present", reports.single().presence)
+        assertEquals("song_count", reports.single().invariant)
+        assertTrue(!reports.single().toString().contains("secret"))
+    }
+
+    @Test
+    fun rejectionDiagnostic_distinguishesMissingNullNestedAndDuplicateMembers() {
+        val parser = KugouLiteAlbumSearchResponseParser()
+        val reports = mutableListOf<LiteAlbumRejection>()
+        parser.rejectionSink = reports::add
+        fun diagnostic(body: String): LiteAlbumRejection {
+            reports.clear()
+            assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse), parser.parse(body))
+            return reports.single()
+        }
+        val missing = diagnostic("""{"status":1,"error_code":0,"data":{"total":1,"lists":[{"albumname":"A"}]}}""")
+        assertEquals("$.data.lists[0].albumid", missing.path)
+        assertEquals("missing", missing.presence)
+        val nullValue = diagnostic("""{"status":1,"error_code":0,"data":{"total":1,"lists":[{"albumid":1,"albumname":null}]}}""")
+        assertEquals("null", nullValue.presence)
+        val nested = diagnostic("""{"status":1,"error_code":0,"data":{"total":1,"lists":[{"albumid":1,"albumname":"A","singers":[true]}]}}""")
+        assertEquals("$.data.lists[0].singers[0]", nested.path)
+        val duplicate = diagnostic("""{"status":1,"error_code":0,"data":{"total":0,"lists":[],"unknown":{"private":1,"private":2}}}""")
+        assertEquals("object_member", duplicate.duplicateKeyCategory)
+        assertEquals("duplicate_member", duplicate.invariant)
+        assertTrue(!duplicate.toString().contains("\"private\":1"))
+    }
+
+    @Test
     fun parserAndAdapter_preserveLiteAlbumIdentityAndSafeMetadataOnly() {
         val parsed = KugouLiteAlbumSearchResponseParser().parse(
             """{"status":1,"error_code":0,"error_msg":"","data":{"total":500,"lists":[{"albumid":960399,"albumname":"魔杰座","singer":"周杰伦","singers":[{"id":645,"name":"周杰伦"}],"singerid":"0","img":"https://img.example.test/album.jpg","publish_time":"2008-10-15","songcount":11}]}}""",
@@ -47,6 +86,74 @@ class KugouLiteAlbumSearchRemoteDataSourceTest {
         val mapped = KugouLiteAlbumSearchAdapter().map(parsed)
         val row = (mapped as RemoteDataResult.Success).value.rows.single()
         assertNull(row.album.artistRef)
+    }
+
+    @Test
+    fun blankTopLevelSinger_isAcceptedAsMissingDisplayMetadata() {
+        listOf("", "   ").forEach { blankSinger ->
+            val parsed = KugouLiteAlbumSearchResponseParser().parse(
+                """{"status":1,"error_code":0,"data":{"total":1,"lists":[{"albumid":960399,"albumname":"魔杰座","singer":"$blankSinger","songcount":11}]}}""",
+            )
+            assertTrue(parsed is RemoteDataResult.Success)
+            val page = (parsed as RemoteDataResult.Success).value
+            assertNull(page.albums.single().singer)
+            val mapped = KugouLiteAlbumSearchAdapter().map(page)
+            assertTrue(mapped is RemoteDataResult.Success)
+            assertNull((mapped as RemoteDataResult.Success).value.rows.single().album.artist)
+        }
+    }
+
+    @Test
+    fun nonStringTopLevelSinger_remainsInvalid() {
+        val parser = KugouLiteAlbumSearchResponseParser()
+        val reports = mutableListOf<LiteAlbumRejection>()
+        parser.rejectionSink = reports::add
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            parser.parse(
+                """{"status":1,"error_code":0,"data":{"total":1,"lists":[{"albumid":960399,"albumname":"魔杰座","singer":7,"songcount":11}]}}""",
+            ),
+        )
+        assertEquals("$.data.lists[0].singer", reports.single().path)
+        assertEquals("number", reports.single().observedType)
+        assertEquals("display_text", reports.single().invariant)
+    }
+
+    @Test
+    fun completeEighteenRowPage_acceptsMixedOptionalFieldsAndPreservesNativeIdentity() {
+        val parsed = KugouLiteAlbumSearchResponseParser().parse(
+            fixture("lite-album-search/complete-page-18.json"),
+        )
+        assertTrue(parsed is RemoteDataResult.Success)
+        val page = (parsed as RemoteDataResult.Success).value
+        assertEquals(18, page.total)
+        assertEquals(18, page.albums.size)
+        assertNull(page.albums.single { it.albumId == "960400" }.singer)
+        assertNull(page.albums.single { it.albumId == "960401" }.singer)
+        assertNull(page.albums.single { it.albumId == "960402" }.singer)
+        assertNull(page.albums.single { it.albumId == "960403" }.singer)
+
+        val mapped = KugouLiteAlbumSearchAdapter().map(page)
+        assertTrue(mapped is RemoteDataResult.Success)
+        val rows = (mapped as RemoteDataResult.Success).value.rows
+        assertEquals(18, rows.size)
+        assertEquals(18, rows.map { it.binding.nativeIdentity.value }.distinct().size)
+        rows.forEach { row ->
+            assertEquals(KugouBackendProvenance.Known(KugouBackend.LITE), row.binding.provenance)
+            assertEquals(KugouNativeIdentityRole.ALBUM_ID, row.binding.nativeIdentity.role)
+            assertEquals(row.binding.nativeIdentity.value, row.album.id)
+        }
+
+        val target = rows.single { it.album.id == "960399" }.album
+        assertEquals("魔杰座", target.title)
+        assertEquals("周杰伦", target.artist)
+        assertEquals(11, target.songCount)
+        assertNull(target.artworkUrl)
+        assertNull(rows.single { it.album.id == "960405" }.album.artworkUrl)
+        assertEquals(
+            "https://img.example.test/960416.jpg",
+            rows.single { it.album.id == "960416" }.album.artworkUrl,
+        )
     }
 
     @Test
@@ -169,12 +276,36 @@ class KugouLiteAlbumSearchRemoteDataSourceTest {
         )
     }
 
+    @Test
+    fun directChineseAlbumQuery_mapsInjectedSuccessfulResponseWithoutNetwork() = runBlocking {
+        var dispatchedKeyword: String? = null
+        val result = repository { request ->
+            dispatchedKeyword = request.url.queryParameter("keyword")
+            RemoteDataResult.Success(
+                KugouHttpResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":{"page":1,"pagesize":20,"total":1,"lists":[{"albumid":960399,"albumname":"魔杰座","singer":"周杰伦","songcount":11}]}}""",
+                ),
+            )
+        }.searchAlbums("魔杰座")
+
+        assertEquals("魔杰座", dispatchedKeyword)
+        assertTrue(result is RemoteDataResult.Success)
+        val album = (result as RemoteDataResult.Success).value.albums.single()
+        assertEquals("960399", album.id)
+        assertEquals("魔杰座", album.title)
+        assertEquals(11, album.songCount)
+    }
+
     private fun successPage(row: String): KugouLiteAlbumSearchPage {
         val result = KugouLiteAlbumSearchResponseParser().parse(
             """{"status":1,"error_code":0,"data":{"total":1,"lists":[$row]}}""",
         )
         return (result as RemoteDataResult.Success).value
     }
+
+    private fun fixture(path: String): String =
+        requireNotNull(javaClass.classLoader?.getResource(path)).readText()
 
     private fun repository(
         execute: suspend (Request) -> RemoteDataResult<KugouHttpResponse>,
