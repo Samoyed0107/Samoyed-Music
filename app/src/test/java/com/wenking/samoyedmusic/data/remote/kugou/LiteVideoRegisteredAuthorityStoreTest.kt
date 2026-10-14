@@ -6,6 +6,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiteVideoRegisteredAuthorityStoreTest {
+    @Test
+    fun independentGenerationCountersAlwaysChangeTheContentBoundLeaseNamespace() {
+        val baseline = valid.copy(generation = 5L, recoveryGeneration = 2L)
+        val current = requireNotNull(baseline.toPlaybackAuthorityOrNull())
+        val recovered = requireNotNull(baseline.copy(recoveryGeneration = 3L).toPlaybackAuthorityOrNull())
+        val regenerated = requireNotNull(baseline.copy(generation = 6L).toPlaybackAuthorityOrNull())
+        assertEquals(5L, current.namespaceEpoch)
+        assertEquals(5L, recovered.namespaceEpoch)
+        assertTrue(current.namespace != recovered.namespace)
+        assertTrue(current.namespace != regenerated.namespace)
+        assertEquals(current.namespace, baseline.toPlaybackAuthorityOrNull()!!.namespace)
+        assertTrue(current.namespace != baseline.copy(dfid = "REPLACED_DFID").toPlaybackAuthorityOrNull()!!.namespace)
+        val anonymous = baseline.copy(dfid = "-")
+        assertTrue(anonymous.toAnonymousPlaybackAuthorityOrNull()!!.namespace !=
+            anonymous.copy(recoveryGeneration = 3L).toAnonymousPlaybackAuthorityOrNull()!!.namespace)
+    }
+
     private val valid = LiteVideoRegisteredIdentity(
         installUuid = "install-r6-0001",
         generation = 7L,

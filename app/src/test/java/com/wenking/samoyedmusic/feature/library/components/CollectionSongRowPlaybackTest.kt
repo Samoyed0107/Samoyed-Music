@@ -16,6 +16,9 @@ import com.wenking.samoyedmusic.feature.recent.RecentSongEntry
 import com.wenking.samoyedmusic.feature.search.FakeSearchResultsData
 import com.wenking.samoyedmusic.feature.search.SearchSongResult
 import com.wenking.samoyedmusic.playback.FakePlayerController
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -23,6 +26,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollectionSongRowPlaybackTest {
+    @Test
+    fun qualifiedRowDoesNotResumeSameIdWithDifferentHashOrSourceContext() {
+        val song = scenarios.first().queue.first()
+        val controller = FakePlayerController(queue = listOf(song), initiallyPlaying = false)
+        val typed = listOf(PlaybackQueueEntry(song = song.copy(hash = "different-hash"),
+            source = PlaybackQueueSource.RemoteCatalog, sourceContext = PlaybackSourceContext.RemoteResolution))
+        var queues = 0
+        var toggles = 0
+        val result = dispatchCollectionSongRowPlayback(
+            collectionQueue = listOf(typed.single().song!!), selectedIndex = 0,
+            playerState = controller.state,
+            onPlayQueue = { _, _ -> queues++ },
+            onToggleCurrentSong = { toggles++ },
+            qualifiedQueueEntries = typed,
+        )
+        assertEquals(CollectionSongRowPlaybackResult.StartedSelectedSong, result)
+        assertEquals(1, queues)
+        assertEquals(0, toggles)
+        assertFalse(isCurrentCollectionSongRow(controller.state, typed.single().song!!, 0, typed))
+        assertTrue(isCurrentCollectionSongRow(controller.state, song, 0,
+            listOf(controller.state.currentOccurrence!!)))
+    }
+
     @Test
     fun nonCurrentRowStartsSelectedSongForEveryMigratedProductionCaller() {
         scenarios.forEach { scenario ->

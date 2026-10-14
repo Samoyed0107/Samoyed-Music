@@ -18,8 +18,8 @@ internal class LiteVideoRegisteredAuthorityStore(
         val snapshot = prefs.all
         val identity = LiteVideoRegisteredIdentity(
             installUuid = snapshot[KEY_INSTALL_UUID] as? String,
-            generation = maxOf((snapshot[KEY_GENERATION] as? Long) ?: 0L,
-                (snapshot[KEY_RECOVERY_GENERATION] as? Long) ?: 0L),
+            generation = (snapshot[KEY_GENERATION] as? Long) ?: 0L,
+            recoveryGeneration = (snapshot[KEY_RECOVERY_GENERATION] as? Long) ?: 0L,
             credentialEpoch = (snapshot[KEY_CREDENTIAL_EPOCH] as? Long) ?: 0L,
             dfid = snapshot[KEY_DFID] as? String,
             mid = snapshot[KEY_MID] as? String,
@@ -47,6 +47,7 @@ internal data class LiteVideoRegisteredIdentity(
     val dfid: String?,
     val mid: String?,
     val midProvenance: String?,
+    val recoveryGeneration: Long = 0L,
 )
 
 internal fun LiteVideoRegisteredIdentity.toPlaybackAuthorityOrNull(): LiteVideoRealPlaybackAuthority? {
@@ -60,7 +61,8 @@ internal fun LiteVideoRegisteredIdentity.toPlaybackAuthorityOrNull(): LiteVideoR
             }
     } ?: return null
     if (midProvenance != SOURCE_VERIFIED_MID_PROVENANCE) return null
-    if (generation <= 0L || credentialEpoch < 0L) return null
+    val effectiveGeneration = maxOf(generation, recoveryGeneration)
+    if (effectiveGeneration <= 0L || credentialEpoch < 0L) return null
 
     return LiteVideoRealPlaybackAuthority(
         deviceContext = LiteVideoDeviceContext(
@@ -70,8 +72,8 @@ internal fun LiteVideoRegisteredIdentity.toPlaybackAuthorityOrNull(): LiteVideoR
             mid = registeredMid,
             dfid = registeredDfid,
         ),
-        namespace = "samoyed-lite-529:$uuid:${liteVideoCredentialFingerprint(uuid, credentialEpoch, generation, registeredMid, registeredDfid)}",
-        namespaceEpoch = generation,
+        namespace = "samoyed-lite-529:$uuid:${liteVideoCredentialFingerprint(uuid, credentialEpoch, generation, recoveryGeneration, registeredMid, registeredDfid)}",
+        namespaceEpoch = effectiveGeneration,
         credentialSubject = uuid,
         credentialEpoch = credentialEpoch,
     )
@@ -81,7 +83,8 @@ internal fun LiteVideoRegisteredIdentity.toAnonymousPlaybackAuthorityOrNull(): L
     val uuid = installUuid?.takeIf(String::isNotBlank) ?: return null
     val anonymousMid = mid?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: return null
     if (midProvenance != SOURCE_VERIFIED_MID_PROVENANCE) return null
-    if (generation <= 0L || credentialEpoch < 0L) return null
+    val effectiveGeneration = maxOf(generation, recoveryGeneration)
+    if (effectiveGeneration <= 0L || credentialEpoch < 0L) return null
     if (!dfid.isNullOrBlank() && dfid != "-") return null
 
     return LiteVideoRealPlaybackAuthority(
@@ -92,8 +95,8 @@ internal fun LiteVideoRegisteredIdentity.toAnonymousPlaybackAuthorityOrNull(): L
             mid = anonymousMid,
             dfid = "-",
         ),
-        namespace = "samoyed-lite-529-anonymous:$uuid:${liteVideoCredentialFingerprint(uuid, credentialEpoch, generation, anonymousMid, "-")}",
-        namespaceEpoch = generation,
+        namespace = "samoyed-lite-529-anonymous:$uuid:${liteVideoCredentialFingerprint(uuid, credentialEpoch, generation, recoveryGeneration, anonymousMid, "-")}",
+        namespaceEpoch = effectiveGeneration,
         credentialSubject = uuid,
         credentialEpoch = credentialEpoch,
     )
@@ -103,9 +106,9 @@ private const val SOURCE_VERIFIED_MID_PROVENANCE = "SOURCE_VERIFIED_SAMOYED"
 
 /** Content-bound, non-reversible namespace revision; raw credentials never enter navigation. */
 private fun liteVideoCredentialFingerprint(
-    uuid: String, epoch: Long, recoveryRevision: Long, mid: String, dfid: String,
+    uuid: String, epoch: Long, generation: Long, recoveryGeneration: Long, mid: String, dfid: String,
 ): String {
-    val bytes = "$uuid\u0000$epoch\u0000$recoveryRevision\u0000$mid\u0000$dfid".toByteArray(Charsets.UTF_8)
+    val bytes = "$uuid\u0000$epoch\u0000$generation\u0000$recoveryGeneration\u0000$mid\u0000$dfid".toByteArray(Charsets.UTF_8)
     return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }
 private val LITE_REGISTERED_DFID_FORBIDDEN_TYPES = setOf(

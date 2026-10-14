@@ -64,11 +64,13 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
+import com.wenking.samoyedmusic.feature.library.components.isCurrentCollectionSongRow
 import com.wenking.samoyedmusic.feature.library.components.filterCollectionSearchItems
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.library.components.songIndexColumnWidthForTotal
 import com.wenking.samoyedmusic.feature.library.components.sortCollectionItems
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongCollectionAccess
@@ -111,6 +113,7 @@ fun PlaylistDetailScreen(
     ) -> ManagedDownloadBatchResult = { songs, _ ->
         ManagedDownloadBatchResult(songs.size, 0, 0, 0, songs.size, 0)
     },
+    qualifiedPlaybackEntries: ((List<Song>) -> List<PlaybackQueueEntry>)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -167,6 +170,9 @@ fun PlaylistDetailScreen(
     val displayedTrackIds = remember(displayedTracks) { displayedTracks.map(Song::id) }
     val sortedTracks = remember(displayedTracks, sortState, sortOptions) {
         sortCollectionItems(displayedTracks, sortState, sortOptions)
+    }
+    val qualifiedRows = remember(sortedTracks, qualifiedPlaybackEntries) {
+        qualifiedPlaybackEntries?.invoke(sortedTracks)
     }
     val trackRows = remember(detail.id, sortedTracks) { playlistTrackRows(detail.id, sortedTracks) }
     val searchResults = remember(trackRows, searchState) {
@@ -313,7 +319,8 @@ fun PlaylistDetailScreen(
                             val row = result.item.value
                             val track = row.song
                             val collectionIndex = row.queueIndex
-                            val current = catalogActionsEnabled && playerState.currentSong?.id == track.id
+                            val current = catalogActionsEnabled &&
+                                isCurrentCollectionSongRow(playerState, track, collectionIndex, qualifiedRows)
                             LibrarySongRow(
                                 rowNumber = playlistDisplayedIndex(collectionIndex),
                                 indexWidth = playlistIndexWidth,
@@ -328,6 +335,7 @@ fun PlaylistDetailScreen(
                                         playerState = playerState,
                                         onPlayQueue = onPlayQueue,
                                         onToggleCurrentSong = onPlayPause,
+                                        qualifiedQueueEntries = qualifiedRows,
                                     )
                                 },
                                 onOverflow = if (!catalogActionsEnabled) null else { anchor ->

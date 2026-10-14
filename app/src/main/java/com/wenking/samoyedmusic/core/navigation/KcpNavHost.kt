@@ -1358,6 +1358,7 @@ fun KcpNavHost(
                     content = { detail ->
                         PlaylistDetailScreen(
                             detail = detail, playerState = playerState, onBack = navController::navigateUp,
+                            qualifiedPlaybackEntries = { songs -> songs.asLitePlaylistPlaybackEntries() },
                             onPlayQueue = { songs, index ->
                                 val entries = songs.asLitePlaylistPlaybackEntries()
                                 if (entries.size == songs.size && index in entries.indices) onPlayerPlayQueueEntries(entries, index)
