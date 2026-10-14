@@ -26,7 +26,7 @@ class LiteVideoRegisteredAuthorityStoreTest {
         )
         assertEquals(valid.mid, authority.deviceContext.mid)
         assertEquals(valid.dfid, authority.deviceContext.dfid)
-        assertEquals("samoyed-lite-529:${valid.installUuid}", authority.namespace)
+        assertTrue(authority.namespace.startsWith("samoyed-lite-529:${valid.installUuid}:"))
         assertEquals(valid.generation, authority.namespaceEpoch)
         assertEquals(valid.installUuid, authority.credentialSubject)
         assertEquals(valid.credentialEpoch, authority.credentialEpoch)
@@ -50,7 +50,7 @@ class LiteVideoRegisteredAuthorityStoreTest {
         assertEquals(LiteVideoContextKind.ANONYMOUS_LITE_529, authority.deviceContext.kind)
         assertEquals(absent.mid, authority.deviceContext.mid)
         assertEquals("-", authority.deviceContext.dfid)
-        assertEquals("samoyed-lite-529-anonymous:${absent.installUuid}", authority.namespace)
+        assertTrue(authority.namespace.startsWith("samoyed-lite-529-anonymous:${absent.installUuid}:"))
         assertTrue(authority.namespace != requireNotNull(valid.toPlaybackAuthorityOrNull()).namespace)
         assertNull(absent.toPlaybackAuthorityOrNull())
         assertNull(valid.toAnonymousPlaybackAuthorityOrNull())
@@ -84,5 +84,9 @@ class LiteVideoRegisteredAuthorityStoreTest {
         )
         assertTrue(authority.matches(selection))
         assertTrue(!authority.matches(selection.copy(credentialEpoch = selection.credentialEpoch + 1L)))
+        assertTrue(!valid.copy(generation = valid.generation + 1).toPlaybackAuthorityOrNull()!!.matches(selection))
+        assertTrue(!valid.copy(dfid = "REPLACED_DFID").toPlaybackAuthorityOrNull()!!.matches(selection))
+        assertTrue(!valid.copy(mid = "92345678901234567890123456789012").toPlaybackAuthorityOrNull()!!.matches(selection))
+        assertEquals(authority.namespace, valid.toPlaybackAuthorityOrNull()!!.namespace)
     }
 }

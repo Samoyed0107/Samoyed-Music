@@ -34,11 +34,16 @@ import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumDetail
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumId
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumSongMember
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlayerUiState
 
 @Composable
 internal fun LiteAlbumDetailDestination(
     albumId: LiteAlbumId,
     onBack: () -> Unit,
+    playerState: PlayerUiState,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onPlayPause: () -> Unit,
     modifier: Modifier = Modifier,
     stateOwner: LiteAlbumStateOwner = viewModel(),
 ) {
@@ -56,6 +61,9 @@ internal fun LiteAlbumDetailDestination(
             songListAvailable = true,
             onBack = onBack,
             modifier = modifier,
+            playerState = playerState,
+            onPlayQueueEntries = onPlayQueueEntries,
+            onPlayPause = onPlayPause,
         )
 
         is LiteAlbumState.DetailOnly -> LiteAlbumReadOnlyPresentation(
@@ -64,6 +72,9 @@ internal fun LiteAlbumDetailDestination(
             songListAvailable = false,
             onBack = onBack,
             modifier = modifier,
+            playerState = playerState,
+            onPlayQueueEntries = onPlayQueueEntries,
+            onPlayPause = onPlayPause,
         )
 
         is LiteAlbumState.Unavailable -> LiteAlbumStatus(
@@ -91,7 +102,17 @@ private fun LiteAlbumReadOnlyPresentation(
     songListAvailable: Boolean,
     onBack: () -> Unit,
     modifier: Modifier,
+    playerState: PlayerUiState,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onPlayPause: () -> Unit,
 ) {
+    val queue = remember(detail, members) { liteAlbumPlaybackQueue(detail, members) }
+    val playAt: (Int) -> Unit = { index ->
+        if (index in queue.indices) {
+            if (playerState.currentOccurrence?.sourceContext == queue[index].sourceContext) onPlayPause()
+            else onPlayQueueEntries(queue, index)
+        }
+    }
     var notice by remember(detail.albumId) { mutableStateOf<String?>(null) }
     val title = detail.name?.takeIf(String::isNotBlank) ?: "专辑"
     val artist = buildList {
@@ -116,13 +137,13 @@ private fun LiteAlbumReadOnlyPresentation(
         metadata = metadata,
         artworkUrl = artworkUrl,
         onBack = onBack,
-        headerActions = liteAlbumHeaderActions(onShare = { notice = "分享面板准备就绪" }),
+        headerActions = liteAlbumHeaderActions(onShare = { notice = "分享面板准备就绪" }, onPlayAll = if (queue.isNotEmpty()) ({ playAt(0) }) else null),
         headerNotice = notice,
         songCount = members.size,
         songListAvailable = songListAvailable,
         songListUnavailableNotice = "专辑资料已验证；歌曲列表当前不可用。",
-        playAllEnabled = false,
-        onPlayAll = {},
+        playAllEnabled = queue.isNotEmpty(),
+        onPlayAll = { playAt(0) },
         rows = {
                     itemsIndexed(
                         items = members,
@@ -131,11 +152,11 @@ private fun LiteAlbumReadOnlyPresentation(
                         com.wenking.samoyedmusic.feature.library.components.LibrarySongRow(
                             rowNumber = index + 1,
                             title = member.title,
-                            isCurrentSong = false,
-                            isPlaying = false,
-                            onRowPlayback = {},
+                            isCurrentSong = playerState.currentOccurrence?.sourceContext == queue.getOrNull(index)?.sourceContext,
+                            isPlaying = playerState.isPlaying && playerState.currentOccurrence?.sourceContext == queue.getOrNull(index)?.sourceContext,
+                            onRowPlayback = { playAt(index) },
                             onOverflow = null,
-                            playbackEnabled = false,
+                            playbackEnabled = index in queue.indices,
                             dimTitleWhenPlaybackUnavailable = false,
                             artwork = {
                                 EntityArtwork(
@@ -161,9 +182,9 @@ private fun LiteAlbumReadOnlyPresentation(
     )
 }
 
-internal fun liteAlbumHeaderActions(onShare: () -> Unit): List<SharedAlbumAction> =
+internal fun liteAlbumHeaderActions(onPlayAll: (() -> Unit)? = null, onShare: () -> Unit): List<SharedAlbumAction> =
     listOf(
-        SharedAlbumAction("播放全部", LibraryIconGraphic.Play, onClick = null, emphasized = true),
+        SharedAlbumAction("播放全部", LibraryIconGraphic.Play, onClick = onPlayAll, emphasized = true),
         SharedAlbumAction("下载", LibraryIconGraphic.Download, onClick = null),
         SharedAlbumAction("分享", LibraryIconGraphic.Share, onClick = onShare),
         SharedAlbumAction("收藏", LibraryIconGraphic.EmptyCollection, onClick = null),

@@ -9,5 +9,7 @@
         <domain includeSubdomains="false">fsmvandroid.tx.kugou.com</domain>
         <domain includeSubdomains="false">fsmvpc.kugou.com</domain>
         <domain includeSubdomains="false">fsmvpc.tx.kugou.com</domain>
+        <domain includeSubdomains="false">fs.youthandroid2.kugou.com</domain>
+        <domain includeSubdomains="false">fs.youthandroid.kugou.com</domain>
     </domain-config>
 </network-security-config>

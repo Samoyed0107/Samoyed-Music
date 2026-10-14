@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import android.content.Context
+import java.security.MessageDigest
 
 /**
  * Read-only VIDEO-1 projection of the accepted Samoyed-owned Lite 5.2.9 registration store.
@@ -17,7 +18,8 @@ internal class LiteVideoRegisteredAuthorityStore(
         val snapshot = prefs.all
         val identity = LiteVideoRegisteredIdentity(
             installUuid = snapshot[KEY_INSTALL_UUID] as? String,
-            generation = (snapshot[KEY_GENERATION] as? Long) ?: 0L,
+            generation = maxOf((snapshot[KEY_GENERATION] as? Long) ?: 0L,
+                (snapshot[KEY_RECOVERY_GENERATION] as? Long) ?: 0L),
             credentialEpoch = (snapshot[KEY_CREDENTIAL_EPOCH] as? Long) ?: 0L,
             dfid = snapshot[KEY_DFID] as? String,
             mid = snapshot[KEY_MID] as? String,
@@ -30,6 +32,7 @@ internal class LiteVideoRegisteredAuthorityStore(
         const val PREFS = "samoyed_lite_registration_v1"
         const val KEY_INSTALL_UUID = "install_uuid"
         const val KEY_GENERATION = "generation"
+        const val KEY_RECOVERY_GENERATION = "recovery_generation"
         const val KEY_CREDENTIAL_EPOCH = "credential_epoch"
         const val KEY_DFID = "dfid"
         const val KEY_MID = "mid"
@@ -67,7 +70,7 @@ internal fun LiteVideoRegisteredIdentity.toPlaybackAuthorityOrNull(): LiteVideoR
             mid = registeredMid,
             dfid = registeredDfid,
         ),
-        namespace = "samoyed-lite-529:$uuid",
+        namespace = "samoyed-lite-529:$uuid:${liteVideoCredentialFingerprint(uuid, credentialEpoch, generation, registeredMid, registeredDfid)}",
         namespaceEpoch = generation,
         credentialSubject = uuid,
         credentialEpoch = credentialEpoch,
@@ -89,7 +92,7 @@ internal fun LiteVideoRegisteredIdentity.toAnonymousPlaybackAuthorityOrNull(): L
             mid = anonymousMid,
             dfid = "-",
         ),
-        namespace = "samoyed-lite-529-anonymous:$uuid",
+        namespace = "samoyed-lite-529-anonymous:$uuid:${liteVideoCredentialFingerprint(uuid, credentialEpoch, generation, anonymousMid, "-")}",
         namespaceEpoch = generation,
         credentialSubject = uuid,
         credentialEpoch = credentialEpoch,
@@ -97,6 +100,14 @@ internal fun LiteVideoRegisteredIdentity.toAnonymousPlaybackAuthorityOrNull(): L
 }
 
 private const val SOURCE_VERIFIED_MID_PROVENANCE = "SOURCE_VERIFIED_SAMOYED"
+
+/** Content-bound, non-reversible namespace revision; raw credentials never enter navigation. */
+private fun liteVideoCredentialFingerprint(
+    uuid: String, epoch: Long, recoveryRevision: Long, mid: String, dfid: String,
+): String {
+    val bytes = "$uuid\u0000$epoch\u0000$recoveryRevision\u0000$mid\u0000$dfid".toByteArray(Charsets.UTF_8)
+    return MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}
 private val LITE_REGISTERED_DFID_FORBIDDEN_TYPES = setOf(
     Character.CONTROL.toInt(),
     Character.FORMAT.toInt(),

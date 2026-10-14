@@ -80,7 +80,9 @@ class AlbumSharedPresentationR4Test {
             "LazyColumn(",
         ).forEach { assertTrue("Shared scaffold must own $it", shared.contains(it)) }
 
-        assertTrue(lite.contains("playbackEnabled = false"))
+        assertTrue(lite.contains("playbackEnabled = index in queue.indices"))
+        assertTrue(lite.contains("onRowPlayback = { playAt(index) }"))
+        assertTrue(lite.contains("onPlayQueueEntries(queue, index)"))
         assertTrue(lite.contains("dimTitleWhenPlaybackUnavailable = false"))
         assertTrue(lite.contains("onOverflow = null"))
     }

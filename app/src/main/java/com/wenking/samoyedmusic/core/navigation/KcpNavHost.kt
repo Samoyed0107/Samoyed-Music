@@ -1358,10 +1358,20 @@ fun KcpNavHost(
                     content = { detail ->
                         PlaylistDetailScreen(
                             detail = detail, playerState = playerState, onBack = navController::navigateUp,
-                            onPlayQueue = { _, _ -> }, onEnqueueNext = {}, onPlayPause = {},
-                            onSongActionRequest = {}, onVideoClick = {},
+                            onPlayQueue = { songs, index ->
+                                val entries = songs.asLitePlaylistPlaybackEntries()
+                                if (entries.size == songs.size && index in entries.indices) onPlayerPlayQueueEntries(entries, index)
+                            },
+                            onEnqueueNext = { songs ->
+                                val entries = songs.asLitePlaylistPlaybackEntries()
+                                if (entries.size == songs.size) onPlayerQueueNextEntries(entries)
+                            }, onPlayPause = onPlayerPlayPause,
+                            onSongActionRequest = { request ->
+                                val entries = listOf(request.song).asLitePlaylistPlaybackEntries()
+                                if (entries.size == 1) resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
+                            }, onVideoClick = {},
                             canAddToPlaylist = false, canRemoveFromSource = false,
-                            showSaveAction = false, catalogActionsEnabled = false,
+                            showSaveAction = false, catalogActionsEnabled = true,
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                         )
                     },
@@ -1474,6 +1484,9 @@ fun KcpNavHost(
             when (val source = resolveAlbumDetailRouteSource(albumId)) {
                 is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
                     albumId = source.albumId,
+                    playerState = playerState,
+                    onPlayQueueEntries = onPlayerPlayQueueEntries,
+                    onPlayPause = onPlayerPlayPause,
                     onBack = navController::navigateUp,
                 )
                 is AlbumDetailRouteSource.Remote -> RemoteAlbumDetailDestination(
@@ -1893,6 +1906,26 @@ private fun AlbumDetail.toPlaybackCollectionContextOrNull(): AudioPlaybackCollec
             artist = artist,
             songCount = songs.size,
             artworkUrl = artworkUrl,
+        ),
+    )
+}
+
+internal fun List<Song>.asLitePlaylistPlaybackEntries(): List<PlaybackQueueEntry> = mapNotNull { song ->
+    val ref = com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(song.id)
+        ?.takeIf { it.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
+            it.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song }
+        ?: return@mapNotNull null
+    PlaybackQueueEntry(
+        song = song,
+        source = PlaybackQueueSource.RemoteCatalog,
+        sourceContext = PlaybackSourceContext.RemoteResolution,
+        remoteBinding = com.wenking.samoyedmusic.core.remote.KugouRemoteBinding(
+            provenance = com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
+                com.wenking.samoyedmusic.core.remote.KugouBackend.LITE,
+            ),
+            nativeIdentity = com.wenking.samoyedmusic.core.remote.KugouNativeIdentity(
+                com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole.MIX_SONG_ID, ref.nativeId,
+            ),
         ),
     )
 }
