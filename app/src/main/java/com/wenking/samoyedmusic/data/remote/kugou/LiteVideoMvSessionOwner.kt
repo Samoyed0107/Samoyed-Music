@@ -290,9 +290,11 @@ internal class LiteVideoMvSessionOwner(
             LiteVideoMvPhase.PRIVILEGE -> {
                 val acceptedDetail = synchronized(lock) { if (live(request)) detailBody else null }
                     ?: return
+                var rejection = LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA
                 val result = LiteVideoRealPrivilegeResponseParser().parse(
                     reply.body, acceptedDetail, request.selection.mvId,
                     request.selection.searchMkvHash, request.selection.role,
+                    onRejection = { rejection = it },
                 )
                 fun record(parser: String, consistency: String, rights: String,
                            failure: String, admitted: Boolean) {
@@ -317,7 +319,14 @@ internal class LiteVideoMvSessionOwner(
                     when (result) {
                         is RemoteDataResult.Failure -> {
                             if (request.phase == LiteVideoMvPhase.PRIVILEGE) {
-                                record("FAILURE", "NOT_EVALUATED", "UNVERIFIED", "PRIVILEGE_PARSE", false)
+                                val mismatch = rejection != LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA
+                                val failure = when (rejection) {
+                                    LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA -> "PRIVILEGE_PARSE"
+                                    LiteVideoPrivilegeRejection.RESOURCE_HASH_MISMATCH -> "PRIVILEGE_HASH_MISMATCH"
+                                    LiteVideoPrivilegeRejection.MV_ID_MISMATCH -> "PRIVILEGE_MVID_MISMATCH"
+                                    LiteVideoPrivilegeRejection.RENDITION_CONSISTENCY -> "PRIVILEGE_RENDITION_MISMATCH"
+                                }
+                                record("FAILURE", if (mismatch) "MISMATCH" else "NOT_EVALUATED", "UNVERIFIED", failure, false)
                             }
                             fail(request.selection, result.error)
                             null

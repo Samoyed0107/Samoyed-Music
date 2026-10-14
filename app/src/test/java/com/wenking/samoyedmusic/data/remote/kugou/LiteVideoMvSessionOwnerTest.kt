@@ -88,6 +88,45 @@ class LiteVideoMvSessionOwnerTest {
         assertFalse(events.single().sourceAdmitted)
     }
 
+    @Test fun privilegeParserRejectionsPreserveSanitizedIdentityClassification() {
+        val cases = listOf(
+            Triple("not-json", "PRIVILEGE_PARSE", "NOT_EVALUATED"),
+            Triple(privilege.replace(sd, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+                "PRIVILEGE_HASH_MISMATCH", "MISMATCH"),
+            Triple(privilege.replace("117613", "117614"),
+                "PRIVILEGE_MVID_MISMATCH", "MISMATCH"),
+        )
+        for ((body, expectedFailure, expectedConsistency) in cases) {
+            val transport = FakeTransport()
+            val events = mutableListOf<LiteVideoPrivilegeDiagnostic>()
+            val owner = LiteVideoMvSessionOwner(transport, explicitSyntheticTestPermit,
+                LiteVideoPrivilegeDiagnosticSink { events += it })
+            owner.select(selection())
+            transport.at(0, LiteVideoMvPhase.DETAIL).deliver(detail)
+            transport.at(1, LiteVideoMvPhase.PRIVILEGE).deliver(body)
+            val event = events.single()
+            assertEquals("FAILURE", event.parser)
+            assertEquals(expectedFailure, event.failure)
+            assertEquals(expectedConsistency, event.consistency)
+            assertFalse(event.sourceAdmitted)
+            assertEquals(2, transport.sent.size)
+            assertTrue(owner.snapshot() is LiteVideoMvOwnerState.Failed)
+            assertFalse(event.toString().contains(sd))
+            assertFalse(event.toString().contains("117613"))
+            assertFalse(event.toString().contains("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+        }
+    }
+
+    @Test fun privilegeDiagnosticSinkFailureNeverChangesSourceAdmission() {
+        val transport = FakeTransport()
+        val owner = LiteVideoMvSessionOwner(transport, explicitSyntheticTestPermit,
+            LiteVideoPrivilegeDiagnosticSink { throw IllegalStateException("sink unavailable") })
+        owner.select(selection())
+        transport.at(0, LiteVideoMvPhase.DETAIL).deliver(detail)
+        transport.at(1, LiteVideoMvPhase.PRIVILEGE).deliver(privilege)
+        assertEquals(LiteVideoMvPhase.SOURCE, transport.at(2, LiteVideoMvPhase.SOURCE).request.phase)
+    }
+
     @Test fun correctlyOrderedFixtureFlowPublishesOnlyCandidateNotPlayback() {
         val transport = FakeTransport()
         val owner = LiteVideoMvSessionOwner(transport, explicitSyntheticTestPermit)

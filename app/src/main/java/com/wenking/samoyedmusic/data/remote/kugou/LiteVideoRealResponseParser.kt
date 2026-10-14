@@ -202,6 +202,11 @@ internal data class LiteVideoProviderSourceCandidate(
     }
 }
 
+/** Sanitized classification only; no provider identifiers or response values. */
+internal enum class LiteVideoPrivilegeRejection {
+    PARSE_OR_SCHEMA, RESOURCE_HASH_MISMATCH, MV_ID_MISMATCH, RENDITION_CONSISTENCY,
+}
+
 internal class LiteVideoRealPrivilegeResponseParser {
     fun parse(
         body: String,
@@ -209,13 +214,18 @@ internal class LiteVideoRealPrivilegeResponseParser {
         expectedMvId: LiteSearchMvId,
         expectedSearchMvHash: LiteSearchMvHash,
         expectedRole: LiteVideoRenditionRole,
+        onRejection: (LiteVideoPrivilegeRejection) -> Unit = {},
     ): RemoteDataResult<LiteVideoProviderPrivilegeEvidence> {
+        fun reject(reason: LiteVideoPrivilegeRejection): RemoteDataResult<LiteVideoProviderPrivilegeEvidence> {
+            onRejection(reason)
+            return invalid()
+        }
         val expectedRendition = deriveDetailRendition(
             detailBody,
             expectedMvId,
             expectedSearchMvHash,
             expectedRole,
-        ) ?: return invalid()
+        ) ?: return reject(LiteVideoPrivilegeRejection.RENDITION_CONSISTENCY)
 
         return providerInputBoundary {
             val root = parseObject(body) ?: return@providerInputBoundary invalid()
@@ -225,13 +235,13 @@ internal class LiteVideoRealPrivilegeResponseParser {
             if (data.size() != 1) return@providerInputBoundary invalid()
             val row = data[0].asObjectOrNull() ?: return@providerInputBoundary invalid()
             val hash = row.strictString("hash") ?: return@providerInputBoundary invalid()
-            if (!VIDEO_HASH.matches(hash) || !expectedRendition.sameResource(hash)) {
-                return@providerInputBoundary invalid()
-            }
+            if (!VIDEO_HASH.matches(hash)) return@providerInputBoundary invalid()
+            if (!expectedRendition.sameResource(hash))
+                return@providerInputBoundary reject(LiteVideoPrivilegeRejection.RESOURCE_HASH_MISMATCH)
 
             val id = row.strictLongNumber("id") ?: return@providerInputBoundary invalid()
             val expectedId = expectedMvId.value.toLongOrNull() ?: return@providerInputBoundary invalid()
-            if (id != expectedId) return@providerInputBoundary invalid()
+            if (id != expectedId) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.MV_ID_MISMATCH)
 
             val prices = row.strictObject("prices") ?: return@providerInputBoundary invalid()
             val relateGoods = row.strictArray("relate_goods") ?: return@providerInputBoundary invalid()
