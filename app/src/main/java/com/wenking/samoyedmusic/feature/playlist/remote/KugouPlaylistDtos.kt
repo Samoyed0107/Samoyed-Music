@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.playlist.remote
 import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
 import com.google.gson.annotations.SerializedName
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.AudioQuality
@@ -157,6 +158,22 @@ internal class KugouPlaylistTracksResponseParser(
             emit(stage)
             return invalid()
         }
+        // Diagnostic evidence is independent of DTO coercion and nested page decoding.
+        // Never use this projection to decide the business parser result.
+        val diagnosticNumbers = try {
+            require(body.length <= 1_048_576)
+            val root = JsonParser.parseString(body).asJsonObject
+            fun integer(name: String): Int? {
+                val value = root.get(name) ?: return null
+                if (!value.isJsonPrimitive || !value.asJsonPrimitive.isNumber) return null
+                val token = value.asString
+                if (!token.matches(Regex("-?(0|[1-9][0-9]*)"))) return null
+                return token.toIntOrNull()?.takeIf { it >= 0 }
+            }
+            integer("error_code") to integer("status")
+        } catch (_: RuntimeException) { null to null }
+        emit(LiteMembershipDiagnosticSink.Stage.PROVIDER_ENVELOPE,
+            code = diagnosticNumbers.first, status = diagnosticNumbers.second)
         val envelope = try {
             gson.fromJson(body, KugouPlaylistTracksEnvelopeDto::class.java)
         } catch (_: JsonParseException) {
@@ -164,13 +181,10 @@ internal class KugouPlaylistTracksResponseParser(
         } catch (_: RuntimeException) {
             null
         } ?: return reject(LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA)
-        emit(LiteMembershipDiagnosticSink.Stage.PROVIDER_ENVELOPE,
-            code = envelope.errorCode?.takeIf { it >= 0 },
-            status = envelope.status?.takeIf { it >= 0 })
         providerFailure(envelope.errorCode, envelope.errorMessage)?.let {
             emit(if (it.error is RemoteDataError.ProviderFailure) LiteMembershipDiagnosticSink.Stage.PROVIDER_FAILURE
                  else LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA,
-                 envelope.errorCode?.takeIf { code -> code >= 0 })
+                 diagnosticNumbers.first)
             return it
         }
         if (envelope.status != 1) return reject(LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA)
@@ -186,7 +200,10 @@ internal class KugouPlaylistTracksResponseParser(
 
         val songs = ArrayList<Song>(rows.size)
         for (row in rows) {
-            val mapped = mapSong(row)
+            val mapped = try { mapSong(row) } catch (error: NullPointerException) {
+                emit(LiteMembershipDiagnosticSink.Stage.ROW_SCHEMA_EXCEPTION)
+                throw error
+            }
             when (mapped) {
                 TrackMapping.Identityless -> Unit
                 TrackMapping.Invalid -> return reject(LiteMembershipDiagnosticSink.Stage.ROW_MAPPING_REJECTION)

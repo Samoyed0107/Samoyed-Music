@@ -40,7 +40,8 @@ class LiteMembershipDiagnosticsTest {
     @Test fun malformedEnvelopeIsClassified() {
         val stages = mutableListOf<LiteMembershipDiagnosticSink.Stage>()
         assertTrue(parser.parse("{") { stage, _, _, _, _ -> stages += stage } is RemoteDataResult.Failure)
-        assertEquals(listOf(LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA), stages)
+        assertEquals(listOf(LiteMembershipDiagnosticSink.Stage.PROVIDER_ENVELOPE,
+            LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA), stages)
     }
 
     @Test fun providerBusinessFailureUsesValidatedNumericCode() {
@@ -52,6 +53,34 @@ class LiteMembershipDiagnosticsTest {
         }
         assertTrue(events.single().contains("providerCode=20006"))
         assertFalse(events.single().contains("SECRET_PROVIDER_MESSAGE"))
+    }
+
+    @Test fun strictDiagnosticProjectionAndNestedFailure() {
+        val cases = listOf(
+            """{"status":0,"error_code":"20006"}""" to (null to 0),
+            """{"status":"1","error_code":0,"data":{"begin_idx":0,"pagesize":100,"count":0,"songs":[]}}""" to (0 to null),
+            """{"status":0,"error_code":20006,"data":{"songs":{}}}""" to (20006 to 0),
+            """{"status":1,"error_code":1.5}""" to (null to 1),
+            """{"status":1,"error_code":2147483648}""" to (null to 1),
+        )
+        for ((body, expected) in cases) {
+            val observations = mutableListOf<Pair<Int?, Int?>>()
+            parser.parse(body) { stage, code, _, _, status ->
+                if (stage == LiteMembershipDiagnosticSink.Stage.PROVIDER_ENVELOPE)
+                    observations += code to status
+            }
+            assertEquals(expected, observations.single())
+        }
+    }
+
+    @Test fun nullRowIsExceptionalAndDiagnosedWithoutBusinessConversion() {
+        val stages = mutableListOf<LiteMembershipDiagnosticSink.Stage>()
+        try {
+            parser.parse(body("null")) { stage, _, _, _, _ -> stages += stage }
+            fail("null row must retain inherited exception")
+        } catch (_: NullPointerException) {
+            assertEquals(LiteMembershipDiagnosticSink.Stage.ROW_SCHEMA_EXCEPTION, stages.last())
+        }
     }
 
     @Test fun invalidRowIsSeparateFromIdentityless() {

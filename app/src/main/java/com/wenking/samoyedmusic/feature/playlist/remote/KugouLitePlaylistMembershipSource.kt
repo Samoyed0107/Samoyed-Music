@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.*
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import com.wenking.samoyedmusic.feature.playlist.remote.LiteMembershipDiagnosticSink.Stage as stage
 
 /** R13-proven public anonymous Membership; registered/private mode remains separate. */
@@ -66,10 +67,18 @@ internal class KugouLitePlaylistMembershipSource(
                 return RemoteDataResult.Failure(RemoteDataError.ProviderFailure(response.statusCode, null)).also {
                     emit(stage.SOURCE_UNAVAILABLE)
                 }
-            val page = when (val result = parser.parse(response.body) { reason, code, raw, mapped, status ->
-                emit(reason, begin = beginIndex, raw = raw, mapped = mapped,
-                    code = code, providerStatus = status)
-            }) {
+            val parsed = try {
+                parser.parse(response.body) { reason, code, raw, mapped, status ->
+                    emit(reason, begin = beginIndex, raw = raw, mapped = mapped,
+                        code = code, providerStatus = status)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: RuntimeException) {
+                emit(stage.SOURCE_EXCEPTION, begin = beginIndex)
+                throw error
+            }
+            val page = when (val result = parsed) {
                 is RemoteDataResult.Failure -> {
                     emit(stage.SOURCE_UNAVAILABLE)
                     return result

@@ -15,6 +15,7 @@ import java.io.StringReader
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import com.wenking.samoyedmusic.feature.playlist.remote.LiteMembershipDiagnosticSink.Stage as stage
 
 /** Original PlaylistInfoNewProtocol.b metadata schema. Detail contains no membership rows. */
@@ -186,7 +187,14 @@ internal class KugouLitePlaylistDetailRepository(
         }
         // Qualified Search4 evidence supplies the summary. Rejected metadata never gates Membership.
         val summary = snapshot.summary()
-        val result = withContext(coroutineContext + trace) { membershipSource?.load(target) }
+        val result = try {
+            withContext(coroutineContext + trace) { membershipSource?.load(target) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: RuntimeException) {
+            trace.emit(0, stage.SELECTED_EXCEPTION)
+            throw error
+        }
         val membership = (result as? RemoteDataResult.Success)?.value
             ?: return RemoteDataResult.Success(summary.copy(songListUnavailable = true)).also {
                 trace.emit(0, stage.SELECTED_UNAVAILABLE)
