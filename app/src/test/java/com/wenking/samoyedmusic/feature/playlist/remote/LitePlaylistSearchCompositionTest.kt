@@ -4,6 +4,7 @@ import com.wenking.samoyedmusic.core.model.*
 import com.wenking.samoyedmusic.core.remote.*
 import com.wenking.samoyedmusic.feature.playlist.*
 import com.wenking.samoyedmusic.feature.search.SearchPlaylistResult
+import com.wenking.samoyedmusic.playback.FakePlayerController
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.*
@@ -130,6 +131,35 @@ class LitePlaylistSearchCompositionTest {
         assertEquals(1, loaded.value.playbackSelectionForIndex(1)?.startIndex)
         assertEquals(songs, loaded.value.playAllSelection.queue)
         assertFalse(loaded.value.songListUnavailable)
+    }
+
+    @Test fun partialMembershipCountAndAllPlaybackSelectionsUseMappedRowsOnly() = runBlocking {
+        val selected = selection(6409645)
+        val mapped = listOf(song(4), song(7), song(9))
+        val repo = repository(LitePlaylistMembershipSource { target ->
+            RemoteDataResult.Success(LitePlaylistMembership(target.specialId, 5, mapped))
+        })
+        val detail = (repo.loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success).value
+        assertFalse(detail.songListUnavailable)
+        assertEquals(mapped.map(Song::id), detail.tracks.map(Song::id))
+        assertEquals(3, detail.sourceTrackCount)
+        assertEquals(27, detail.searchReportedSongCount)
+        assertEquals("3首已验证 · 搜索报告27首", detail.songCountLabel)
+        val all = detail.playAllSelection
+        assertEquals(mapped, all.queue)
+        assertEquals(0, all.startIndex)
+        val controller = FakePlayerController(queue = emptyList())
+        controller.playQueue(all.queue, all.startIndex)
+        assertEquals(mapped, controller.state.queue)
+        val row = requireNotNull(detail.playbackSelectionForIndex(1))
+        controller.playQueue(row.queue, row.startIndex)
+        assertEquals(mapped, controller.state.queue)
+        assertEquals(mapped[1], controller.state.currentSong)
+        assertNull(detail.playbackSelectionForIndex(3))
+        val nextController = FakePlayerController(queue = listOf(song(900), song(901)), initialQueueIndex = 0)
+        nextController.enqueueNext(listOf(detail.tracks[0], detail.tracks[2]))
+        assertEquals(listOf(song(900), mapped[0], mapped[2], song(901)), nextController.state.queue)
+        assertTrue(detail.tracks.all { RemoteCatalogRef.parseCanonicalId(it.id)?.entityKind == RemoteCatalogEntityKind.Song })
     }
 
     @Test fun membershipFailureKeepsSummaryAndShowsUnavailableRatherThanEmpty() = runBlocking {
