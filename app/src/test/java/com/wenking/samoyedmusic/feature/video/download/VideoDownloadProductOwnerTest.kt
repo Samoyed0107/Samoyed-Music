@@ -385,6 +385,22 @@ class VideoDownloadProductOwnerTest {
     }
 
     @Test
+    fun authoritativeMissingCompletedAssetIsRetiredBeforeDownloadedStateIsProjected() = runBlocking {
+        val completed = completedDownload(rendition(), OPERATION)
+        val runtime = FakeRuntime(
+            initialState = durableState(completed = listOf(completed)),
+            missingCompletedOperations = setOf(OPERATION),
+        )
+        val owner = owner(runtime, listOf(rendition()), this)
+
+        owner.open(VIDEO, SONG).join()
+
+        assertEquals(VideoDownloadProductPhase.Available, owner.state.phase)
+        assertNull(owner.state.operationId)
+        assertTrue(runtime.persistentState.completedById.isEmpty())
+    }
+
+    @Test
     fun lateSecondSameVideoOperationMakesBoundOwnerAmbiguousAndBlocksAllOperationCommands() = runBlocking {
         val events = mutableListOf<String>()
         val runtime = FakeRuntime(
@@ -631,6 +647,7 @@ class VideoDownloadProductOwnerTest {
         private val pauseProducesDurablePaused: Boolean = true,
         private val scheduleResults: ArrayDeque<VideoDownloadScheduleResult> = ArrayDeque(),
         private val resumeResults: ArrayDeque<VideoDownloadScheduleResult> = ArrayDeque(),
+        private val missingCompletedOperations: Set<VideoDownloadOperationId> = emptySet(),
     ) : VideoDownloadProductRuntime {
         var persistentState = initialState
         val admitted = mutableListOf<VideoRendition>()
@@ -654,6 +671,14 @@ class VideoDownloadProductOwnerTest {
                 return VideoDownloadOperationSnapshot.Completed(it)
             }
             return VideoDownloadOperationSnapshot.Missing
+        }
+
+        override fun invalidateIfAssetMissing(completed: CompletedVideoDownload): Boolean {
+            if (completed.operationId !in missingCompletedOperations) return false
+            persistentState = persistentState.copy(
+                completedById = persistentState.completedById - completed.managedVideoDownloadId,
+            )
+            return true
         }
 
         override fun admit(

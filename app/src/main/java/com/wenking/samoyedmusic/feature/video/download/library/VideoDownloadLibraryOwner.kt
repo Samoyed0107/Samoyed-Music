@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.video.download.library
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.wenking.samoyedmusic.feature.video.download.CompletedVideoDownload
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadAttemptPhase
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadExecutionResult
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId
@@ -23,12 +24,16 @@ import kotlinx.coroutines.withContext
 
 internal fun interface VideoDownloadLibraryRuntime {
     fun loadState(): VideoDownloadPersistentState
+    fun retireMissingCompleted(expected: CompletedVideoDownload): Boolean = false
 }
 
 internal class RepositoryVideoDownloadLibraryRuntime(
     private val repository: VideoDownloadRepository,
 ) : VideoDownloadLibraryRuntime {
     override fun loadState(): VideoDownloadPersistentState = repository.loadState()
+
+    override fun retireMissingCompleted(expected: CompletedVideoDownload): Boolean =
+        repository.removeCompletedIfCurrent(expected)
 }
 
 internal interface VideoDownloadLibraryCommands {
@@ -183,7 +188,38 @@ class VideoDownloadLibraryOwner internal constructor(
                 updatePolling()
                 return
             }
-            val projected = withContext(ioDispatcher) { projector.project(durable) }
+            var projected = withContext(ioDispatcher) { projector.project(durable) }
+            if (projected is VideoDownloadLibraryState.Content) {
+                val missingOperationIds = projected.rows
+                    .filter { it.assetAvailability is VideoDownloadAssetAvailability.Missing }
+                    .map { it.operationId }
+                    .toSet()
+                if (missingOperationIds.isNotEmpty()) {
+                    val retiredOperationIds = try {
+                        withContext(ioDispatcher) {
+                            durable.completedById.values
+                                .filter { it.operationId in missingOperationIds }
+                                .filter { runtime.retireMissingCompleted(it) }
+                                .map { it.operationId }
+                                .toSet()
+                        }
+                    } catch (failure: Throwable) {
+                        if (failure is CancellationException) throw failure
+                        if (failure is Error) throw failure
+                        state = VideoDownloadLibraryState.RepositoryError(failure.toString())
+                        updatePolling()
+                        return
+                    }
+                    if (retiredOperationIds.isNotEmpty()) {
+                        val reconciledDurable = durable.copy(
+                            completedById = durable.completedById.filterValues {
+                                it.operationId !in retiredOperationIds
+                            },
+                        )
+                        projected = withContext(ioDispatcher) { projector.project(reconciledDurable) }
+                    }
+                }
+            }
             state = if (projected is VideoDownloadLibraryState.Content) {
                 val activeIds = projected.activeRows.map { it.operationId }.toSet()
                 commandNotices.keys.retainAll(activeIds)

@@ -13,6 +13,8 @@ import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.video.VideoRelationRepository
+import com.wenking.samoyedmusic.feature.video.download.data.mediastore.MediaStoreVideoDownloadAssetInspector
+import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadAssetAvailability
 import com.wenking.samoyedmusic.feature.video.download.platform.ProductionVideoDownloadGraph
 import com.wenking.samoyedmusic.feature.video.download.platform.VideoDownloadScheduleResult
 import java.util.concurrent.CancellationException
@@ -27,6 +29,7 @@ import kotlinx.coroutines.sync.withLock
 internal interface VideoDownloadProductRuntime {
     fun loadState(): VideoDownloadPersistentState
     fun snapshot(operationId: VideoDownloadOperationId): VideoDownloadOperationSnapshot
+    fun invalidateIfAssetMissing(completed: CompletedVideoDownload): Boolean = false
     fun admit(
         rendition: VideoRendition,
         presentation: VideoDownloadPresentation,
@@ -41,6 +44,7 @@ internal interface VideoDownloadProductRuntime {
 
 private class ProductionVideoDownloadProductRuntime(context: Context) : VideoDownloadProductRuntime {
     private val runtime = ProductionVideoDownloadGraph.get(context.applicationContext)
+    private val assetInspector = MediaStoreVideoDownloadAssetInspector(context.applicationContext)
     private val scheduler get() = runtime.scheduler
     private val cancellationHost get() = runtime.cancellationHost
 
@@ -48,6 +52,17 @@ private class ProductionVideoDownloadProductRuntime(context: Context) : VideoDow
 
     override fun snapshot(operationId: VideoDownloadOperationId): VideoDownloadOperationSnapshot =
         runtime.repository.getOperationSnapshot(operationId)
+
+    override fun invalidateIfAssetMissing(completed: CompletedVideoDownload): Boolean {
+        val availability = try {
+            assetInspector.inspect(completed)
+        } catch (failure: Throwable) {
+            if (failure is Error) throw failure
+            return false
+        }
+        if (availability !is VideoDownloadAssetAvailability.Missing) return false
+        return runtime.repository.removeCompletedIfCurrent(completed)
+    }
 
     override fun admit(
         rendition: VideoRendition,
@@ -373,8 +388,20 @@ class VideoDownloadProductOwner internal constructor(
         val active = durable.activeAttemptsById.values.filter {
             it.identity.videoRef == videoRef && it.identity.rendition.backend == backend
         }
-        val completed = durable.completedById.values.filter {
-            it.identity.videoRef == videoRef && it.identity.rendition.backend == backend
+        val completed = try {
+            durable.completedById.values
+                .filter {
+                    it.identity.videoRef == videoRef && it.identity.rendition.backend == backend
+                }
+                .filterNot { runtime.invalidateIfAssetMissing(it) }
+        } catch (error: Exception) {
+            state = state.copy(
+                phase = VideoDownloadProductPhase.Error,
+                detail = "无法核对已下载视频文件。",
+                diagnostic = error.toString(),
+            )
+            stopPolling()
+            return
         }
         val candidateOperationIds = buildSet {
             active.forEach { add(it.operationId) }

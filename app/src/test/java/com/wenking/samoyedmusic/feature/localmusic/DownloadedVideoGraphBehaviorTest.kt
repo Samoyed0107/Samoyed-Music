@@ -58,10 +58,12 @@ import com.wenking.samoyedmusic.feature.video.download.VideoDownloadAttempt
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadAttemptPhase
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadIdentity
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPresentation
-import com.wenking.samoyedmusic.feature.video.download.VideoPublishedAsset
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadPublicationIntent
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadStorageLayout
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadStateFile
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadRenditionIdentity
+import com.wenking.samoyedmusic.feature.video.download.data.mediastore.MediaStoreVideoDownloadPublisher
+import java.io.File
 import com.wenking.samoyedmusic.playback.FakePlayerController
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.CoroutineScope
@@ -415,6 +417,7 @@ class DownloadedVideoGraphBehaviorTest {
     }
 
     private fun publish(index: Int) {
+        val application = RuntimeEnvironment.getApplication()
         val operationId = VideoDownloadOperationId("vdo_r43_lifecycle_000$index")
         val videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "video-$index")
         val rendition = VideoDownloadRenditionIdentity(
@@ -424,11 +427,11 @@ class DownloadedVideoGraphBehaviorTest {
             width = 1920,
             height = 1080,
             bitrate = 2_400_000L,
-            declaredFileSize = 12_000_000L,
+            declaredFileSize = 8L,
             providerHash = "provider-hash-$index",
             containerFamily = "mp4",
         )
-        val identity = VideoDownloadIdentity(videoRef, rendition, expectedTotalBytes = 12_000_000L)
+        val identity = VideoDownloadIdentity(videoRef, rendition, expectedTotalBytes = 8L)
         val presentation = VideoDownloadPresentation("MV-$index", 123_000L)
         val attempt = VideoDownloadAttempt(
             operationId = operationId,
@@ -439,25 +442,44 @@ class DownloadedVideoGraphBehaviorTest {
             phase = VideoDownloadAttemptPhase.Ready,
             updatedAtEpochMillis = index.toLong(),
         )
+        val token = "r43lifecycle0000000$index"
+        val publicationIntent = VideoDownloadPublicationIntent(
+            managedVideoDownloadId = identity.managedVideoDownloadId,
+            publicationToken = token,
+            collectionUri = "content://media/external_primary/video/media",
+            volumeName = "external_primary",
+            relativePath = "Movies/Samoyed Music/Downloads/",
+            pendingDisplayName = ".samoyed_pending_${token}.mp4",
+            finalDisplayName = "MV-$index.mp4",
+            containerFamily = "mp4",
+            extension = "mp4",
+            mimeType = "video/mp4",
+            presentation = presentation,
+            expectedTotalBytes = 8L,
+        )
+        val partial = File.createTempFile("r43-video-$index-", ".part", application.cacheDir).apply {
+            writeBytes(ByteArray(8) { index.toByte() })
+            deleteOnExit()
+        }
+        val publisher = MediaStoreVideoDownloadPublisher(application)
+        val owned = publisher.createPending(publicationIntent)
+        val copied = publisher.copyIntoPending(owned, partial)
+        val published = publisher.finalizePending(owned, publicationIntent, copied)
+        assertEquals(8L, copied)
         val completed = CompletedVideoDownload(
             operationId = operationId,
             managedVideoDownloadId = identity.managedVideoDownloadId,
             identity = identity,
             presentation = presentation,
-            asset = VideoPublishedAsset(
-                volumeName = "external_primary",
-                mediaStoreId = index.toLong(),
-                contentUri = "content://media/external_primary/video/media/$index",
-                byteSize = 12_000_000L,
-            ),
+            asset = published,
             completedAtEpochMillis = index.toLong(),
         )
         fixtureRepository.putAttempt(attempt)
         fixtureRepository.commitCompleted(attempt.managedVideoDownloadId, completed)
-        val stateFile = VideoDownloadStorageLayout(RuntimeEnvironment.getApplication().noBackupFilesDir).stateFile
+        val stateFile = VideoDownloadStorageLayout(application.noBackupFilesDir).stateFile
         requireNotNull(stateFile.parentFile).mkdirs()
         stateFile.writeText(requireNotNull(fixtureStateFile.payload))
-        assertEquals(index, AtomicFileVideoDownloadRepository(RuntimeEnvironment.getApplication()).loadState().completedById.size)
+        assertEquals(index, AtomicFileVideoDownloadRepository(application).loadState().completedById.size)
     }
 
     private fun seedParentOwner(navController: NavHostController, owner: VideoPlaybackSessionOwner) {

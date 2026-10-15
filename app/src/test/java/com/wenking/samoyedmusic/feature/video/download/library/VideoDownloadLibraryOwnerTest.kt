@@ -576,6 +576,63 @@ class VideoDownloadLibraryOwnerTest {
     }
 
     @Test
+    fun authoritativeMissingCompletedAssetIsRetiredBeforeLibraryStateIsPublished() = runBlocking {
+        val completed = completed("vdo_library_owner_missing_0001")
+        val repository = AtomicFileVideoDownloadRepository(MemoryVideoDownloadStateFile())
+        commit(repository, completed)
+        val inspector = VideoDownloadAssetInspector {
+            VideoDownloadAssetAvailability.Missing
+        }
+        val owner = owner(
+            runtime = RepositoryVideoDownloadLibraryRuntime(repository),
+            inspector = inspector,
+        )
+
+        owner.refresh()
+
+        assertEquals(VideoDownloadLibraryState.Empty, owner.state)
+        assertTrue(repository.loadState().completedById.isEmpty())
+    }
+
+    @Test
+    fun nonMissingCompletedAssetFailuresRemainVisibleAndDurable() = runBlocking {
+        val unreadable = completed("vdo_library_owner_unreadable_0001")
+        val inconsistent = completed("vdo_library_owner_inconsistent_0001")
+        val inspectionError = completed("vdo_library_owner_inspection_error_0001")
+        val repository = AtomicFileVideoDownloadRepository(MemoryVideoDownloadStateFile())
+        listOf(unreadable, inconsistent, inspectionError).forEach { commit(repository, it) }
+        val inspector = VideoDownloadAssetInspector { completed ->
+            when (completed.operationId) {
+                unreadable.operationId -> VideoDownloadAssetAvailability.Unreadable(
+                    metadata = VideoDownloadCurrentAssetMetadata(
+                        mediaStoreId = completed.asset.mediaStoreId,
+                        byteSize = completed.asset.byteSize,
+                        mimeType = "video/mp4",
+                        displayName = "unreadable.mp4",
+                    ),
+                    detail = "cannot open",
+                )
+                inconsistent.operationId -> VideoDownloadAssetAvailability.Inconsistent("size changed")
+                inspectionError.operationId -> VideoDownloadAssetAvailability.InspectionError("query failed")
+                else -> error("unexpected operation")
+            }
+        }
+        val owner = owner(
+            runtime = RepositoryVideoDownloadLibraryRuntime(repository),
+            inspector = inspector,
+        )
+
+        owner.refresh()
+
+        val content = owner.state as VideoDownloadLibraryState.Content
+        assertEquals(3, content.rows.size)
+        assertEquals(3, repository.loadState().completedById.size)
+        assertTrue(content.rows.any { it.operationId == unreadable.operationId && it.assetAvailability is VideoDownloadAssetAvailability.Unreadable })
+        assertTrue(content.rows.any { it.operationId == inconsistent.operationId && it.assetAvailability is VideoDownloadAssetAvailability.Inconsistent })
+        assertTrue(content.rows.any { it.operationId == inspectionError.operationId && it.assetAvailability is VideoDownloadAssetAvailability.InspectionError })
+    }
+
+    @Test
     fun repositoryLoadFailureProjectsRepositoryErrorTruthfully() = runBlocking {
         val runtime = FakeLibraryRuntime(VideoDownloadPersistentState()).apply {
             failure = VideoDownloadStorageException("synthetic durable read failure")

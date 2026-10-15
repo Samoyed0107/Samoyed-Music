@@ -59,7 +59,8 @@ class VideoDownloadPlatformArchitectureTest {
 
         assertFalse(source.contains("SharedPreferences"))
         assertFalse(source.contains("AtomicFile("))
-        assertFalse(source.contains("managedVideoDownloadId"))
+        assertFalse(source.contains("VideoDownloadStateFile"))
+        assertFalse(source.contains("managed_video_download_state.json"))
         assertFalse(source.contains("sourceCandidates"))
         assertFalse(source.contains("primaryUrl"))
         assertFalse(source.contains("backupUrl"))

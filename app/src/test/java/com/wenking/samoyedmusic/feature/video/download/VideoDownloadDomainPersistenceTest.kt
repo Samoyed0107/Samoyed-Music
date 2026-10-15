@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -112,6 +113,39 @@ class VideoDownloadDomainPersistenceTest {
 
         val reopened = AtomicFileVideoDownloadRepository(stateFile).getAttempt(identity.managedVideoDownloadId)
         assertEquals(attempt, reopened)
+    }
+
+    @Test
+    fun removeCompletedIfCurrentIsCompareAndRemoveAndPersistsRetirement() {
+        val stateFile = MemoryVideoDownloadStateFile()
+        val repository = AtomicFileVideoDownloadRepository(stateFile)
+        val identity = VideoDownloadIdentity.from(rendition(), expectedTotalBytes = 8L)
+        val operationId = VideoDownloadOperationId.new()
+        val presentation = VideoDownloadPresentation("Test MV", 120_000L)
+        val attempt = VideoDownloadAttempt(
+            operationId = operationId,
+            managedVideoDownloadId = identity.managedVideoDownloadId,
+            identity = identity,
+            presentation = presentation,
+            partialPath = "/private/${identity.managedVideoDownloadId}.part",
+            phase = VideoDownloadAttemptPhase.Ready,
+            updatedAtEpochMillis = 1L,
+        )
+        val completed = CompletedVideoDownload(
+            operationId = operationId,
+            managedVideoDownloadId = identity.managedVideoDownloadId,
+            identity = identity,
+            presentation = presentation,
+            asset = VideoPublishedAsset("external_primary", 7L, "content://video/7", 8L),
+            completedAtEpochMillis = 2L,
+        )
+        repository.putAttempt(attempt)
+        repository.commitCompleted(attempt.managedVideoDownloadId, completed)
+
+        assertFalse(repository.removeCompletedIfCurrent(completed.copy(completedAtEpochMillis = 3L)))
+        assertEquals(completed, repository.getCompleted(identity.managedVideoDownloadId))
+        assertTrue(repository.removeCompletedIfCurrent(completed))
+        assertNull(AtomicFileVideoDownloadRepository(stateFile).getCompleted(identity.managedVideoDownloadId))
     }
 
     @Test

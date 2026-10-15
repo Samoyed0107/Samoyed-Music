@@ -53,6 +53,7 @@ interface VideoDownloadRepository {
     fun replaceAttemptIfCurrent(expected: VideoDownloadAttempt, attempt: VideoDownloadAttempt): Boolean
     fun removeAttempt(managedVideoDownloadId: String): Boolean
     fun removeAttemptIfCurrent(expected: VideoDownloadAttempt): Boolean
+    fun removeCompletedIfCurrent(expected: CompletedVideoDownload): Boolean
     fun commitCompleted(attemptId: String, completed: CompletedVideoDownload)
     fun commitCompletedIfCurrent(expected: VideoDownloadAttempt, completed: CompletedVideoDownload): Boolean
 }
@@ -209,6 +210,13 @@ class AtomicFileVideoDownloadRepository private constructor(
         val state = readLocked()
         if (state.activeAttemptsById[expected.managedVideoDownloadId] != expected) return@withLock false
         writeLocked(state.copy(activeAttemptsById = state.activeAttemptsById - expected.managedVideoDownloadId))
+        true
+    }
+
+    override fun removeCompletedIfCurrent(expected: CompletedVideoDownload): Boolean = processLock.withLock {
+        val state = readLocked()
+        if (state.completedById[expected.managedVideoDownloadId] != expected) return@withLock false
+        writeLocked(state.copy(completedById = state.completedById - expected.managedVideoDownloadId))
         true
     }
 
