@@ -13,6 +13,9 @@ import com.wenking.samoyedmusic.core.model.VideoEntity
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouAuthenticatedDownloadSourceRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadSourceRepository
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
@@ -80,6 +83,49 @@ data class ManagedDownloadBatchResult(
     val admissionFailedCount: Int,
     val notReadyCount: Int = 0,
 )
+
+internal data class LiteStandardDownloadEligibility(
+    val eligibleSongs: List<Song>,
+    val notRequestableCount: Int,
+    val capabilityFailureCount: Int,
+)
+
+internal suspend fun evaluateLiteStandardDownloadEligibility(
+    songs: Collection<Song>,
+    repository: DownloadQualityCapabilityRepository,
+): LiteStandardDownloadEligibility {
+    val selected = songs.distinctBy(Song::id)
+    val eligible = mutableListOf<Song>()
+    var notRequestable = 0
+    var failures = 0
+    for (song in selected) {
+        val query = DownloadCapabilityQuery.fromSong(song)
+        if (query == null) {
+            notRequestable += 1
+            continue
+        }
+        when (val result = repository.query(query)) {
+            is DownloadCapabilityResult.Failure -> failures += 1
+            is DownloadCapabilityResult.Success -> {
+                val standard = result.capabilities.firstOrNull { it.quality == AudioQuality.Standard }
+                val matchesRequestedIdentity = standard?.providerRenditionHash
+                    ?.equals(query.providerContentHash, ignoreCase = true) == true
+                if (standard?.access == DownloadAccess.Free && matchesRequestedIdentity) {
+                    eligible += song
+                } else {
+                    notRequestable += 1
+                }
+            }
+        }
+    }
+    return LiteStandardDownloadEligibility(eligible, notRequestable, failures)
+}
+
+internal fun SongActionRequest.isLiteDownloadRequest(): Boolean =
+    playbackEntry?.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)
+
+internal fun requestedDownloadQualityFor(request: SongActionRequest): AudioQuality =
+    if (request.isLiteDownloadRequest()) AudioQuality.Standard else request.song.quality
 
 data class ManagedDownloadDeleteSummary(
     val requestedCount: Int,
@@ -272,9 +318,10 @@ internal fun planManagedDownloads(
 internal fun resolveSongDownloadState(
     song: Song,
     rootState: ProductionDownloadRootState,
+    requestedQuality: AudioQuality = song.quality,
     mapManagedState: (ProductionDownloadState, String) -> SongDownloadState,
 ): SongDownloadState {
-    val structuralRequest = downloadRequestFor(song, song.quality) ?: return SongDownloadState.Unsupported
+    val structuralRequest = downloadRequestFor(song, requestedQuality) ?: return SongDownloadState.Unsupported
     if (!rootState.initialized) return SongDownloadState.Restoring
     val managedId = rootState.durableState.activeAttemptsById[structuralRequest.stableId]?.managedDownloadId
         ?: rootState.durableState.completedById[structuralRequest.stableId]?.managedDownloadId
@@ -307,6 +354,7 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection {
     fun planDownloads(songs: Collection<Song>): ManagedDownloadPlan
     suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult
     suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality? = null): ManagedDownloadBatchResult
+    suspend fun admitLiteDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult
     fun admit(song: Song): Boolean
     fun performActiveDownloadAction(managedDownloadId: String, action: ManagedDownloadActiveAction): Boolean
     suspend fun prepareLocalPlayback(
@@ -325,6 +373,8 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             KugouAuthenticatedTrackerClient(productionAuthRuntime),
         ),
     )
+    private val downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository =
+        KugouDownloadQualityCapabilityRepository()
     private val transferTransport = OkHttpDownloadTransferTransport()
     private val transferEngine = DownloadTransferEngine(transferTransport)
     private val transferRuntime = DownloadTransferRuntime(sourceRepository, transferEngine)
@@ -367,8 +417,9 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
     }
 
     override fun resolve(request: SongActionRequest): SongActionRequest {
-        val structurallyRequestable = downloadRequestFor(request.song, request.song.quality) != null
-        val downloadState = resolveSongDownloadState(request.song, rootState) { projected, managedId ->
+        val requestedQuality = requestedDownloadQualityFor(request)
+        val structurallyRequestable = downloadRequestFor(request.song, requestedQuality) != null
+        val downloadState = resolveSongDownloadState(request.song, rootState, requestedQuality) { projected, managedId ->
             projected.toSongDownloadState(managedId)
         }
         return request.copy(
@@ -387,6 +438,42 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
 
     override suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult =
         controller.admitDownloads(songs, quality)
+
+    override suspend fun admitLiteDownloads(
+        songs: Collection<Song>,
+        quality: AudioQuality?,
+    ): ManagedDownloadBatchResult {
+        val selected = songs.distinctBy(Song::id)
+        if (selected.isEmpty()) return ManagedDownloadBatchResult(0, 0, 0, 0, 0, 0)
+        if (!isRootReady) return ManagedDownloadBatchResult(
+            requestedCount = selected.size,
+            newlyAdmittedCount = 0,
+            alreadyDownloadedCount = 0,
+            alreadyManagedCount = 0,
+            notRequestableCount = 0,
+            admissionFailedCount = 0,
+            notReadyCount = selected.size,
+        )
+        if (quality != AudioQuality.Standard) return ManagedDownloadBatchResult(
+            requestedCount = selected.size,
+            newlyAdmittedCount = 0,
+            alreadyDownloadedCount = 0,
+            alreadyManagedCount = 0,
+            notRequestableCount = selected.size,
+            admissionFailedCount = 0,
+        )
+
+        val eligibility = evaluateLiteStandardDownloadEligibility(
+            songs = selected,
+            repository = downloadQualityCapabilityRepository,
+        )
+        val admitted = controller.admitDownloads(eligibility.eligibleSongs, AudioQuality.Standard)
+        return admitted.copy(
+            requestedCount = selected.size,
+            notRequestableCount = admitted.notRequestableCount + eligibility.notRequestableCount,
+            admissionFailedCount = admitted.admissionFailedCount + eligibility.capabilityFailureCount,
+        )
+    }
 
     override fun admit(song: Song): Boolean = controller.admit(
         song = song,

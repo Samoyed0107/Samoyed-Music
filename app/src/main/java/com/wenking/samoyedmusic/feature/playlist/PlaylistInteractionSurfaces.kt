@@ -89,27 +89,36 @@ internal fun PlaylistDownloadQualitySurface(
             }
         } else {
             options.forEach { option ->
-                val selected = option.quality == selectedQuality
+                val selected = option.enabled && option.quality == selectedQuality
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(role = Role.RadioButton) { onQualitySelected(option.quality) }
+                        .clickable(enabled = option.enabled, role = Role.RadioButton) {
+                            onQualitySelected(option.quality)
+                        }
                         .semantics { this.selected = selected }
                         .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.xs),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                 ) {
-                    RadioButton(selected = selected, onClick = null)
+                    RadioButton(selected = selected, enabled = option.enabled, onClick = null)
                     Column(Modifier.weight(1f)) {
                         Text(
                             option.label,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = KcpTheme.colors.textPrimary,
+                            color = if (option.enabled) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         )
                         if (option.requiresPrivilege) {
                             Text(
                                 "包含需会员权限的歌曲",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                        option.unavailableReason?.let { reason ->
+                            Text(
+                                reason,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = KcpTheme.colors.textSecondary,
                             )
@@ -128,7 +137,9 @@ internal fun PlaylistDownloadQualitySurface(
         }
         PanelActions(
             confirmLabel = if (request.scope == PlaylistDownloadScope.WholePlaylist) "下载整个歌单" else "下载已选歌曲",
-            confirmEnabled = selectedQuality != null && options.any { it.quality == selectedQuality },
+            confirmEnabled = selectedQuality != null && options.any {
+                it.quality == selectedQuality && it.enabled
+            },
             onConfirm = onConfirm,
             onDismiss = onDismiss,
         )

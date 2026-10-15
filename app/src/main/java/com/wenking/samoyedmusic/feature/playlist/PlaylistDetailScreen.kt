@@ -107,6 +107,7 @@ fun PlaylistDetailScreen(
     optimisticRemovalFeedbackEnabled: Boolean = true,
     isDownloadRootReady: Boolean = false,
     downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository = remember { KugouDownloadQualityCapabilityRepository() },
+    downloadQualityPolicy: PlaylistDownloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
     catalogActionsEnabled: Boolean = true,
     onDownloadsAdmitted: suspend (
         Collection<Song>,
@@ -143,8 +144,8 @@ fun PlaylistDetailScreen(
     var sortPickerOpen by remember(detail.id) { mutableStateOf(false) }
     var selectionState by remember(detail.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var interactionState by remember(detail.id) { mutableStateOf(PlaylistInteractionState()) }
-    val downloadQualityOwner = remember(detail.id, downloadQualityCapabilityRepository) {
-        PlaylistDownloadQualityStateOwner(downloadQualityCapabilityRepository)
+    val downloadQualityOwner = remember(detail.id, downloadQualityCapabilityRepository, downloadQualityPolicy) {
+        PlaylistDownloadQualityStateOwner(downloadQualityCapabilityRepository, downloadQualityPolicy)
     }
     var downloadQualityRetry by remember(detail.id) { mutableStateOf(0) }
 
@@ -466,9 +467,13 @@ fun PlaylistDetailScreen(
                 } else currentState
                 LaunchedEffect(qualityState) {
                     if (qualityState is PlaylistDownloadQualityState.Content &&
-                        qualityState.options.none { it.quality == interactionState.selectedDownloadQuality }
+                        qualityState.options.none {
+                            it.quality == interactionState.selectedDownloadQuality && it.enabled
+                        }
                     ) {
-                        interactionState = interactionState.selectDownloadQuality(qualityState.options.first().quality)
+                        interactionState = interactionState.copy(
+                            selectedDownloadQuality = qualityState.options.firstOrNull { it.enabled }?.quality,
+                        )
                     }
                 }
                 PlaylistDownloadQualitySurface(
@@ -477,7 +482,9 @@ fun PlaylistDetailScreen(
                     selectedQuality = interactionState.selectedDownloadQuality,
                     windowWidthDp = windowWidthDp,
                     onQualitySelected = { quality ->
-                        if (qualityState is PlaylistDownloadQualityState.Content && qualityState.options.any { it.quality == quality }) {
+                        if (qualityState is PlaylistDownloadQualityState.Content &&
+                            qualityState.options.any { it.quality == quality && it.enabled }
+                        ) {
                             interactionState = interactionState.selectDownloadQuality(quality)
                         }
                     },

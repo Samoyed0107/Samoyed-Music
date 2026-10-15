@@ -136,6 +136,89 @@ class PlaylistDownloadQualityStateOwnerTest {
         assertEquals(null, playlistDownloadConfirmation(newRequest, content, AudioQuality.Standard, listOf(second)))
     }
 
+    @Test fun litePolicyShowsAllTiersButEnablesOnlyFreeStandard() = runBlocking {
+        val song = song("lite-free", AudioQuality.HiRes)
+        val owner = PlaylistDownloadQualityStateOwner(
+            repository = DownloadQualityCapabilityRepository {
+                DownloadCapabilityResult.Success(
+                    listOf(
+                        capability(AudioQuality.Standard),
+                        capability(AudioQuality.HighQuality),
+                        capability(AudioQuality.SuperQuality),
+                        capability(AudioQuality.HiRes),
+                    ),
+                )
+            },
+            policy = PlaylistDownloadQualityPolicy.LiteStandardOnly,
+        )
+
+        val request = request(song)
+        owner.load(request, listOf(song))
+        val content = owner.state as PlaylistDownloadQualityState.Content
+
+        assertEquals(
+            listOf(AudioQuality.Standard, AudioQuality.HighQuality, AudioQuality.SuperQuality, AudioQuality.HiRes),
+            content.options.map { it.quality },
+        )
+        assertEquals(listOf(true, false, false, false), content.options.map { it.enabled })
+        assertEquals(listOf(song) to AudioQuality.Standard,
+            playlistDownloadConfirmation(request, content, AudioQuality.Standard, listOf(song)))
+        assertEquals(null,
+            playlistDownloadConfirmation(request, content, AudioQuality.HighQuality, listOf(song)))
+        assertTrue(content.options.drop(1).all { it.unavailableReason == "Lite 当前仅支持标准音质下载" })
+    }
+
+    @Test fun litePolicyDisablesStandardWhenDownloadEntitlementIsNotFree() = runBlocking {
+        val song = song("lite-vip", AudioQuality.Standard)
+        val owner = PlaylistDownloadQualityStateOwner(
+            repository = DownloadQualityCapabilityRepository {
+                DownloadCapabilityResult.Success(
+                    listOf(capability(AudioQuality.Standard, DownloadAccess.VipRequired)),
+                )
+            },
+            policy = PlaylistDownloadQualityPolicy.LiteStandardOnly,
+        )
+
+        val request = request(song)
+        owner.load(request, listOf(song))
+        val content = owner.state as PlaylistDownloadQualityState.Content
+        val standard = content.options.single { it.quality == AudioQuality.Standard }
+
+        assertFalse(standard.enabled)
+        assertTrue(standard.requiresPrivilege)
+        assertEquals("当前歌曲需要会员下载权限", standard.unavailableReason)
+        assertEquals(null,
+            playlistDownloadConfirmation(request, content, AudioQuality.Standard, listOf(song)))
+    }
+
+    @Test fun litePolicyDisablesFreeStandardWhenProviderRenditionHashDoesNotMatchSongIdentity() = runBlocking {
+        val song = song("lite-mismatch", AudioQuality.Standard)
+        val owner = PlaylistDownloadQualityStateOwner(
+            repository = DownloadQualityCapabilityRepository {
+                DownloadCapabilityResult.Success(
+                    listOf(
+                        DownloadQualityCapability(
+                            AudioQuality.Standard,
+                            "fedcba9876543210fedcba9876543210",
+                            DownloadAccess.Free,
+                        ),
+                    ),
+                )
+            },
+            policy = PlaylistDownloadQualityPolicy.LiteStandardOnly,
+        )
+
+        val request = request(song)
+        owner.load(request, listOf(song))
+        val standard = (owner.state as PlaylistDownloadQualityState.Content)
+            .options.single { it.quality == AudioQuality.Standard }
+
+        assertFalse(standard.enabled)
+        assertEquals("标准音质下载身份不匹配", standard.unavailableReason)
+        assertEquals(null,
+            playlistDownloadConfirmation(request, owner.state, AudioQuality.Standard, listOf(song)))
+    }
+
     private fun request(vararg songs: Song) = PlaylistDownloadRequest(
         PlaylistDownloadScope.Selection, songs.map(Song::id),
     )

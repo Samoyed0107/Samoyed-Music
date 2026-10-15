@@ -45,7 +45,14 @@ data class PlaylistDownloadOption(
     val label: String,
     val estimatedBytes: Long?,
     val requiresPrivilege: Boolean,
+    val enabled: Boolean = true,
+    val unavailableReason: String? = null,
 )
+
+enum class PlaylistDownloadQualityPolicy {
+    ProviderCapabilities,
+    LiteStandardOnly,
+}
 
 data class PlaylistSharePayload(
     val title: String,
@@ -199,6 +206,7 @@ sealed interface PlaylistDownloadQualityState {
 /** One selector session. Generation fencing also covers repositories that ignore cancellation. */
 class PlaylistDownloadQualityStateOwner(
     private val repository: DownloadQualityCapabilityRepository,
+    private val policy: PlaylistDownloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
 ) {
     var state: PlaylistDownloadQualityState by mutableStateOf(PlaylistDownloadQualityState.Idle)
         private set
@@ -240,7 +248,7 @@ class PlaylistDownloadQualityStateOwner(
             failed -> PlaylistDownloadQualityState.Error
             selected.size != ids.size || queries.any { it.second == null } -> PlaylistDownloadQualityState.Empty
             else -> {
-                val options = playlistDownloadOptions(selected, capabilitiesById)
+                val options = playlistDownloadOptions(selected, capabilitiesById, policy)
                 if (options.isEmpty()) PlaylistDownloadQualityState.Empty
                 else PlaylistDownloadQualityState.Content(request, selected, options)
             }
@@ -251,29 +259,66 @@ class PlaylistDownloadQualityStateOwner(
 fun playlistDownloadOptions(
     tracks: List<Song>,
     capabilitiesByTrackId: Map<String, List<DownloadQualityCapability>>,
+    policy: PlaylistDownloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
 ): List<PlaylistDownloadOption> {
     if (tracks.isEmpty() || tracks.any { it.id !in capabilitiesByTrackId }) return emptyList()
     val durations = tracks.mapNotNull(Song::durationMs)
     val hasCompleteDuration = durations.size == tracks.size
-    return AudioQuality.providerRequestable.mapNotNull { quality ->
-        val access = tracks.map { song ->
-            capabilitiesByTrackId.getValue(song.id)
-                .firstOrNull { capability -> capability.quality == quality }
-                ?.access
+    fun estimatedBytes(quality: AudioQuality): Long? = if (hasCompleteDuration) {
+        estimatePlaylistDownloadBytes(durations, quality)
+    } else {
+        null
+    }
+    return when (policy) {
+        PlaylistDownloadQualityPolicy.ProviderCapabilities -> AudioQuality.providerRequestable.mapNotNull { quality ->
+            val access = tracks.map { song ->
+                capabilitiesByTrackId.getValue(song.id)
+                    .firstOrNull { capability -> capability.quality == quality }
+                    ?.access
+            }
+            if (access.any { it != DownloadAccess.Free && it != DownloadAccess.VipRequired }) {
+                return@mapNotNull null
+            }
+            PlaylistDownloadOption(
+                quality = quality,
+                label = playlistDownloadQualityLabel(quality),
+                estimatedBytes = estimatedBytes(quality),
+                requiresPrivilege = access.any { it == DownloadAccess.VipRequired },
+            )
         }
-        if (access.any { it != DownloadAccess.Free && it != DownloadAccess.VipRequired }) {
-            return@mapNotNull null
+        PlaylistDownloadQualityPolicy.LiteStandardOnly -> AudioQuality.providerRequestable.map { quality ->
+            val capabilities = tracks.map { song ->
+                capabilitiesByTrackId.getValue(song.id)
+                    .firstOrNull { capability -> capability.quality == quality }
+            }
+            val access = capabilities.map { it?.access }
+            val identityMatches = tracks.zip(capabilities).all { (song, capability) ->
+                val songHash = song.hash?.trim()
+                capability != null &&
+                    !songHash.isNullOrEmpty() &&
+                    capability.providerRenditionHash.equals(songHash, ignoreCase = true)
+            }
+            val enabled = quality == AudioQuality.Standard &&
+                access.all { it == DownloadAccess.Free } &&
+                identityMatches
+            val reason = when {
+                enabled -> null
+                quality != AudioQuality.Standard -> "Lite 当前仅支持标准音质下载"
+                access.any { it == DownloadAccess.VipRequired } -> "当前歌曲需要会员下载权限"
+                access.any { it == DownloadAccess.AuthRequired } -> "当前歌曲需要登录或额外授权"
+                access.any { it is DownloadAccess.Unavailable } -> "当前歌曲暂无下载权限"
+                access.all { it == DownloadAccess.Free } && !identityMatches -> "标准音质下载身份不匹配"
+                else -> "当前歌曲未提供标准音质下载权限"
+            }
+            PlaylistDownloadOption(
+                quality = quality,
+                label = playlistDownloadQualityLabel(quality),
+                estimatedBytes = estimatedBytes(quality),
+                requiresPrivilege = access.any { it == DownloadAccess.VipRequired },
+                enabled = enabled,
+                unavailableReason = reason,
+            )
         }
-        PlaylistDownloadOption(
-            quality = quality,
-            label = playlistDownloadQualityLabel(quality),
-            estimatedBytes = if (hasCompleteDuration) {
-                estimatePlaylistDownloadBytes(durations, quality)
-            } else {
-                null
-            },
-            requiresPrivilege = access.any { it == DownloadAccess.VipRequired },
-        )
     }
 }
 
@@ -289,7 +334,7 @@ fun playlistDownloadConfirmation(
     val byId = tracks.associateBy(Song::id)
     val selected = ids.mapNotNull(byId::get)
     if (ids.isEmpty() || selected.size != ids.size || content.request != request || content.tracks != selected) return null
-    if (content.options.none { it.quality == quality }) return null
+    if (content.options.none { it.quality == quality && it.enabled }) return null
     return selected to quality
 }
 

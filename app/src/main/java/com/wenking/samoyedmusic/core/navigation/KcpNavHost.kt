@@ -132,6 +132,7 @@ import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailScreen
+import com.wenking.samoyedmusic.feature.playlist.PlaylistDownloadQualityPolicy
 import com.wenking.samoyedmusic.feature.playlist.PlaylistRouteAuthority
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.playlist.RemotePlaylistDetailDestination
@@ -1387,6 +1388,9 @@ fun KcpNavHost(
                             }, onVideoClick = {},
                             canAddToPlaylist = false, canRemoveFromSource = false,
                             showSaveAction = false, catalogActionsEnabled = true,
+                            isDownloadRootReady = downloadLibrary.isRootReady,
+                            downloadQualityPolicy = PlaylistDownloadQualityPolicy.LiteStandardOnly,
+                            onDownloadsAdmitted = downloadLibrary::admitLiteDownloads,
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                         )
                     },

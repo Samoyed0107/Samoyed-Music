@@ -282,7 +282,11 @@ internal fun SearchScreen(
                                                 routeBinding,
                                                 SearchProviderAction.SONG_ACTION,
                                             ) {
-                                                onSongActionRequest(request)
+                                                val playbackEntry = routed?.toPlaybackQueueEntries()
+                                                    ?.firstOrNull { entry -> entry.song?.id == request.song.id }
+                                                onSongActionRequest(
+                                                    playbackEntry?.let { request.copy(playbackEntry = it) } ?: request,
+                                                )
                                             }
                                         }
                                     },
