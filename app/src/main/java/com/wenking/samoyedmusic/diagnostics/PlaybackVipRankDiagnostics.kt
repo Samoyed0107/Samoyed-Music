@@ -53,6 +53,7 @@ internal class PlaybackDiagnosticAttempt(
     @Volatile var finalProviderErrorCode: Int? = null
     @Volatile var finalAuthPresent: Boolean = false
     @Volatile var finalOpenTimePresent: Boolean = false
+    @Volatile var liteAudioProgressReported: Boolean = false
     @Volatile private var activeTrackerStage: PlaybackTrackerStage? = null
     private val trackerWire = ConcurrentHashMap<PlaybackTrackerStage, PlaybackTrackerWireObservation>()
     @Volatile private var lastMedia3Signature: String? = null

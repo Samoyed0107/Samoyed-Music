@@ -16,6 +16,9 @@ import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
 import com.wenking.samoyedmusic.diagnostics.PlaybackMedia3ErrorClass
 import com.wenking.samoyedmusic.diagnostics.PlaybackMedia3ErrorCode
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.diagnostics.RankPlaybackDiagnosticRegistry
 import java.io.File
 import java.net.URI
@@ -990,6 +993,8 @@ internal class ServicePlaybackCoordinator(
     ) {
         val id = occurrenceId ?: return
         val attempt = PlaybackDiagnosticAttemptRegistry.find(id.value) ?: return
+        val isLite = queueEntries.getOrNull(currentQueueIndex())?.remoteBinding?.provenance ==
+            KugouBackendProvenance.Known(KugouBackend.LITE)
         val attempted = remoteSourceState is RemotePlaybackSourceState.Resolved
         val attached = remoteMaterializationRegistry?.isAttached(id) == true
         val codeName = engine.diagnosticErrorCodeName
@@ -997,7 +1002,23 @@ internal class ServicePlaybackCoordinator(
         val errorCode = codeName.toPlaybackMedia3ErrorCode()
         val state = phase.toPlaybackDiagnosticMediaState()
         val signature = "$attempted|$attached|${state.name}|${errorClass.name}|${codeName ?: errorCode.name}"
-        if (!attempt.shouldEmitMedia3(signature)) return
+        val changed = attempt.shouldEmitMedia3(signature)
+        if (isLite) {
+            val stage = when (state) {
+                PlaybackDiagnosticMediaState.PREPARING -> LiteAudioPlaybackDiagnostics.Stage.MEDIA_PREPARING
+                PlaybackDiagnosticMediaState.BUFFERING -> LiteAudioPlaybackDiagnostics.Stage.MEDIA_BUFFERING
+                PlaybackDiagnosticMediaState.READY -> LiteAudioPlaybackDiagnostics.Stage.MEDIA_READY
+                PlaybackDiagnosticMediaState.ENDED -> LiteAudioPlaybackDiagnostics.Stage.MEDIA_ENDED
+                PlaybackDiagnosticMediaState.ERROR -> LiteAudioPlaybackDiagnostics.Stage.MEDIA_ERROR
+                else -> null
+            }
+            if (changed) stage?.let { LiteAudioPlaybackDiagnostics.emit(attempt, it) }
+            if (!attempt.liteAudioProgressReported && snapshot.positionMs > 0L && engine.isPlaying) {
+                attempt.liteAudioProgressReported = true
+                LiteAudioPlaybackDiagnostics.emit(attempt, LiteAudioPlaybackDiagnostics.Stage.PLAYBACK_PROGRESS)
+            }
+        }
+        if (!changed) return
         PlaybackVipRankDiagnostics.emit(
             PlaybackDiagnosticRecords.media3(
                 attempt = attempt,

@@ -1,0 +1,28 @@
+package com.wenking.samoyedmusic.diagnostics
+
+import com.wenking.samoyedmusic.BuildConfig
+
+/** Closed-vocabulary, Debug-only trace. Never pass raw provider or Media3 input as a field. */
+internal object LiteAudioPlaybackDiagnostics {
+    enum class Stage {
+        QUEUE_ACCEPTED, QUEUE_REJECTED, IDENTITY_VALID, IDENTITY_INVALID,
+        CREDENTIAL_AVAILABLE, CREDENTIAL_MISSING, REQUEST_BUILT, REQUEST_REJECTED,
+        TRANSPORT_RESPONSE, TRANSPORT_TIMEOUT, TRANSPORT_NETWORK, RESPONSE_INVALID,
+        PROVIDER_ACCEPTED, PROVIDER_VIP, PROVIDER_VERIFICATION, PROVIDER_RIGHTS,
+        PROVIDER_MISSING, PROVIDER_UNAVAILABLE, URI_ADMITTED, URI_REJECTED,
+        LEASE_VALID, LEASE_EXPIRED, SOURCE_ACCEPTED, SOURCE_REJECTED,
+        MEDIA_PREPARING, MEDIA_READY, MEDIA_BUFFERING, MEDIA_ENDED, MEDIA_ERROR,
+        PLAYBACK_PROGRESS,
+    }
+
+    fun emit(attempt: PlaybackDiagnosticAttempt?, stage: Stage, detail: String = "NONE", httpStatus: Int? = null) {
+        if (!BuildConfig.DEBUG || attempt == null) return
+        // Detail must be a hard-coded category selected from this fixed vocabulary.
+        if (detail !in setOf("NONE", "SONGS", "ALBUM", "PLAYLIST", "OTHER", "LITE", "STANDARD", "UNKNOWN")) return
+        val safeStatus = httpStatus?.takeIf { it in 100..599 }
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord("LITE_AUDIO_STAGE", attempt,
+                listOf("backend" to "LITE", "stage" to stage.name, "category" to detail, "http_status" to (safeStatus?.toString() ?: "NONE"))),
+        )
+    }
+}

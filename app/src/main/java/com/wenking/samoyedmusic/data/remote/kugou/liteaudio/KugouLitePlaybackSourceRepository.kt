@@ -5,6 +5,9 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.*
 import java.net.URI
 import java.security.MessageDigest
+import kotlinx.coroutines.currentCoroutineContext
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 
 /** Read-only authority facts. This reader never calls an identity-creating registration API. */
 internal data class LiteAudioRegistrationSnapshot(
@@ -78,36 +81,55 @@ internal class KugouLitePlaybackSourceRepository(
     private val sourceUriPolicy: (String) -> Boolean = String::isRestrictedLiteAudioUri,
 ) : RemotePlaybackSourceRepository {
     override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
+        val attempt = currentCoroutineContext()[PlaybackDiagnosticAttempt]
+        fun mark(stage: LiteAudioPlaybackDiagnostics.Stage) = LiteAudioPlaybackDiagnostics.emit(attempt, stage)
         val binding = request.remoteBinding
         if (binding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE) ||
             !identityMatches(request, binding) ||
             request.fileHash?.matches(Regex("[0-9a-fA-F]{32}")) != true
         ) {
+            mark(LiteAudioPlaybackDiagnostics.Stage.IDENTITY_INVALID)
             return failure(RemotePlaybackSourceFailure.InvalidSource("Lite audio identity is unqualified."))
         }
+        mark(LiteAudioPlaybackDiagnostics.Stage.IDENTITY_VALID)
         if ((request.requestedQuality ?: AudioQuality.Standard) != AudioQuality.Standard) {
+            mark(LiteAudioPlaybackDiagnostics.Stage.REQUEST_REJECTED)
             return failure(RemotePlaybackSourceFailure.Unavailable("Requested Lite audio quality is not independently qualified."))
         }
         val captured = credentials()
-            ?: return failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
-        val port = provider ?: return failure(RemotePlaybackSourceFailure.SourceMissing)
+            ?: run {
+                mark(LiteAudioPlaybackDiagnostics.Stage.CREDENTIAL_MISSING)
+                return failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+            }
+        mark(LiteAudioPlaybackDiagnostics.Stage.CREDENTIAL_AVAILABLE)
+        val port = provider ?: run {
+            mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_MISSING)
+            return failure(RemotePlaybackSourceFailure.SourceMissing)
+        }
         val candidate = when (val providerResult = port.resolve(request, captured)) {
-            is LiteQualifiedAudioSourceProviderResult.Success -> providerResult.source
-            is LiteQualifiedAudioSourceProviderResult.Failure -> return failure(providerResult.failure)
+            is LiteQualifiedAudioSourceProviderResult.Success -> providerResult.source.also { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_ACCEPTED) }
+            is LiteQualifiedAudioSourceProviderResult.Failure -> {
+                mark(LiteAudioPlaybackDiagnostics.Stage.SOURCE_REJECTED)
+                return failure(providerResult.failure)
+            }
         }
         val current: () -> Boolean = {
             credentials()?.snapshot == captured.snapshot && elapsedMs() < candidate.expiresAtElapsedMs
         }
-        if (!current() ||
-            candidate.registration != captured.snapshot ||
-            candidate.identity != request.identity ||
-            candidate.remoteBinding != binding ||
-            !candidate.fileHash.equals(request.fileHash, ignoreCase = true) ||
-            candidate.quality != AudioQuality.Standard ||
-            !sourceUriPolicy(candidate.uri)
-        ) {
+        val leaseCurrent = current()
+        val identityQualified = candidate.registration == captured.snapshot &&
+            candidate.identity == request.identity && candidate.remoteBinding == binding &&
+            candidate.fileHash.equals(request.fileHash, ignoreCase = true) &&
+            candidate.quality == AudioQuality.Standard
+        if (!leaseCurrent || !identityQualified || !sourceUriPolicy(candidate.uri)) {
+            mark(when {
+                !leaseCurrent -> LiteAudioPlaybackDiagnostics.Stage.LEASE_EXPIRED
+                !identityQualified -> LiteAudioPlaybackDiagnostics.Stage.SOURCE_REJECTED
+                else -> LiteAudioPlaybackDiagnostics.Stage.URI_REJECTED
+            })
             return failure(RemotePlaybackSourceFailure.InvalidSource("Lite audio source qualification expired or mismatched."))
         }
+        mark(LiteAudioPlaybackDiagnostics.Stage.LEASE_VALID)
         val guard = object : RemotePlaybackSourceGuard {
             private val retired = java.util.concurrent.atomic.AtomicBoolean(false)
             override val exactUri: String = candidate.uri
@@ -116,6 +138,7 @@ internal class KugouLitePlaybackSourceRepository(
                 return !retired.get()
             }
         }
+        mark(LiteAudioPlaybackDiagnostics.Stage.SOURCE_ACCEPTED)
         return RemotePlaybackSourceResult.Success(
             RemotePlayableSource(candidate.uri, candidate.quality, guard = guard),
         )

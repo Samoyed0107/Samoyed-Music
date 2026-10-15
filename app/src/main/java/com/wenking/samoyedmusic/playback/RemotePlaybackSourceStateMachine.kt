@@ -19,6 +19,7 @@ import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticSourceKind
 import com.wenking.samoyedmusic.diagnostics.PlaybackHashAlias
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.RankPlaybackDiagnosticRegistry
 import com.wenking.samoyedmusic.diagnostics.classifyHash
 import kotlinx.coroutines.CancellationException
@@ -446,6 +447,15 @@ internal class RemotePlaybackSourceStateMachine(
             sourceKind = PlaybackDiagnosticSourceKind.RANK.takeIf { rank },
         )
         PlaybackDiagnosticAttemptRegistry.register(occurrenceId.value, attempt)
+        if (entry.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
+            val origin = when {
+                entry.recentContext?.collection?.playlist != null -> "PLAYLIST"
+                entry.recentContext?.collection?.album != null -> "ALBUM"
+                rank -> "OTHER"
+                else -> "SONGS"
+            }
+            LiteAudioPlaybackDiagnostics.emit(attempt, if (request == null) LiteAudioPlaybackDiagnostics.Stage.QUEUE_REJECTED else LiteAudioPlaybackDiagnostics.Stage.QUEUE_ACCEPTED, origin)
+        }
         PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.resolveStart(attempt))
         PlaybackVipRankDiagnostics.emit(
             PlaybackDiagnosticRecords.hash(

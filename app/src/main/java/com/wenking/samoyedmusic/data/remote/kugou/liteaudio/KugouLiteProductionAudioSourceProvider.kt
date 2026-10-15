@@ -16,6 +16,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okio.Buffer
+import kotlinx.coroutines.currentCoroutineContext
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 
 internal sealed interface LiteAudioSourceExchangeResult {
     data class Response(val httpStatus: Int, val body: ByteArray) : LiteAudioSourceExchangeResult
@@ -37,13 +40,16 @@ internal class KugouLiteProductionAudioSourceProvider(
         request: RemotePlaybackSourceRequest,
         credentials: LiteAudioRegistrationCredentials,
     ): LiteQualifiedAudioSourceProviderResult {
+        val diagnosticAttempt = currentCoroutineContext()[PlaybackDiagnosticAttempt]
+        fun mark(stage: LiteAudioPlaybackDiagnostics.Stage) = LiteAudioPlaybackDiagnostics.emit(diagnosticAttempt, stage)
         if ((request.requestedQuality ?: AudioQuality.Standard) != AudioQuality.Standard) {
+            mark(LiteAudioPlaybackDiagnostics.Stage.REQUEST_REJECTED)
             return failure(RemotePlaybackSourceFailure.Unavailable("Requested Lite audio bitrate is unavailable."))
         }
         val hash = request.fileHash
             ?.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }
             ?.lowercase()
-            ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Lite source requires a FileHash."))
+            ?: run { mark(LiteAudioPlaybackDiagnostics.Stage.IDENTITY_INVALID); return failure(RemotePlaybackSourceFailure.InvalidSource("Lite source requires a FileHash.")) }
         val identity = runCatching {
             val albumId = request.albumId?.let {
                 require(it.matches(Regex("[0-9]+")))
@@ -67,22 +73,32 @@ internal class KugouLiteProductionAudioSourceProvider(
                 isFreePart = false,
             )
         }.getOrElse {
+            mark(LiteAudioPlaybackDiagnostics.Stage.IDENTITY_INVALID)
             return failure(RemotePlaybackSourceFailure.InvalidSource("Lite provider-native identity is malformed."))
         }
         val wireRequest = runCatching {
             KugouLiteAudioSourceRequestFactory(credentials.namespace, clockSeconds).create(identity)
         }.getOrElse {
+            mark(LiteAudioPlaybackDiagnostics.Stage.REQUEST_REJECTED)
             return failure(RemotePlaybackSourceFailure.InvalidSource("Lite source request construction failed."))
         }
+        mark(LiteAudioPlaybackDiagnostics.Stage.REQUEST_BUILT)
         return when (val response = exchange.execute(wireRequest)) {
-            is LiteAudioSourceExchangeResult.Transport -> failure(
+            is LiteAudioSourceExchangeResult.Transport -> {
+                mark(if (response.timeout) LiteAudioPlaybackDiagnostics.Stage.TRANSPORT_TIMEOUT else LiteAudioPlaybackDiagnostics.Stage.TRANSPORT_NETWORK)
+                failure(
                 RemotePlaybackSourceFailure.Transport(
                     if (response.timeout) RemoteDataError.Timeout else RemoteDataError.Network,
                 ),
-            )
-            LiteAudioSourceExchangeResult.InvalidResponse ->
+                )
+            }
+            LiteAudioSourceExchangeResult.InvalidResponse -> {
+                mark(LiteAudioPlaybackDiagnostics.Stage.RESPONSE_INVALID)
                 failure(RemotePlaybackSourceFailure.InvalidResponse)
-            is LiteAudioSourceExchangeResult.Response -> when (
+            }
+            is LiteAudioSourceExchangeResult.Response -> {
+                LiteAudioPlaybackDiagnostics.emit(diagnosticAttempt, LiteAudioPlaybackDiagnostics.Stage.TRANSPORT_RESPONSE, httpStatus = response.httpStatus)
+                when (
                 val outcome = KugouLiteAudioSourceAdmission.admit(
                     response.httpStatus,
                     response.body,
@@ -91,6 +107,7 @@ internal class KugouLiteProductionAudioSourceProvider(
                 )
             ) {
                 is KugouLiteAudioSourceOutcome.Playable -> {
+                    mark(LiteAudioPlaybackDiagnostics.Stage.URI_ADMITTED)
                     val now = elapsedMs()
                     val expiry = if (now <= Long.MAX_VALUE - SOURCE_LEASE_MS) now + SOURCE_LEASE_MS else Long.MAX_VALUE
                     LiteQualifiedAudioSourceProviderResult.Success(
@@ -105,17 +122,18 @@ internal class KugouLiteProductionAudioSourceProvider(
                         ),
                     )
                 }
-                KugouLiteAudioSourceOutcome.Paywall -> failure(RemotePlaybackSourceFailure.VipRequired)
+                KugouLiteAudioSourceOutcome.Paywall -> { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VIP); failure(RemotePlaybackSourceFailure.VipRequired) }
                 KugouLiteAudioSourceOutcome.VerificationRequired ->
-                    failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+                    { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VERIFICATION); failure(RemotePlaybackSourceFailure.DeviceValidationRequired) }
                 KugouLiteAudioSourceOutcome.Unauthorized ->
-                    failure(RemotePlaybackSourceFailure.AccessDenied)
+                    { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_RIGHTS); failure(RemotePlaybackSourceFailure.AccessDenied) }
                 KugouLiteAudioSourceOutcome.SourceMissing ->
-                    failure(RemotePlaybackSourceFailure.SourceMissing)
+                    { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_MISSING); failure(RemotePlaybackSourceFailure.SourceMissing) }
                 KugouLiteAudioSourceOutcome.InvalidResponse ->
-                    failure(RemotePlaybackSourceFailure.InvalidResponse)
+                    { mark(LiteAudioPlaybackDiagnostics.Stage.RESPONSE_INVALID); failure(RemotePlaybackSourceFailure.InvalidResponse) }
                 KugouLiteAudioSourceOutcome.Unavailable ->
-                    failure(RemotePlaybackSourceFailure.Unavailable("Lite source Provider did not return a playable rendition."))
+                    { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_UNAVAILABLE); failure(RemotePlaybackSourceFailure.Unavailable("Lite source Provider did not return a playable rendition.")) }
+                }
             }
         }
     }
