@@ -1,13 +1,17 @@
 package com.wenking.samoyedmusic.feature.search
 
+import android.content.Context
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.feature.search.remote.KugouLiteSearchSuggestionV3RemoteDataSource
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -39,6 +43,7 @@ sealed interface SearchSuggestionRemoteState {
 @Stable
 class SearchSuggestionStateOwner(
     private val repository: SearchSuggestionRepository = defaultSearchSuggestionRepository(),
+    private val liteRepository: SearchSuggestionRepository? = null,
     private val requestScope: CoroutineScope? = null,
     private val debounceMillis: Long = SEARCH_SUGGESTION_DEBOUNCE_MS,
 ) : ViewModel() {
@@ -47,26 +52,33 @@ class SearchSuggestionStateOwner(
 
     var state: SearchSuggestionRemoteState by mutableStateOf(SearchSuggestionRemoteState.Idle)
         private set
+    var activeBackend: KugouBackend? by mutableStateOf(null)
+        private set
 
     init {
         require(debounceMillis >= 0L) { "Search suggestion debounce must be non-negative." }
     }
 
-    fun updateInput(query: String, submittedQuery: String?) {
+    fun updateInput(
+        query: String,
+        submittedQuery: String?,
+        backend: KugouBackend = KugouBackend.STANDARD,
+    ) {
         val normalized = query.trim()
         val normalizedSubmitted = submittedQuery?.trim()?.takeIf(String::isNotEmpty)
         if (normalized.isEmpty() || normalizedSubmitted == normalized) {
             clearRemoteState()
             return
         }
-        if (state.query == normalized) return
+        if (state.query == normalized && activeBackend == backend) return
 
-        startDebounce(normalized)
+        startDebounce(normalized, backend)
     }
 
-    private fun startDebounce(normalized: String) {
+    private fun startDebounce(normalized: String, backend: KugouBackend) {
         requestJob?.cancel()
         val requestGeneration = generation.incrementAndGet()
+        activeBackend = backend
         state = SearchSuggestionRemoteState.Debouncing(normalized)
         requestJob = (requestScope ?: viewModelScope).launch {
             try {
@@ -74,7 +86,14 @@ class SearchSuggestionStateOwner(
                 if (generation.get() != requestGeneration) return@launch
                 state = SearchSuggestionRemoteState.Loading(normalized)
 
-                val result = repository.searchSuggestions(normalized)
+                val selectedRepository = when (backend) {
+                    KugouBackend.STANDARD -> repository
+                    KugouBackend.LITE -> liteRepository
+                }
+                val result = selectedRepository?.searchSuggestions(normalized)
+                    ?: RemoteDataResult.Failure(
+                        RemoteDataError.Unknown("Lite Suggestions repository unavailable"),
+                    )
                 if (generation.get() != requestGeneration) return@launch
                 state = when (result) {
                     is RemoteDataResult.Failure -> SearchSuggestionRemoteState.Failure(normalized, result.error)
@@ -97,6 +116,23 @@ class SearchSuggestionStateOwner(
         generation.incrementAndGet()
         requestJob?.cancel()
         requestJob = null
+        activeBackend = null
         state = SearchSuggestionRemoteState.Idle
+    }
+
+    companion object {
+        fun factory(applicationContext: Context): ViewModelProvider.Factory {
+            val appContext = applicationContext.applicationContext
+            return object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    require(modelClass.isAssignableFrom(SearchSuggestionStateOwner::class.java))
+                    return SearchSuggestionStateOwner(
+                        repository = defaultSearchSuggestionRepository(),
+                        liteRepository = KugouLiteSearchSuggestionV3RemoteDataSource(appContext),
+                    ) as T
+                }
+            }
+        }
     }
 }

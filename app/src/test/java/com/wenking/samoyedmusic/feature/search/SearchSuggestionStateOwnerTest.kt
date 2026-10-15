@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.feature.search
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import kotlinx.coroutines.CompletableDeferred
@@ -112,6 +114,59 @@ class SearchSuggestionStateOwnerTest {
         runCurrent()
 
         assertEquals("ABC", (owner.state as SearchSuggestionRemoteState.Content).query)
+    }
+
+    @Test
+    fun backendSwitch_invalidatesSameQueryResultFromPreviousBackend() = runTest {
+        val standard = NonCancellablePendingSuggestionRepository()
+        val lite = NonCancellablePendingSuggestionRepository()
+        val owner = SearchSuggestionStateOwner(
+            repository = standard,
+            liteRepository = lite,
+            requestScope = this,
+            debounceMillis = SEARCH_SUGGESTION_DEBOUNCE_MS,
+        )
+
+        owner.updateInput("Secret", null, KugouBackend.STANDARD)
+        advanceTimeBy(SEARCH_SUGGESTION_DEBOUNCE_MS)
+        runCurrent()
+        owner.updateInput("Secret", null, KugouBackend.LITE)
+        advanceTimeBy(SEARCH_SUGGESTION_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(listOf("Secret"), standard.queries)
+        assertEquals(listOf("Secret"), lite.queries)
+        assertEquals(KugouBackend.LITE, owner.activeBackend)
+
+        standard.complete("Secret", RemoteDataResult.Success(suggestions("standard")))
+        runCurrent()
+        assertEquals(SearchSuggestionRemoteState.Loading("Secret"), owner.state)
+
+        lite.complete("Secret", RemoteDataResult.Success(suggestions("lite")))
+        runCurrent()
+        assertEquals("lite-tip", (owner.state as SearchSuggestionRemoteState.Content).suggestions.single().text)
+        assertEquals(KugouBackend.LITE, owner.activeBackend)
+    }
+
+    @Test
+    fun liteWithoutLiteRepository_neverFallsBackToStandard() = runTest {
+        val standard = CountingSuggestionRepository { RemoteDataResult.Success(suggestions(it)) }
+        val owner = SearchSuggestionStateOwner(
+            repository = standard,
+            liteRepository = null,
+            requestScope = this,
+            debounceMillis = SEARCH_SUGGESTION_DEBOUNCE_MS,
+        )
+
+        owner.updateInput("Secret", null, KugouBackend.LITE)
+        advanceTimeBy(SEARCH_SUGGESTION_DEBOUNCE_MS)
+        runCurrent()
+
+        assertEquals(0, standard.count)
+        assertEquals(KugouBackend.LITE, owner.activeBackend)
+        val failure = owner.state as SearchSuggestionRemoteState.Failure
+        assertEquals("Secret", failure.query)
+        assertTrue(failure.error is RemoteDataError.Unknown)
     }
 
     @Test
@@ -233,6 +288,46 @@ class SearchSuggestionStateOwnerTest {
         assertEquals(SearchSuggestionRemoteState.Failure("AB", RemoteDataError.Network), suggestionOwner.state)
         assertEquals(retainedSongs, songOwner.state)
         assertEquals(retainedHistory, historyOwner.recentSearches)
+    }
+
+    @Test
+    fun liteProviderFailure_doesNotBlockOrdinaryManualSearchSubmission() = runTest {
+        val standard = CountingSuggestionRepository { RemoteDataResult.Success(suggestions(it)) }
+        val lite = CountingSuggestionRepository {
+            RemoteDataResult.Failure(RemoteDataError.ProviderFailure(code = 0, message = null))
+        }
+        val suggestionOwner = SearchSuggestionStateOwner(
+            repository = standard,
+            liteRepository = lite,
+            requestScope = this,
+            debounceMillis = SEARCH_SUGGESTION_DEBOUNCE_MS,
+        )
+        suggestionOwner.updateInput("Secret", null, KugouBackend.LITE)
+        advanceTimeBy(SEARCH_SUGGESTION_DEBOUNCE_MS)
+        runCurrent()
+        assertTrue(suggestionOwner.state is SearchSuggestionRemoteState.Failure)
+
+        val uiState = SearchUiState(initialQuery = "Secret")
+        val historyOwner = SearchHistoryStateOwner()
+        val litePreference = KugouBackendPreferenceState(
+            backend = KugouBackend.LITE,
+            preferenceRevision = 7L,
+        )
+
+        assertTrue(
+            submitSearchQuery(
+                uiState = uiState,
+                historyStateOwner = historyOwner,
+                rawText = "Secret",
+                preference = litePreference,
+            ),
+        )
+        assertEquals("Secret", uiState.submittedQuery)
+        assertEquals(KugouBackend.LITE, uiState.submittedOperation?.requestedBackend)
+        assertEquals(7L, uiState.submittedOperation?.preferenceRevision)
+        assertEquals(listOf("Secret"), historyOwner.recentSearches.map(RecentSearch::text))
+        assertEquals(0, standard.count)
+        assertEquals(1, lite.count)
     }
 
     @Test

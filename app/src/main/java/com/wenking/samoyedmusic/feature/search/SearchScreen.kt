@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -76,7 +77,9 @@ internal fun SearchScreen(
     val albumStateOwner: SearchAlbumStateOwner = viewModel()
     val playlistStateOwner: SearchPlaylistStateOwner = viewModel()
     val videoStateOwner: SearchVideoStateOwner = viewModel()
-    val suggestionStateOwner: SearchSuggestionStateOwner = viewModel()
+    val suggestionStateOwner: SearchSuggestionStateOwner = viewModel(
+        factory = SearchSuggestionStateOwner.factory(LocalContext.current.applicationContext),
+    )
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
@@ -109,16 +112,11 @@ internal fun SearchScreen(
         }
     }
     LaunchedEffect(state.query, state.submittedQuery, backendPreferenceState.backend) {
-        dispatchStandardOnlySearch(
+        suggestionStateOwner.updateInput(
+            state.query,
+            state.submittedQuery,
             backendPreferenceState.backend,
-            SearchStandardOnlyCapability.SUGGESTIONS,
-        ) {
-            suggestionStateOwner.updateInput(state.query, state.submittedQuery)
-        }.let { outcome ->
-            if (outcome is SearchStandardOnlyDispatch.Rejected) {
-                suggestionStateOwner.updateInput("", null)
-            }
-        }
+        )
     }
     val submitSelectedText: (String) -> Unit = { selectedText ->
         if (submitSearchQuery(state, searchHistoryStateOwner, selectedText, backendPreferenceState, songStateOwner)) {
@@ -175,7 +173,7 @@ internal fun SearchScreen(
 
             SearchContentState.Suggestions -> {
                 val remoteState = suggestionStateOwner.state.takeIf { suggestionState ->
-                    backendPreferenceState.backend == KugouBackend.STANDARD &&
+                    suggestionStateOwner.activeBackend == backendPreferenceState.backend &&
                     suggestionState.query == state.query.trim()
                 }
                 SearchSuggestionsContent(
