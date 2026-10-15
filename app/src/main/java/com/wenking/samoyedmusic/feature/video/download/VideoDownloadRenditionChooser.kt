@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.RadioButton
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,7 +47,7 @@ fun VideoDownloadRenditionChooser(
     var submitted by remember(options) { mutableStateOf(false) }
     val content: @Composable () -> Unit = {
         Column(
-            Modifier.fillMaxWidth().padding(KcpSpacing.lg),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(KcpSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
         ) {
             Text("选择下载清晰度", style = MaterialTheme.typography.titleLarge)
@@ -53,14 +56,16 @@ fun VideoDownloadRenditionChooser(
                     Row(
                         modifier = Modifier.fillMaxWidth().selectable(
                             selected = selected == option,
+                            enabled = option.enabled,
                             role = Role.RadioButton,
                             onClick = { selected = option },
                         ).padding(vertical = KcpSpacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                    RadioButton(selected = selected == option, onClick = null)
+                    RadioButton(selected = selected == option, onClick = null, enabled = option.enabled)
                     Column(Modifier.fillMaxWidth()) {
                         Text(option.label, style = MaterialTheme.typography.titleMedium)
+                        option.disabledReason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         option.truthfulMetadataLine()?.let { metadata ->
                             Text(metadata, style = MaterialTheme.typography.bodySmall)
                         }
@@ -70,13 +75,13 @@ fun VideoDownloadRenditionChooser(
             }
             TextButton(
                 onClick = {
-                    val exact = selected ?: return@TextButton
+                    val exact = selected?.takeIf { it.enabled } ?: return@TextButton
                     if (!submitted) {
                         submitted = true
                         onSelect(exact)
                     }
                 },
-                enabled = selected != null && !submitted,
+                enabled = selected?.enabled == true && !submitted,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("下载") }
         }
@@ -84,6 +89,7 @@ fun VideoDownloadRenditionChooser(
     if (LocalConfiguration.current.screenWidthDp < 600) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = KcpTheme.colors.glassStrong,
         ) {
             content()

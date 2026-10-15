@@ -106,6 +106,33 @@ class ProductionVideoDownloadGraphTest {
         assertEquals(9000, registry.acquire(OPERATION_A))
     }
 
+    @Test
+    fun onlyUserResumeCanAuthorizeAnotherBudgetForFailedLiteOperation() = runBlocking {
+        // Robolectric's Android AtomicFile rename-over-existing behavior differs on Windows.
+        // Keep the production codec/repository and graph, with a deterministic disk boundary.
+        val repository = com.wenking.samoyedmusic.feature.video.download.AtomicFileVideoDownloadRepository(
+            com.wenking.samoyedmusic.feature.video.download.MemoryVideoDownloadStateFile(),
+        )
+        val runtime = ProductionVideoDownloadGraph.createRuntime(context, repository)
+        val lite = rendition().copy(
+            videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "448812"),
+            providerHash = "a".repeat(32), backend = com.wenking.samoyedmusic.core.remote.KugouBackend.LITE,
+            liteSearchMvHash = "b".repeat(32),
+        )
+        val attempt = runtime.lifecycleCoordinator.admit(lite, VideoDownloadPresentation("Lite retry", 1), 1)
+        runtime.repository.replaceAttempt(attempt.managedVideoDownloadId, attempt.copy(
+            phase = VideoDownloadAttemptPhase.FailedTransfer, sourceRefreshFailures = 3,
+            failureDetail = "Network retry budget exhausted",
+        ))
+        assertEquals(VideoDownloadAttemptPhase.FailedTransfer, runtime.repository.getAttemptByOperationId(attempt.operationId)!!.phase)
+        val redelivered = runtime.executionAuthority.resume(attempt.operationId, 2)
+        assertTrue("Result=$redelivered; snapshot=${runtime.repository.getAttemptByOperationId(attempt.operationId)}", redelivered is VideoDownloadExecutionResult.TerminalFailure)
+        assertEquals(3, runtime.repository.getAttemptByOperationId(attempt.operationId)!!.sourceRefreshFailures)
+        runtime.scheduleUserResume(attempt.operationId)
+        assertEquals(VideoDownloadAttemptPhase.Paused, runtime.repository.getAttemptByOperationId(attempt.operationId)!!.phase)
+        assertEquals(3, runtime.repository.getAttemptByOperationId(attempt.operationId)!!.sourceRefreshFailures)
+    }
+
     private fun rendition() = VideoRendition(
         videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "video-platform-reconstruction"),
         providerFamily = RemoteCatalogProvider.Kugou,

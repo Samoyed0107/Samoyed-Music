@@ -2,6 +2,9 @@ package com.wenking.samoyedmusic.feature.video.download.platform
 
 import android.content.Context
 import com.wenking.samoyedmusic.feature.video.defaultVideoSourceRepository
+import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoRegisteredAuthorityStore
+import com.wenking.samoyedmusic.feature.video.download.LiteVideoDownloadRepository
+import com.wenking.samoyedmusic.feature.video.download.backendVideoDownloadSourceRepository
 import com.wenking.samoyedmusic.feature.video.download.AtomicFileVideoDownloadRepository
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadCoordinator
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadExecutionController
@@ -22,7 +25,16 @@ internal data class VideoDownloadProductionRuntime(
     val cancellationHost: VideoDownloadCancellationHost,
     val notificationFactory: VideoDownloadNotificationFactory,
     val notificationIds: VideoDownloadNotificationIdRegistry,
+    val liteDownloads: LiteVideoDownloadRepository,
 ) {
+    /** Called from visible user controls, never by automatic worker/job redelivery. */
+    fun scheduleUserResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult {
+        repository.getAttemptByOperationId(operationId)?.let {
+            lifecycleCoordinator.prepareExplicitLiteRetry(it.managedVideoDownloadId, System.currentTimeMillis())
+        }
+        return scheduler.scheduleResume(operationId)
+    }
+
     fun presentationTitle(operationId: VideoDownloadOperationId): String? = when (
         val snapshot = repository.getOperationSnapshot(operationId)
     ) {
@@ -41,14 +53,17 @@ internal object ProductionVideoDownloadGraph {
         runtime ?: createRuntime(context).also { runtime = it }
     }
 
-    internal fun createRuntime(context: Context): VideoDownloadProductionRuntime {
+    internal fun createRuntime(
+        context: Context,
+        repository: VideoDownloadRepository = AtomicFileVideoDownloadRepository(context.applicationContext),
+    ): VideoDownloadProductionRuntime {
         val applicationContext = context.applicationContext
-        val repository = AtomicFileVideoDownloadRepository(applicationContext)
         val storageLayout = VideoDownloadStorageLayout(applicationContext.noBackupFilesDir)
+        val liteDownloads = LiteVideoDownloadRepository(LiteVideoRegisteredAuthorityStore(applicationContext))
         val lifecycle = VideoDownloadLifecycleCoordinator(
             repository = repository,
             storageLayout = storageLayout,
-            sourceRepository = defaultVideoSourceRepository(),
+            sourceRepository = backendVideoDownloadSourceRepository(defaultVideoSourceRepository(), liteDownloads),
             transferEngine = VideoDownloadTransferEngine(),
         )
         val completion = VideoDownloadCoordinator(
@@ -68,6 +83,7 @@ internal object ProductionVideoDownloadGraph {
             cancellationHost = VideoDownloadCancellationHost(authority, scheduler),
             notificationFactory = VideoDownloadNotificationFactory(applicationContext),
             notificationIds = VideoDownloadNotificationIdRegistry(),
+            liteDownloads = liteDownloads,
         )
     }
 

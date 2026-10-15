@@ -609,12 +609,14 @@ class VideoDownloadExecutionControllerTest {
         val execution = async(Dispatchers.IO) { runtime.controller.execute(attempt.operationId, 172L) }
         val input = fixture.transport.blockingOpened.await()
         check(input.entered.await(3, TimeUnit.SECONDS)) { "Transfer never reached blocking read." }
+        // Sample before signalling cancellation: physical cleanup may already advance to
+        // CleanupRequired/Missing while the external snapshot barrier is being reached.
+        val beforeTerminal = gate.currentSnapshot(attempt.operationId)
         val cancellation = async(Dispatchers.IO) {
             gate.cancelThread = Thread.currentThread()
             runtime.controller.cancel(attempt.operationId, 173L)
         }
         gate.awaitCancelSnapshot()
-        val beforeTerminal = gate.currentSnapshot(attempt.operationId)
         val late = try {
             execution.await()
         } finally {

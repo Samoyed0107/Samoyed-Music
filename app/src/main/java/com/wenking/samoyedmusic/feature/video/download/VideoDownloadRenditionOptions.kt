@@ -8,6 +8,8 @@ import java.util.Locale
 data class ExactRenditionOption(
     val label: String,
     val rendition: VideoRendition,
+    val enabled: Boolean = true,
+    val disabledReason: String? = null,
 )
 
 /**

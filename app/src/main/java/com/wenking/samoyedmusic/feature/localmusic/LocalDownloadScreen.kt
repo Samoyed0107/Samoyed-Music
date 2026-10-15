@@ -910,6 +910,13 @@ private fun ActiveVideoDownloadRow(
                         onClick = { onResume(item.operationId) },
                         enabled = item.commandNotice != "已安排恢复",
                     ) { Text("继续") }
+                VideoDownloadAttemptPhase.FailedSource,
+                VideoDownloadAttemptPhase.FailedTransfer -> if (item.rendition.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE) {
+                    TextButton(
+                        onClick = { onResume(item.operationId) },
+                        enabled = item.commandNotice != "已安排恢复",
+                    ) { Text("重试") }
+                }
                 else -> Unit
             }
             TextButton(onClick = { onCancel(item.operationId) }) { Text("取消") }

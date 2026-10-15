@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.video.download
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.transfer.ByteTransferCommand
 import com.wenking.samoyedmusic.core.transfer.ByteTransferControl
 import java.util.concurrent.ConcurrentHashMap
@@ -113,7 +114,7 @@ class VideoDownloadExecutionController(
     ): VideoDownloadExecutionResult = withExecutionGate(operationId) {
         activeControls[operationId] = control
         try {
-            executeUnlocked(operationId, nowEpochMillis, command, onProgress, control)
+            boundLiteSourceRetry(operationId, executeUnlocked(operationId, nowEpochMillis, command, onProgress, control), nowEpochMillis)
         } finally {
             activeControls.remove(operationId, control)
         }
@@ -160,7 +161,7 @@ class VideoDownloadExecutionController(
             }
             lifecycleCoordinator.resume(current.managedVideoDownloadId, nowEpochMillis)
                 ?: return@withExecutionGate mapCurrentOperation(operationId, missingIsCancelled = true)
-            executeUnlocked(operationId, nowEpochMillis, command, onProgress, control)
+            boundLiteSourceRetry(operationId, executeUnlocked(operationId, nowEpochMillis, command, onProgress, control), nowEpochMillis)
         } finally {
             activeControls.remove(operationId, control)
         }
@@ -305,6 +306,31 @@ class VideoDownloadExecutionController(
                 }
             }
         }
+    }
+
+    /** Two automatic fresh-source retries; the counter is durable across host/process restarts. */
+    private fun boundLiteSourceRetry(
+        operationId: VideoDownloadOperationId,
+        result: VideoDownloadExecutionResult,
+        nowEpochMillis: Long,
+    ): VideoDownloadExecutionResult {
+        if (result !is VideoDownloadExecutionResult.Retryable) return result
+        val current = (repository.getOperationSnapshot(operationId) as? VideoDownloadOperationSnapshot.Active)?.attempt
+            ?: return mapCurrentOperation(operationId, missingIsCancelled = true)
+        if (current.identity.rendition.backend != KugouBackend.LITE) return result
+        if (current.phase != VideoDownloadAttemptPhase.Ready) return mapCurrentOperation(operationId, missingIsCancelled = true)
+        val failures = current.sourceRefreshFailures + 1
+        val exhausted = failures >= 3
+        val next = current.copy(
+            sourceRefreshFailures = failures,
+            phase = if (exhausted) VideoDownloadAttemptPhase.FailedTransfer else current.phase,
+            failureDetail = if (exhausted) {
+                "Lite source/transport retry limit reached: ${current.failureDetail ?: result.policy.reason.name}"
+            } else current.failureDetail,
+            updatedAtEpochMillis = nowEpochMillis,
+        )
+        if (!repository.replaceAttemptIfCurrent(current, next)) return mapCurrentOperation(operationId, missingIsCancelled = true)
+        return if (exhausted) VideoDownloadExecutionResult.TerminalFailure(next.failureDetail) else result
     }
 
     private fun mapCompletion(

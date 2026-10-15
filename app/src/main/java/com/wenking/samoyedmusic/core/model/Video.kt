@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.core.model
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+
 /**
  * Provider-backed Video identity and display metadata.
  *
@@ -122,6 +124,10 @@ data class VideoRendition(
     val filesize: Long? = null,
     val providerHash: String? = null,
     val containerFamily: String? = null,
+    /** Download authority survives background execution independently of the selected UI backend. */
+    val backend: KugouBackend = KugouBackend.STANDARD,
+    /** Lite Search-to-Detail correlation evidence; never a rendition or Source hash substitute. */
+    val liteSearchMvHash: String? = null,
 ) {
     init {
         require(videoRef.entityKind == RemoteCatalogEntityKind.Video) {

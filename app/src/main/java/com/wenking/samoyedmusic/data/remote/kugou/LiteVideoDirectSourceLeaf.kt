@@ -346,6 +346,17 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
                     .build(),
             )
         }
+        return signedSource(ctx, hash)
+    }
+
+    /** R3 full-file download contract always uses cmd=123, including missing-DFID contexts. */
+    fun downloadSource(ctx: LiteVideoDeviceContext, hash: LiteVideoQualifiedHash.Rendition): LiteVideoPreparedRequest {
+        require(ctx.endpointProfile == LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND)
+        require(hash.endpointProfile == ctx.endpointProfile)
+        return signedSource(ctx, hash)
+    }
+
+    private fun signedSource(ctx: LiteVideoDeviceContext, hash: LiteVideoQualifiedHash.Rendition): LiteVideoPreparedRequest {
         val now = time()
         val query = common(ctx, now).apply {
             put("backupdomain", "1"); put("cmd", "123"); put("ext", "mp4")
@@ -360,6 +371,25 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
             headers(Request.Builder(), ctx, "trackermv.kugou.com", now)
                 .url(url("/v2/interface/index", query)).get().build(),
         )
+    }
+
+    /** Separate request type/entry point: foreground play permission never admits a download. */
+    fun downloadPrivilege(
+        ctx: LiteVideoDeviceContext,
+        hash: LiteVideoQualifiedHash.Privilege,
+        mvId: LiteSearchMvId,
+    ): LiteVideoPreparedRequest {
+        require(ctx.endpointProfile == LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND)
+        require(hash.endpointProfile == ctx.endpointProfile)
+        require(mvId.provenance == LiteVideoLeafPolicy.REAL_SEARCH_ID_PROOF)
+        val now = time()
+        // The accepted R3 signed lookup is hash-addressed (id=0); response admission requires
+        // the exact canonical MvID and Detail rendition rather than trusting that request field.
+        val body = """{"appid":3116,"area_code":1,"behavior":"download","clientver":11440,"dfid":"${ctx.dfid}","mid":"${ctx.mid}","resource":[{"hash":"${hash.value}","id":0,"name":""}],"token":"","userid":0,"vip":0}"""
+        val query = common(ctx, now)
+        query["signature"] = KugouSigningProfile.LITE_ANDROID.sign(query, body)
+        return prepared(ctx, headers(Request.Builder(), ctx, "media.store.kugou.com", now)
+            .url(url("/v1/get_video_privilege", query)).post(jsonBody(body)).build())
     }
 
     fun privilege(

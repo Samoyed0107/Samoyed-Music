@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.video.VideoRelationRepository
 import com.wenking.samoyedmusic.feature.video.download.platform.ProductionVideoDownloadGraph
 import com.wenking.samoyedmusic.feature.video.download.platform.VideoDownloadScheduleResult
@@ -79,6 +80,9 @@ class VideoDownloadProductOwner internal constructor(
     private val nowEpochMillis: () -> Long = System::currentTimeMillis,
     private val requestScope: CoroutineScope? = null,
     private val pollingIntervalMillis: Long? = DEFAULT_POLLING_INTERVAL_MILLIS,
+    private val backend: KugouBackend = KugouBackend.STANDARD,
+    private val liteDownloads: LiteVideoDownloadRepository? = null,
+    private val liteSearchMvHash: String? = null,
 ) : ViewModel() {
     private val commandMutex = Mutex()
     private val scope: CoroutineScope get() = requestScope ?: viewModelScope
@@ -93,6 +97,10 @@ class VideoDownloadProductOwner internal constructor(
 
     var state by mutableStateOf(VideoDownloadProductState())
         private set
+
+    val canRetryOptions: Boolean
+        get() = backend == KugouBackend.LITE && state.phase == VideoDownloadProductPhase.Error &&
+            state.operationId == null
 
     fun open(video: Video, relationSongRef: RemoteCatalogRef?): Job = scope.launch {
         commandMutex.withLock {
@@ -120,7 +128,11 @@ class VideoDownloadProductOwner internal constructor(
             if (trackedOperationId != null || state.phase == VideoDownloadProductPhase.Ambiguous) return@withLock
             when (state.options.size) {
                 0 -> state = state.copy(phase = VideoDownloadProductPhase.Unavailable)
-                1 -> admitAndSchedule(video, state.options.single(), onInitialScheduleAccepted)
+                1 -> if (state.options.single().enabled) {
+                    admitAndSchedule(video, state.options.single(), onInitialScheduleAccepted)
+                } else {
+                    state = state.copy(phase = VideoDownloadProductPhase.ChoosingRendition)
+                }
                 else -> state = state.copy(phase = VideoDownloadProductPhase.ChoosingRendition, detail = null)
             }
         }
@@ -134,6 +146,7 @@ class VideoDownloadProductOwner internal constructor(
             val video = currentVideo ?: return@withLock
             if (trackedOperationId != null || state.phase != VideoDownloadProductPhase.ChoosingRendition) return@withLock
             val exact = state.options.firstOrNull { it == option } ?: return@withLock
+            if (!exact.enabled) return@withLock
             admitAndSchedule(video, exact, onInitialScheduleAccepted)
         }
     }
@@ -267,6 +280,22 @@ class VideoDownloadProductOwner internal constructor(
         onInitialScheduleAccepted: () -> Unit,
     ) {
         try {
+            if (!option.enabled || option.rendition.backend != backend) return
+            if (backend == KugouBackend.LITE) {
+                val downloads = liteDownloads ?: return
+                when (val authorized = downloads.authorize(option.rendition)) {
+                    is RemoteDataResult.Failure -> {
+                        optionsLoaded = false
+                        state = state.copy(
+                            phase = VideoDownloadProductPhase.Error,
+                            detail = "无法确认当前下载权限，请重试。",
+                            diagnostic = authorized.error.toString(),
+                        )
+                        return
+                    }
+                    is RemoteDataResult.Success -> Unit
+                }
+            }
             val admitted = runtime.admit(
                 rendition = option.rendition,
                 presentation = VideoDownloadPresentation(video.title, video.durationMs),
@@ -341,8 +370,12 @@ class VideoDownloadProductOwner internal constructor(
             stopPolling()
             return
         }
-        val active = durable.activeAttemptsById.values.filter { it.identity.videoRef == videoRef }
-        val completed = durable.completedById.values.filter { it.identity.videoRef == videoRef }
+        val active = durable.activeAttemptsById.values.filter {
+            it.identity.videoRef == videoRef && it.identity.rendition.backend == backend
+        }
+        val completed = durable.completedById.values.filter {
+            it.identity.videoRef == videoRef && it.identity.rendition.backend == backend
+        }
         val candidateOperationIds = buildSet {
             active.forEach { add(it.operationId) }
             completed.forEach { add(it.operationId) }
@@ -428,6 +461,31 @@ class VideoDownloadProductOwner internal constructor(
     }
 
     private suspend fun loadExactOptions(videoRef: RemoteCatalogRef) {
+        if (backend == KugouBackend.LITE) {
+            val hash = liteSearchMvHash
+            val downloads = liteDownloads
+            if (hash == null || downloads == null) {
+                optionsLoaded = true
+                state = VideoDownloadProductState(videoRef = videoRef, detail = "缺少当前 Lite 视频下载信息。")
+                return
+            }
+            when (val result = downloads.loadOptions(videoRef, hash)) {
+                is RemoteDataResult.Success -> {
+                    optionsLoaded = true
+                    state = VideoDownloadProductState(
+                        videoRef = videoRef, phase = idlePhaseForOptions(result.value), options = result.value,
+                    )
+                }
+                is RemoteDataResult.Failure -> {
+                    optionsLoaded = false
+                    state = VideoDownloadProductState(
+                        videoRef = videoRef, phase = VideoDownloadProductPhase.Error,
+                        detail = "无法获取视频下载选项。", diagnostic = result.error.toString(),
+                    )
+                }
+            }
+            return
+        }
         val songRef = currentRelationSongRef
         if (songRef == null) {
             optionsLoaded = true
@@ -587,6 +645,8 @@ class VideoDownloadProductOwner internal constructor(
         fun productionFactory(
             context: Context,
             relationRepository: VideoRelationRepository,
+            backend: KugouBackend = KugouBackend.STANDARD,
+            liteSearchMvHash: String? = null,
         ): ViewModelProvider.Factory {
             val applicationContext = context.applicationContext
             return object : ViewModelProvider.Factory {
@@ -596,6 +656,9 @@ class VideoDownloadProductOwner internal constructor(
                     return VideoDownloadProductOwner(
                         relationRepository = relationRepository,
                         runtime = ProductionVideoDownloadProductRuntime(applicationContext),
+                        backend = backend,
+                        liteDownloads = ProductionVideoDownloadGraph.get(applicationContext).liteDownloads,
+                        liteSearchMvHash = liteSearchMvHash,
                     ) as T
                 }
             }

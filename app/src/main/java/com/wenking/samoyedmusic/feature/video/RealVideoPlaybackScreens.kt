@@ -201,7 +201,10 @@ fun RemoteSingleVideoPlaybackScreen(
                         modifier = Modifier.fillMaxWidth().height(frameHeight),
                     )
                     if (displayVideo != null) {
-                        val downloadAction = downloadOwner?.let { compactDownloadAction(it.state.phase) }
+                        val downloadAction = downloadOwner?.let {
+                            if (it.canRetryOptions) CompactDownloadAction("重试下载", true)
+                            else compactDownloadAction(it.state.phase)
+                        }
                         RemoteVideoMetadataActions(
                             video = displayVideo,
                             isFavorite = isFavorite,
@@ -211,6 +214,8 @@ fun RemoteSingleVideoPlaybackScreen(
                             onDownload = {
                                 if (downloadOwner?.state?.phase == VideoDownloadProductPhase.Available) {
                                     downloadOwner.download(onVideoDownloadScheduled)
+                                } else if (downloadOwner?.canRetryOptions == true) {
+                                    downloadOwner.refresh()
                                 }
                             },
                             onShare = onShare,

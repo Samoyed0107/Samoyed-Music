@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.video.download
 
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.transfer.ByteTransferCommand
 import com.wenking.samoyedmusic.core.transfer.ByteTransferControl
 import com.wenking.samoyedmusic.feature.video.VideoSourceRepository
@@ -556,7 +557,11 @@ class VideoDownloadLifecycleCoordinator(
                     },
                     partial = result.state.partial,
                     updatedAtEpochMillis = nowEpochMillis,
-                    failureDetail = result.failure.toString(),
+                    failureDetail = result.failure.toString().let { detail ->
+                        if (current.identity.rendition.backend == KugouBackend.LITE) {
+                            detail.replace(Regex("(?i)https?://\\S+"), "[source URL]")
+                        } else detail
+                    },
                 )
                 if (!repository.replaceAttemptIfCurrent(current, next)) {
                     return VideoDownloadTransferAttemptResult.Superseded
@@ -621,6 +626,21 @@ class VideoDownloadLifecycleCoordinator(
         ))
     }
 
+    /** Only the user-command path may authorize retrying a terminal Lite transfer. */
+    fun prepareExplicitLiteRetry(managedVideoDownloadId: String, nowEpochMillis: Long): VideoDownloadAttempt? {
+        val current = repository.getAttempt(managedVideoDownloadId) ?: return null
+        val explicitLiteRetry = current.identity.rendition.backend == KugouBackend.LITE &&
+            current.phase in setOf(VideoDownloadAttemptPhase.FailedSource, VideoDownloadAttemptPhase.FailedTransfer) &&
+            current.ownedMediaStoreAsset == null && current.publicationIntent == null
+        if (!explicitLiteRetry) return current
+        // Paused is a durable, single-consumption resume authorization. Host redelivery of an
+        // already consumed Resume sees Ready/Failed and can never mint another retry budget.
+        return transitionIfCurrent(current, current.copy(
+            phase = VideoDownloadAttemptPhase.Paused,
+            updatedAtEpochMillis = nowEpochMillis,
+        ))
+    }
+
     fun resume(managedVideoDownloadId: String, nowEpochMillis: Long): VideoDownloadAttempt? {
         val current = repository.getAttempt(managedVideoDownloadId) ?: return null
         if (current.phase != VideoDownloadAttemptPhase.Paused) return current
@@ -638,6 +658,7 @@ class VideoDownloadLifecycleCoordinator(
         }
         return transitionIfCurrent(current, current.copy(
             phase = resumedPhase,
+            sourceRefreshFailures = 0,
             updatedAtEpochMillis = nowEpochMillis,
             failureDetail = null,
         ))

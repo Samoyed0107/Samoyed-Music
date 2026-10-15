@@ -7,6 +7,7 @@ import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -434,6 +435,8 @@ private data class VideoIdentityDisk(
     val providerHash: String? = null,
     val containerFamily: String? = null,
     val expectedTotalBytes: Long? = null,
+    val backend: String? = null,
+    val liteSearchMvHash: String? = null,
 )
 
 private data class VideoPresentationDisk(val title: String? = null, val durationMs: Long? = null)
@@ -472,6 +475,7 @@ private data class VideoDownloadAttemptDisk(
     val publishedAsset: VideoAssetDisk? = null,
     val updatedAtEpochMillis: Long? = null,
     val failureDetail: String? = null,
+    val sourceRefreshFailures: Int? = null,
 )
 
 private data class CompletedVideoDownloadDisk(
@@ -495,6 +499,8 @@ private fun identityToDisk(identity: VideoDownloadIdentity) = VideoIdentityDisk(
     providerHash = identity.rendition.providerHash,
     containerFamily = identity.rendition.containerFamily,
     expectedTotalBytes = identity.expectedTotalBytes,
+    backend = identity.rendition.backend.name,
+    liteSearchMvHash = identity.rendition.liteSearchMvHash,
 )
 
 private fun identityFromDisk(disk: VideoIdentityDisk): VideoDownloadIdentity {
@@ -514,6 +520,10 @@ private fun identityFromDisk(disk: VideoIdentityDisk): VideoDownloadIdentity {
             declaredFileSize = disk.declaredFileSize,
             providerHash = disk.providerHash,
             containerFamily = disk.containerFamily,
+            backend = if (disk.backend == null) KugouBackend.STANDARD else
+                enumValueOrNull<KugouBackend>(disk.backend)
+                    ?: throw VideoDownloadStorageException("Video download backend is malformed."),
+            liteSearchMvHash = disk.liteSearchMvHash,
         ),
         expectedTotalBytes = disk.expectedTotalBytes,
     )
@@ -614,6 +624,7 @@ private fun attemptToDisk(value: VideoDownloadAttempt) = VideoDownloadAttemptDis
     publishedAsset = value.publishedAsset?.let(::assetToDisk),
     updatedAtEpochMillis = value.updatedAtEpochMillis,
     failureDetail = value.failureDetail,
+    sourceRefreshFailures = value.sourceRefreshFailures,
 )
 
 private fun attemptFromDisk(value: VideoDownloadAttemptDisk, schema: Int): VideoDownloadAttempt {
@@ -632,6 +643,7 @@ private fun attemptFromDisk(value: VideoDownloadAttemptDisk, schema: Int): Video
         publishedAsset = value.publishedAsset?.let(::assetFromDisk),
         updatedAtEpochMillis = value.updatedAtEpochMillis ?: throw VideoDownloadStorageException("Video Download timestamp is missing."),
         failureDetail = value.failureDetail,
+        sourceRefreshFailures = value.sourceRefreshFailures ?: 0,
     )
 }
 

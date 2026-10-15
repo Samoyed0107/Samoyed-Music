@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.core.navigation
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.content.Context
@@ -1639,8 +1641,12 @@ fun KcpNavHost(
                 if (litePlayback) liteOwnerRef.set(videoOwner)
                 RemoteVideoActivityStopPolicy(videoOwner)
                 val relationRepository = remember(parentEntry) { defaultVideoRelationRepository() }
-                val downloadOwnerFactory = remember(parentEntry, context.applicationContext, relationRepository) {
-                    VideoDownloadProductOwner.productionFactory(context.applicationContext, relationRepository)
+                val downloadOwnerFactory = remember(parentEntry, context.applicationContext, relationRepository, litePlayback, liteHandoff) {
+                    VideoDownloadProductOwner.productionFactory(
+                        context.applicationContext, relationRepository,
+                        backend = if (litePlayback) KugouBackend.LITE else KugouBackend.STANDARD,
+                        liteSearchMvHash = liteHandoff?.provisionalRendition?.providerHash,
+                    )
                 }
                 val downloadOwner: VideoDownloadProductOwner = viewModel(
                     viewModelStoreOwner = parentEntry,
@@ -1668,7 +1674,7 @@ fun KcpNavHost(
                 RemoteSingleVideoPlaybackScreen(
                     request = request,
                     owner = videoOwner,
-                    downloadOwner = if (litePlayback) null else downloadOwner,
+                    downloadOwner = downloadOwner,
                     relationRepository = relationRepository,
                     entryResolutionOverride = liteEntryResolution,
                     onBack = navController::navigateUp,

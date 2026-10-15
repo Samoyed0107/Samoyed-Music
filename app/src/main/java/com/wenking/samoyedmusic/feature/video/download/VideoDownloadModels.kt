@@ -4,6 +4,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -40,6 +41,8 @@ data class VideoDownloadRenditionIdentity(
     val declaredFileSize: Long?,
     val providerHash: String?,
     val containerFamily: String?,
+    val backend: KugouBackend = KugouBackend.STANDARD,
+    val liteSearchMvHash: String? = null,
 ) {
     init {
         require(codecFamily == null || codecFamily.isNotBlank())
@@ -63,6 +66,8 @@ data class VideoDownloadRenditionIdentity(
             declaredFileSize = rendition.filesize,
             providerHash = rendition.providerHash,
             containerFamily = rendition.containerFamily,
+            backend = rendition.backend,
+            liteSearchMvHash = rendition.liteSearchMvHash,
         )
     }
 }
@@ -101,6 +106,12 @@ data class VideoDownloadIdentity(
             output.writeNullableCanonicalString(rendition.providerHash?.normalizedEvidence())
             output.writeNullableCanonicalString(rendition.containerFamily?.normalizedEvidence())
             output.writeNullableLong(expectedTotalBytes)
+            // Preserve existing Standard IDs and legacy records byte-for-byte. Lite has an
+            // explicit namespace even when the provider hash and all file metadata coincide.
+            if (rendition.backend == KugouBackend.LITE) {
+                output.writeCanonicalString("lite-video-download-v1")
+                output.writeNullableCanonicalString(rendition.liteSearchMvHash?.normalizedEvidence())
+            }
         }
         return sink.toByteArray()
     }
@@ -119,6 +130,8 @@ data class VideoDownloadIdentity(
         filesize = rendition.declaredFileSize,
         providerHash = rendition.providerHash,
         containerFamily = rendition.containerFamily,
+        backend = rendition.backend,
+        liteSearchMvHash = rendition.liteSearchMvHash,
     )
 
     companion object {
@@ -278,8 +291,10 @@ data class VideoDownloadAttempt(
     val publishedAsset: VideoPublishedAsset? = null,
     val updatedAtEpochMillis: Long,
     val failureDetail: String? = null,
+    val sourceRefreshFailures: Int = 0,
 ) {
     init {
+        require(sourceRefreshFailures >= 0)
         require(managedVideoDownloadId == identity.managedVideoDownloadId)
         require(partialPath.isNotBlank())
         require(updatedAtEpochMillis >= 0L)
