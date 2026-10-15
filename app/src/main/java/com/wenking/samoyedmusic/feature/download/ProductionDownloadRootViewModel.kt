@@ -172,7 +172,7 @@ internal fun activeManagedDownloads(rootState: ProductionDownloadRootState): Lis
     return rootState.durableState.activeAttemptsById.values
         .sortedByDescending(ManagedDownloadAttempt::updatedAtEpochMillis)
         .map { attempt ->
-            val songId = attempt.songRef.canonicalId()
+            val songId = attempt.requestIdentity.sourceKey
             val projected = rootState.songStates[songId]
             val bytesTransferred = attempt.partialDescriptor?.bytesStored ?: 0L
             val expectedBytes = attempt.expectedFileSize ?: attempt.partialDescriptor?.expectedFileSize
@@ -247,7 +247,7 @@ internal fun planManagedDownloads(
     if (rootState.initialized) selected.forEach { song ->
         val projected = rootState.songStates[song.id]
         val durableCompleted = rootState.durableState.completedById.values
-            .firstOrNull { it.songRef.canonicalId() == song.id }
+            .firstOrNull { it.requestIdentity.sourceKey == song.id }
         fun classifyCompleted(completed: CompletedDownload) {
             when (completed.availability) {
                 ManagedDownloadAvailability.Available -> downloaded += song
@@ -331,7 +331,7 @@ internal fun resolveSongDownloadState(
         ?: rootState.durableState.completedById.values
             .firstOrNull { it.songRef == structuralRequest.songRef }
             ?.managedDownloadId
-    val projected = rootState.songStates[structuralRequest.songRef.canonicalId()]
+    val projected = rootState.songStates[structuralRequest.sourceKey]
     return when {
         projected == null -> SongDownloadState.Available
         projected is ProductionDownloadState.Missing -> SongDownloadState.Available
@@ -355,6 +355,7 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection {
     suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult
     suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality? = null): ManagedDownloadBatchResult
     suspend fun admitLiteDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult
+    suspend fun admitLiteAlbumDownloads(candidates: Collection<LiteAlbumDownloadCandidate>): LiteAlbumDownloadBatchResult
     fun admit(song: Song): Boolean
     fun performActiveDownloadAction(managedDownloadId: String, action: ManagedDownloadActiveAction): Boolean
     suspend fun prepareLocalPlayback(
@@ -479,6 +480,18 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         song = song,
         quality = song.quality,
     )
+
+    override suspend fun admitLiteAlbumDownloads(
+        candidates: Collection<LiteAlbumDownloadCandidate>,
+    ): LiteAlbumDownloadBatchResult {
+        if (!isRootReady) return LiteAlbumDownloadBatchResult(
+            ManagedDownloadBatchResult(candidates.distinctBy { it.identity.stableKey }.size, 0, 0, 0, 0, 0,
+                candidates.distinctBy { it.identity.stableKey }.size), 0, 0, 0,
+        )
+        return admitLiteAlbumStandardDownloads(candidates, downloadQualityCapabilityRepository) { request, presentation ->
+            controller.admitNativeAndAwait(request, presentation)
+        }
+    }
 
     override fun performActiveDownloadAction(
         managedDownloadId: String,

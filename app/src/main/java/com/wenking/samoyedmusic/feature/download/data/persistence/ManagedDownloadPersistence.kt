@@ -26,7 +26,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-private const val CURRENT_SCHEMA_VERSION = 1
+private const val CURRENT_SCHEMA_VERSION = 2
 private const val STATE_DIRECTORY = "managed_download"
 private const val STATE_FILE = "managed_download_state.json"
 
@@ -43,6 +43,9 @@ interface ManagedDownloadRepository {
     fun getCompleted(managedDownloadId: String): CompletedDownload?
     fun listAttempts(): List<ManagedDownloadAttempt>
     fun listCompleted(): List<CompletedDownload>
+    fun hasBlockingIdentity(request: DownloadRequestIdentity): Boolean =
+        listAttempts().any { it.requestIdentity.sourceKey == request.sourceKey } ||
+            listCompleted().any { it.requestIdentity.sourceKey == request.sourceKey && it.availability != ManagedDownloadAvailability.Missing }
     fun hasBlockingSong(songRef: RemoteCatalogRef): Boolean
     fun putAttempt(attempt: ManagedDownloadAttempt)
     fun removeAttempt(managedDownloadId: String): Boolean
@@ -170,9 +173,9 @@ private fun validatePersistentState(state: ManagedDownloadPersistentState) {
         "A managed download identity cannot be both active and Completed."
     }
 
-    val blockingBySong = linkedMapOf<RemoteCatalogRef, String>()
+    val blockingBySong = linkedMapOf<String, String>()
     state.activeAttemptsById.values.forEach { attempt ->
-        val previous = blockingBySong.putIfAbsent(attempt.songRef, attempt.managedDownloadId)
+        val previous = blockingBySong.putIfAbsent(attempt.requestIdentity.sourceKey, attempt.managedDownloadId)
         check(previous == null || previous == attempt.managedDownloadId) {
             "Canonical Song already has an active managed download: ${attempt.songRef}."
         }
@@ -180,7 +183,7 @@ private fun validatePersistentState(state: ManagedDownloadPersistentState) {
     state.completedById.values
         .filter { it.availability != ManagedDownloadAvailability.Missing }
         .forEach { completed ->
-            val previous = blockingBySong.putIfAbsent(completed.songRef, completed.managedDownloadId)
+            val previous = blockingBySong.putIfAbsent(completed.requestIdentity.sourceKey, completed.managedDownloadId)
             check(previous == null || previous == completed.managedDownloadId) {
                 "Canonical Song already has an available managed download: ${completed.songRef}."
             }
@@ -250,7 +253,7 @@ private class ManagedDownloadDiskCodec(private val gson: Gson) {
         }
         val schema = root.get("schemaVersion")?.takeIf { it.isJsonPrimitive }?.asInt
             ?: throw ManagedDownloadStorageException("Managed download schemaVersion is missing")
-        if (schema != CURRENT_SCHEMA_VERSION) {
+        if (schema !in 1..CURRENT_SCHEMA_VERSION) {
             throw ManagedDownloadStorageException("Unsupported managed download schema version: $schema")
         }
         val disk = try {
@@ -284,6 +287,11 @@ private data class ManagedDownloadDiskState(
 )
 
 private data class RequestDisk(
+    val identityKind: String? = null,
+    val backend: String? = null,
+    val albumId: Long? = null,
+    val albumAudioId: Long? = null,
+    val audioId: Long? = null,
     val provider: String? = null,
     val entityKind: String? = null,
     val nativeId: String? = null,
@@ -347,14 +355,34 @@ private data class CompletedDownloadDisk(
 )
 
 private fun requestToDisk(request: DownloadRequestIdentity) = RequestDisk(
-    provider = request.songRef.provider.name,
-    entityKind = request.songRef.entityKind.name,
-    nativeId = request.songRef.nativeId,
+    identityKind = if (request.nativeAlbum == null) "CanonicalSong" else "ProviderNativeAlbum",
+    backend = request.nativeAlbum?.let { "LITE" },
+    albumId = request.nativeAlbum?.albumId,
+    albumAudioId = request.nativeAlbum?.albumAudioId,
+    audioId = request.nativeAlbum?.audioId,
+    provider = request.songRef?.provider?.name,
+    entityKind = request.songRef?.entityKind?.name,
+    nativeId = request.songRef?.nativeId,
     requestedQuality = request.requestedQuality.name,
     providerContentKey = request.providerContentKey,
 )
 
 private fun requestFromDisk(disk: RequestDisk): DownloadRequestIdentity {
+    if (disk.identityKind == "ProviderNativeAlbum") {
+        require(disk.backend == "LITE" && disk.provider == null && disk.entityKind == null && disk.nativeId == null)
+        return DownloadRequestIdentity(
+            songRef = null,
+            requestedQuality = enumValue<AudioQuality>(requireField(disk.requestedQuality, "request.requestedQuality"), "request.requestedQuality"),
+            providerContentKey = requireField(disk.providerContentKey, "request.providerContentKey"),
+            nativeAlbum = com.wenking.samoyedmusic.feature.download.ProviderNativeAlbumDownloadIdentity(
+                requireField(disk.albumId, "request.albumId"),
+                requireField(disk.albumAudioId, "request.albumAudioId"),
+                requireField(disk.audioId, "request.audioId"),
+            ),
+        )
+    }
+    require(disk.identityKind == null || disk.identityKind == "CanonicalSong")
+    require(disk.backend == null && disk.albumId == null && disk.albumAudioId == null && disk.audioId == null)
     val ref = RemoteCatalogRef(
         provider = enumValue<RemoteCatalogProvider>(requireField(disk.provider, "request.provider"), "request.provider"),
         entityKind = enumValue<RemoteCatalogEntityKind>(requireField(disk.entityKind, "request.entityKind"), "request.entityKind"),

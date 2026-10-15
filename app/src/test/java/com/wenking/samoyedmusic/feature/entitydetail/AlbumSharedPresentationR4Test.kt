@@ -84,6 +84,6 @@ class AlbumSharedPresentationR4Test {
         assertTrue(lite.contains("onRowPlayback = { playAt(index) }"))
         assertTrue(lite.contains("onPlayQueueEntries(queue, index)"))
         assertTrue(lite.contains("dimTitleWhenPlaybackUnavailable = false"))
-        assertTrue(lite.contains("onOverflow = null"))
+        assertTrue(lite.contains("onOverflow = liteAlbumDownloadCandidate(detail, member)"))
     }
 }

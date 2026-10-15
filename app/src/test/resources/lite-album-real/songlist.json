@@ -1,0 +1,1496 @@
+{
+  "total": 11,
+  "error_code": 0,
+  "data": {
+    "total": 11,
+    "songs": [
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "2EEF75A8018552951E585354AA81AE4A",
+            "id": "33958"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 1
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234881032
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 0,
+          "display_rate": 0,
+          "ogg_320_hash": "9209D9F46A9179CA789A719306272ABE",
+          "cpy_map": "2",
+          "ogg_320_filesize": 10759211,
+          "qualitymap": {
+            "bits": "800000db411ffffbf3fc075",
+            "attr0": 1061142645,
+            "attr1": 1747189759
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 3091245,
+          "cid": 2556465,
+          "ogg_128_hash": "802166A24BCCBF1A46ED339199E65386",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200130555904
+          },
+          "hash_offset": {
+            "clip_hash": "EB608670E42DCBD6EB9525399A09241B",
+            "start_byte": 0,
+            "end_ms": 141000,
+            "end_byte": 2256210,
+            "file_type": 0,
+            "start_ms": 81000,
+            "offset_hash": "D564A1229FBC5AC7A3A5BA23BE95EC56"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "B71F2D7170FE999D363E969F2A9B95EF",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "EB608670E42DCBD6EB9525399A09241B",
+            "start_byte": 0,
+            "end_ms": 141000,
+            "end_byte": 2256210,
+            "file_type": 0,
+            "start_ms": 81000,
+            "offset_hash": "D564A1229FBC5AC7A3A5BA23BE95EC56"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "105A2705BEEE36A8BED029A8E1A6311D",
+          "bitrate": 128,
+          "duration_flac": 271107,
+          "filesize_320": 10847281,
+          "filesize_flac": 34000137,
+          "duration_320": 271151,
+          "filesize_high": 34728373,
+          "hash_320": "279F090B11FF3A760B62B6E75B894622",
+          "duration": 271151,
+          "duration_high": 271106,
+          "hash_high": "61D96782864A55F2B5491F9DB152785C",
+          "hash_super": "",
+          "filesize": 4339030,
+          "hash_128": "105A2705BEEE36A8BED029A8E1A6311D",
+          "bitrate_high": 1024,
+          "hash_flac": "626C3ACCC1D1AE5708AF028B37CCFE64",
+          "filesize_128": 4339030,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 271151,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 154262,
+          "audio_name": "龙战骑士",
+          "album_audio_id": 32042818
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "2EEF75A8018552951E585354AA81AE4A",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556465,
+          "price": 200,
+          "display_rate": 0,
+          "hash_multitrack": "B71F2D7170FE999D363E969F2A9B95EF",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 0,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "00294128918F6D0869D3F89148594345",
+            "id": "28273"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 2
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234885128
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 32,
+          "display_rate": 1,
+          "ogg_320_hash": "59931FB67A918DEE961FF42345F6288B",
+          "cpy_map": "2",
+          "ogg_320_filesize": 10541369,
+          "qualitymap": {
+            "bits": "8fffc0db4107efef73fc035",
+            "attr0": 2000666677,
+            "attr1": 1746992637
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 2984495,
+          "cid": 2556466,
+          "ogg_128_hash": "50B7AA320569AF0E89B0BED43A8E94DA",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200130555904
+          },
+          "hash_offset": {
+            "clip_hash": "FE35FCD249FE3F1A1FAC185C20EA7591",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960127,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "E75BC80907E34870BD3306D77F01DA47"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "A7B7EF839724510E1890F61B5ECBE3C3",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "FE35FCD249FE3F1A1FAC185C20EA7591",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960127,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "E75BC80907E34870BD3306D77F01DA47"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "237FD34BF80D05228D4A43F6CD5BEECF",
+          "bitrate": 128,
+          "duration_flac": 253560,
+          "filesize_320": 10144968,
+          "filesize_flac": 31541730,
+          "duration_320": 253596,
+          "filesize_high": 0,
+          "hash_320": "B4F8AB3C5AFEE9110CC75AD8A8E130D5",
+          "duration": 253596,
+          "duration_high": 0,
+          "hash_high": "",
+          "hash_super": "",
+          "filesize": 4058169,
+          "hash_128": "237FD34BF80D05228D4A43F6CD5BEECF",
+          "bitrate_high": 0,
+          "hash_flac": "4A4D01BCF98A2B2D7E1CC1ED75E48E1E",
+          "filesize_128": 4058169,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 253596,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 1107527810,
+          "audio_name": "给我一首歌的时间",
+          "album_audio_id": 32042819
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "00294128918F6D0869D3F89148594345",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556466,
+          "price": 200,
+          "display_rate": 1,
+          "hash_multitrack": "A7B7EF839724510E1890F61B5ECBE3C3",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 32,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "0187E7474CF17A9CE7F3499781D97FF9",
+            "id": "594908"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 3
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234881032
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 0,
+          "display_rate": 0,
+          "ogg_320_hash": "1E3EF55DB8DCAE2AF52188FFFB558B19",
+          "cpy_map": "2",
+          "ogg_320_filesize": 7468484,
+          "qualitymap": {
+            "bits": "800000db411fefebf3fc075",
+            "attr0": 1061142645,
+            "attr1": 1747189245
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 2083272,
+          "cid": 2556467,
+          "ogg_128_hash": "36E7D3761F9B3970ED3DE8E9E291C130",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200130555936
+          },
+          "hash_offset": {
+            "clip_hash": "9EB01D6093A83BD127246AEED71ED90F",
+            "start_byte": 0,
+            "end_ms": 113800,
+            "end_byte": 1821127,
+            "file_type": 0,
+            "start_ms": 53800,
+            "offset_hash": "BACD803976C657669A97277B0C73E906"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "E5A483252B2AC94F70016C0C1B8F6053",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "9EB01D6093A83BD127246AEED71ED90F",
+            "start_byte": 0,
+            "end_ms": 113800,
+            "end_byte": 1821127,
+            "file_type": 0,
+            "start_ms": 53800,
+            "offset_hash": "BACD803976C657669A97277B0C73E906"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "F35690A51FDDE7E1911195F3D3C7B822",
+          "bitrate": 128,
+          "duration_flac": 174760,
+          "filesize_320": 6993078,
+          "filesize_flac": 22031886,
+          "duration_320": 174811,
+          "filesize_high": 22421029,
+          "hash_320": "803C880BD16EC4AF18277E80BF7D0D60",
+          "duration": 174811,
+          "duration_high": 174760,
+          "hash_high": "01718A5A268B8DD4F33E8B3AB551A883",
+          "hash_super": "",
+          "filesize": 2797608,
+          "hash_128": "F35690A51FDDE7E1911195F3D3C7B822",
+          "bitrate_high": 1025,
+          "hash_flac": "BB92A8832224DF2414788780E8E73D05",
+          "filesize_128": 2797608,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 174811,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦、Lara梁心颐",
+          "audio_id": 183320,
+          "audio_name": "蛇舞",
+          "album_audio_id": 32042820
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "0187E7474CF17A9CE7F3499781D97FF9",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556467,
+          "price": 200,
+          "display_rate": 0,
+          "hash_multitrack": "E5A483252B2AC94F70016C0C1B8F6053",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 0,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          },
+          {
+            "author_name": "Lara梁心颐",
+            "author_id": 83769
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "4E50F6ACB1198C49F8F47C1B69E01859",
+            "id": "29532"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 4
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234885128
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 32,
+          "display_rate": 1,
+          "ogg_320_hash": "03DD3DD1804EC99E2BE01DEEE8C94DC8",
+          "cpy_map": "2",
+          "ogg_320_filesize": 10619087,
+          "qualitymap": {
+            "bits": "800000db401ffffbf3fc035",
+            "attr0": 1061142581,
+            "attr1": 1745092607
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 2898630,
+          "cid": 2556468,
+          "ogg_128_hash": "BEBAC1F90C3F9657490D620DE9936E6A",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200130555904
+          },
+          "hash_offset": {
+            "clip_hash": "E56829AC9AF0418BAFB49BDF50D1E998",
+            "start_byte": 0,
+            "end_ms": 137300,
+            "end_byte": 2197274,
+            "file_type": 0,
+            "start_ms": 77300,
+            "offset_hash": "9A25380A6DEA2A97A909DDEF3CBA2AF6"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "D3DD6258F305426D0F7826B8B1BB5C67",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "E56829AC9AF0418BAFB49BDF50D1E998",
+            "start_byte": 0,
+            "end_ms": 137300,
+            "end_byte": 2197274,
+            "file_type": 0,
+            "start_ms": 77300,
+            "offset_hash": "9A25380A6DEA2A97A909DDEF3CBA2AF6"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "3328808CECBD1A1038166003840FDDD7",
+          "bitrate": 128,
+          "duration_flac": 264600,
+          "filesize_320": 10587098,
+          "filesize_flac": 29671753,
+          "duration_320": 264646,
+          "filesize_high": 0,
+          "hash_320": "8E39ECA364361E4A0652E77B8B3E6617",
+          "duration": 264646,
+          "duration_high": 0,
+          "hash_high": "",
+          "hash_super": "",
+          "filesize": 4234954,
+          "hash_128": "3328808CECBD1A1038166003840FDDD7",
+          "bitrate_high": 0,
+          "hash_flac": "E94D32013B4E5E6200075BCCAB96787C",
+          "filesize_128": 4234954,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 264646,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 327075,
+          "audio_name": "花海",
+          "album_audio_id": 32042821
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "4E50F6ACB1198C49F8F47C1B69E01859",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556468,
+          "price": 200,
+          "display_rate": 1,
+          "hash_multitrack": "D3DD6258F305426D0F7826B8B1BB5C67",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 32,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "F5266BDCB60E4FB492C713CE52506C90",
+            "id": "758154"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 5
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234881032
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 0,
+          "display_rate": 0,
+          "ogg_320_hash": "2614C8D8E66F2967F5519A14EBB2620E",
+          "cpy_map": "2",
+          "ogg_320_filesize": 9219206,
+          "qualitymap": {
+            "bits": "8fffc0db411fefeff3fc075",
+            "attr0": 2134884469,
+            "attr1": 1747189245
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 2509498,
+          "cid": 2556469,
+          "ogg_128_hash": "DE6B4E6D5F2476491DDA6A12DAA86F2D",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200130555904
+          },
+          "hash_offset": {
+            "clip_hash": "62EFAC545377AF1535E8F41C997C0446",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960119,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "EB605C41CA5974DF5E05AD60AE584ADC"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "042378033986C7E9E99EC389F3A5F7C9",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "62EFAC545377AF1535E8F41C997C0446",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960119,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "EB605C41CA5974DF5E05AD60AE584ADC"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "1C2EA858C42B660DEF89E352F4DF2999",
+          "bitrate": 128,
+          "duration_flac": 227640,
+          "filesize_320": 9108571,
+          "filesize_flac": 25450189,
+          "duration_320": 227683,
+          "filesize_high": 26177316,
+          "hash_320": "7A43849C861E9A56A07D02337838C095",
+          "duration": 227683,
+          "duration_high": 227640,
+          "hash_high": "5488E7A7AB90FD9E1BD1C6E80408BD92",
+          "hash_super": "",
+          "filesize": 3643546,
+          "hash_128": "1C2EA858C42B660DEF89E352F4DF2999",
+          "bitrate_high": 919,
+          "hash_flac": "95B4AB0C56C2F973CBD71D66B6A5CAB4",
+          "filesize_128": 3643546,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 227683,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 62397,
+          "audio_name": "魔术先生",
+          "album_audio_id": 32042822
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "F5266BDCB60E4FB492C713CE52506C90",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556469,
+          "price": 200,
+          "display_rate": 0,
+          "hash_multitrack": "042378033986C7E9E99EC389F3A5F7C9",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 0,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "6ADA156C4373BAEF4584D924C5BFB333",
+            "id": "158898"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 6
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234885128
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 32,
+          "display_rate": 1,
+          "ogg_320_hash": "66EF3BE73A6E657C1DD1337C0C5C4DBB",
+          "cpy_map": "2",
+          "ogg_320_filesize": 9512654,
+          "qualitymap": {
+            "bits": "8fffc0db411ffffbf3fc075",
+            "attr0": 1061142645,
+            "attr1": 1747189759
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 2788393,
+          "cid": 2556470,
+          "ogg_128_hash": "E1EB90297C4B639CF5067AA9BD84441E",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200130555904
+          },
+          "hash_offset": {
+            "clip_hash": "528D3A801F0EB65E0BCFFFEF64348079",
+            "start_byte": 0,
+            "end_ms": 133031,
+            "end_byte": 2128737,
+            "file_type": 0,
+            "start_ms": 73031,
+            "offset_hash": "08E78142942467D4A9074E1DB99984E3"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "1F68DAD522E50F45305AB10AD9BBA63E",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "528D3A801F0EB65E0BCFFFEF64348079",
+            "start_byte": 0,
+            "end_ms": 133031,
+            "end_byte": 2128737,
+            "file_type": 0,
+            "start_ms": 73031,
+            "offset_hash": "08E78142942467D4A9074E1DB99984E3"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "892B7AD62499C97A1A994454423E30F6",
+          "bitrate": 128,
+          "duration_flac": 256720,
+          "filesize_320": 10271547,
+          "filesize_flac": 27086130,
+          "duration_320": 256756,
+          "filesize_high": 27593149,
+          "hash_320": "E7FC000969C2EF1E37E6F76E229A4411",
+          "duration": 256756,
+          "duration_high": 256720,
+          "hash_high": "8F409A9EFF64D9FE3B44A8226C7B1413",
+          "hash_super": "",
+          "filesize": 4108738,
+          "hash_128": "892B7AD62499C97A1A994454423E30F6",
+          "bitrate_high": 859,
+          "hash_flac": "0B8A7DF93839E23F06CBA33A68B46A16",
+          "filesize_128": 4108738,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 256756,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 338517,
+          "audio_name": "说好的幸福呢",
+          "album_audio_id": 32042823
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "6ADA156C4373BAEF4584D924C5BFB333",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556470,
+          "price": 200,
+          "display_rate": 1,
+          "hash_multitrack": "1F68DAD522E50F45305AB10AD9BBA63E",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 32,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "C03D7AC65D18803337B115329F814C0F",
+            "id": "756476"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 7
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234881032
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 0,
+          "display_rate": 0,
+          "ogg_320_hash": "F6D206DA2B28F8BAC357DD6702DBE227",
+          "cpy_map": "2",
+          "ogg_320_filesize": 9886068,
+          "qualitymap": {
+            "bits": "800000dfc11ffffff3fc0f5",
+            "attr0": 2134884597,
+            "attr1": 2015625215
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 2845150,
+          "cid": 2556471,
+          "ogg_128_hash": "55FAF85E7B9D7A79160A45346C8DB2D6",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200197664768
+          },
+          "hash_offset": {
+            "clip_hash": "C10008F51F1BAC71E6D9244C7E1B4FF8",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960117,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "1D6EF757C5A81A9E5F722693DF3D9A06"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "DB73022DCF65CE9F440C0E77A02F6D34",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "C10008F51F1BAC71E6D9244C7E1B4FF8",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960117,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "1D6EF757C5A81A9E5F722693DF3D9A06"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "4EC10B1B7B9BEB2F0ADB89BBEC5F664B",
+          "bitrate": 128,
+          "duration_flac": 253960,
+          "filesize_320": 10160781,
+          "filesize_flac": 28309022,
+          "duration_320": 253988,
+          "filesize_high": 88828640,
+          "hash_320": "C8C4BCC476356477341C84D5E2E946EF",
+          "duration": 253988,
+          "duration_high": 253960,
+          "hash_high": "12B91717DBD7C05D31F57F9CA7C39907",
+          "hash_super": "57262FC5432B671826041E2EE0FAC864",
+          "filesize": 4064429,
+          "hash_128": "4EC10B1B7B9BEB2F0ADB89BBEC5F664B",
+          "bitrate_high": 2797,
+          "hash_flac": "9A5444DACDD328DF305B847C8C998324",
+          "filesize_128": 4064429,
+          "duration_super": 253964,
+          "bitrate_super": 5644,
+          "filesize_super": 179197724,
+          "extname": "mp3",
+          "duration_128": 253988,
+          "extname_super": "dff"
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 167645,
+          "audio_name": "兰亭序",
+          "album_audio_id": 32042824
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "C03D7AC65D18803337B115329F814C0F",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556471,
+          "price": 200,
+          "display_rate": 0,
+          "hash_multitrack": "DB73022DCF65CE9F440C0E77A02F6D34",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 0,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "0E9F28FF07C6F74386CB9473B41AC563",
+            "id": "29068"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 8
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234885128
+          },
+          "language": "闽南语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 32,
+          "display_rate": 1,
+          "ogg_320_hash": "AF722689D09B94357C0D5BCAC1E078A7",
+          "cpy_map": "2",
+          "ogg_320_filesize": 7065148,
+          "qualitymap": {
+            "bits": "1b41180007f3fc075",
+            "attr0": 2134884469,
+            "attr1": 1747124224
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 1927076,
+          "cid": 2556472,
+          "ogg_128_hash": "3D46174C35293404A4AD836D54033223",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200099098624
+          },
+          "hash_offset": {
+            "clip_hash": "F325AEDD02DC282CBCE6EF47FAEE3E59",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960127,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "25AC4C6A702529FFB948E834C23DADEC"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "B89E979A481D4F5E3908DB32B0CBCE24",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "F325AEDD02DC282CBCE6EF47FAEE3E59",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960127,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "25AC4C6A702529FFB948E834C23DADEC"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "FE529C3F9B74DD61EA5BFDEF077AB7CD",
+          "bitrate": 128,
+          "duration_flac": 169133,
+          "filesize_320": 6768008,
+          "filesize_flac": 20497332,
+          "duration_320": 169168,
+          "filesize_high": 21062571,
+          "hash_320": "B39B5E2D12D1054439FCDE0F64F1FB9D",
+          "duration": 169168,
+          "duration_high": 169133,
+          "hash_high": "3748DA7E8138D8BAB5189921294C2042",
+          "hash_super": "",
+          "filesize": 2707325,
+          "hash_128": "FE529C3F9B74DD61EA5BFDEF077AB7CD",
+          "bitrate_high": 995,
+          "hash_flac": "98CE3DC267D96BA516C77EF682058ADE",
+          "filesize_128": 2707325,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 169168,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "杨瑞代、周杰伦",
+          "audio_id": 404737,
+          "audio_name": "流浪诗人",
+          "album_audio_id": 32042825
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "0E9F28FF07C6F74386CB9473B41AC563",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556472,
+          "price": 200,
+          "display_rate": 1,
+          "hash_multitrack": "B89E979A481D4F5E3908DB32B0CBCE24",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 32,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "杨瑞代",
+            "author_id": 3275
+          },
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "0F3B7770512977427DC96924FA8381CF",
+            "id": "600363"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 9
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234881032
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 0,
+          "display_rate": 0,
+          "ogg_320_hash": "2E91288521E71CA27F7FDA8094FE4E02",
+          "cpy_map": "2",
+          "ogg_320_filesize": 13043849,
+          "qualitymap": {
+            "bits": "8fffc0db41180007f3fc075",
+            "attr0": 2134884469,
+            "attr1": 1747124224
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 3707485,
+          "cid": 2556473,
+          "ogg_128_hash": "583B6AA12AE89E1BC13070B773680C6B",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200130555904
+          },
+          "hash_offset": {
+            "clip_hash": "EEEA61972E270C05F105141A76A0ABAF",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960117,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "283768BE9178C5B87D91CB16829DDCB4"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "302C1DA126AA4F702538836A3C1757A3",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "EEEA61972E270C05F105141A76A0ABAF",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960117,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "283768BE9178C5B87D91CB16829DDCB4"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "E7BDD7ACF1220616651220E2726F7539",
+          "bitrate": 128,
+          "duration_flac": 311987,
+          "filesize_320": 12482112,
+          "filesize_flac": 38336077,
+          "duration_320": 311000,
+          "filesize_high": 39008917,
+          "hash_320": "CD3C3EA6FF85B1F16B2C7DF352B21E5B",
+          "duration": 311000,
+          "duration_high": 311986,
+          "hash_high": "992EA0C04B9E2483B6B7FF565971E531",
+          "hash_super": "",
+          "filesize": 4993134,
+          "hash_128": "E7BDD7ACF1220616651220E2726F7539",
+          "bitrate_high": 1000,
+          "hash_flac": "BACF0C9CD212F2E6E0DC0EF4EC6DCC6C",
+          "filesize_128": 4993134,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 311000,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 253674,
+          "audio_name": "时光机",
+          "album_audio_id": 32042826
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "0F3B7770512977427DC96924FA8381CF",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556473,
+          "price": 200,
+          "display_rate": 0,
+          "hash_multitrack": "302C1DA126AA4F702538836A3C1757A3",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 0,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "0",
+            "hash": "9CDEE2F701E94E327FC7083FF03C121F",
+            "id": "58522"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 10
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234881032
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 0,
+          "display_rate": 0,
+          "ogg_320_hash": "C54BFB6F12456D8CF420AEF7E7D2A0CC",
+          "cpy_map": "2",
+          "ogg_320_filesize": 11012737,
+          "qualitymap": {
+            "bits": "800000db411ffffff3fc075",
+            "attr0": 2134884469,
+            "attr1": 1747189759
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 3017875,
+          "cid": 2556474,
+          "ogg_128_hash": "C14B818C442C13FC40B81CACCA76BC84",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2200130555904
+          },
+          "hash_offset": {
+            "clip_hash": "BEABE9AB41CC9485F15D950EF68E9C2E",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960119,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "19D5375DA75E90574F530FAF29C9B379"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "630FA807FECAB03E6600E2D737142DA5",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "BEABE9AB41CC9485F15D950EF68E9C2E",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960119,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "19D5375DA75E90574F530FAF29C9B379"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "BFD2ADBE420EAD55BC9CEDF4A1EDC10E",
+          "bitrate": 128,
+          "duration_flac": 256600,
+          "filesize_320": 10266080,
+          "filesize_flac": 31475776,
+          "duration_320": 256626,
+          "filesize_high": 32339844,
+          "hash_320": "52F347B52AD74CDF5A2039015C1CD3EF",
+          "duration": 256626,
+          "duration_high": 256600,
+          "hash_high": "33EC095A23BCB1F7A1EB6DB926EAF663",
+          "hash_super": "",
+          "filesize": 4106645,
+          "hash_128": "BFD2ADBE420EAD55BC9CEDF4A1EDC10E",
+          "bitrate_high": 1007,
+          "hash_flac": "7AA3DF3826984503C5841BB1787EB777",
+          "filesize_128": 4106645,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 256626,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 180257,
+          "audio_name": "乔克叔叔",
+          "album_audio_id": 32042827
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "9CDEE2F701E94E327FC7083FF03C121F",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556474,
+          "price": 200,
+          "display_rate": 0,
+          "hash_multitrack": "630FA807FECAB03E6600E2D737142DA5",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 0,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      },
+      {
+        "mvdata": [
+          {
+            "typ": 0,
+            "trk": "3",
+            "hash": "FA30DAD34632AAFF8AC33BCF24ACC241",
+            "id": "592103"
+          }
+        ],
+        "extend": {
+          "has_obbligato": 1,
+          "cd_name": "",
+          "disc": 1,
+          "sort": 11
+        },
+        "trans_param": {
+          "cpy_grade": 5,
+          "classmap": {
+            "attr0": 234885128
+          },
+          "language": "国语",
+          "cpy_attr0": 58727552,
+          "musicpack_advance": 1,
+          "display": 32,
+          "display_rate": 1,
+          "ogg_320_hash": "B114B90EE3694CA61A97A070D7DED17D",
+          "cpy_map": "2",
+          "ogg_320_filesize": 8990532,
+          "qualitymap": {
+            "bits": "8fffc0dfc11ffffff3fc075",
+            "attr0": 2134884469,
+            "attr1": 2015625215
+          },
+          "is_original": 1,
+          "ogg_128_filesize": 2532271,
+          "cid": 2556475,
+          "ogg_128_hash": "5BFC866CFC79EA6790D6D4892EBF91CE",
+          "pay_block_tpl": 1,
+          "ipmap": {
+            "attr0": 2475008462848
+          },
+          "hash_offset": {
+            "clip_hash": "CEDC66EA175AED2ED09E4858BE2C80CD",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960115,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "974381C4C3DAD140FD7CC02466378C93"
+          },
+          "appid_block": "3124",
+          "hash_multitrack": "F7CD60A7FBDD7CB8E0A6AAEE9BBF1123",
+          "cpy_level": 1
+        },
+        "copyright": {
+          "audition": {
+            "clip_hash": "CEDC66EA175AED2ED09E4858BE2C80CD",
+            "start_byte": 0,
+            "end_ms": 60000,
+            "end_byte": 960115,
+            "file_type": 0,
+            "start_ms": 0,
+            "offset_hash": "974381C4C3DAD140FD7CC02466378C93"
+          },
+          "privilege_flac": 10,
+          "sale_mode_128_download": 4,
+          "viponly_tag": 1,
+          "privilege_128": 10,
+          "privilege": 10,
+          "sale_mode_flac_download": 4,
+          "privilege_320": 10,
+          "sale_mode_320_download": 4,
+          "sale_mode_download": 4
+        },
+        "audio_info": {
+          "hash": "8909E1809908CD8E3BF6CF85D98B93F0",
+          "bitrate": 128,
+          "duration_flac": 223452,
+          "filesize_320": 8940938,
+          "filesize_flac": 26012257,
+          "duration_320": 223503,
+          "filesize_high": 88706509,
+          "hash_320": "21AC928E1D68EC3632EF2CAE68718201",
+          "duration": 223503,
+          "duration_high": 223452,
+          "hash_high": "D987462A7FD98151845DB245FE214267",
+          "hash_super": "",
+          "filesize": 3576668,
+          "hash_128": "8909E1809908CD8E3BF6CF85D98B93F0",
+          "bitrate_high": 3175,
+          "hash_flac": "36AB2C542AF54578EFD376A4E2C57C1F",
+          "filesize_128": 3576668,
+          "duration_super": 0,
+          "bitrate_super": 0,
+          "filesize_super": 0,
+          "extname": "mp3",
+          "duration_128": 223503,
+          "extname_super": ""
+        },
+        "base": {
+          "is_publish": 1,
+          "album_id": 960399,
+          "author_name": "周杰伦",
+          "audio_id": 332453,
+          "audio_name": "稻香",
+          "album_audio_id": 32042828
+        },
+        "album_info": {
+          "album_name": "魔杰座"
+        },
+        "extra": {
+          "remark": ""
+        },
+        "deprecated": {
+          "cpy_grade": 5,
+          "video_hash": "FA30DAD34632AAFF8AC33BCF24ACC241",
+          "old_cpy": 0,
+          "pkg_price": 1,
+          "cid": 2556475,
+          "price": 200,
+          "display_rate": 1,
+          "hash_multitrack": "F7CD60A7FBDD7CB8E0A6AAEE9BBF1123",
+          "pay_type": 3,
+          "pay_block_tpl": 1,
+          "display": 32,
+          "type": "audio"
+        },
+        "authors": [
+          {
+            "author_name": "周杰伦",
+            "author_id": 3520
+          }
+        ]
+      }
+    ]
+  },
+  "extra": {
+    "disc_cnt": 1
+  },
+  "status": 1,
+  "errmsg": ""
+}

@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +37,9 @@ import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumId
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumSongMember
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate
+import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadBatchResult
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun LiteAlbumDetailDestination(
@@ -44,6 +48,7 @@ internal fun LiteAlbumDetailDestination(
     playerState: PlayerUiState,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
+    onDownloadsAdmitted: suspend (Collection<LiteAlbumDownloadCandidate>) -> LiteAlbumDownloadBatchResult,
     modifier: Modifier = Modifier,
     stateOwner: LiteAlbumStateOwner = viewModel(),
 ) {
@@ -64,6 +69,7 @@ internal fun LiteAlbumDetailDestination(
             playerState = playerState,
             onPlayQueueEntries = onPlayQueueEntries,
             onPlayPause = onPlayPause,
+            onDownloadsAdmitted = onDownloadsAdmitted,
         )
 
         is LiteAlbumState.DetailOnly -> LiteAlbumReadOnlyPresentation(
@@ -75,6 +81,7 @@ internal fun LiteAlbumDetailDestination(
             playerState = playerState,
             onPlayQueueEntries = onPlayQueueEntries,
             onPlayPause = onPlayPause,
+            onDownloadsAdmitted = onDownloadsAdmitted,
         )
 
         is LiteAlbumState.Unavailable -> LiteAlbumStatus(
@@ -105,6 +112,7 @@ private fun LiteAlbumReadOnlyPresentation(
     playerState: PlayerUiState,
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
+    onDownloadsAdmitted: suspend (Collection<LiteAlbumDownloadCandidate>) -> LiteAlbumDownloadBatchResult,
 ) {
     val queue = remember(detail, members) { liteAlbumPlaybackQueue(detail, members) }
     val playAt: (Int) -> Unit = { index ->
@@ -114,6 +122,21 @@ private fun LiteAlbumReadOnlyPresentation(
         }
     }
     var notice by remember(detail.albumId) { mutableStateOf<String?>(null) }
+    val downloadCandidates = remember(detail, members) { members.mapNotNull { liteAlbumDownloadCandidate(detail, it) } }
+    var downloadSelection by remember(detail.albumId) { mutableStateOf<List<LiteAlbumDownloadCandidate>?>(null) }
+    val scope = rememberCoroutineScope()
+    downloadSelection?.let { selected ->
+        LiteAlbumDownloadConfirmation(selected, onConfirm = { confirmed ->
+            downloadSelection = null
+            scope.launch {
+                val result = onDownloadsAdmitted(confirmed)
+                notice = "已加入下载 ${result.managed.newlyAdmittedCount} 首；已有 ${result.managed.alreadyDownloadedCount + result.managed.alreadyManagedCount} 首" +
+                    "；需 VIP ${result.vipRequiredCount} 首；需登录 ${result.authRequiredCount} 首" +
+                    "；不可用 ${result.unavailableCount} 首；失败 ${result.managed.admissionFailedCount} 首" +
+                    "；未就绪 ${result.managed.notReadyCount} 首"
+            }
+        }, onDismiss = { downloadSelection = null })
+    }
     val title = detail.name?.takeIf(String::isNotBlank) ?: "专辑"
     val artist = buildList {
         detail.authorName?.takeIf(String::isNotBlank)?.let(::add)
@@ -137,7 +160,8 @@ private fun LiteAlbumReadOnlyPresentation(
         metadata = metadata,
         artworkUrl = artworkUrl,
         onBack = onBack,
-        headerActions = liteAlbumHeaderActions(onShare = { notice = "分享面板准备就绪" }, onPlayAll = if (queue.isNotEmpty()) ({ playAt(0) }) else null),
+        headerActions = liteAlbumHeaderActions(onShare = { notice = "分享面板准备就绪" }, onPlayAll = if (queue.isNotEmpty()) ({ playAt(0) }) else null,
+            onDownload = if (downloadCandidates.isNotEmpty()) ({ downloadSelection = downloadCandidates }) else null),
         headerNotice = notice,
         songCount = members.size,
         songListAvailable = songListAvailable,
@@ -155,7 +179,9 @@ private fun LiteAlbumReadOnlyPresentation(
                             isCurrentSong = playerState.currentOccurrence?.sourceContext == queue.getOrNull(index)?.sourceContext,
                             isPlaying = playerState.isPlaying && playerState.currentOccurrence?.sourceContext == queue.getOrNull(index)?.sourceContext,
                             onRowPlayback = { playAt(index) },
-                            onOverflow = null,
+                            onOverflow = liteAlbumDownloadCandidate(detail, member)?.let { candidate ->
+                                { downloadSelection = listOf(candidate) }
+                            },
                             playbackEnabled = index in queue.indices,
                             dimTitleWhenPlaybackUnavailable = false,
                             artwork = {
@@ -182,10 +208,10 @@ private fun LiteAlbumReadOnlyPresentation(
     )
 }
 
-internal fun liteAlbumHeaderActions(onPlayAll: (() -> Unit)? = null, onShare: () -> Unit): List<SharedAlbumAction> =
+internal fun liteAlbumHeaderActions(onPlayAll: (() -> Unit)? = null, onDownload: (() -> Unit)? = null, onShare: () -> Unit): List<SharedAlbumAction> =
     listOf(
         SharedAlbumAction("播放全部", LibraryIconGraphic.Play, onClick = onPlayAll, emphasized = true),
-        SharedAlbumAction("下载", LibraryIconGraphic.Download, onClick = null),
+        SharedAlbumAction("下载", LibraryIconGraphic.Download, onClick = onDownload),
         SharedAlbumAction("分享", LibraryIconGraphic.Share, onClick = onShare),
         SharedAlbumAction("收藏", LibraryIconGraphic.EmptyCollection, onClick = null),
     )

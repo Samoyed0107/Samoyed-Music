@@ -52,7 +52,7 @@ class LiteAudioDownloadContractTest {
         val result = evaluateLiteStandardDownloadEligibility(
             songs = listOf(free, vip, missing, mismatched, failed, free),
             repository = DownloadQualityCapabilityRepository { query ->
-                when (query.songRef.nativeId) {
+                when (requireNotNull(query.songRef).nativeId) {
                     "free" -> DownloadCapabilityResult.Success(
                         listOf(
                             DownloadQualityCapability(AudioQuality.Standard, free.hash!!, DownloadAccess.Free),

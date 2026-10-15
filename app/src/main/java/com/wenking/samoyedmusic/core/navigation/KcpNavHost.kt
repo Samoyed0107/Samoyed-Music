@@ -1503,6 +1503,7 @@ fun KcpNavHost(
             when (val source = resolveAlbumDetailRouteSource(albumId)) {
                 is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
                     albumId = source.albumId,
+                    onDownloadsAdmitted = downloadLibrary::admitLiteAlbumDownloads,
                     playerState = playerState,
                     onPlayQueueEntries = onPlayerPlayQueueEntries,
                     onPlayPause = onPlayerPlayPause,

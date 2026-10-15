@@ -30,7 +30,7 @@ class ManagedDownloadLocalUnionTest {
 
         assertTrue(membership is LocalLibraryMembership.ManagedDownload)
         assertEquals(completed.managedDownloadId, (membership as LocalLibraryMembership.ManagedDownload).managedDownloadId)
-        assertEquals(completed.songRef.canonicalId(), track.song.id)
+        assertEquals(requireNotNull(completed.songRef).canonicalId(), track.song.id)
         assertEquals(completed.requestIdentity.providerContentKey, track.song.hash)
         assertEquals(AudioQuality.SuperQuality, track.quality)
         assertEquals(MediaStoreAssetKey("external_primary", 91L), track.mediaStoreAssetKey)

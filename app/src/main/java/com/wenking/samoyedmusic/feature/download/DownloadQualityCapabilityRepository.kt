@@ -8,14 +8,17 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 
 /** Canonical Song identity and the stable provider content hash used by Download privilege. */
 data class DownloadCapabilityQuery(
-    val songRef: RemoteCatalogRef,
+    val songRef: RemoteCatalogRef?,
     private val contentHash: String,
+    val nativeAlbum: ProviderNativeAlbumDownloadIdentity? = null,
 ) {
     val providerContentHash: String = contentHash.trim().lowercase()
 
     init {
-        require(songRef.provider == RemoteCatalogProvider.Kugou && songRef.entityKind == RemoteCatalogEntityKind.Song)
+        require((songRef != null) xor (nativeAlbum != null))
+        require(songRef == null || (songRef.provider == RemoteCatalogProvider.Kugou && songRef.entityKind == RemoteCatalogEntityKind.Song))
         require(providerContentHash.isNotEmpty())
+        require(nativeAlbum == null || providerContentHash.matches(Regex("[0-9a-f]{32}")))
     }
 
     companion object {

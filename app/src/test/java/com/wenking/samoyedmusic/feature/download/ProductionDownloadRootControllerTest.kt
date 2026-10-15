@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.feature.localmusic.managedBatchDownloadConfirmat
 import com.wenking.samoyedmusic.feature.localmusic.downloadSongsPresentation
 import com.wenking.samoyedmusic.feature.localmusic.derivedLocalTracks
 import com.wenking.samoyedmusic.feature.localmusic.managedDownloadActiveRowPresentation
+import com.wenking.samoyedmusic.feature.localmusic.asPlaybackQueueEntry
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
@@ -37,6 +38,77 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProductionDownloadRootControllerTest {
+    private fun nativeRequest() = DownloadRequestIdentity(null, AudioQuality.Standard, HASH,
+        ProviderNativeAlbumDownloadIdentity(41, 52, 63))
+
+    @Test fun nativeRepeatedAdmissionSharesOneTaskAndEqualSearchLocatorStaysIndependent() = runBlocking {
+        val repository = AtomicFileManagedDownloadRepository(MemoryStateFile())
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        val release = CompletableDeferred<Unit>()
+        val executor = FakeAttemptExecutor(block = { release.await(); DownloadTransferAttemptResult.SourceFailure(DownloadSourceFailure.SourceMissing) })
+        val coordinator = ManagedDownloadCoordinator(repository, NoOpMediaStoreGateway())
+        val controller = controller(repository, executor, scope, admitTransfer = coordinator::admitTransfer)
+        controller.recoverStartup()
+        val native = nativeRequest()
+        assertEquals(ManagedDownloadAdmissionOutcome.Admitted, controller.admitNativeAndAwait(native, presentation()))
+        assertEquals(ManagedDownloadAdmissionOutcome.AlreadyManaged, controller.admitNativeAndAwait(native, presentation()))
+        val changedHash = DownloadRequestIdentity(null, AudioQuality.Standard, "f".repeat(32), native.nativeAlbum)
+        assertEquals(ManagedDownloadAdmissionOutcome.AlreadyManaged, controller.admitNativeAndAwait(changedHash, presentation()))
+        assertEquals(ManagedDownloadAdmissionOutcome.Admitted, controller.admitAndAwait(songFor("52"), AudioQuality.Standard))
+        assertEquals(2, controller.activeJobCount)
+        assertEquals(2, repository.listAttempts().size)
+        assertEquals(2, executor.executeCount)
+        assertTrue(activeManagedDownloads(controller.state).any { it.songId == native.sourceKey })
+        scope.cancel()
+    }
+
+    @Test fun nativePausedRestartResumesSameIdentityAndCheckpoint() = runBlocking {
+        val request = nativeRequest()
+        val paused = pausedAttempt().let { it.copy(managedDownloadId = request.stableId, requestIdentity = request,
+            partialDescriptor = it.partialDescriptor!!.copy(requestIdentity = request)) }
+        val repository = repositoryWith(paused)
+        val executor = FakeAttemptExecutor()
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        val controller = controller(repository, executor, scope)
+        controller.recoverStartup()
+        assertEquals(0, executor.executeCount)
+        assertTrue(controller.state.songStates[request.sourceKey] is ProductionDownloadState.Paused)
+        assertTrue(controller.resume(request.stableId))
+        assertEquals(request, executor.lastRequest)
+        assertEquals(paused.partialDescriptor, executor.lastRecordedPartial)
+        scope.cancel()
+    }
+
+    @Test fun nativeTransferPublishesToSharedMediaStoreLocalPlaybackAndDeletion() = runBlocking {
+        val request = nativeRequest()
+        val repository = AtomicFileManagedDownloadRepository(MemoryStateFile())
+        val executor = ControlledProgressAttemptExecutor()
+        val gateway = SuccessfulMediaStoreGateway()
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        val controller = controller(repository, executor, scope, gateway)
+        controller.recoverStartup()
+        assertEquals(ManagedDownloadAdmissionOutcome.Admitted, controller.admitNativeAndAwait(request, presentation()))
+        executor.started.await()
+        val canonicalState = transferState(songFor("52"), 8L, 8L, DownloadTransferPhase.BytesComplete)
+        val nativeState = canonicalState.copy(requestIdentity = request, partial = canonicalState.partial!!.copy(requestIdentity = request))
+        executor.emitProgress(nativeState)
+        executor.complete(DownloadTransferAttemptResult.Transfer(DownloadTransferResult.BytesComplete(nativeState)))
+        val completed = repository.getCompleted(request.stableId)!!
+        assertTrue(completed.songRef == null)
+        assertEquals(request, completed.requestIdentity)
+        assertTrue(activeManagedDownloads(controller.state).isEmpty())
+        val track = completedDownloadLocalTrack(completed) { key -> "content://media/${key.volumeName}/audio/media/${key.mediaStoreId}" }!!
+        val entry = track.asPlaybackQueueEntry()
+        assertEquals(PlaybackQueueSource.ManagedDownload, entry.source)
+        assertTrue(entry.sourceContext is PlaybackSourceContext.LocalMediaLocation)
+        assertEquals(request.sourceKey, entry.song!!.id)
+        assertTrue(controller.prepareLocalPlayback(listOf(entry), 0) is ManagedLocalPlaybackPreparation.Ready)
+        assertEquals(ManagedDownloadAdmissionOutcome.AlreadyDownloaded, controller.admitNativeAndAwait(request, presentation()))
+        assertEquals(ManagedDownloadDeleteResult.Deleted, controller.deleteAndAwait(request.stableId))
+        assertTrue(repository.listCompleted().isEmpty())
+        scope.cancel()
+    }
+
     @Test
     fun batchPlanClassifiesDurableAndRuntimeTruthWithoutTreatingEveryManagedSongAsDownloaded() {
         val transferring = songFor("transferring")
@@ -604,7 +676,7 @@ class ProductionDownloadRootControllerTest {
             executor = FakeAttemptExecutor(),
             scope = scope,
             admitTransfer = { request, presentation, partial, now ->
-                when (request.songRef.nativeId) {
+                when (requireNotNull(request.songRef).nativeId) {
                     "admitted" -> ManagedDownloadAdmission.Admitted(
                         attemptFor(request, presentation, partial, now).also(repository::putAttempt),
                     )

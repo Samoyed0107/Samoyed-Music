@@ -34,8 +34,8 @@ internal class KugouDownloadSourceRepository(
     private val authenticatedSourceDataSource: KugouAuthenticatedDownloadSourceDataSource? = null,
 ) : DownloadSourceRepository {
     override suspend fun resolve(request: DownloadRequestIdentity): DownloadSourceResult {
-        if (request.songRef.provider != RemoteCatalogProvider.Kugou ||
-            request.songRef.entityKind != RemoteCatalogEntityKind.Song
+        if (request.nativeAlbum == null && (request.songRef?.provider != RemoteCatalogProvider.Kugou ||
+            request.songRef.entityKind != RemoteCatalogEntityKind.Song)
         ) {
             return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Unsupported remote catalog identity."),
@@ -49,6 +49,17 @@ internal class KugouDownloadSourceRepository(
         }
         val requestedCapability = privilege.capabilities[request.requestedQuality]
         val requestedAccess = requestedCapability?.access
+        if (request.nativeAlbum != null) {
+            if (requestedCapability == null || request.requestedQuality != AudioQuality.Standard ||
+                !requestedCapability.providerRenditionHash.equals(contentKey, ignoreCase = true)
+            ) return DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource("Album Standard rendition is not verified by Download privilege."),
+            )
+            // Standard authenticated authority is not established for Known(LITE) Album members.
+            if (requestedAccess != DownloadAccess.Free) return DownloadSourceResult.Failure(
+                DownloadSourceFailure.AccessRestricted(requireNotNull(requestedAccess)),
+            )
+        }
         val useAuthenticatedSource = requestedAccess == DownloadAccess.VipRequired ||
             requestedAccess == DownloadAccess.AuthRequired
         if (requestedAccess is DownloadAccess.Unavailable || requestedAccess == DownloadAccess.Unresolved) {
@@ -60,7 +71,7 @@ internal class KugouDownloadSourceRepository(
                 ?: return DownloadSourceResult.Failure(
                     DownloadSourceFailure.AccessRestricted(requireNotNull(requestedAccess)),
                 )
-            when (val result = authenticated.fetch(request.songRef.nativeId, contentKey, request.requestedQuality)) {
+            when (val result = authenticated.fetch(requireNotNull(request.songRef).nativeId, contentKey, request.requestedQuality)) {
                 is KugouAuthenticatedTrackerDataResult.Failure ->
                     return DownloadSourceResult.Failure(result.failure.toDownloadFailure())
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
@@ -82,6 +93,9 @@ internal class KugouDownloadSourceRepository(
             ?: return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Provider Download rendition hash is missing or malformed."),
             )
+        if (request.nativeAlbum != null && renditionHash != contentKey) return DownloadSourceResult.Failure(
+            DownloadSourceFailure.InvalidSource("Album source changed the verified Standard rendition."),
+        )
         val extension = source.extName?.trim()?.lowercase()?.removePrefix(".")?.takeIf(String::isNotEmpty)
             ?: return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Provider Download extension is missing."),

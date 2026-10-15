@@ -118,20 +118,21 @@ class LiteAlbumDetailIntegrationTest {
     }
 
     @Test
-    fun litePresentationExposesNoPlaybackQueueDownloadOrStandardFallbackActions() {
+    fun litePresentationUsesSharedPlaybackAndNativeDownloadsWithoutStandardFallbackActions() {
         val presentation = File(
             "src/main/java/com/wenking/samoyedmusic/feature/entitydetail/LiteAlbumDetailDestination.kt",
         ).readText()
         listOf(
-            "onPlayQueue", "onEnqueueNext", "onSongActionRequest", "onAddToPlaylist",
+            "onEnqueueNext", "onSongActionRequest", "onAddToPlaylist",
             "PlaybackService", "Media3", "Standard fallback",
         ).forEach { forbidden ->
-            assertFalse("Lite Album presentation must remain read-only: $forbidden", presentation.contains(forbidden))
+            assertFalse("Lite Album must preserve native action boundaries: $forbidden", presentation.contains(forbidden))
         }
         assertTrue(presentation.contains("member.nativeAudioId"))
         assertTrue(presentation.contains("member.nativeAlbumAudioId"))
-        assertTrue(presentation.contains("playAllEnabled = false"))
-        assertTrue(presentation.contains("playbackEnabled = false"))
+        assertTrue(presentation.contains("playAllEnabled = queue.isNotEmpty()"))
+        assertTrue(presentation.contains("playbackEnabled = index in queue.indices"))
+        assertTrue(presentation.contains("liteAlbumDownloadCandidate(detail, member)"))
         assertTrue(presentation.contains("dimTitleWhenPlaybackUnavailable = false"))
 
         val navHost = File(
@@ -143,14 +144,15 @@ class LiteAlbumDetailIntegrationTest {
         val liteBranch = navHost.substring(liteStart, standardStart)
         assertTrue(liteBranch.contains("albumId = source.albumId"))
         listOf(
-            "playerState",
-            "onPlayerPlayQueue",
+            "onPlayQueue =",
             "onPlayerQueueNext",
             "resolvedSongActionRequest",
             "onAddToPlaylist",
         ).forEach { forbidden ->
             assertFalse("Lite route must not dispatch Standard playback/action dependency: $forbidden", liteBranch.contains(forbidden))
         }
+        assertTrue(liteBranch.contains("onPlayQueueEntries = onPlayerPlayQueueEntries"))
+        assertTrue(liteBranch.contains("onDownloadsAdmitted = downloadLibrary::admitLiteAlbumDownloads"))
     }
 
     private fun CoroutineScope.owner(repository: LiteAlbumRepository) =

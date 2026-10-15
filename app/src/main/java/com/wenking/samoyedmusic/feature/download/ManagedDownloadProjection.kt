@@ -22,7 +22,7 @@ fun completedDownloadLocalTrack(
     val presentation = completed.presentation
     val canRead = completed.availability == ManagedDownloadAvailability.Available
     val song = Song(
-        id = completed.songRef.canonicalId(),
+        id = completed.requestIdentity.sourceKey,
         hash = completed.requestIdentity.providerContentKey,
         title = presentation.title,
         artist = presentation.artist,

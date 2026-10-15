@@ -4,6 +4,19 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+
+/** Album membership/source locator, deliberately independent of canonical MixSongID. */
+data class ProviderNativeAlbumDownloadIdentity(
+    val albumId: Long,
+    val albumAudioId: Long,
+    val audioId: Long,
+) {
+    val provenance: KugouBackendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE)
+    init { require(albumId > 0 && albumAudioId > 0 && audioId > 0) }
+    val stableKey: String get() = "lite-album:$albumId:$albumAudioId:$audioId"
+}
 
 /** Download capability is intentionally independent from PlaybackAccess. */
 sealed interface DownloadAccess {
@@ -28,16 +41,20 @@ data class DownloadQualityCapability(
 
 /** Stable request identity. Ephemeral source URLs never participate in this identity. */
 class DownloadRequestIdentity(
-    val songRef: RemoteCatalogRef,
+    val songRef: RemoteCatalogRef?,
     val requestedQuality: AudioQuality,
     providerContentKey: String,
+    val nativeAlbum: ProviderNativeAlbumDownloadIdentity? = null,
 ) {
     val providerContentKey: String = providerContentKey.trim().lowercase()
 
     init {
-        require(songRef.entityKind == RemoteCatalogEntityKind.Song) {
-            "A Download request requires a canonical Song reference."
+        require((songRef != null) xor (nativeAlbum != null)) {
+            "A Download request requires exactly one canonical or provider-native source identity."
         }
+        require(songRef == null || songRef.entityKind == RemoteCatalogEntityKind.Song)
+        require(nativeAlbum == null || (requestedQuality == AudioQuality.Standard &&
+            this.providerContentKey.matches(Regex("[0-9a-f]{32}"))))
         require(requestedQuality.isProviderRequestable) {
             "A Download request requires a provider-requestable quality."
         }
@@ -46,25 +63,28 @@ class DownloadRequestIdentity(
         }
     }
 
+    val sourceKey: String get() = songRef?.canonicalId() ?: requireNotNull(nativeAlbum).stableKey
+
     val stableId: String
-        get() = "${songRef.canonicalId()}|${requestedQuality.name}|$providerContentKey"
+        get() = "$sourceKey|${requestedQuality.name}|$providerContentKey"
 
     override fun equals(other: Any?): Boolean =
         this === other ||
             other is DownloadRequestIdentity &&
             songRef == other.songRef &&
+            nativeAlbum == other.nativeAlbum &&
             requestedQuality == other.requestedQuality &&
             providerContentKey == other.providerContentKey
 
     override fun hashCode(): Int {
-        var result = songRef.hashCode()
+        var result = songRef?.hashCode() ?: requireNotNull(nativeAlbum).hashCode()
         result = 31 * result + requestedQuality.hashCode()
         result = 31 * result + providerContentKey.hashCode()
         return result
     }
 
     override fun toString(): String =
-        "DownloadRequestIdentity(songRef=$songRef, requestedQuality=$requestedQuality, providerContentKey=$providerContentKey)"
+        "DownloadRequestIdentity(songRef=$songRef, nativeAlbum=$nativeAlbum, requestedQuality=$requestedQuality, providerContentKey=$providerContentKey)"
 }
 
 enum class DownloadContainerFamily {

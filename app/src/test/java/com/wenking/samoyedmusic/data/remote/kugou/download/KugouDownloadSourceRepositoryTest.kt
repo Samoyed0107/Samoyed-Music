@@ -22,6 +22,59 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouDownloadSourceRepositoryTest {
+    private fun nativeRequest() = DownloadRequestIdentity(null, AudioQuality.Standard, BASE_HASH,
+        com.wenking.samoyedmusic.feature.download.ProviderNativeAlbumDownloadIdentity(41, 52, 63))
+
+    @Test fun nativeFreeStandardUsesAnonymousHashAndRetainsNativeRequest() = runBlocking {
+        var anonymousCalls = 0
+        val request = nativeRequest()
+        val repository = KugouDownloadSourceRepository(
+            privilegeDataSource = KugouDownloadPrivilegeDataSource { hash ->
+                assertEquals(BASE_HASH, hash)
+                RemoteDataResult.Success(privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)))
+            },
+            sourceDataSource = KugouDownloadSourceDataSource { hash, quality ->
+                anonymousCalls++
+                assertEquals(BASE_HASH, hash)
+                assertEquals(AudioQuality.Standard, quality)
+                RemoteDataResult.Success(sourceEvidence())
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _, _ -> error("No Standard auth borrowing") },
+        )
+        val result = repository.resolve(request) as DownloadSourceResult.Success
+        assertEquals(1, anonymousCalls)
+        assertEquals(request, result.descriptor.requestIdentity)
+        assertEquals(BASE_HASH, result.descriptor.providerRenditionHash)
+    }
+
+    @Test fun nativeVipAuthUnavailableAndUnresolvedNeverDispatchEitherSource() = runBlocking {
+        listOf(DownloadAccess.VipRequired, DownloadAccess.AuthRequired, DownloadAccess.Unavailable(), DownloadAccess.Unresolved).forEach { access ->
+            val repository = KugouDownloadSourceRepository(
+                privilegeDataSource = KugouDownloadPrivilegeDataSource {
+                    RemoteDataResult.Success(privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, access)))
+                },
+                sourceDataSource = KugouDownloadSourceDataSource { _, _ -> error("Restricted native anonymous source") },
+                authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _, _ -> error("Native cannot borrow Standard auth") },
+            )
+            assertEquals(DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(access)), repository.resolve(nativeRequest()))
+        }
+    }
+
+    @Test fun nativeRequiresExactStandardPrivilegeBeforeSourceAndRejectsChangedResolvedHash() = runBlocking {
+        listOf(privilegeEvidence(), privilegeEvidence(capability(AudioQuality.Standard, HIGH_HASH, DownloadAccess.Free))).forEach { privilege ->
+            val repository = KugouDownloadSourceRepository(
+                privilegeDataSource = KugouDownloadPrivilegeDataSource { RemoteDataResult.Success(privilege) },
+                sourceDataSource = KugouDownloadSourceDataSource { _, _ -> error("Unverified hash must not dispatch") },
+            )
+            assertTrue((repository.resolve(nativeRequest()) as DownloadSourceResult.Failure).failure is DownloadSourceFailure.InvalidSource)
+        }
+        val changed = repository(
+            privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free), capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.Free)),
+            sourceEvidence(hash = HIGH_HASH, bitrate = 320_000),
+        ).resolve(nativeRequest()) as DownloadSourceResult.Failure
+        assertTrue(changed.failure is DownloadSourceFailure.InvalidSource)
+    }
+
     @Test
     fun hiResRequest_canTruthfullyResolveToStandardMp3Fallback() = runBlocking {
         val request = request(AudioQuality.HiRes)
@@ -149,7 +202,7 @@ class KugouDownloadSourceRepositoryTest {
                 error("Restricted Download must not use anonymous source.")
             },
             authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { albumAudioId, _, _ ->
-                assertEquals(restrictedRequest.songRef.nativeId, albumAudioId)
+                assertEquals(requireNotNull(restrictedRequest.songRef).nativeId, albumAudioId)
                 authenticatedCalls += 1
                 KugouAuthenticatedTrackerDataResult.Success(
                     sourceEvidence(hash = HIGH_HASH, bitrate = 320_000, q = "320"),
@@ -329,7 +382,7 @@ class KugouDownloadSourceRepositoryTest {
         val second = request(AudioQuality.HighQuality)
 
         assertEquals(first.stableId, second.stableId)
-        assertTrue(first.stableId.contains(first.songRef.canonicalId()))
+        assertTrue(first.stableId.contains(requireNotNull(first.songRef).canonicalId()))
         assertTrue(first.stableId.contains(BASE_HASH))
         assertFalse(first.stableId.contains("http"))
     }

@@ -147,7 +147,7 @@ data class ManagedDownloadAttempt(
         }
     }
 
-    val songRef: RemoteCatalogRef get() = requestIdentity.songRef
+    val songRef: RemoteCatalogRef? get() = requestIdentity.songRef
     val completedVisible: Boolean get() = false
 }
 
@@ -160,7 +160,7 @@ enum class ManagedDownloadAvailability {
 data class CompletedDownload(
     val managedDownloadId: String,
     val requestIdentity: DownloadRequestIdentity,
-    val songRef: RemoteCatalogRef,
+    val songRef: RemoteCatalogRef?,
     val requestedQuality: AudioQuality,
     val resolvedQuality: AudioQuality,
     val providerRenditionHash: String,

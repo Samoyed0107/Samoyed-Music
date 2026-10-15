@@ -160,7 +160,7 @@ internal class ProductionDownloadRootController(
         if (!state.initialized) return false
         val request = downloadRequestFor(song, quality) ?: return false
         markStarting(request)
-        scope.launch { admitPreparedAndAwait(song, request) }
+        scope.launch { admitPreparedAndAwait(song.presentation(), request) }
         return true
     }
 
@@ -168,7 +168,7 @@ internal class ProductionDownloadRootController(
         if (!state.initialized) return ManagedDownloadAdmissionOutcome.NotReady
         val request = downloadRequestFor(song, quality) ?: return ManagedDownloadAdmissionOutcome.NotRequestable
         markStarting(request)
-        return admitPreparedAndAwait(song, request)
+        return admitPreparedAndAwait(song.presentation(), request)
     }
 
     suspend fun admitDownloads(
@@ -266,13 +266,23 @@ internal class ProductionDownloadRootController(
         scope.launch { recoverStartup() }
     }
 
+    suspend fun admitNativeAndAwait(
+        request: DownloadRequestIdentity,
+        presentation: ManagedDownloadPresentationMetadata,
+    ): ManagedDownloadAdmissionOutcome {
+        if (request.nativeAlbum == null) return ManagedDownloadAdmissionOutcome.NotRequestable
+        if (!state.initialized) return ManagedDownloadAdmissionOutcome.NotReady
+        markStarting(request)
+        return admitPreparedAndAwait(presentation, request)
+    }
+
     private fun markStarting(request: DownloadRequestIdentity) {
         transientStates[request.stableId] = ProductionDownloadState.Starting
         refresh(initialized = state.initialized)
     }
 
     private suspend fun admitPreparedAndAwait(
-        song: Song,
+        presentation: ManagedDownloadPresentationMetadata,
         request: DownloadRequestIdentity,
     ): ManagedDownloadAdmissionOutcome {
         if (!state.initialized) {
@@ -282,7 +292,7 @@ internal class ProductionDownloadRootController(
         }
         val outcome = try {
             val partialFile = partialFileFor(request)
-            when (val admission = admitTransfer(request, song.presentation(), partialFile, now())) {
+            when (val admission = admitTransfer(request, presentation, partialFile, now())) {
                 is ManagedDownloadAdmission.Admitted -> {
                     launchAttempt(admission.attempt.managedDownloadId, explicit = false)
                     ManagedDownloadAdmissionOutcome.Admitted
@@ -406,14 +416,14 @@ internal class ProductionDownloadRootController(
         val durable = coordinator.loadState()
         val projected = linkedMapOf<String, ProductionDownloadState>()
         durable.completedById.values.forEach { completed ->
-            projected[completed.songRef.canonicalId()] = when (completed.availability) {
+            projected[completed.requestIdentity.sourceKey] = when (completed.availability) {
                 ManagedDownloadAvailability.Available -> ProductionDownloadState.Completed(completed)
                 ManagedDownloadAvailability.Unverified -> ProductionDownloadState.Unverified(completed)
                 ManagedDownloadAvailability.Missing -> ProductionDownloadState.Missing(completed)
             }
         }
         durable.activeAttemptsById.values.forEach { attempt ->
-            projected[attempt.songRef.canonicalId()] = transientStates[attempt.managedDownloadId]
+            projected[attempt.requestIdentity.sourceKey] = transientStates[attempt.managedDownloadId]
                 ?: when (attempt.phase) {
                     ManagedDownloadAttemptPhase.TransferInProgress -> ProductionDownloadState.Transferring(attempt.progressFraction())
                     ManagedDownloadAttemptPhase.Paused -> ProductionDownloadState.Paused(attempt.progressFraction())
@@ -426,9 +436,9 @@ internal class ProductionDownloadRootController(
                 }
         }
         transientStates.forEach { (managedDownloadId, transient) ->
-            val songRef = durable.activeAttemptsById[managedDownloadId]?.songRef
-                ?: durable.completedById[managedDownloadId]?.songRef
-            songRef?.canonicalId()?.let { projected[it] = transient }
+            val songRef = durable.activeAttemptsById[managedDownloadId]?.requestIdentity?.sourceKey
+                ?: durable.completedById[managedDownloadId]?.requestIdentity?.sourceKey
+            songRef?.let { projected[it] = transient }
         }
         state = ProductionDownloadRootState(durable, projected, initialized)
         onStateChanged(state)

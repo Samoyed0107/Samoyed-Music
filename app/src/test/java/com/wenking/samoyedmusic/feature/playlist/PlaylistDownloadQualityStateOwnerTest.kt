@@ -54,7 +54,7 @@ class PlaylistDownloadQualityStateOwnerTest {
         val first = song("one", AudioQuality.Unknown)
         val second = song("two", AudioQuality.SuperQuality)
         val owner = PlaylistDownloadQualityStateOwner(DownloadQualityCapabilityRepository { query ->
-            DownloadCapabilityResult.Success(if (query.songRef.nativeId == "one") {
+            DownloadCapabilityResult.Success(if (requireNotNull(query.songRef).nativeId == "one") {
                 listOf(capability(AudioQuality.Standard), capability(AudioQuality.HighQuality),
                     capability(AudioQuality.SuperQuality, DownloadAccess.VipRequired))
             } else {
@@ -73,7 +73,7 @@ class PlaylistDownloadQualityStateOwnerTest {
     @Test fun restrictedOrMissingTierNeverBecomesCommonOption() = runBlocking {
         val songs = listOf(song("one", AudioQuality.SuperQuality), song("two", AudioQuality.SuperQuality))
         val owner = PlaylistDownloadQualityStateOwner(DownloadQualityCapabilityRepository { query ->
-            DownloadCapabilityResult.Success(if (query.songRef.nativeId == "one") {
+            DownloadCapabilityResult.Success(if (requireNotNull(query.songRef).nativeId == "one") {
                 listOf(capability(AudioQuality.Standard), capability(AudioQuality.HighQuality, DownloadAccess.Unavailable()),
                     capability(AudioQuality.SuperQuality, DownloadAccess.Unresolved),
                     capability(AudioQuality.HiRes, DownloadAccess.AuthRequired))
@@ -106,7 +106,7 @@ class PlaylistDownloadQualityStateOwnerTest {
         val invalid = song("two", AudioQuality.Unknown).copy(hash = null)
         val queried = mutableListOf<String>()
         val owner = PlaylistDownloadQualityStateOwner(DownloadQualityCapabilityRepository { query ->
-            queried += query.songRef.nativeId
+            queried += requireNotNull(query.songRef).nativeId
             DownloadCapabilityResult.Success(listOf(capability(AudioQuality.Standard)))
         })
         owner.load(request(valid, invalid), listOf(valid, invalid))
@@ -119,7 +119,7 @@ class PlaylistDownloadQualityStateOwnerTest {
         val second = song("two", AudioQuality.Unknown)
         val oldResult = CompletableDeferred<DownloadCapabilityResult>()
         val owner = PlaylistDownloadQualityStateOwner(DownloadQualityCapabilityRepository { query ->
-            if (query.songRef.nativeId == "one") oldResult.await()
+            if (requireNotNull(query.songRef).nativeId == "one") oldResult.await()
             else DownloadCapabilityResult.Success(listOf(capability(AudioQuality.HighQuality)))
         })
         val old = launch(start = CoroutineStart.UNDISPATCHED) { owner.load(request(first), listOf(first)) }
