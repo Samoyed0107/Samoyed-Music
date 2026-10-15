@@ -283,7 +283,7 @@ internal class LiteVideoRealPrivilegeResponseParser {
             stage = LiteVideoPrivilegeParseStage.RELATE_GOODS_FIELD
             val relateGoods = row.strictArray("relate_goods") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             stage = LiteVideoPrivilegeParseStage.TRANS_PARAM_FIELD
-            val transParam = row.strictObject("trans_param") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val transParam = row.get("trans_param")?.takeIf { it.isJsonObject }?.asJsonObject
             stage = LiteVideoPrivilegeParseStage.INFO_FIELD
             val info = row.strictObject("info") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
 
@@ -312,7 +312,7 @@ internal class LiteVideoRealPrivilegeResponseParser {
             stage = LiteVideoPrivilegeParseStage.PRICES_FIELD
             val pricesRgl = prices.optionalNonNegativeLong("rgl")
             stage = LiteVideoPrivilegeParseStage.TRANS_PARAM_FIELD
-            val prohibit = transParam.optionalStrictInt("prohibit_play_stopscreen")
+            val prohibit = transParam?.get("prohibit_play_stopscreen")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toIntOrNull()
             stage = LiteVideoPrivilegeParseStage.INFO_FIELD
             val fileSize = info.optionalPositiveLong("filesize")
             val bitrate = info.optionalPositiveLong("bitrate")
@@ -330,7 +330,7 @@ internal class LiteVideoRealPrivilegeResponseParser {
                     pricesRawJson = prices.toString(),
                     pricesRgl = pricesRgl,
                     relateGoodsRawJson = relateGoods.toString(),
-                    transParamRawJson = transParam.toString(),
+                    transParamRawJson = transParam?.toString() ?: "null",
                     prohibitPlayStopscreen = prohibit,
                     infoRawJson = info.toString(),
                     infoFileSizeBytes = fileSize,

@@ -29,7 +29,6 @@ internal class LiteVideoPrivilegeParseStageTest {
             "id" to LiteVideoPrivilegeParseStage.ID_FIELD,
             "prices" to LiteVideoPrivilegeParseStage.PRICES_FIELD,
             "relate_goods" to LiteVideoPrivilegeParseStage.RELATE_GOODS_FIELD,
-            "trans_param" to LiteVideoPrivilegeParseStage.TRANS_PARAM_FIELD,
             "info" to LiteVideoPrivilegeParseStage.INFO_FIELD,
             "status" to LiteVideoPrivilegeParseStage.RESOURCE_STATUS_FIELD,
             "privilege" to LiteVideoPrivilegeParseStage.PRIVILEGE_FIELD,
@@ -49,6 +48,25 @@ internal class LiteVideoPrivilegeParseStageTest {
         }
     }
 
+    @Test fun ancillaryTransParamShapesPreserveForegroundPrivilege() {
+        val root = JsonParser.parseString(good).asJsonObject
+        val absent = root.deepCopy().apply { getAsJsonArray("data")[0].asJsonObject.remove("trans_param") }.toString()
+        val cases = listOf(
+            absent to null,
+            rowMutation("trans_param", "null") to null,
+            rowMutation("trans_param", "42") to null,
+            rowMutation("trans_param", "[]") to null,
+            rowMutation("trans_param", "{\"prohibit_play_stopscreen\":{}}") to null,
+            rowMutation("trans_param", "{\"prohibit_play_stopscreen\":\"1\"}") to null,
+            rowMutation("trans_param", "{}") to null,
+            rowMutation("trans_param", "{\"prohibit_play_stopscreen\":1}") to 1,
+        )
+        cases.forEach { (body, expected) ->
+            val result = parse(body) { fail("ancillary data must not reject foreground privilege") }
+            assertTrue(result is RemoteDataResult.Success)
+            assertEquals(expected, (result as RemoteDataResult.Success).value.prohibitPlayStopscreen)
+        }
+    }
     @Test fun envelopeAndRootBoundariesAreDistinct() {
         val root = JsonParser.parseString(good).asJsonObject
         val cases = listOf(
@@ -89,7 +107,6 @@ internal class LiteVideoPrivilegeParseStageTest {
     @Test fun nestedFieldsAndThrowingSinkCannotBypassFailure() {
         val cases = listOf(
             rowMutation("prices", "{\"rgl\":{}}") to LiteVideoPrivilegeParseStage.PRICES_FIELD,
-            rowMutation("trans_param", "{\"prohibit_play_stopscreen\":{}}") to LiteVideoPrivilegeParseStage.TRANS_PARAM_FIELD,
             rowMutation("info", "{\"filesize\":{}}") to LiteVideoPrivilegeParseStage.INFO_FIELD,
         )
         cases.forEach { (body, expected) ->
