@@ -19,7 +19,7 @@ internal class LiteMembershipDiagnosticSink(
         runCatching {
             output("attempt=$attempt page=$page stage=${stage.name} beginIndex=${number(begin)} " +
                 "pageSize=${number(size)} returnedTotal=${number(total)} rawRowCount=${number(raw)} " +
-                "mappedRowCount=${number(mapped)} providerCode=${number(code)} " +
+                "mappedRowCount=${number(mapped)} skippedRowCount=${number(if (raw != null && mapped != null && raw >= mapped) raw - mapped else null)} providerCode=${number(code)} " +
                 "httpStatus=${number(httpStatus)} providerStatus=${number(providerStatus)}")
         }
     }
@@ -28,7 +28,7 @@ internal class LiteMembershipDiagnosticSink(
         SELECTED_START, REQUEST_CONSTRUCTION, TRANSPORT_FAILURE, TRANSPORT_NETWORK,
         TRANSPORT_TIMEOUT, TRANSPORT_OTHER, HTTP_STATUS, PAGE_PARSED, PROVIDER_ENVELOPE,
         PROVIDER_FAILURE, ENVELOPE_SCHEMA, INVALID_PAGE_FIELDS, ROW_MAPPING_REJECTION,
-        IDENTITYLESS_ROWS, RAW_MAPPED_MISMATCH, BEGIN_SIZE_MISMATCH, TOTAL_DRIFT,
+        IDENTITYLESS_ROWS, RAW_MAPPED_MISMATCH, PARTIAL_ROWS_ACCEPTED, NO_USABLE_IDENTITIES, BEGIN_SIZE_MISMATCH, TOTAL_DRIFT,
         INCOMPLETE_PAGE, DUPLICATE_SONG_ID, INVALID_SONG_ID, SOURCE_ACCEPTED,
         VERIFIED_EMPTY, SOURCE_UNAVAILABLE, REPOSITORY_VALIDATION,
         SELECTED_ACCEPTED, SELECTED_UNAVAILABLE, ROW_SCHEMA_EXCEPTION,

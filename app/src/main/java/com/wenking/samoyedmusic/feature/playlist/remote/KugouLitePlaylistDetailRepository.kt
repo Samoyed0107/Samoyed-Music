@@ -217,7 +217,7 @@ internal class KugouLitePlaylistDetailRepository(
         return RemoteDataResult.Success(
             summary.copy(
                 tracks = membership.songs,
-                sourceTrackCount = membership.total,
+                sourceTrackCount = membership.songs.size,
                 downloadCapabilities = emptyList(),
             ),
         )
@@ -245,6 +245,7 @@ internal class KugouLitePlaylistDetailRepository(
         return RemoteDataResult.Success(
             metadata.copy(
                 tracks = rows.songs,
+                sourceTrackCount = rows.songs.size,
                 // Playback sources are resolved lazily by the existing shared Audio resolver.
                 downloadCapabilities = emptyList(),
             ),

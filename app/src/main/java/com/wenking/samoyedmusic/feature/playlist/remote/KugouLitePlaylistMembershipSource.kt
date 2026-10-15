@@ -90,7 +90,7 @@ internal class KugouLitePlaylistMembershipSource(
                 return rejected(stage.BEGIN_SIZE_MISMATCH)
             val count = total ?: page.totalCount.also { total = it }
             if (count > 10_100 || count != page.totalCount) return rejected(stage.TOTAL_DRIFT)
-            if (page.rawRowCount != page.songs.size) return rejected(stage.RAW_MAPPED_MISMATCH)
+            if (page.songs.size > page.rawRowCount) return rejected(stage.RAW_MAPPED_MISMATCH)
             if (page.rawRowCount > count - beginIndex ||
                 (count > beginIndex && page.rawRowCount == 0)) return rejected(stage.INCOMPLETE_PAGE)
             for (song in page.songs) {
@@ -105,8 +105,10 @@ internal class KugouLitePlaylistMembershipSource(
             if (page.rawRowCount != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) return rejected(stage.INCOMPLETE_PAGE)
             pageNumber++
         }
-        emit(if (songs.isEmpty()) stage.VERIFIED_EMPTY else stage.SOURCE_ACCEPTED,
-            total = total, raw = songs.size, mapped = songs.size)
+        if (songs.isEmpty() && total != 0) return rejected(stage.NO_USABLE_IDENTITIES)
+        emit(if (songs.isEmpty()) stage.VERIFIED_EMPTY else if (songs.size < (total ?: 0))
+            stage.PARTIAL_ROWS_ACCEPTED else stage.SOURCE_ACCEPTED,
+            total = total, raw = total, mapped = songs.size)
         return RemoteDataResult.Success(LitePlaylistMembership(target.specialId, total ?: 0, songs))
     }
 }

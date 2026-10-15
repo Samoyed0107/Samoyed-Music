@@ -51,9 +51,43 @@ class KugouLitePlaylistMembershipSourceTest {
         }
     }
 
-    @Test fun aLikeIdentitylessPageRejectedAfterParser() = runBlocking {
+    @Test fun allIdentitylessNonemptyPageCannotMasqueradeAsEmpty() = runBlocking {
         exercise(listOf(200 to """{"status":1,"error_code":0,"data":{"begin_idx":0,"pagesize":100,"count":1,"songs":[{"name":"Offline"}]}}"""),
-            LiteMembershipDiagnosticSink.Stage.RAW_MAPPED_MISMATCH)
+            LiteMembershipDiagnosticSink.Stage.NO_USABLE_IDENTITIES)
+    }
+
+    private fun partialRows(begin: Int, total: Int, raw: Int, skipped: Int): String {
+        val entries = (0 until raw).map { index ->
+            if (index < skipped) """{"name":"Offline"}"""
+            else """{"mixsongid":"${begin + index + 1}","name":"Offline"}"""
+        }
+        return """{"status":1,"error_code":0,"data":{"begin_idx":$begin,"pagesize":100,"count":$total,"songs":[${entries.joinToString(",")}]}}"""
+    }
+
+    @Test fun oneHundredRawNinetySevenMappedAccepted() = runBlocking {
+        exercise(listOf(200 to partialRows(0, 100, 100, 3)),
+            LiteMembershipDiagnosticSink.Stage.PARTIAL_ROWS_ACCEPTED, true)
+    }
+
+    @Test fun oneHundredRawNinetySixMappedAccepted() = runBlocking {
+        exercise(listOf(200 to partialRows(0, 100, 100, 4)),
+            LiteMembershipDiagnosticSink.Stage.PARTIAL_ROWS_ACCEPTED, true)
+    }
+
+    @Test fun skippedRowsDoNotShiftSubsequentPageOffset() = runBlocking {
+        exercise(listOf(200 to partialRows(0, 102, 100, 3),
+            200 to partialRows(100, 102, 2, 1)),
+            LiteMembershipDiagnosticSink.Stage.PARTIAL_ROWS_ACCEPTED, true)
+    }
+
+    @Test fun skippedRowsDoNotRelaxIncompletePageRejection() = runBlocking {
+        exercise(listOf(200 to partialRows(0, 102, 99, 3)),
+            LiteMembershipDiagnosticSink.Stage.INCOMPLETE_PAGE)
+    }
+
+    @Test fun identityBearingMalformedRowRemainsRejected() = runBlocking {
+        exercise(listOf(200 to """{"status":1,"error_code":0,"data":{"begin_idx":0,"pagesize":100,"count":1,"songs":[{"mixsongid":"19"}]}}"""),
+            LiteMembershipDiagnosticSink.Stage.ROW_MAPPING_REJECTION)
     }
 
     @Test fun bLikeValidPageAccepted() = runBlocking {
