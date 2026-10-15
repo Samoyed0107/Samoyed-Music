@@ -54,6 +54,24 @@ internal class PlaybackDiagnosticAttempt(
     @Volatile var finalAuthPresent: Boolean = false
     @Volatile var finalOpenTimePresent: Boolean = false
     @Volatile var liteAudioProgressReported: Boolean = false
+    private var progressBaselineMs: Long? = null
+    private var progressDiscontinuityGeneration: Long? = null
+
+    /** Observes two eligible samples in one uninterrupted playing interval. Never infers from an initial position. */
+    @Synchronized
+    fun observeLiteAudioProgress(positionMs: Long, eligible: Boolean, discontinuityGeneration: Long): Boolean {
+        if (liteAudioProgressReported) return false
+        if (!eligible || progressDiscontinuityGeneration != discontinuityGeneration) {
+            progressBaselineMs = if (eligible) positionMs else null
+            progressDiscontinuityGeneration = discontinuityGeneration
+            return false
+        }
+        val previous = progressBaselineMs
+        progressBaselineMs = positionMs
+        if (previous == null || positionMs <= previous) return false
+        liteAudioProgressReported = true
+        return true
+    }
     @Volatile private var activeTrackerStage: PlaybackTrackerStage? = null
     private val trackerWire = ConcurrentHashMap<PlaybackTrackerStage, PlaybackTrackerWireObservation>()
     @Volatile private var lastMedia3Signature: String? = null

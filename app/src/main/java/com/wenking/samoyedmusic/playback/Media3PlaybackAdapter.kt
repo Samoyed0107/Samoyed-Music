@@ -207,6 +207,8 @@ internal interface PlaybackEngine {
     val phase: PlaybackPhase
     val error: PlaybackError.EngineFailure?
     val diagnosticErrorCodeName: String? get() = null
+    /** Incremented by the native engine on a position discontinuity (seek, skip, timeline change). */
+    val diagnosticDiscontinuityGeneration: Long get() = 0L
 
     fun setObserver(observer: (() -> Unit)?)
     fun preflightItems(items: List<MediaItemDescriptor>)
@@ -228,6 +230,8 @@ internal interface PlaybackEngine {
 @UnstableApi
 internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEngine, Player.Listener {
     private var observer: (() -> Unit)? = null
+    private var discontinuityGeneration = 0L
+    override val diagnosticDiscontinuityGeneration: Long get() = discontinuityGeneration
 
     override val currentMediaItemIndex: Int get() = player.currentMediaItemIndex
     override val currentMediaId: String? get() = player.currentMediaItem?.mediaId
@@ -289,6 +293,9 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
+            events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+            events.contains(Player.EVENT_TIMELINE_CHANGED)) discontinuityGeneration++
         observer?.invoke()
     }
 
@@ -1013,8 +1020,11 @@ internal class ServicePlaybackCoordinator(
                 else -> null
             }
             if (changed) stage?.let { LiteAudioPlaybackDiagnostics.emit(attempt, it) }
-            if (!attempt.liteAudioProgressReported && snapshot.positionMs > 0L && engine.isPlaying) {
-                attempt.liteAudioProgressReported = true
+            if (attempt.observeLiteAudioProgress(
+                    positionMs = snapshot.positionMs,
+                    eligible = snapshot.isPlaying && phase == PlaybackPhase.Ready && attached,
+                    discontinuityGeneration = engine.diagnosticDiscontinuityGeneration,
+                )) {
                 LiteAudioPlaybackDiagnostics.emit(attempt, LiteAudioPlaybackDiagnostics.Stage.PLAYBACK_PROGRESS)
             }
         }

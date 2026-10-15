@@ -452,7 +452,7 @@ internal class RemotePlaybackSourceStateMachine(
                 entry.recentContext?.collection?.playlist != null -> "PLAYLIST"
                 entry.recentContext?.collection?.album != null -> "ALBUM"
                 rank -> "OTHER"
-                else -> "SONGS"
+                else -> "UNKNOWN"
             }
             LiteAudioPlaybackDiagnostics.emit(attempt, if (request == null) LiteAudioPlaybackDiagnostics.Stage.QUEUE_REJECTED else LiteAudioPlaybackDiagnostics.Stage.QUEUE_ACCEPTED, origin)
         }
