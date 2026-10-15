@@ -108,14 +108,24 @@ internal data class LiteVideoPrivilegeDiagnostic(
     val occurrence: String,
     val authorityKind: String,
     val parser: String,
-    val providerCode: Int?,
+    val providerErrorCode: Int?,
     val parseStage: LiteVideoPrivilegeParseStage? = null,
     val providerStatus: Int? = null,
     val consistency: String,
     val rights: String,
     val failure: String,
     val sourceAdmitted: Boolean,
-)
+) {
+    /** Source compatibility for consumers of the previous diagnostic property. */
+    val providerCode: Int? get() = providerErrorCode
+
+    /** The historical Debug log contract still requires providerCode; retain both keys explicitly. */
+    override fun toString(): String =
+        "LiteVideoPrivilegeDiagnostic(occurrence=$occurrence, authorityKind=$authorityKind, " +
+            "parser=$parser, providerErrorCode=$providerErrorCode, providerCode=$providerCode, " +
+            "parseStage=$parseStage, providerStatus=$providerStatus, consistency=$consistency, " +
+            "rights=$rights, failure=$failure, sourceAdmitted=$sourceAdmitted)"
+}
 
 internal fun interface LiteVideoPrivilegeDiagnosticSink {
     fun emit(event: LiteVideoPrivilegeDiagnostic)
@@ -310,7 +320,7 @@ internal class LiteVideoMvSessionOwner(
                                 ?.takeIf { it.matches(request.selection) }
                                 ?.deviceContext?.kind?.name ?: "UNVERIFIED",
                         parser = parser,
-                        providerCode = parseFailure?.providerErrorCode,
+                        providerErrorCode = parseFailure?.providerErrorCode,
                         parseStage = if (parser == "FAILURE") parseFailure?.stage else null,
                         providerStatus = parseFailure?.providerStatus,
                         consistency = consistency,

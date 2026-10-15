@@ -251,6 +251,7 @@ internal class LiteVideoRealPrivilegeResponseParser {
             stage = LiteVideoPrivilegeParseStage.ROOT_JSON
             val root = parseObject(body) ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             stage = LiteVideoPrivilegeParseStage.PROVIDER_BUSINESS_ENVELOPE
+            providerStatus = root.strictInt("status")
             providerErrorCode = root.strictInt("error_code")
             if (providerErrorCode == null) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             providerFailure(root)?.let {
@@ -258,7 +259,6 @@ internal class LiteVideoRealPrivilegeResponseParser {
                 return@providerInputBoundary it
             }
             stage = LiteVideoPrivilegeParseStage.ROOT_STATUS
-            providerStatus = root.strictInt("status")
             if (providerStatus != 1) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             stage = LiteVideoPrivilegeParseStage.DATA_ARRAY
             val data = root.strictArray("data") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
