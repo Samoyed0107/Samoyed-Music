@@ -7,6 +7,8 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.*
+import kotlin.coroutines.coroutineContext
+import com.wenking.samoyedmusic.feature.playlist.remote.LiteMembershipDiagnosticSink.Stage as stage
 
 /** R13-proven public anonymous Membership; registered/private mode remains separate. */
 internal class KugouLitePlaylistMembershipSource(
@@ -15,48 +17,87 @@ internal class KugouLitePlaylistMembershipSource(
     private val http: KugouHttpClient = KugouHttpClient(newKugouLitePlaylistDetailHttpClient()),
     private val parser: KugouPlaylistTracksResponseParser = KugouPlaylistTracksResponseParser(liteAnonymous = true),
     private val anonymousPublic: Boolean = false,
+    private val diagnosticSink: LiteMembershipDiagnosticSink = LiteMembershipAttempt.productionSink,
 ) : LitePlaylistMembershipSource {
     override suspend fun load(target: LitePlaylistDetailTarget): RemoteDataResult<LitePlaylistMembership> {
+        val trace = coroutineContext[LiteMembershipAttempt] ?: LiteMembershipAttempt(sink = diagnosticSink)
+        var pageNumber = 0
+        fun emit(reason: LiteMembershipDiagnosticSink.Stage, begin: Int? = null,
+                 size: Int? = null, total: Int? = null, raw: Int? = null, mapped: Int? = null,
+                 code: Int? = null, httpStatus: Int? = null, providerStatus: Int? = null) =
+            trace.emit(pageNumber, reason, begin, size, total, raw, mapped, code, httpStatus, providerStatus)
+        fun rejected(reason: LiteMembershipDiagnosticSink.Stage): RemoteDataResult<LitePlaylistMembership> {
+            emit(reason)
+            emit(stage.SOURCE_UNAVAILABLE)
+            return invalid()
+        }
         val context = if (anonymousPublic) null
-            else currentContext() ?: return failure("LITE_PLAYLIST_MEMBERSHIP_IDENTITY_UNAVAILABLE")
+            else currentContext() ?: run {
+                emit(stage.REQUEST_CONSTRUCTION)
+                emit(stage.SOURCE_UNAVAILABLE)
+                return failure("LITE_PLAYLIST_MEMBERSHIP_IDENTITY_UNAVAILABLE")
+            }
         var beginIndex = 0
         var total: Int? = null
         val songs = ArrayList<Song>()
         val seen = HashSet<String>()
         while (true) {
-            if (beginIndex > 10_000) return invalid()
+            if (beginIndex > 10_000) return rejected(stage.INCOMPLETE_PAGE)
             val request = try {
                 if (anonymousPublic) factory.createAnonymous(target, beginIndex)
                 else factory.create(target, beginIndex, context!!)
             }
-                catch (_: IllegalArgumentException) { return invalid() }
+                catch (_: IllegalArgumentException) { return rejected(stage.REQUEST_CONSTRUCTION) }
             val response = when (val result = http.execute(request)) {
-                is RemoteDataResult.Failure -> return result
+                is RemoteDataResult.Failure -> {
+                    emit(stage.TRANSPORT_FAILURE)
+                    emit(when (result.error) {
+                        RemoteDataError.Network -> stage.TRANSPORT_NETWORK
+                        RemoteDataError.Timeout -> stage.TRANSPORT_TIMEOUT
+                        else -> stage.TRANSPORT_OTHER
+                    })
+                    emit(stage.SOURCE_UNAVAILABLE)
+                    return result
+                }
                 is RemoteDataResult.Success -> result.value
             }
+            emit(stage.HTTP_STATUS, begin = beginIndex, httpStatus = response.statusCode)
             if (response.statusCode !in 200..299)
-                return RemoteDataResult.Failure(RemoteDataError.ProviderFailure(response.statusCode, null))
-            val page = when (val result = parser.parse(response.body)) {
-                is RemoteDataResult.Failure -> return result
+                return RemoteDataResult.Failure(RemoteDataError.ProviderFailure(response.statusCode, null)).also {
+                    emit(stage.SOURCE_UNAVAILABLE)
+                }
+            val page = when (val result = parser.parse(response.body) { reason, code, raw, mapped, status ->
+                emit(reason, begin = beginIndex, raw = raw, mapped = mapped,
+                    code = code, providerStatus = status)
+            }) {
+                is RemoteDataResult.Failure -> {
+                    emit(stage.SOURCE_UNAVAILABLE)
+                    return result
+                }
                 is RemoteDataResult.Success -> result.value
             }
+            emit(stage.PAGE_PARSED, page.beginIndex, page.pageSize, page.totalCount, page.rawRowCount, page.songs.size)
             if (page.beginIndex != beginIndex || page.pageSize != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE)
-                return invalid()
+                return rejected(stage.BEGIN_SIZE_MISMATCH)
             val count = total ?: page.totalCount.also { total = it }
-            if (count > 10_100 || count != page.totalCount ||
-                page.rawRowCount != page.songs.size || page.rawRowCount > count - beginIndex ||
-                (count > beginIndex && page.rawRowCount == 0)) return invalid()
+            if (count > 10_100 || count != page.totalCount) return rejected(stage.TOTAL_DRIFT)
+            if (page.rawRowCount != page.songs.size) return rejected(stage.RAW_MAPPED_MISMATCH)
+            if (page.rawRowCount > count - beginIndex ||
+                (count > beginIndex && page.rawRowCount == 0)) return rejected(stage.INCOMPLETE_PAGE)
             for (song in page.songs) {
                 val id = RemoteCatalogRef.parseCanonicalId(song.id)
                 if (id?.provider != RemoteCatalogProvider.Kugou ||
-                    id.entityKind != RemoteCatalogEntityKind.Song || !seen.add(song.id))
-                    return invalid()
+                    id.entityKind != RemoteCatalogEntityKind.Song) return rejected(stage.INVALID_SONG_ID)
+                if (!seen.add(song.id)) return rejected(stage.DUPLICATE_SONG_ID)
                 songs.add(song)
             }
             beginIndex += page.rawRowCount
             if (beginIndex == count) break
-            if (page.rawRowCount != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) return invalid()
+            if (page.rawRowCount != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) return rejected(stage.INCOMPLETE_PAGE)
+            pageNumber++
         }
+        emit(if (songs.isEmpty()) stage.VERIFIED_EMPTY else stage.SOURCE_ACCEPTED,
+            total = total, raw = songs.size, mapped = songs.size)
         return RemoteDataResult.Success(LitePlaylistMembership(target.specialId, total ?: 0, songs))
     }
 }

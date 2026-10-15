@@ -13,6 +13,9 @@ import com.wenking.samoyedmusic.BuildConfig
 import android.util.Log
 import java.io.StringReader
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.withContext
+import com.wenking.samoyedmusic.feature.playlist.remote.LiteMembershipDiagnosticSink.Stage as stage
 
 /** Original PlaylistInfoNewProtocol.b metadata schema. Detail contains no membership rows. */
 internal class KugouLitePlaylistDetailResponseParser {
@@ -165,18 +168,29 @@ internal class KugouLitePlaylistDetailRepository(
     private val factory: KugouLitePlaylistDetailRequestFactory = KugouLitePlaylistDetailRequestFactory(),
     private val parser: KugouLitePlaylistDetailResponseParser = KugouLitePlaylistDetailResponseParser(),
     private val diagnostics: LitePlaylistDetailDiagnosticSink = LitePlaylistDetailDiagnosticSink(),
+    private val membershipDiagnostics: LiteMembershipDiagnosticSink = LiteMembershipAttempt.productionSink,
 ) : RemotePlaylistRepository {
     override suspend fun loadSelectedPlaylist(
         canonicalPlaylistId: String,
         snapshot: LitePlaylistSearchSnapshot?,
     ): RemoteDataResult<PlaylistDetail> {
-        if (snapshot?.matches(canonicalPlaylistId) != true) return invalidDetail()
-        val target = LitePlaylistDetailTarget.fromSearchId(canonicalPlaylistId) ?: return invalidDetail()
+        val trace = LiteMembershipAttempt(sink = membershipDiagnostics)
+        trace.emit(0, stage.SELECTED_START)
+        if (snapshot?.matches(canonicalPlaylistId) != true) {
+            trace.emit(0, stage.SELECTED_UNAVAILABLE)
+            return invalidDetail()
+        }
+        val target = LitePlaylistDetailTarget.fromSearchId(canonicalPlaylistId) ?: run {
+            trace.emit(0, stage.SELECTED_UNAVAILABLE)
+            return invalidDetail()
+        }
         // Qualified Search4 evidence supplies the summary. Rejected metadata never gates Membership.
         val summary = snapshot.summary()
-        val result = membershipSource?.load(target)
+        val result = withContext(coroutineContext + trace) { membershipSource?.load(target) }
         val membership = (result as? RemoteDataResult.Success)?.value
-            ?: return RemoteDataResult.Success(summary.copy(songListUnavailable = true))
+            ?: return RemoteDataResult.Success(summary.copy(songListUnavailable = true)).also {
+                trace.emit(0, stage.SELECTED_UNAVAILABLE)
+            }
         if (membership.specialId != target.specialId || membership.total < 0 ||
             membership.songs.size > membership.total ||
             membership.songs.distinctBy(Song::id).size != membership.songs.size ||
@@ -185,7 +199,13 @@ internal class KugouLitePlaylistDetailRepository(
                 ref?.provider != RemoteCatalogProvider.Kugou ||
                     ref.entityKind != RemoteCatalogEntityKind.Song
             }
-        ) return RemoteDataResult.Success(summary.copy(songListUnavailable = true))
+        ) {
+            trace.emit(0, stage.REPOSITORY_VALIDATION)
+            trace.emit(0, stage.SELECTED_UNAVAILABLE)
+            return RemoteDataResult.Success(summary.copy(songListUnavailable = true))
+        }
+        trace.emit(0, if (membership.total == 0) stage.VERIFIED_EMPTY else stage.SELECTED_ACCEPTED,
+            total = membership.total, raw = membership.songs.size, mapped = membership.songs.size)
         return RemoteDataResult.Success(
             summary.copy(
                 tracks = membership.songs,

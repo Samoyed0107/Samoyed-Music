@@ -146,34 +146,55 @@ internal class KugouPlaylistTracksResponseParser(
     private val gson: Gson = Gson(),
     private val liteAnonymous: Boolean = false,
 ) {
-    fun parse(body: String): RemoteDataResult<KugouPlaylistTrackPage> {
+    fun parse(body: String): RemoteDataResult<KugouPlaylistTrackPage> = parse(body) { _, _, _, _, _ -> }
+
+    internal fun parse(body: String, unsafeDiagnostic: (LiteMembershipDiagnosticSink.Stage, Int?, Int?, Int?, Int?) -> Unit): RemoteDataResult<KugouPlaylistTrackPage> {
+        fun emit(stage: LiteMembershipDiagnosticSink.Stage, code: Int? = null, raw: Int? = null,
+                 mapped: Int? = null, status: Int? = null) {
+            runCatching { unsafeDiagnostic(stage, code, raw, mapped, status) }
+        }
+        fun reject(stage: LiteMembershipDiagnosticSink.Stage): RemoteDataResult<KugouPlaylistTrackPage> {
+            emit(stage)
+            return invalid()
+        }
         val envelope = try {
             gson.fromJson(body, KugouPlaylistTracksEnvelopeDto::class.java)
         } catch (_: JsonParseException) {
             null
         } catch (_: RuntimeException) {
             null
-        } ?: return invalid()
-        providerFailure(envelope.errorCode, envelope.errorMessage)?.let { return it }
-        if (envelope.status != 1) return invalid()
-        val data = envelope.data ?: return invalid()
-        val beginIndex = data.beginIndex?.takeIf { it >= 0 } ?: return invalid()
-        val pageSize = data.pagesize?.takeIf { it > 0 } ?: return invalid()
-        val totalCount = data.count?.takeIf { it >= 0 } ?: return invalid()
+        } ?: return reject(LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA)
+        emit(LiteMembershipDiagnosticSink.Stage.PROVIDER_ENVELOPE,
+            code = envelope.errorCode?.takeIf { it >= 0 },
+            status = envelope.status?.takeIf { it >= 0 })
+        providerFailure(envelope.errorCode, envelope.errorMessage)?.let {
+            emit(if (it.error is RemoteDataError.ProviderFailure) LiteMembershipDiagnosticSink.Stage.PROVIDER_FAILURE
+                 else LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA,
+                 envelope.errorCode?.takeIf { code -> code >= 0 })
+            return it
+        }
+        if (envelope.status != 1) return reject(LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA)
+        val data = envelope.data ?: return reject(LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA)
+        val beginIndex = data.beginIndex?.takeIf { it >= 0 } ?: return reject(LiteMembershipDiagnosticSink.Stage.INVALID_PAGE_FIELDS)
+        val pageSize = data.pagesize?.takeIf { it > 0 } ?: return reject(LiteMembershipDiagnosticSink.Stage.INVALID_PAGE_FIELDS)
+        val totalCount = data.count?.takeIf { it >= 0 } ?: return reject(LiteMembershipDiagnosticSink.Stage.INVALID_PAGE_FIELDS)
         // R13 observed data.songs; original BillsDetailProtocol also has data.info.
         // Do not change Standard response admission with a Lite-specific fallback.
-        val rows = data.songs ?: (if (liteAnonymous) data.info else null) ?: return invalid()
-        if (rows.size > pageSize || beginIndex > totalCount) return invalid()
+        val rows = data.songs ?: (if (liteAnonymous) data.info else null)
+            ?: return reject(LiteMembershipDiagnosticSink.Stage.ENVELOPE_SCHEMA)
+        if (rows.size > pageSize || beginIndex > totalCount) return reject(LiteMembershipDiagnosticSink.Stage.INVALID_PAGE_FIELDS)
 
         val songs = ArrayList<Song>(rows.size)
         for (row in rows) {
             val mapped = mapSong(row)
             when (mapped) {
                 TrackMapping.Identityless -> Unit
-                TrackMapping.Invalid -> return invalid()
+                TrackMapping.Invalid -> return reject(LiteMembershipDiagnosticSink.Stage.ROW_MAPPING_REJECTION)
                 is TrackMapping.Mapped -> songs += mapped.song
             }
         }
+        if (songs.size != rows.size) emit(LiteMembershipDiagnosticSink.Stage.IDENTITYLESS_ROWS,
+            raw = rows.size, mapped = songs.size)
         return RemoteDataResult.Success(
             KugouPlaylistTrackPage(
                 beginIndex = beginIndex,

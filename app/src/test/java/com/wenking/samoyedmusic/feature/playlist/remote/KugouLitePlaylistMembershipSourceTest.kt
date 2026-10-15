@@ -20,6 +20,82 @@ import org.junit.Test
 class KugouLitePlaylistMembershipSourceTest {
     private val response = """{"status":1,"error_code":0,"data":{"begin_idx":0,"pagesize":100,"count":1,"songs":[{"mixsongid":"782301","hash":"ABCD1234","name":"歌手 - 离线歌","singerinfo":[{"id":"42","name":"歌手"}],"timelen":175000}]}}"""
 
+    private fun rows(begin: Int, count: Int, items: List<Int>): String =
+        """{"status":1,"error_code":0,"data":{"begin_idx":$begin,"pagesize":100,"count":$count,"songs":[${items.joinToString(",") { """{"mixsongid":"$it","name":"Offline"}""" }}]}}"""
+
+    private suspend fun exercise(
+        responses: List<Pair<Int, String>>,
+        expected: LiteMembershipDiagnosticSink.Stage,
+        success: Boolean = false,
+    ) {
+        LocalMembership(responses).use { server ->
+            val events = mutableListOf<String>()
+            val httpClient = newKugouLitePlaylistDetailHttpClient()
+            try {
+                val source = KugouLitePlaylistMembershipSource(
+                    currentContext = { null },
+                    factory = KugouLitePlaylistMembershipRequestFactory(server.endpoint.toHttpUrl()) { 1700000000123L },
+                    http = KugouHttpClient(httpClient),
+                    anonymousPublic = true,
+                    diagnosticSink = LiteMembershipDiagnosticSink(true, events::add),
+                )
+                val actual = source.load(LitePlaylistDetailTarget(6409645))
+                assertEquals(success, actual is RemoteDataResult.Success)
+                assertTrue("Missing ${expected.name}: $events", events.any { it.contains("stage=${expected.name}") })
+                assertFalse(events.toString().contains("Offline"))
+                assertFalse(events.toString().contains("6409645"))
+            } finally {
+                httpClient.dispatcher.executorService.shutdown()
+                httpClient.connectionPool.evictAll()
+            }
+        }
+    }
+
+    @Test fun aLikeIdentitylessPageRejectedAfterParser() = runBlocking {
+        exercise(listOf(200 to """{"status":1,"error_code":0,"data":{"begin_idx":0,"pagesize":100,"count":1,"songs":[{"name":"Offline"}]}}"""),
+            LiteMembershipDiagnosticSink.Stage.RAW_MAPPED_MISMATCH)
+    }
+
+    @Test fun bLikeValidPageAccepted() = runBlocking {
+        exercise(listOf(200 to rows(0, 1, listOf(21))), LiteMembershipDiagnosticSink.Stage.SOURCE_ACCEPTED, true)
+    }
+
+    @Test fun validZeroAcceptedAsEmpty() = runBlocking {
+        exercise(listOf(200 to rows(0, 0, emptyList())), LiteMembershipDiagnosticSink.Stage.VERIFIED_EMPTY, true)
+    }
+
+    @Test fun httpFailureIsSeparateFromBusinessFailure() = runBlocking {
+        exercise(listOf(503 to "unavailable"), LiteMembershipDiagnosticSink.Stage.HTTP_STATUS)
+    }
+
+    @Test fun providerBusinessFailureIsClassified() = runBlocking {
+        exercise(listOf(200 to """{"status":0,"error_code":20006,"error_msg":"PRIVATE"}"""),
+            LiteMembershipDiagnosticSink.Stage.PROVIDER_FAILURE)
+    }
+
+    @Test fun sourceRejectsShortIncompletePage() = runBlocking {
+        exercise(listOf(200 to rows(0, 3, listOf(21))), LiteMembershipDiagnosticSink.Stage.INCOMPLETE_PAGE)
+    }
+
+    @Test fun sourceRejectsTotalDriftAcrossPages() = runBlocking {
+        exercise(listOf(200 to rows(0, 102, (1..100).toList()),
+            200 to rows(100, 103, listOf(101, 102))), LiteMembershipDiagnosticSink.Stage.TOTAL_DRIFT)
+    }
+
+    @Test fun sourceRejectsDuplicateCanonicalSongAcrossPages() = runBlocking {
+        exercise(listOf(200 to rows(0, 101, (1..100).toList()),
+            200 to rows(100, 101, listOf(1))), LiteMembershipDiagnosticSink.Stage.DUPLICATE_SONG_ID)
+    }
+
+    @Test fun twoPageMembershipSuccessfullyComposes() = runBlocking {
+        exercise(listOf(200 to rows(0, 101, (1..100).toList()),
+            200 to rows(100, 101, listOf(101))), LiteMembershipDiagnosticSink.Stage.SOURCE_ACCEPTED, true)
+    }
+
+    @Test fun mismatchedBeginIndexRejected() = runBlocking {
+        exercise(listOf(200 to rows(1, 1, emptyList())), LiteMembershipDiagnosticSink.Stage.BEGIN_SIZE_MISMATCH)
+    }
+
     @Test fun candidateMembershipResponseBecomesCanonicalSongRowsByRealLoopbackHttp() = runBlocking {
         LocalMembership(response).use { server ->
             val client = newKugouLitePlaylistDetailHttpClient()
@@ -55,7 +131,8 @@ class KugouLitePlaylistMembershipSourceTest {
         }
     }
 
-    private class LocalMembership(body: String) : Closeable {
+    private class LocalMembership(private val responses: List<Pair<Int, String>>) : Closeable {
+        constructor(body: String) : this(listOf(200 to body))
         private val listener = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         val endpoint = "http://127.0.0.1:${listener.localPort}/pubsongs/v2/get_other_list_file_nofilt"
         val paths = CopyOnWriteArrayList<String>()
@@ -67,9 +144,10 @@ class KugouLitePlaylistMembershipSourceTest {
                     val line = reader.readLine() ?: return@use
                     paths.add(line)
                     while (true) if (reader.readLine().isNullOrEmpty()) break
+                    val (status, body) = responses[paths.size.coerceAtMost(responses.size) - 1]
                     val bytes = body.toByteArray(Charsets.UTF_8)
                     socket.getOutputStream().write(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 $status ${if (status == 200) "OK" else "Unavailable"}\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
                             .toByteArray() + bytes,
                     )
                 }

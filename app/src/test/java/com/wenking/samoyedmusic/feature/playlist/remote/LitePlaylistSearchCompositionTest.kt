@@ -11,6 +11,56 @@ import org.junit.Test
 
 /** Offline tests against the actual selected-Detail repository and StateOwner paths. */
 class LitePlaylistSearchCompositionTest {
+    @Test fun membershipAttemptCorrelatesRetryAndRepositoryOutcome() = runBlocking {
+        val events = mutableListOf<String>()
+        val sink = LiteMembershipDiagnosticSink(true, events::add)
+        val selected = selection(6409645)
+        var calls = 0
+        val repo = KugouLitePlaylistDetailRepository(
+            currentContext = { error("must not access metadata") },
+            membershipSource = LitePlaylistMembershipSource {
+                calls++
+                if (calls == 1) RemoteDataResult.Failure(RemoteDataError.Network)
+                else RemoteDataResult.Success(LitePlaylistMembership(it.specialId, 1, listOf(song(42))))
+            },
+            membershipDiagnostics = sink,
+        )
+        assertTrue((repo.loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success)
+            .value.songListUnavailable)
+        assertFalse((repo.loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success)
+            .value.songListUnavailable)
+        val starts = events.filter { it.contains("stage=SELECTED_START") }
+        assertEquals(2, starts.size)
+        assertNotEquals(starts[0].substringBefore(" page="), starts[1].substringBefore(" page="))
+        assertEquals(1, events.count { it.contains("stage=SELECTED_UNAVAILABLE") })
+        assertEquals(1, events.count { it.contains("stage=SELECTED_ACCEPTED") })
+    }
+
+    @Test fun repositoryValidationIsDistinctFromSourceFailureAndSinkCannotAffectResult() = runBlocking {
+        val selected = selection(6409645)
+        val events = mutableListOf<String>()
+        val repo = KugouLitePlaylistDetailRepository(
+            currentContext = { error("metadata route must remain unused") },
+            membershipSource = LitePlaylistMembershipSource {
+                RemoteDataResult.Success(LitePlaylistMembership(it.specialId, 2, listOf(song(7), song(7))))
+            },
+            membershipDiagnostics = LiteMembershipDiagnosticSink(true, events::add),
+        )
+        assertTrue((repo.loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success)
+            .value.songListUnavailable)
+        assertTrue(events.any { it.contains("stage=REPOSITORY_VALIDATION") })
+        assertTrue(events.any { it.contains("stage=SELECTED_UNAVAILABLE") })
+        val throwing = KugouLitePlaylistDetailRepository(
+            currentContext = { error("metadata route must remain unused") },
+            membershipSource = LitePlaylistMembershipSource {
+                RemoteDataResult.Success(LitePlaylistMembership(it.specialId, 0, emptyList()))
+            },
+            membershipDiagnostics = LiteMembershipDiagnosticSink(true) { throw IllegalStateException("sink") },
+        )
+        assertFalse((throwing.loadSelectedPlaylist(selected.canonicalId, selected) as RemoteDataResult.Success)
+            .value.songListUnavailable)
+    }
+
     private fun result(specialId: Int, title: String = "真实搜索歌单"): SearchPlaylistResult =
         SearchPlaylistResult(
             playlist = PlaylistSummary(
