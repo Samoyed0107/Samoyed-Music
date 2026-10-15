@@ -225,13 +225,18 @@ class RemotePlaybackSourceStateMachineTest {
             val standardCall = harness.repository.calls.single()
 
             harness.owner.reconcile(listOf(lite), lite.occurrenceId)
-            assertEquals(1, harness.repository.calls.size)
-            assertTrue(harness.owner.stateFor(lite.occurrenceId) is RemotePlaybackSourceState.Failed)
+            assertEquals(2, harness.repository.calls.size)
+            val liteCall = harness.repository.calls.last()
+            assertEquals(AudioQuality.Standard, liteCall.request.requestedQuality)
+            assertTrue(harness.owner.stateFor(lite.occurrenceId) is RemotePlaybackSourceState.Resolving)
 
             standardCall.result.complete(success("stale-standard"))
             yield()
 
-            assertEquals(1, harness.repository.calls.size)
+            assertEquals(2, harness.repository.calls.size)
+            assertTrue(harness.owner.stateFor(lite.occurrenceId) is RemotePlaybackSourceState.Resolving)
+            liteCall.result.complete(success("lite-without-guard"))
+            yield()
             assertTrue(harness.owner.stateFor(lite.occurrenceId) is RemotePlaybackSourceState.Failed)
         }
     }

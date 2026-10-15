@@ -176,7 +176,10 @@ internal class RemotePlaybackSourceStateMachine(
         occurrenceOverrides[occurrenceId]
 
     fun effectiveRequestedQualityFor(occurrenceId: PlaybackQueueEntryId): AudioQuality =
-        occurrenceOverrides[occurrenceId]?.requestedQuality ?: requestedQualityProvider()
+        negotiatePlaybackQuality(
+            occurrenceOverrides[occurrenceId]?.requestedQuality ?: requestedQualityProvider(),
+            queueByOccurrence[occurrenceId]?.remoteBinding?.provenance,
+        )
 
     fun pendingQualitySwitchCandidateFor(
         occurrenceId: PlaybackQueueEntryId,
@@ -282,8 +285,13 @@ internal class RemotePlaybackSourceStateMachine(
         slot.lastAttemptId = attemptId
         val runtimeAttemptToken = newRuntimeAttemptToken()
         slot.favoriteWriteMetadataFenced = true
-        val request = requestFor(entry, effectiveRequestedQualityFor(occurrenceId))
+        val preferredQuality = occurrenceOverrides[occurrenceId]?.requestedQuality ?: requestedQualityProvider()
+        val effectiveQuality = effectiveRequestedQualityFor(occurrenceId)
+        val request = requestFor(entry, effectiveQuality)
         val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
+        if (entry.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
+            LiteAudioPlaybackDiagnostics.emitQualityNegotiation(diagnosticAttempt, preferredQuality, effectiveQuality)
+        }
         if (request == null) {
             slot.state = RemotePlaybackSourceState.Failed(
                 RemotePlaybackSourceFailure.InvalidSource("Malformed canonical remote song identity."),
@@ -531,4 +539,13 @@ internal fun RemotePlaybackSourceFailure.toPlaybackError(): PlaybackError = when
     RemotePlaybackSourceFailure.InvalidResponse -> PlaybackError.SourceUnavailable("Remote playback source returned an invalid response.")
     is RemotePlaybackSourceFailure.ProtocolFailure -> PlaybackError.SourceUnavailable("Remote playback source protocol failed.")
     is RemotePlaybackSourceFailure.Unknown -> PlaybackError.SourceUnavailable("Remote playback source is unavailable.")
+}
+
+internal fun negotiatePlaybackQuality(
+    preferred: AudioQuality,
+    provenance: KugouBackendProvenance?,
+): AudioQuality = if (provenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
+    AudioQuality.Standard
+} else {
+    preferred
 }

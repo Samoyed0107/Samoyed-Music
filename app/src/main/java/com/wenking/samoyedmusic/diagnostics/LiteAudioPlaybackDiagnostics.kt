@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.diagnostics
 
 import com.wenking.samoyedmusic.BuildConfig
+import com.wenking.samoyedmusic.core.model.AudioQuality
 
 /** Closed-vocabulary, Debug-only trace. Never pass raw provider or Media3 input as a field. */
 internal object LiteAudioPlaybackDiagnostics {
@@ -15,6 +16,20 @@ internal object LiteAudioPlaybackDiagnostics {
         PLAYBACK_PROGRESS,
     }
 
+    fun emitQualityNegotiation(attempt: PlaybackDiagnosticAttempt?, preferred: AudioQuality, effective: AudioQuality) {
+        if (!BuildConfig.DEBUG || attempt == null) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "QUALITY_NEGOTIATION", attempt,
+                listOf(
+                    "preferred" to preferred.name,
+                    "backend" to "LITE",
+                    "effective" to effective.name,
+                    "reason" to "BACKEND_CAPABILITY",
+                ),
+            ),
+        )
+    }
     fun emit(attempt: PlaybackDiagnosticAttempt?, stage: Stage, detail: String = "NONE", httpStatus: Int? = null) {
         if (!BuildConfig.DEBUG || attempt == null) return
         // Detail must be a hard-coded category selected from this fixed vocabulary.
