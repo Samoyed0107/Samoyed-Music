@@ -2,22 +2,36 @@ package com.wenking.samoyedmusic.feature.playlist
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
-import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.download.StandardDownloadQualityAdmission
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StandardUpgradeOptionsTest {
-    private fun advertised(quality: AudioQuality, privilege: Boolean = false) =
-        PlaylistDownloadOption(quality, quality.name, null, privilege)
+    private fun advertised(
+        quality: AudioQuality,
+        access: DownloadAccess = DownloadAccess.Free,
+    ) = PlaylistDownloadOption(
+        quality = quality,
+        label = quality.name,
+        estimatedBytes = null,
+        requiresPrivilege = access == DownloadAccess.VipRequired,
+        downloadAccess = access,
+    )
 
-    @Test fun providerPermissionMatrixIsConservative() {
+    private fun authorized(vararg qualities: AudioQuality) = qualities.associateWith { quality ->
+        StandardDownloadQualityAdmission.Authorized(quality, exactFileSizeBytes = null)
+    }
+
+    @Test fun providerPermissionMatrixIsConservativeAndDoesNotEstimateFilesize() {
         val song = Song(
             id = "canonical", hash = "aabbcc", title = "Test", artist = "Artist",
-            album = null, artworkUrl = null, durationMs = null,
+            album = null, artworkUrl = null, durationMs = 300_000,
             quality = AudioQuality.Standard, playbackAccess = PlaybackAccess.Free,
         )
         val byId = mapOf(song.id to listOf(
@@ -29,22 +43,129 @@ class StandardUpgradeOptionsTest {
         val choices = playlistDownloadOptions(
             listOf(song), byId, PlaylistDownloadQualityPolicy.StandardAuthorizedSingle,
         ).associateBy { it.quality }
+
         assertTrue(choices.getValue(AudioQuality.Standard).enabled)
         assertFalse(choices.getValue(AudioQuality.HighQuality).enabled)
         assertFalse(choices.getValue(AudioQuality.SuperQuality).enabled)
         assertFalse(choices.getValue(AudioQuality.HiRes).enabled)
+        assertTrue(choices.values.all { it.estimatedBytes == null })
     }
 
-    @Test fun existingHqDisablesLowerAndSameButAllowsFreeSq() {
+    @Test fun legitimatelyFreeStandardRemainsSelectableAfterExactAdmission() {
         val choices = standardUpgradeOptions(
-            listOf(
+            advertised = listOf(advertised(AudioQuality.Standard)),
+            downloadedResolvedQualities = emptySet(),
+            admissions = mapOf(
+                AudioQuality.Standard to StandardDownloadQualityAdmission.Authorized(
+                    AudioQuality.Standard,
+                    exactFileSizeBytes = 12_345L,
+                ),
+            ),
+        ).associateBy { it.quality }
+
+        val standard = choices.getValue(AudioQuality.Standard)
+        assertTrue(standard.enabled)
+        assertEquals(12_345L, standard.estimatedBytes)
+    }
+
+    @Test fun verifiedAccountAuthorizedRestrictedQualityCanBeAdmitted() {
+        val choices = standardUpgradeOptions(
+            advertised = listOf(advertised(AudioQuality.HighQuality, DownloadAccess.VipRequired)),
+            downloadedResolvedQualities = emptySet(),
+            admissions = mapOf(
+                AudioQuality.HighQuality to StandardDownloadQualityAdmission.Authorized(
+                    AudioQuality.HighQuality,
+                    exactFileSizeBytes = 98_765L,
+                ),
+            ),
+        ).associateBy { it.quality }
+
+        val hq = choices.getValue(AudioQuality.HighQuality)
+        assertTrue(hq.enabled)
+        assertEquals(98_765L, hq.estimatedBytes)
+    }
+
+    @Test fun vipMarkerAloneDoesNotEnableDownload() {
+        val choices = standardUpgradeOptions(
+            advertised = listOf(advertised(AudioQuality.HighQuality, DownloadAccess.VipRequired)),
+            downloadedResolvedQualities = emptySet(),
+            admissions = mapOf(
+                AudioQuality.HighQuality to
+                    StandardDownloadQualityAdmission.Restricted(DownloadAccess.VipRequired),
+            ),
+        ).associateBy { it.quality }
+
+        assertFalse(choices.getValue(AudioQuality.HighQuality).enabled)
+    }
+
+    @Test fun deniedLoggedOutAndUnresolvedAuthorityRemainDisabled() {
+        val choices = standardUpgradeOptions(
+            advertised = listOf(
+                advertised(AudioQuality.Standard, DownloadAccess.AuthRequired),
+                advertised(AudioQuality.HighQuality, DownloadAccess.VipRequired),
+                advertised(AudioQuality.SuperQuality, DownloadAccess.Unresolved),
+            ),
+            downloadedResolvedQualities = emptySet(),
+            admissions = mapOf(
+                AudioQuality.Standard to
+                    StandardDownloadQualityAdmission.Restricted(DownloadAccess.AuthRequired),
+                AudioQuality.HighQuality to
+                    StandardDownloadQualityAdmission.Restricted(DownloadAccess.Unavailable("denied")),
+                AudioQuality.SuperQuality to StandardDownloadQualityAdmission.Unresolved,
+            ),
+        ).associateBy { it.quality }
+
+        assertFalse(choices.getValue(AudioQuality.Standard).enabled)
+        assertFalse(choices.getValue(AudioQuality.HighQuality).enabled)
+        assertFalse(choices.getValue(AudioQuality.SuperQuality).enabled)
+    }
+
+    @Test fun sqOnlyEvidenceNeverManufacturesHiResAvailabilityOrFilesize() {
+        val choices = standardUpgradeOptions(
+            advertised = listOf(
+                advertised(AudioQuality.SuperQuality),
+                PlaylistDownloadOption(
+                    AudioQuality.HiRes,
+                    AudioQuality.HiRes.name,
+                    null,
+                    requiresPrivilege = false,
+                    enabled = false,
+                    downloadAccess = null,
+                ),
+            ),
+            downloadedResolvedQualities = emptySet(),
+            admissions = mapOf(
+                AudioQuality.SuperQuality to
+                    StandardDownloadQualityAdmission.Authorized(AudioQuality.SuperQuality, 77_777L),
+                AudioQuality.HiRes to StandardDownloadQualityAdmission.NotAdvertised,
+            ),
+        ).associateBy { it.quality }
+
+        assertTrue(choices.getValue(AudioQuality.SuperQuality).enabled)
+        assertEquals(77_777L, choices.getValue(AudioQuality.SuperQuality).estimatedBytes)
+        assertFalse(choices.getValue(AudioQuality.HiRes).enabled)
+        assertNull(choices.getValue(AudioQuality.HiRes).estimatedBytes)
+    }
+
+    @Test fun existingHqDisablesLowerAndSameButAllowsAuthorizedSq() {
+        val choices = standardUpgradeOptions(
+            advertised = listOf(
                 advertised(AudioQuality.Standard),
                 advertised(AudioQuality.HighQuality),
                 advertised(AudioQuality.SuperQuality),
-                advertised(AudioQuality.HiRes, privilege = true),
+                advertised(AudioQuality.HiRes, DownloadAccess.VipRequired),
             ),
-            setOf(AudioQuality.HighQuality),
+            downloadedResolvedQualities = setOf(AudioQuality.HighQuality),
+            admissions = authorized(
+                AudioQuality.Standard,
+                AudioQuality.HighQuality,
+                AudioQuality.SuperQuality,
+            ) + mapOf(
+                AudioQuality.HiRes to
+                    StandardDownloadQualityAdmission.Restricted(DownloadAccess.VipRequired),
+            ),
         ).associateBy { it.quality }
+
         assertFalse(choices.getValue(AudioQuality.Standard).enabled)
         assertFalse(choices.getValue(AudioQuality.HighQuality).enabled)
         assertTrue(choices.getValue(AudioQuality.SuperQuality).enabled)
@@ -53,28 +174,37 @@ class StandardUpgradeOptionsTest {
 
     @Test fun requestedHiResFallbackToStandardDoesNotClaimHiResCompleted() {
         val choices = standardUpgradeOptions(
-            listOf(advertised(AudioQuality.Standard), advertised(AudioQuality.SuperQuality)),
-            setOf(AudioQuality.Standard),
+            advertised = listOf(advertised(AudioQuality.Standard), advertised(AudioQuality.SuperQuality)),
+            downloadedResolvedQualities = setOf(AudioQuality.Standard),
             completedRequestedQualities = setOf(AudioQuality.HiRes),
+            admissions = authorized(AudioQuality.Standard, AudioQuality.SuperQuality) + mapOf(
+                AudioQuality.HiRes to StandardDownloadQualityAdmission.Fallback(AudioQuality.Standard),
+            ),
         ).associateBy { it.quality }
+
         assertTrue(choices.getValue(AudioQuality.SuperQuality).enabled)
         assertFalse(choices.getValue(AudioQuality.HiRes).enabled)
-        assertEquals("该请求曾降级为其他音质，需先管理原完成记录", choices.getValue(AudioQuality.HiRes).unavailableReason)
+        assertEquals(
+            "该请求曾降级为其他音质，需先管理原完成记录",
+            choices.getValue(AudioQuality.HiRes).unavailableReason,
+        )
     }
 
     @Test fun existingActiveSqTaskCannotBeResubmitted() {
         val choices = standardUpgradeOptions(
-            listOf(advertised(AudioQuality.SuperQuality)),
-            setOf(AudioQuality.HighQuality),
+            advertised = listOf(advertised(AudioQuality.SuperQuality)),
+            downloadedResolvedQualities = setOf(AudioQuality.HighQuality),
             activeRequestedQualities = setOf(AudioQuality.SuperQuality),
+            admissions = authorized(AudioQuality.SuperQuality),
         )
         assertFalse(choices.single { it.quality == AudioQuality.SuperQuality }.enabled)
     }
 
     @Test fun highestAdvertisedFreeQualityAlreadyLocalDisablesAllChoices() {
         val choices = standardUpgradeOptions(
-            listOf(advertised(AudioQuality.Standard), advertised(AudioQuality.HighQuality)),
-            setOf(AudioQuality.HighQuality),
+            advertised = listOf(advertised(AudioQuality.Standard), advertised(AudioQuality.HighQuality)),
+            downloadedResolvedQualities = setOf(AudioQuality.HighQuality),
+            admissions = authorized(AudioQuality.Standard, AudioQuality.HighQuality),
         )
         assertTrue(choices.none { it.enabled })
     }

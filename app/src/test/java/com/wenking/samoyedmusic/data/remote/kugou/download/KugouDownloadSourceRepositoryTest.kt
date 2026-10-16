@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
@@ -201,8 +202,9 @@ class KugouDownloadSourceRepositoryTest {
             sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
                 error("Restricted Download must not use anonymous source.")
             },
-            authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { albumAudioId, _, _ ->
-                assertEquals(requireNotNull(restrictedRequest.songRef).nativeId, albumAudioId)
+            authenticatedSourceDataSource = identityAwareAuthenticatedSource { _, requestedQuality, lookup ->
+                assertEquals(requireNotNull(restrictedRequest.songRef).nativeId, lookup.mixSongId)
+                assertEquals(AudioQuality.HighQuality, requestedQuality)
                 authenticatedCalls += 1
                 KugouAuthenticatedTrackerDataResult.Success(
                     sourceEvidence(hash = HIGH_HASH, bitrate = 320_000, q = "320"),
@@ -229,6 +231,54 @@ class KugouDownloadSourceRepositoryTest {
     }
 
     @Test
+    fun restrictedStandardDownload_hydratesMixSongIdBeforeTrackerAlbumAudioUse() = runBlocking {
+        val restrictedRequest = request(AudioQuality.HighQuality)
+        var observedLookup: KugouAudioIdentityLookup? = null
+        val authenticated = object : KugouAuthenticatedDownloadSourceDataSource {
+            override suspend fun fetch(
+                albumAudioId: String,
+                fileHash: String,
+                requestedQuality: AudioQuality,
+            ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> =
+                error("Identity-aware Standard Download must not dispatch the legacy tracker adapter.")
+
+            override suspend fun fetchWithIdentity(
+                fileHash: String,
+                requestedQuality: AudioQuality,
+                identityLookup: KugouAudioIdentityLookup,
+            ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> {
+                assertEquals(BASE_HASH, fileHash)
+                assertEquals(AudioQuality.HighQuality, requestedQuality)
+                observedLookup = identityLookup
+                return KugouAuthenticatedTrackerDataResult.Success(
+                    sourceEvidence(hash = HIGH_HASH, bitrate = 320_000, size = 54_321L, q = "320"),
+                )
+            }
+        }
+        val result = KugouDownloadSourceRepository(
+            privilegeDataSource = KugouDownloadPrivilegeDataSource {
+                RemoteDataResult.Success(
+                    privilegeEvidence(
+                        capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
+                        capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.VipRequired),
+                    ),
+                )
+            },
+            sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
+                error("Restricted Download must not use anonymous source.")
+            },
+            authenticatedSourceDataSource = authenticated,
+        ).resolve(restrictedRequest) as DownloadSourceResult.Success
+
+        val lookup = requireNotNull(observedLookup)
+        assertEquals(requireNotNull(restrictedRequest.songRef).nativeId, lookup.mixSongId)
+        assertEquals(BASE_HASH, lookup.expectedStandardHash)
+        assertEquals(HIGH_HASH, lookup.expectedQualityHashes[AudioQuality.HighQuality])
+        assertEquals(54_321L, result.descriptor.expectedFileSize)
+        assertEquals(AudioQuality.HighQuality, result.descriptor.resolvedQuality)
+    }
+
+    @Test
     fun authenticatedDownloadUnavailableOrStale_mapsToAuthRequiredNotGenericNetwork() = runBlocking {
         listOf(
             KugouAuthenticatedTrackerFailure.LoggedOut,
@@ -243,7 +293,7 @@ class KugouDownloadSourceRepositoryTest {
                 sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
                     error("Auth-required Download must not use anonymous source.")
                 },
-                authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceDataSource { _, _, _ ->
+                authenticatedSourceDataSource = identityAwareAuthenticatedSource { _, _, _ ->
                     KugouAuthenticatedTrackerDataResult.Failure(authFailure)
                 },
             )
@@ -549,6 +599,29 @@ class KugouDownloadSourceRepositoryTest {
         val partial = com.wenking.samoyedmusic.feature.download.DownloadPartialDescriptor.from(oldSource, 4)
         assertTrue(partial.isCompatibleWith(reconstructed))
     }
+
+    private fun identityAwareAuthenticatedSource(
+        block: suspend (
+            fileHash: String,
+            requestedQuality: AudioQuality,
+            identityLookup: KugouAudioIdentityLookup,
+        ) -> KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence>,
+    ): KugouAuthenticatedDownloadSourceDataSource =
+        object : KugouAuthenticatedDownloadSourceDataSource {
+            override suspend fun fetch(
+                albumAudioId: String,
+                fileHash: String,
+                requestedQuality: AudioQuality,
+            ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> =
+                error("Identity-aware Standard Download must not use a caller-supplied AlbumAudioID.")
+
+            override suspend fun fetchWithIdentity(
+                fileHash: String,
+                requestedQuality: AudioQuality,
+                identityLookup: KugouAudioIdentityLookup,
+            ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> =
+                block(fileHash, requestedQuality, identityLookup)
+        }
 
     private fun repository(
         privilege: KugouDownloadPrivilegeEvidence,

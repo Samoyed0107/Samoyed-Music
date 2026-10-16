@@ -352,11 +352,13 @@ interface DownloadLibraryProjection {
 }
 
 @Stable
-interface ProductionDownloadLibrary : DownloadLibraryProjection {
+interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloadAdmissionRepository {
     /** Actual available Standard renditions, not merely requested quality. */
     fun standardResolvedQualities(song: Song): Set<AudioQuality> = emptySet()
     fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> = emptySet()
     fun standardActiveRequestQualities(song: Song): Set<AudioQuality> = emptySet()
+    override suspend fun verify(song: Song, quality: AudioQuality): StandardDownloadQualityAdmission =
+        StandardDownloadQualityAdmission.Unresolved
     /** New general remote playback only: never replace an explicitly selected local file. */
     suspend fun preferStandardLocalRenditions(entries: List<PlaybackQueueEntry>): List<PlaybackQueueEntry> = entries
     val downloadedVideos: List<VideoEntity>
@@ -386,6 +388,8 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             KugouAuthenticatedTrackerClient(productionAuthRuntime),
         ),
     )
+    private val standardDownloadAdmissionRepository =
+        DownloadSourceStandardAdmissionRepository(sourceRepository)
     private val downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository =
         KugouDownloadQualityCapabilityRepository()
     private val transferTransport = OkHttpDownloadTransferTransport()
@@ -538,8 +542,23 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
     override suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult =
         controller.confirmDownloads(plan)
 
-    override suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult =
-        controller.admitDownloads(songs, quality)
+    override suspend fun verify(song: Song, quality: AudioQuality): StandardDownloadQualityAdmission =
+        standardDownloadAdmissionRepository.verify(song, quality)
+
+    override suspend fun admitDownloads(
+        songs: Collection<Song>,
+        quality: AudioQuality?,
+    ): ManagedDownloadBatchResult {
+        if (quality == null) return controller.admitDownloads(songs, quality)
+        return admitVerifiedStandardDownloads(
+            songs = songs,
+            quality = quality,
+            admissionRepository = standardDownloadAdmissionRepository,
+            admit = { authorizedSongs, authorizedQuality ->
+                controller.admitDownloads(authorizedSongs, authorizedQuality)
+            },
+        )
+    }
 
     override suspend fun admitLiteDownloads(
         songs: Collection<Song>,

@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonParseException
 import com.google.gson.annotations.SerializedName
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
@@ -169,6 +170,13 @@ internal fun interface KugouAuthenticatedDownloadSourceDataSource {
         fileHash: String,
         requestedQuality: AudioQuality,
     ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence>
+
+    suspend fun fetchWithIdentity(
+        fileHash: String,
+        requestedQuality: AudioQuality,
+        identityLookup: KugouAudioIdentityLookup,
+    ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> =
+        KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
 }
 
 internal class KugouAuthenticatedDownloadSourceRemoteDataSource(
@@ -179,6 +187,21 @@ internal class KugouAuthenticatedDownloadSourceRemoteDataSource(
         albumAudioId: String,
         fileHash: String,
         requestedQuality: AudioQuality,
+    ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> =
+        fetchInternal(albumAudioId, fileHash, requestedQuality, identityLookup = null)
+
+    override suspend fun fetchWithIdentity(
+        fileHash: String,
+        requestedQuality: AudioQuality,
+        identityLookup: KugouAudioIdentityLookup,
+    ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> =
+        fetchInternal("", fileHash, requestedQuality, identityLookup)
+
+    private suspend fun fetchInternal(
+        albumAudioId: String,
+        fileHash: String,
+        requestedQuality: AudioQuality,
+        identityLookup: KugouAudioIdentityLookup?,
     ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> = when (
         val result = client.fetch(
             albumAudioId = albumAudioId,
@@ -186,6 +209,7 @@ internal class KugouAuthenticatedDownloadSourceRemoteDataSource(
             fileHash = fileHash,
             requestedQuality = requestedQuality,
             behavior = KugouTrackerBehavior.Download,
+            identityLookup = identityLookup,
         )
     ) {
         is KugouAuthenticatedTrackerDataResult.Failure -> result

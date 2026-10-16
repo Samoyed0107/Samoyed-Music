@@ -1150,6 +1150,7 @@ fun SamoyedMusicApp(
                     downloadedResolvedQualities = downloadLibrary.standardResolvedQualities(song),
                     completedRequestedQualities = downloadLibrary.standardCompletedRequestQualities(song),
                     activeRequestedQualities = downloadLibrary.standardActiveRequestQualities(song),
+                    admissionRepository = downloadLibrary,
                     onConfirm = { confirmedSong, quality ->
                         uiScope.launch { downloadLibrary.admitDownloads(listOf(confirmedSong), quality) }
                     },

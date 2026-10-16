@@ -47,6 +47,7 @@ data class PlaylistDownloadOption(
     val requiresPrivilege: Boolean,
     val enabled: Boolean = true,
     val unavailableReason: String? = null,
+    val downloadAccess: DownloadAccess? = null,
 )
 
 enum class PlaylistDownloadQualityPolicy {
@@ -288,8 +289,9 @@ fun playlistDownloadOptions(
             PlaylistDownloadOption(
                 quality = quality,
                 label = playlistDownloadQualityLabel(quality),
-                estimatedBytes = estimatedBytes(quality),
+                estimatedBytes = null,
                 requiresPrivilege = access.any { it == DownloadAccess.VipRequired },
+                downloadAccess = access.singleOrNull(),
                 enabled = enabled,
                 unavailableReason = reason,
             )

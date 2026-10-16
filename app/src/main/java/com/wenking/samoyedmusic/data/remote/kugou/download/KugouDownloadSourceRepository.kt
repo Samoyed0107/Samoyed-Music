@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
@@ -83,7 +84,20 @@ internal class KugouDownloadSourceRepository(
                 ?: return DownloadSourceResult.Failure(
                     DownloadSourceFailure.AccessRestricted(requireNotNull(requestedAccess)),
                 )
-            when (val result = authenticated.fetch(requireNotNull(request.songRef).nativeId, contentKey, request.requestedQuality)) {
+            val songRef = requireNotNull(request.songRef)
+            val identityLookup = KugouAudioIdentityLookup(
+                mixSongId = songRef.nativeId,
+                expectedStandardHash = privilege.capabilities[AudioQuality.Standard]?.providerRenditionHash,
+                knownAlbumId = null,
+                expectedQualityHashes = privilege.capabilities.mapValues { (_, capability) ->
+                    capability.providerRenditionHash
+                },
+            )
+            when (val result = authenticated.fetchWithIdentity(
+                fileHash = contentKey,
+                requestedQuality = request.requestedQuality,
+                identityLookup = identityLookup,
+            )) {
                 is KugouAuthenticatedTrackerDataResult.Failure ->
                     return DownloadSourceResult.Failure(result.failure.toDownloadFailure())
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value

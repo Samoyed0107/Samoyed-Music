@@ -72,8 +72,15 @@ class R3RequestedResolvedFallbackProbeTest {
         val advertised = AudioQuality.providerRequestable.map { quality ->
             PlaylistDownloadOption(quality, quality.name, null, requiresPrivilege = false)
         }
-        val options = standardUpgradeOptions(advertised, actualQualities, requestedQualities)
-            .associateBy(PlaylistDownloadOption::quality)
+        val admissions = AudioQuality.providerRequestable.associateWith { quality ->
+            StandardDownloadQualityAdmission.Authorized(quality, exactFileSizeBytes = null)
+        }
+        val options = standardUpgradeOptions(
+            advertised,
+            actualQualities,
+            requestedQualities,
+            admissions = admissions,
+        ).associateBy(PlaylistDownloadOption::quality)
         assertFalse(options.getValue(AudioQuality.HiRes).enabled)
         assertEquals("该请求曾降级为其他音质，需先管理原完成记录",
             options.getValue(AudioQuality.HiRes).unavailableReason)
