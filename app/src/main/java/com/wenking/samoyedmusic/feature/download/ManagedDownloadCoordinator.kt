@@ -384,26 +384,38 @@ class ManagedDownloadCoordinator(
         }
     }
 
-    suspend fun deleteDownload(managedDownloadId: String): ManagedDownloadDeleteResult {
+    suspend fun deleteDownload(managedDownloadId: String): ManagedDownloadDeleteResult =
+        deleteDownloadInternal(managedDownloadId, expected = null)
+
+    suspend fun deleteDownloadIfCurrent(expected: CompletedDownload): ManagedDownloadDeleteResult =
+        deleteDownloadInternal(expected.managedDownloadId, expected)
+
+    private suspend fun deleteDownloadInternal(
+        managedDownloadId: String,
+        expected: CompletedDownload?,
+    ): ManagedDownloadDeleteResult {
         val ownershipKey = repository.getCompleted(managedDownloadId)?.requestIdentity?.ownershipKey
             ?: repository.getAttempt(managedDownloadId)?.requestIdentity?.ownershipKey
             ?: return ManagedDownloadDeleteResult.NotFound
         return lane(ownershipKey).withLock {
             val completed = repository.getCompleted(managedDownloadId) ?: return@withLock ManagedDownloadDeleteResult.NotFound
+            if (expected != null && completed != expected) return@withLock ManagedDownloadDeleteResult.NotFound
             when (val deletion = mediaStore.delete(completed.mediaStoreAssetKey)) {
                 MediaStoreDeleteResult.Deleted,
                 MediaStoreDeleteResult.Missing,
                 -> try {
-                    repository.removeCompleted(managedDownloadId)
-                    ManagedDownloadDeleteResult.Deleted
+                    val removed = if (expected != null) repository.removeCompletedIfCurrent(expected)
+                        else repository.removeCompleted(managedDownloadId)
+                    if (removed) ManagedDownloadDeleteResult.Deleted else ManagedDownloadDeleteResult.NotFound
                 } catch (error: Exception) {
                     ManagedDownloadDeleteResult.PartialStorageFailure(error.message)
                 }
                 is MediaStoreDeleteResult.Failure -> {
                     if (mediaStore.inspect(completed.mediaStoreAssetKey) is MediaStoreAssetInspection.Missing) {
                         try {
-                            repository.removeCompleted(managedDownloadId)
-                            ManagedDownloadDeleteResult.Deleted
+                            val removed = if (expected != null) repository.removeCompletedIfCurrent(expected)
+                                else repository.removeCompleted(managedDownloadId)
+                            if (removed) ManagedDownloadDeleteResult.Deleted else ManagedDownloadDeleteResult.NotFound
                         } catch (error: Exception) {
                             ManagedDownloadDeleteResult.PartialStorageFailure(error.message)
                         }

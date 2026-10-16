@@ -129,6 +129,8 @@ internal class ProductionDownloadRootController(
         coordinator.admitTransfer(request, presentation, partial, timestamp)
     },
     private val deleteDownload: suspend (String) -> ManagedDownloadDeleteResult = coordinator::deleteDownload,
+    private val deleteSelectedDownload: suspend (CompletedDownload) -> ManagedDownloadDeleteResult =
+        coordinator::deleteDownloadIfCurrent,
 ) {
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val transientStates = ConcurrentHashMap<String, ProductionDownloadState>()
@@ -269,7 +271,7 @@ internal class ProductionDownloadRootController(
         markDeleting(id)
         scope.launch {
             if (repository.getCompleted(id) == expected) {
-                deletePreparedAndAwait(id)
+                deletePreparedAndAwait(id, expected)
             } else {
                 transientStates.remove(id)
                 refresh(initialized = state.initialized)
@@ -384,9 +386,12 @@ internal class ProductionDownloadRootController(
         refresh(initialized = state.initialized)
     }
 
-    private suspend fun deletePreparedAndAwait(managedDownloadId: String): ManagedDownloadDeleteResult {
+    private suspend fun deletePreparedAndAwait(
+        managedDownloadId: String,
+        expected: CompletedDownload? = null,
+    ): ManagedDownloadDeleteResult {
         val result = try {
-            deleteDownload(managedDownloadId)
+            if (expected != null) deleteSelectedDownload(expected) else deleteDownload(managedDownloadId)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

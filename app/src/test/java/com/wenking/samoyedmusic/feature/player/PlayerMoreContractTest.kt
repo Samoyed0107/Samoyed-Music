@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.player
 
 import com.wenking.samoyedmusic.resolvePlayerMoreRequest
+import com.wenking.samoyedmusic.resolvePlayerMoreDownload
 import com.wenking.samoyedmusic.enqueueSongActionNext
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.FakeMusicData
@@ -11,6 +12,12 @@ import com.wenking.samoyedmusic.feature.cloud.Stage1CloudDemoData
 import com.wenking.samoyedmusic.feature.cloud.cloudDownloadToLocalUnavailableReason
 import com.wenking.samoyedmusic.feature.cloud.cloudSongActionRequest
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
+import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
+import com.wenking.samoyedmusic.feature.localmusic.LocalArtworkStyle
+import com.wenking.samoyedmusic.feature.localmusic.asPlaybackQueueEntry
+import com.wenking.samoyedmusic.feature.download.DownloadLibraryProjection
+import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.SongAction
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
@@ -40,6 +47,52 @@ class PlayerMoreContractTest {
             "player-more",
         ).canonicalId(),
     )
+
+    @Test
+    fun playerMoreMatchesBothDirectionsOfExactLocalUriAndPreservesConversionAuthority() {
+        fun download(id: String, asset: Long) = DownloadedKugouTrack(
+            id = id, song = song, artworkStyle = LocalArtworkStyle.Missing,
+            downloadedQualityLabel = "Standard", format = "MP3", fileSizeLabel = null,
+            downloadedTimeLabel = null,
+            localLocation = "content://media/external_primary/audio/media/$asset",
+            managedDownloadId = id,
+        )
+        val lite = download("lite-managed", 101L)
+        val standard = download("standard-managed", 102L)
+        val downloads = object : DownloadLibraryProjection {
+            override val downloadedTracks = listOf(lite, standard)
+            override fun resolve(request: SongActionRequest): SongActionRequest =
+                request.copy(capabilities = request.capabilities.copy(
+                    downloadState = if (request.managedDownloadId != null &&
+                        downloadedTracks.any { it.managedDownloadId == request.managedDownloadId &&
+                            it.localLocation == request.selectedLocalLocation }
+                    ) SongDownloadState.CompletedManaged {} else SongDownloadState.Unsupported,
+                ))
+        }
+        val player = FakePlayerController(emptyList())
+        val anchor = com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor(0, 0, 1, 1)
+        listOf(standard, lite).forEach { selected ->
+            player.playQueueEntries(listOf(selected.asPlaybackQueueEntry()), startIndex = 0)
+            val initial = requireNotNull(resolvePlayerMoreRequest(
+                player.state, downloads, emptyList(), anchor,
+            ))
+            val final = resolvePlayerMoreDownload(initial, downloads::resolve)
+            assertEquals(selected.managedDownloadId, final.managedDownloadId)
+            assertEquals(selected.localLocation, final.selectedLocalLocation)
+            assertEquals(selected.asPlaybackQueueEntry().sourceContext, final.playbackEntry?.sourceContext)
+            assertTrue(final.capabilities.downloadState is SongDownloadState.CompletedManaged)
+        }
+        val ambiguous = object : DownloadLibraryProjection {
+            override val downloadedTracks = listOf(lite, lite.copy(id = "duplicate", managedDownloadId = "duplicate"))
+            override fun resolve(request: SongActionRequest) = downloads.resolve(request)
+        }
+        player.playQueueEntries(listOf(lite.asPlaybackQueueEntry()), startIndex = 0)
+        val noArbitrarySelection = requireNotNull(resolvePlayerMoreRequest(
+            player.state, ambiguous, emptyList(), anchor,
+        ))
+        assertNull(noArbitrarySelection.managedDownloadId)
+        assertFalse(playerMoreActionsFor(noArbitrarySelection).any { it.id == SongActionId.DeleteDownload })
+    }
 
     @Test
     fun playerMoreUsesExactFrozenEntriesAndNeverDuplicatesFavorite() {

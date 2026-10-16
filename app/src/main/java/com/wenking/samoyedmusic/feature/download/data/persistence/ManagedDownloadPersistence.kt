@@ -58,6 +58,9 @@ interface ManagedDownloadRepository {
     fun commitCompleted(attemptId: String, completedDownload: CompletedDownload)
     fun replaceCompleted(completedDownload: CompletedDownload)
     fun removeCompleted(managedDownloadId: String): Boolean
+    /** Atomically retire only the completion generation originally selected by the caller. */
+    fun removeCompletedIfCurrent(expected: CompletedDownload): Boolean =
+        getCompleted(expected.managedDownloadId) == expected && removeCompleted(expected.managedDownloadId)
 }
 
 class AtomicFileManagedDownloadRepository private constructor(
@@ -137,6 +140,13 @@ class AtomicFileManagedDownloadRepository private constructor(
         val current = readStateLocked()
         if (managedDownloadId !in current.completedById) return@withLock false
         writeStateLocked(current.copy(completedById = current.completedById - managedDownloadId))
+        true
+    }
+
+    override fun removeCompletedIfCurrent(expected: CompletedDownload): Boolean = processStateLock.withLock {
+        val current = readStateLocked()
+        if (current.completedById[expected.managedDownloadId] != expected) return@withLock false
+        writeStateLocked(current.copy(completedById = current.completedById - expected.managedDownloadId))
         true
     }
 

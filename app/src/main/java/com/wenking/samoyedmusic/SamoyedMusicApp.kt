@@ -269,10 +269,18 @@ internal fun resolvePlayerMoreRequest(
         return cloudPlayerMoreActionRequest(current, anchor)
     }
     val song = playerState.currentSong ?: return null
-    val managedDownload = downloadLibrary.downloadedTracks
-        .firstOrNull { track -> track.song.id == song.id }
-    val externalLocal = externalLocalTracks
-        .firstOrNull { track -> track.membershipAuthoritative && track.asPlaybackSong().id == song.id }
+    val currentLocation = (current?.sourceContext as? com.wenking.samoyedmusic.playback.PlaybackSourceContext.LocalMediaLocation)?.location
+    val managedDownload = if (current?.source == PlaybackQueueSource.ManagedDownload && currentLocation != null) {
+        downloadLibrary.downloadedTracks.singleOrNull { track ->
+            track.song.id == song.id && track.managedDownloadId != null && track.localLocation == currentLocation
+        }
+    } else null
+    val externalLocal = if (current?.source == PlaybackQueueSource.LocalLibrary && currentLocation != null) {
+        externalLocalTracks.singleOrNull { track ->
+            track.membershipAuthoritative && track.asPlaybackSong().id == song.id &&
+                track.localLocation == currentLocation
+        }
+    } else null
     val baseRequest = when {
         managedDownload != null -> localTrackSongActionRequest(
             track = managedDownload,
@@ -284,6 +292,14 @@ internal fun resolvePlayerMoreRequest(
             context = SongActionContext.LocalLibrary,
             anchor = anchor,
         )
+        current?.source == PlaybackQueueSource.ManagedDownload ||
+            current?.source == PlaybackQueueSource.LocalLibrary -> return PlayerMoreActionRequest(
+                song = song, title = current.presentation.title,
+                context = SongActionContext.DownloadCollection,
+                capabilities = SongActionCapabilities(canPlayNext = true, canDownload = false, canShare = false),
+                information = playbackPresentationInformation(current.presentation),
+                anchor = anchor, playbackEntry = current,
+            )
         else -> remoteSongActionRequest(
             song = song,
             context = SongActionContext.RemoteCatalog,

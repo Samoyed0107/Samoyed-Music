@@ -464,6 +464,50 @@ class ManagedDownloadCoordinatorTest {
     }
 
     @Test
+    fun exactCompletionDeletionRejectsReusedManagedIdAndDuplicateConfirmation() = runBlocking {
+        val original = completed()
+        val replacement = original.copy(
+            mediaStoreAssetKey = MediaStoreAssetKey("external_primary", 104L),
+            completedAtEpochMillis = 4L,
+        )
+        val repository = FakeRepository().apply { putCompleted(original) }
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+
+        repository.putCompleted(replacement)
+        assertEquals(ManagedDownloadDeleteResult.NotFound, coordinator.deleteDownloadIfCurrent(original))
+        assertTrue(gateway.deletedKeys.isEmpty())
+        assertEquals(replacement, repository.getCompleted(MANAGED_ID))
+
+        assertEquals(ManagedDownloadDeleteResult.Deleted, coordinator.deleteDownloadIfCurrent(replacement))
+        assertEquals(listOf(replacement.mediaStoreAssetKey), gateway.deletedKeys)
+        repository.putCompleted(original.copy(mediaStoreAssetKey = MediaStoreAssetKey("external_primary", 105L)))
+        assertEquals(ManagedDownloadDeleteResult.NotFound, coordinator.deleteDownloadIfCurrent(replacement))
+        assertEquals(1, gateway.deletedKeys.size)
+        assertEquals(105L, repository.getCompleted(MANAGED_ID)?.mediaStoreAssetKey?.mediaStoreId)
+    }
+
+    @Test
+    fun replacementDuringPhysicalDeleteCannotBeRemovedByOldCompletionCommit() = runBlocking {
+        val original = completed()
+        val replacement = original.copy(
+            mediaStoreAssetKey = MediaStoreAssetKey("external_primary", 104L),
+            completedAtEpochMillis = 4L,
+        )
+        val repository = FakeRepository().apply { putCompleted(original) }
+        val gateway = FakeMediaStoreGateway().apply {
+            onDelete = { key ->
+                assertEquals(original.mediaStoreAssetKey, key)
+                repository.putCompleted(replacement)
+            }
+        }
+        val result = coordinator(repository, gateway).deleteDownloadIfCurrent(original)
+        assertEquals(ManagedDownloadDeleteResult.NotFound, result)
+        assertEquals(listOf(original.mediaStoreAssetKey), gateway.deletedKeys)
+        assertEquals(replacement, repository.getCompleted(MANAGED_ID))
+    }
+
+    @Test
     fun deleteFailureWithConfirmedMissingAssetConvergesAsAlreadyPhysicallyGone() = runBlocking {
         val repository = FakeRepository().apply { putCompleted(completed()) }
         val gateway = FakeMediaStoreGateway().apply {
@@ -621,6 +665,7 @@ class ManagedDownloadCoordinatorTest {
         var finalizeResult = 1
         var deleteResult: MediaStoreDeleteResult = MediaStoreDeleteResult.Deleted
         var onCopy: (() -> Unit)? = null
+        var onDelete: ((MediaStoreAssetKey) -> Unit)? = null
         var onOrphanCleanup: ((Set<MediaStoreAssetKey>) -> Unit)? = null
         val inspections = mutableMapOf<MediaStoreAssetKey, MediaStoreAssetInspection>()
         val deletedKeys = mutableListOf<MediaStoreAssetKey>()
@@ -653,6 +698,7 @@ class ManagedDownloadCoordinatorTest {
 
         override fun delete(assetKey: MediaStoreAssetKey): MediaStoreDeleteResult {
             deleteCount += 1
+            onDelete?.invoke(assetKey)
             if (deleteResult is MediaStoreDeleteResult.Deleted || deleteResult is MediaStoreDeleteResult.Missing) {
                 deletedKeys += assetKey
                 inspections.remove(assetKey)

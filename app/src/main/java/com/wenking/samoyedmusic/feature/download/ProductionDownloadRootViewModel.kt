@@ -579,7 +579,9 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         is ProductionDownloadState.Resuming -> SongDownloadState.Resuming(progressFraction)
         ProductionDownloadState.Publishing -> SongDownloadState.Publishing
         is ProductionDownloadState.Completed -> SongDownloadState.CompletedManaged {
-            controller.delete(managedDownloadId)
+            if (rootState.durableState.completedById[managedDownloadId] == download) {
+                controller.deleteSelected(download)
+            }
         }
         is ProductionDownloadState.FailedTransfer -> SongDownloadState.FailedTransfer(detail) {
             controller.resume(managedDownloadId)
@@ -588,14 +590,23 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             controller.retryRecovery()
         }
         is ProductionDownloadState.Unverified -> SongDownloadState.Unverified {
-            controller.delete(managedDownloadId)
+            if (rootState.durableState.completedById[managedDownloadId] == download) {
+                controller.deleteSelected(download)
+            }
         }
         is ProductionDownloadState.Missing -> SongDownloadState.Missing {
-            controller.delete(managedDownloadId)
+            if (rootState.durableState.completedById[managedDownloadId] == download) {
+                controller.deleteSelected(download)
+            }
         }
         ProductionDownloadState.Deleting -> SongDownloadState.Deleting
-        is ProductionDownloadState.DeleteFailed -> SongDownloadState.DeleteFailed(detail) {
-            controller.delete(managedDownloadId)
+        is ProductionDownloadState.DeleteFailed -> {
+            val expected = rootState.durableState.completedById[managedDownloadId]
+            if (expected == null) SongDownloadState.Unsupported else SongDownloadState.DeleteFailed(detail) {
+                if (rootState.durableState.completedById[managedDownloadId] == expected) {
+                    controller.deleteSelected(expected)
+                }
+            }
         }
     }
 

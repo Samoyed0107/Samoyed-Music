@@ -217,6 +217,8 @@ data class PlayerMoreActionRequest(
     val anchor: SongOverflowAnchor? = null,
     val sourceRemoval: SongSourceRemoval? = null,
     val playbackEntry: PlaybackQueueEntry? = null,
+    val managedDownloadId: String? = null,
+    val selectedLocalLocation: String? = null,
 )
 
 fun SongActionRequest.toPlayerMoreActionRequest(): PlayerMoreActionRequest = PlayerMoreActionRequest(
@@ -228,6 +230,8 @@ fun SongActionRequest.toPlayerMoreActionRequest(): PlayerMoreActionRequest = Pla
     anchor = anchor,
     sourceRemoval = sourceRemoval,
     playbackEntry = playbackEntry,
+    managedDownloadId = managedDownloadId,
+    selectedLocalLocation = selectedLocalLocation,
 )
 
 fun PlayerMoreActionRequest.toSongActionRequestOrNull(): SongActionRequest? = song?.let { canonicalSong ->
@@ -239,6 +243,8 @@ fun PlayerMoreActionRequest.toSongActionRequestOrNull(): SongActionRequest? = so
         anchor = anchor,
         sourceRemoval = sourceRemoval,
         playbackEntry = playbackEntry,
+        managedDownloadId = managedDownloadId,
+        selectedLocalLocation = selectedLocalLocation,
     )
 }
 
