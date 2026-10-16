@@ -164,13 +164,12 @@ internal class ProductionDownloadRootController(
         val selected = entries[boundedIndex]
         fun isMissingManaged(entry: PlaybackQueueEntry): Boolean {
             if (entry.source != PlaybackQueueSource.ManagedDownload) return false
-            val sourceKey = requireNotNull(entry.song).id
+            val selectedLocation = (entry.sourceContext as? com.wenking.samoyedmusic.playback.PlaybackSourceContext.LocalMediaLocation)?.location
+                ?: return true
             val matching = state.durableState.completedById.values.filter {
-                it.requestIdentity.sourceKey == sourceKey
+                "content://media/${it.mediaStoreAssetKey.volumeName}/audio/media/${it.mediaStoreAssetKey.mediaStoreId}" == selectedLocation
             }
-            return matching.isNotEmpty() && matching.all {
-                it.availability == ManagedDownloadAvailability.Missing
-            }
+            return matching.none { it.availability != ManagedDownloadAvailability.Missing }
         }
 
         if (isMissingManaged(selected)) return ManagedLocalPlaybackPreparation.MissingSelectedAsset
@@ -260,6 +259,23 @@ internal class ProductionDownloadRootController(
     fun cancel(managedDownloadId: String): Boolean {
         val attempt = repository.getAttempt(managedDownloadId) ?: return false
         return executor.cancel(attempt.requestIdentity, File(attempt.partialPath))
+    }
+
+    fun deleteSelected(expected: CompletedDownload): Boolean {
+        val id = expected.managedDownloadId
+        if (repository.getCompleted(id) != expected) return false
+        val existing = transientStates[id]
+        if (existing != null && existing !is ProductionDownloadState.DeleteFailed) return false
+        markDeleting(id)
+        scope.launch {
+            if (repository.getCompleted(id) == expected) {
+                deletePreparedAndAwait(id)
+            } else {
+                transientStates.remove(id)
+                refresh(initialized = state.initialized)
+            }
+        }
+        return true
     }
 
     fun delete(managedDownloadId: String): Boolean {

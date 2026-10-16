@@ -120,6 +120,9 @@ fun localTrackSongActionRequest(
                 localPath = track.localLocation,
             ),
             anchor = anchor,
+            managedDownloadId = track.managedDownloadId,
+            selectedLocalLocation = track.localLocation,
+            playbackEntry = track.takeIf(LocalDownloadTrack::isPlaybackEligible)?.asPlaybackQueueEntry(),
         )
     }
 }

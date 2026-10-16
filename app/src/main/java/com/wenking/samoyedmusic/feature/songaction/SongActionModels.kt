@@ -204,6 +204,8 @@ data class SongActionRequest(
     val anchor: SongOverflowAnchor? = null,
     val sourceRemoval: SongSourceRemoval? = null,
     val playbackEntry: PlaybackQueueEntry? = null,
+    val managedDownloadId: String? = null,
+    val selectedLocalLocation: String? = null,
 )
 
 data class PlayerMoreActionRequest(

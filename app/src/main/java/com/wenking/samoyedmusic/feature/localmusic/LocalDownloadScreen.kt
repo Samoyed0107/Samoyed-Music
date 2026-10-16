@@ -618,7 +618,7 @@ private fun LocalSongsContent(
                 selectionState = selectionState,
                 onPlayTrack = { track ->
                     val request = localPlaybackRequest(tracks, track.id) ?: return@localTrackRows
-                    if (playerState.currentSong?.id == track.asPlaybackSong().id) {
+                    if (isCurrentLocalTrackOccurrence(playerState, track)) {
                         onPlayPause()
                     } else {
                         onPlayQueueEntries(request.entries, request.startIndex)
@@ -641,6 +641,13 @@ private fun LocalSongsContent(
     }
 }
 
+private fun isCurrentLocalTrackOccurrence(playerState: PlayerUiState, track: LocalDownloadTrack): Boolean {
+    val current = playerState.currentOccurrence ?: return false
+    val selected = track.asPlaybackQueueEntry()
+    return current.song?.id == selected.song?.id && current.source == selected.source &&
+        current.sourceContext == selected.sourceContext
+}
+
 private fun LazyListScope.localTrackRows(
     tracks: List<LocalDownloadTrack>,
     collection: LocalTrackCollectionResult,
@@ -654,7 +661,7 @@ private fun LazyListScope.localTrackRows(
 ) {
     itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
                     val song = track.asPlaybackSong()
-                    val current = playerState.currentSong?.id == song.id
+                    val current = isCurrentLocalTrackOccurrence(playerState, track)
                     LibrarySongRow(
                         rowNumber = index + 1,
                         title = track.title,

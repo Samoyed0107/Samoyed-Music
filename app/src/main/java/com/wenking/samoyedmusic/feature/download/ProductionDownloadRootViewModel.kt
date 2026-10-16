@@ -424,6 +424,32 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
     }
 
     override fun resolve(request: SongActionRequest): SongActionRequest {
+        val selectedManagedId = request.managedDownloadId
+        if (selectedManagedId != null || request.context == com.wenking.samoyedmusic.feature.songaction.SongActionContext.DownloadCollection || request.information.origin == com.wenking.samoyedmusic.feature.songaction.SongMediaOrigin.ManagedDownload) {
+            val selected = selectedManagedId?.let(rootState.durableState.completedById::get)
+            val selectedUri = request.selectedLocalLocation ?: (request.playbackEntry?.sourceContext as? com.wenking.samoyedmusic.playback.PlaybackSourceContext.LocalMediaLocation)?.location
+            val validSelection = rootState.initialized && selected != null &&
+                selected.requestIdentity.sourceKey == request.song.id &&
+                selectedUri == com.wenking.samoyedmusic.feature.localmusic.data.mediastore.mediaStoreAudioContentUri(selected.mediaStoreAssetKey)
+            val exactState = if (validSelection) {
+                when (selected!!.availability) {
+                    ManagedDownloadAvailability.Available -> SongDownloadState.CompletedManaged {
+                        if (rootState.durableState.completedById[selected.managedDownloadId] == selected) {
+                            controller.deleteSelected(selected)
+                        }
+                    }
+                    ManagedDownloadAvailability.Unverified -> SongDownloadState.Unverified {
+                        if (rootState.durableState.completedById[selected.managedDownloadId] == selected) {
+                            controller.deleteSelected(selected)
+                        }
+                    }
+                    ManagedDownloadAvailability.Missing -> SongDownloadState.Unsupported
+                }
+            } else SongDownloadState.Unsupported
+            return request.copy(capabilities = request.capabilities.copy(
+                canDownload = false, downloadState = exactState,
+            ))
+        }
         val requestedQuality = requestedDownloadQualityFor(request)
         val backendProvenance = requestedDownloadBackendFor(request)
         val structurallyRequestable = downloadRequestFor(request.song, requestedQuality, backendProvenance) != null

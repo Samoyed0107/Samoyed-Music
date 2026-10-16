@@ -156,15 +156,15 @@ class ManagedDownloadCoordinatorTest {
     }
 
     @Test
-    fun twoQualityRequestsForSameCanonicalSongDoNotCreateTwoAttempts() = runBlocking {
+    fun twoQualityRequestsForSameCanonicalSongUseIndependentOwnershipLanes() = runBlocking {
         val repository = FakeRepository()
         val coordinator = coordinator(repository, FakeMediaStoreGateway())
         val first = coordinator.admitTransfer(request(AudioQuality.Standard), presentation(), tempFile(0), 1L)
         val second = coordinator.admitTransfer(request(AudioQuality.HighQuality), presentation(), tempFile(0), 2L)
 
         assertTrue(first is ManagedDownloadAdmission.Admitted)
-        assertTrue(second is ManagedDownloadAdmission.SongAlreadyManaged)
-        assertEquals(1, repository.listAttempts().size)
+        assertTrue(second is ManagedDownloadAdmission.Admitted)
+        assertEquals(2, repository.listAttempts().size)
     }
 
     @Test
@@ -724,9 +724,9 @@ class ManagedDownloadCoordinatorTest {
             }
 
         override fun putAttempt(attempt: ManagedDownloadAttempt) {
-            val blocker = attempts.values.firstOrNull { it.songRef == attempt.songRef && it.managedDownloadId != attempt.managedDownloadId }
+            val blocker = attempts.values.firstOrNull { it.requestIdentity.ownershipKey == attempt.requestIdentity.ownershipKey && it.managedDownloadId != attempt.managedDownloadId }
                 ?: completed.values.firstOrNull {
-                    it.songRef == attempt.songRef && it.availability != ManagedDownloadAvailability.Missing &&
+                    it.requestIdentity.ownershipKey == attempt.requestIdentity.ownershipKey && it.availability != ManagedDownloadAvailability.Missing &&
                         it.managedDownloadId != attempt.managedDownloadId
                 }
             check(blocker == null)
