@@ -595,6 +595,122 @@ class VideoDownloadLibraryOwnerTest {
     }
 
     @Test
+    fun competingObserverRetiresMissingBeforeOurCasAndRefreshPublishesCurrentEmptyState() = runBlocking {
+        val completed = completed("vdo_library_owner_cas_lost_removed_0001")
+        val stateFile = MemoryVideoDownloadStateFile()
+        val repository = AtomicFileVideoDownloadRepository(stateFile)
+        val competingObserver = AtomicFileVideoDownloadRepository(stateFile)
+        commit(repository, completed)
+        var loadCount = 0
+        var staleCasResult: Boolean? = null
+        val runtime = object : VideoDownloadLibraryRuntime {
+            override fun loadState(): VideoDownloadPersistentState {
+                loadCount++
+                return repository.loadState()
+            }
+
+            override fun retireMissingCompleted(expected: CompletedVideoDownload): Boolean {
+                assertEquals(completed, expected)
+                assertTrue(competingObserver.removeCompletedIfCurrent(expected))
+                return repository.removeCompletedIfCurrent(expected).also { staleCasResult = it }
+            }
+        }
+
+        val owner = owner(runtime, VideoDownloadAssetInspector { VideoDownloadAssetAvailability.Missing })
+        owner.refresh()
+
+        assertEquals(false, staleCasResult)
+        assertEquals(2, loadCount) // initial S0 and mandatory post-CAS durable read
+        assertEquals(VideoDownloadLibraryState.Empty, owner.state)
+        assertTrue(repository.loadState().completedById.isEmpty())
+    }
+
+    @Test
+    fun competingObserverReplacesMissingBeforeOurCasAndRefreshPreservesNewCompletion() = runBlocking {
+        val completed = completed("vdo_library_owner_cas_lost_replaced_0001")
+        val replacement = completed.copy(completedAtEpochMillis = 99L)
+        val stateFile = MemoryVideoDownloadStateFile()
+        val repository = AtomicFileVideoDownloadRepository(stateFile)
+        val competingObserver = AtomicFileVideoDownloadRepository(stateFile)
+        commit(repository, completed)
+        var loadCount = 0
+        var staleCasResult: Boolean? = null
+        val runtime = object : VideoDownloadLibraryRuntime {
+            override fun loadState(): VideoDownloadPersistentState {
+                loadCount++
+                return repository.loadState()
+            }
+
+            override fun retireMissingCompleted(expected: CompletedVideoDownload): Boolean {
+                assertEquals(completed, expected)
+                assertTrue(competingObserver.removeCompletedIfCurrent(expected))
+                commit(competingObserver, replacement)
+                return repository.removeCompletedIfCurrent(expected).also { staleCasResult = it }
+            }
+        }
+        val inspector = VideoDownloadAssetInspector { candidate ->
+            if (candidate == completed) {
+                VideoDownloadAssetAvailability.Missing
+            } else {
+                VideoDownloadAssetAvailability.Available(VideoDownloadCurrentAssetMetadata(
+                    mediaStoreId = candidate.asset.mediaStoreId,
+                    byteSize = candidate.asset.byteSize,
+                    mimeType = "video/mp4",
+                    displayName = "replacement.mp4",
+                ))
+            }
+        }
+
+        val owner = owner(runtime, inspector)
+        owner.refresh()
+
+        assertEquals(false, staleCasResult)
+        assertEquals(2, loadCount)
+        val row = (owner.state as VideoDownloadLibraryState.Content).rows.single()
+        assertEquals(replacement.operationId, row.operationId)
+        assertEquals(99L, row.completedAtEpochMillis)
+        assertTrue(row.assetAvailability is VideoDownloadAssetAvailability.Available)
+        assertEquals(replacement, repository.loadState().completedById.values.single())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun casLossWithNoActiveAttemptsConvergesWithoutPollingOrAnotherRefresh() = runTest {
+        val completed = completed("vdo_library_owner_cas_no_poll_0001")
+        val stateFile = MemoryVideoDownloadStateFile()
+        val repository = AtomicFileVideoDownloadRepository(stateFile)
+        val competingObserver = AtomicFileVideoDownloadRepository(stateFile)
+        commit(repository, completed)
+        var loadCount = 0
+        val runtime = object : VideoDownloadLibraryRuntime {
+            override fun loadState(): VideoDownloadPersistentState {
+                loadCount++
+                return repository.loadState()
+            }
+
+            override fun retireMissingCompleted(expected: CompletedVideoDownload): Boolean {
+                assertTrue(competingObserver.removeCompletedIfCurrent(expected))
+                return repository.removeCompletedIfCurrent(expected)
+            }
+        }
+        val owner = VideoDownloadLibraryOwner(
+            runtime = runtime,
+            projector = VideoDownloadLibraryProjector(VideoDownloadAssetInspector { VideoDownloadAssetAvailability.Missing }),
+            ioDispatcher = Dispatchers.Unconfined,
+            refreshIntervalMillis = 100L,
+        )
+        owner.startVisibleRefresh(backgroundScope)
+        owner.refresh()
+        assertEquals(VideoDownloadLibraryState.Empty, owner.state)
+        assertEquals(2, loadCount)
+
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(2, loadCount) // no active O1: no background polling to repair stale UI
+        assertEquals(VideoDownloadLibraryState.Empty, owner.state)
+    }
+
+    @Test
     fun nonMissingCompletedAssetFailuresRemainVisibleAndDurable() = runBlocking {
         val unreadable = completed("vdo_library_owner_unreadable_0001")
         val inconsistent = completed("vdo_library_owner_inconsistent_0001")

@@ -195,13 +195,14 @@ class VideoDownloadLibraryOwner internal constructor(
                     .map { it.operationId }
                     .toSet()
                 if (missingOperationIds.isNotEmpty()) {
-                    val retiredOperationIds = try {
+                    projected = try {
                         withContext(ioDispatcher) {
                             durable.completedById.values
                                 .filter { it.operationId in missingOperationIds }
-                                .filter { runtime.retireMissingCompleted(it) }
-                                .map { it.operationId }
-                                .toSet()
+                                .forEach { runtime.retireMissingCompleted(it) }
+                            // CAS=false may mean a competing owner retired or replaced this entry.
+                            // Always project current durable truth, not the original snapshot.
+                            projector.project(runtime.loadState())
                         }
                     } catch (failure: Throwable) {
                         if (failure is CancellationException) throw failure
@@ -209,14 +210,6 @@ class VideoDownloadLibraryOwner internal constructor(
                         state = VideoDownloadLibraryState.RepositoryError(failure.toString())
                         updatePolling()
                         return
-                    }
-                    if (retiredOperationIds.isNotEmpty()) {
-                        val reconciledDurable = durable.copy(
-                            completedById = durable.completedById.filterValues {
-                                it.operationId !in retiredOperationIds
-                            },
-                        )
-                        projected = withContext(ioDispatcher) { projector.project(reconciledDurable) }
                     }
                 }
             }
