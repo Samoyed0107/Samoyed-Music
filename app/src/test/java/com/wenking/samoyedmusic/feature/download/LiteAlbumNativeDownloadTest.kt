@@ -68,7 +68,7 @@ class LiteAlbumNativeDownloadTest {
         assertEquals(native.stableId, same.stableId)
         assertNotEquals(native.sourceKey, canonical.sourceKey)
         assertNotEquals(native.stableId, canonical.stableId)
-        assertEquals("remote_kugou_song_NTI|Standard|$hash", canonical.stableId)
+        assertEquals("STANDARD|remote_kugou_song_NTI|Standard|$hash", canonical.stableId)
         assertEquals(native.sourceKey, DownloadRequestIdentity(null, AudioQuality.Standard, "f".repeat(32), identity).sourceKey)
     }
 
