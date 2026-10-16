@@ -778,8 +778,14 @@ fun SamoyedMusicApp(
                             state = playerState,
                             onOpenFullPlayer = navController::navigateToFullPlayer,
                             onPlayPause = playerController::togglePlayPause,
-                            onPrevious = playerController::playPrevious,
-                            onNext = playerController::playNext,
+                            onPrevious = {
+                                playbackSelectionGate.accept()
+                                playerController.playPrevious()
+                            },
+                            onNext = {
+                                playbackSelectionGate.accept()
+                                playerController.playNext()
+                            },
                             onRepeat = playerController::cyclePlaybackMode,
                             onQueue = openQueue,
                         )
