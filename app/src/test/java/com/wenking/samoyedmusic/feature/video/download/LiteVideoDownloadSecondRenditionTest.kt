@@ -272,9 +272,7 @@ class LiteVideoDownloadSecondRenditionTest {
         assertTrue(failedOptions.single { it.label == "SD" }.disabledReason!!.contains("查询失败"))
 
         val stale = Wire().apply { stalePrivilegeHashes += SD_HASH }
-        val staleOptions = (stale.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-        assertTrue(staleOptions.single { it.label == "HD" }.enabled)
-        assertTrue(staleOptions.single { it.label == "SD" }.disabledReason!!.contains("授权已过期"))
+        assertTrue(stale.repository().loadOptions(VIDEO, SEARCH_HASH) is RemoteDataResult.Failure)
 
         val wrongSize = Wire()
         val wrongSizeRepository = wrongSize.repository()
@@ -289,6 +287,48 @@ class LiteVideoDownloadSecondRenditionTest {
             .single { it.label == "SD" }.rendition)
         wrongContainer.sourceSuffixOverrides[SD_HASH] = ".m3u8"
         assertTrue(wrongContainerRepository.resolve(wrongContainerSd) is VideoSourceResolutionResult.Failure)
+    }
+
+    @Test
+    fun sharedAuthorityInvalidatedDuringEitherPrivilegeRejectsEntireBatch() = runBlocking {
+        for (hash in listOf(HD_HASH, SD_HASH)) {
+            for (unregister in listOf(false, true)) {
+                val wire = Wire().apply {
+                    invalidatingHashes += hash
+                    unregisterOnInvalidation = unregister
+                }
+                assertTrue(wire.repository().loadOptions(VIDEO, SEARCH_HASH) is RemoteDataResult.Failure)
+                assertEquals(if (hash == HD_HASH) listOf(HD_HASH) else listOf(HD_HASH, SD_HASH), wire.privilegeHashes)
+            }
+        }
+    }
+
+    @Test
+    fun finalBatchAuthorityCheckRejectsExpiredPrivileges() = runBlocking {
+        val wire = Wire().apply { invalidateAtFinalBatchCheck = true }
+        assertTrue(wire.repository().loadOptions(VIDEO, SEARCH_HASH) is RemoteDataResult.Failure)
+        assertEquals(listOf(HD_HASH, SD_HASH), wire.privilegeHashes)
+    }
+
+    @Test
+    fun staleBatchNeverReachesSelectableOwnerOrSchedule() = runBlocking {
+        val wire = Wire().apply { invalidatingHashes += SD_HASH }
+        val adapter = wire.repository()
+        val repository = AtomicFileVideoDownloadRepository(MemoryVideoDownloadStateFile())
+        val runtime = LiteVideoDownloadProductionTest.Runtime(repository, adapter)
+        val owner = VideoDownloadProductOwner(
+            relationRepository = com.wenking.samoyedmusic.feature.video.VideoRelationRepository {
+                error("No Standard relation lookup")
+            },
+            runtime = runtime, requestScope = this, pollingIntervalMillis = null,
+            backend = KugouBackend.LITE, liteDownloads = adapter, liteSearchMvHash = SEARCH_HASH,
+        )
+        owner.open(Video(VIDEO, "Expired authority", 1), null).join()
+        assertTrue(owner.state.options.none { it.enabled })
+        owner.download().join()
+        assertTrue(repository.loadState().activeAttemptsById.isEmpty())
+        assertTrue(runtime.scheduled.isEmpty())
+        assertTrue(wire.sourceHashes.isEmpty())
     }
 
     private fun assertRendition(
@@ -321,6 +361,10 @@ class LiteVideoDownloadSecondRenditionTest {
         val deniedHashes = mutableSetOf<String>()
         val failingPrivilegeHashes = mutableSetOf<String>()
         val stalePrivilegeHashes = mutableSetOf<String>()
+        val invalidatingHashes = mutableSetOf<String>()
+        var unregisterOnInvalidation = false
+        var invalidateAtFinalBatchCheck = false
+        var checksAfterSecondPrivilege = 0
         val privilegeHashes = mutableListOf<String>()
         val sourceHashes = mutableListOf<String>()
         val behaviors = mutableListOf<String>()
@@ -328,7 +372,12 @@ class LiteVideoDownloadSecondRenditionTest {
         val sourceSuffixOverrides = mutableMapOf<String, String>()
 
         fun repository() = LiteVideoDownloadRepository(
-            authorityProvider = LiteVideoRealPlaybackAuthorityProvider { authority },
+            authorityProvider = LiteVideoRealPlaybackAuthorityProvider {
+                if (invalidateAtFinalBatchCheck && privilegeHashes.size == 2 &&
+                    ++checksAfterSecondPrivilege == 2
+                ) authority = AUTHORITY.copy(credentialEpoch = AUTHORITY.credentialEpoch + 1)
+                authority
+            },
             http = LiteVideoProviderHttpExecutor { request ->
                 val body = when (request.url.encodedPath) {
                     "/v1/video" -> transformDetail(detailBody())
@@ -343,6 +392,10 @@ class LiteVideoDownloadSecondRenditionTest {
                         val response = privilegeBody(hash)
                         if (hash in stalePrivilegeHashes) {
                             authority = AUTHORITY.copy(credentialEpoch = AUTHORITY.credentialEpoch + 1)
+                        }
+                        if (hash in invalidatingHashes) {
+                            authority = if (unregisterOnInvalidation) null else
+                                AUTHORITY.copy(credentialEpoch = AUTHORITY.credentialEpoch + 1)
                         }
                         response
                     }

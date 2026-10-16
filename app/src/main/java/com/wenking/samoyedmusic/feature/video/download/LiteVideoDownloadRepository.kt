@@ -33,12 +33,16 @@ internal class LiteVideoDownloadRepository(
         searchMvHash: String,
     ): RemoteDataResult<List<ExactRenditionOption>> = boundary {
         val detail = detail(videoRef, searchMvHash)
-        listOf(
+        val options = listOf(
             loadSupportedOption(detail, videoRef, searchMvHash, HD),
             loadSupportedOption(detail, videoRef, searchMvHash, SD),
             disabled(videoRef, searchMvHash, "SQ", "sq", "暂不支持下载此清晰度"),
             disabled(videoRef, searchMvHash, "RQ", "rq", "暂不支持下载此清晰度"),
         )
+        // Both independently checked roles belong to the same Detail authority generation.
+        // Invalidation after the last role must not publish an earlier enabled choice.
+        ensureCurrent(detail.authority)
+        options
     }
 
     /** Checked again at the actual UI submit boundary; displayed rights can be revoked. */
@@ -211,10 +215,15 @@ internal class LiteVideoDownloadRepository(
         val reason = try {
             downloadPrivilege(detail, rendition, role.role).disabledReason()
         } catch (failure: DownloadRejection) {
+            // AuthRequired from the *current* session is role-local. A replaced or
+            // unregistered shared Detail session invalidates every choice in this batch.
+            ensureCurrent(detail.authority)
             failure.error.optionDisabledReason()
         } catch (_: SocketTimeoutException) {
+            ensureCurrent(detail.authority)
             "下载权限查询失败，请稍后重试"
         } catch (_: IOException) {
+            ensureCurrent(detail.authority)
             "下载权限查询失败，请稍后重试"
         }
         return ExactRenditionOption(
