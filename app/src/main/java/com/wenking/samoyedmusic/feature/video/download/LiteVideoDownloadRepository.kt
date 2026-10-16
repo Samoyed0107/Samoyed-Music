@@ -33,18 +33,9 @@ internal class LiteVideoDownloadRepository(
         searchMvHash: String,
     ): RemoteDataResult<List<ExactRenditionOption>> = boundary {
         val detail = detail(videoRef, searchMvHash)
-        val providerHd = detail.evidence.rendition(LiteVideoRenditionRole.Mp4Hd)
-        val hd = providerHd?.toRendition(videoRef, searchMvHash)
-        val hdOption = if (hd == null) {
-            disabled(videoRef, searchMvHash, "HD", "hd", "该视频暂无可下载的 HD 版本")
-        } else {
-            val rights = downloadPrivilege(detail, hd)
-            val reason = rights.disabledReason()
-            ExactRenditionOption("HD", hd, enabled = reason == null, disabledReason = reason)
-        }
         listOf(
-            hdOption,
-            disabled(videoRef, searchMvHash, "SD", "sd", "暂不支持下载此清晰度"),
+            loadSupportedOption(detail, videoRef, searchMvHash, HD),
+            loadSupportedOption(detail, videoRef, searchMvHash, SD),
             disabled(videoRef, searchMvHash, "SQ", "sq", "暂不支持下载此清晰度"),
             disabled(videoRef, searchMvHash, "RQ", "rq", "暂不支持下载此清晰度"),
         )
@@ -52,13 +43,13 @@ internal class LiteVideoDownloadRepository(
 
     /** Checked again at the actual UI submit boundary; displayed rights can be revoked. */
     suspend fun authorize(rendition: VideoRendition): RemoteDataResult<Unit> = boundary {
-        admittedHd(rendition)
+        admittedRendition(rendition)
         Unit
     }
 
     override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult =
         when (val result = boundary {
-            val admitted = admittedHd(rendition)
+            val admitted = admittedRendition(rendition)
             val leaf = LiteVideoDirectSourceLeaf(clockSeconds)
             val sourceBody = exchange(admitted.detail.authority, leaf.downloadSource(
                 admitted.detail.authority.deviceContext,
@@ -70,7 +61,7 @@ internal class LiteVideoDownloadRepository(
             ))
             val source = LiteVideoRealSourceResponseParser().parse(
                 sourceBody, admitted.detail.body, admitted.detail.id, admitted.detail.searchHash,
-                LiteVideoRenditionRole.Mp4Hd,
+                admitted.role.role,
             ).required()
             val expected = requireNotNull(rendition.filesize)
             if (source.fileSizeBytes != expected ||
@@ -98,18 +89,19 @@ internal class LiteVideoDownloadRepository(
             )
         }
 
-    private fun admittedHd(rendition: VideoRendition): AdmittedHd {
-        if (rendition.backend != KugouBackend.LITE || rendition.providerTier != "hd" ||
+    private fun admittedRendition(rendition: VideoRendition): AdmittedRendition {
+        val role = supportedRole(rendition.providerTier) ?: reject(RemoteDataError.InvalidResponse)
+        if (rendition.backend != KugouBackend.LITE ||
             rendition.codecFamily != "AVC_H264" || rendition.containerFamily != "mp4"
         ) reject(RemoteDataError.InvalidResponse)
         val searchHash = rendition.liteSearchMvHash ?: reject(RemoteDataError.InvalidResponse)
         val detail = detail(rendition.videoRef, searchHash)
-        val exact = detail.evidence.rendition(LiteVideoRenditionRole.Mp4Hd)
-            ?.toRendition(rendition.videoRef, searchHash)
+        val exact = detail.evidence.rendition(role.role)
+            ?.toRendition(rendition.videoRef, searchHash, role)
         if (exact != rendition) reject(RemoteDataError.InvalidResponse)
-        val privilege = downloadPrivilege(detail, rendition)
+        val privilege = downloadPrivilege(detail, rendition, role.role)
         if (privilege.disabledReason() != null) reject(RemoteDataError.AccessDenied)
-        return AdmittedHd(detail, privilege)
+        return AdmittedRendition(detail, privilege, role)
     }
 
     private fun detail(videoRef: RemoteCatalogRef, searchMvHash: String): QualifiedDetail {
@@ -128,7 +120,11 @@ internal class LiteVideoDownloadRepository(
         return QualifiedDetail(authority, id, searchHash, body, evidence)
     }
 
-    private fun downloadPrivilege(detail: QualifiedDetail, rendition: VideoRendition): DownloadPrivilege {
+    private fun downloadPrivilege(
+        detail: QualifiedDetail,
+        rendition: VideoRendition,
+        role: LiteVideoRenditionRole,
+    ): DownloadPrivilege {
         val body = exchange(detail.authority, LiteVideoDirectSourceLeaf(clockSeconds).downloadPrivilege(
             detail.authority.deviceContext,
             LiteVideoQualifiedHash.Privilege(
@@ -138,7 +134,7 @@ internal class LiteVideoDownloadRepository(
             ), detail.id,
         ))
         val evidence = LiteVideoRealPrivilegeResponseParser().parse(
-            body, detail.body, detail.id, detail.searchHash, LiteVideoRenditionRole.Mp4Hd,
+            body, detail.body, detail.id, detail.searchHash, role,
         ).required()
         if (evidence.infoFileSizeBytes != null && evidence.infoFileSizeBytes != rendition.filesize) {
             reject(RemoteDataError.InvalidResponse)
@@ -164,16 +160,81 @@ internal class LiteVideoDownloadRepository(
         val body: String,
         val evidence: LiteVideoProviderDetailEvidence,
     )
-    private data class AdmittedHd(val detail: QualifiedDetail, val privilege: DownloadPrivilege)
+    private data class SupportedRole(
+        val role: LiteVideoRenditionRole,
+        val label: String,
+        val tier: String,
+    )
+    private data class AdmittedRendition(
+        val detail: QualifiedDetail,
+        val privilege: DownloadPrivilege,
+        val role: SupportedRole,
+    )
 
-    private fun LiteVideoProviderRendition.toRendition(videoRef: RemoteCatalogRef, searchHash: String): VideoRendition? {
-        if (hash.role != LiteVideoRenditionRole.Mp4Hd || hash.qualifiedMvId != videoRef.nativeId ||
-            width == null || width <= 0 || height == null || height <= 0 || fileSizeBytes == null
+    private fun LiteVideoProviderRendition.toRendition(
+        videoRef: RemoteCatalogRef,
+        searchHash: String,
+        role: SupportedRole,
+    ): VideoRendition? {
+        if (hash.role != role.role || hash.qualifiedMvId != videoRef.nativeId ||
+            width == null || width <= 0 || height == null || height <= 0 ||
+            fileSizeBytes == null || fileSizeBytes <= 0L
         ) return null
         return VideoRendition(
-            videoRef, videoRef.provider, "AVC_H264", "hd", width, height, bitrate,
+            videoRef, videoRef.provider, "AVC_H264", role.tier, width, height, bitrate,
             fileSizeBytes, hash.value, "mp4", KugouBackend.LITE, searchHash,
         )
+    }
+
+    private fun loadSupportedOption(
+        detail: QualifiedDetail,
+        videoRef: RemoteCatalogRef,
+        searchHash: String,
+        role: SupportedRole,
+    ): ExactRenditionOption {
+        val provider = detail.evidence.rendition(role.role)
+            ?: return disabled(
+                videoRef,
+                searchHash,
+                role.label,
+                role.tier,
+                "该视频暂无可下载的 ${role.label} 版本",
+            )
+        val rendition = provider.toRendition(videoRef, searchHash, role)
+            ?: return disabled(
+                videoRef,
+                searchHash,
+                role.label,
+                role.tier,
+                "Provider 返回的 ${role.label} 下载信息无效",
+            )
+        val reason = try {
+            downloadPrivilege(detail, rendition, role.role).disabledReason()
+        } catch (failure: DownloadRejection) {
+            failure.error.optionDisabledReason()
+        } catch (_: SocketTimeoutException) {
+            "下载权限查询失败，请稍后重试"
+        } catch (_: IOException) {
+            "下载权限查询失败，请稍后重试"
+        }
+        return ExactRenditionOption(
+            role.label,
+            rendition,
+            enabled = reason == null,
+            disabledReason = reason,
+        )
+    }
+
+    private fun RemoteDataError.optionDisabledReason(): String = when (this) {
+        RemoteDataError.AuthRequired -> "下载授权已过期，请刷新后重试"
+        RemoteDataError.AccessDenied -> "当前下载权限不允许此清晰度"
+        else -> "下载权限查询失败，请稍后重试"
+    }
+
+    private fun supportedRole(providerTier: String?): SupportedRole? = when (providerTier) {
+        HD.tier -> HD
+        SD.tier -> SD
+        else -> null
     }
 
     private fun disabled(ref: RemoteCatalogRef, searchHash: String, label: String, tier: String, reason: String) =
@@ -213,7 +274,11 @@ internal class LiteVideoDownloadRepository(
     }
     private fun reject(error: RemoteDataError): Nothing = throw DownloadRejection(error)
     private class DownloadRejection(val error: RemoteDataError) : RuntimeException()
-    private companion object { val HASH = Regex("[a-fA-F0-9]{32}") }
+    private companion object {
+        val HASH = Regex("[a-fA-F0-9]{32}")
+        val HD = SupportedRole(LiteVideoRenditionRole.Mp4Hd, "HD", "hd")
+        val SD = SupportedRole(LiteVideoRenditionRole.Mp4Sd, "SD", "sd")
+    }
 }
 
 /** Dispatch from durable rendition identity, never the current UI backend or a fallback. */
