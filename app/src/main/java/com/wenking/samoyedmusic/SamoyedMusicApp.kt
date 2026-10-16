@@ -136,8 +136,36 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlayerController
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 internal const val MISSING_MANAGED_LOCAL_PLAYBACK_MESSAGE = "本地文件已不存在，无法播放"
+
+/** All app-root play selections are accepted and finally dispatched on the Compose main thread. */
+internal class PlaybackSelectionGate {
+    private var generation = 0L
+    fun accept(): Long = ++generation
+    fun isCurrent(ticket: Long): Boolean = ticket == generation
+    fun dispatchIfCurrent(ticket: Long, dispatch: () -> Unit): Boolean {
+        if (ticket != generation) return false
+        // No suspension between this check and dispatch; both occur on the main thread.
+        dispatch()
+        return true
+    }
+}
+
+internal suspend fun resolvePreferredOrOriginal(
+    entries: List<PlaybackQueueEntry>,
+    resolve: suspend (List<PlaybackQueueEntry>) -> List<PlaybackQueueEntry>,
+): List<PlaybackQueueEntry> = try {
+    resolve(entries)
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    // Reconciliation failure is not proof of Missing; never trust stale Available local metadata.
+    entries
+}
 
 internal fun accountLibraryStateForCurrentContext(
     state: AccountLibraryState,
@@ -405,6 +433,7 @@ fun SamoyedMusicApp(
 ) {
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
+    val playbackSelectionGate = remember { PlaybackSelectionGate() }
     val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
     val accountSessionController = rememberSaveable(saver = AccountSessionControllerSaver) {
@@ -874,40 +903,62 @@ fun SamoyedMusicApp(
                             ),
                         )
                     },
-                    onPlayerPlayQueue = playerController::playQueue,
-                    onPlayerPlayQueueWithDiagnosticSource = { songs, startIndex, diagnosticSource ->
-                        playerController.playQueue(songs, startIndex, diagnosticSource)
-                    },
-                    onPlayerPlayQueueEntriesWithDiagnosticSource = { entries, startIndex, diagnosticSource ->
-                        uiScope.launch {
-                            playerController.playQueueEntries(
-                                downloadLibrary.preferStandardLocalRenditions(entries),
-                                startIndex,
-                                diagnosticSource,
-                            )
+                    onPlayerPlayQueue = { songs, startIndex ->
+                        val ticket = playbackSelectionGate.accept()
+                        playbackSelectionGate.dispatchIfCurrent(ticket) {
+                            playerController.playQueue(songs, startIndex)
                         }
                     },
-                    onCloudPlayQueue = playerController::playQueueEntries,
+                    onPlayerPlayQueueWithDiagnosticSource = { songs, startIndex, diagnosticSource ->
+                        val ticket = playbackSelectionGate.accept()
+                        playbackSelectionGate.dispatchIfCurrent(ticket) {
+                            playerController.playQueue(songs, startIndex, diagnosticSource)
+                        }
+                    },
+                    onPlayerPlayQueueEntriesWithDiagnosticSource = { entries, startIndex, diagnosticSource ->
+                        val ticket = playbackSelectionGate.accept()
+                        uiScope.launch {
+                            val selected = resolvePreferredOrOriginal(entries, downloadLibrary::preferStandardLocalRenditions)
+                            currentCoroutineContext().ensureActive()
+                            playbackSelectionGate.dispatchIfCurrent(ticket) {
+                                playerController.playQueueEntries(selected, startIndex, diagnosticSource)
+                            }
+                        }
+                    },
+                    onCloudPlayQueue = { entries, startIndex ->
+                        val ticket = playbackSelectionGate.accept()
+                        playbackSelectionGate.dispatchIfCurrent(ticket) {
+                            playerController.playQueueEntries(entries, startIndex)
+                        }
+                    },
                     onCloudQueueNext = playerController::enqueueNextEntries,
                     onPlayerQueueNext = playerController::enqueueNext,
                     onPlayerPlayQueueEntries = { entries, startIndex ->
+                        val ticket = playbackSelectionGate.accept()
                         uiScope.launch {
-                            playerController.playQueueEntries(
-                                downloadLibrary.preferStandardLocalRenditions(entries),
-                                startIndex,
-                            )
+                            val selected = resolvePreferredOrOriginal(entries, downloadLibrary::preferStandardLocalRenditions)
+                            currentCoroutineContext().ensureActive()
+                            playbackSelectionGate.dispatchIfCurrent(ticket) {
+                                playerController.playQueueEntries(selected, startIndex)
+                            }
                         }
                     },
                     onPlayerQueueNextEntries = playerController::enqueueNextEntries,
                     onLocalPlayQueue = { entries, startIndex ->
+                        val ticket = playbackSelectionGate.accept()
                         uiScope.launch {
                             dispatchLocalPlaybackWithManagedTruth(
                                 entries = entries,
                                 startIndex = startIndex,
                                 prepare = downloadLibrary::prepareLocalPlayback,
-                                onPlay = playerController::playQueueEntries,
+                                onPlay = { ready, index ->
+                                    playbackSelectionGate.dispatchIfCurrent(ticket) {
+                                        playerController.playQueueEntries(ready, index)
+                                    }
+                                },
                                 onMissing = { message ->
-                                    snackbarHostState.showSnackbar(message)
+                                    currentCoroutineContext().ensureActive()
+                                    if (playbackSelectionGate.isCurrent(ticket)) snackbarHostState.showSnackbar(message)
                                     Unit
                                 },
                             )
@@ -915,8 +966,14 @@ fun SamoyedMusicApp(
                     },
                     onLocalQueueNext = playerController::enqueueNextEntries,
                     onPlayerPlayPause = playerController::togglePlayPause,
-                    onPlayerPrevious = playerController::playPrevious,
-                    onPlayerNext = playerController::playNext,
+                    onPlayerPrevious = {
+                        playbackSelectionGate.accept()
+                        playerController.playPrevious()
+                    },
+                    onPlayerNext = {
+                        playbackSelectionGate.accept()
+                        playerController.playNext()
+                    },
                     onPlayerRepeat = playerController::cyclePlaybackMode,
                     onPlayerSeek = playerController::seekTo,
                     onPlayerQueue = openQueue,
@@ -965,7 +1022,10 @@ fun SamoyedMusicApp(
                 isOpen = isQueueOpen,
                 state = playerState,
                 onDismiss = { isQueueOpen = false },
-                onPlayIndex = playerController::playQueueIndex,
+                onPlayIndex = { index ->
+                    playbackSelectionGate.accept()
+                    playerController.playQueueIndex(index)
+                },
                 onRemoveIndex = playerController::removeQueueItem,
                 onClearQueue = playerController::clearQueue,
                 onPlaybackModeSelected = playerController::setPlaybackMode,

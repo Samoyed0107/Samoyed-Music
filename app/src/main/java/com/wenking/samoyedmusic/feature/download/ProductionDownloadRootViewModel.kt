@@ -30,6 +30,7 @@ import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -419,7 +420,15 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             .toSet()
 
     override suspend fun preferStandardLocalRenditions(entries: List<PlaybackQueueEntry>): List<PlaybackQueueEntry> {
-        controller.reconcileLiveAssets()
+        try {
+            controller.reconcileLiveAssets()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Optional local preference cannot use an unverified Available snapshot.
+            // The original remote entries remain authoritative for ordinary playback.
+            return entries
+        }
         return entries.map { entry ->
             if (entry.source != PlaybackQueueSource.RemoteCatalog ||
                 entry.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.STANDARD) ||
