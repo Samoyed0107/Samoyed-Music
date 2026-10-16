@@ -248,6 +248,8 @@ internal fun resolvePlayerMoreRequest(
     downloadLibrary: DownloadLibraryProjection,
     externalLocalTracks: List<LocalExternalTrack>,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
+    currentPlayerState: (() -> PlayerUiState?)? = null,
+    onOccurrenceRejected: () -> Unit = {},
 ): PlayerMoreActionRequest? {
     val current = playerState.currentOccurrence
     if (current?.remoteBinding?.provenance == com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
@@ -306,7 +308,16 @@ internal fun resolvePlayerMoreRequest(
             anchor = anchor,
         )
     }
-    return downloadLibrary.resolve(baseRequest).toPlayerMoreActionRequest()
+    return downloadLibrary.resolve(baseRequest.copy(
+        playbackEntry = current,
+        playerMoreOccurrence = com.wenking.samoyedmusic.feature.songaction.PlayerMoreOccurrenceAuthorization(
+            original = current?.takeIf { entry ->
+                playerState.queueEntries.count { it.occurrenceId == entry.occurrenceId } == 1
+            },
+            currentPlayerState = currentPlayerState,
+            onRejected = onOccurrenceRejected,
+        ),
+    )).toPlayerMoreActionRequest()
 }
 
 internal fun providerNativePlayerMoreActionRequest(
@@ -339,6 +350,15 @@ internal fun resolvePlayerMoreDownload(
     request: PlayerMoreActionRequest,
     resolve: (SongActionRequest) -> SongActionRequest,
 ): PlayerMoreActionRequest {
+    // Keep the completion captured when More opened, including its generation/CAS callback.
+    // Re-resolution must not grant an old menu authority over a replacement completion.
+    when (request.capabilities.downloadState) {
+        is com.wenking.samoyedmusic.feature.songaction.SongDownloadState.CompletedManaged,
+        is com.wenking.samoyedmusic.feature.songaction.SongDownloadState.Unverified,
+        is com.wenking.samoyedmusic.feature.songaction.SongDownloadState.DeleteFailed,
+        -> return request
+        else -> Unit
+    }
     if (request.playbackEntry?.remoteBinding?.provenance == com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
             com.wenking.samoyedmusic.core.remote.KugouBackend.LITE)) return request
     return request.toSongActionRequestOrNull()?.let(resolve)?.toPlayerMoreActionRequest() ?: request
@@ -351,11 +371,15 @@ internal fun resolvePlayerMoreRequest(
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor,
     removalInProgress: () -> Boolean = { false },
     onRemoveImportedExternal: (MediaStoreAssetKey) -> Boolean,
+    currentPlayerState: (() -> PlayerUiState?)? = null,
+    onOccurrenceRejected: () -> Unit = {},
 ): PlayerMoreActionRequest? = resolvePlayerMoreRequest(
     playerState = playerState,
     downloadLibrary = downloadLibrary,
     externalLocalTracks = externalLocalLibrary.externalTracks,
     anchor = anchor,
+    currentPlayerState = currentPlayerState,
+    onOccurrenceRejected = onOccurrenceRejected,
 )?.let { request ->
     val canonicalRequest = request.toSongActionRequestOrNull() ?: return@let request
     canonicalRequest.withAuthoritativeLocalRemoval(
@@ -888,6 +912,10 @@ fun SamoyedMusicApp(
                             anchor = anchor,
                             removalInProgress = removalInProgress,
                             onRemoveImportedExternal = onRemoveImportedExternal,
+                            currentPlayerState = { playerController.destructiveActionState },
+                            onOccurrenceRejected = {
+                                uiScope.launch { snackbarHostState.showSnackbar("播放项目已变化或无法核实，已取消删除；请重新打开更多菜单") }
+                            },
                         ) ?: return@KcpNavHost
                         onPlayerMoreRequested()
                     },
@@ -930,52 +958,43 @@ fun SamoyedMusicApp(
             activePlayerMoreRequest?.let { pendingRequest ->
                 val downloadResolvedRequest = resolvePlayerMoreDownload(pendingRequest, downloadLibrary::resolve)
                 val request = productionPlayerMoreActionRequest(downloadResolvedRequest)
-                SongOverflowSurface(
-                    title = request.title,
-                    anchor = request.anchor,
-                    actions = playerMoreActionsFor(request),
-                    onAction = { action ->
-                        activePlayerMoreRequest = null
-                        if (action.id == SongActionId.Quality) {
-                            val playbackState = playerController.state
-                            val occurrenceId = playbackState.currentOccurrence?.occurrenceId
-                            val qualityInfo = playbackState.qualityInfo
-                            activeQualityInformation = if (occurrenceId != null && qualityInfo != null) {
-                                PlayerQualitySelectorContext(occurrenceId, qualityInfo)
-                            } else {
-                                null
-                            }
-                        } else {
-                            dispatchSongAction(
-                                action = action,
-                                request = request,
-                                handlers = SongActionHandlers(
-                                    onPlayNext = { enqueueSongActionNext(playerController, it) },
-                                    onToggleFavorite = ::toggleAccountFavorite,
-                                    onAddToPlaylist = ::openAccountPlaylistAdd,
-                                    onDownload = downloadLibrary::admit,
-                                    onShare = { song ->
-                                        context.launchSystemShare(
-                                            textSharePayload(
-                                                title = song.title,
-                                                creator = song.artist,
-                                                chooserTitle = "分享歌曲",
-                                            ),
-                                        )
-                                    },
-                                    onShowInformation = { activeSongInformation = it },
-                                    onConfirmationRequired = { destructiveAction, onConfirmed ->
-                                        pendingSongConfirmation = PendingSongConfirmation(
-                                            action = destructiveAction,
-                                            songTitle = request.title,
-                                            onConfirmed = onConfirmed,
-                                        )
-                                    },
+                com.wenking.samoyedmusic.feature.songaction.PlayerMoreActionSurface(
+                    request = request,
+                    onDismiss = { activePlayerMoreRequest = null },
+                    onQualityRequested = {
+                        val playbackState = playerController.state
+                        val occurrenceId = playbackState.currentOccurrence?.occurrenceId
+                        val qualityInfo = playbackState.qualityInfo
+                        activeQualityInformation = if (occurrenceId != null && qualityInfo != null) {
+                            PlayerQualitySelectorContext(occurrenceId, qualityInfo)
+                        } else null
+                    },
+                    handlers = SongActionHandlers(
+                        onPlayNext = { enqueueSongActionNext(playerController, it) },
+                        onToggleFavorite = ::toggleAccountFavorite,
+                        onAddToPlaylist = ::openAccountPlaylistAdd,
+                        onDownload = downloadLibrary::admit,
+                        onShare = { song ->
+                            context.launchSystemShare(
+                                textSharePayload(
+                                    title = song.title,
+                                    creator = song.artist,
+                                    chooserTitle = "分享歌曲",
                                 ),
                             )
-                        }
-                    },
-                    onDismiss = { activePlayerMoreRequest = null },
+                        },
+                        onShowInformation = { activeSongInformation = it },
+                        onActionUnavailable = {
+                            uiScope.launch { snackbarHostState.showSnackbar("无法核实播放项目，已取消删除；请重新打开更多菜单") }
+                        },
+                        onConfirmationRequired = { destructiveAction, onConfirmed ->
+                            pendingSongConfirmation = PendingSongConfirmation(
+                                action = destructiveAction,
+                                songTitle = request.title,
+                                onConfirmed = onConfirmed,
+                            )
+                        },
+                    ),
                 )
             }
 

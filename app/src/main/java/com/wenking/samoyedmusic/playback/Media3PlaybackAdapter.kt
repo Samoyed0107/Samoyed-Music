@@ -312,6 +312,7 @@ internal class ServicePlaybackCoordinator(
     private val remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null,
     private val remoteMaterializationRegistry: DeferredRemoteMediaSourceRegistry? = null,
     private val cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null,
+    private val publishDestructiveAuthority: (PlaybackEngineSnapshot?) -> Unit = {},
 ) {
     private sealed interface DescriptorPreparation {
         data class Ready(val items: List<MediaItemDescriptor>) : DescriptorPreparation
@@ -350,6 +351,10 @@ internal class ServicePlaybackCoordinator(
     private var stableError: PlaybackError? = null
     private var snapshotObserver: ((PlaybackEngineSnapshot) -> Unit)? = null
     private var coordinatorMutationInProgress = false
+        set(value) {
+            field = value
+            if (value) publishDestructiveAuthority(null)
+        }
     private var pendingPositionRestore: PendingPositionRestore? = null
 
     var snapshot: PlaybackEngineSnapshot = PlaybackEngineSnapshot()
@@ -569,6 +574,7 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun release() {
+        publishDestructiveAuthority(null)
         snapshotObserver = null
         remoteSourceStateMachine?.setStateObserver(null)
         cloudSourceStateMachine?.setStateObserver(null)
@@ -871,6 +877,7 @@ internal class ServicePlaybackCoordinator(
 
     private fun onEngineChanged() {
         if (coordinatorMutationInProgress) return
+        publishDestructiveAuthority(null)
 
         if (queueEntries.isEmpty()) {
             if (engine.currentMediaId != null) {
@@ -989,6 +996,7 @@ internal class ServicePlaybackCoordinator(
             hasPrevious = hasTraversalTarget(PlaybackTraversalCommand.ExplicitPrevious, currentId),
             hasNext = hasTraversalTarget(PlaybackTraversalCommand.ExplicitNext, currentId),
         )
+        publishDestructiveAuthority(snapshot)
         emitMedia3Diagnostic(currentId, remoteSourceState, phase)
         snapshotObserver?.invoke(snapshot)
     }

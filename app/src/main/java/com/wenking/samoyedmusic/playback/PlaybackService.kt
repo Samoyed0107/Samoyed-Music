@@ -268,6 +268,7 @@ class PlaybackService : MediaSessionService() {
             remoteSourceStateMachine = remoteSourceStateMachine,
             remoteMaterializationRegistry = remoteMaterializationRegistry,
             cloudSourceStateMachine = cloudSourceStateMachine,
+            publishDestructiveAuthority = PlaybackServiceOccurrenceAuthority::publish,
         )
         val sessionCallback = PlaybackMediaSessionCallback(
             ownPackageName = packageName,

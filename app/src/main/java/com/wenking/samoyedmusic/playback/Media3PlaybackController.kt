@@ -61,6 +61,12 @@ class Media3PlaybackController private constructor(
     override var state by mutableStateOf(emptyPlaybackControllerState())
         private set
 
+    // Published on the player thread; deletion's IO lane must not call MediaController off-thread.
+    @Volatile
+    private var destructiveProjection: PlayerUiState? = null
+    override val destructiveActionState: PlayerUiState?
+        get() = destructiveProjection?.takeIf(PlaybackServiceOccurrenceAuthority::verifies)
+
     private val samplingScheduler = PlaybackSamplingScheduler { delayMs, block ->
         val runnable = Runnable(block)
         mainHandler.postDelayed(runnable, delayMs)
@@ -308,6 +314,11 @@ class Media3PlaybackController private constructor(
             previous = state,
             facadeError = facadeError,
         )
+        destructiveProjection = state.takeIf { projected ->
+            connectionStatus == PlaybackConnectionStatus.Connected && facadeError == null &&
+                projected.currentOccurrence != null &&
+                mediaController?.currentMediaItem?.mediaId == projected.currentOccurrence?.occurrenceId?.value
+        }
     }
 
     private fun withControllerCommand(command: Int, action: (MediaController) -> Unit): Boolean {

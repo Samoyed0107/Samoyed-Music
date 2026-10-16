@@ -206,6 +206,7 @@ data class SongActionRequest(
     val playbackEntry: PlaybackQueueEntry? = null,
     val managedDownloadId: String? = null,
     val selectedLocalLocation: String? = null,
+    val playerMoreOccurrence: PlayerMoreOccurrenceAuthorization? = null,
 )
 
 data class PlayerMoreActionRequest(
@@ -219,6 +220,7 @@ data class PlayerMoreActionRequest(
     val playbackEntry: PlaybackQueueEntry? = null,
     val managedDownloadId: String? = null,
     val selectedLocalLocation: String? = null,
+    val playerMoreOccurrence: PlayerMoreOccurrenceAuthorization? = null,
 )
 
 fun SongActionRequest.toPlayerMoreActionRequest(): PlayerMoreActionRequest = PlayerMoreActionRequest(
@@ -232,6 +234,7 @@ fun SongActionRequest.toPlayerMoreActionRequest(): PlayerMoreActionRequest = Pla
     playbackEntry = playbackEntry,
     managedDownloadId = managedDownloadId,
     selectedLocalLocation = selectedLocalLocation,
+    playerMoreOccurrence = playerMoreOccurrence,
 )
 
 fun PlayerMoreActionRequest.toSongActionRequestOrNull(): SongActionRequest? = song?.let { canonicalSong ->
@@ -245,6 +248,7 @@ fun PlayerMoreActionRequest.toSongActionRequestOrNull(): SongActionRequest? = so
         playbackEntry = playbackEntry,
         managedDownloadId = managedDownloadId,
         selectedLocalLocation = selectedLocalLocation,
+        playerMoreOccurrence = playerMoreOccurrence,
     )
 }
 
@@ -573,6 +577,7 @@ data class SongActionHandlers(
     val onShare: (Song) -> Unit,
     val onShowInformation: (SongInformation) -> Unit,
     val onConfirmationRequired: (SongAction, () -> Unit) -> Unit,
+    val onActionUnavailable: () -> Unit = {},
 )
 
 fun songActionConfirmationMessage(action: SongAction, songTitle: String): String = when (action.id) {
@@ -622,6 +627,8 @@ fun dispatchSongAction(
         SongActionId.SongInfo -> handlers.onShowInformation(request.information)
         SongActionId.Quality -> Unit
         SongActionId.DeleteDownload -> {
+            val authority = request.playerMoreOccurrence
+            if (authority?.authorize() == false) return
             val onDelete = when (val state = request.capabilities.downloadState) {
                 is SongDownloadState.CompletedManaged -> state.onDeleteConfirmed
                 is SongDownloadState.Unverified -> state.onDeleteConfirmed
@@ -629,7 +636,9 @@ fun dispatchSongAction(
                 is SongDownloadState.DeleteFailed -> state.onDeleteConfirmed
                 else -> null
             }
-            if (onDelete != null) handlers.onConfirmationRequired(action, onDelete)
+            if (onDelete != null) handlers.onConfirmationRequired(action) {
+                if (authority?.authorize() != false) onDelete()
+            }
         }
         SongActionId.RemoveFromPlaylist,
         SongActionId.RemoveRecent,
@@ -650,6 +659,13 @@ fun dispatchSongAction(
     handlers: SongActionHandlers,
 ) {
     if (!action.enabled) return
+    if (action.id == SongActionId.DeleteDownload) {
+        val authority = request.playerMoreOccurrence
+        if (authority == null) {
+            handlers.onActionUnavailable()
+            return
+        }
+    }
     if (action.id == SongActionId.SongInfo) {
         handlers.onShowInformation(request.information)
         return

@@ -263,15 +263,16 @@ internal class ProductionDownloadRootController(
         return executor.cancel(attempt.requestIdentity, File(attempt.partialPath))
     }
 
-    fun deleteSelected(expected: CompletedDownload): Boolean {
+    fun deleteSelected(expected: CompletedDownload, isAuthorized: (() -> Boolean)? = null): Boolean {
         val id = expected.managedDownloadId
+        if (isAuthorized?.invoke() == false) return false
         if (repository.getCompleted(id) != expected) return false
         val existing = transientStates[id]
         if (existing != null && existing !is ProductionDownloadState.DeleteFailed) return false
         markDeleting(id)
         scope.launch {
             if (repository.getCompleted(id) == expected) {
-                deletePreparedAndAwait(id, expected)
+                deletePreparedAndAwait(id, expected, isAuthorized)
             } else {
                 transientStates.remove(id)
                 refresh(initialized = state.initialized)
@@ -389,9 +390,14 @@ internal class ProductionDownloadRootController(
     private suspend fun deletePreparedAndAwait(
         managedDownloadId: String,
         expected: CompletedDownload? = null,
+        isAuthorized: (() -> Boolean)? = null,
     ): ManagedDownloadDeleteResult {
         val result = try {
-            if (expected != null) deleteSelectedDownload(expected) else deleteDownload(managedDownloadId)
+            when {
+                expected != null && isAuthorized != null -> coordinator.deleteDownloadIfCurrent(expected, isAuthorized)
+                expected != null -> deleteSelectedDownload(expected)
+                else -> deleteDownload(managedDownloadId)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

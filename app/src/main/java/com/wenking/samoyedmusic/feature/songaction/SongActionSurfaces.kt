@@ -42,6 +42,27 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 
+/** Shared App UI callback wiring, including dispatch-time and confirmation-time authorization. */
+@Composable
+fun PlayerMoreActionSurface(
+    request: PlayerMoreActionRequest,
+    handlers: SongActionHandlers,
+    onDismiss: () -> Unit,
+    onQualityRequested: () -> Unit,
+) {
+    SongOverflowSurface(
+        title = request.title,
+        anchor = request.anchor,
+        actions = playerMoreActionsFor(request),
+        onAction = { action ->
+            onDismiss()
+            if (action.id == SongActionId.Quality) onQualityRequested()
+            else dispatchSongAction(action, request, handlers)
+        },
+        onDismiss = onDismiss,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongOverflowSurface(

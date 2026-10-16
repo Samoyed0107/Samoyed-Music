@@ -424,6 +424,7 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
     }
 
     override fun resolve(request: SongActionRequest): SongActionRequest {
+        val isAuthorized = request.playerMoreOccurrence?.let { authority -> { authority.authorize() } }
         val selectedManagedId = request.managedDownloadId
         if (selectedManagedId != null || request.context == com.wenking.samoyedmusic.feature.songaction.SongActionContext.DownloadCollection || request.information.origin == com.wenking.samoyedmusic.feature.songaction.SongMediaOrigin.ManagedDownload) {
             val selected = selectedManagedId?.let(rootState.durableState.completedById::get)
@@ -435,12 +436,12 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
                 when (selected!!.availability) {
                     ManagedDownloadAvailability.Available -> SongDownloadState.CompletedManaged {
                         if (rootState.durableState.completedById[selected.managedDownloadId] == selected) {
-                            controller.deleteSelected(selected)
+                            controller.deleteSelected(selected, isAuthorized)
                         }
                     }
                     ManagedDownloadAvailability.Unverified -> SongDownloadState.Unverified {
                         if (rootState.durableState.completedById[selected.managedDownloadId] == selected) {
-                            controller.deleteSelected(selected)
+                            controller.deleteSelected(selected, isAuthorized)
                         }
                     }
                     ManagedDownloadAvailability.Missing -> SongDownloadState.Unsupported
@@ -459,7 +460,7 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             requestedQuality,
             backendProvenance,
         ) { projected, managedId ->
-            projected.toSongDownloadState(managedId)
+            projected.toSongDownloadState(managedId, isAuthorized)
         }
         return request.copy(
             capabilities = request.capabilities.copy(
@@ -568,7 +569,10 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         )
     }
 
-    private fun ProductionDownloadState.toSongDownloadState(managedDownloadId: String): SongDownloadState = when (this) {
+    private fun ProductionDownloadState.toSongDownloadState(
+        managedDownloadId: String,
+        isAuthorized: (() -> Boolean)? = null,
+    ): SongDownloadState = when (this) {
         ProductionDownloadState.Starting -> SongDownloadState.Starting
         is ProductionDownloadState.Transferring -> SongDownloadState.Transferring(progressFraction) {
             controller.pause(managedDownloadId)
@@ -580,7 +584,7 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         ProductionDownloadState.Publishing -> SongDownloadState.Publishing
         is ProductionDownloadState.Completed -> SongDownloadState.CompletedManaged {
             if (rootState.durableState.completedById[managedDownloadId] == download) {
-                controller.deleteSelected(download)
+                controller.deleteSelected(download, isAuthorized)
             }
         }
         is ProductionDownloadState.FailedTransfer -> SongDownloadState.FailedTransfer(detail) {
@@ -591,12 +595,12 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         }
         is ProductionDownloadState.Unverified -> SongDownloadState.Unverified {
             if (rootState.durableState.completedById[managedDownloadId] == download) {
-                controller.deleteSelected(download)
+                controller.deleteSelected(download, isAuthorized)
             }
         }
         is ProductionDownloadState.Missing -> SongDownloadState.Missing {
             if (rootState.durableState.completedById[managedDownloadId] == download) {
-                controller.deleteSelected(download)
+                controller.deleteSelected(download, isAuthorized)
             }
         }
         ProductionDownloadState.Deleting -> SongDownloadState.Deleting
@@ -604,7 +608,7 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             val expected = rootState.durableState.completedById[managedDownloadId]
             if (expected == null) SongDownloadState.Unsupported else SongDownloadState.DeleteFailed(detail) {
                 if (rootState.durableState.completedById[managedDownloadId] == expected) {
-                    controller.deleteSelected(expected)
+                    controller.deleteSelected(expected, isAuthorized)
                 }
             }
         }

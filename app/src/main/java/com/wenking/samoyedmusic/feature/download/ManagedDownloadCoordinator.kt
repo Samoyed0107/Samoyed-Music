@@ -390,9 +390,15 @@ class ManagedDownloadCoordinator(
     suspend fun deleteDownloadIfCurrent(expected: CompletedDownload): ManagedDownloadDeleteResult =
         deleteDownloadInternal(expected.managedDownloadId, expected)
 
+    suspend fun deleteDownloadIfCurrent(
+        expected: CompletedDownload,
+        isAuthorized: () -> Boolean,
+    ): ManagedDownloadDeleteResult = deleteDownloadInternal(expected.managedDownloadId, expected, isAuthorized)
+
     private suspend fun deleteDownloadInternal(
         managedDownloadId: String,
         expected: CompletedDownload?,
+        isAuthorized: (() -> Boolean)? = null,
     ): ManagedDownloadDeleteResult {
         val ownershipKey = repository.getCompleted(managedDownloadId)?.requestIdentity?.ownershipKey
             ?: repository.getAttempt(managedDownloadId)?.requestIdentity?.ownershipKey
@@ -400,6 +406,8 @@ class ManagedDownloadCoordinator(
         return lane(ownershipKey).withLock {
             val completed = repository.getCompleted(managedDownloadId) ?: return@withLock ManagedDownloadDeleteResult.NotFound
             if (expected != null && completed != expected) return@withLock ManagedDownloadDeleteResult.NotFound
+            // The ownership mutex may suspend: consult live playback again immediately before deleting.
+            if (isAuthorized?.invoke() == false) return@withLock ManagedDownloadDeleteResult.NotFound
             when (val deletion = mediaStore.delete(completed.mediaStoreAssetKey)) {
                 MediaStoreDeleteResult.Deleted,
                 MediaStoreDeleteResult.Missing,

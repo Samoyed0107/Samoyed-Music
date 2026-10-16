@@ -9,6 +9,8 @@ import com.wenking.samoyedmusic.core.model.Song
 
 interface PlayerController {
     val state: PlayerUiState
+    /** Null when the facade cannot verify its projection against the connected player. */
+    val destructiveActionState: PlayerUiState? get() = null
 
     fun play()
     fun pause()
@@ -45,6 +47,7 @@ class FakePlayerController(
     initiallyPlaying: Boolean = false,
     private val shuffleOrderGenerator: ShuffleOrderGenerator = RandomShuffleOrderGenerator,
 ) : PlayerController {
+    override val destructiveActionState: PlayerUiState get() = state
     private var traversalSession = PlaybackTraversalSession.Empty
     private val initialEntries = queue.map { song ->
         PlaybackQueueEntry(song = song, source = PlaybackQueueSource.RemoteCatalog)
