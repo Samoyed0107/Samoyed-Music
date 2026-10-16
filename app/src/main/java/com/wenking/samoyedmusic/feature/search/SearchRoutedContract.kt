@@ -132,6 +132,9 @@ internal fun searchProviderActionsEnabled(binding: KugouOperationRouteBinding): 
 internal fun searchAudioPlaybackActionsEnabled(binding: KugouOperationRouteBinding): Boolean =
     binding.actualBackend in setOf(KugouBackend.STANDARD, KugouBackend.LITE)
 
+internal fun searchSongActionsEnabled(binding: KugouOperationRouteBinding): Boolean =
+    binding.actualBackend in setOf(KugouBackend.STANDARD, KugouBackend.LITE)
+
 internal fun SearchProviderAction.isAudioPlaybackAction(): Boolean = this in setOf(
     SearchProviderAction.PLAY_ALL, SearchProviderAction.ROW_PLAYBACK,
     SearchProviderAction.QUEUE, SearchProviderAction.PLAYER_HANDOFF,
@@ -142,7 +145,12 @@ internal inline fun dispatchSearchProviderAction(
     action: SearchProviderAction,
     execute: () -> Unit,
 ): SearchProviderActionDispatch {
-    if (!searchProviderActionsEnabled(binding) && !(action.isAudioPlaybackAction() && searchAudioPlaybackActionsEnabled(binding))) {
+    val liteSongAction =
+        action == SearchProviderAction.SONG_ACTION && searchSongActionsEnabled(binding)
+    if (!searchProviderActionsEnabled(binding) &&
+        !(action.isAudioPlaybackAction() && searchAudioPlaybackActionsEnabled(binding)) &&
+        !liteSongAction
+    ) {
         return SearchProviderActionDispatch.Rejected(
             action = action,
             reason = SearchProviderActionUnavailableReason.LITE_SEARCH_READ_ONLY,

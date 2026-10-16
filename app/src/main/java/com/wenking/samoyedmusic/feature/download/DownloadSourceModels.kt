@@ -45,6 +45,8 @@ class DownloadRequestIdentity(
     val requestedQuality: AudioQuality,
     providerContentKey: String,
     val nativeAlbum: ProviderNativeAlbumDownloadIdentity? = null,
+    val backendProvenance: KugouBackendProvenance =
+        nativeAlbum?.provenance ?: KugouBackendProvenance.Known(KugouBackend.STANDARD),
 ) {
     val providerContentKey: String = providerContentKey.trim().lowercase()
 
@@ -53,6 +55,9 @@ class DownloadRequestIdentity(
             "A Download request requires exactly one canonical or provider-native source identity."
         }
         require(songRef == null || songRef.entityKind == RemoteCatalogEntityKind.Song)
+        require(nativeAlbum == null || backendProvenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
+            "Provider-native Album downloads require Known(LITE) authority."
+        }
         require(nativeAlbum == null || (requestedQuality == AudioQuality.Standard &&
             this.providerContentKey.matches(Regex("[0-9a-f]{32}"))))
         require(requestedQuality.isProviderRequestable) {
@@ -65,26 +70,50 @@ class DownloadRequestIdentity(
 
     val sourceKey: String get() = songRef?.canonicalId() ?: requireNotNull(nativeAlbum).stableKey
 
+    /**
+     * One durable ownership lane. Backend and requested quality are intentionally part of the
+     * ownership key so Standard/Lite and different quality tiers never suppress each other.
+     * The provider rendition hash remains a stricter request/source authority below this lane.
+     */
+    val ownershipKey: String
+        get() = when (backendProvenance) {
+            KugouBackendProvenance.UnknownLegacy -> "LEGACY|$sourceKey"
+            is KugouBackendProvenance.Known ->
+                "${backendStableKey()}|$sourceKey|${requestedQuality.name}"
+        }
+
     val stableId: String
-        get() = "$sourceKey|${requestedQuality.name}|$providerContentKey"
+        get() = when (backendProvenance) {
+            KugouBackendProvenance.UnknownLegacy ->
+                "$sourceKey|${requestedQuality.name}|$providerContentKey"
+            is KugouBackendProvenance.Known ->
+                "${backendStableKey()}|$sourceKey|${requestedQuality.name}|$providerContentKey"
+        }
 
     override fun equals(other: Any?): Boolean =
         this === other ||
             other is DownloadRequestIdentity &&
             songRef == other.songRef &&
             nativeAlbum == other.nativeAlbum &&
+            backendProvenance == other.backendProvenance &&
             requestedQuality == other.requestedQuality &&
             providerContentKey == other.providerContentKey
 
     override fun hashCode(): Int {
         var result = songRef?.hashCode() ?: requireNotNull(nativeAlbum).hashCode()
+        result = 31 * result + backendProvenance.hashCode()
         result = 31 * result + requestedQuality.hashCode()
         result = 31 * result + providerContentKey.hashCode()
         return result
     }
 
     override fun toString(): String =
-        "DownloadRequestIdentity(songRef=$songRef, nativeAlbum=$nativeAlbum, requestedQuality=$requestedQuality, providerContentKey=$providerContentKey)"
+        "DownloadRequestIdentity(songRef=$songRef, nativeAlbum=$nativeAlbum, backendProvenance=$backendProvenance, requestedQuality=$requestedQuality, providerContentKey=$providerContentKey)"
+
+    private fun backendStableKey(): String = when (val provenance = backendProvenance) {
+        KugouBackendProvenance.UnknownLegacy -> "LEGACY"
+        is KugouBackendProvenance.Known -> provenance.backend.name
+    }
 }
 
 enum class DownloadContainerFamily {

@@ -9,6 +9,8 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.download.CompletedDownload
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadPartialDescriptor
@@ -26,7 +28,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-private const val CURRENT_SCHEMA_VERSION = 2
+private const val CURRENT_SCHEMA_VERSION = 3
 private const val STATE_DIRECTORY = "managed_download"
 private const val STATE_FILE = "managed_download_state.json"
 
@@ -44,8 +46,11 @@ interface ManagedDownloadRepository {
     fun listAttempts(): List<ManagedDownloadAttempt>
     fun listCompleted(): List<CompletedDownload>
     fun hasBlockingIdentity(request: DownloadRequestIdentity): Boolean =
-        listAttempts().any { it.requestIdentity.sourceKey == request.sourceKey } ||
-            listCompleted().any { it.requestIdentity.sourceKey == request.sourceKey && it.availability != ManagedDownloadAvailability.Missing }
+        listAttempts().any { it.requestIdentity.ownershipKey == request.ownershipKey } ||
+            listCompleted().any {
+                it.requestIdentity.ownershipKey == request.ownershipKey &&
+                    it.availability != ManagedDownloadAvailability.Missing
+            }
     fun hasBlockingSong(songRef: RemoteCatalogRef): Boolean
     fun putAttempt(attempt: ManagedDownloadAttempt)
     fun removeAttempt(managedDownloadId: String): Boolean
@@ -173,19 +178,19 @@ private fun validatePersistentState(state: ManagedDownloadPersistentState) {
         "A managed download identity cannot be both active and Completed."
     }
 
-    val blockingBySong = linkedMapOf<String, String>()
+    val blockingByOwnership = linkedMapOf<String, String>()
     state.activeAttemptsById.values.forEach { attempt ->
-        val previous = blockingBySong.putIfAbsent(attempt.requestIdentity.sourceKey, attempt.managedDownloadId)
+        val previous = blockingByOwnership.putIfAbsent(attempt.requestIdentity.ownershipKey, attempt.managedDownloadId)
         check(previous == null || previous == attempt.managedDownloadId) {
-            "Canonical Song already has an active managed download: ${attempt.songRef}."
+            "Download ownership lane already has an active managed download: ${attempt.requestIdentity.ownershipKey}."
         }
     }
     state.completedById.values
         .filter { it.availability != ManagedDownloadAvailability.Missing }
         .forEach { completed ->
-            val previous = blockingBySong.putIfAbsent(completed.requestIdentity.sourceKey, completed.managedDownloadId)
+            val previous = blockingByOwnership.putIfAbsent(completed.requestIdentity.ownershipKey, completed.managedDownloadId)
             check(previous == null || previous == completed.managedDownloadId) {
-                "Canonical Song already has an available managed download: ${completed.songRef}."
+                "Download ownership lane already has an available managed download: ${completed.requestIdentity.ownershipKey}."
             }
         }
 
@@ -356,7 +361,7 @@ private data class CompletedDownloadDisk(
 
 private fun requestToDisk(request: DownloadRequestIdentity) = RequestDisk(
     identityKind = if (request.nativeAlbum == null) "CanonicalSong" else "ProviderNativeAlbum",
-    backend = request.nativeAlbum?.let { "LITE" },
+    backend = (request.backendProvenance as? KugouBackendProvenance.Known)?.backend?.name,
     albumId = request.nativeAlbum?.albumId,
     albumAudioId = request.nativeAlbum?.albumAudioId,
     audioId = request.nativeAlbum?.audioId,
@@ -379,10 +384,17 @@ private fun requestFromDisk(disk: RequestDisk): DownloadRequestIdentity {
                 requireField(disk.albumAudioId, "request.albumAudioId"),
                 requireField(disk.audioId, "request.audioId"),
             ),
+            backendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE),
         )
     }
     require(disk.identityKind == null || disk.identityKind == "CanonicalSong")
-    require(disk.backend == null && disk.albumId == null && disk.albumAudioId == null && disk.audioId == null)
+    require(disk.albumId == null && disk.albumAudioId == null && disk.audioId == null)
+    val backendProvenance = when (val backend = disk.backend) {
+        null -> KugouBackendProvenance.UnknownLegacy
+        else -> KugouBackendProvenance.Known(
+            enumValue<KugouBackend>(backend, "request.backend"),
+        )
+    }
     val ref = RemoteCatalogRef(
         provider = enumValue<RemoteCatalogProvider>(requireField(disk.provider, "request.provider"), "request.provider"),
         entityKind = enumValue<RemoteCatalogEntityKind>(requireField(disk.entityKind, "request.entityKind"), "request.entityKind"),
@@ -392,6 +404,7 @@ private fun requestFromDisk(disk: RequestDisk): DownloadRequestIdentity {
         songRef = ref,
         requestedQuality = enumValue<AudioQuality>(requireField(disk.requestedQuality, "request.requestedQuality"), "request.requestedQuality"),
         providerContentKey = requireField(disk.providerContentKey, "request.providerContentKey"),
+        backendProvenance = backendProvenance,
     )
 }
 

@@ -5,6 +5,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
@@ -39,7 +41,18 @@ data class ProductionDownloadRootState(
     val durableState: ManagedDownloadPersistentState = ManagedDownloadPersistentState(),
     val songStates: Map<String, ProductionDownloadState> = emptyMap(),
     val initialized: Boolean = false,
+    val qualifiedStates: Map<String, ProductionDownloadState> = emptyMap(),
 )
+
+internal fun ProductionDownloadRootState.projectedStateFor(
+    request: DownloadRequestIdentity,
+): ProductionDownloadState? {
+    qualifiedStates[request.stableId]?.let { return it }
+    val exactDurableIdentity =
+        durableState.activeAttemptsById[request.stableId]?.requestIdentity == request ||
+            durableState.completedById[request.stableId]?.requestIdentity == request
+    return songStates[request.sourceKey].takeIf { exactDurableIdentity }
+}
 
 sealed interface ManagedLocalPlaybackPreparation {
     data class Ready(
@@ -84,7 +97,11 @@ internal class RuntimeDownloadAttemptExecutor(
         runtime.cancel(request, partialFile)
 }
 
-fun downloadRequestFor(song: Song, quality: AudioQuality): DownloadRequestIdentity? {
+fun downloadRequestFor(
+    song: Song,
+    quality: AudioQuality,
+    backendProvenance: KugouBackendProvenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+): DownloadRequestIdentity? {
     if (!isDownloadStructurallyRequestable(song, quality)) return null
     val songRef = RemoteCatalogRef.parseCanonicalId(song.id)
         ?.takeIf { ref ->
@@ -92,7 +109,7 @@ fun downloadRequestFor(song: Song, quality: AudioQuality): DownloadRequestIdenti
         }
         ?: return null
     val providerContentKey = song.hash?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    return DownloadRequestIdentity(songRef, quality, providerContentKey)
+    return DownloadRequestIdentity(songRef, quality, providerContentKey, backendProvenance = backendProvenance)
 }
 
 internal class ProductionDownloadRootController(
@@ -145,9 +162,16 @@ internal class ProductionDownloadRootController(
         reconcileLiveAssets()
         val boundedIndex = startIndex.coerceIn(entries.indices)
         val selected = entries[boundedIndex]
-        fun isMissingManaged(entry: PlaybackQueueEntry): Boolean =
-            entry.source == PlaybackQueueSource.ManagedDownload &&
-                state.songStates[requireNotNull(entry.song).id] is ProductionDownloadState.Missing
+        fun isMissingManaged(entry: PlaybackQueueEntry): Boolean {
+            if (entry.source != PlaybackQueueSource.ManagedDownload) return false
+            val sourceKey = requireNotNull(entry.song).id
+            val matching = state.durableState.completedById.values.filter {
+                it.requestIdentity.sourceKey == sourceKey
+            }
+            return matching.isNotEmpty() && matching.all {
+                it.availability == ManagedDownloadAvailability.Missing
+            }
+        }
 
         if (isMissingManaged(selected)) return ManagedLocalPlaybackPreparation.MissingSelectedAsset
         val retained = entries.filterNot(::isMissingManaged)
@@ -156,17 +180,26 @@ internal class ProductionDownloadRootController(
         return ManagedLocalPlaybackPreparation.Ready(retained, adjustedIndex)
     }
 
-    fun admit(song: Song, quality: AudioQuality): Boolean {
+    fun admit(
+        song: Song,
+        quality: AudioQuality,
+        backendProvenance: KugouBackendProvenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+    ): Boolean {
         if (!state.initialized) return false
-        val request = downloadRequestFor(song, quality) ?: return false
+        val request = downloadRequestFor(song, quality, backendProvenance) ?: return false
         markStarting(request)
         scope.launch { admitPreparedAndAwait(song.presentation(), request) }
         return true
     }
 
-    suspend fun admitAndAwait(song: Song, quality: AudioQuality): ManagedDownloadAdmissionOutcome {
+    suspend fun admitAndAwait(
+        song: Song,
+        quality: AudioQuality,
+        backendProvenance: KugouBackendProvenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+    ): ManagedDownloadAdmissionOutcome {
         if (!state.initialized) return ManagedDownloadAdmissionOutcome.NotReady
-        val request = downloadRequestFor(song, quality) ?: return ManagedDownloadAdmissionOutcome.NotRequestable
+        val request = downloadRequestFor(song, quality, backendProvenance)
+            ?: return ManagedDownloadAdmissionOutcome.NotRequestable
         markStarting(request)
         return admitPreparedAndAwait(song.presentation(), request)
     }
@@ -174,11 +207,12 @@ internal class ProductionDownloadRootController(
     suspend fun admitDownloads(
         songs: Collection<Song>,
         quality: AudioQuality? = null,
+        backendProvenance: KugouBackendProvenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
     ): ManagedDownloadBatchResult = coroutineScope {
         val selected = songs.distinctBy(Song::id)
         if (!state.initialized) return@coroutineScope notReadyBatchResult(selected.size)
         val outcomes = selected.map { song ->
-            async { admitAndAwait(song, quality ?: song.quality) }
+            async { admitAndAwait(song, quality ?: song.quality, backendProvenance) }
         }.awaitAll()
         ManagedDownloadBatchResult(
             requestedCount = selected.size,
@@ -415,15 +449,18 @@ internal class ProductionDownloadRootController(
     private fun refresh(initialized: Boolean) {
         val durable = coordinator.loadState()
         val projected = linkedMapOf<String, ProductionDownloadState>()
+        val qualified = linkedMapOf<String, ProductionDownloadState>()
         durable.completedById.values.forEach { completed ->
-            projected[completed.requestIdentity.sourceKey] = when (completed.availability) {
+            val value = when (completed.availability) {
                 ManagedDownloadAvailability.Available -> ProductionDownloadState.Completed(completed)
                 ManagedDownloadAvailability.Unverified -> ProductionDownloadState.Unverified(completed)
                 ManagedDownloadAvailability.Missing -> ProductionDownloadState.Missing(completed)
             }
+            projected[completed.requestIdentity.sourceKey] = value
+            qualified[completed.requestIdentity.stableId] = value
         }
         durable.activeAttemptsById.values.forEach { attempt ->
-            projected[attempt.requestIdentity.sourceKey] = transientStates[attempt.managedDownloadId]
+            val value = transientStates[attempt.managedDownloadId]
                 ?: when (attempt.phase) {
                     ManagedDownloadAttemptPhase.TransferInProgress -> ProductionDownloadState.Transferring(attempt.progressFraction())
                     ManagedDownloadAttemptPhase.Paused -> ProductionDownloadState.Paused(attempt.progressFraction())
@@ -434,13 +471,23 @@ internal class ProductionDownloadRootController(
                     ManagedDownloadAttemptPhase.FailedTransfer -> ProductionDownloadState.FailedTransfer(attempt.failureDetail)
                     ManagedDownloadAttemptPhase.FailedPublish -> ProductionDownloadState.FailedPublication(attempt.failureDetail)
                 }
+            projected[attempt.requestIdentity.sourceKey] = value
+            qualified[attempt.requestIdentity.stableId] = value
         }
         transientStates.forEach { (managedDownloadId, transient) ->
-            val songRef = durable.activeAttemptsById[managedDownloadId]?.requestIdentity?.sourceKey
-                ?: durable.completedById[managedDownloadId]?.requestIdentity?.sourceKey
-            songRef?.let { projected[it] = transient }
+            val requestIdentity = durable.activeAttemptsById[managedDownloadId]?.requestIdentity
+                ?: durable.completedById[managedDownloadId]?.requestIdentity
+            requestIdentity?.let {
+                projected[it.sourceKey] = transient
+                qualified[it.stableId] = transient
+            }
         }
-        state = ProductionDownloadRootState(durable, projected, initialized)
+        state = ProductionDownloadRootState(
+            durableState = durable,
+            songStates = projected,
+            initialized = initialized,
+            qualifiedStates = qualified,
+        )
         onStateChanged(state)
     }
 

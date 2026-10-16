@@ -44,7 +44,7 @@ class ManagedDownloadCoordinator(
         presentation: ManagedDownloadPresentationMetadata,
         privatePartial: File,
         now: Long,
-    ): ManagedDownloadAdmission = lane(request.sourceKey).withLock {
+    ): ManagedDownloadAdmission = lane(request.ownershipKey).withLock {
         val managedId = managedDownloadIdFor(request)
         repository.getAttempt(managedId)?.let { return@withLock ManagedDownloadAdmission.Existing(managedId) }
         repository.getCompleted(managedId)?.let { existing ->
@@ -53,7 +53,10 @@ class ManagedDownloadCoordinator(
             }
         }
         repository.listCompleted()
-            .filter { it.requestIdentity.sourceKey == request.sourceKey && it.availability == ManagedDownloadAvailability.Missing }
+            .filter {
+                it.requestIdentity.ownershipKey == request.ownershipKey &&
+                    it.availability == ManagedDownloadAvailability.Missing
+            }
             .forEach { repository.removeCompleted(it.managedDownloadId) }
         if (repository.hasBlockingIdentity(request)) {
             return@withLock ManagedDownloadAdmission.SongAlreadyManaged(request.songRef)
@@ -82,7 +85,7 @@ class ManagedDownloadCoordinator(
                 ?.let(ManagedDownloadOperationResult::Existing)
                 ?: ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
         }
-        return lane(authority.requestIdentity.sourceKey).withLock {
+        return lane(authority.requestIdentity.ownershipKey).withLock {
             val current = repository.getAttempt(managedDownloadId)
                 ?: return@withLock repository.getCompleted(managedDownloadId)
                     ?.let(ManagedDownloadOperationResult::Existing)
@@ -157,7 +160,7 @@ class ManagedDownloadCoordinator(
         now: Long,
     ): ManagedDownloadAttempt? {
         val authority = repository.getAttempt(managedDownloadId) ?: return null
-        return lane(authority.requestIdentity.sourceKey).withLock {
+        return lane(authority.requestIdentity.ownershipKey).withLock {
             val current = repository.getAttempt(managedDownloadId) ?: return@withLock null
             if (current.phase !in setOf(
                     ManagedDownloadAttemptPhase.Paused,
@@ -208,7 +211,7 @@ class ManagedDownloadCoordinator(
     ): ManagedDownloadOperationResult {
         val authority = repository.getAttempt(managedDownloadId)
             ?: return ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
-        return lane(authority.requestIdentity.sourceKey).withLock {
+        return lane(authority.requestIdentity.ownershipKey).withLock {
             val current = repository.getAttempt(managedDownloadId)
                 ?: return@withLock ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
             if (state.requestIdentity != current.requestIdentity) {
@@ -250,7 +253,7 @@ class ManagedDownloadCoordinator(
     ): ManagedDownloadOperationResult {
         val authority = repository.getAttempt(managedDownloadId)
             ?: return ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
-        return lane(authority.requestIdentity.sourceKey).withLock {
+        return lane(authority.requestIdentity.ownershipKey).withLock {
             if (repository.getAttempt(managedDownloadId) == null) {
                 return@withLock ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
             }
@@ -277,7 +280,7 @@ class ManagedDownloadCoordinator(
     ): ManagedDownloadOperationResult {
         val authority = repository.getAttempt(managedDownloadId)
             ?: return ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
-        return lane(authority.requestIdentity.sourceKey).withLock {
+        return lane(authority.requestIdentity.ownershipKey).withLock {
             val current = repository.getAttempt(managedDownloadId)
                 ?: return@withLock ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
             persistFailedTransfer(current, state, privatePartial, now, detail)
@@ -341,7 +344,7 @@ class ManagedDownloadCoordinator(
         }
 
         snapshot.activeAttemptsById.values.forEach { observed ->
-            lane(observed.requestIdentity.sourceKey).withLock {
+            lane(observed.requestIdentity.ownershipKey).withLock {
                 val attempt = repository.getAttempt(observed.managedDownloadId) ?: return@withLock
                 when (attempt.phase) {
                     ManagedDownloadAttemptPhase.TransferInProgress,
@@ -363,7 +366,7 @@ class ManagedDownloadCoordinator(
 
     suspend fun reconcileCompleted() {
         repository.listCompleted().forEach { observed ->
-            lane(observed.requestIdentity.sourceKey).withLock {
+            lane(observed.requestIdentity.ownershipKey).withLock {
                 val completed = repository.getCompleted(observed.managedDownloadId) ?: return@withLock
                 val nextAvailability = when (val inspection = mediaStore.inspect(completed.mediaStoreAssetKey)) {
                     MediaStoreAssetInspection.Missing -> ManagedDownloadAvailability.Missing
@@ -382,10 +385,10 @@ class ManagedDownloadCoordinator(
     }
 
     suspend fun deleteDownload(managedDownloadId: String): ManagedDownloadDeleteResult {
-        val songRef = repository.getCompleted(managedDownloadId)?.requestIdentity?.sourceKey
-            ?: repository.getAttempt(managedDownloadId)?.requestIdentity?.sourceKey
+        val ownershipKey = repository.getCompleted(managedDownloadId)?.requestIdentity?.ownershipKey
+            ?: repository.getAttempt(managedDownloadId)?.requestIdentity?.ownershipKey
             ?: return ManagedDownloadDeleteResult.NotFound
-        return lane(songRef).withLock {
+        return lane(ownershipKey).withLock {
             val completed = repository.getCompleted(managedDownloadId) ?: return@withLock ManagedDownloadDeleteResult.NotFound
             when (val deletion = mediaStore.delete(completed.mediaStoreAssetKey)) {
                 MediaStoreDeleteResult.Deleted,
@@ -412,8 +415,8 @@ class ManagedDownloadCoordinator(
         }
     }
 
-    private fun lane(sourceKey: String): Mutex =
-        lanes.computeIfAbsent(sourceKey) { Mutex() }
+    private fun lane(ownershipKey: String): Mutex =
+        lanes.computeIfAbsent(ownershipKey) { Mutex() }
 
     private fun ManagedDownloadAttempt.withValidatedArtifact(
         artifact: ValidatedDownloadArtifact,

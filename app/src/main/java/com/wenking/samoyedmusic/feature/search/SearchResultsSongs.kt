@@ -142,6 +142,7 @@ internal fun SearchResultsSongs(
     results: SearchSongResults,
     routedResults: RoutedSearchSongResults? = null,
     providerActionsEnabled: Boolean = true,
+    songActionsEnabled: Boolean = providerActionsEnabled,
     audioPlaybackEnabled: Boolean = providerActionsEnabled,
     playerState: PlayerUiState,
     onPlayAll: () -> Unit,
@@ -189,7 +190,7 @@ internal fun SearchResultsSongs(
                     isCurrentSong = isCurrentSong,
                     isPlaying = isCurrentSong && playerState.isPlaying,
                     onPlayPause = { onPlayResult(index) },
-                    onOverflow = if (providerActionsEnabled) {
+                    onOverflow = if (songActionsEnabled) {
                         { anchor ->
                             onSongActionRequest(
                                 remoteSongActionRequest(

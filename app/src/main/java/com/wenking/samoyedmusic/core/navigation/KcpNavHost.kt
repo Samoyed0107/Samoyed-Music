@@ -1504,6 +1504,10 @@ fun KcpNavHost(
                 is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
                     albumId = source.albumId,
                     onDownloadsAdmitted = downloadLibrary::admitLiteAlbumDownloads,
+                    activeDownloads = downloadLibrary.activeDownloads,
+                    completedDownloads = downloadLibrary.downloadedTracks,
+                    onActiveDownloadAction = downloadLibrary::performActiveDownloadAction,
+                    onReconcileDownloads = downloadLibrary::reconcileDownloads,
                     playerState = playerState,
                     onPlayQueueEntries = onPlayerPlayQueueEntries,
                     onPlayPause = onPlayerPlayPause,

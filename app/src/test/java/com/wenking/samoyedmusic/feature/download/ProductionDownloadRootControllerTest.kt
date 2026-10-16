@@ -6,6 +6,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadStateFile
 import com.wenking.samoyedmusic.feature.localmusic.managedBatchDownloadConfirmationModel
@@ -40,6 +42,37 @@ import org.junit.Test
 class ProductionDownloadRootControllerTest {
     private fun nativeRequest() = DownloadRequestIdentity(null, AudioQuality.Standard, HASH,
         ProviderNativeAlbumDownloadIdentity(41, 52, 63))
+
+    @Test fun liteCanonicalAdmissionPersistsKnownLiteQualifiedTaskIdentity() = runBlocking {
+        val repository = AtomicFileManagedDownloadRepository(MemoryStateFile())
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        val release = CompletableDeferred<Unit>()
+        val executor = FakeAttemptExecutor(
+            block = {
+                release.await()
+                DownloadTransferAttemptResult.SourceFailure(DownloadSourceFailure.SourceMissing)
+            },
+        )
+        val controller = controller(repository, executor, scope)
+        controller.recoverStartup()
+        val candidate = songFor("lite-qualified")
+        val lite = KugouBackendProvenance.Known(KugouBackend.LITE)
+
+        assertEquals(
+            ManagedDownloadAdmissionOutcome.Admitted,
+            controller.admitAndAwait(candidate, AudioQuality.Standard, lite),
+        )
+        val task = repository.listAttempts().single()
+        assertEquals(lite, task.requestIdentity.backendProvenance)
+        assertEquals(candidate.id, task.requestIdentity.sourceKey)
+        assertEquals(AudioQuality.Standard, task.requestIdentity.requestedQuality)
+        assertEquals(
+            ManagedDownloadAdmissionOutcome.AlreadyManaged,
+            controller.admitAndAwait(candidate, AudioQuality.Standard, lite),
+        )
+        assertEquals(1, repository.listAttempts().size)
+        scope.cancel()
+    }
 
     @Test fun nativeRepeatedAdmissionSharesOneTaskAndEqualSearchLocatorStaysIndependent() = runBlocking {
         val repository = AtomicFileManagedDownloadRepository(MemoryStateFile())

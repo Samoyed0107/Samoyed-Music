@@ -4,6 +4,7 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.download.CompletedDownload
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadPartialDescriptor
@@ -62,13 +63,17 @@ class ManagedDownloadPersistenceTest {
     @Test fun v1CanonicalStateMigratesWithoutInventingNativeIdentityAndKeepsStableId() {
         val file = MemoryStateFile()
         AtomicFileManagedDownloadRepository(file).putAttempt(attempt())
-        file.committed = file.committed!!.replace("\"schemaVersion\":2", "\"schemaVersion\":1")
+        file.committed = file.committed!!.replace("\"schemaVersion\":3", "\"schemaVersion\":1")
             .replace("\"identityKind\":\"CanonicalSong\",", "")
+            .replace("\"backend\":\"STANDARD\",", "")
         val legacy = AtomicFileManagedDownloadRepository(file).getAttempt(MANAGED_ID)!!
-        assertEquals(request(), legacy.requestIdentity)
+        assertEquals(KugouBackendProvenance.UnknownLegacy, legacy.requestIdentity.backendProvenance)
+        assertEquals(request().songRef, legacy.requestIdentity.songRef)
+        assertEquals(request().requestedQuality, legacy.requestIdentity.requestedQuality)
+        assertEquals(request().providerContentKey, legacy.requestIdentity.providerContentKey)
         assertNull(legacy.requestIdentity.nativeAlbum)
         AtomicFileManagedDownloadRepository(file).putAttempt(legacy)
-        assertTrue(file.committed!!.contains("\"schemaVersion\":2"))
+        assertTrue(file.committed!!.contains("\"schemaVersion\":3"))
     }
 
     @Test fun malformedOrWrongBackendNativePersistenceFailsClosed() {
@@ -98,7 +103,7 @@ class ManagedDownloadPersistenceTest {
 
         val payload = requireNotNull(file.committed)
         val reopened = AtomicFileManagedDownloadRepository(file).loadState()
-        assertTrue(payload.contains("\"schemaVersion\":2"))
+        assertTrue(payload.contains("\"schemaVersion\":3"))
         assertFalse(payload.contains("cdn.example"))
         assertFalse(payload.contains("sourceCandidates"))
         assertTrue(reopened.activeAttemptsById.isEmpty())
@@ -185,15 +190,22 @@ class ManagedDownloadPersistenceTest {
     }
 
     @Test
-    fun repositoryEnforcesOneBlockingManagedDownloadPerCanonicalSongAcrossQualities() {
+    fun repositoryQualifiesBlockingIdentityByBackendAndQuality() {
         val repository = AtomicFileManagedDownloadRepository(MemoryStateFile())
-        repository.putAttempt(attempt())
-        val second = attempt(
+        val standard = attempt()
+        repository.putAttempt(standard)
+        val highQuality = attempt(
             managedId = "second-quality",
             request = DownloadRequestIdentity(songRef(), AudioQuality.HighQuality, HASH),
         )
+        repository.putAttempt(highQuality)
+        assertEquals(2, repository.listAttempts().size)
 
-        assertThrows(IllegalStateException::class.java) { repository.putAttempt(second) }
+        val duplicateStandard = attempt(
+            managedId = "duplicate-standard",
+            request = DownloadRequestIdentity(songRef(), AudioQuality.Standard, "f".repeat(32)),
+        )
+        assertThrows(IllegalStateException::class.java) { repository.putAttempt(duplicateStandard) }
     }
 
     @Test

@@ -127,6 +127,10 @@ internal fun SongActionRequest.isLiteDownloadRequest(): Boolean =
 internal fun requestedDownloadQualityFor(request: SongActionRequest): AudioQuality =
     if (request.isLiteDownloadRequest()) AudioQuality.Standard else request.song.quality
 
+internal fun requestedDownloadBackendFor(request: SongActionRequest): KugouBackendProvenance =
+    request.playbackEntry?.remoteBinding?.provenance
+        ?: KugouBackendProvenance.Known(KugouBackend.STANDARD)
+
 data class ManagedDownloadDeleteSummary(
     val requestedCount: Int,
     val deletedCount: Int,
@@ -173,7 +177,7 @@ internal fun activeManagedDownloads(rootState: ProductionDownloadRootState): Lis
         .sortedByDescending(ManagedDownloadAttempt::updatedAtEpochMillis)
         .map { attempt ->
             val songId = attempt.requestIdentity.sourceKey
-            val projected = rootState.songStates[songId]
+            val projected = rootState.projectedStateFor(attempt.requestIdentity)
             val bytesTransferred = attempt.partialDescriptor?.bytesStored ?: 0L
             val expectedBytes = attempt.expectedFileSize ?: attempt.partialDescriptor?.expectedFileSize
             val durableProgress = expectedBytes
@@ -245,9 +249,10 @@ internal fun planManagedDownloads(
     val unavailable = mutableListOf<Song>()
 
     if (rootState.initialized) selected.forEach { song ->
-        val projected = rootState.songStates[song.id]
-        val durableCompleted = rootState.durableState.completedById.values
-            .firstOrNull { it.requestIdentity.sourceKey == song.id }
+        val structuralRequest = downloadRequestFor(song, song.quality)
+        val projected = structuralRequest?.let(rootState::projectedStateFor)
+            ?: rootState.songStates[song.id]
+        val durableCompleted = structuralRequest?.let { rootState.durableState.completedById[it.stableId] }
         fun classifyCompleted(completed: CompletedDownload) {
             when (completed.availability) {
                 ManagedDownloadAvailability.Available -> downloaded += song
@@ -319,19 +324,15 @@ internal fun resolveSongDownloadState(
     song: Song,
     rootState: ProductionDownloadRootState,
     requestedQuality: AudioQuality = song.quality,
+    backendProvenance: KugouBackendProvenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
     mapManagedState: (ProductionDownloadState, String) -> SongDownloadState,
 ): SongDownloadState {
-    val structuralRequest = downloadRequestFor(song, requestedQuality) ?: return SongDownloadState.Unsupported
+    val structuralRequest = downloadRequestFor(song, requestedQuality, backendProvenance)
+        ?: return SongDownloadState.Unsupported
     if (!rootState.initialized) return SongDownloadState.Restoring
     val managedId = rootState.durableState.activeAttemptsById[structuralRequest.stableId]?.managedDownloadId
         ?: rootState.durableState.completedById[structuralRequest.stableId]?.managedDownloadId
-        ?: rootState.durableState.activeAttemptsById.values
-            .firstOrNull { it.songRef == structuralRequest.songRef }
-            ?.managedDownloadId
-        ?: rootState.durableState.completedById.values
-            .firstOrNull { it.songRef == structuralRequest.songRef }
-            ?.managedDownloadId
-    val projected = rootState.songStates[structuralRequest.sourceKey]
+    val projected = rootState.projectedStateFor(structuralRequest)
     return when {
         projected == null -> SongDownloadState.Available
         projected is ProductionDownloadState.Missing -> SongDownloadState.Available
@@ -356,6 +357,7 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection {
     suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality? = null): ManagedDownloadBatchResult
     suspend fun admitLiteDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult
     suspend fun admitLiteAlbumDownloads(candidates: Collection<LiteAlbumDownloadCandidate>): LiteAlbumDownloadBatchResult
+    fun reconcileDownloads() = Unit
     fun admit(song: Song): Boolean
     fun performActiveDownloadAction(managedDownloadId: String, action: ManagedDownloadActiveAction): Boolean
     suspend fun prepareLocalPlayback(
@@ -414,13 +416,23 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
     }
 
     fun onAppForeground() {
+        reconcileDownloads()
+    }
+
+    override fun reconcileDownloads() {
         viewModelScope.launch(Dispatchers.IO) { controller.reconcileLiveAssets() }
     }
 
     override fun resolve(request: SongActionRequest): SongActionRequest {
         val requestedQuality = requestedDownloadQualityFor(request)
-        val structurallyRequestable = downloadRequestFor(request.song, requestedQuality) != null
-        val downloadState = resolveSongDownloadState(request.song, rootState, requestedQuality) { projected, managedId ->
+        val backendProvenance = requestedDownloadBackendFor(request)
+        val structurallyRequestable = downloadRequestFor(request.song, requestedQuality, backendProvenance) != null
+        val downloadState = resolveSongDownloadState(
+            request.song,
+            rootState,
+            requestedQuality,
+            backendProvenance,
+        ) { projected, managedId ->
             projected.toSongDownloadState(managedId)
         }
         return request.copy(
@@ -468,7 +480,11 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             songs = selected,
             repository = downloadQualityCapabilityRepository,
         )
-        val admitted = controller.admitDownloads(eligibility.eligibleSongs, AudioQuality.Standard)
+        val admitted = controller.admitDownloads(
+            eligibility.eligibleSongs,
+            AudioQuality.Standard,
+            KugouBackendProvenance.Known(KugouBackend.LITE),
+        )
         return admitted.copy(
             requestedCount = selected.size,
             notRequestableCount = admitted.notRequestableCount + eligibility.notRequestableCount,

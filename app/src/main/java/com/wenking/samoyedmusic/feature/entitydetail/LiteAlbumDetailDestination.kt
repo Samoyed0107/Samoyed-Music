@@ -39,6 +39,11 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate
 import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadBatchResult
+import com.wenking.samoyedmusic.feature.download.ActiveManagedDownload
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadActiveAction
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadActivePhase
+import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
+import com.wenking.samoyedmusic.feature.localmusic.asPlaybackQueueEntry
 import kotlinx.coroutines.launch
 
 @Composable
@@ -49,10 +54,15 @@ internal fun LiteAlbumDetailDestination(
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onDownloadsAdmitted: suspend (Collection<LiteAlbumDownloadCandidate>) -> LiteAlbumDownloadBatchResult,
+    activeDownloads: List<ActiveManagedDownload> = emptyList(),
+    completedDownloads: List<DownloadedKugouTrack> = emptyList(),
+    onActiveDownloadAction: (String, ManagedDownloadActiveAction) -> Boolean = { _, _ -> false },
+    onReconcileDownloads: () -> Unit = {},
     modifier: Modifier = Modifier,
     stateOwner: LiteAlbumStateOwner = viewModel(),
 ) {
     LaunchedEffect(albumId) {
+        onReconcileDownloads()
         stateOwner.ensureAlbum(albumId)
     }
 
@@ -70,6 +80,9 @@ internal fun LiteAlbumDetailDestination(
             onPlayQueueEntries = onPlayQueueEntries,
             onPlayPause = onPlayPause,
             onDownloadsAdmitted = onDownloadsAdmitted,
+            activeDownloads = activeDownloads,
+            completedDownloads = completedDownloads,
+            onActiveDownloadAction = onActiveDownloadAction,
         )
 
         is LiteAlbumState.DetailOnly -> LiteAlbumReadOnlyPresentation(
@@ -82,6 +95,9 @@ internal fun LiteAlbumDetailDestination(
             onPlayQueueEntries = onPlayQueueEntries,
             onPlayPause = onPlayPause,
             onDownloadsAdmitted = onDownloadsAdmitted,
+            activeDownloads = activeDownloads,
+            completedDownloads = completedDownloads,
+            onActiveDownloadAction = onActiveDownloadAction,
         )
 
         is LiteAlbumState.Unavailable -> LiteAlbumStatus(
@@ -113,6 +129,9 @@ private fun LiteAlbumReadOnlyPresentation(
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onDownloadsAdmitted: suspend (Collection<LiteAlbumDownloadCandidate>) -> LiteAlbumDownloadBatchResult,
+    activeDownloads: List<ActiveManagedDownload>,
+    completedDownloads: List<DownloadedKugouTrack>,
+    onActiveDownloadAction: (String, ManagedDownloadActiveAction) -> Boolean,
 ) {
     val queue = remember(detail, members) { liteAlbumPlaybackQueue(detail, members) }
     val playAt: (Int) -> Unit = { index ->
@@ -123,6 +142,20 @@ private fun LiteAlbumReadOnlyPresentation(
     }
     var notice by remember(detail.albumId) { mutableStateOf<String?>(null) }
     val downloadCandidates = remember(detail, members) { members.mapNotNull { liteAlbumDownloadCandidate(detail, it) } }
+    val activeBySource = activeDownloads.associateBy(ActiveManagedDownload::songId)
+    val completedBySource = completedDownloads.associateBy { it.song.id }
+    val availableDownloadCandidates = downloadCandidates.filter { candidate ->
+        candidate.identity.stableKey !in activeBySource &&
+            candidate.identity.stableKey !in completedBySource
+    }
+    val activeCount = downloadCandidates.count { it.identity.stableKey in activeBySource }
+    val completedCount = downloadCandidates.count {
+        completedBySource[it.identity.stableKey]?.isPlayable == true
+    }
+    val persistentNotice = buildList {
+        if (activeCount > 0) add("正在下载 $activeCount 首")
+        if (completedCount > 0) add("已下载 $completedCount 首")
+    }.joinToString("；").takeIf(String::isNotBlank)
     var downloadSelection by remember(detail.albumId) { mutableStateOf<List<LiteAlbumDownloadCandidate>?>(null) }
     val scope = rememberCoroutineScope()
     downloadSelection?.let { selected ->
@@ -161,8 +194,10 @@ private fun LiteAlbumReadOnlyPresentation(
         artworkUrl = artworkUrl,
         onBack = onBack,
         headerActions = liteAlbumHeaderActions(onShare = { notice = "分享面板准备就绪" }, onPlayAll = if (queue.isNotEmpty()) ({ playAt(0) }) else null,
-            onDownload = if (downloadCandidates.isNotEmpty()) ({ downloadSelection = downloadCandidates }) else null),
-        headerNotice = notice,
+            onDownload = if (availableDownloadCandidates.isNotEmpty()) ({
+                downloadSelection = availableDownloadCandidates
+            }) else null),
+        headerNotice = notice ?: persistentNotice,
         songCount = members.size,
         songListAvailable = songListAvailable,
         songListUnavailableNotice = "专辑资料已验证；歌曲列表当前不可用。",
@@ -173,16 +208,27 @@ private fun LiteAlbumReadOnlyPresentation(
                         items = members,
                         key = { _, member -> "${member.nativeAudioId}:${member.nativeAlbumAudioId}" },
                     ) { index, member ->
+                        val candidate = liteAlbumDownloadCandidate(detail, member)
+                        val nativeKey = candidate?.identity?.stableKey
+                        val active = nativeKey?.let(activeBySource::get)
+                        val completed = nativeKey?.let(completedBySource::get)
+                        val localEntry = completed?.takeIf(DownloadedKugouTrack::isPlayable)?.asPlaybackQueueEntry()
+                        val rowSourceContext = localEntry?.sourceContext ?: queue.getOrNull(index)?.sourceContext
                         com.wenking.samoyedmusic.feature.library.components.LibrarySongRow(
                             rowNumber = index + 1,
                             title = member.title,
-                            isCurrentSong = playerState.currentOccurrence?.sourceContext == queue.getOrNull(index)?.sourceContext,
-                            isPlaying = playerState.isPlaying && playerState.currentOccurrence?.sourceContext == queue.getOrNull(index)?.sourceContext,
-                            onRowPlayback = { playAt(index) },
-                            onOverflow = liteAlbumDownloadCandidate(detail, member)?.let { candidate ->
-                                { downloadSelection = listOf(candidate) }
+                            isCurrentSong = playerState.currentOccurrence?.sourceContext == rowSourceContext,
+                            isPlaying = playerState.isPlaying && playerState.currentOccurrence?.sourceContext == rowSourceContext,
+                            onRowPlayback = {
+                                if (localEntry != null) onPlayQueueEntries(listOf(localEntry), 0)
+                                else playAt(index)
                             },
-                            playbackEnabled = index in queue.indices,
+                            onOverflow = candidate?.takeIf {
+                                active == null && completed == null
+                            }?.let { availableCandidate ->
+                                { _ -> downloadSelection = listOf(availableCandidate) }
+                            },
+                            playbackEnabled = localEntry != null || index in queue.indices,
                             dimTitleWhenPlaybackUnavailable = false,
                             artwork = {
                                 EntityArtwork(
@@ -196,7 +242,14 @@ private fun LiteAlbumReadOnlyPresentation(
                                     member.artist.orEmpty(),
                                     Modifier.weight(com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics.artistWeight),
                                 )
-                                Spacer(Modifier.weight(com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics.qualityWeight))
+                                LiteAlbumDownloadStatusCell(
+                                    active = active,
+                                    completed = completed,
+                                    onAction = onActiveDownloadAction,
+                                    modifier = Modifier.weight(
+                                        com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics.qualityWeight,
+                                    ),
+                                )
                                 LibraryMetadataCell(
                                     formatLibraryDuration(member.durationMs),
                                     Modifier.weight(com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics.durationWeight),
@@ -206,6 +259,58 @@ private fun LiteAlbumReadOnlyPresentation(
                     }
         },
     )
+}
+
+@Composable
+private fun LiteAlbumDownloadStatusCell(
+    active: ActiveManagedDownload?,
+    completed: DownloadedKugouTrack?,
+    onAction: (String, ManagedDownloadActiveAction) -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val status = when {
+        completed?.isPlayable == true -> "已下载"
+        completed != null -> "待验证"
+        active?.phase == ManagedDownloadActivePhase.Starting -> "已排队"
+        active?.phase == ManagedDownloadActivePhase.Transferring ->
+            active.progressFraction?.let { "下载中 ${(it * 100).toInt()}%" } ?: "下载中"
+        active?.phase == ManagedDownloadActivePhase.Paused ->
+            active.progressFraction?.let { "已暂停 ${(it * 100).toInt()}%" } ?: "已暂停"
+        active?.phase == ManagedDownloadActivePhase.Resuming -> "正在继续"
+        active?.phase == ManagedDownloadActivePhase.Publishing -> "正在保存"
+        active?.phase == ManagedDownloadActivePhase.FailedTransfer -> "下载失败"
+        active?.phase == ManagedDownloadActivePhase.FailedPublication -> "保存失败"
+        else -> null
+    }
+    val action = when (active?.phase) {
+        ManagedDownloadActivePhase.Transferring -> ManagedDownloadActiveAction.Pause
+        ManagedDownloadActivePhase.Paused -> ManagedDownloadActiveAction.Resume
+        ManagedDownloadActivePhase.FailedTransfer,
+        ManagedDownloadActivePhase.FailedPublication -> ManagedDownloadActiveAction.Retry
+        else -> null
+    }
+    val actionLabel = when (action) {
+        ManagedDownloadActiveAction.Pause -> "暂停"
+        ManagedDownloadActiveAction.Resume -> "继续"
+        ManagedDownloadActiveAction.Retry -> "重试"
+        null -> null
+    }
+    if (status == null) {
+        Spacer(modifier)
+        return
+    }
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            status,
+            style = MaterialTheme.typography.labelMedium,
+            color = KcpTheme.colors.textSecondary,
+        )
+        if (active != null && action != null && actionLabel != null) {
+            TextButton(onClick = { onAction(active.managedDownloadId, action) }) {
+                Text(actionLabel)
+            }
+        }
+    }
 }
 
 internal fun liteAlbumHeaderActions(onPlayAll: (() -> Unit)? = null, onDownload: (() -> Unit)? = null, onShare: () -> Unit): List<SharedAlbumAction> =

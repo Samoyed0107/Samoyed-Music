@@ -5,6 +5,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
@@ -43,25 +45,35 @@ internal class KugouDownloadSourceRepository(
         }
 
         val contentKey = request.providerContentKey.trim().lowercase()
+        val isLiteRequest =
+            request.backendProvenance == KugouBackendProvenance.Known(KugouBackend.LITE)
         val privilege = when (val result = privilegeDataSource.fetch(contentKey)) {
             is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
             is RemoteDataResult.Success -> result.value
         }
         val requestedCapability = privilege.capabilities[request.requestedQuality]
         val requestedAccess = requestedCapability?.access
-        if (request.nativeAlbum != null) {
-            if (requestedCapability == null || request.requestedQuality != AudioQuality.Standard ||
+        if (isLiteRequest) {
+            if (requestedCapability == null ||
+                request.requestedQuality != AudioQuality.Standard ||
                 !requestedCapability.providerRenditionHash.equals(contentKey, ignoreCase = true)
-            ) return DownloadSourceResult.Failure(
-                DownloadSourceFailure.InvalidSource("Album Standard rendition is not verified by Download privilege."),
-            )
-            // Standard authenticated authority is not established for Known(LITE) Album members.
-            if (requestedAccess != DownloadAccess.Free) return DownloadSourceResult.Failure(
-                DownloadSourceFailure.AccessRestricted(requireNotNull(requestedAccess)),
-            )
+            ) {
+                return DownloadSourceResult.Failure(
+                    DownloadSourceFailure.InvalidSource(
+                        "Lite Standard rendition is not verified by Download privilege.",
+                    ),
+                )
+            }
+            if (requestedAccess != DownloadAccess.Free) {
+                return DownloadSourceResult.Failure(
+                    DownloadSourceFailure.AccessRestricted(requestedAccess ?: DownloadAccess.Unresolved),
+                )
+            }
         }
-        val useAuthenticatedSource = requestedAccess == DownloadAccess.VipRequired ||
-            requestedAccess == DownloadAccess.AuthRequired
+        val useAuthenticatedSource = !isLiteRequest && (
+            requestedAccess == DownloadAccess.VipRequired ||
+                requestedAccess == DownloadAccess.AuthRequired
+            )
         if (requestedAccess is DownloadAccess.Unavailable || requestedAccess == DownloadAccess.Unresolved) {
             return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(requestedAccess))
         }
@@ -93,9 +105,11 @@ internal class KugouDownloadSourceRepository(
             ?: return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Provider Download rendition hash is missing or malformed."),
             )
-        if (request.nativeAlbum != null && renditionHash != contentKey) return DownloadSourceResult.Failure(
-            DownloadSourceFailure.InvalidSource("Album source changed the verified Standard rendition."),
-        )
+        if (isLiteRequest && renditionHash != contentKey) {
+            return DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource("Lite source changed the verified Standard rendition."),
+            )
+        }
         val extension = source.extName?.trim()?.lowercase()?.removePrefix(".")?.takeIf(String::isNotEmpty)
             ?: return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Provider Download extension is missing."),
@@ -113,6 +127,13 @@ internal class KugouDownloadSourceRepository(
             ),
         )
         val resolvedQuality = resolvedCapability.quality
+        if (isLiteRequest &&
+            (resolvedQuality != AudioQuality.Standard || resolvedCapability.access != DownloadAccess.Free)
+        ) {
+            return DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource("Lite source no longer matches verified free Standard authority."),
+            )
+        }
         when (val resolvedAccess = resolvedCapability.access) {
             DownloadAccess.Free -> Unit
             DownloadAccess.VipRequired,

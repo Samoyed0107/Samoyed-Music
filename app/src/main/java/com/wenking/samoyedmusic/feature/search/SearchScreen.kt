@@ -239,12 +239,14 @@ internal fun SearchScreen(
                                 val routed = remoteState.routedResults
                                 val binding = routed?.routeBinding
                                 val providerActionsEnabled = binding?.let(::searchProviderActionsEnabled) == true
+                                val songActionsEnabled = binding?.let(::searchSongActionsEnabled) == true
                                 val audioPlaybackEnabled = binding?.let(::searchAudioPlaybackActionsEnabled) == true
                                 SearchResultsSongs(
                                     submittedQuery = state.submittedQuery.orEmpty(),
                                     results = remoteState.results,
                                     routedResults = routed,
                                     providerActionsEnabled = providerActionsEnabled,
+                                    songActionsEnabled = songActionsEnabled,
                                     audioPlaybackEnabled = audioPlaybackEnabled,
                                     playerState = playerState,
                                     onPlayAll = {
@@ -284,9 +286,23 @@ internal fun SearchScreen(
                                             ) {
                                                 val playbackEntry = routed?.toPlaybackQueueEntries()
                                                     ?.firstOrNull { entry -> entry.song?.id == request.song.id }
-                                                onSongActionRequest(
-                                                    playbackEntry?.let { request.copy(playbackEntry = it) } ?: request,
-                                                )
+                                                val qualified = playbackEntry?.let {
+                                                    request.copy(playbackEntry = it)
+                                                } ?: request
+                                                val bounded = if (routeBinding.actualBackend == KugouBackend.LITE) {
+                                                    qualified.copy(
+                                                        capabilities = qualified.capabilities.copy(
+                                                            favoriteSong = null,
+                                                            playlistSong = null,
+                                                            canAddToPlaylist = false,
+                                                            favoriteUnavailableReason = null,
+                                                            addToPlaylistUnavailableReason = null,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    qualified
+                                                }
+                                                onSongActionRequest(bounded)
                                             }
                                         }
                                     },
