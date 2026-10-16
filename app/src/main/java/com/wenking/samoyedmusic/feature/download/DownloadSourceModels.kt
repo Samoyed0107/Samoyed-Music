@@ -122,6 +122,11 @@ enum class DownloadContainerFamily {
     Unknown,
 }
 
+enum class DownloadSourceAuthorityScope {
+    PublicSource,
+    CurrentAccountSession,
+}
+
 /**
  * One resolved provider rendition. Source candidates are deliberately ephemeral capabilities rather
  * than durable identity. providerRenditionHash is provider rendition identity evidence only; it is
@@ -139,6 +144,7 @@ data class DownloadSourceDescriptor(
     val durationMs: Long?,
     val sourceCandidates: List<String>,
     val providerFallback: Boolean,
+    val authorityScope: DownloadSourceAuthorityScope = DownloadSourceAuthorityScope.PublicSource,
     val providerHashIsVerifiedChecksum: Boolean = false,
 ) {
     init {

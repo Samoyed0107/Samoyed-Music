@@ -121,6 +121,11 @@ class ProductionAuthRuntime internal constructor(
             current.sessionGeneration == context.sessionGeneration
     }
 
+    internal fun currentSessionGeneration(): SessionGeneration = generationAuthority.current()
+
+    internal fun isCurrentSessionGeneration(generation: SessionGeneration): Boolean =
+        generationAuthority.isCurrent(generation)
+
     internal fun sessionDiagnosticMetadata(
         context: AuthenticatedRequestContext,
     ): AuthSessionDiagnosticMetadata? = controller.diagnosticMetadataIfCurrent(context)

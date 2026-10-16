@@ -120,6 +120,24 @@ class StandardUpgradeOptionsTest {
         assertFalse(choices.getValue(AudioQuality.SuperQuality).enabled)
     }
 
+    @Test fun invalidOrUnresolvedSourceNeverPublishesFilesizeOrConfirmedAbsenceMessage() {
+        val advertised = advertised(AudioQuality.Standard).copy(estimatedBytes = 9_999L)
+        val unresolved = standardUpgradeOptions(
+            advertised = listOf(advertised),
+            downloadedResolvedQualities = emptySet(),
+            admissions = mapOf(AudioQuality.Standard to StandardDownloadQualityAdmission.Unresolved),
+        ).single { it.quality == AudioQuality.Standard }
+        val missing = standardUpgradeOptions(
+            advertised = listOf(advertised),
+            downloadedResolvedQualities = emptySet(),
+            admissions = mapOf(AudioQuality.Standard to StandardDownloadQualityAdmission.SourceMissing),
+        ).single { it.quality == AudioQuality.Standard }
+
+        assertFalse(unresolved.enabled)
+        assertNull(unresolved.estimatedBytes)
+        assertFalse(unresolved.unavailableReason == missing.unavailableReason)
+    }
+
     @Test fun sqOnlyEvidenceNeverManufacturesHiResAvailabilityOrFilesize() {
         val choices = standardUpgradeOptions(
             advertised = listOf(

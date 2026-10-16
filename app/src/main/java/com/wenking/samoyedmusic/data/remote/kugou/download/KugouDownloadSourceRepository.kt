@@ -17,6 +17,7 @@ import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
 import com.wenking.samoyedmusic.feature.download.DownloadSourceDescriptor
+import com.wenking.samoyedmusic.feature.download.DownloadSourceAuthorityScope
 import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
 import com.wenking.samoyedmusic.feature.download.DownloadSourceRepository
 import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
@@ -128,9 +129,17 @@ internal class KugouDownloadSourceRepository(
             ?: return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Provider Download extension is missing."),
             )
-        val candidates = normalizeCandidates(source.urls + source.backupUrls)
+        val rawCandidates = source.urls + source.backupUrls
+        if (rawCandidates.isEmpty()) {
+            return DownloadSourceResult.Failure(DownloadSourceFailure.InvalidResponse)
+        }
+        val candidates = normalizeCandidates(rawCandidates)
         if (candidates.isEmpty()) {
-            return DownloadSourceResult.Failure(DownloadSourceFailure.SourceMissing)
+            return DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource(
+                    "Provider Download source candidates are missing, malformed, or rejected by URL policy.",
+                ),
+            )
         }
 
         val resolvedCapability = privilege.capabilities.values.firstOrNull { capability ->
@@ -178,6 +187,11 @@ internal class KugouDownloadSourceRepository(
                 durationMs = source.timeLength?.takeIf { it >= 0L },
                 sourceCandidates = candidates,
                 providerFallback = fallback,
+                authorityScope = if (useAuthenticatedSource) {
+                    DownloadSourceAuthorityScope.CurrentAccountSession
+                } else {
+                    DownloadSourceAuthorityScope.PublicSource
+                },
                 providerHashIsVerifiedChecksum = false,
             ),
         )

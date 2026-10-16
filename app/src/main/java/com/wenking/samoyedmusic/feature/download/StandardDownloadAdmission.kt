@@ -2,11 +2,25 @@ package com.wenking.samoyedmusic.feature.download
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+
+data class StandardDownloadAuthorityGeneration(
+    val backend: KugouBackend,
+    val sessionGeneration: SessionGeneration,
+) {
+    init {
+        require(backend == KugouBackend.STANDARD) {
+            "Standard Download authority must remain bound to the Standard backend."
+        }
+    }
+}
 
 sealed interface StandardDownloadQualityAdmission {
     data class Authorized(
         val resolvedQuality: AudioQuality,
         val exactFileSizeBytes: Long?,
+        val authorityScope: DownloadSourceAuthorityScope = DownloadSourceAuthorityScope.PublicSource,
     ) : StandardDownloadQualityAdmission
 
     data class Restricted(val access: DownloadAccess) : StandardDownloadQualityAdmission
@@ -41,6 +55,7 @@ internal class DownloadSourceStandardAdmissionRepository(
                     StandardDownloadQualityAdmission.Authorized(
                         resolvedQuality = descriptor.resolvedQuality,
                         exactFileSizeBytes = descriptor.expectedFileSize,
+                        authorityScope = descriptor.authorityScope,
                     )
                 }
             }
@@ -52,16 +67,24 @@ internal suspend fun admitVerifiedStandardDownloads(
     songs: Collection<Song>,
     quality: AudioQuality,
     admissionRepository: StandardDownloadAdmissionRepository,
+    authorityGeneration: StandardDownloadAuthorityGeneration? = null,
+    isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean = { false },
     admit: suspend (Collection<Song>, AudioQuality) -> ManagedDownloadBatchResult,
 ): ManagedDownloadBatchResult {
     val selected = songs.distinctBy(Song::id)
     if (selected.isEmpty()) return ManagedDownloadBatchResult(0, 0, 0, 0, 0, 0)
-    val authorized = buildList {
+    val verified = buildList {
         for (song in selected) {
-            if (admissionRepository.verify(song, quality) is StandardDownloadQualityAdmission.Authorized) {
-                add(song)
+            val admission = admissionRepository.verify(song, quality)
+            if (admission is StandardDownloadQualityAdmission.Authorized) {
+                add(song to admission)
             }
         }
+    }
+    val authorized = verified.mapNotNull { (song, admission) ->
+        if (admission.authorityScope == DownloadSourceAuthorityScope.PublicSource ||
+            authorityGeneration?.let(isAuthorityCurrent) == true
+        ) song else null
     }
     val rejectedCount = selected.size - authorized.size
     if (authorized.isEmpty()) {

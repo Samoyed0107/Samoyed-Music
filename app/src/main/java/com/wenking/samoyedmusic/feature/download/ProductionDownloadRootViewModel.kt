@@ -359,6 +359,9 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
     fun standardActiveRequestQualities(song: Song): Set<AudioQuality> = emptySet()
     override suspend fun verify(song: Song, quality: AudioQuality): StandardDownloadQualityAdmission =
         StandardDownloadQualityAdmission.Unresolved
+    val standardDownloadAuthorityGeneration: StandardDownloadAuthorityGeneration?
+        get() = null
+    fun isCurrentStandardDownloadAuthority(generation: StandardDownloadAuthorityGeneration): Boolean = false
     /** New general remote playback only: never replace an explicitly selected local file. */
     suspend fun preferStandardLocalRenditions(entries: List<PlaybackQueueEntry>): List<PlaybackQueueEntry> = entries
     val downloadedVideos: List<VideoEntity>
@@ -422,6 +425,17 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             .filter { it.requestIdentity.sourceKey == song.id }
             .map { it.requestIdentity.requestedQuality }
             .toSet()
+
+    override val standardDownloadAuthorityGeneration: StandardDownloadAuthorityGeneration
+        get() = StandardDownloadAuthorityGeneration(
+            backend = KugouBackend.STANDARD,
+            sessionGeneration = productionAuthRuntime.currentSessionGeneration(),
+        )
+
+    override fun isCurrentStandardDownloadAuthority(
+        generation: StandardDownloadAuthorityGeneration,
+    ): Boolean = generation.backend == KugouBackend.STANDARD &&
+        productionAuthRuntime.isCurrentSessionGeneration(generation.sessionGeneration)
 
     override suspend fun preferStandardLocalRenditions(entries: List<PlaybackQueueEntry>): List<PlaybackQueueEntry> {
         try {
@@ -550,10 +564,13 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         quality: AudioQuality?,
     ): ManagedDownloadBatchResult {
         if (quality == null) return controller.admitDownloads(songs, quality)
+        val authorityGeneration = standardDownloadAuthorityGeneration
         return admitVerifiedStandardDownloads(
             songs = songs,
             quality = quality,
             admissionRepository = standardDownloadAdmissionRepository,
+            authorityGeneration = authorityGeneration,
+            isAuthorityCurrent = ::isCurrentStandardDownloadAuthority,
             admit = { authorizedSongs, authorizedQuality ->
                 controller.admitDownloads(authorizedSongs, authorizedQuality)
             },

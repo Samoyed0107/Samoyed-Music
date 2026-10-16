@@ -77,6 +77,58 @@ class StandardDownloadAdmissionTest {
     }
 
     @Test
+    fun invalidSourceAndInvalidResponseRemainUnresolvedWithoutFilesize() = runBlocking {
+        val song = song()
+        listOf(
+            DownloadSourceFailure.InvalidSource("rejected candidate"),
+            DownloadSourceFailure.InvalidResponse,
+        ).forEach { failure ->
+            val repository = DownloadSourceStandardAdmissionRepository(
+                DownloadSourceRepository { DownloadSourceResult.Failure(failure) },
+            )
+
+            val result = repository.verify(song, AudioQuality.Standard)
+
+            assertEquals(StandardDownloadQualityAdmission.Unresolved, result)
+            assertFalse(result is StandardDownloadQualityAdmission.SourceMissing)
+            assertFalse(result is StandardDownloadQualityAdmission.Authorized)
+        }
+    }
+
+    @Test
+    fun affirmativeProviderMissingRemainsConfirmedMissing() = runBlocking {
+        val repository = DownloadSourceStandardAdmissionRepository(
+            DownloadSourceRepository {
+                DownloadSourceResult.Failure(DownloadSourceFailure.SourceMissing)
+            },
+        )
+
+        assertEquals(
+            StandardDownloadQualityAdmission.SourceMissing,
+            repository.verify(song(), AudioQuality.Standard),
+        )
+    }
+
+    @Test
+    fun authRequiredFailureRemainsRestrictedNotResourceAbsent() = runBlocking {
+        val repository = DownloadSourceStandardAdmissionRepository(
+            DownloadSourceRepository {
+                DownloadSourceResult.Failure(
+                    DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired),
+                )
+            },
+        )
+
+        val result = repository.verify(song(), AudioQuality.HighQuality)
+
+        assertEquals(
+            StandardDownloadQualityAdmission.Restricted(DownloadAccess.AuthRequired),
+            result,
+        )
+        assertFalse(result is StandardDownloadQualityAdmission.SourceMissing)
+    }
+
+    @Test
     fun pickerAuthorizationIsRecheckedAtSubmissionAndRevocationFailsClosed() = runBlocking {
         val song = song()
         var checks = 0

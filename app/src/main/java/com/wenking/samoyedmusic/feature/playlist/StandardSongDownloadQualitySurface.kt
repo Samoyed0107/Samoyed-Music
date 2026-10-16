@@ -13,9 +13,16 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.feature.download.DownloadSourceAuthorityScope
 import com.wenking.samoyedmusic.feature.download.StandardDownloadAdmissionRepository
+import com.wenking.samoyedmusic.feature.download.StandardDownloadAuthorityGeneration
 import com.wenking.samoyedmusic.feature.download.StandardDownloadQualityAdmission
 import kotlinx.coroutines.CancellationException
+
+internal data class StandardDownloadAdmissionBatch(
+    val authorityGeneration: StandardDownloadAuthorityGeneration?,
+    val admissions: Map<AudioQuality, StandardDownloadQualityAdmission>,
+)
 
 /**
  * The shared picker with a Standard-only upgrade policy. A privilege marker is not
@@ -30,6 +37,8 @@ internal fun StandardSongDownloadQualitySurface(
     completedRequestedQualities: Set<AudioQuality> = emptySet(),
     activeRequestedQualities: Set<AudioQuality> = emptySet(),
     admissionRepository: StandardDownloadAdmissionRepository,
+    authorityGeneration: StandardDownloadAuthorityGeneration?,
+    isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean,
     onConfirm: (Song, AudioQuality) -> Unit,
     onDismiss: () -> Unit,
     repository: DownloadQualityCapabilityRepository = remember { KugouDownloadQualityCapabilityRepository() },
@@ -42,11 +51,19 @@ internal fun StandardSongDownloadQualitySurface(
     }
     var retryGeneration by remember(song.id) { mutableIntStateOf(0) }
     var selectedQuality by remember(song.id) { mutableStateOf<AudioQuality?>(null) }
-    var admissions by remember(song.id, admissionRepository) {
-        mutableStateOf<Map<AudioQuality, StandardDownloadQualityAdmission>?>(null)
+    var admissionBatch by remember(song.id, admissionRepository) {
+        mutableStateOf<StandardDownloadAdmissionBatch?>(null)
     }
-    LaunchedEffect(owner, request, song, isDownloadRootReady, retryGeneration, admissionRepository) {
-        admissions = null
+    LaunchedEffect(
+        owner,
+        request,
+        song,
+        isDownloadRootReady,
+        retryGeneration,
+        admissionRepository,
+        authorityGeneration,
+    ) {
+        if (admissionBatch?.authorityGeneration == authorityGeneration) admissionBatch = null
         if (isDownloadRootReady) {
             owner.load(request, listOf(song))
             val loaded = owner.state
@@ -54,17 +71,34 @@ internal fun StandardSongDownloadQualitySurface(
                 loaded.request == request &&
                 loaded.tracks == listOf(song)
             ) {
-                admissions = verifyStandardDownloadAdmissions(song, loaded.options, admissionRepository)
+                val verified = verifyStandardDownloadAdmissions(
+                    song = song,
+                    options = loaded.options,
+                    repository = admissionRepository,
+                    authorityGeneration = authorityGeneration,
+                    isAuthorityCurrent = isAuthorityCurrent,
+                )
+                admissionBatch = publishStandardDownloadAdmissionBatch(
+                    current = admissionBatch,
+                    candidate = verified,
+                    currentAuthorityGeneration = authorityGeneration,
+                    isAuthorityCurrent = isAuthorityCurrent,
+                )
             }
         } else {
             owner.invalidate()
+            admissionBatch = null
         }
     }
     val rawState = owner.state
     val state = if (rawState is PlaylistDownloadQualityState.Content &&
         rawState.request == request && rawState.tracks == listOf(song)
     ) {
-        val currentAdmissions = admissions
+        val currentAdmissions = admissionBatch?.currentAdmissions(
+            options = rawState.options,
+            currentAuthorityGeneration = authorityGeneration,
+            isAuthorityCurrent = isAuthorityCurrent,
+        )
         if (currentAdmissions == null) {
             PlaylistDownloadQualityState.Loading
         } else {
@@ -98,11 +132,14 @@ internal fun StandardSongDownloadQualitySurface(
         },
         onRetry = { retryGeneration++ },
         onConfirm = {
-            val (songs, quality) = playlistDownloadConfirmation(
+            val (songs, quality) = standardDownloadConfirmation(
                 request = request,
                 state = state,
                 chosenQuality = selectedQuality,
                 tracks = listOf(song),
+                admissionBatch = admissionBatch,
+                currentAuthorityGeneration = authorityGeneration,
+                isAuthorityCurrent = isAuthorityCurrent,
             ) ?: return@PlaylistDownloadQualitySurface
             owner.invalidate()
             onDismiss()
@@ -119,26 +156,122 @@ internal suspend fun verifyStandardDownloadAdmissions(
     song: Song,
     options: List<PlaylistDownloadOption>,
     repository: StandardDownloadAdmissionRepository,
-): Map<AudioQuality, StandardDownloadQualityAdmission> = buildMap {
-    for (option in options) {
-        val admission = when (val access = option.downloadAccess) {
-            DownloadAccess.Free,
-            DownloadAccess.VipRequired,
-            DownloadAccess.AuthRequired,
-            -> try {
-                repository.verify(song, option.quality)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                StandardDownloadQualityAdmission.Unresolved
+    authorityGeneration: StandardDownloadAuthorityGeneration? = null,
+    isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean = { false },
+): StandardDownloadAdmissionBatch {
+    val admissions = buildMap {
+        for (option in options) {
+            val admission = when (val access = option.downloadAccess) {
+                DownloadAccess.Free -> try {
+                    repository.verify(song, option.quality)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    StandardDownloadQualityAdmission.Unresolved
+                }
+
+                DownloadAccess.VipRequired,
+                DownloadAccess.AuthRequired,
+                -> if (authorityGeneration?.let(isAuthorityCurrent) == true) {
+                    try {
+                        repository.verify(song, option.quality)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        StandardDownloadQualityAdmission.Unresolved
+                    }
+                } else {
+                    StandardDownloadQualityAdmission.Restricted(DownloadAccess.AuthRequired)
+                }
+
+                is DownloadAccess.Unavailable -> StandardDownloadQualityAdmission.Restricted(access)
+                DownloadAccess.Unresolved -> StandardDownloadQualityAdmission.Restricted(DownloadAccess.Unresolved)
+                null -> StandardDownloadQualityAdmission.NotAdvertised
             }
-            is DownloadAccess.Unavailable -> StandardDownloadQualityAdmission.Restricted(access)
-            DownloadAccess.Unresolved -> StandardDownloadQualityAdmission.Restricted(DownloadAccess.Unresolved)
-            null -> StandardDownloadQualityAdmission.NotAdvertised
+            put(option.quality, admission)
         }
-        put(option.quality, admission)
+    }
+    val verified = StandardDownloadAdmissionBatch(authorityGeneration, admissions)
+    return if (verified.hasCurrentRestrictedAuthority(isAuthorityCurrent)) {
+        verified
+    } else {
+        verified.withRestrictedAdmissionsRevoked(options)
     }
 }
+
+internal fun StandardDownloadAdmissionBatch.currentAdmissions(
+    options: List<PlaylistDownloadOption>,
+    currentAuthorityGeneration: StandardDownloadAuthorityGeneration?,
+    isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean,
+): Map<AudioQuality, StandardDownloadQualityAdmission> =
+    if (authorityGeneration == currentAuthorityGeneration && hasCurrentRestrictedAuthority(isAuthorityCurrent)) {
+        admissions
+    } else {
+        withRestrictedAdmissionsRevoked(options).admissions
+    }
+
+internal fun publishStandardDownloadAdmissionBatch(
+    current: StandardDownloadAdmissionBatch?,
+    candidate: StandardDownloadAdmissionBatch,
+    currentAuthorityGeneration: StandardDownloadAuthorityGeneration?,
+    isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean,
+): StandardDownloadAdmissionBatch? {
+    if (candidate.authorityGeneration != currentAuthorityGeneration) return current
+    if (candidate.authorityGeneration != null &&
+        !candidate.hasCurrentRestrictedAuthority(isAuthorityCurrent)
+    ) {
+        return if (current?.authorityGeneration != null &&
+            current.authorityGeneration != candidate.authorityGeneration
+        ) current else candidate
+    }
+    return candidate
+}
+
+internal fun standardDownloadConfirmation(
+    request: PlaylistDownloadRequest,
+    state: PlaylistDownloadQualityState,
+    chosenQuality: AudioQuality?,
+    tracks: List<Song>,
+    admissionBatch: StandardDownloadAdmissionBatch?,
+    currentAuthorityGeneration: StandardDownloadAuthorityGeneration?,
+    isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean,
+): Pair<List<Song>, AudioQuality>? {
+    val confirmation = playlistDownloadConfirmation(request, state, chosenQuality, tracks) ?: return null
+    val quality = confirmation.second
+    val admission = admissionBatch?.admissions?.get(quality)
+        as? StandardDownloadQualityAdmission.Authorized ?: return null
+    val access = (state as? PlaylistDownloadQualityState.Content)
+        ?.options
+        ?.firstOrNull { it.quality == quality }
+        ?.downloadAccess
+    val requiresCurrentSession = admission.authorityScope == DownloadSourceAuthorityScope.CurrentAccountSession ||
+        access == DownloadAccess.VipRequired || access == DownloadAccess.AuthRequired
+    if (requiresCurrentSession &&
+        (admissionBatch.authorityGeneration != currentAuthorityGeneration ||
+            !admissionBatch.hasCurrentRestrictedAuthority(isAuthorityCurrent))
+    ) return null
+    return confirmation
+}
+
+private fun StandardDownloadAdmissionBatch.hasCurrentRestrictedAuthority(
+    isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean,
+): Boolean = authorityGeneration?.let(isAuthorityCurrent) == true
+
+private fun StandardDownloadAdmissionBatch.withRestrictedAdmissionsRevoked(
+    options: List<PlaylistDownloadOption>,
+): StandardDownloadAdmissionBatch = copy(
+    admissions = admissions.mapValues { (quality, admission) ->
+        val access = options.firstOrNull { it.quality == quality }?.downloadAccess
+        if (access == DownloadAccess.VipRequired || access == DownloadAccess.AuthRequired ||
+            (admission as? StandardDownloadQualityAdmission.Authorized)?.authorityScope ==
+            DownloadSourceAuthorityScope.CurrentAccountSession
+        ) {
+            StandardDownloadQualityAdmission.Restricted(DownloadAccess.AuthRequired)
+        } else {
+            admission
+        }
+    },
+)
 
 /** Preserve absent and restricted capabilities as visible, disabled options. */
 internal fun standardUpgradeOptions(

@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
 import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
 import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
+import com.wenking.samoyedmusic.feature.download.DownloadSourceAuthorityScope
 import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -213,6 +214,10 @@ class KugouDownloadSourceRepositoryTest {
         ).resolve(restrictedRequest)
 
         assertTrue(restricted is DownloadSourceResult.Success)
+        assertEquals(
+            DownloadSourceAuthorityScope.CurrentAccountSession,
+            (restricted as DownloadSourceResult.Success).descriptor.authorityScope,
+        )
         assertEquals(1, authenticatedCalls)
 
         val free = KugouDownloadSourceRepository(
@@ -228,6 +233,10 @@ class KugouDownloadSourceRepositoryTest {
         ).resolve(request(AudioQuality.Standard))
 
         assertTrue(free is DownloadSourceResult.Success)
+        assertEquals(
+            DownloadSourceAuthorityScope.PublicSource,
+            (free as DownloadSourceResult.Success).descriptor.authorityScope,
+        )
     }
 
     @Test
@@ -424,6 +433,38 @@ class KugouDownloadSourceRepositoryTest {
             DownloadSourceResult.Failure(DownloadSourceFailure.SourceMissing),
             sourceMissing,
         )
+    }
+
+    @Test
+    fun rejectedOrMalformedCandidates_areInvalidSourceNotConfirmedMissing() = runBlocking {
+        listOf(
+            listOf("ftp://fsandroid.kugou.com/current.mp3"),
+            listOf("https://[malformed"),
+            listOf(""),
+        ).forEach { urls ->
+            val result = repository(
+                privilege = privilegeEvidence(
+                    capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
+                ),
+                source = sourceEvidence(urls = urls, backupUrls = emptyList()),
+            ).resolve(request(AudioQuality.Standard)) as DownloadSourceResult.Failure
+
+            assertTrue(result.failure is DownloadSourceFailure.InvalidSource)
+            assertFalse(result.failure is DownloadSourceFailure.SourceMissing)
+        }
+    }
+
+    @Test
+    fun omittedCandidates_areInvalidResponseNotConfirmedMissing() = runBlocking {
+        val result = repository(
+            privilege = privilegeEvidence(
+                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
+            ),
+            source = sourceEvidence(urls = emptyList(), backupUrls = emptyList()),
+        ).resolve(request(AudioQuality.Standard)) as DownloadSourceResult.Failure
+
+        assertEquals(DownloadSourceFailure.InvalidResponse, result.failure)
+        assertFalse(result.failure is DownloadSourceFailure.SourceMissing)
     }
 
     @Test
@@ -672,13 +713,15 @@ class KugouDownloadSourceRepositoryTest {
         size: Long = 8,
         q: String = "128",
         isHashBackup: Int = 0,
+        urls: List<String> = listOf("https://fsandroid.kugou.com/current.$ext"),
+        backupUrls: List<String> = listOf("https://fsmobile.kugou.com/current.$ext"),
     ) = KugouDownloadSourceEvidence(
         status = status,
         errcode = errcode,
         errorCode = errorCode,
         error = error,
-        urls = listOf("https://fsandroid.kugou.com/current.$ext"),
-        backupUrls = listOf("https://fsmobile.kugou.com/current.$ext"),
+        urls = urls,
+        backupUrls = backupUrls,
         extName = ext,
         timeLength = 241_000,
         bitRate = bitrate,
