@@ -1,5 +1,9 @@
 package com.wenking.samoyedmusic.feature.download
 
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
@@ -9,6 +13,20 @@ import com.wenking.samoyedmusic.feature.localmusic.LocalBackingFileAvailability
 import com.wenking.samoyedmusic.feature.localmusic.domain.LocalLibraryMembership
 import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.mediaStoreAudioContentUri
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+
+/** Only exact canonical Standard completions with reconciled Available assets compete. */
+fun preferredAvailableStandardCompletedForSong(
+    sourceKey: String,
+    completions: Collection<CompletedDownload>,
+): CompletedDownload? = completions.asSequence()
+    .filter { it.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD) }
+    .filter { it.requestIdentity.songRef != null && it.requestIdentity.sourceKey == sourceKey }
+    .filter { it.availability == ManagedDownloadAvailability.Available }
+    .maxWithOrNull(compareBy<CompletedDownload>(
+        { AudioQuality.providerRequestable.indexOf(it.resolvedQuality) },
+        { it.completedAtEpochMillis },
+        { it.managedDownloadId },
+    ))
 
 fun completedDownloadLocalMembership(completed: CompletedDownload): LocalLibraryMembership.ManagedDownload? =
     completed.takeIf(CompletedDownload::contributesManagedLocalMembership)

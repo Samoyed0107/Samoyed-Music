@@ -168,6 +168,68 @@ class ManagedDownloadCoordinatorTest {
     }
 
     @Test
+    fun failedHigherQualityUpgradePreservesExistingHqCompletion() = runBlocking {
+        val hqRequest = request(AudioQuality.HighQuality)
+        val hqCompletion = completed().copy(
+            managedDownloadId = hqRequest.stableId,
+            requestIdentity = hqRequest,
+            requestedQuality = AudioQuality.HighQuality,
+            resolvedQuality = AudioQuality.HighQuality,
+            mediaStoreAssetKey = MediaStoreAssetKey("external_primary", 92L),
+        )
+        val repository = FakeRepository().apply { putCompleted(hqCompletion) }
+        val coordinator = coordinator(repository, FakeMediaStoreGateway())
+        val sqRequest = request(AudioQuality.SuperQuality)
+        val partial = tempFile(0)
+        val admission = coordinator.admitTransfer(sqRequest, presentation(), partial, 2L)
+            as ManagedDownloadAdmission.Admitted
+
+        coordinator.settleTransferAttempt(
+            admission.attempt.managedDownloadId,
+            DownloadTransferAttemptResult.SourceFailure(DownloadSourceFailure.SourceMissing),
+            partial,
+            now = 3L,
+        )
+
+        assertEquals(hqCompletion, repository.getCompleted(hqRequest.stableId))
+        assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, repository.getAttempt(sqRequest.stableId)?.phase)
+    }
+
+    @Test
+    fun deletingOldQualityRetainsNewQualityCompletion() = runBlocking {
+        val hqRequest = request(AudioQuality.HighQuality)
+        val sqRequest = request(AudioQuality.SuperQuality)
+        val hqKey = MediaStoreAssetKey("external_primary", 92L)
+        val sqKey = MediaStoreAssetKey("external_primary", 93L)
+        val hqCompletion = completed().copy(
+            managedDownloadId = hqRequest.stableId,
+            requestIdentity = hqRequest,
+            requestedQuality = AudioQuality.HighQuality,
+            resolvedQuality = AudioQuality.HighQuality,
+            mediaStoreAssetKey = hqKey,
+        )
+        val sqCompletion = completed().copy(
+            managedDownloadId = sqRequest.stableId,
+            requestIdentity = sqRequest,
+            requestedQuality = AudioQuality.SuperQuality,
+            resolvedQuality = AudioQuality.SuperQuality,
+            mediaStoreAssetKey = sqKey,
+        )
+        val repository = FakeRepository().apply {
+            putCompleted(hqCompletion)
+            putCompleted(sqCompletion)
+        }
+        val gateway = FakeMediaStoreGateway()
+
+        val result = coordinator(repository, gateway).deleteDownload(hqRequest.stableId)
+
+        assertTrue(result is ManagedDownloadDeleteResult.Deleted)
+        assertTrue(repository.getCompleted(hqRequest.stableId) == null)
+        assertEquals(sqCompletion, repository.getCompleted(sqRequest.stableId))
+        assertEquals(listOf(hqKey), gateway.deletedKeys)
+    }
+
+    @Test
     fun missingCompletedMayBeReplacedByNewAttempt() = runBlocking {
         val repository = FakeRepository().apply { putCompleted(completed(availability = ManagedDownloadAvailability.Missing)) }
         val coordinator = coordinator(repository, FakeMediaStoreGateway())

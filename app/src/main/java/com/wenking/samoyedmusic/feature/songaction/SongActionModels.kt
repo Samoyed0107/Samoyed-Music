@@ -263,6 +263,7 @@ fun songActionsFor(
 fun songActionsFor(
     request: SongActionRequest,
     favoriteMembership: AccountFavoriteMembership,
+    allowQualityUpgrade: Boolean = false,
 ): List<SongAction> = buildList {
     if (request.capabilities.canPlayNext) {
         add(SongAction(SongActionId.PlayNext, "下一首播放", group = SongActionGroup.Playback))
@@ -309,7 +310,9 @@ fun songActionsFor(
         is SongDownloadState.FailedTransfer,
         is SongDownloadState.FailedPublication,
         -> add(SongAction(SongActionId.RetryDownload, "重试下载", group = SongActionGroup.PersonalLibrary))
-        is SongDownloadState.CompletedManaged,
+        is SongDownloadState.CompletedManaged -> if (allowQualityUpgrade) {
+            add(SongAction(SongActionId.Download, "升级音质", group = SongActionGroup.PersonalLibrary))
+        }
         is SongDownloadState.Unverified,
         is SongDownloadState.Missing,
         is SongDownloadState.DeleteFailed,

@@ -117,6 +117,7 @@ import com.wenking.samoyedmusic.feature.playlist.PlaylistAddTargetState
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddToSurface
 import com.wenking.samoyedmusic.feature.playlist.ExistingPlaylistMembership
 import com.wenking.samoyedmusic.feature.playlist.LiteSongDownloadQualitySurface
+import com.wenking.samoyedmusic.feature.playlist.StandardSongDownloadQualitySurface
 import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.download.ManagedLocalPlaybackPreparation
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
@@ -512,6 +513,7 @@ fun SamoyedMusicApp(
     var activeQualityInformation by remember { mutableStateOf<PlayerQualitySelectorContext?>(null) }
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
     var pendingLiteDownloadSong by remember { mutableStateOf<Song?>(null) }
+    var pendingStandardDownloadSong by remember { mutableStateOf<Song?>(null) }
     val playlistLibrary = remember { defaultStage1PlaylistLibraryState() }
     val localLibraryProjectionOwner: LocalLibraryProjectionOwner = viewModel(
         factory = remember(context.applicationContext) {
@@ -709,6 +711,7 @@ fun SamoyedMusicApp(
         activeQualityInformation = null
         pendingSongConfirmation = null
         pendingLiteDownloadSong = null
+        pendingStandardDownloadSong = null
     }
     val showTopLevelNavigation = currentRoute == null || currentDestination?.isTopLevel == true
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -876,12 +879,25 @@ fun SamoyedMusicApp(
                         playerController.playQueue(songs, startIndex, diagnosticSource)
                     },
                     onPlayerPlayQueueEntriesWithDiagnosticSource = { entries, startIndex, diagnosticSource ->
-                        playerController.playQueueEntries(entries, startIndex, diagnosticSource)
+                        uiScope.launch {
+                            playerController.playQueueEntries(
+                                downloadLibrary.preferStandardLocalRenditions(entries),
+                                startIndex,
+                                diagnosticSource,
+                            )
+                        }
                     },
                     onCloudPlayQueue = playerController::playQueueEntries,
                     onCloudQueueNext = playerController::enqueueNextEntries,
                     onPlayerQueueNext = playerController::enqueueNext,
-                    onPlayerPlayQueueEntries = playerController::playQueueEntries,
+                    onPlayerPlayQueueEntries = { entries, startIndex ->
+                        uiScope.launch {
+                            playerController.playQueueEntries(
+                                downloadLibrary.preferStandardLocalRenditions(entries),
+                                startIndex,
+                            )
+                        }
+                    },
                     onPlayerQueueNextEntries = playerController::enqueueNextEntries,
                     onLocalPlayQueue = { entries, startIndex ->
                         uiScope.launch {
@@ -1005,6 +1021,8 @@ fun SamoyedMusicApp(
                     actions = songActionsFor(
                         request = request,
                         favoriteMembership = accountFavoriteMembershipForSong(request.song),
+                        allowQualityUpgrade = !request.isLiteDownloadRequest() &&
+                            downloadLibrary.standardResolvedQualities(request.song).isNotEmpty(),
                     ),
                     onAction = { action ->
                         activeSongActionRequest = null
@@ -1019,7 +1037,7 @@ fun SamoyedMusicApp(
                                     if (request.isLiteDownloadRequest()) {
                                         pendingLiteDownloadSong = song
                                     } else {
-                                        downloadLibrary.admit(song)
+                                        pendingStandardDownloadSong = song
                                     }
                                 },
                                 onShare = { song ->
@@ -1056,6 +1074,20 @@ fun SamoyedMusicApp(
                         }
                     },
                     onDismiss = { pendingLiteDownloadSong = null },
+                )
+            }
+
+            pendingStandardDownloadSong?.let { song ->
+                StandardSongDownloadQualitySurface(
+                    song = song,
+                    isDownloadRootReady = downloadLibrary.isRootReady,
+                    downloadedResolvedQualities = downloadLibrary.standardResolvedQualities(song),
+                    completedRequestedQualities = downloadLibrary.standardCompletedRequestQualities(song),
+                    activeRequestedQualities = downloadLibrary.standardActiveRequestQualities(song),
+                    onConfirm = { confirmedSong, quality ->
+                        uiScope.launch { downloadLibrary.admitDownloads(listOf(confirmedSong), quality) }
+                    },
+                    onDismiss = { pendingStandardDownloadSong = null },
                 )
             }
 

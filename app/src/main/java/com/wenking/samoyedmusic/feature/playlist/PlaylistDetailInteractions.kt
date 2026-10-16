@@ -52,6 +52,7 @@ data class PlaylistDownloadOption(
 enum class PlaylistDownloadQualityPolicy {
     ProviderCapabilities,
     LiteStandardOnly,
+    StandardAuthorizedSingle,
 }
 
 data class PlaylistSharePayload(
@@ -270,6 +271,29 @@ fun playlistDownloadOptions(
         null
     }
     return when (policy) {
+        PlaylistDownloadQualityPolicy.StandardAuthorizedSingle -> AudioQuality.providerRequestable.map { quality ->
+            val access = tracks.map { song ->
+                capabilitiesByTrackId.getValue(song.id)
+                    .firstOrNull { capability -> capability.quality == quality }
+                    ?.access
+            }
+            val enabled = access.all { it == DownloadAccess.Free }
+            val reason = when {
+                enabled -> null
+                access.any { it == DownloadAccess.AuthRequired } -> "需要登录或额外下载授权"
+                access.any { it == DownloadAccess.VipRequired } -> "尚未验证当前会员下载权限"
+                access.any { it is DownloadAccess.Unavailable } -> "该音质不可下载"
+                else -> "未提供该音质的可验证下载资源"
+            }
+            PlaylistDownloadOption(
+                quality = quality,
+                label = playlistDownloadQualityLabel(quality),
+                estimatedBytes = estimatedBytes(quality),
+                requiresPrivilege = access.any { it == DownloadAccess.VipRequired },
+                enabled = enabled,
+                unavailableReason = reason,
+            )
+        }
         PlaylistDownloadQualityPolicy.ProviderCapabilities -> AudioQuality.providerRequestable.mapNotNull { quality ->
             val access = tracks.map { song ->
                 capabilitiesByTrackId.getValue(song.id)

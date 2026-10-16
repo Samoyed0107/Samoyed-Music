@@ -20,10 +20,13 @@ import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
+import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.mediaStoreAudioContentUri
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
@@ -349,6 +352,12 @@ interface DownloadLibraryProjection {
 
 @Stable
 interface ProductionDownloadLibrary : DownloadLibraryProjection {
+    /** Actual available Standard renditions, not merely requested quality. */
+    fun standardResolvedQualities(song: Song): Set<AudioQuality> = emptySet()
+    fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> = emptySet()
+    fun standardActiveRequestQualities(song: Song): Set<AudioQuality> = emptySet()
+    /** New general remote playback only: never replace an explicitly selected local file. */
+    suspend fun preferStandardLocalRenditions(entries: List<PlaybackQueueEntry>): List<PlaybackQueueEntry> = entries
     val downloadedVideos: List<VideoEntity>
     val activeDownloads: List<ActiveManagedDownload>
     val isRootReady: Boolean
@@ -387,6 +396,50 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
 
     var rootState: ProductionDownloadRootState by mutableStateOf(ProductionDownloadRootState())
         private set
+
+    override fun standardResolvedQualities(song: Song): Set<AudioQuality> =
+        rootState.durableState.completedById.values.asSequence()
+            .filter { it.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD) }
+            .filter { it.requestIdentity.sourceKey == song.id && it.availability == ManagedDownloadAvailability.Available }
+            .map(CompletedDownload::resolvedQuality)
+            .toSet()
+
+    override fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> =
+        rootState.durableState.completedById.values.asSequence()
+            .filter { it.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD) }
+            .filter { it.requestIdentity.sourceKey == song.id && it.availability != ManagedDownloadAvailability.Missing }
+            .map(CompletedDownload::requestedQuality)
+            .toSet()
+
+    override fun standardActiveRequestQualities(song: Song): Set<AudioQuality> =
+        rootState.durableState.activeAttemptsById.values.asSequence()
+            .filter { it.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD) }
+            .filter { it.requestIdentity.sourceKey == song.id }
+            .map { it.requestIdentity.requestedQuality }
+            .toSet()
+
+    override suspend fun preferStandardLocalRenditions(entries: List<PlaybackQueueEntry>): List<PlaybackQueueEntry> {
+        controller.reconcileLiveAssets()
+        return entries.map { entry ->
+            if (entry.source != PlaybackQueueSource.RemoteCatalog ||
+                entry.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.STANDARD) ||
+                entry.sourceContext != PlaybackSourceContext.RemoteResolution
+            ) return@map entry
+            val song = entry.song ?: return@map entry
+            val completed = preferredAvailableStandardCompletedForSong(
+                song.id,
+                rootState.durableState.completedById.values,
+            ) ?: return@map entry
+            entry.copy(
+                song = song.copy(quality = completed.resolvedQuality),
+                source = PlaybackQueueSource.ManagedDownload,
+                sourceContext = PlaybackSourceContext.LocalMediaLocation(
+                    mediaStoreAudioContentUri(completed.mediaStoreAssetKey),
+                ),
+                remoteBinding = null,
+            )
+        }
+    }
 
     private val controller = ProductionDownloadRootController(
         repository = repository,

@@ -171,6 +171,32 @@ class SongActionContractTest {
     }
 
     @Test
+    fun completedStandardSongRowsExposeOneSharedUpgradeActionAcrossCanonicalContexts() {
+        val contexts = listOf(
+            SongActionContext.Search,
+            SongActionContext.RemoteAlbum,
+            SongActionContext.Playlist("playlist-1", SongCollectionAccess.ReadOnly),
+            SongActionContext.Favorites,
+        )
+
+        contexts.forEach { context ->
+            val request = remoteSongActionRequest(song, context).copy(
+                capabilities = remoteSongActionRequest(song, context).capabilities.copy(
+                    downloadState = SongDownloadState.CompletedManaged(onDeleteConfirmed = {}),
+                ),
+            )
+            val action = songActionsFor(
+                request,
+                favoriteMembership = AccountFavoriteMembership.NotFavorite,
+                allowQualityUpgrade = true,
+            ).single { it.id == SongActionId.Download }
+
+            assertEquals("升级音质", action.label)
+            assertFalse(action.destructive)
+        }
+    }
+
+    @Test
     fun singleSongDownload_requiresConfirmationAndDelegatesOnlyAfterConfirm() {
         val library = Stage1DownloadLibraryState(emptyList())
         val request = library.resolve(
