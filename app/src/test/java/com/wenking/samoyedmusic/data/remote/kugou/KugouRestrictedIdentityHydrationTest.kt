@@ -119,6 +119,40 @@ class KugouRestrictedIdentityHydrationTest {
     }
 
     @Test
+    fun hydrationHttp401RevokesOwningProductionSession() = runTest {
+        val h = Harness(this, kmrResponse = { AuthenticatedResponse(401, "{}") })
+        advanceUntilIdle()
+        val before = (h.runtime.mediaAuthAvailability() as ProductionMediaAuthAvailability.Available).context
+        assertTrue(h.repository.resolve(request(searchSong())) is RemotePlaybackSourceResult.Failure)
+        assertFalse(h.runtime.isCurrent(before))
+        assertTrue(h.runtime.mediaAuthAvailability() is ProductionMediaAuthAvailability.ReAuthRequired)
+        assertEquals(1, h.kmrCalls.size)
+        assertEquals(0, h.calls.count { it.endpoint == "/v5/url" })
+    }
+
+    @Test
+    fun supersededHydrationHttp401DoesNotRevokeNewSession() = runTest {
+        val response = CompletableDeferred<AuthenticatedResponse>()
+        val accountB = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "84"), token = "fixture-B-token", credentialVersion = 2,
+        )
+        val h = Harness(this, kmrResponse = { withContext(NonCancellable) { response.await() } }, loginCredential = accountB)
+        advanceUntilIdle()
+        val before = (h.runtime.mediaAuthAvailability() as ProductionMediaAuthAvailability.Available).context
+        val pending = async { h.repository.resolve(request(searchSong())) }
+        runCurrent()
+        h.runtime.logout()
+        h.runtime.loginOperations.loginBySms(requireNotNull(MainlandChinaPhone.parse("13800000000")), "fixture")
+        val replacement = (h.runtime.mediaAuthAvailability() as ProductionMediaAuthAvailability.Available).context
+        assertEquals("84", replacement.accountIdentity.nativeUserId)
+        response.complete(AuthenticatedResponse(401, "{}"))
+        assertTrue(pending.await() is RemotePlaybackSourceResult.Failure)
+        assertFalse(h.runtime.isCurrent(before))
+        assertTrue(h.runtime.isCurrent(replacement))
+        assertTrue(h.runtime.mediaAuthAvailability() is ProductionMediaAuthAvailability.Available)
+    }
+
+    @Test
     fun httpAndProviderFailuresDispatchNoTrackerAndFailClosed() = runTest {
         listOf(401, 403, 404, 429, 500, 599, 409).forEach { status ->
             val h = Harness(this, kmrResponse = { AuthenticatedResponse(status, "{}") })
@@ -127,6 +161,11 @@ class KugouRestrictedIdentityHydrationTest {
             assertEquals(1, h.kmrCalls.size)
             assertEquals(1, h.calls.size)
             assertEquals(0, h.anonymousCalls)
+            if (status == 401) {
+                assertTrue(h.runtime.mediaAuthAvailability() is ProductionMediaAuthAvailability.ReAuthRequired)
+            } else {
+                assertTrue(h.runtime.mediaAuthAvailability() is ProductionMediaAuthAvailability.Available)
+            }
         }
         listOf("""{"status":0,"error_code":0,"data":[]}""", """{"status":1,"error_code":9,"data":[]}""").forEach { body ->
             val h = Harness(this, kmrResponse = { AuthenticatedResponse(200, body) })
@@ -272,6 +311,7 @@ class KugouRestrictedIdentityHydrationTest {
         access: PlaybackAccess = PlaybackAccess.VipRequired,
         privilege: KugouPrivilegeEvidence = KugouPrivilegeEvidence(access, mapOf(AudioQuality.Standard to HASH)),
         kmrResponse: suspend () -> AuthenticatedResponse = { AuthenticatedResponse(200, successBody) },
+        loginCredential: AccountCredentialEnvelope? = null,
     ) {
         val calls = mutableListOf<AuthenticatedRequest>()
         val kmrCalls get() = calls.filter { it.endpoint == "/kmr/v2/audio" }
@@ -289,7 +329,7 @@ class KugouRestrictedIdentityHydrationTest {
             override suspend fun createQrChallenge(device: InstallDeviceIdentity): AuthGatewayResult<QrLoginChallenge> = error("unused")
             override suspend fun pollQrChallenge(challenge: QrLoginChallenge, device: InstallDeviceIdentity): AuthGatewayResult<QrPollResult> = error("unused")
             override suspend fun sendSmsCode(phone: MainlandChinaPhone, device: InstallDeviceIdentity): AuthGatewayResult<SmsSendReceipt> = error("unused")
-            override suspend fun loginBySms(phone: MainlandChinaPhone, verificationCode: String, device: InstallDeviceIdentity) = AuthGatewayResult.Success(credential)
+            override suspend fun loginBySms(phone: MainlandChinaPhone, verificationCode: String, device: InstallDeviceIdentity) = AuthGatewayResult.Success(loginCredential ?: credential)
             override fun authenticatedExecutor(credential: AccountCredentialEnvelope, device: InstallDeviceIdentity) = AuthenticatedRequestExecutor { req ->
                 calls += req
                 when (req.endpoint) {

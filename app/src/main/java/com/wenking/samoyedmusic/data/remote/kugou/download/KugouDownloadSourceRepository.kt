@@ -240,6 +240,7 @@ private fun RemoteDataError.toDownloadFailure(): DownloadSourceFailure = when (t
 }
 
 private fun KugouAuthenticatedTrackerFailure.toDownloadFailure(): DownloadSourceFailure = when (this) {
+    KugouAuthenticatedTrackerFailure.HydrationUnauthorized,
     KugouAuthenticatedTrackerFailure.Restoring,
     KugouAuthenticatedTrackerFailure.LoggedOut,
     is KugouAuthenticatedTrackerFailure.ReAuthRequired,

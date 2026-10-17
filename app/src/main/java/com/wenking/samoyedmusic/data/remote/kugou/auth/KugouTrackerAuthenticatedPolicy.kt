@@ -262,6 +262,7 @@ internal class KugouTrackerAuthenticatedPolicy(
 }
 
 internal sealed interface KugouAuthenticatedTrackerFailure {
+    data object HydrationUnauthorized : KugouAuthenticatedTrackerFailure
     data object Restoring : KugouAuthenticatedTrackerFailure
     data object LoggedOut : KugouAuthenticatedTrackerFailure
     data class ReAuthRequired(val error: AuthFailure) : KugouAuthenticatedTrackerFailure
@@ -339,7 +340,21 @@ internal class KugouAuthenticatedTrackerClient(
         }
         val hydratedIdentity = if (identityLookup != null) {
             when (val result = KugouAudioIdentityRepository().hydrate(identityLookup, context, runtime::isCurrent)) {
-                is KugouAuthenticatedTrackerDataResult.Failure -> return result
+                is KugouAuthenticatedTrackerDataResult.Failure -> {
+                    if (result.failure == KugouAuthenticatedTrackerFailure.HydrationUnauthorized) {
+                        val invalidation = runtime.invalidateProviderSessionIfCurrent(
+                            context, ProviderSessionInvalidation.Revoked,
+                        )
+                        return KugouAuthenticatedTrackerDataResult.Failure(
+                            when (invalidation) {
+                                ProviderSessionInvalidationResult.Stale -> KugouAuthenticatedTrackerFailure.StaleSession
+                                ProviderSessionInvalidationResult.Invalidated ->
+                                    KugouAuthenticatedTrackerFailure.ReAuthRequired(AuthFailure.InvalidCredentials)
+                            },
+                        )
+                    }
+                    return result
+                }
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
             }
         } else null
@@ -543,6 +558,7 @@ private fun KugouAuthenticatedTrackerFailure.toDiagnosticFailureClass(
 ): PlaybackDiagnosticFailureClass {
     if (missingDfid && observation?.networkStarted == false) return PlaybackDiagnosticFailureClass.MISSING_DFID
     return when (this) {
+        KugouAuthenticatedTrackerFailure.HydrationUnauthorized -> PlaybackDiagnosticFailureClass.AUTH_REQUIRED
         KugouAuthenticatedTrackerFailure.Restoring,
         KugouAuthenticatedTrackerFailure.LoggedOut,
         is KugouAuthenticatedTrackerFailure.ReAuthRequired,

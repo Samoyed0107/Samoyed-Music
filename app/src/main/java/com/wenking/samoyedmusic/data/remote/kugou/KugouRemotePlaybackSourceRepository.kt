@@ -335,6 +335,7 @@ private fun RemoteDataError.toSourceFailure(): RemotePlaybackSourceFailure = whe
 }
 
 private fun KugouAuthenticatedTrackerFailure.toSourceFailure(): RemotePlaybackSourceFailure = when (this) {
+    KugouAuthenticatedTrackerFailure.HydrationUnauthorized,
     KugouAuthenticatedTrackerFailure.Restoring,
     KugouAuthenticatedTrackerFailure.LoggedOut,
     is KugouAuthenticatedTrackerFailure.ReAuthRequired,
