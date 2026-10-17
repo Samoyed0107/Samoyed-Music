@@ -68,10 +68,34 @@ class StandardMvPrivilegeContractTest {
     }
 
     @Test fun duplicateOrMalformedRelatedRowsCannotGrant() {
-        for (parent in listOf(row(relate = ",\"relate_goods\":[${row()}]"),
+        for (parent in listOf(row(relate = ",\"relate_goods\":[${row(status = 0)}]"),
             row(relate = ",\"relate_goods\":[${row(level = 3, id = 124)}]"),
             row(relate = ",\"relate_goods\":null"))) {
             assertEquals(StandardMvDecision.INVALID_RESPONSE, accept(envelope(parent)).decision)
+        }
+    }
+
+    @Test fun identicalParentAndRelatedExactRenditionIsOneUnambiguousAuthority() {
+        // Official jl3.a.u retains parent AND related rows; dl5.f.d selects the related level.
+        // The live safe shape showed level-2 parent plus one identical-hash level-2 related row.
+        val body = envelope(row(relate = ",\"relate_goods\":[${row()}]"))
+        for (behavior in StandardMvBehavior.entries) {
+            val claim = play.copy(behavior = behavior)
+            val result = StandardMvPrivilegeContract.accept(claim, claim, 10, body)
+            assertEquals(StandardMvDecision.GRANTED, result.decision)
+            assertTrue(result.fromRelateGoods)
+            assertEquals(1, result.rowStatus)
+        }
+    }
+
+    @Test fun duplicateExactRowsWithConflictingRightsRemainInvalidRegardlessOfOrder() {
+        for (field in listOf("status", "privilege", "pay_type", "fail_process", "sale_mode")) {
+            val original = if (field == "status") 1 else 0
+            val changed = row().replace("\"$field\":$original", "\"$field\":${if (field == "status") 0 else 1}")
+            for ((parent, child) in listOf(row() to changed, changed to row())) {
+                val body = envelope(parent.dropLast(1) + ",\"relate_goods\":[$child]}")
+                assertEquals("Conflicting $field admitted", StandardMvDecision.INVALID_RESPONSE, accept(body).decision)
+            }
         }
     }
 
@@ -116,6 +140,26 @@ class StandardMvPrivilegeContractTest {
         assertTrue(summary.length < 512)
         assertFalse(summary.contains(hash)); assertFalse(summary.contains("secret-token"))
         assertFalse(accept(raw).toString().contains(hash))
+    }
+
+    @Test fun failedBindingDiagnosticsDistinguishCardinalityParentAndExactRenditionWithoutRawData() {
+        val cases = listOf(
+            """{"status":1,"error_code":0,"data":[]}""" to "DATA_COUNT",
+            envelope(row(id = 124)) to "PARENT_ID",
+            envelope(row(hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")) to "PARENT_HASH",
+            envelope(row(relate = ",\"relate_goods\":[${row(status = 0)}]")) to "EXACT_COUNT",
+            envelope(row(level = 3, relate = ",\"relate_goods\":[${row(hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}]")) to "EXACT_HASH",
+            "not-json" to "MALFORMED",
+        )
+        for ((raw, reason) in cases) {
+            val result = accept(raw)
+            assertEquals(StandardMvDecision.INVALID_RESPONSE, result.decision)
+            val summary = result.sanitizedSummary()
+            assertTrue("Missing safe reason $reason", summary.contains("validation=$reason"))
+            assertFalse(summary.contains(hash))
+            assertFalse(summary.contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+            assertTrue(summary.length < 768)
+        }
     }
 
     private fun accept(raw: String) = StandardMvPrivilegeContract.accept(play, play, 10, raw)

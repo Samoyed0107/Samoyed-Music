@@ -20,12 +20,15 @@ import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.junit.Assume.assumeTrue
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** Explicit diagnostic only. No Activity, player, downloader, credential access or media fetch. */
 class StandardMvR16cLiveDiagnosticTest {
     @Test fun oneExactSdPlayAndDownload() = runBlocking(Dispatchers.IO) {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("standardMvR16c") == "RUN_EXACT_SD_ONCE")
+        val mode = InstrumentationRegistry.getArguments().getString("standardMvR16c")
+        assumeTrue(mode in listOf("RUN_EXACT_SD_ONCE", "DIAGNOSE_PLAY_ONCE"))
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         fun emit(line: String) = instrumentation.sendStatus(0, Bundle().apply { putString("stream", "R16C $line\n") })
         val wire = StandardMvWireObservation()
@@ -83,11 +86,12 @@ class StandardMvR16cLiveDiagnosticTest {
             emit("same_sample=true video_ref=${reference(videoId)} hash_ref=${reference(hash)} level=2 relation_filesize=${family["sd_filesize"]?.asLong} vip_hint=official_unhydrated_default_65530")
             val client = StandardMvPrivilegeClient(runtime)
             withContext(wire) {
-                for (behavior in StandardMvBehavior.entries) {
+                val behaviors = if (mode == "DIAGNOSE_PLAY_ONCE") listOf(StandardMvBehavior.PLAY) else StandardMvBehavior.entries
+                for (behavior in behaviors) {
                     check(current())
                     val result = client.check(videoId, 2, hash, behavior)
                     emit(result.sanitizedSummary() + " session_current_after=${current()}")
-                    if (result.decision != StandardMvDecision.GRANTED || !current()) continue
+                    if (mode == "DIAGNOSE_PLAY_ONCE" || result.decision != StandardMvDecision.GRANTED || !current()) continue
                     // Exact authorized hash only; request JSON source metadata, never the downurl.
                     val rendition = VideoRendition(
                         videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, videoId),
@@ -102,9 +106,11 @@ class StandardMvR16cLiveDiagnosticTest {
                         val item = source.getAsJsonObject("data")?.getAsJsonObject(hash)
                             ?: source.getAsJsonObject("data")?.getAsJsonObject(hash.uppercase())
                         val sourceOk = source["status"]?.asInt == 1 && item?.get("downurl")?.asString?.isNotBlank() == true
-                        val size = item?.get("filesize")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }
-                            ?.toString()?.takeIf { Regex("[0-9]+").matches(it) }?.toLongOrNull()
-                        emit("source behavior=${behavior.wireValue} status=${source["status"]?.asInt} errcode=${source["errcode"]?.asInt} exact_hash_key=${item != null} source_present=$sourceOk source_filesize=$size filesize_field=data[exact_hash].filesize provenance=source_response session_current_after=true")
+                        val size = sourceFilesize(item)
+                        val sizeType = item?.get("filesize")?.let {
+                            when { !it.isJsonPrimitive -> "invalid"; it.asJsonPrimitive.isString -> "string"; it.asJsonPrimitive.isNumber -> "number"; else -> "invalid" }
+                        } ?: "missing"
+                        emit("source behavior=${behavior.wireValue} status=${source["status"]?.asInt} errcode=${source["errcode"]?.asInt} exact_hash_key=${item != null} source_present=$sourceOk source_filesize=$size filesize_type=$sizeType filesize_field=data[exact_hash].filesize provenance=source_response session_current_after=true")
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (failure: Exception) {
                         // A PLAY source failure cannot consume or suppress the independent DOWNLOAD check.
@@ -119,6 +125,18 @@ class StandardMvR16cLiveDiagnosticTest {
             http.connectionPool.evictAll(); http.dispatcher.executorService.shutdown()
         }
     }
+
+    @Test fun sourceFilesizeAcceptsCanonicalStringWithoutCoercion() {
+        assertEquals(25324955L, sourceFilesize(JsonParser.parseString("""{"filesize":"25324955"}""").asJsonObject))
+        assertEquals(25324955L, sourceFilesize(JsonParser.parseString("""{"filesize":25324955}""").asJsonObject))
+        for (value in listOf("null", "true", "[]", "{}", "\"1.5\"", "\"-1\"", "\"0\"", "\"01\"", "\"9223372036854775808\"")) {
+            assertNull(sourceFilesize(JsonParser.parseString("""{"filesize":$value}""").asJsonObject))
+        }
+    }
+
+    private fun sourceFilesize(item: JsonObject?): Long? = item?.get("filesize")
+        ?.takeIf { it.isJsonPrimitive && (it.asJsonPrimitive.isString || it.asJsonPrimitive.isNumber) }
+        ?.asString?.takeIf { Regex("[1-9][0-9]*").matches(it) }?.toLongOrNull()
 
     private fun reference(value: String): String = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
         .joinToString("") { "%02x".format(it.toInt() and 255) }.take(20)

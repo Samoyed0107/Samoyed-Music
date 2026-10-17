@@ -43,6 +43,10 @@ internal enum class StandardMvDecision {
     PROVIDER_REJECTED, TRANSPORT_ERROR, AUTH_REQUIRED, ROUTE_REJECTED,
 }
 
+internal enum class StandardMvValidation {
+    CLAIM_MISMATCH, DATA_COUNT, PARENT_ID, PARENT_HASH, EXACT_COUNT, EXACT_HASH, MALFORMED,
+}
+
 /** No payload, URL, credential, account identity or arbitrary provider message is retained here. */
 internal data class StandardMvPrivilegeResult(
     val decision: StandardMvDecision,
@@ -56,12 +60,17 @@ internal data class StandardMvPrivilegeResult(
     val failProcess: Int? = null,
     val saleMode: Int? = null,
     val fromRelateGoods: Boolean = false,
+    val validation: StandardMvValidation? = null,
+    val dataRows: Int? = null,
+    val parentLevel: Int? = null,
+    val relatedExactMatches: Int? = null,
 ) {
     fun sanitizedSummary(): String =
         "behavior=${claim.behavior.wireValue} level=${claim.level} decision=$decision " +
             "http=$httpStatus status=$providerStatus error=$providerErrorCode " +
             "row_status=$rowStatus privilege=$privilege pay_type=$payType " +
-            "fail_process=$failProcess sale_mode=$saleMode relate_goods=$fromRelateGoods"
+            "fail_process=$failProcess sale_mode=$saleMode relate_goods=$fromRelateGoods " +
+            "validation=$validation data_rows=$dataRows parent_level=$parentLevel related_exact_matches=$relatedExactMatches"
 }
 
 internal object StandardMvPrivilegeContract {
@@ -88,10 +97,12 @@ internal object StandardMvPrivilegeContract {
     )
 
     fun accept(original: StandardMvClaim, responseFor: StandardMvClaim, currentGeneration: Long, raw: String): StandardMvPrivilegeResult {
-        fun result(d: StandardMvDecision, status: Int? = null, error: Int? = null) =
-            StandardMvPrivilegeResult(d, original, status, error)
+        fun result(d: StandardMvDecision, status: Int? = null, error: Int? = null,
+            validation: StandardMvValidation? = null, dataRows: Int? = null, parentLevel: Int? = null,
+            relatedExactMatches: Int? = null) = StandardMvPrivilegeResult(d, original, status, error,
+                validation = validation, dataRows = dataRows, parentLevel = parentLevel, relatedExactMatches = relatedExactMatches)
         if (original.sessionGeneration != currentGeneration) return result(StandardMvDecision.STALE_SESSION)
-        if (original != responseFor) return result(StandardMvDecision.INVALID_RESPONSE)
+        if (original != responseFor) return result(StandardMvDecision.INVALID_RESPONSE, validation = StandardMvValidation.CLAIM_MISMATCH)
         return try {
             val root = strictMvObject(raw)
             val status = root.mvInt("status")
@@ -99,10 +110,18 @@ internal object StandardMvPrivilegeContract {
             if (error != 0) return result(StandardMvDecision.PROVIDER_REJECTED, status, error)
             if (status != 1) return result(StandardMvDecision.UNKNOWN, status, error)
             val rows = root.getAsJsonArray("data") ?: error("Missing data")
-            if (rows.size() != 1) return result(StandardMvDecision.INVALID_RESPONSE, status, error)
+            if (rows.size() != 1) return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.DATA_COUNT, rows.size())
             val parent = rows.single().asJsonObject
-            if (parent.mvInt("id").toString() != original.videoId || parent.mvHash() != original.hash) {
-                return result(StandardMvDecision.INVALID_RESPONSE, status, error)
+            // Bounded shape diagnostics only; never retain a row, native ID or hash.
+            val parentLevel = runCatching { parent.mvInt("level").takeIf { it in 1..5 } }.getOrNull()
+            val relatedExact = runCatching { parent.getAsJsonArray("relate_goods")?.count {
+                it.asJsonObject.mvInt("level") == original.level && it.asJsonObject.mvHash() == original.hash
+            } }.getOrNull()
+            if (parent.mvInt("id").toString() != original.videoId) {
+                return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.PARENT_ID, rows.size(), parentLevel, relatedExact)
+            }
+            if (parent.mvHash() != original.hash) {
+                return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.PARENT_HASH, rows.size(), parentLevel, relatedExact)
             }
             val candidates = mutableListOf(parent to false)
             parent.get("relate_goods")?.let { related ->
@@ -124,8 +143,16 @@ internal object StandardMvPrivilegeContract {
             if (exact.isEmpty()) {
                 return result(if (candidates.any { it.first.mvInt("level") < original.level }) StandardMvDecision.DOWNGRADED else StandardMvDecision.UNKNOWN, status, error)
             }
-            if (exact.size != 1 || exact.single().first.mvHash() != original.hash) return result(StandardMvDecision.INVALID_RESPONSE, status, error)
-            val (row, related) = exact.single()
+            // jl3.a.u retains the requested row in both parent and relate_goods; dl5.f.d
+            // selects the related level. Identical authority rows are idempotent, not ambiguous.
+            // Different identity/hash or ANY decision field remains a conflict, never first-wins.
+            val distinctExact = exact.distinctBy { (row, _) ->
+                listOf(row.mvInt("id"), row.mvHash(), row.mvInt("level"), row.mvInt("status"),
+                    row.mvInt("privilege"), row.mvInt("pay_type"), row.mvInt("fail_process"), row.mvInt("sale_mode"))
+            }
+            if (distinctExact.size != 1) return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.EXACT_COUNT, rows.size(), parentLevel, relatedExact)
+            if (distinctExact.single().first.mvHash() != original.hash) return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.EXACT_HASH, rows.size(), parentLevel, relatedExact)
+            val (row, related) = exact.firstOrNull { it.second } ?: distinctExact.single()
             val rowStatus = row.mvInt("status")
             // Official dl5.f.j -> i1.r0 -> p0/c0 tests bits 1|2|4 of RESOURCE status.
             // Unknown bits / failure processing are kept unresolved, never promoted to a grant.
@@ -137,7 +164,7 @@ internal object StandardMvPrivilegeContract {
             StandardMvPrivilegeResult(decision, original, status, error, rowStatus = rowStatus,
                 privilege = row.mvInt("privilege"), payType = row.mvInt("pay_type"),
                 failProcess = row.mvInt("fail_process"), saleMode = row.mvInt("sale_mode"), fromRelateGoods = related)
-        } catch (_: Exception) { result(StandardMvDecision.INVALID_RESPONSE) }
+        } catch (_: Exception) { result(StandardMvDecision.INVALID_RESPONSE, validation = StandardMvValidation.MALFORMED) }
     }
 }
 
