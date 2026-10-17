@@ -80,6 +80,22 @@ class KugouDownloadProtocolTest {
     }
 
     @Test
+    fun r12LiveDownloadTuplesKeepFreeVipPurchaseDeniedAndUnknownDistinct() {
+        val parser = KugouDownloadPrivilegeResponseParser()
+        // Pad: Secret Base / 昼夜; 晴天 / 周杰伦; 出现又离开 / 宇西.
+        val cases = listOf(
+            Pair(privilegeEnvelope(1, 0, 0, 0), DownloadAccess.Free),
+            Pair(privilegeEnvelope(0, 10, 4, 3), DownloadAccess.VipRequired),
+            Pair(privilegeEnvelope(0, 8, 4, 3), DownloadAccess.Unavailable()),
+            Pair(privilegeEnvelope(0, 42, 4, 3), DownloadAccess.Unavailable()),
+        )
+        cases.forEach { (body, expected) ->
+            val parsed = parser.parse(body) as RemoteDataResult.Success
+            assertEquals(expected, parsed.value.capabilities.getValue(AudioQuality.Standard).access)
+        }
+    }
+
+    @Test
     fun privilegeParser_mapsOnlyEvidenceBackedDownloadTuples() {
         val parser = KugouDownloadPrivilegeResponseParser()
 
