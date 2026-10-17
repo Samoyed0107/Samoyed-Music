@@ -34,13 +34,13 @@ internal class LiteVideoDownloadRepository(
     ): RemoteDataResult<List<ExactRenditionOption>> = boundary {
         val detail = detail(videoRef, searchMvHash)
         val options = listOf(
-            loadSupportedOption(detail, videoRef, searchMvHash, HD),
             loadSupportedOption(detail, videoRef, searchMvHash, SD),
-            disabled(videoRef, searchMvHash, "SQ", "sq", "暂不支持下载此清晰度"),
-            disabled(videoRef, searchMvHash, "RQ", "rq", "暂不支持下载此清晰度"),
+            loadSupportedOption(detail, videoRef, searchMvHash, QHD),
+            loadSupportedOption(detail, videoRef, searchMvHash, HD),
+            loadSupportedOption(detail, videoRef, searchMvHash, FHD),
         )
-        // Both independently checked roles belong to the same Detail authority generation.
-        // Invalidation after the last role must not publish an earlier enabled choice.
+        // All four independently checked roles belong to the same Detail authority generation.
+        // Invalidation after any later role must not publish an earlier enabled choice.
         ensureCurrent(detail.authority)
         options
     }
@@ -202,7 +202,7 @@ internal class LiteVideoDownloadRepository(
                 searchHash,
                 role.label,
                 role.tier,
-                "该视频暂无可下载的 ${role.label} 版本",
+                "该视频不提供此清晰度",
             )
         val rendition = provider.toRendition(videoRef, searchHash, role)
             ?: return disabled(
@@ -221,10 +221,10 @@ internal class LiteVideoDownloadRepository(
             failure.error.optionDisabledReason()
         } catch (_: SocketTimeoutException) {
             ensureCurrent(detail.authority)
-            "下载权限查询失败，请稍后重试"
+            "下载授权状态暂未验证"
         } catch (_: IOException) {
             ensureCurrent(detail.authority)
-            "下载权限查询失败，请稍后重试"
+            "下载授权状态暂未验证"
         }
         return ExactRenditionOption(
             role.label,
@@ -236,13 +236,15 @@ internal class LiteVideoDownloadRepository(
 
     private fun RemoteDataError.optionDisabledReason(): String = when (this) {
         RemoteDataError.AuthRequired -> "下载授权已过期，请刷新后重试"
-        RemoteDataError.AccessDenied -> "当前下载权限不允许此清晰度"
-        else -> "下载权限查询失败，请稍后重试"
+        RemoteDataError.AccessDenied -> "当前账户无此清晰度下载权限"
+        else -> "下载授权状态暂未验证"
     }
 
     private fun supportedRole(providerTier: String?): SupportedRole? = when (providerTier) {
-        HD.tier -> HD
         SD.tier -> SD
+        QHD.tier -> QHD
+        HD.tier -> HD
+        FHD.tier -> FHD
         else -> null
     }
 
@@ -285,8 +287,10 @@ internal class LiteVideoDownloadRepository(
     private class DownloadRejection(val error: RemoteDataError) : RuntimeException()
     private companion object {
         val HASH = Regex("[a-fA-F0-9]{32}")
-        val HD = SupportedRole(LiteVideoRenditionRole.Mp4Hd, "HD", "hd")
-        val SD = SupportedRole(LiteVideoRenditionRole.Mp4Sd, "SD", "sd")
+        val SD = SupportedRole(LiteVideoRenditionRole.Mp4Sd, "标清", "sd")
+        val QHD = SupportedRole(LiteVideoRenditionRole.Mp4Qhd, "高清", "qhd")
+        val HD = SupportedRole(LiteVideoRenditionRole.Mp4Hd, "超清", "hd")
+        val FHD = SupportedRole(LiteVideoRenditionRole.Mp4Fhd, "蓝光", "fhd")
     }
 }
 

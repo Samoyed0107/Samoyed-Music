@@ -38,12 +38,12 @@ class LiteVideoDownloadUiTest {
         screen(owner)
         compose.waitUntil(5_000) { owner.state.phase == VideoDownloadProductPhase.Available }
         compose.onNodeWithText("下载").performClick()
-        compose.onNodeWithText("SD").assertIsNotEnabled()
-        compose.onNodeWithText("SQ").assertIsNotEnabled()
-        compose.onNodeWithText("RQ").assertIsNotEnabled()
+        compose.onNodeWithText("标清").assertIsNotEnabled()
+        compose.onNodeWithText("高清").assertIsNotEnabled()
+        compose.onNodeWithText("蓝光").assertIsNotEnabled()
         compose.onNodeWithText("下载").assertIsNotEnabled()
-        compose.onNodeWithText("HD").performClick()
-        compose.onNodeWithText("HD").assertIsSelected()
+        compose.onNodeWithText("超清").performClick()
+        compose.onNodeWithText("超清").assertIsSelected()
         compose.onNodeWithText("下载").assertIsEnabled().performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals("phase=${owner.state.phase}; diagnostic=${owner.state.diagnostic}; requests=${wire.requests.size}", 1, runtime.scheduled.size)
@@ -63,7 +63,7 @@ class LiteVideoDownloadUiTest {
         screen(owner)
         compose.waitUntil(5_000) { owner.state.phase == VideoDownloadProductPhase.Available }
         compose.onNodeWithText("下载").performClick()
-        compose.onNodeWithText("HD").assertIsNotEnabled()
+        compose.onNodeWithText("超清").assertIsNotEnabled()
         compose.onNodeWithText("版权限制，无法下载").assertExists()
         compose.onNodeWithText("下载").assertIsNotEnabled()
         compose.runOnIdle {
@@ -85,7 +85,7 @@ class LiteVideoDownloadUiTest {
         compose.onNodeWithText("重试下载").performClick()
         compose.waitUntil(5_000) { owner.state.phase == VideoDownloadProductPhase.Available }
         compose.onNodeWithText("下载").performClick()
-        compose.onNodeWithText("HD").performClick()
+        compose.onNodeWithText("超清").performClick()
         wire.failTransport = true
         compose.onNodeWithText("下载").assertIsEnabled().performScrollTo().performClick()
         compose.waitUntil(5_000) { owner.state.phase == VideoDownloadProductPhase.Error }
@@ -94,7 +94,7 @@ class LiteVideoDownloadUiTest {
         compose.onNodeWithText("重试下载").performClick()
         compose.waitUntil(5_000) { owner.state.phase == VideoDownloadProductPhase.Available }
         compose.onNodeWithText("下载").performClick()
-        compose.onNodeWithText("HD").performClick()
+        compose.onNodeWithText("超清").performClick()
         compose.onNodeWithText("下载").assertIsEnabled().performScrollTo().performClick()
         compose.waitUntil(5_000) { runtime.scheduled.size == 1 || owner.state.phase == VideoDownloadProductPhase.Error }
         compose.runOnIdle { assertEquals(owner.state.diagnostic, 1, runtime.scheduled.size) }
