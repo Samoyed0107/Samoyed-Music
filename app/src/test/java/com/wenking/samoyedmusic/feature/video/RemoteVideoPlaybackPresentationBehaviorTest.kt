@@ -735,6 +735,72 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
     }
 
     @Test
+    fun liteFullscreenHidesQualityAndModeChangesRemoveAnOpenStandardMenu() {
+        runBlocking {
+            val fixture = fullscreenFixture(this, includeLowRendition = true)
+            yield()
+            fixture.owner.pause()
+            var litePlayback by mutableStateOf(true)
+            composeRule.setContent {
+                RemoteFullscreenVideoPlaybackScreen(
+                    owner = fixture.owner,
+                    onBack = {},
+                    isFavorite = false,
+                    onFavoriteToggle = {},
+                    showPlaybackQualityControl = !litePlayback,
+                )
+            }
+            composeRule.onNodeWithText("1080P").assertDoesNotExist()
+            composeRule.onNodeWithText("720P").assertDoesNotExist()
+            composeRule.onNodeWithContentDescription("播放视频").assertExists()
+            val before = fixture.owner.state
+
+            composeRule.runOnIdle { litePlayback = false }
+            composeRule.onNodeWithText("1080P").performClick()
+            composeRule.onNodeWithText("720P").assertExists()
+            composeRule.runOnIdle { litePlayback = true }
+            composeRule.onNodeWithText("1080P").assertDoesNotExist()
+            composeRule.onNodeWithText("720P").assertDoesNotExist()
+            composeRule.runOnIdle { litePlayback = false }
+            composeRule.onNodeWithText("1080P").assertExists()
+            composeRule.onNodeWithText("720P").assertDoesNotExist()
+            assertPlaybackAuthorityUnchanged(before, fixture.owner.state)
+        }
+    }
+
+    @Test
+    fun liteFullscreenHasNo432POr540PIndicatorWithASingleRendition() {
+        runBlocking {
+            val fixture = fullscreenFixture(this)
+            yield()
+            fixture.owner.pause()
+            var height by mutableStateOf(432)
+            composeRule.setContent {
+                val selected = rendition(fixture.video.remoteRef, height, "lite-$height")
+                androidx.compose.runtime.LaunchedEffect(height) {
+                    fixture.owner.open(fixture.video, listOf(selected), autoPlay = false)
+                }
+                RemoteFullscreenVideoPlaybackScreen(
+                    owner = fixture.owner,
+                    onBack = {},
+                    isFavorite = false,
+                    onFavoriteToggle = {},
+                    showPlaybackQualityControl = false,
+                )
+            }
+            yield()
+            composeRule.waitForIdle()
+            assertEquals(432, fixture.owner.state.selectedRendition?.height)
+            composeRule.onNodeWithText("432P").assertDoesNotExist()
+            composeRule.runOnIdle { height = 540 }
+            yield()
+            composeRule.waitForIdle()
+            assertEquals(540, fixture.owner.state.selectedRendition?.height)
+            composeRule.onNodeWithText("540P").assertDoesNotExist()
+        }
+    }
+
+    @Test
     fun fullscreenQualityOpenAndSelectionRestartTimerWithoutBackgroundToggle() {
         runBlocking {
             val fixture = fullscreenFixture(this, includeLowRendition = true)

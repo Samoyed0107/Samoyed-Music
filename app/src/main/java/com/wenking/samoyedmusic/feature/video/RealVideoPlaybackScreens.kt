@@ -241,6 +241,7 @@ fun RemoteFullscreenVideoPlaybackScreen(
     onBack: () -> Unit,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
+    showPlaybackQualityControl: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     DisposableEffect(owner) {
@@ -281,16 +282,18 @@ fun RemoteFullscreenVideoPlaybackScreen(
                 },
                 selected = isFavorite,
             )
-            Spacer(Modifier.width(KcpSpacing.sm))
-            RemoteVideoQualityControl(
-                renditions = state.availableRenditions,
-                selectedRendition = state.selectedRendition,
-                onQualitySelected = { rendition ->
-                    restartControlsInactivity()
-                    owner.selectRendition(rendition)
-                },
-                onMenuOpen = restartControlsInactivity,
-            )
+            if (showPlaybackQualityControl) {
+                Spacer(Modifier.width(KcpSpacing.sm))
+                RemoteVideoQualityControl(
+                    renditions = state.availableRenditions,
+                    selectedRendition = state.selectedRendition,
+                    onQualitySelected = { rendition ->
+                        restartControlsInactivity()
+                        owner.selectRendition(rendition)
+                    },
+                    onMenuOpen = restartControlsInactivity,
+                )
+            }
         },
         overlay = {
             if (state.phase == VideoPlaybackPhase.Buffering || state.phase == VideoPlaybackPhase.ResolvingSource) {

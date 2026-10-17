@@ -1718,6 +1718,7 @@ fun KcpNavHost(
                 RemoteFullscreenVideoPlaybackScreen(
                     owner = videoOwner,
                     onBack = navController::navigateUp,
+                    showPlaybackQualityControl = !litePlayback,
                     isFavorite = remoteVideo?.let { favoriteState.isVideoFavorite(it) } == true,
                     onFavoriteToggle = { remoteVideo?.let { favoriteState.toggleVideo(it) } },
                 )
