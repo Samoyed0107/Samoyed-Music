@@ -167,6 +167,8 @@ internal class OkHttpKugouAuthTransport private constructor(
         admission: AuthenticatedDispatchAdmission?,
     ): AuthGatewayResult<KugouAuthHttpResponse> {
         val playbackDiagnosticAttempt = coroutineContext[PlaybackDiagnosticAttempt]
+        val mvObservation = coroutineContext[com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvWireObservation]
+        val mvBehavior = request.tag(com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior::class.java)
         return suspendCancellableCoroutine { continuation ->
             val effectiveClient = if (request.tag(KugouNoAutomaticReplay::class.java) != null) {
                 noAutomaticReplayClient
@@ -239,6 +241,7 @@ internal class OkHttpKugouAuthTransport private constructor(
             }
             if (admission == null) {
                 playbackDiagnosticAttempt?.markActiveTrackerNetworkStarted()
+                mvBehavior?.let { mvObservation?.enqueued(it) }
                 call.enqueue(callback)
             } else {
                 val state = requireNotNull(authenticatedCall)
@@ -251,6 +254,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                     ) { activeLease ->
                         lease = activeLease
                         playbackDiagnosticAttempt?.markActiveTrackerNetworkStarted()
+                        mvBehavior?.let { mvObservation?.enqueued(it) }
                         call.enqueue(callback)
                     }
                     if (lease == null) {

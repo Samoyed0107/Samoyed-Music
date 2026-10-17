@@ -49,6 +49,8 @@ internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestP
         ACCOUNT_WRITE_DELETE_LIST_PURPOSE to KugouAccountDeleteListAuthenticatedPolicy(),
         KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE to KugouTrackerAuthenticatedPolicy(),
         com.wenking.samoyedmusic.data.remote.kugou.KUGOU_AUDIO_IDENTITY_PURPOSE to KugouAudioIdentityAuthenticatedPolicy(),
+        com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior.PLAY.purpose to StandardMvAuthenticatedPolicy(),
+        com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior.DOWNLOAD.purpose to StandardMvAuthenticatedPolicy(),
     )
 
 internal class KugouCloudReadAuthenticatedPolicy(
