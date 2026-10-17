@@ -9,8 +9,21 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /** Uses the sole production session owner; the client never receives a token or credential store. */
-internal class StandardMvPrivilegeClient(private val runtime: ProductionAuthRuntime) {
-    suspend fun check(videoId: String, level: Int, hash: String, behavior: StandardMvBehavior): StandardMvPrivilegeResult {
+internal interface StandardMvPrivilegeGateway {
+    suspend fun check(
+        videoId: String,
+        level: Int,
+        hash: String,
+        behavior: StandardMvBehavior,
+    ): StandardMvPrivilegeResult
+
+    fun isCurrent(result: StandardMvPrivilegeResult): Boolean
+}
+
+internal class StandardMvPrivilegeClient(
+    private val runtime: ProductionAuthRuntime,
+) : StandardMvPrivilegeGateway {
+    override suspend fun check(videoId: String, level: Int, hash: String, behavior: StandardMvBehavior): StandardMvPrivilegeResult {
         val context = runtime.authenticatedRequestContext
         val claim = StandardMvClaim(videoId, level, hash, behavior, runtime.currentSessionGeneration().value)
         fun result(decision: StandardMvDecision, http: Int? = null) = StandardMvPrivilegeResult(decision, claim, httpStatus = http)
@@ -32,6 +45,13 @@ internal class StandardMvPrivilegeClient(private val runtime: ProductionAuthRunt
             else -> result(StandardMvDecision.TRANSPORT_ERROR, response.statusCode)
         }
         return if (current(context)) parsed else result(StandardMvDecision.STALE_SESSION, response.statusCode)
+    }
+
+    override fun isCurrent(result: StandardMvPrivilegeResult): Boolean {
+        val context = runtime.authenticatedRequestContext ?: return false
+        return context.sessionNamespace == KugouSessionNamespace.STANDARD &&
+            context.sessionGeneration.value == result.claim.sessionGeneration &&
+            current(context)
     }
 
     private fun current(context: AuthenticatedRequestContext): Boolean =
