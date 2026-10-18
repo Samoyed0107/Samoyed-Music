@@ -17,6 +17,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvDecision
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeClient
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeGateway
+import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeResult
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.video.StandardMvProductRole
 import com.wenking.samoyedmusic.feature.video.StandardMvRoleResolution
@@ -603,7 +604,8 @@ class VideoDownloadProductOwner internal constructor(
                 val batch = result.value
                 val hasExactRelation = batch.relationsFor(songRef).any { it.videoRef == videoRef }
                 val candidates = if (hasExactRelation) batch.renditionCandidatesFor(videoRef) else emptyList()
-                val options = if (standardPrivileges != null) {
+                val observedAuthorities = mutableListOf<StandardMvPrivilegeResult>()
+                var options = if (standardPrivileges != null) {
                     StandardMvProductRole.entries.map { role ->
                         when (val resolved = resolveStandardMvRole(videoRef, role, candidates)) {
                             is StandardMvRoleResolution.Absent -> ExactRenditionOption(
@@ -632,6 +634,7 @@ class VideoDownloadProductOwner internal constructor(
                                 } catch (_: RuntimeException) {
                                     null
                                 }
+                                authority?.let(observedAuthorities::add)
                                 val granted = authority?.decision == StandardMvDecision.GRANTED &&
                                     standardPrivileges.isCurrent(authority)
                                 ExactRenditionOption(
@@ -646,6 +649,20 @@ class VideoDownloadProductOwner internal constructor(
                     }
                 } else {
                     VideoDownloadRenditionOptions.project(videoRef, candidates)
+                }
+                // A later request may discover session replacement after an earlier grant.
+                // Validate the whole published batch at the final non-suspending boundary.
+                if (standardPrivileges != null && observedAuthorities.any {
+                        !standardPrivileges.isCurrent(it) ||
+                            it.decision == StandardMvDecision.AUTH_REQUIRED ||
+                            it.decision == StandardMvDecision.STALE_SESSION
+                    }
+                ) {
+                    options = options.map { option ->
+                        if (option.rendition.providerHash != null) {
+                            option.copy(enabled = false, disabledReason = "下载授权状态暂未验证")
+                        } else option
+                    }
                 }
                 optionsLoaded = true
                 state = state.copy(

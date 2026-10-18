@@ -26,6 +26,20 @@ import org.junit.Test
 
 class StandardMvDownloadProductOwnerTest {
     @Test
+    fun laterSessionReplacementInvalidatesEarlierChooserGrant() = runBlocking {
+        val gateway = QueueGateway(StandardMvDecision.GRANTED, StandardMvDecision.STALE_SESSION).apply {
+            revokeOnCheck = 2
+        }
+        val owner = owner(gateway, FakeRuntime(), listOf(
+            rendition(StandardMvProductRole.SD, "a".repeat(32)),
+            rendition(StandardMvProductRole.HD, "b".repeat(32)),
+        ))
+        owner.open(VIDEO, SONG).join()
+        assertTrue(owner.state.options.none { it.enabled })
+        assertEquals("下载授权状态暂未验证", owner.state.options.first().disabledReason)
+    }
+
+    @Test
     fun fixedFourRowsReflectIndependentDownloadAuthority() = runBlocking {
         val gateway = QueueGateway(
             StandardMvDecision.GRANTED,
@@ -127,6 +141,8 @@ class StandardMvDownloadProductOwnerTest {
     private class QueueGateway(vararg decisions: StandardMvDecision) : StandardMvPrivilegeGateway {
         private val decisions = ArrayDeque(decisions.toList())
         val claims = mutableListOf<StandardMvClaim>()
+        var revokeOnCheck = Int.MAX_VALUE
+        var current = true
 
         override suspend fun check(
             videoId: String,
@@ -136,6 +152,7 @@ class StandardMvDownloadProductOwnerTest {
         ): StandardMvPrivilegeResult {
             val claim = StandardMvClaim(videoId, level, hash, behavior, sessionGeneration = 11L)
             claims += claim
+            if (claims.size >= revokeOnCheck) current = false
             return StandardMvPrivilegeResult(
                 decision = decisions.removeFirstOrNull() ?: StandardMvDecision.UNKNOWN,
                 claim = claim,
@@ -143,7 +160,7 @@ class StandardMvDownloadProductOwnerTest {
         }
 
         override fun isCurrent(result: StandardMvPrivilegeResult): Boolean =
-            result.claim.sessionGeneration == 11L
+            current && result.claim.sessionGeneration == 11L
     }
 
     private class FakeRuntime : VideoDownloadProductRuntime {
