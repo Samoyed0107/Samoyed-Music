@@ -31,8 +31,12 @@ import com.wenking.samoyedmusic.feature.video.resolveStandardMvRole
 import com.wenking.samoyedmusic.feature.video.download.platform.VideoDownloadPlatformRoute
 import com.wenking.samoyedmusic.feature.video.download.platform.VideoDownloadScheduleResult
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -575,6 +579,80 @@ class StandardMvDownloadProductOwnerTest {
         }
         assertEquals("已下载", owner.state.options.single { it.label == "超清" }.disabledReason)
         assertTrue(owner.state.options.single { it.label == "蓝光" }.enabled)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun externalRefreshBeforeOldPollingTickCannotPoisonNewDownloadPolling() = runTest {
+        val rows = StandardMvProductRole.entries.mapIndexed { index, role ->
+            rendition(role, ('a' + index).toString().repeat(32))
+        }
+        val sd = rows[0]
+        val hd = rows[1]
+        val sq = rows[2]
+        val completedSd = completedDownload(sd, OPERATION_2)
+        val runtime = FakeRuntime().apply {
+            state = VideoDownloadPersistentState(
+                completedById = mapOf(completedSd.managedVideoDownloadId to completedSd),
+            )
+        }
+        val activeHd = runtime.admit(
+            hd,
+            VideoDownloadPresentation(VIDEO.title, VIDEO.durationMs),
+            1L,
+        )
+        val owner = VideoDownloadProductOwner(
+            relationRepository = relationRepository(rows),
+            runtime = runtime,
+            requestScope = this,
+            pollingIntervalMillis = 750L,
+            standardPrivileges = AlwaysGrantedGateway(),
+        )
+
+        owner.open(VIDEO, SONG).join()
+        assertEquals(activeHd.operationId, owner.state.operationId)
+
+        val completedHd = completedDownload(hd, activeHd.operationId)
+        runtime.state = VideoDownloadPersistentState(
+            completedById = listOf(completedSd, completedHd).associateBy { it.managedVideoDownloadId },
+        )
+
+        // External refresh completes HD before the old 750 ms polling delay wakes.
+        owner.open(VIDEO, SONG).join()
+        assertNull(owner.state.operationId)
+        assertEquals("已下载", owner.state.options.single { it.label == "高清" }.disabledReason)
+        assertTrue(owner.state.options.single { it.label == "超清" }.enabled)
+
+        // Admit SQ immediately, while the old polling Job is still in its original delay window.
+        runtime.admittedOperationId = OPERATION_3
+        owner.download().join()
+        assertEquals(VideoDownloadProductPhase.ChoosingRendition, owner.state.phase)
+        owner.selectRendition(owner.state.options.single { it.label == "超清" }).join()
+        val activeSq = runtime.state.activeAttemptsById.values.single()
+        assertEquals(OPERATION_3, activeSq.operationId)
+        assertEquals(OPERATION_3, owner.state.operationId)
+
+        val completedSq = completedDownload(sq, activeSq.operationId)
+        runtime.state = VideoDownloadPersistentState(
+            completedById = listOf(completedSd, completedHd, completedSq)
+                .associateBy { it.managedVideoDownloadId },
+        )
+
+        advanceTimeBy(750L)
+        runCurrent()
+
+        assertNull(owner.state.operationId)
+        assertEquals(VideoDownloadProductPhase.Available, owner.state.phase)
+        assertEquals("已下载", owner.state.options.single { it.label == "标清" }.disabledReason)
+        assertEquals("已下载", owner.state.options.single { it.label == "高清" }.disabledReason)
+        assertEquals("已下载", owner.state.options.single { it.label == "超清" }.disabledReason)
+        assertTrue(owner.state.options.single { it.label == "蓝光" }.enabled)
+
+        // A completed replacement poll must retire rather than schedule duplicate future refreshes.
+        advanceTimeBy(1_500L)
+        runCurrent()
+        assertNull(owner.state.operationId)
+        assertEquals("已下载", owner.state.options.single { it.label == "超清" }.disabledReason)
     }
 
     @Test

@@ -32,6 +32,7 @@ import com.wenking.samoyedmusic.feature.video.download.platform.VideoDownloadSch
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -851,8 +852,12 @@ class VideoDownloadProductOwner internal constructor(
         }
     }
 
-    private fun stopPollingAfterCurrentRefresh() {
-        if (pollingJob?.isActive == true) {
+    private suspend fun stopPollingAfterCurrentRefresh() {
+        val activePollingJob = pollingJob
+        if (
+            activePollingJob?.isActive == true &&
+            currentCoroutineContext()[Job] === activePollingJob
+        ) {
             pollingStopRequestedAfterRefresh = true
         } else {
             stopPolling()
