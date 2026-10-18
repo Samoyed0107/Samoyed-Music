@@ -1,13 +1,17 @@
 package com.wenking.samoyedmusic.feature.video
 
+import android.app.Application
+import android.content.Context
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvDecision
+import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeClient
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeGateway
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeResult
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -76,6 +80,47 @@ internal fun standardMvRoleFor(rendition: VideoRendition): StandardMvProductRole
     if (rendition.backend != KugouBackend.STANDARD || rendition.codecFamily != "AVC_H264") return null
     val tier = rendition.providerTier?.trim()?.lowercase(Locale.ROOT) ?: return null
     return StandardMvProductRole.entries.singleOrNull { it.providerTier == tier }
+}
+
+/**
+ * Returns null only when no Standard-native tier evidence is present and the caller should preserve
+ * the legacy presentation path. Preserve ambiguous native-role evidence so the owner can distinguish
+ * UNKNOWN from affirmative absence; only independently resolved exact roles may become playable.
+ */
+internal fun projectStandardMvPlaybackRenditions(
+    videoRef: RemoteCatalogRef,
+    candidates: Iterable<VideoRendition>,
+): List<VideoRendition>? {
+    val observed = candidates.toList()
+    val hasStandardNativeTierEvidence = observed.any { rendition ->
+        rendition.videoRef == videoRef &&
+            rendition.backend == KugouBackend.STANDARD &&
+            !rendition.providerTier.isNullOrBlank()
+    }
+    if (!hasStandardNativeTierEvidence) return null
+
+    return StandardMvProductRole.entries.flatMap { role ->
+        when (val resolved = resolveStandardMvRole(videoRef, role, observed)) {
+            is StandardMvRoleResolution.Present -> listOf(resolved.rendition)
+            is StandardMvRoleResolution.Absent -> emptyList()
+            is StandardMvRoleResolution.Invalid -> observed.filter {
+                it.videoRef == videoRef && standardMvRoleFor(it) == role
+            }
+        }
+    }
+}
+
+internal fun productionStandardMvSourceRepository(
+    context: Context,
+    behavior: StandardMvBehavior,
+): VideoSourceRepository {
+    val application = context.applicationContext as? Application
+        ?: error("Standard MV source resolution requires Application context.")
+    return StandardMvAuthorizedSourceRepository(
+        privileges = StandardMvPrivilegeClient(ProductionAuthRuntime.production(application)),
+        behavior = behavior,
+        delegate = StandardMvSessionSourceRepository(ProductionAuthRuntime.production(application)),
+    )
 }
 
 internal fun standardMvDisabledPlaceholder(

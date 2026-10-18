@@ -27,6 +27,17 @@ import org.junit.Test
 
 class StandardMvProductContractTest {
     @Test
+    fun playbackProjectionRetainsConflictingRoleAsUnknownRatherThanAbsent() {
+        val projected = requireNotNull(projectStandardMvPlaybackRenditions(VIDEO_REF, listOf(
+            rendition(StandardMvProductRole.SD, "a".repeat(32)),
+            rendition(StandardMvProductRole.HD, "b".repeat(32)),
+            rendition(StandardMvProductRole.HD, "c".repeat(32)),
+        )))
+        assertEquals(StandardMvRoleResolution.Invalid(StandardMvProductRole.HD),
+            resolveStandardMvRole(VIDEO_REF, StandardMvProductRole.HD, projected))
+    }
+
+    @Test
     fun oldDescriptorCannotBeReauthorizedByNewerSessionResolution() = runBlocking {
         val gateway = FakePrivilegeGateway(StandardMvDecision.GRANTED)
         var opens = 0
@@ -147,6 +158,35 @@ class StandardMvProductContractTest {
     }
 
     @Test
+    fun playbackProjectionKeepsNativeFourTierOrderAndProductLabels() {
+        val projected = requireNotNull(
+            projectStandardMvPlaybackRenditions(
+                VIDEO_REF,
+                listOf(
+                    rendition(StandardMvProductRole.RQ, "4".repeat(32)),
+                    rendition(StandardMvProductRole.SD, "1".repeat(32)),
+                    rendition(StandardMvProductRole.SQ, "3".repeat(32)),
+                    rendition(StandardMvProductRole.HD, "2".repeat(32)),
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf(
+                StandardMvProductRole.SD,
+                StandardMvProductRole.HD,
+                StandardMvProductRole.SQ,
+                StandardMvProductRole.RQ,
+            ),
+            projected.mapNotNull(::standardMvRoleFor),
+        )
+        assertEquals(
+            listOf("标清", "高清", "超清", "蓝光"),
+            projected.map(::remoteVideoRenditionLabel),
+        )
+    }
+
+    @Test
     fun absentAndConflictingRoleEvidenceFailClosed() {
         val absent = resolveStandardMvRole(VIDEO_REF, StandardMvProductRole.RQ, emptyList())
         assertEquals(StandardMvRoleResolution.Absent(StandardMvProductRole.RQ), absent)
@@ -201,6 +241,39 @@ class StandardMvProductContractTest {
             assertEquals(3, level)
             assertEquals("a".repeat(32), hash)
             assertEquals(StandardMvBehavior.DOWNLOAD, behavior)
+        }
+        assertEquals(2, privileges.currentChecks)
+    }
+
+    @Test
+    fun playSourceAuthorizationUsesPlayBehaviorAndExactNativeRole() = runBlocking {
+        val rendition = rendition(StandardMvProductRole.RQ, "d".repeat(32))
+        val privileges = FakePrivilegeGateway(StandardMvDecision.GRANTED)
+        val repository = StandardMvAuthorizedSourceRepository(
+            privileges = privileges,
+            behavior = StandardMvBehavior.PLAY,
+            delegate = VideoSourceRepository { requested ->
+                VideoSourceResolutionResult.Success(
+                    ResolvedVideoSource(
+                        videoRef = requested.videoRef,
+                        rendition = requested,
+                        primaryUrl = "https://example.invalid/play",
+                        backupUrls = emptyList(),
+                        expectedFileSize = 456L,
+                        containerFamily = "mp4",
+                    ),
+                )
+            },
+        )
+
+        val result = repository.resolve(rendition)
+
+        assertTrue(result is VideoSourceResolutionResult.Success)
+        with(privileges.claims.single()) {
+            assertEquals(VIDEO_REF.nativeId, videoId)
+            assertEquals(5, level)
+            assertEquals("d".repeat(32), hash)
+            assertEquals(StandardMvBehavior.PLAY, behavior)
         }
         assertEquals(2, privileges.currentChecks)
     }

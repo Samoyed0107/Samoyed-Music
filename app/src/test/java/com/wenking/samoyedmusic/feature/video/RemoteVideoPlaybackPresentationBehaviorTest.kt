@@ -22,6 +22,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.navigation.remoteVideoSharePayload
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,50 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w1280dp-h800dp")
 class RemoteVideoPlaybackPresentationBehaviorTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun standardFullscreenChooserShowsFourNativeRowsWithTruthfulDisabledStates() {
+        val video = video()
+        val renditions = StandardMvProductRole.entries.map { role ->
+            rendition(video.remoteRef, role.level * 100, role.level.toString().repeat(32), role.providerTier)
+        }
+        val options = StandardMvProductRole.entries.mapIndexed { index, role ->
+            VideoPlaybackQualityOption(role.productLabel, renditions[index].takeIf { index != 3 }, index == 0,
+                when(index) { 1 -> "当前账户无此清晰度播放权限"; 2 -> "播放授权状态暂未验证"; 3 -> "该视频不提供此清晰度"; else -> null })
+        }
+        composeRule.setContent {
+            RemoteFullscreenChrome(
+                video = video,
+                state = VideoPlaybackSessionState(video = video, availableRenditions = renditions,
+                    qualityOptions = options, selectedRendition = renditions.first()),
+                isFavorite = false, onBack = {}, onFavoriteToggle = {}, onPlayPause = {},
+                onSeek = {}, onQualitySelected = {}, modifier = Modifier.fillMaxSize(),
+            )
+        }
+        composeRule.onNodeWithText("标清").performClick()
+        composeRule.onNodeWithText("高清").assertIsNotEnabled()
+        composeRule.onNodeWithText("超清").assertIsNotEnabled()
+        composeRule.onNodeWithText("蓝光").assertIsNotEnabled()
+        composeRule.onNodeWithText("播放授权状态暂未验证").assertExists()
+        composeRule.onNodeWithText("流畅").assertDoesNotExist()
+    }
+
+    @Test
+    fun liteFullscreenDoesNotExposeManualPlaybackQualitySelector() {
+        val video = video()
+        val low = rendition(video.remoteRef, 432, "lite-sd", "sd").copy(backend = KugouBackend.LITE)
+        val high = rendition(video.remoteRef, 540, "lite-hd", "qhd").copy(backend = KugouBackend.LITE)
+        composeRule.setContent {
+            RemoteFullscreenChrome(
+                video = video,
+                state = VideoPlaybackSessionState(video = video, availableRenditions = listOf(low, high), selectedRendition = low),
+                isFavorite = false, onBack = {}, onFavoriteToggle = {}, onPlayPause = {},
+                onSeek = {}, onQualitySelected = {}, modifier = Modifier.fillMaxSize(),
+            )
+        }
+        composeRule.onNodeWithText("432P").assertDoesNotExist()
+        composeRule.onNodeWithText("540P").assertDoesNotExist()
+    }
 
     @Test
     fun metadataActionsKeepFavoriteDownloadShareOrderAndDispatchCanonicalActions() {
@@ -335,8 +380,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
     @Test
     fun fullscreenChromeUsesRealFavoriteAndRenditionSelectionAuthority() {
         val video = video()
-        val low = rendition(video.remoteRef, 720, "hash-720")
-        val high = rendition(video.remoteRef, 1080, "hash-1080")
+        val low = rendition(video.remoteRef, 720, "hash-720", tier = null)
+        val high = rendition(video.remoteRef, 1080, "hash-1080", tier = null)
         val favoriteState = FakeFavoriteUiState().apply { toggleVideo(video) }
         var back = 0
         var playPause = 0
@@ -784,7 +829,7 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
     fun presentationHelpersNeverFabricateUnknownDurationOrQuality() {
         assertEquals(null, remoteVideoDurationLabel(null))
         assertEquals("Canonical Artist", remoteVideoArtistLabel(video()))
-        assertEquals("720P", remoteVideoRenditionLabel(rendition(video().remoteRef, 720, "hash")))
+        assertEquals("超清", remoteVideoRenditionLabel(rendition(video().remoteRef, 720, "hash")))
         assertEquals(null, remoteVideoRenditionLabel(rendition(video().remoteRef, null, "hash", tier = null)))
         assertTrue(shouldAutoHideRemoteVideoControls(VideoPlaybackPhase.Playing, userPlayIntent = true))
         assertTrue(!shouldAutoHideRemoteVideoControls(VideoPlaybackPhase.Buffering, userPlayIntent = true))
@@ -894,8 +939,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
         includeLowRendition: Boolean = false,
     ): FullscreenFixture {
         val video = video()
-        val low = rendition(video.remoteRef, 720, "hash-fullscreen-720")
-        val high = rendition(video.remoteRef, 1080, "hash-fullscreen-1080")
+        val low = rendition(video.remoteRef, 720, "hash-fullscreen-720", tier = null)
+        val high = rendition(video.remoteRef, 1080, "hash-fullscreen-1080", tier = null)
         val engine = PresentationEngine()
         val owner = VideoPlaybackSessionOwner(
             engine = engine,
