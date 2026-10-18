@@ -123,6 +123,7 @@ class VideoDownloadProductOwner internal constructor(
     private var resumeRejection: VideoDownloadScheduleResult.Rejected? = null
     private var resumeScheduled = false
     private var pollingJob: Job? = null
+    private var pollingStopRequestedAfterRefresh = false
 
     var state by mutableStateOf(VideoDownloadProductState())
         private set
@@ -166,6 +167,10 @@ class VideoDownloadProductOwner internal constructor(
             if (standardPrivileges != null) {
                 loadExactOptions(video.remoteRef)
                 if (state.phase == VideoDownloadProductPhase.Error) return@withLock
+                if (state.options.none { it.enabled }) {
+                    state = state.copy(phase = idlePhaseForOptions(state.options), detail = null)
+                    return@withLock
+                }
             }
             when (state.options.size) {
                 0 -> state = state.copy(phase = VideoDownloadProductPhase.Unavailable)
@@ -464,9 +469,13 @@ class VideoDownloadProductOwner internal constructor(
             return
         }
         if (standardPrivileges != null) {
-            val completedByRendition = completed.groupBy { it.identity.rendition }
+            val completedByRendition = completed.groupBy {
+                it.identity.rendition.standardExactResourceProjection()
+            }
             val duplicateCompletedRendition = completedByRendition.values.any { it.size > 1 }
-            val overlapsActiveRendition = active.any { it.identity.rendition in completedByRendition }
+            val overlapsActiveRendition = active.any {
+                it.identity.rendition.standardExactResourceProjection() in completedByRendition
+            }
             if (duplicateCompletedRendition || overlapsActiveRendition) {
                 completedStandardRenditions = emptySet()
                 trackedOperationId = null
@@ -549,7 +558,7 @@ class VideoDownloadProductOwner internal constructor(
 
         trackedOperationId = null
         clearOperationTransientState()
-        stopPolling()
+        stopPollingAfterCurrentRefresh()
         if (loadOptionsWhenIdle && !optionsLoaded) loadExactOptions(videoRef) else {
             val idleOptions = markCompletedStandardOptions(state.options)
             state = state.copy(
@@ -729,12 +738,25 @@ class VideoDownloadProductOwner internal constructor(
     ): List<ExactRenditionOption> {
         if (standardPrivileges == null || completedStandardRenditions.isEmpty()) return options
         return options.map { option ->
-            if (VideoDownloadRenditionIdentity.from(option.rendition) in completedStandardRenditions) {
+            if (
+                VideoDownloadRenditionIdentity.from(option.rendition)
+                    .standardExactResourceProjection() in completedStandardRenditions
+            ) {
                 option.copy(enabled = false, disabledReason = "已下载")
             } else {
                 option
             }
         }
+    }
+
+    private fun idlePhaseForOptions(options: List<ExactRenditionOption>): VideoDownloadProductPhase = when {
+        options.isEmpty() -> VideoDownloadProductPhase.Unavailable
+        standardPrivileges == null -> VideoDownloadProductPhase.Available
+        options.size == StandardMvProductRole.entries.size &&
+            options.all { !it.enabled && it.disabledReason == "已下载" } ->
+            VideoDownloadProductPhase.Downloaded
+        options.any { it.enabled } -> VideoDownloadProductPhase.Available
+        else -> VideoDownloadProductPhase.Unavailable
     }
 
     private fun projectActive(attempt: VideoDownloadAttempt): VideoDownloadProductState {
@@ -806,16 +828,39 @@ class VideoDownloadProductOwner internal constructor(
             return
         }
         if (pollingJob?.isActive == true) return
+        pollingStopRequestedAfterRefresh = false
         pollingJob = scope.launch {
-            while (isActive) {
-                delay(interval)
-                commandMutex.withLock { refreshInternal(loadOptionsWhenIdle = true) }
-                if (state.operationId == null || state.phase == VideoDownloadProductPhase.Downloaded) break
+            val currentPollingJob = coroutineContext[Job]
+            try {
+                while (isActive && !pollingStopRequestedAfterRefresh) {
+                    delay(interval)
+                    if (pollingStopRequestedAfterRefresh) break
+                    commandMutex.withLock { refreshInternal(loadOptionsWhenIdle = true) }
+                    if (
+                        pollingStopRequestedAfterRefresh ||
+                        state.operationId == null ||
+                        state.phase == VideoDownloadProductPhase.Downloaded
+                    ) break
+                }
+            } finally {
+                if (pollingJob === currentPollingJob) {
+                    pollingJob = null
+                    pollingStopRequestedAfterRefresh = false
+                }
             }
         }
     }
 
+    private fun stopPollingAfterCurrentRefresh() {
+        if (pollingJob?.isActive == true) {
+            pollingStopRequestedAfterRefresh = true
+        } else {
+            stopPolling()
+        }
+    }
+
     private fun stopPolling() {
+        pollingStopRequestedAfterRefresh = false
         pollingJob?.cancel()
         pollingJob = null
     }
@@ -876,8 +921,12 @@ private fun com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilege
         -> "下载授权状态暂未验证"
     }
 
-private fun idlePhaseForOptions(options: List<ExactRenditionOption>): VideoDownloadProductPhase =
-    if (options.isEmpty()) VideoDownloadProductPhase.Unavailable else VideoDownloadProductPhase.Available
+private fun VideoDownloadRenditionIdentity.standardExactResourceProjection(): VideoDownloadRenditionIdentity =
+    if (backend == KugouBackend.STANDARD && containerFamily == null) {
+        copy(containerFamily = "mp4")
+    } else {
+        this
+    }
 
 private fun VideoDownloadAttempt.progressProjection(): VideoDownloadProductProgress? {
     if (phase == VideoDownloadAttemptPhase.Resolving) return null

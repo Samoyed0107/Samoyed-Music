@@ -233,6 +233,141 @@ class StandardMvPlaybackProductOwnerTest {
     }
 
     @Test
+    fun asynchronousPlayerErrorDuringSwitchRestoresLastAuthorizedSource() = runBlocking {
+        val gateway = DynamicPrivilegeGateway()
+        val engine = FakeEngine()
+        val owner = owner(engine, gateway, SourceWire(), this)
+
+        owner.open(VIDEO, allRenditions(), autoPlay = true)
+        repeat(8) { yield() }
+        val original = remotePrepared(owner)
+        engine.currentPosition = 12_000L
+        val rq = requireNotNull(owner.state.qualityOptions.single { it.label == "蓝光" }.rendition)
+
+        owner.selectRendition(rq)
+        repeat(8) { yield() }
+        val failedGeneration = requireNotNull(engine.latestGeneration)
+        engine.engineListener!!.onPlayerError(failedGeneration, "async decoder failure", 12_345L)
+
+        assertEquals(StandardMvProductRole.SD, standardMvRoleFor(requireNotNull(owner.state.selectedRendition)))
+        assertEquals(original, remotePrepared(owner))
+        assertEquals(12_345L, owner.state.positionMs)
+        assertTrue(owner.state.userPlayIntent)
+        assertEquals(VideoPlaybackPhase.Playing, owner.state.phase)
+        assertEquals(listOf(0L, 12_000L, 12_345L), engine.preparePositions)
+    }
+
+    @Test
+    fun asynchronousPlayerErrorPreservesPauseRequestedAfterSwitchPrepared() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine, DynamicPrivilegeGateway(), SourceWire(), this)
+
+        owner.open(VIDEO, allRenditions(), autoPlay = true)
+        repeat(8) { yield() }
+        engine.currentPosition = 14_000L
+        val rq = requireNotNull(owner.state.qualityOptions.single { it.label == "蓝光" }.rendition)
+        owner.selectRendition(rq)
+        repeat(8) { yield() }
+        val failedGeneration = requireNotNull(engine.latestGeneration)
+        owner.pause()
+        val playCountBeforeFailure = engine.playCount
+
+        engine.engineListener!!.onPlayerError(failedGeneration, "async decoder failure", 14_500L)
+
+        assertEquals(StandardMvProductRole.SD, standardMvRoleFor(requireNotNull(owner.state.selectedRendition)))
+        assertFalse(owner.state.userPlayIntent)
+        assertEquals(VideoPlaybackPhase.Paused, owner.state.phase)
+        assertEquals(14_500L, owner.state.positionMs)
+        assertEquals(playCountBeforeFailure, engine.playCount)
+    }
+
+    @Test
+    fun lateAsyncErrorFromOlderSwitchCannotRestoreOverNewerSelection() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine, DynamicPrivilegeGateway(), SourceWire(), this)
+
+        owner.open(VIDEO, allRenditions(), autoPlay = true)
+        repeat(8) { yield() }
+        val hd = requireNotNull(owner.state.qualityOptions.single { it.label == "高清" }.rendition)
+        owner.selectRendition(hd)
+        repeat(8) { yield() }
+        val olderGeneration = requireNotNull(engine.latestGeneration)
+
+        val rq = requireNotNull(owner.state.qualityOptions.single { it.label == "蓝光" }.rendition)
+        owner.selectRendition(rq)
+        repeat(8) { yield() }
+        val newerGeneration = requireNotNull(engine.latestGeneration)
+        engine.engineListener!!.onPlayerError(olderGeneration, "late old error", 7_000L)
+
+        assertEquals(newerGeneration, engine.latestGeneration)
+        assertEquals(StandardMvProductRole.RQ, standardMvRoleFor(requireNotNull(owner.state.selectedRendition)))
+        assertEquals(VideoPlaybackPhase.Playing, owner.state.phase)
+    }
+
+    @Test
+    fun expiredAuthorityDuringAsyncSwitchFailureDoesNotReplayFallback() = runBlocking {
+        val gateway = DynamicPrivilegeGateway()
+        val engine = FakeEngine()
+        val owner = owner(engine, gateway, SourceWire(), this)
+
+        owner.open(VIDEO, allRenditions(), autoPlay = true)
+        repeat(8) { yield() }
+        val rq = requireNotNull(owner.state.qualityOptions.single { it.label == "蓝光" }.rendition)
+        owner.selectRendition(rq)
+        repeat(8) { yield() }
+        val failedGeneration = requireNotNull(engine.latestGeneration)
+        val preparesBeforeFailure = engine.preparePositions.size
+        gateway.current = false
+
+        engine.engineListener!!.onPlayerError(failedGeneration, "stale authority", 9_000L)
+
+        assertEquals(preparesBeforeFailure, engine.preparePositions.size)
+        assertNull(owner.state.preparedSource)
+        assertFalse(owner.state.userPlayIntent)
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+    }
+
+    @Test
+    fun errorFromRestoredFallbackDoesNotEnterRestorationLoop() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine, DynamicPrivilegeGateway(), SourceWire(), this)
+
+        owner.open(VIDEO, allRenditions(), autoPlay = true)
+        repeat(8) { yield() }
+        val rq = requireNotNull(owner.state.qualityOptions.single { it.label == "蓝光" }.rendition)
+        owner.selectRendition(rq)
+        repeat(8) { yield() }
+        engine.engineListener!!.onPlayerError(requireNotNull(engine.latestGeneration), "switch failure", 10_000L)
+        val restoredGeneration = requireNotNull(engine.latestGeneration)
+        val preparesAfterRestore = engine.preparePositions.size
+
+        engine.engineListener!!.onPlayerError(restoredGeneration, "fallback failure", 10_500L)
+
+        assertEquals(preparesAfterRestore, engine.preparePositions.size)
+        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
+        assertFalse(owner.state.userPlayIntent)
+    }
+
+    @Test
+    fun asyncErrorAfterRouteLeaveCannotRestoreOldSwitch() = runBlocking {
+        val engine = FakeEngine()
+        val owner = owner(engine, DynamicPrivilegeGateway(), SourceWire(), this)
+
+        owner.open(VIDEO, allRenditions(), autoPlay = true)
+        repeat(8) { yield() }
+        val rq = requireNotNull(owner.state.qualityOptions.single { it.label == "蓝光" }.rendition)
+        owner.selectRendition(rq)
+        repeat(8) { yield() }
+        val staleGeneration = requireNotNull(engine.latestGeneration)
+        owner.leaveVideoRouteFamily()
+
+        engine.engineListener!!.onPlayerError(staleGeneration, "late route error", 1_000L)
+
+        assertNull(owner.state.video)
+        assertNull(owner.state.preparedSource)
+    }
+
+    @Test
     fun sessionReplacementRetiresPreparedSourceBeforeSeek() = runBlocking {
         val gateway = DynamicPrivilegeGateway()
         val engine = FakeEngine()
@@ -339,7 +474,10 @@ class StandardMvPlaybackProductOwnerTest {
         var pauseCount = 0
         var seekCount = 0
         var clearCount = 0
+        var engineListener: VideoPlaybackEngineListener? = null
+        var latestGeneration: VideoPlaybackMediaGeneration? = null
         val preparePositions = mutableListOf<Long>()
+        val prepareGenerations = mutableListOf<VideoPlaybackMediaGeneration>()
 
         override val currentPositionMs: Long get() = currentPosition
 
@@ -349,7 +487,13 @@ class StandardMvPlaybackProductOwnerTest {
             mediaGeneration: VideoPlaybackMediaGeneration,
         ) {
             currentPosition = startPositionMs
+            latestGeneration = mediaGeneration
             preparePositions += startPositionMs
+            prepareGenerations += mediaGeneration
+        }
+
+        override fun setListener(listener: VideoPlaybackEngineListener) {
+            this.engineListener = listener
         }
 
         override fun play() {

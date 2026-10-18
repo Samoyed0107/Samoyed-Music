@@ -70,6 +70,9 @@ private data class StandardRenditionSwitchFallback(
     val rendition: VideoRendition,
     val preparedSource: VideoPlaybackPreparedSource.Remote,
     val positionMs: Long,
+    val failedRendition: VideoRendition? = null,
+    val requestGeneration: Long? = null,
+    val mediaGeneration: VideoPlaybackMediaGeneration? = null,
 )
 
 data class VideoPlaybackSessionState(
@@ -440,6 +443,22 @@ class VideoPlaybackSessionOwner internal constructor(
                 val prepared = state.preparedSource ?: return
                 if (prepared.videoRef != mediaGeneration.videoRef) return
                 if (!ensureCurrentPreparedAuthority()) return
+                val fallback = pendingStandardFallback
+                if (
+                    fallback != null &&
+                    fallback.mediaGeneration == mediaGeneration &&
+                    fallback.requestGeneration == requestGeneration.get() &&
+                    fallback.failedRendition == state.selectedRendition &&
+                    fallback.rendition.videoRef == mediaGeneration.videoRef &&
+                    restoreStandardSwitchFallback(
+                        generation = requireNotNull(fallback.requestGeneration),
+                        failedRendition = requireNotNull(fallback.failedRendition),
+                        fallback = fallback.copy(positionMs = positionMs),
+                        disabledReason = "该清晰度暂时无法播放",
+                    )
+                ) {
+                    return
+                }
                 engineReportedPlaying = false
                 stopPositionProjection()
                 state = state.copy(
@@ -454,6 +473,12 @@ class VideoPlaybackSessionOwner internal constructor(
                     },
                 )
             }
+            override fun onRenderedFirstFrame(mediaGeneration: VideoPlaybackMediaGeneration) {
+                if (mediaGeneration != activeMediaGeneration) return
+                val fallback = pendingStandardFallback ?: return
+                if (fallback.mediaGeneration == mediaGeneration) pendingStandardFallback = null
+            }
+
         })
     }
 
@@ -587,12 +612,18 @@ class VideoPlaybackSessionOwner internal constructor(
         val position = engine.currentPositionMs
         val intent = state.userPlayIntent
         val fallback = if (standardRepository != null) {
-            val previousRendition = state.selectedRendition
-            val previousSource = state.preparedSource as? VideoPlaybackPreparedSource.Remote
-            if (previousRendition != null && previousSource != null) {
-                StandardRenditionSwitchFallback(previousRendition, previousSource, position)
-            } else {
-                pendingStandardFallback
+            pendingStandardFallback?.copy(
+                failedRendition = null,
+                requestGeneration = null,
+                mediaGeneration = null,
+            ) ?: run {
+                val previousRendition = state.selectedRendition
+                val previousSource = state.preparedSource as? VideoPlaybackPreparedSource.Remote
+                if (previousRendition != null && previousSource != null) {
+                    StandardRenditionSwitchFallback(previousRendition, previousSource, position)
+                } else {
+                    null
+                }
             }
         } else {
             null
@@ -1077,7 +1108,15 @@ class VideoPlaybackSessionOwner internal constructor(
                         )
                         return@launch
                     }
-                    pendingStandardFallback = null
+                    if (fallback != null) {
+                        pendingStandardFallback = fallback.copy(
+                            failedRendition = rendition,
+                            requestGeneration = generation,
+                            mediaGeneration = mediaGeneration,
+                        )
+                    } else {
+                        pendingStandardFallback = null
+                    }
                     if (state.userPlayIntent && !lifecycleSuspended && state.failure == null &&
                         state.phase != VideoPlaybackPhase.Ended
                     ) {
