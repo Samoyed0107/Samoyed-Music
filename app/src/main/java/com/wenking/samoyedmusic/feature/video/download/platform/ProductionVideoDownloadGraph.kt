@@ -6,7 +6,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeClient
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.video.StandardMvAuthorizedSourceRepository
-import com.wenking.samoyedmusic.feature.video.defaultVideoSourceRepository
+import com.wenking.samoyedmusic.feature.video.StandardMvSessionSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoRegisteredAuthorityStore
 import com.wenking.samoyedmusic.feature.video.download.LiteVideoDownloadRepository
 import com.wenking.samoyedmusic.feature.video.download.backendVideoDownloadSourceRepository
@@ -68,7 +68,7 @@ internal object ProductionVideoDownloadGraph {
         val standardDownloadSources = StandardMvAuthorizedSourceRepository(
             privileges = StandardMvPrivilegeClient(ProductionAuthRuntime.production(application)),
             behavior = StandardMvBehavior.DOWNLOAD,
-            delegate = defaultVideoSourceRepository(),
+            delegate = StandardMvSessionSourceRepository(ProductionAuthRuntime.production(application)),
         )
         val storageLayout = VideoDownloadStorageLayout(applicationContext.noBackupFilesDir)
         val liteDownloads = LiteVideoDownloadRepository(LiteVideoRegisteredAuthorityStore(applicationContext))

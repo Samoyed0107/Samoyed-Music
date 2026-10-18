@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvClaim
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvDecision
@@ -25,6 +26,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StandardMvDownloadProductOwnerTest {
+    @Test
+    fun failedRelationRefreshCannotRepublishOldGrantedRows() = runBlocking {
+        var failRelation = false
+        val gateway = QueueGateway(StandardMvDecision.GRANTED)
+        val successful = relationRepository(listOf(rendition(StandardMvProductRole.SD, "a".repeat(32))))
+        val owner = VideoDownloadProductOwner(
+            relationRepository = VideoRelationRepository { songs ->
+                if (failRelation) RemoteDataResult.Failure(RemoteDataError.Network) else successful.loadRelations(songs)
+            },
+            runtime = FakeRuntime(), requestScope = this, pollingIntervalMillis = null,
+            standardPrivileges = gateway,
+        )
+        owner.open(VIDEO, SONG).join()
+        assertTrue(owner.state.options.first().enabled)
+        failRelation = true
+        owner.download().join()
+        assertEquals(VideoDownloadProductPhase.Error, owner.state.phase)
+        assertTrue(owner.state.options.none { it.enabled })
+        assertEquals(1, gateway.claims.size)
+    }
+
+    @Test
+    fun transientStandardAuthorityCanBeRetriedWithoutRecreatingOwner() = runBlocking {
+        val gateway = QueueGateway(StandardMvDecision.TRANSPORT_ERROR, StandardMvDecision.GRANTED)
+        val owner = owner(gateway, FakeRuntime(), listOf(rendition(StandardMvProductRole.SD, "a".repeat(32))))
+        owner.open(VIDEO, SONG).join()
+        assertFalse(owner.state.options.first().enabled)
+        assertTrue(owner.canRetryOptions)
+        owner.refresh().join()
+        assertTrue(owner.state.options.first().enabled)
+        assertEquals(2, gateway.claims.size)
+    }
+
     @Test
     fun laterSessionReplacementInvalidatesEarlierChooserGrant() = runBlocking {
         val gateway = QueueGateway(StandardMvDecision.GRANTED, StandardMvDecision.STALE_SESSION).apply {
@@ -77,7 +111,7 @@ class StandardMvDownloadProductOwnerTest {
 
     @Test
     fun selectionRechecksDownloadAuthorityAndRefusesStaleGrant() = runBlocking {
-        val gateway = QueueGateway(StandardMvDecision.GRANTED, StandardMvDecision.DENIED)
+        val gateway = QueueGateway(StandardMvDecision.GRANTED, StandardMvDecision.GRANTED, StandardMvDecision.DENIED)
         val runtime = FakeRuntime()
         val owner = owner(gateway, runtime, listOf(rendition(StandardMvProductRole.SD, "a".repeat(32))))
 
@@ -88,8 +122,8 @@ class StandardMvDownloadProductOwnerTest {
 
         owner.selectRendition(standard).join()
 
-        assertEquals(2, gateway.claims.size)
-        assertEquals(listOf(StandardMvBehavior.DOWNLOAD, StandardMvBehavior.DOWNLOAD), gateway.claims.map { it.behavior })
+        assertEquals(3, gateway.claims.size)
+        assertTrue(gateway.claims.all { it.behavior == StandardMvBehavior.DOWNLOAD })
         assertEquals(0, runtime.admitCalls)
         assertEquals(0, runtime.scheduleCalls)
         assertFalse(owner.state.options.first().enabled)
@@ -98,7 +132,7 @@ class StandardMvDownloadProductOwnerTest {
 
     @Test
     fun successfulSelectionRecheckAdmitsExactRoleAndSchedulesSharedRuntime() = runBlocking {
-        val gateway = QueueGateway(StandardMvDecision.GRANTED, StandardMvDecision.GRANTED)
+        val gateway = QueueGateway(StandardMvDecision.GRANTED, StandardMvDecision.GRANTED, StandardMvDecision.GRANTED)
         val runtime = FakeRuntime()
         val sd = rendition(StandardMvProductRole.SD, "a".repeat(32))
         val owner = owner(gateway, runtime, listOf(sd))
@@ -107,8 +141,8 @@ class StandardMvDownloadProductOwnerTest {
         owner.download().join()
         owner.selectRendition(owner.state.options.first()).join()
 
-        assertEquals(2, gateway.claims.size)
-        assertEquals(listOf(2, 2), gateway.claims.map { it.level })
+        assertEquals(3, gateway.claims.size)
+        assertEquals(listOf(2, 2, 2), gateway.claims.map { it.level })
         assertEquals(1, runtime.admitCalls)
         assertEquals(1, runtime.scheduleCalls)
         assertEquals("a".repeat(32), runtime.admitted.single().providerHash)

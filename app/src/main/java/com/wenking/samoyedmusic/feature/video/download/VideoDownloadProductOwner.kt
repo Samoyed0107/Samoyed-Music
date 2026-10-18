@@ -127,8 +127,12 @@ class VideoDownloadProductOwner internal constructor(
         private set
 
     val canRetryOptions: Boolean
-        get() = backend == KugouBackend.LITE && state.phase == VideoDownloadProductPhase.Error &&
-            state.operationId == null
+        get() = state.operationId == null && (
+            ((backend == KugouBackend.LITE || standardPrivileges != null) &&
+                state.phase == VideoDownloadProductPhase.Error) ||
+                (standardPrivileges != null && state.options.none { it.enabled } &&
+                    state.options.any { it.disabledReason == "下载授权状态暂未验证" })
+            )
 
     fun open(video: Video, relationSongRef: RemoteCatalogRef?): Job = scope.launch {
         commandMutex.withLock {
@@ -147,13 +151,20 @@ class VideoDownloadProductOwner internal constructor(
     }
 
     fun refresh(): Job = scope.launch {
-        commandMutex.withLock { refreshInternal(loadOptionsWhenIdle = true) }
+        commandMutex.withLock {
+            if (standardPrivileges != null && trackedOperationId == null) optionsLoaded = false
+            refreshInternal(loadOptionsWhenIdle = true)
+        }
     }
 
     fun download(onInitialScheduleAccepted: () -> Unit = {}): Job = scope.launch {
         commandMutex.withLock {
             val video = currentVideo ?: return@withLock
             if (trackedOperationId != null || state.phase == VideoDownloadProductPhase.Ambiguous) return@withLock
+            if (standardPrivileges != null) {
+                loadExactOptions(video.remoteRef)
+                if (state.phase == VideoDownloadProductPhase.Error) return@withLock
+            }
             when (state.options.size) {
                 0 -> state = state.copy(phase = VideoDownloadProductPhase.Unavailable)
                 1 -> if (state.options.single().enabled) {
@@ -343,10 +354,15 @@ class VideoDownloadProductOwner internal constructor(
                 )
                 if (authority.decision != StandardMvDecision.GRANTED || !privileges.isCurrent(authority)) {
                     val reason = authority.downloadDisabledReason()
+                    val staleBatch = !privileges.isCurrent(authority) ||
+                        authority.decision == StandardMvDecision.AUTH_REQUIRED ||
+                        authority.decision == StandardMvDecision.STALE_SESSION
                     state = state.copy(
                         phase = VideoDownloadProductPhase.ChoosingRendition,
                         options = state.options.map { current ->
-                            if (current == option) current.copy(enabled = false, disabledReason = reason) else current
+                            if (current == option || (staleBatch && current.rendition.providerHash != null))
+                                current.copy(enabled = false, disabledReason = if (staleBatch) "下载授权状态暂未验证" else reason)
+                            else current
                         },
                         detail = reason,
                     )
@@ -579,6 +595,7 @@ class VideoDownloadProductOwner internal constructor(
             state = state.copy(
                 videoRef = videoRef,
                 phase = VideoDownloadProductPhase.Error,
+                options = emptyList(),
                 operationId = null,
                 progress = null,
                 detail = "无法获取视频下载选项。",
@@ -593,6 +610,7 @@ class VideoDownloadProductOwner internal constructor(
                 state = state.copy(
                     videoRef = videoRef,
                     phase = VideoDownloadProductPhase.Error,
+                    options = emptyList(),
                     operationId = null,
                     progress = null,
                     detail = "无法获取视频下载选项。",

@@ -11,12 +11,117 @@ import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvClaim
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvDecision
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeGateway
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeResult
+import com.wenking.samoyedmusic.core.transfer.ByteRangeTransferTransport
+import com.wenking.samoyedmusic.core.transfer.ByteRangeTransferResponse
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadTransferRuntime
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadTransferEngine
+import com.wenking.samoyedmusic.feature.video.download.VideoDownloadResolvedDescriptorResult
+import com.wenking.samoyedmusic.feature.video.download.backendVideoDownloadSourceRepository
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StandardMvProductContractTest {
+    @Test
+    fun oldDescriptorCannotBeReauthorizedByNewerSessionResolution() = runBlocking {
+        val gateway = FakePrivilegeGateway(StandardMvDecision.GRANTED)
+        var opens = 0
+        val requested = rendition(StandardMvProductRole.SD, "a".repeat(32)).copy(filesize = 8L)
+        val authorized = StandardMvAuthorizedSourceRepository(gateway, StandardMvBehavior.DOWNLOAD,
+            VideoSourceRepository {
+                VideoSourceResolutionResult.Success(ResolvedVideoSource(it.videoRef, it,
+                    "https://example.invalid/one.mp4", emptyList(), 8L, "mp4"))
+            })
+        val transfer = VideoDownloadTransferRuntime(authorized, VideoDownloadTransferEngine(ByteRangeTransferTransport { _, _ ->
+            opens++
+            ByteRangeTransferResponse(200, ByteArrayInputStream("abcdefgh".toByteArray()), 8L, null)
+        }))
+        val oldDescriptor = (transfer.resolveDescriptor(requested) as VideoDownloadResolvedDescriptorResult.Success).source
+        gateway.generation++
+        assertTrue(transfer.resolveDescriptor(requested) is VideoDownloadResolvedDescriptorResult.Success)
+        val file = Files.createTempDirectory("r17-old-generation").resolve("partial.mp4").toFile()
+        try {
+            transfer.transferResolved(oldDescriptor, file)
+            assertEquals(0, opens)
+        } finally { file.delete(); file.parentFile.delete() }
+    }
+
+    @Test
+    fun expiredAuthorityCannotOpenCdnAfterDescriptorResolution() = runBlocking {
+        val gateway = FakePrivilegeGateway(StandardMvDecision.GRANTED)
+        var opens = 0
+        val requested = rendition(StandardMvProductRole.SD, "a".repeat(32)).copy(filesize = 8L)
+        val authorized = StandardMvAuthorizedSourceRepository(gateway, StandardMvBehavior.DOWNLOAD,
+            VideoSourceRepository {
+                VideoSourceResolutionResult.Success(ResolvedVideoSource(it.videoRef, it,
+                    "https://example.invalid/one.mp4", emptyList(), 8L, "mp4"))
+            })
+        val transfer = VideoDownloadTransferRuntime(
+            backendVideoDownloadSourceRepository(authorized, VideoSourceRepository { error("Lite must not run") }),
+            VideoDownloadTransferEngine(object : ByteRangeTransferTransport {
+                override fun open(url: String, startByte: Long): ByteRangeTransferResponse {
+                    opens++
+                    return ByteRangeTransferResponse(200, ByteArrayInputStream("abcdefgh".toByteArray()), 8L, null)
+                }
+            }),
+        )
+        val descriptor = (transfer.resolveDescriptor(requested) as VideoDownloadResolvedDescriptorResult.Success).source
+        gateway.current = false
+        val file = Files.createTempDirectory("r17-expired-source").resolve("partial.mp4").toFile()
+        try {
+            transfer.transferResolved(descriptor, file)
+            assertEquals(0, opens)
+        } finally { file.delete(); file.parentFile.delete() }
+    }
+
+    @Test
+    fun expiredAuthorityCannotOpenBackupCandidate() = runBlocking {
+        val gateway = FakePrivilegeGateway(StandardMvDecision.GRANTED)
+        var opens = 0
+        val requested = rendition(StandardMvProductRole.SD, "a".repeat(32)).copy(filesize = 8L)
+        val authorized = StandardMvAuthorizedSourceRepository(gateway, StandardMvBehavior.DOWNLOAD,
+            VideoSourceRepository {
+                VideoSourceResolutionResult.Success(ResolvedVideoSource(it.videoRef, it,
+                    "https://example.invalid/one.mp4", listOf("https://example.invalid/two.mp4"), 8L, "mp4"))
+            })
+        val transfer = VideoDownloadTransferRuntime(authorized, VideoDownloadTransferEngine(object : ByteRangeTransferTransport {
+            override fun open(url: String, startByte: Long): ByteRangeTransferResponse {
+                opens++
+                gateway.current = false
+                throw IOException("synthetic primary failure and session replacement")
+            }
+        }))
+        val file = Files.createTempDirectory("r17-expired-backup").resolve("partial.mp4").toFile()
+        try {
+            transfer.execute(requested, file)
+            assertEquals(1, opens)
+        } finally { file.delete(); file.parentFile.delete() }
+    }
+
+    @Test
+    fun returnedSourceCannotSubstituteRoleBackendOrCodecWithTheSameHash() = runBlocking {
+        val requested = rendition(StandardMvProductRole.SD, "a".repeat(32))
+        for (wrong in listOf(
+            requested.copy(providerTier = "fhd"),
+            requested.copy(backend = KugouBackend.LITE),
+            requested.copy(codecFamily = "HEVC_H265"),
+        )) {
+            val repository = StandardMvAuthorizedSourceRepository(
+                FakePrivilegeGateway(StandardMvDecision.GRANTED), StandardMvBehavior.PLAY,
+                VideoSourceRepository {
+                    VideoSourceResolutionResult.Success(ResolvedVideoSource(
+                        wrong.videoRef, wrong, "https://example.invalid/wrong.mp4", emptyList(), 123L, "mp4",
+                    ))
+                },
+            )
+            assertTrue(repository.resolve(requested) is VideoSourceResolutionResult.Failure)
+        }
+    }
+
     @Test
     fun fourProductRowsBindExactStandardNativeRoles() {
         assertEquals(
@@ -167,10 +272,11 @@ class StandardMvProductContractTest {
 
     private class FakePrivilegeGateway(
         private val decision: StandardMvDecision,
-        private val current: Boolean = true,
+        var current: Boolean = true,
     ) : StandardMvPrivilegeGateway {
         val claims = mutableListOf<StandardMvClaim>()
         var currentChecks = 0
+        var generation = 7L
 
         override suspend fun check(
             videoId: String,
@@ -178,14 +284,14 @@ class StandardMvProductContractTest {
             hash: String,
             behavior: StandardMvBehavior,
         ): StandardMvPrivilegeResult {
-            val claim = StandardMvClaim(videoId, level, hash, behavior, sessionGeneration = 7L)
+            val claim = StandardMvClaim(videoId, level, hash, behavior, sessionGeneration = generation)
             claims += claim
             return StandardMvPrivilegeResult(decision, claim)
         }
 
         override fun isCurrent(result: StandardMvPrivilegeResult): Boolean {
             currentChecks += 1
-            return current && result.claim.sessionGeneration == 7L
+            return current && result.claim.sessionGeneration == generation
         }
     }
 

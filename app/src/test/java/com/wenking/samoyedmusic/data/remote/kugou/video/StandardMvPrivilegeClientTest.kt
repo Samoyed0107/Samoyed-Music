@@ -5,10 +5,59 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
+import com.wenking.samoyedmusic.feature.video.StandardMvSessionSourceRepository
+import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
+import com.wenking.samoyedmusic.core.model.*
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
 
 class StandardMvPrivilegeClientTest {
     private val hash = "0123456789abcdef0123456789abcdef"
     private val grant = """{"status":1,"error_code":0,"data":[{"id":123,"hash":"0123456789abcdef0123456789abcdef","level":2,"status":1,"privilege":0,"pay_type":0,"fail_process":0,"sale_mode":0}]}"""
+
+    @Test fun sourceUsesValidatedSessionContextRatherThanAnonymousContext() = runTest {
+        val runtime = runtime(this) { AuthenticatedResponse(200, grant) }
+        advanceUntilIdle()
+        var captured: okhttp3.Request? = null
+        val source = StandardMvSessionSourceRepository(runtime) {
+            captured = it
+            RemoteDataResult.Success(KugouHttpResponse(200, sourceBody()))
+        }
+        assertTrue(source.resolve(sourceRendition()) is VideoSourceResolutionResult.Success)
+        assertEquals("42", captured!!.url.queryParameter("userid"))
+        assertEquals("mid", captured!!.url.queryParameter("mid"))
+        assertEquals("uuid", captured!!.url.queryParameter("uuid"))
+        assertEquals("dfid", captured!!.url.queryParameter("dfid"))
+        assertNull(captured!!.header("Authorization"))
+    }
+
+    @Test fun loggedOutSourceDoesNotDispatch() = runTest {
+        val runtime = runtime(this) { AuthenticatedResponse(200, grant) }
+        advanceUntilIdle(); runtime.logout()
+        var calls = 0
+        val source = StandardMvSessionSourceRepository(runtime) {
+            calls++
+            RemoteDataResult.Success(KugouHttpResponse(200, sourceBody()))
+        }
+        assertTrue(source.resolve(sourceRendition()) is VideoSourceResolutionResult.Failure)
+        assertEquals(0, calls)
+    }
+
+    @Test fun generationReplacementDuringSourceResponseRejectsSource() = runTest {
+        val runtime = runtime(this) { AuthenticatedResponse(200, grant) }
+        advanceUntilIdle()
+        val source = StandardMvSessionSourceRepository(runtime) {
+            runtime.generationAuthority.advance()
+            RemoteDataResult.Success(KugouHttpResponse(200, sourceBody()))
+        }
+        assertTrue(source.resolve(sourceRendition()) is VideoSourceResolutionResult.Failure)
+    }
+
+    private fun sourceBody() = """{"status":1,"data":{"$hash":{"downurl":"https://example.invalid/video.mp4","filesize":"8"}}}"""
+    private fun sourceRendition() = VideoRendition(
+        RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "123"),
+        RemoteCatalogProvider.Kugou, "AVC_H264", "sd", providerHash = hash, containerFamily = "mp4",
+    )
 
     @Test fun realRuntimeOwnsIndependentPlayAndDownloadRequests() = runTest {
         val requests = mutableListOf<AuthenticatedRequest>()

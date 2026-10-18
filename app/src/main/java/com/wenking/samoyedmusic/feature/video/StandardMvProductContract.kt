@@ -7,7 +7,9 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvDecision
 import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeGateway
+import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeResult
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /** Standard-native four-row product contract. Native role names are not Lite permission levels. */
 internal enum class StandardMvProductRole(
@@ -92,15 +94,37 @@ internal class StandardMvAuthorizedSourceRepository(
     private val behavior: StandardMvBehavior,
     private val delegate: VideoSourceRepository,
 ) : VideoSourceRepository {
+    private val resolvedAuthorities = ConcurrentHashMap<String, StandardMvPrivilegeResult>()
+
+    internal val authorizedBehavior: StandardMvBehavior get() = behavior
+
+    internal suspend fun checkAuthority(rendition: VideoRendition): StandardMvPrivilegeResult? {
+        val role = standardMvRoleFor(rendition) ?: return null
+        val hash = normalizedStandardMvHash(rendition) ?: return null
+        return privileges.check(rendition.videoRef.nativeId, role.level, hash, behavior)
+    }
+
+    internal fun isCurrentAuthority(result: StandardMvPrivilegeResult): Boolean =
+        privileges.isCurrent(result)
+
+    internal fun revalidateCurrentAuthority(rendition: VideoRendition): Boolean {
+        val hash = normalizedStandardMvHash(rendition) ?: return false
+        val authority = resolvedAuthorities[authorityKey(rendition, hash)] ?: return false
+        return privileges.isCurrent(authority)
+    }
+
+    override fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean =
+        revalidateCurrentAuthority(rendition)
+
     override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult {
         val role = standardMvRoleFor(rendition)
             ?: return VideoSourceResolutionResult.Failure(VideoSourceResolutionFailure.InvalidResponse)
-        val hash = rendition.providerHash?.trim()?.lowercase(Locale.ROOT)
-            ?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
+        val hash = normalizedStandardMvHash(rendition)
             ?: return VideoSourceResolutionResult.Failure(VideoSourceResolutionFailure.InvalidResponse)
         val videoId = rendition.videoRef.nativeId
         val authority = privileges.check(videoId, role.level, hash, behavior)
         if (authority.decision != StandardMvDecision.GRANTED) {
+            resolvedAuthorities.remove(authorityKey(rendition, hash))
             return VideoSourceResolutionResult.Failure(authority.toSourceFailure())
         }
         if (!privileges.isCurrent(authority)) {
@@ -119,13 +143,30 @@ internal class StandardMvAuthorizedSourceRepository(
         if (resolved is VideoSourceResolutionResult.Success) {
             val source = resolved.source
             val sourceHash = source.rendition.providerHash?.trim()?.lowercase(Locale.ROOT)
-            if (source.videoRef != canonical.videoRef || sourceHash != hash) {
+            if (source.videoRef != canonical.videoRef || sourceHash != hash ||
+                source.rendition.backend != canonical.backend ||
+                source.rendition.providerFamily != canonical.providerFamily ||
+                source.rendition.codecFamily != canonical.codecFamily ||
+                standardMvRoleFor(source.rendition) != role
+            ) {
                 return VideoSourceResolutionResult.Failure(VideoSourceResolutionFailure.InvalidResponse)
             }
+            resolvedAuthorities[authorityKey(canonical, hash)] = authority
+            val delegateAuthority = source.isCurrentAuthority
+            return VideoSourceResolutionResult.Success(source.copy(
+                isCurrentAuthority = { privileges.isCurrent(authority) && delegateAuthority() },
+            ))
         }
         return resolved
     }
+
+    private fun authorityKey(rendition: VideoRendition, hash: String): String =
+        "${behavior.wireValue}:${rendition.videoRef.canonicalId()}:${standardMvRoleFor(rendition)?.level}:$hash"
 }
+
+private fun normalizedStandardMvHash(rendition: VideoRendition): String? =
+    rendition.providerHash?.trim()?.lowercase(Locale.ROOT)
+        ?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
 
 private fun com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeResult.toSourceFailure():
     VideoSourceResolutionFailure = when (decision) {

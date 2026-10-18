@@ -294,9 +294,16 @@ internal class LiteVideoDownloadRepository(
 internal fun backendVideoDownloadSourceRepository(
     standard: VideoSourceRepository,
     lite: VideoSourceRepository,
-): VideoSourceRepository = VideoSourceRepository { rendition ->
-    when (rendition.backend) {
-        KugouBackend.STANDARD -> standard.resolve(rendition)
-        KugouBackend.LITE -> lite.resolve(rendition)
-    }
+): VideoSourceRepository = object : VideoSourceRepository {
+    override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult =
+        when (rendition.backend) {
+            KugouBackend.STANDARD -> standard.resolve(rendition)
+            KugouBackend.LITE -> lite.resolve(rendition)
+        }
+
+    override fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean =
+        when (rendition.backend) {
+            KugouBackend.STANDARD -> standard.isCurrentSourceAuthority(rendition)
+            KugouBackend.LITE -> lite.isCurrentSourceAuthority(rendition)
+        }
 }
