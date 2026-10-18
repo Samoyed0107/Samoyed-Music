@@ -117,6 +117,7 @@ class VideoDownloadProductOwner internal constructor(
     private var currentVideo: Video? = null
     private var currentRelationSongRef: RemoteCatalogRef? = null
     private var trackedOperationId: VideoDownloadOperationId? = null
+    private var completedStandardRenditions: Set<VideoDownloadRenditionIdentity> = emptySet()
     private var optionsLoaded = false
     private var startRejection: VideoDownloadScheduleResult.Rejected? = null
     private var resumeRejection: VideoDownloadScheduleResult.Rejected? = null
@@ -138,6 +139,7 @@ class VideoDownloadProductOwner internal constructor(
         commandMutex.withLock {
             if (currentVideo?.remoteRef != video.remoteRef) {
                 trackedOperationId = null
+                completedStandardRenditions = emptySet()
                 optionsLoaded = false
                 startRejection = null
                 resumeRejection = null
@@ -461,9 +463,31 @@ class VideoDownloadProductOwner internal constructor(
             stopPolling()
             return
         }
+        if (standardPrivileges != null) {
+            val completedByRendition = completed.groupBy { it.identity.rendition }
+            val duplicateCompletedRendition = completedByRendition.values.any { it.size > 1 }
+            val overlapsActiveRendition = active.any { it.identity.rendition in completedByRendition }
+            if (duplicateCompletedRendition || overlapsActiveRendition) {
+                completedStandardRenditions = emptySet()
+                trackedOperationId = null
+                clearOperationTransientState()
+                state = state.copy(
+                    videoRef = videoRef,
+                    phase = VideoDownloadProductPhase.Ambiguous,
+                    operationId = null,
+                    progress = null,
+                    detail = "发现同一清晰度的重复下载操作，已停止自动选择。",
+                    schedulingRejection = null,
+                    diagnostic = null,
+                )
+                stopPolling()
+                return
+            }
+            completedStandardRenditions = completedByRendition.keys
+        }
         val candidateOperationIds = buildSet {
             active.forEach { add(it.operationId) }
-            completed.forEach { add(it.operationId) }
+            if (standardPrivileges == null) completed.forEach { add(it.operationId) }
         }
 
         if (candidateOperationIds.size > 1) {
@@ -527,9 +551,11 @@ class VideoDownloadProductOwner internal constructor(
         clearOperationTransientState()
         stopPolling()
         if (loadOptionsWhenIdle && !optionsLoaded) loadExactOptions(videoRef) else {
+            val idleOptions = markCompletedStandardOptions(state.options)
             state = state.copy(
                 videoRef = videoRef,
-                phase = idlePhaseForOptions(state.options),
+                phase = idlePhaseForOptions(idleOptions),
+                options = idleOptions,
                 operationId = null,
                 progress = null,
                 detail = null,
@@ -682,6 +708,7 @@ class VideoDownloadProductOwner internal constructor(
                         } else option
                     }
                 }
+                options = markCompletedStandardOptions(options)
                 optionsLoaded = true
                 state = state.copy(
                     videoRef = videoRef,
@@ -693,6 +720,19 @@ class VideoDownloadProductOwner internal constructor(
                     schedulingRejection = null,
                     diagnostic = null,
                 )
+            }
+        }
+    }
+
+    private fun markCompletedStandardOptions(
+        options: List<ExactRenditionOption>,
+    ): List<ExactRenditionOption> {
+        if (standardPrivileges == null || completedStandardRenditions.isEmpty()) return options
+        return options.map { option ->
+            if (VideoDownloadRenditionIdentity.from(option.rendition) in completedStandardRenditions) {
+                option.copy(enabled = false, disabledReason = "已下载")
+            } else {
+                option
             }
         }
     }

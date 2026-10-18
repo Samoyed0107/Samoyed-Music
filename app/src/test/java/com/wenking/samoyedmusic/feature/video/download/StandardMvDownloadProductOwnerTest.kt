@@ -148,6 +148,99 @@ class StandardMvDownloadProductOwnerTest {
         assertEquals("a".repeat(32), runtime.admitted.single().providerHash)
     }
 
+    @Test
+    fun completedSdRemainsDownloadedWhileHdCanStillBeChosenAndScheduled() = runBlocking {
+        val sd = rendition(StandardMvProductRole.SD, "a".repeat(32))
+        val hd = rendition(StandardMvProductRole.HD, "b".repeat(32))
+        val runtime = FakeRuntime()
+        val completedSd = completedDownload(sd, OPERATION_2)
+        runtime.state = VideoDownloadPersistentState(
+            completedById = mapOf(completedSd.managedVideoDownloadId to completedSd),
+        )
+        val gateway = QueueGateway(
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+        )
+        val owner = owner(gateway, runtime, listOf(sd, hd))
+
+        owner.open(VIDEO, SONG).join()
+        owner.download().join()
+
+        assertEquals(VideoDownloadProductPhase.ChoosingRendition, owner.state.phase)
+        val sdOption = owner.state.options.single { it.label == "标清" }
+        val hdOption = owner.state.options.single { it.label == "高清" }
+        assertFalse(sdOption.enabled)
+        assertEquals("已下载", sdOption.disabledReason)
+        assertTrue(hdOption.enabled)
+
+        owner.selectRendition(hdOption).join()
+
+        assertEquals(1, runtime.admitCalls)
+        assertEquals(1, runtime.scheduleCalls)
+        assertEquals("b".repeat(32), runtime.admitted.single().providerHash)
+        assertEquals(1, runtime.state.completedById.size)
+    }
+
+    @Test
+    fun multipleCompletedStandardRenditionsCoexistWithoutBlockingRemainingTier() = runBlocking {
+        val sd = rendition(StandardMvProductRole.SD, "a".repeat(32))
+        val hd = rendition(StandardMvProductRole.HD, "b".repeat(32))
+        val sq = rendition(StandardMvProductRole.SQ, "c".repeat(32))
+        val completedSd = completedDownload(sd, OPERATION_2)
+        val completedHd = completedDownload(hd, OPERATION_3)
+        val runtime = FakeRuntime().apply {
+            state = VideoDownloadPersistentState(
+                completedById = listOf(completedSd, completedHd).associateBy { it.managedVideoDownloadId },
+            )
+        }
+        val gateway = QueueGateway(
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+            StandardMvDecision.GRANTED,
+        )
+        val owner = owner(gateway, runtime, listOf(sd, hd, sq))
+
+        owner.open(VIDEO, SONG).join()
+        owner.download().join()
+
+        assertEquals(VideoDownloadProductPhase.ChoosingRendition, owner.state.phase)
+        assertEquals(
+            listOf(false, false, true, false),
+            owner.state.options.map { it.enabled },
+        )
+        assertEquals("已下载", owner.state.options.single { it.label == "标清" }.disabledReason)
+        assertEquals("已下载", owner.state.options.single { it.label == "高清" }.disabledReason)
+        assertTrue(owner.state.options.single { it.label == "超清" }.enabled)
+        assertEquals(2, runtime.state.completedById.size)
+    }
+
+    @Test
+    fun duplicateCompletedExactRenditionRemainsFailClosed() = runBlocking {
+        val sd = rendition(StandardMvProductRole.SD, "a".repeat(32))
+        val completedA = completedDownload(sd, OPERATION_2, requireNotNull(sd.filesize))
+        val completedB = completedDownload(sd, OPERATION_3, requireNotNull(sd.filesize) + 1L)
+        val runtime = FakeRuntime().apply {
+            state = VideoDownloadPersistentState(
+                completedById = listOf(completedA, completedB).associateBy { it.managedVideoDownloadId },
+            )
+        }
+        val gateway = QueueGateway(StandardMvDecision.GRANTED)
+        val owner = owner(gateway, runtime, listOf(sd))
+
+        owner.open(VIDEO, SONG).join()
+
+        assertEquals(VideoDownloadProductPhase.Ambiguous, owner.state.phase)
+        assertTrue(owner.state.detail.orEmpty().contains("重复下载操作"))
+        assertTrue(gateway.claims.isEmpty())
+        assertEquals(0, runtime.admitCalls)
+    }
+
     private fun owner(
         gateway: QueueGateway,
         runtime: FakeRuntime,
@@ -209,6 +302,9 @@ class StandardMvDownloadProductOwnerTest {
             state.activeAttemptsById.values.firstOrNull { it.operationId == operationId }?.let {
                 return VideoDownloadOperationSnapshot.Active(it)
             }
+            state.completedById.values.firstOrNull { it.operationId == operationId }?.let {
+                return VideoDownloadOperationSnapshot.Completed(it)
+            }
             return VideoDownloadOperationSnapshot.Missing
         }
 
@@ -229,7 +325,7 @@ class StandardMvDownloadProductOwnerTest {
                 phase = VideoDownloadAttemptPhase.Ready,
                 updatedAtEpochMillis = nowEpochMillis,
             )
-            state = VideoDownloadPersistentState(activeAttemptsById = mapOf(identity.managedVideoDownloadId to attempt))
+            state = state.copy(activeAttemptsById = mapOf(identity.managedVideoDownloadId to attempt))
             return attempt
         }
 
@@ -274,10 +370,33 @@ class StandardMvDownloadProductOwnerTest {
         backend = KugouBackend.STANDARD,
     )
 
+    private fun completedDownload(
+        rendition: VideoRendition,
+        operationId: VideoDownloadOperationId,
+        expectedTotalBytes: Long = requireNotNull(rendition.filesize),
+    ): CompletedVideoDownload {
+        val identity = VideoDownloadIdentity.from(rendition, expectedTotalBytes)
+        return CompletedVideoDownload(
+            operationId = operationId,
+            managedVideoDownloadId = identity.managedVideoDownloadId,
+            identity = identity,
+            presentation = VideoDownloadPresentation(VIDEO.title, VIDEO.durationMs),
+            asset = VideoPublishedAsset(
+                volumeName = "external_primary",
+                mediaStoreId = 1L,
+                contentUri = "content://video/${operationId.value}",
+                byteSize = expectedTotalBytes,
+            ),
+            completedAtEpochMillis = 100L,
+        )
+    }
+
     private companion object {
         val VIDEO_REF = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "17737761")
         val SONG = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "951234")
         val VIDEO = Video(VIDEO_REF, "Target MV", 120_000L)
         val OPERATION = VideoDownloadOperationId("vdo_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        val OPERATION_2 = VideoDownloadOperationId("vdo_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        val OPERATION_3 = VideoDownloadOperationId("vdo_cccccccccccccccccccccccccccccccc")
     }
 }
