@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTracker
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
+import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
 import com.wenking.samoyedmusic.feature.download.DownloadSourceDescriptor
@@ -23,6 +24,8 @@ import com.wenking.samoyedmusic.feature.download.DownloadSourceRepository
 import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
 import java.net.URI
 import java.net.URISyntaxException
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 
 internal class KugouDownloadSourceRepository(
     context: KugouAnonymousContext = KugouAnonymousContext(),
@@ -36,8 +39,10 @@ internal class KugouDownloadSourceRepository(
         requestFactory = KugouDownloadSourceRequestFactory(context),
     ),
     private val authenticatedSourceDataSource: KugouAuthenticatedDownloadSourceDataSource? = null,
+    private val standardPrivilegeAuthority: StandardDownloadPrivilegeAuthority? = null,
 ) : DownloadSourceRepository {
     override suspend fun resolve(request: DownloadRequestIdentity): DownloadSourceResult {
+        coroutineContext.ensureActive()
         if (request.nativeAlbum == null && (request.songRef?.provider != RemoteCatalogProvider.Kugou ||
             request.songRef.entityKind != RemoteCatalogEntityKind.Song)
         ) {
@@ -49,11 +54,27 @@ internal class KugouDownloadSourceRepository(
         val contentKey = request.providerContentKey.trim().lowercase()
         val isLiteRequest =
             request.backendProvenance == KugouBackendProvenance.Known(KugouBackend.LITE)
-        val privilege = when (val result = privilegeDataSource.fetch(contentKey)) {
+        val accountAuthority = standardPrivilegeAuthority
+        val accountSnapshot = if (!isLiteRequest) {
+            if (request.backendProvenance != KugouBackendProvenance.Known(KugouBackend.STANDARD) || accountAuthority == null) {
+                return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired))
+            }
+            when (val result = accountAuthority.fetch(DownloadCapabilityQuery(request.songRef, contentKey))) {
+                is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
+                is RemoteDataResult.Success -> result.value
+            }
+        } else null
+        fun authorityCurrent(): Boolean = accountSnapshot == null || accountAuthority?.isCurrent(accountSnapshot) == true
+        fun stale() = DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired))
+        if (!authorityCurrent()) return stale()
+        val privilege = accountSnapshot?.evidence ?: when (val result = privilegeDataSource.fetch(contentKey)) {
             is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
             is RemoteDataResult.Success -> result.value
         }
         val requestedCapability = privilege.capabilities[request.requestedQuality]
+        if (!isLiteRequest && requestedCapability == null) {
+            return DownloadSourceResult.Failure(DownloadSourceFailure.InvalidSource("Requested Download rendition is not advertised."))
+        }
         val requestedAccess = requestedCapability?.access
         if (isLiteRequest) {
             if (requestedCapability == null ||
@@ -80,6 +101,9 @@ internal class KugouDownloadSourceRepository(
             return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(requestedAccess))
         }
 
+        coroutineContext.ensureActive()
+        if (!authorityCurrent()) return stale()
+        val sourceHash = requestedCapability?.providerRenditionHash ?: contentKey
         val source = if (useAuthenticatedSource) {
             val authenticated = authenticatedSourceDataSource
                 ?: return DownloadSourceResult.Failure(
@@ -95,7 +119,7 @@ internal class KugouDownloadSourceRepository(
                 },
             )
             when (val result = authenticated.fetchWithIdentity(
-                fileHash = contentKey,
+                fileHash = sourceHash,
                 requestedQuality = request.requestedQuality,
                 identityLookup = identityLookup,
             )) {
@@ -104,11 +128,13 @@ internal class KugouDownloadSourceRepository(
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
             }
         } else {
-            when (val result = sourceDataSource.fetch(contentKey, request.requestedQuality)) {
+            when (val result = sourceDataSource.fetch(sourceHash, request.requestedQuality)) {
                 is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
                 is RemoteDataResult.Success -> result.value
             }
         }
+        coroutineContext.ensureActive()
+        if (!authorityCurrent()) return stale()
         providerFailure(source)?.let { return DownloadSourceResult.Failure(it) }
         if (source.status != 1) {
             return DownloadSourceResult.Failure(
@@ -150,6 +176,11 @@ internal class KugouDownloadSourceRepository(
             ),
         )
         val resolvedQuality = resolvedCapability.quality
+        if (!isLiteRequest && (resolvedQuality != request.requestedQuality ||
+                !renditionHash.equals(sourceHash, true) || source.isHashBackup == 1)
+        ) {
+            return DownloadSourceResult.Failure(DownloadSourceFailure.InvalidSource("Standard source changed the requested rendition."))
+        }
         if (isLiteRequest &&
             (resolvedQuality != AudioQuality.Standard || resolvedCapability.access != DownloadAccess.Free)
         ) {
@@ -174,6 +205,8 @@ internal class KugouDownloadSourceRepository(
             else -> DownloadContainerFamily.Unknown
         }
         val fallback = source.isHashBackup == 1 || resolvedQuality != request.requestedQuality
+        coroutineContext.ensureActive()
+        if (!authorityCurrent()) return stale()
         return DownloadSourceResult.Success(
             DownloadSourceDescriptor(
                 requestIdentity = request,
@@ -187,7 +220,7 @@ internal class KugouDownloadSourceRepository(
                 durationMs = source.timeLength?.takeIf { it >= 0L },
                 sourceCandidates = candidates,
                 providerFallback = fallback,
-                authorityScope = if (useAuthenticatedSource) {
+                authorityScope = if (accountSnapshot != null) {
                     DownloadSourceAuthorityScope.CurrentAccountSession
                 } else {
                     DownloadSourceAuthorityScope.PublicSource

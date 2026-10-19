@@ -853,6 +853,7 @@ fun KcpNavHost(
                             canRemoveTrack = { false },
                             showSaveAction = false,
                             isDownloadRootReady = downloadLibrary.isRootReady,
+                            downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                             onDownloadsAdmitted = downloadLibrary::admitDownloads,
                         )
                     }
@@ -1259,6 +1260,7 @@ fun KcpNavHost(
                     onAddToPlaylist = onAddToPlaylist,
                     onRemoveFromPlaylist = { trackIds -> playlistLibrary.removeFromPlaylist(detail.id, trackIds) },
                     isDownloadRootReady = downloadLibrary.isRootReady,
+                    downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                     onDownloadsAdmitted = downloadLibrary::admitDownloads,
                     isSaved = favoriteState.isPlaylistSaved(detail.id),
                     onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
@@ -1345,6 +1347,7 @@ fun KcpNavHost(
                             },
                             optimisticRemovalFeedbackEnabled = false,
                             isDownloadRootReady = downloadLibrary.isRootReady,
+                            downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                             onDownloadsAdmitted = downloadLibrary::admitDownloads,
                         )
                     } else {
@@ -1442,6 +1445,7 @@ fun KcpNavHost(
                                     }
                                 },
                                 isDownloadRootReady = downloadLibrary.isRootReady,
+                                downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                                 onDownloadsAdmitted = downloadLibrary::admitDownloads,
                             )
                         },

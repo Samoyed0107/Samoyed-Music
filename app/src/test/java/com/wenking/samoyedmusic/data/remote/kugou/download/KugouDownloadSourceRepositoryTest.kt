@@ -24,13 +24,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouDownloadSourceRepositoryTest {
+    @Test fun standardWithoutAccountAuthorityDoesNotUseAnonymousPrivilegeOrSource() = runBlocking {
+        var anonymousCalls = 0
+        val repository = KugouDownloadSourceRepository(
+            privilegeDataSource = KugouDownloadPrivilegeDataSource {
+                anonymousCalls++
+                RemoteDataResult.Success(privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)))
+            },
+            sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
+                anonymousCalls++
+                RemoteDataResult.Success(sourceEvidence())
+            },
+        )
+        assertEquals(
+            DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired)),
+            repository.resolve(request(AudioQuality.Standard)),
+        )
+        assertEquals(0, anonymousCalls)
+    }
+
     private fun nativeRequest() = DownloadRequestIdentity(null, AudioQuality.Standard, BASE_HASH,
         com.wenking.samoyedmusic.feature.download.ProviderNativeAlbumDownloadIdentity(41, 52, 63))
 
     @Test fun nativeFreeStandardUsesAnonymousHashAndRetainsNativeRequest() = runBlocking {
         var anonymousCalls = 0
         val request = nativeRequest()
-        val repository = KugouDownloadSourceRepository(
+        val repository = fixtureRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource { hash ->
                 assertEquals(BASE_HASH, hash)
                 RemoteDataResult.Success(privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)))
@@ -51,7 +70,7 @@ class KugouDownloadSourceRepositoryTest {
 
     @Test fun nativeVipAuthUnavailableAndUnresolvedNeverDispatchEitherSource() = runBlocking {
         listOf(DownloadAccess.VipRequired, DownloadAccess.AuthRequired, DownloadAccess.Unavailable(), DownloadAccess.Unresolved).forEach { access ->
-            val repository = KugouDownloadSourceRepository(
+            val repository = fixtureRepository(
                 privilegeDataSource = KugouDownloadPrivilegeDataSource {
                     RemoteDataResult.Success(privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, access)))
                 },
@@ -64,7 +83,7 @@ class KugouDownloadSourceRepositoryTest {
 
     @Test fun nativeRequiresExactStandardPrivilegeBeforeSourceAndRejectsChangedResolvedHash() = runBlocking {
         listOf(privilegeEvidence(), privilegeEvidence(capability(AudioQuality.Standard, HIGH_HASH, DownloadAccess.Free))).forEach { privilege ->
-            val repository = KugouDownloadSourceRepository(
+            val repository = fixtureRepository(
                 privilegeDataSource = KugouDownloadPrivilegeDataSource { RemoteDataResult.Success(privilege) },
                 sourceDataSource = KugouDownloadSourceDataSource { _, _ -> error("Unverified hash must not dispatch") },
             )
@@ -78,32 +97,12 @@ class KugouDownloadSourceRepositoryTest {
     }
 
     @Test
-    fun hiResRequest_canTruthfullyResolveToStandardMp3Fallback() = runBlocking {
-        val request = request(AudioQuality.HiRes)
-        val repository = repository(
-            privilege = privilegeEvidence(
-                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
-            ),
-            source = sourceEvidence(
-                hash = BASE_HASH,
-                ext = "mp3",
-                bitrate = 128_000,
-                size = 8,
-                q = "128",
-                isHashBackup = 1,
-            ),
-        )
-
-        val result = repository.resolve(request)
-        val descriptor = (result as DownloadSourceResult.Success).descriptor
-
-        assertEquals(AudioQuality.HiRes, descriptor.requestedQuality)
-        assertEquals(AudioQuality.Standard, descriptor.resolvedQuality)
-        assertEquals(BASE_HASH, descriptor.providerRenditionHash)
-        assertEquals("mp3", descriptor.extension)
-        assertEquals(DownloadContainerFamily.Mp3, descriptor.containerFamily)
-        assertTrue(descriptor.providerFallback)
-        assertNotEquals(descriptor.requestedQuality, descriptor.resolvedQuality)
+    fun absentHiResCannotResolveUsingStandardPermission() = runBlocking {
+        val result = repository(
+            privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)),
+            sourceEvidence(isHashBackup = 1),
+        ).resolve(request(AudioQuality.HiRes))
+        assertTrue((result as DownloadSourceResult.Failure).failure is DownloadSourceFailure.InvalidSource)
     }
 
     @Test
@@ -159,7 +158,7 @@ class KugouDownloadSourceRepositoryTest {
     @Test
     fun accessRestriction_isDistinctFromTransportFailure() = runBlocking {
         var sourceFetched = false
-        val restrictedRepository = KugouDownloadSourceRepository(
+        val restrictedRepository = fixtureRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource {
                 RemoteDataResult.Success(
                     privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.VipRequired)),
@@ -178,7 +177,7 @@ class KugouDownloadSourceRepositoryTest {
         )
         assertFalse(sourceFetched)
 
-        val networkRepository = KugouDownloadSourceRepository(
+        val networkRepository = fixtureRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource {
                 RemoteDataResult.Failure(RemoteDataError.Network)
             },
@@ -194,7 +193,7 @@ class KugouDownloadSourceRepositoryTest {
     fun restrictedDownload_usesAuthenticatedTrackerWhenAvailable_andFreeDownloadRemainsAnonymous() = runBlocking {
         val restrictedRequest = request(AudioQuality.HighQuality)
         var authenticatedCalls = 0
-        val restricted = KugouDownloadSourceRepository(
+        val restricted = fixtureRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource {
                 RemoteDataResult.Success(
                     privilegeEvidence(capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.VipRequired)),
@@ -220,7 +219,7 @@ class KugouDownloadSourceRepositoryTest {
         )
         assertEquals(1, authenticatedCalls)
 
-        val free = KugouDownloadSourceRepository(
+        val free = fixtureRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource {
                 RemoteDataResult.Success(
                     privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)),
@@ -234,7 +233,7 @@ class KugouDownloadSourceRepositoryTest {
 
         assertTrue(free is DownloadSourceResult.Success)
         assertEquals(
-            DownloadSourceAuthorityScope.PublicSource,
+            DownloadSourceAuthorityScope.CurrentAccountSession,
             (free as DownloadSourceResult.Success).descriptor.authorityScope,
         )
     }
@@ -256,7 +255,7 @@ class KugouDownloadSourceRepositoryTest {
                 requestedQuality: AudioQuality,
                 identityLookup: KugouAudioIdentityLookup,
             ): KugouAuthenticatedTrackerDataResult<KugouDownloadSourceEvidence> {
-                assertEquals(BASE_HASH, fileHash)
+                assertEquals(HIGH_HASH, fileHash)
                 assertEquals(AudioQuality.HighQuality, requestedQuality)
                 observedLookup = identityLookup
                 return KugouAuthenticatedTrackerDataResult.Success(
@@ -264,7 +263,7 @@ class KugouDownloadSourceRepositoryTest {
                 )
             }
         }
-        val result = KugouDownloadSourceRepository(
+        val result = fixtureRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource {
                 RemoteDataResult.Success(
                     privilegeEvidence(
@@ -293,7 +292,7 @@ class KugouDownloadSourceRepositoryTest {
             KugouAuthenticatedTrackerFailure.LoggedOut,
             KugouAuthenticatedTrackerFailure.StaleSession,
         ).forEach { authFailure ->
-            val repository = KugouDownloadSourceRepository(
+            val repository = fixtureRepository(
                 privilegeDataSource = KugouDownloadPrivilegeDataSource {
                     RemoteDataResult.Success(
                         privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.AuthRequired)),
@@ -317,7 +316,7 @@ class KugouDownloadSourceRepositoryTest {
     @Test
     fun requestedRestrictedTier_cannotInheritBaseFreeAccess() = runBlocking {
         var sourceFetched = false
-        val repository = KugouDownloadSourceRepository(
+        val repository = fixtureRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource {
                 RemoteDataResult.Success(
                     privilegeEvidence(
@@ -358,51 +357,20 @@ class KugouDownloadSourceRepositoryTest {
     }
 
     @Test
-    fun unadvertisedHiResFallback_isGatedByResolvedStandardAccess() = runBlocking {
-        val result = repository(
-            privilege = privilegeEvidence(
-                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.VipRequired),
-                capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.Free),
-            ),
-            source = sourceEvidence(
-                hash = BASE_HASH,
-                bitrate = 128_000,
-                q = "128",
-                isHashBackup = 1,
-            ),
-        ).resolve(request(AudioQuality.HiRes))
-
-        assertEquals(
-            DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired)),
-            result,
-        )
-    }
-
-    @Test
-    fun unadvertisedHiResFallback_preservesRequestedResolvedAndHashTruthWhenStandardIsFree() = runBlocking {
-        val descriptor = (repository(
-            privilege = privilegeEvidence(
-                capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free),
-                capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.VipRequired),
-            ),
-            source = sourceEvidence(
-                hash = BASE_HASH,
-                bitrate = 128_000,
-                q = "128",
-                isHashBackup = 1,
-            ),
-        ).resolve(request(AudioQuality.HiRes)) as DownloadSourceResult.Success).descriptor
-
-        assertEquals(AudioQuality.HiRes, descriptor.requestedQuality)
-        assertEquals(AudioQuality.Standard, descriptor.resolvedQuality)
-        assertEquals(BASE_HASH, descriptor.providerRenditionHash)
-        assertTrue(descriptor.providerFallback)
+    fun absentHiResNeverInheritsStandardFreeOrVipPermission() = runBlocking {
+        for (access in listOf(DownloadAccess.Free, DownloadAccess.VipRequired)) {
+            val result = repository(
+                privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, access)),
+                sourceEvidence(isHashBackup = 1),
+            ).resolve(request(AudioQuality.HiRes))
+            assertTrue((result as DownloadSourceResult.Failure).failure is DownloadSourceFailure.InvalidSource)
+        }
     }
 
     @Test
     fun providerRisk20028_mapsToRiskVerificationInsteadOfDeviceSpecificAccessRestriction() = runBlocking {
         val result = repository(
-            privilege = privilegeEvidence(),
+            privilege = privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)),
             source = sourceEvidence(
                 status = 2,
                 errcode = 20028,
@@ -417,11 +385,11 @@ class KugouDownloadSourceRepositoryTest {
     @Test
     fun otherProviderAndSourceErrors_retainTheirExistingMappings() = runBlocking {
         val providerFailure = repository(
-            privilege = privilegeEvidence(),
+            privilege = privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)),
             source = sourceEvidence(status = 2, errcode = 20006, error = "illegal key"),
         ).resolve(request(AudioQuality.Standard))
         val sourceMissing = repository(
-            privilege = privilegeEvidence(),
+            privilege = privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)),
             source = sourceEvidence(status = 2, errcode = 40002),
         ).resolve(request(AudioQuality.Standard))
 
@@ -504,7 +472,7 @@ class KugouDownloadSourceRepositoryTest {
                 q = "128",
                 isHashBackup = 1,
             ),
-        ).resolve(request(AudioQuality.HiRes))
+        ).resolve(request(AudioQuality.Standard))
 
         assertEquals(
             DownloadSourceResult.Failure(
@@ -519,7 +487,7 @@ class KugouDownloadSourceRepositoryTest {
     @Test
     fun unadvertisedAacSourceHash_failsClosedInsteadOfResolvingUnknown() = runBlocking {
         val result = repository(
-            privilege = privilegeEvidence(),
+            privilege = privilegeEvidence(capability(AudioQuality.Standard, BASE_HASH, DownloadAccess.Free)),
             source = sourceEvidence(
                 hash = HIGH_HASH,
                 ext = "aac",
@@ -527,7 +495,7 @@ class KugouDownloadSourceRepositoryTest {
                 q = "high",
                 isHashBackup = 1,
             ),
-        ).resolve(request(AudioQuality.HiRes))
+        ).resolve(request(AudioQuality.Standard))
 
         assertEquals(
             DownloadSourceResult.Failure(
@@ -664,10 +632,21 @@ class KugouDownloadSourceRepositoryTest {
                 block(fileHash, requestedQuality, identityLookup)
         }
 
+    private fun fixtureRepository(
+        privilegeDataSource: KugouDownloadPrivilegeDataSource,
+        sourceDataSource: KugouDownloadSourceDataSource,
+        authenticatedSourceDataSource: KugouAuthenticatedDownloadSourceDataSource? = null,
+    ) = KugouDownloadSourceRepository(
+        privilegeDataSource = privilegeDataSource,
+        sourceDataSource = sourceDataSource,
+        authenticatedSourceDataSource = authenticatedSourceDataSource,
+        standardPrivilegeAuthority = fixtureStandardAuthority(privilegeDataSource),
+    )
+
     private fun repository(
         privilege: KugouDownloadPrivilegeEvidence,
         source: KugouDownloadSourceEvidence,
-    ) = KugouDownloadSourceRepository(
+    ) = fixtureRepository(
         privilegeDataSource = KugouDownloadPrivilegeDataSource { RemoteDataResult.Success(privilege) },
         sourceDataSource = KugouDownloadSourceDataSource { _, _ -> RemoteDataResult.Success(source) },
     )

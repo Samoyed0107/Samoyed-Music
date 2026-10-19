@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadSourceAuthorityScope
@@ -41,7 +40,7 @@ internal fun StandardSongDownloadQualitySurface(
     isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean,
     onConfirm: (Song, AudioQuality) -> Unit,
     onDismiss: () -> Unit,
-    repository: DownloadQualityCapabilityRepository = remember { KugouDownloadQualityCapabilityRepository() },
+    repository: DownloadQualityCapabilityRepository,
 ) {
     val request = remember(song.id) {
         PlaylistDownloadRequest(PlaylistDownloadScope.Selection, listOf(song.id))
