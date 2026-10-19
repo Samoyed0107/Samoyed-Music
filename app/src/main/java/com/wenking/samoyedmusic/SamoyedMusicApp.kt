@@ -1153,6 +1153,7 @@ fun SamoyedMusicApp(
                     activeRequestedQualities = downloadLibrary.standardActiveRequestQualities(song),
                     admissionRepository = downloadLibrary,
                     vipPreparationSupported = downloadLibrary.standardVipPreparationSupported,
+                    repository = downloadLibrary.standardDownloadCapabilities,
                     authorityGeneration = downloadLibrary.standardDownloadAuthorityGeneration,
                     isAuthorityCurrent = downloadLibrary::isCurrentStandardDownloadAuthority,
                     onConfirm = { confirmedSong, quality ->

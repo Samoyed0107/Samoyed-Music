@@ -17,7 +17,9 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTracker
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouAuthenticatedDownloadSourceRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
-import com.wenking.samoyedmusic.data.remote.kugou.download.StandardVipProviderPreparationPort
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouStandardDownloadPrivilegeAuthority
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouStandardDownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
@@ -359,6 +361,8 @@ interface DownloadLibraryProjection {
 @Stable
 interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloadAdmissionRepository {
     val standardVipPreparationSupported: Boolean get() = false
+    val standardDownloadCapabilities: DownloadQualityCapabilityRepository
+        get() = DownloadQualityCapabilityRepository { DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired) }
     /** Actual available Standard renditions, not merely requested quality. */
     fun standardResolvedQualities(song: Song): Set<AudioQuality> = emptySet()
     fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> = emptySet()
@@ -397,7 +401,11 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
     private val repository = AtomicFileManagedDownloadRepository(application)
     private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
     private val productionAuthRuntime = ProductionAuthRuntime.production(application)
+    private val standardPrivilegeAuthority = KugouStandardDownloadPrivilegeAuthority(productionAuthRuntime)
+    override val standardDownloadCapabilities: DownloadQualityCapabilityRepository =
+        KugouStandardDownloadQualityCapabilityRepository(standardPrivilegeAuthority)
     private val sourceRepository = KugouDownloadSourceRepository(
+        standardPrivilegeAuthority = standardPrivilegeAuthority,
         authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceRemoteDataSource(
             KugouAuthenticatedTrackerClient(productionAuthRuntime),
         ),

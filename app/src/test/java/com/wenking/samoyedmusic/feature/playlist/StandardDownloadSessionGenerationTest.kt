@@ -288,6 +288,37 @@ class StandardDownloadSessionGenerationTest {
         )
     }
 
+    @Test
+    fun vipPreparationConfirmationExceptionIsLimitedToHigherTiers() {
+        val authority = SessionGenerationAuthority()
+        val generation = token(authority)
+        val selectedSong = song()
+        val request = PlaylistDownloadRequest(PlaylistDownloadScope.Selection, listOf(selectedSong.id))
+
+        fun confirmation(quality: AudioQuality): Pair<List<Song>, AudioQuality>? {
+            val options = listOf(option(quality, DownloadAccess.VipRequired, enabled = true))
+            val batch = StandardDownloadAdmissionBatch(
+                generation,
+                mapOf(quality to StandardDownloadQualityAdmission.Unresolved),
+            )
+            return standardDownloadConfirmation(
+                request = request,
+                state = PlaylistDownloadQualityState.Content(request, listOf(selectedSong), options),
+                chosenQuality = quality,
+                tracks = listOf(selectedSong),
+                admissionBatch = batch,
+                currentAuthorityGeneration = generation,
+                isAuthorityCurrent = isCurrent(authority),
+                vipPreparationSupported = true,
+            )
+        }
+
+        assertNull(confirmation(AudioQuality.Standard))
+        assertEquals(AudioQuality.HighQuality, confirmation(AudioQuality.HighQuality)?.second)
+        assertEquals(AudioQuality.SuperQuality, confirmation(AudioQuality.SuperQuality)?.second)
+        assertEquals(AudioQuality.HiRes, confirmation(AudioQuality.HiRes)?.second)
+    }
+
     private fun token(authority: SessionGenerationAuthority) = StandardDownloadAuthorityGeneration(
         backend = KugouBackend.STANDARD,
         sessionGeneration = authority.current(),
