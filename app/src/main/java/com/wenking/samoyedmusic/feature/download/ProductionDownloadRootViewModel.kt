@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.download
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,9 +12,13 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.model.VideoEntity
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityRepository
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouAuthenticatedDownloadSourceRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.data.remote.kugou.download.StandardVipProviderPreparationPort
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
@@ -354,6 +359,7 @@ interface DownloadLibraryProjection {
 
 @Stable
 interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloadAdmissionRepository {
+    val standardVipPreparationSupported: Boolean get() = false
     /** Actual available Standard renditions, not merely requested quality. */
     fun standardResolvedQualities(song: Song): Set<AudioQuality> = emptySet()
     fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> = emptySet()
@@ -385,7 +391,12 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
 
 class ProductionDownloadRootViewModel @JvmOverloads constructor(
     application: Application,
-    preparationPort: StandardVipPreparationPort = UnsupportedVipPreparationPort,
+    // R32 experimental rollout: enabled in debuggable builds only, never silently in release.
+    preparationPort: StandardVipPreparationPort =
+        if (runCatching {
+            application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        }.getOrDefault(false)) StandardVipProviderPreparationPort(application)
+        else UnsupportedVipPreparationPort,
 ) : AndroidViewModel(application), ProductionDownloadLibrary {
     private val repository = AtomicFileManagedDownloadRepository(application)
     private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
@@ -400,6 +411,8 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
     private val downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository =
         KugouDownloadQualityCapabilityRepository()
     private val preparationEnabled = preparationPort.supported
+    override val standardVipPreparationSupported: Boolean
+        get() = preparationEnabled && currentVipPreparationAuthority() != null
     private val preparedTransferSources = if (preparationEnabled) PreparedStandardTransferSource(
         sourceRepository, downloadQualityCapabilityRepository, ::currentVipPreparationAuthority,
     ) else null
@@ -410,7 +423,24 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         authority = ::currentVipPreparationAuthority,
         isCurrent = { it == currentVipPreparationAuthority() },
         targetFor = { song, quality ->
-            resolveVipPreparationTarget(song, quality, downloadQualityCapabilityRepository)
+            resolveVipPreparationTarget(
+                song, quality, downloadQualityCapabilityRepository,
+                hydrate = { request, hashes, album ->
+                    val current = productionAuthRuntime.authenticatedRequestContext
+                        ?.takeIf(productionAuthRuntime::isCurrent)
+                    if (current == null || request.songRef == null) null else {
+                        when (val result = KugouAudioIdentityRepository().hydrate(
+                            KugouAudioIdentityLookup(
+                                request.songRef.nativeId, request.providerContentKey, album, hashes,
+                            ), current, productionAuthRuntime::isCurrent,
+                        )) {
+                            is KugouAuthenticatedTrackerDataResult.Success ->
+                                result.value.albumAudioId to result.value.albumId
+                            else -> null
+                        }
+                    }
+                },
+            )
         },
         port = preparationPort,
         transferSources = preparedTransferSources,

@@ -1,0 +1,165 @@
+package com.wenking.samoyedmusic.data.remote.kugou.download
+
+import android.app.Application
+import com.google.gson.Gson
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
+import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
+import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
+import com.wenking.samoyedmusic.data.remote.kugou.auth.*
+import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol
+import com.wenking.samoyedmusic.feature.account.auth.*
+import com.wenking.samoyedmusic.feature.download.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/**
+ * R31's proven Samoyed-owned Standard preparation request, generalized from live
+ * privilege goods. No identity is guessed from a MixSongID or AlbumAudioID.
+ * Dispatch occurs ONLY through R29's explicit-confirmation, reserve-before-send seam.
+ */
+internal class StandardVipProviderPreparationPort(
+    private val application: Application,
+    private val runtime: ProductionAuthRuntime = ProductionAuthRuntime.production(application),
+    private val privilege: KugouDownloadPrivilegeDataSource =
+        KugouDownloadPrivilegeRemoteDataSource(
+            KugouHttpClient(), KugouDownloadPrivilegeRequestFactory(KugouAnonymousContext()),
+        ),
+) : StandardVipPreparationPort {
+    override val supported: Boolean = true
+
+    override fun isPreparationRequired(
+        binding: VipPreparationBinding,
+        failure: DownloadSourceFailure,
+    ): Boolean = failure is DownloadSourceFailure.ProviderFailure &&
+        failure.detail == "Kugou Download source status 2" &&
+        binding.target.displayName != null &&
+        binding.target.request.requestedQuality in listOf(
+            com.wenking.samoyedmusic.core.model.AudioQuality.HighQuality,
+            com.wenking.samoyedmusic.core.model.AudioQuality.SuperQuality,
+            com.wenking.samoyedmusic.core.model.AudioQuality.HiRes,
+        )
+
+    override suspend fun prepare(binding: VipPreparationBinding): VipPreparationOperationResult {
+        currentCoroutineContext().ensureActive()
+        val context = runtime.authenticatedRequestContext
+            ?.takeIf { runtime.isCurrent(it) && VipPreparationAuthority.from(it) == binding.authority }
+            ?: return VipPreparationOperationResult.Unknown
+        val target = binding.target
+        val name = target.displayName?.takeIf { it.length in 1..256 && it.none(Char::isISOControl) }
+            ?: return VipPreparationOperationResult.Unknown
+        // Read-only privilege request, before a side-effecting dispatch, to recover actual goods ID.
+        val evidence = (privilege.fetch(target.request.providerContentKey) as? RemoteDataResult.Success)
+            ?.value ?: return VipPreparationOperationResult.Unknown
+        val rendition = evidence.renditions[target.request.requestedQuality]
+            ?: return VipPreparationOperationResult.Unknown
+        if (!rendition.capability.providerRenditionHash.equals(target.resourceHash, true) ||
+            rendition.capability.access != DownloadAccess.VipRequired
+        ) return VipPreparationOperationResult.Unknown
+        val matchingGoods = evidence.goodsCandidates.singleOrNull {
+            it.quality == target.request.requestedQuality &&
+                it.renditionHash.equals(target.resourceHash, true)
+        } ?: return VipPreparationOperationResult.Unknown
+        if (matchingGoods.access != DownloadAccess.VipRequired) return VipPreparationOperationResult.Unknown
+        val goods = matchingGoods.identity
+        val goodsId = goods.goodsId?.takeIf { it > 0 } ?: return VipPreparationOperationResult.Unknown
+        val albumId = goods.albumId?.takeIf { it > 0 } ?: return VipPreparationOperationResult.Unknown
+        val albumAudioId = goods.albumAudioId?.takeIf { it > 0 } ?: return VipPreparationOperationResult.Unknown
+        if (albumAudioId.toString() != target.albumAudioId ||
+            (target.albumId != null && albumId.toString() != target.albumId)
+        ) return VipPreparationOperationResult.Unknown
+
+        // Current account profile supplies current vip_type; never assume the R31 sample's 6.
+        val profile = context.executor.execute(KugouProfileProtocol.logicalReadRequest())
+        val profileRoot = runCatching { JsonParser.parseString(profile.body).asJsonObject }.getOrNull()
+        val vip = runCatching {
+            profileRoot?.get("status")?.asInt?.takeIf { it == 1 }
+                ?.let { profileRoot.getAsJsonObject("data").get("vip_type").asInt }
+        }.getOrNull()?.takeIf { it > 0 } ?: return VipPreparationOperationResult.Unknown
+        if (profile.statusCode != 200 || !runtime.isCurrent(context)) return VipPreparationOperationResult.Unknown
+        val credential = KeystoreAccountCredentialStore(application)
+            .load(KugouSessionNamespace.STANDARD) ?: return VipPreparationOperationResult.Unknown
+        val device = NoBackupInstallDeviceIdentityStore(application).load()
+            ?: return VipPreparationOperationResult.Unknown
+        if (credential.accountIdentity != context.accountIdentity ||
+            device.authenticatedDeviceContext() != context.deviceContext ||
+            VipPreparationAuthority.from(context) != binding.authority
+        ) return VipPreparationOperationResult.Unknown
+
+        val policy = KugouAuthenticatedRequestPolicy { logical, cred, install ->
+            require(logical.backend == KugouBackend.STANDARD &&
+                logical.purpose == PURPOSE &&
+                logical.endpoint == "/v1/buy_res_vip" && logical.method == "POST")
+            require(cred.protocolProfile == AuthPlatformProfile.repositoryStandardEvidenceBacked().id &&
+                cred.accountIdentity == context.accountIdentity && install == device &&
+                runtime.isCurrent(context) && VipPreparationAuthority.from(context) == binding.authority)
+            val now = System.currentTimeMillis() / 1000L
+            val body = Gson().toJson(linkedMapOf<String, Any>(
+                "msg" to "", "clientver" to KUGOU_CLIENT_VERSION, "vip" to vip, "time" to now,
+                "token" to cred.token, "userid" to cred.accountIdentity.nativeUserId.toLong(),
+                "num" to 1, "appid" to KUGOU_APP_ID.toInt(),
+                "lists" to listOf(linkedMapOf<String, Any>(
+                    "id" to goodsId, "type" to "audio", "hash" to target.resourceHash,
+                    "name" to name, "album_id" to albumId, "album_audio_id" to albumAudioId,
+                )),
+            ))
+            val query = linkedMapOf(
+                "dfid" to requireNotNull(install.dfid), "appid" to KUGOU_APP_ID,
+                "mid" to install.mid, "clientver" to KUGOU_CLIENT_VERSION,
+                "clienttime" to now.toString(), "uuid" to install.uuid,
+                "userid" to cred.accountIdentity.nativeUserId, "token" to cred.token,
+            )
+            query["signature"] = standardAndroidSignature(query, body)
+            val url = "https://gateway.kugou.com/v1/buy_res_vip".toHttpUrl()
+                .newBuilder().apply { query.forEach { (key, value) -> addQueryParameter(key, value) } }.build()
+            val delegate = body.toRequestBody("application/x-www-form-urlencoded; charset=UTF-8".toMediaType())
+            val oneShot = object : RequestBody() {
+                override fun contentType() = delegate.contentType()
+                override fun contentLength() = delegate.contentLength()
+                override fun isOneShot() = true
+                override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
+            }
+            KugouPreparedAuthenticatedRequest(Request.Builder().url(url).post(oneShot)
+                .header("x-router", "goodsmstore.kugou.com")
+                .header("User-Agent", "SamoyedMusic/R32-download")
+                .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay).build())
+        }
+        val crypto = JcaKugouAuthCrypto()
+        val gateway = KugouAuthProviderGateway(
+            KugouAuthRequestFactory(crypto), crypto,
+            authenticatedRequestPolicies = mapOf(PURPOSE to policy),
+        )
+        currentCoroutineContext().ensureActive()
+        if (!runtime.isCurrent(context)) return VipPreparationOperationResult.Unknown
+        // There is exactly one application-layer operation; HTTP must not replay a one-shot body.
+        val response = gateway.authenticatedExecutor(credential, device).execute(AuthenticatedRequest(
+            backend = KugouBackend.STANDARD, purpose = PURPOSE,
+            endpoint = "/v1/buy_res_vip", method = "POST",
+        ))
+        val root = runCatching { JsonParser.parseString(response.body).asJsonObject }.getOrNull()
+        val status = runCatching { root?.get("status")?.asString }.getOrNull()
+        val error = runCatching {
+            root?.get("error_code")?.asString ?: root?.get("errcode")?.asString
+        }.getOrNull()
+        return when {
+            response.statusCode !in 200..299 || root == null -> VipPreparationOperationResult.Unknown
+            status == "1" && error == "0" -> VipPreparationOperationResult.SuccessReported
+            status == "0" && error != null && error != "0" -> VipPreparationOperationResult.Rejected
+            else -> VipPreparationOperationResult.Unknown
+        }
+    }
+
+    private companion object {
+        val PURPOSE = AuthenticatedRequestPurpose("r32-standard-vip-confirmed-download")
+    }
+}

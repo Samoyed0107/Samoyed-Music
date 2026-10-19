@@ -1151,10 +1151,30 @@ fun SamoyedMusicApp(
                     completedRequestedQualities = downloadLibrary.standardCompletedRequestQualities(song),
                     activeRequestedQualities = downloadLibrary.standardActiveRequestQualities(song),
                     admissionRepository = downloadLibrary,
+                    vipPreparationSupported = downloadLibrary.standardVipPreparationSupported,
                     authorityGeneration = downloadLibrary.standardDownloadAuthorityGeneration,
                     isAuthorityCurrent = downloadLibrary::isCurrentStandardDownloadAuthority,
                     onConfirm = { confirmedSong, quality ->
-                        uiScope.launch { downloadLibrary.admitDownloads(listOf(confirmedSong), quality) }
+                        uiScope.launch {
+                            if (quality != com.wenking.samoyedmusic.core.model.AudioQuality.Standard &&
+                                downloadLibrary.standardVipPreparationSupported
+                            ) launch { snackbarHostState.showSnackbar("正在核验会员下载权益和精确音源…") }
+                            val result = try {
+                                downloadLibrary.admitDownloads(listOf(confirmedSong), quality)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(when {
+                                result == null -> "下载验证失败，未开始传输"
+                                result.newlyAdmittedCount > 0 -> "已开始下载，请在下载管理查看进度"
+                                result.alreadyDownloadedCount + result.alreadyManagedCount > 0 ->
+                                    "此音质已有下载记录或任务"
+                                else -> "下载权益或精确音源未获验证，未开始传输；不会自动重复提交"
+                            })
+                        }
                     },
                     onDismiss = { pendingStandardDownloadSong = null },
                 )

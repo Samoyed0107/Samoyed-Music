@@ -43,6 +43,8 @@ data class VipPreparationTarget(
     val request: DownloadRequestIdentity,
     val albumAudioId: String,
     val resourceHash: String,
+    val displayName: String? = null,
+    val albumId: String? = null,
 ) {
     init {
         require(request.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD))

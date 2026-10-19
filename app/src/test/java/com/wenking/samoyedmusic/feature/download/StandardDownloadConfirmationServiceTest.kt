@@ -154,8 +154,24 @@ class StandardDownloadConfirmationServiceTest {
         val repository = DownloadQualityCapabilityRepository {
             DownloadCapabilityResult.Success(listOf(capability))
         }
-        assertEquals(target, resolveVipPreparationTarget(song, song.quality, repository))
+        assertEquals(target.copy(displayName = "Artist - Fixture"),
+            resolveVipPreparationTarget(song, song.quality, repository))
         assertNull(resolveVipPreparationTarget(song.copy(providerAlbumAudioId = null), song.quality, repository))
+        val hydrated = resolveVipPreparationTarget(
+            song.copy(providerAlbumAudioId = null), song.quality, repository,
+            hydrate = { request, hashes, _ ->
+                assertEquals("123", request.songRef?.nativeId)
+                assertEquals("d".repeat(32), hashes[song.quality])
+                "987" to "654"
+            },
+        )
+        assertEquals("987", hydrated?.albumAudioId)
+        assertEquals("654", hydrated?.albumId)
+        assertNull(resolveVipPreparationTarget(
+            song.copy(providerAlbumAudioId = null, providerAlbumId = "999"),
+            song.quality, repository,
+            hydrate = { _, _, _ -> "987" to "654" },
+        ))
         assertNull(resolveVipPreparationTarget(song, song.quality, DownloadQualityCapabilityRepository {
             DownloadCapabilityResult.Success(listOf(capability, capability.copy(providerRenditionHash = "e".repeat(32))))
         }))

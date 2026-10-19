@@ -79,10 +79,10 @@ internal suspend fun resolveVipPreparationTarget(
     song: Song,
     quality: AudioQuality,
     capabilities: DownloadQualityCapabilityRepository,
+    hydrate: suspend (DownloadRequestIdentity, Map<AudioQuality, String>, String?) -> Pair<String, String?>? =
+        { _, _, _ -> null },
 ): VipPreparationTarget? {
     val request = downloadRequestFor(song, quality) ?: return null
-    val albumAudioId = song.providerAlbumAudioId?.takeIf { it.matches(Regex("[1-9][0-9]*")) }
-        ?: return null
     val query = DownloadCapabilityQuery.fromSong(song) ?: return null
     val result = capabilities.query(query) as? DownloadCapabilityResult.Success ?: return null
     // Ambiguous capability rows are not an authority to spend a preparation operation.
@@ -90,5 +90,22 @@ internal suspend fun resolveVipPreparationTarget(
     if (capability.access != DownloadAccess.VipRequired && capability.access != DownloadAccess.Free) return null
     val hash = capability.providerRenditionHash.trim().lowercase()
         .takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: return null
-    return VipPreparationTarget(request, albumAudioId, hash)
+    // Search supplies MixSongID, not necessarily AlbumAudioID. Hydrate through the
+    // existing authenticated read-only identity contract; never equate the two IDs.
+    val knownAudio = song.providerAlbumAudioId?.takeIf { it.matches(Regex("[1-9][0-9]*")) }
+    val knownAlbum = song.providerAlbumId?.takeIf { it.matches(Regex("[1-9][0-9]*")) }
+    val hydrated = if (knownAudio == null) hydrate(
+        request,
+        result.capabilities.associate { it.quality to it.providerRenditionHash },
+        knownAlbum,
+    ) else null
+    if (hydrated != null && knownAlbum != null && hydrated.second != knownAlbum) return null
+    val albumAudioId = hydrated?.first?.takeIf { it.matches(Regex("[1-9][0-9]*")) }
+        ?: knownAudio ?: return null
+    return VipPreparationTarget(
+        request, albumAudioId, hash,
+        displayName = "${song.artist} - ${song.title}".takeIf { it.length in 1..256 &&
+            it.none(Char::isISOControl) },
+        albumId = hydrated?.second ?: knownAlbum,
+    )
 }
