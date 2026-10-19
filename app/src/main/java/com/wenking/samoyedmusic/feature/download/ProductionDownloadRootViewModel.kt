@@ -1,7 +1,6 @@
 package com.wenking.samoyedmusic.feature.download
 
 import android.app.Application
-import android.content.pm.ApplicationInfo
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -391,12 +390,9 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
 
 class ProductionDownloadRootViewModel @JvmOverloads constructor(
     application: Application,
-    // R32 experimental rollout: enabled in debuggable builds only, never silently in release.
-    preparationPort: StandardVipPreparationPort =
-        if (runCatching {
-            application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        }.getOrDefault(false)) StandardVipProviderPreparationPort(application)
-        else UnsupportedVipPreparationPort,
+    // R33: same port in Debug and non-Debug builds. Transaction authorization stays
+    // behind the confirmed-download coordinator, current Standard session, and one-shot ledger.
+    preparationPort: StandardVipPreparationPort = productionStandardVipPreparationPort(application),
 ) : AndroidViewModel(application), ProductionDownloadLibrary {
     private val repository = AtomicFileManagedDownloadRepository(application)
     private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
