@@ -19,6 +19,7 @@ import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
+import com.wenking.samoyedmusic.feature.download.data.persistence.FileVipPreparationLedger
 import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
 import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.mediaStoreAudioContentUri
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -382,7 +383,10 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
     suspend fun deleteTracks(trackIds: Collection<String>): ManagedDownloadDeleteSummary
 }
 
-class ProductionDownloadRootViewModel(application: Application) : AndroidViewModel(application), ProductionDownloadLibrary {
+class ProductionDownloadRootViewModel @JvmOverloads constructor(
+    application: Application,
+    preparationPort: StandardVipPreparationPort = UnsupportedVipPreparationPort,
+) : AndroidViewModel(application), ProductionDownloadLibrary {
     private val repository = AtomicFileManagedDownloadRepository(application)
     private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
     private val productionAuthRuntime = ProductionAuthRuntime.production(application)
@@ -395,9 +399,26 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         DownloadSourceStandardAdmissionRepository(sourceRepository)
     private val downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository =
         KugouDownloadQualityCapabilityRepository()
+    private val preparationEnabled = preparationPort.supported
+    private val preparedTransferSources = if (preparationEnabled) PreparedStandardTransferSource(
+        sourceRepository, downloadQualityCapabilityRepository, ::currentVipPreparationAuthority,
+    ) else null
+    private val standardDownloadConfirmation = StandardDownloadConfirmationService(
+        admissionRepository = standardDownloadAdmissionRepository,
+        sourceRepository = sourceRepository,
+        ledger = FileVipPreparationLedger(File(application.filesDir, "managed_download/vip_preparation.bin")),
+        authority = ::currentVipPreparationAuthority,
+        isCurrent = { it == currentVipPreparationAuthority() },
+        targetFor = { song, quality ->
+            resolveVipPreparationTarget(song, quality, downloadQualityCapabilityRepository)
+        },
+        port = preparationPort,
+        transferSources = preparedTransferSources,
+        enabledAtAssembly = preparationEnabled,
+    )
     private val transferTransport = OkHttpDownloadTransferTransport()
     private val transferEngine = DownloadTransferEngine(transferTransport)
-    private val transferRuntime = DownloadTransferRuntime(sourceRepository, transferEngine)
+    private val transferRuntime = DownloadTransferRuntime(preparedTransferSources ?: sourceRepository, transferEngine)
     private val coordinator = ManagedDownloadCoordinator(repository, mediaStorePublisher)
     private val downloadScope = CoroutineScope(viewModelScope.coroutineContext + Dispatchers.IO)
     private val partialDirectory = File(application.filesDir, "managed_download/partials")
@@ -565,10 +586,9 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
     ): ManagedDownloadBatchResult {
         if (quality == null) return controller.admitDownloads(songs, quality)
         val authorityGeneration = standardDownloadAuthorityGeneration
-        return admitVerifiedStandardDownloads(
+        return standardDownloadConfirmation.confirm(
             songs = songs,
             quality = quality,
-            admissionRepository = standardDownloadAdmissionRepository,
             authorityGeneration = authorityGeneration,
             isAuthorityCurrent = ::isCurrentStandardDownloadAuthority,
             admit = { authorizedSongs, authorizedQuality ->
@@ -576,6 +596,11 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             },
         )
     }
+
+    private fun currentVipPreparationAuthority(): VipPreparationAuthority? =
+        productionAuthRuntime.authenticatedRequestContext
+            ?.takeIf(productionAuthRuntime::isCurrent)
+            ?.let(VipPreparationAuthority::from)
 
     override suspend fun admitLiteDownloads(
         songs: Collection<Song>,
