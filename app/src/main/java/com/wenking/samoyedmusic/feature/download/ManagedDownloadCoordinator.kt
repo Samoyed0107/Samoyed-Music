@@ -44,6 +44,7 @@ class ManagedDownloadCoordinator(
         presentation: ManagedDownloadPresentationMetadata,
         privatePartial: File,
         now: Long,
+        accountNamespace: String? = null,
     ): ManagedDownloadAdmission = lane(request.ownershipKey).withLock {
         val managedId = managedDownloadIdFor(request)
         repository.getAttempt(managedId)?.let { return@withLock ManagedDownloadAdmission.Existing(managedId) }
@@ -68,6 +69,7 @@ class ManagedDownloadCoordinator(
             partialPath = privatePartial.absoluteFile.normalize().path,
             phase = ManagedDownloadAttemptPhase.TransferInProgress,
             updatedAtEpochMillis = now,
+            accountNamespace = accountNamespace,
         )
         repository.putAttempt(attempt)
         ManagedDownloadAdmission.Admitted(attempt)
@@ -177,6 +179,15 @@ class ManagedDownloadCoordinator(
             ).also(repository::putAttempt)
         }
     }
+
+    internal suspend fun rejectExplicitResume(
+        attempt: ManagedDownloadAttempt,
+        reason: DownloadResumeRejection,
+        now: Long,
+    ): ManagedDownloadOperationResult = settleTransferFailure(
+        attempt.managedDownloadId, null, File(attempt.partialPath), now,
+        "ResumeAuthorization:${reason.name}",
+    )
 
     fun checkpointTransferProgress(
         managedDownloadId: String,

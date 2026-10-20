@@ -352,6 +352,7 @@ private data class ManagedDownloadAttemptDisk(
     val mediaStoreAssetKey: AssetKeyDisk? = null,
     val updatedAtEpochMillis: Long? = null,
     val failureDetail: String? = null,
+    val accountNamespace: String? = null,
 )
 
 private data class CompletedDownloadDisk(
@@ -477,6 +478,7 @@ private fun attemptToDisk(value: ManagedDownloadAttempt) = ManagedDownloadAttemp
     mediaStoreAssetKey = value.mediaStoreAssetKey?.let(::assetKeyToDisk),
     updatedAtEpochMillis = value.updatedAtEpochMillis,
     failureDetail = value.failureDetail,
+    accountNamespace = value.accountNamespace,
 )
 
 private fun attemptFromDisk(disk: ManagedDownloadAttemptDisk): ManagedDownloadAttempt {
@@ -496,6 +498,7 @@ private fun attemptFromDisk(disk: ManagedDownloadAttemptDisk): ManagedDownloadAt
         mediaStoreAssetKey = disk.mediaStoreAssetKey?.let(::assetKeyFromDisk),
         updatedAtEpochMillis = requireField(disk.updatedAtEpochMillis, "attempt.updatedAtEpochMillis"),
         failureDetail = disk.failureDetail,
+        accountNamespace = disk.accountNamespace,
     )
 }
 

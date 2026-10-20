@@ -36,10 +36,27 @@ internal data class KugouDownloadProviderPrivilege(
 internal data class KugouDownloadRenditionEvidence(
     val capability: DownloadQualityCapability,
     val providerPrivilege: KugouDownloadProviderPrivilege,
+    val goods: KugouDownloadGoodsIdentity? = null,
+)
+
+/** Real, per-rendition Provider goods identity. Goods ID is NOT AlbumAudioID. */
+internal data class KugouDownloadGoodsIdentity(
+    val goodsId: Long?,
+    val albumId: Long?,
+    val albumAudioId: Long?,
+)
+
+internal data class KugouDownloadGoodsCandidate(
+    val quality: AudioQuality?,
+    val renditionHash: String?,
+    val access: DownloadAccess,
+    val identity: KugouDownloadGoodsIdentity,
 )
 
 internal data class KugouDownloadPrivilegeEvidence(
     val renditions: Map<AudioQuality, KugouDownloadRenditionEvidence>,
+    /** Keep duplicate goods rows visible: one exact row is required for spending. */
+    val goodsCandidates: List<KugouDownloadGoodsCandidate> = emptyList(),
 ) {
     val capabilities: Map<AudioQuality, DownloadQualityCapability> =
         renditions.mapValues { (_, rendition) -> rendition.capability }
@@ -269,6 +286,7 @@ internal class KugouDownloadPrivilegeResponseParser(
                 destination = renditions,
                 providerQuality = good.quality,
                 hash = good.hash,
+                goods = KugouDownloadGoodsIdentity(good.id, good.albumId, good.albumAudioId),
                 providerPrivilege = KugouDownloadProviderPrivilege(
                     status = good.status,
                     privilege = good.privilege,
@@ -280,6 +298,14 @@ internal class KugouDownloadPrivilegeResponseParser(
         return RemoteDataResult.Success(
             KugouDownloadPrivilegeEvidence(
                 renditions = renditions,
+                goodsCandidates = resource.relateGoods.orEmpty().map { good ->
+                    KugouDownloadGoodsCandidate(
+                        quality = downloadProviderQuality(good.quality),
+                        renditionHash = good.hash?.trim()?.lowercase(),
+                        access = mapDownloadAccess(good.status, good.privilege, good.failProcess, good.payType),
+                        identity = KugouDownloadGoodsIdentity(good.id, good.albumId, good.albumAudioId),
+                    )
+                },
             ),
         )
     }
@@ -360,6 +386,7 @@ private fun addRenditionEvidence(
     providerQuality: String?,
     hash: String?,
     providerPrivilege: KugouDownloadProviderPrivilege,
+    goods: KugouDownloadGoodsIdentity? = null,
 ) {
     val quality = downloadProviderQuality(providerQuality) ?: return
     val normalizedHash = hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty) ?: return
@@ -375,6 +402,7 @@ private fun addRenditionEvidence(
             ),
         ),
         providerPrivilege = providerPrivilege,
+        goods = goods,
     )
 }
 
@@ -441,6 +469,9 @@ private data class DownloadPrivilegeResourceDto(
 )
 
 private data class DownloadPrivilegeGoodDto(
+    val id: Long?,
+    @SerializedName("album_id") val albumId: Long?,
+    @SerializedName("album_audio_id") val albumAudioId: Long?,
     val quality: String?,
     val hash: String?,
     val status: Int?,
