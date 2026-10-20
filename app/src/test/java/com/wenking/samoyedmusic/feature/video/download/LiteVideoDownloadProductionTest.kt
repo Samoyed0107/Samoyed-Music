@@ -30,7 +30,7 @@ class LiteVideoDownloadProductionTest {
         owner.open(VIDEO, null).join()
         owner.download().join()
         assertEquals(VideoDownloadProductPhase.ChoosingRendition, owner.state.phase)
-        assertEquals(listOf("HD", "SD", "SQ", "RQ"), owner.state.options.map { it.label })
+        assertEquals(listOf("标清", "高清", "超清", "蓝光"), owner.state.options.map { it.label })
         owner.state.options.filterNot { it.enabled }.forEach { owner.selectRendition(it).join() }
         val hd = owner.state.options.single { it.enabled }
         owner.selectRendition(hd.copy(rendition = hd.rendition.copy(providerHash = "e".repeat(32)))).join()
@@ -54,7 +54,7 @@ class LiteVideoDownloadProductionTest {
             val owner = owner(runtime, adapter, this)
             owner.open(VIDEO, null).join()
             owner.download().join()
-            val hd = owner.state.options.first()
+            val hd = owner.state.options.single { it.rendition.providerHash == HASH }
             wire.denied = true
             owner.selectRendition(hd).join()
             assertTrue(repository.loadState().activeAttemptsById.isEmpty())
@@ -139,7 +139,7 @@ class LiteVideoDownloadProductionTest {
         owner.open(VIDEO, null).join()
         assertEquals(VideoDownloadProductPhase.Available, owner.state.phase)
         owner.download().join()
-        owner.selectRendition(owner.state.options.first()).join()
+        owner.selectRendition(owner.state.options.single { it.enabled }).join()
         val current = repository.loadState().activeAttemptsById.values.single()
         assertNotEquals(old.managedVideoDownloadId, current.managedVideoDownloadId)
         val restored = AtomicFileVideoDownloadRepository(disk).getAttemptByOperationId(current.operationId)!!
@@ -417,7 +417,8 @@ class LiteVideoDownloadProductionTest {
             }, clockSeconds = { now }, ioDispatcher = ioDispatcher,
         )
         suspend fun hd(adapter: LiteVideoDownloadRepository) =
-            (adapter.loadOptions(VIDEO.remoteRef, SEARCH_HASH) as RemoteDataResult.Success).value.first().rendition
+            (adapter.loadOptions(VIDEO.remoteRef, SEARCH_HASH) as RemoteDataResult.Success).value
+                .single { it.rendition.providerHash == HASH }.rendition
     }
 
     private class Publisher : VideoDownloadPublisher {

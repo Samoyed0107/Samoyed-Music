@@ -29,31 +29,96 @@ import org.junit.Test
 
 class LiteVideoDownloadSecondRenditionTest {
     @Test
+    fun allFourRealRolesHaveIndependentDownloadPrivilegeAndExactIdentity() = runBlocking {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val options = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+        assertEquals(listOf("标清", "高清", "超清", "蓝光"), options.map { it.label })
+        assertTrue(options.all { it.enabled })
+        assertEquals(listOf(SD_HASH, QHD_HASH, HD_HASH, FHD_HASH), wire.privilegeHashes)
+        assertTrue(wire.behaviors.all { it == "download" })
+        assertRendition(options[1].rendition, "qhd", QHD_HASH, 960, 540, QHD_SIZE)
+        assertRendition(options[3].rendition, "fhd", FHD_HASH, 1920, 1080, FHD_SIZE)
+        for (option in options) {
+            assertTrue(repository.resolve(option.rendition) is VideoSourceResolutionResult.Success)
+            assertEquals(option.rendition.providerHash, wire.sourceHashes.last())
+        }
+    }
+
+    @Test
+    fun qhdAndFhdDenialAndSourceIdentityMismatchFailClosed() = runBlocking {
+        for ((hash, label) in listOf(QHD_HASH to "高清", FHD_HASH to "蓝光")) {
+            val denied = Wire().apply { includeExtraTiers = true; deniedHashes += hash }
+            val choices = (denied.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+            assertFalse(choices.single { it.label == label }.enabled)
+            assertEquals(3, choices.count { it.enabled })
+            val allowed = Wire().apply { includeExtraTiers = true }
+            val repository = allowed.repository()
+            val exact = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+                .single { it.label == label }.rendition
+            assertTrue(repository.authorize(exact.copy(providerHash = SD_HASH)) is RemoteDataResult.Failure)
+            assertTrue(repository.authorize(exact.copy(videoRef = VIDEO.copy(nativeId = "998877"))) is RemoteDataResult.Failure)
+            assertTrue(repository.authorize(exact.copy(filesize = exact.filesize!! + 1)) is RemoteDataResult.Failure)
+            allowed.sourceSizeOverrides[hash] = exact.filesize!! + 1
+            assertTrue(repository.resolve(exact) is VideoSourceResolutionResult.Failure)
+        }
+    }
+
+    @Test
+    fun roleLocalFailureAndAuthorityReplacementDoNotLeakEarlierChoices() = runBlocking {
+        for (hash in listOf(QHD_HASH, FHD_HASH)) {
+            val failed = Wire().apply { includeExtraTiers = true; failingPrivilegeHashes += hash }
+            val options = (failed.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+            assertEquals(3, options.count { it.enabled })
+            assertEquals("下载授权状态暂未验证", options.single { it.rendition.providerHash == hash }.disabledReason)
+            val replaced = Wire().apply { includeExtraTiers = true; invalidatingHashes += hash }
+            assertTrue(replaced.repository().loadOptions(VIDEO, SEARCH_HASH) is RemoteDataResult.Failure)
+        }
+    }
+
+    @Test
+    fun eachExtraRoleCanBeAbsentWithoutInventingAnotherRendition() = runBlocking {
+        for (absent in listOf("qhd", "fhd")) {
+            val wire = Wire().apply {
+                includeExtraTiers = true
+                if (absent == "qhd") includeQhd = false else includeFhd = false
+            }
+            val options = (wire.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+            val missing = options.single { it.label == if (absent == "qhd") "高清" else "蓝光" }
+            assertFalse(missing.enabled)
+            assertEquals("该视频不提供此清晰度", missing.disabledReason)
+            assertEquals(null, missing.rendition.filesize)
+            assertEquals(3, options.count { it.enabled })
+            assertFalse((if (absent == "qhd") QHD_HASH else FHD_HASH) in wire.privilegeHashes)
+        }
+    }
+
+    @Test
     fun sameNativeMvIdProjectsExactIndependentSdAndHdRenditions() = runBlocking {
         val wire = Wire()
         val repository = wire.repository()
 
         val options = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
 
-        assertEquals(listOf("HD", "SD", "SQ", "RQ"), options.map { it.label })
-        val hd = options.single { it.label == "HD" }
-        val sd = options.single { it.label == "SD" }
+        assertEquals(listOf("标清", "高清", "超清", "蓝光"), options.map { it.label })
+        val hd = options.single { it.label == "超清" }
+        val sd = options.single { it.label == "标清" }
         assertTrue(hd.enabled)
         assertTrue(sd.enabled)
-        assertFalse(options.single { it.label == "SQ" }.enabled)
-        assertFalse(options.single { it.label == "RQ" }.enabled)
+        assertFalse(options.single { it.label == "高清" }.enabled)
+        assertFalse(options.single { it.label == "蓝光" }.enabled)
 
         assertRendition(hd.rendition, "hd", HD_HASH, 1280, 720, HD_SIZE)
         assertRendition(sd.rendition, "sd", SD_HASH, 768, 432, SD_SIZE)
-        assertEquals(listOf(HD_HASH, SD_HASH), wire.privilegeHashes)
+        assertEquals(listOf(SD_HASH, HD_HASH), wire.privilegeHashes)
         assertTrue(wire.behaviors.all { it == "download" })
     }
 
     @Test
     fun privilegeAdmissionIsIndependentInBothDirections() = runBlocking {
         for ((denied, enabledLabel, disabledLabel) in listOf(
-            Triple(HD_HASH, "SD", "HD"),
-            Triple(SD_HASH, "HD", "SD"),
+            Triple(HD_HASH, "标清", "超清"),
+            Triple(SD_HASH, "超清", "标清"),
         )) {
             val wire = Wire().apply { deniedHashes += denied }
             val options = (wire.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
@@ -76,7 +141,7 @@ class LiteVideoDownloadSecondRenditionTest {
         val wire = Wire()
         val repository = wire.repository()
         val options = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-        val sd = options.single { it.label == "SD" }.rendition
+        val sd = options.single { it.label == "标清" }.rendition
 
         val mutations = listOf(
             sd.copy(providerHash = HD_HASH),
@@ -119,14 +184,14 @@ class LiteVideoDownloadSecondRenditionTest {
         )
         owner.open(Video(VIDEO, "Two rendition fixture", 1), null).join()
         owner.download().join()
-        val sd = owner.state.options.single { it.label == "SD" }
+        val sd = owner.state.options.single { it.label == "标清" }
         owner.selectRendition(sd).join()
         val attempt = repository.loadState().activeAttemptsById.values.single()
         assertEquals(listOf(attempt.operationId), runtime.scheduled)
         val restored = AtomicFileVideoDownloadRepository(disk).getAttemptByOperationId(attempt.operationId)!!
         assertEquals(sd.rendition, restored.identity.toVideoRendition())
         assertFalse(disk.read()!!.contains("https://"))
-        assertEquals(listOf(HD_HASH, SD_HASH, SD_HASH), wire.privilegeHashes)
+        assertEquals(listOf(SD_HASH, HD_HASH, SD_HASH), wire.privilegeHashes)
         assertTrue(wire.sourceHashes.isEmpty())
     }
 
@@ -136,7 +201,7 @@ class LiteVideoDownloadSecondRenditionTest {
             val wire = Wire()
             val repository = wire.repository()
             val sd = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-                .single { it.label == "SD" }.rendition
+                .single { it.label == "标清" }.rendition
             when (stage) {
                 "detail" -> wire.sdWidth = 769
                 "privilege" -> wire.stalePrivilegeHashes += SD_HASH
@@ -163,7 +228,7 @@ class LiteVideoDownloadSecondRenditionTest {
         )
         owner.open(Video(VIDEO, "Revocation fixture", 1), null).join()
         owner.download().join()
-        val sd = owner.state.options.single { it.label == "SD" }
+        val sd = owner.state.options.single { it.label == "标清" }
         assertTrue(sd.enabled)
         wire.deniedHashes += SD_HASH
         owner.selectRendition(sd).join()
@@ -177,7 +242,7 @@ class LiteVideoDownloadSecondRenditionTest {
         val wire = Wire().apply { sdSize = 32L }
         val adapter = wire.repository()
         val sd = (adapter.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-            .single { it.label == "SD" }.rendition
+            .single { it.label == "标清" }.rendition
         val disk = MemoryVideoDownloadStateFile()
         var repository = AtomicFileVideoDownloadRepository(disk)
         val root = java.nio.file.Files.createTempDirectory("lite-sd-resume").toFile()
@@ -210,7 +275,7 @@ class LiteVideoDownloadSecondRenditionTest {
             assertEquals(32L, java.io.File(transferred.partialPath).length())
             assertEquals(sd, transferred.identity.toVideoRendition())
             assertEquals(listOf(SD_HASH, SD_HASH), wire.sourceHashes)
-            assertEquals(listOf(HD_HASH, SD_HASH, SD_HASH, SD_HASH), wire.privilegeHashes)
+            assertEquals(listOf(SD_HASH, HD_HASH, SD_HASH, SD_HASH), wire.privilegeHashes)
             assertEquals(1, opened)
             assertFalse(disk.read()!!.contains("https://"))
         } finally { root.deleteRecursively() }
@@ -223,7 +288,7 @@ class LiteVideoDownloadSecondRenditionTest {
                 transformDetail = { it.replace(",\"sd_filesize\":\"$SD_SIZE\"", replacement) }
             }
             when (val result = wire.repository().loadOptions(VIDEO, SEARCH_HASH)) {
-                is RemoteDataResult.Success -> assertFalse(result.value.single { it.label == "SD" }.enabled)
+                is RemoteDataResult.Success -> assertFalse(result.value.single { it.label == "标清" }.enabled)
                 is RemoteDataResult.Failure -> Unit
             }
             assertFalse(wire.privilegeHashes.contains(SD_HASH))
@@ -232,7 +297,7 @@ class LiteVideoDownloadSecondRenditionTest {
             transformDetail = { it.replace(",\"sd_height\":432", "") }
         }
         val options = (missingDimension.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-        assertFalse(options.single { it.label == "SD" }.enabled)
+        assertFalse(options.single { it.label == "标清" }.enabled)
         assertFalse(missingDimension.privilegeHashes.contains(SD_HASH))
     }
 
@@ -241,8 +306,8 @@ class LiteVideoDownloadSecondRenditionTest {
         val wire = Wire()
         val repository = wire.repository()
         val options = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-        val hd = options.single { it.label == "HD" }.rendition
-        val sd = options.single { it.label == "SD" }.rendition
+        val hd = options.single { it.label == "超清" }.rendition
+        val sd = options.single { it.label == "标清" }.rendition
 
         val sdResolved = repository.resolve(sd) as VideoSourceResolutionResult.Success
         assertEquals(SD_SIZE, sdResolved.source.expectedFileSize)
@@ -264,12 +329,12 @@ class LiteVideoDownloadSecondRenditionTest {
     fun absentFailedStaleAndInvalidSourceRemainDistinctAndFailClosed() = runBlocking {
         val absent = Wire().apply { includeSd = false }
         val absentOptions = (absent.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-        assertTrue(absentOptions.single { it.label == "SD" }.disabledReason!!.contains("暂无"))
+        assertTrue(absentOptions.single { it.label == "标清" }.disabledReason!!.contains("不提供"))
 
         val failed = Wire().apply { failingPrivilegeHashes += SD_HASH }
         val failedOptions = (failed.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-        assertTrue(failedOptions.single { it.label == "HD" }.enabled)
-        assertTrue(failedOptions.single { it.label == "SD" }.disabledReason!!.contains("查询失败"))
+        assertTrue(failedOptions.single { it.label == "超清" }.enabled)
+        assertTrue(failedOptions.single { it.label == "标清" }.disabledReason!!.contains("暂未验证"))
 
         val stale = Wire().apply { stalePrivilegeHashes += SD_HASH }
         assertTrue(stale.repository().loadOptions(VIDEO, SEARCH_HASH) is RemoteDataResult.Failure)
@@ -277,28 +342,28 @@ class LiteVideoDownloadSecondRenditionTest {
         val wrongSize = Wire()
         val wrongSizeRepository = wrongSize.repository()
         val sd = ((wrongSizeRepository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-            .single { it.label == "SD" }.rendition)
+            .single { it.label == "标清" }.rendition)
         wrongSize.sourceSizeOverrides[SD_HASH] = SD_SIZE + 1
         assertTrue(wrongSizeRepository.resolve(sd) is VideoSourceResolutionResult.Failure)
 
         val wrongContainer = Wire()
         val wrongContainerRepository = wrongContainer.repository()
         val wrongContainerSd = ((wrongContainerRepository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-            .single { it.label == "SD" }.rendition)
+            .single { it.label == "标清" }.rendition)
         wrongContainer.sourceSuffixOverrides[SD_HASH] = ".m3u8"
         assertTrue(wrongContainerRepository.resolve(wrongContainerSd) is VideoSourceResolutionResult.Failure)
     }
 
     @Test
     fun sharedAuthorityInvalidatedDuringEitherPrivilegeRejectsEntireBatch() = runBlocking {
-        for (hash in listOf(HD_HASH, SD_HASH)) {
+        for (hash in listOf(SD_HASH, HD_HASH)) {
             for (unregister in listOf(false, true)) {
                 val wire = Wire().apply {
                     invalidatingHashes += hash
                     unregisterOnInvalidation = unregister
                 }
                 assertTrue(wire.repository().loadOptions(VIDEO, SEARCH_HASH) is RemoteDataResult.Failure)
-                assertEquals(if (hash == HD_HASH) listOf(HD_HASH) else listOf(HD_HASH, SD_HASH), wire.privilegeHashes)
+                assertEquals(if (hash == SD_HASH) listOf(SD_HASH) else listOf(SD_HASH, HD_HASH), wire.privilegeHashes)
             }
         }
     }
@@ -307,7 +372,7 @@ class LiteVideoDownloadSecondRenditionTest {
     fun finalBatchAuthorityCheckRejectsExpiredPrivileges() = runBlocking {
         val wire = Wire().apply { invalidateAtFinalBatchCheck = true }
         assertTrue(wire.repository().loadOptions(VIDEO, SEARCH_HASH) is RemoteDataResult.Failure)
-        assertEquals(listOf(HD_HASH, SD_HASH), wire.privilegeHashes)
+        assertEquals(listOf(SD_HASH, HD_HASH), wire.privilegeHashes)
     }
 
     @Test
@@ -354,6 +419,9 @@ class LiteVideoDownloadSecondRenditionTest {
     private class Wire {
         var authority: LiteVideoRealPlaybackAuthority? = AUTHORITY
         var includeSd = true
+        var includeExtraTiers = false
+        var includeQhd = true
+        var includeFhd = true
         var sdSize = SD_SIZE
         var sdWidth = 768
         var staleAfterSource = false
@@ -424,7 +492,13 @@ class LiteVideoDownloadSecondRenditionTest {
             } else {
                 ""
             }
-            return """{"status":1,"error_code":0,"data":[{"video_id":"$ID","hd_hash":"$HD_HASH","hd_width":1280,"hd_height":720,"hd_bitrate":1400000,"hd_filesize":"$HD_SIZE"$sd,"mkv_sd_hash":"$SEARCH_HASH"}]}"""
+            val qhd = if (includeExtraTiers && includeQhd) {
+                ""","qhd_hash":"$QHD_HASH","qhd_width":960,"qhd_height":540,"qhd_bitrate":1000000,"qhd_filesize":"$QHD_SIZE""""
+            } else ""
+            val fhd = if (includeExtraTiers && includeFhd) {
+                ""","fhd_hash":"$FHD_HASH","fhd_width":1920,"fhd_height":1080,"fhd_bitrate":2500000,"fhd_filesize":"$FHD_SIZE""""
+            } else ""
+            return """{"status":1,"error_code":0,"data":[{"video_id":"$ID","hd_hash":"$HD_HASH","hd_width":1280,"hd_height":720,"hd_bitrate":1400000,"hd_filesize":"$HD_SIZE"$sd$qhd$fhd,"mkv_sd_hash":"$SEARCH_HASH"}]}"""
         }
 
         private fun privilegeBody(hash: String): String {
@@ -432,6 +506,8 @@ class LiteVideoDownloadSecondRenditionTest {
             val size = when (hash) {
                 HD_HASH -> HD_SIZE
                 SD_HASH -> sdSize
+                QHD_HASH -> QHD_SIZE
+                FHD_HASH -> FHD_SIZE
                 else -> error("Unexpected privilege hash $hash")
             }
             return """{"status":1,"error_code":0,"data":[{"id":$ID,"hash":"$hash","status":1,"privilege":${if (denied) 4 else 0},"level":0,"pay_type":0,"sale_mode":0,"fail_process":0,"cid":0,"prices":{"rgl":0},"relate_goods":[],"info":{"filesize":$size}}]}"""
@@ -441,6 +517,8 @@ class LiteVideoDownloadSecondRenditionTest {
             val expected = when (hash) {
                 HD_HASH -> HD_SIZE
                 SD_HASH -> sdSize
+                QHD_HASH -> QHD_SIZE
+                FHD_HASH -> FHD_SIZE
                 else -> error("Unexpected source hash $hash")
             }
             val size = sourceSizeOverrides[hash] ?: expected
@@ -453,9 +531,13 @@ class LiteVideoDownloadSecondRenditionTest {
     private companion object {
         const val ID = "117613"
         val HD_HASH = "c9".repeat(16)
+        val QHD_HASH = "a3".repeat(16)
+        val FHD_HASH = "f4".repeat(16)
         val SD_HASH = "9d".repeat(16)
         val SEARCH_HASH = "b2".repeat(16)
         const val HD_SIZE = 84_999_924L
+        const val QHD_SIZE = 45_206_950L
+        const val FHD_SIZE = 163_993_391L
         const val SD_SIZE = 25_324_955L
         val VIDEO = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, ID)
         val AUTHORITY = LiteVideoRealPlaybackAuthority(
