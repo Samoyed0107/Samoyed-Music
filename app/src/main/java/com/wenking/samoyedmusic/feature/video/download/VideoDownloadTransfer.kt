@@ -52,6 +52,29 @@ class VideoDownloadTransferEngine(
             return mapOutcome(source, partialFile, outcome)
         }
 
+        if (preflightCommand != ByteTransferCommand.Pause &&
+            !runCatching { source.isCurrentAuthority() }.getOrDefault(false)
+        ) {
+            return failed(source, safeLength(partialFile), recordedPartial,
+                VideoDownloadTransferFailure.Network("Video source authority is no longer current."))
+        }
+
+        val authorizedTransport = object : ByteRangeTransferTransport {
+            private fun checkAuthority() {
+                if (!runCatching { source.isCurrentAuthority() }.getOrDefault(false)) {
+                    throw IOException("Video source authority is no longer current.")
+                }
+            }
+            override fun open(url: String, startByte: Long): ByteRangeTransferResponse {
+                checkAuthority()
+                return transport.open(url, startByte)
+            }
+            override fun openCancellable(url: String, startByte: Long, control: ByteTransferControl): ByteRangeTransferResponse {
+                checkAuthority()
+                return transport.openCancellable(url, startByte, control)
+            }
+        }
+
         val compatibleStart = try {
             prepareCompatibleOffset(source, partialFile, recordedPartial)
         } catch (failure: IOException) {
@@ -74,7 +97,7 @@ class VideoDownloadTransferEngine(
         var lastOpenFailure: ByteTransferOutcome.Failed? = null
 
         for (candidate in source.sourceCandidates) {
-            val guard = ResumeGuardingTransport(transport, source.expectedTotalBytes)
+            val guard = ResumeGuardingTransport(authorizedTransport, source.expectedTotalBytes)
             val neutral = ByteRangeTransferEngine(guard, bufferSize, fileAccess)
             val outcome = neutral.transfer(
                 sourceUrl = candidate,
@@ -100,7 +123,7 @@ class VideoDownloadTransferEngine(
                     return failed(source, safeLength(partialFile), null, VideoDownloadTransferFailure.Io("Unable to discard incompatible Video partial."))
                 }
                 startByte = 0L
-                val restarted = ByteRangeTransferEngine(transport, bufferSize, fileAccess).transfer(
+                val restarted = ByteRangeTransferEngine(authorizedTransport, bufferSize, fileAccess).transfer(
                     sourceUrl = candidate,
                     destination = partialFile,
                     startByte = 0L,
@@ -316,6 +339,9 @@ internal class VideoDownloadTransferRuntime(
                             containerFamily = mapping.first,
                             extension = mapping.second,
                             mimeType = mapping.third,
+                            isCurrentAuthority = {
+                                source.isCurrentAuthority() && sourceRepository.isCurrentSourceAuthority(rendition)
+                            },
                         ),
                     )
                 }

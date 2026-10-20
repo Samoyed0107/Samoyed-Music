@@ -24,6 +24,9 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
+import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvDecision
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryRepository
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryVideo
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
@@ -52,8 +55,24 @@ data class VideoPlaybackMediaGeneration(
     val videoRef: RemoteCatalogRef,
 )
 
+data class VideoPlaybackQualityOption(
+    val label: String,
+    val rendition: VideoRendition?,
+    val enabled: Boolean,
+    val disabledReason: String? = null,
+)
+
 private class VideoRecentAdmissionSession(
     var admitted: Boolean = false,
+)
+
+private data class StandardRenditionSwitchFallback(
+    val rendition: VideoRendition,
+    val preparedSource: VideoPlaybackPreparedSource.Remote,
+    val positionMs: Long,
+    val failedRendition: VideoRendition? = null,
+    val requestGeneration: Long? = null,
+    val mediaGeneration: VideoPlaybackMediaGeneration? = null,
 )
 
 data class VideoPlaybackSessionState(
@@ -61,6 +80,7 @@ data class VideoPlaybackSessionState(
     val downloadedOperationId: com.wenking.samoyedmusic.feature.video.download.VideoDownloadOperationId? = null,
     val downloadedVideo: DownloadedVideoPlaybackPresentation? = null,
     val availableRenditions: List<VideoRendition> = emptyList(),
+    val qualityOptions: List<VideoPlaybackQualityOption> = emptyList(),
     val selectedRendition: VideoRendition? = null,
     val preparedSource: VideoPlaybackPreparedSource? = null,
     val positionMs: Long = 0L,
@@ -320,6 +340,9 @@ class VideoPlaybackSessionOwner internal constructor(
     private val downloadedResolver: DownloadedVideoPlaybackResolver? = null,
 ) : ViewModel() {
     private val requestGeneration = AtomicLong(0L)
+    private var standardQualityGeneration = 0L
+    private var standardDiscoveryJob: Job? = null
+    private var pendingStandardFallback: StandardRenditionSwitchFallback? = null
     private val playbackGenerationSequence = AtomicLong(0L)
     private val scope: CoroutineScope get() = requestScope ?: viewModelScope
     private val projectionScope: CoroutineScope get() = positionProjectionScope ?: viewModelScope
@@ -419,7 +442,23 @@ class VideoPlaybackSessionOwner internal constructor(
                 if (mediaGeneration != activeMediaGeneration) return
                 val prepared = state.preparedSource ?: return
                 if (prepared.videoRef != mediaGeneration.videoRef) return
-                if (!ensureCurrentLitePreparedAuthority()) return
+                if (!ensureCurrentPreparedAuthority()) return
+                val fallback = pendingStandardFallback
+                if (
+                    fallback != null &&
+                    fallback.mediaGeneration == mediaGeneration &&
+                    fallback.requestGeneration == requestGeneration.get() &&
+                    fallback.failedRendition == state.selectedRendition &&
+                    fallback.rendition.videoRef == mediaGeneration.videoRef &&
+                    restoreStandardSwitchFallback(
+                        generation = requireNotNull(fallback.requestGeneration),
+                        failedRendition = requireNotNull(fallback.failedRendition),
+                        fallback = fallback.copy(positionMs = positionMs),
+                        disabledReason = "该清晰度暂时无法播放",
+                    )
+                ) {
+                    return
+                }
                 engineReportedPlaying = false
                 stopPositionProjection()
                 state = state.copy(
@@ -434,6 +473,12 @@ class VideoPlaybackSessionOwner internal constructor(
                     },
                 )
             }
+            override fun onRenderedFirstFrame(mediaGeneration: VideoPlaybackMediaGeneration) {
+                if (mediaGeneration != activeMediaGeneration) return
+                val fallback = pendingStandardFallback ?: return
+                if (fallback.mediaGeneration == mediaGeneration) pendingStandardFallback = null
+            }
+
         })
     }
 
@@ -454,13 +499,17 @@ class VideoPlaybackSessionOwner internal constructor(
         require(relationSongRef == null || relationSongRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song)
         activeRelationSongRef = relationSongRef
         val available = renditions.filter { !it.providerHash.isNullOrBlank() }
-        val selected = selectInitialRendition(available)
+        val standardRepository = (sourceRepository as? StandardMvAuthorizedSourceRepository)
+            ?.takeIf { it.authorizedBehavior == StandardMvBehavior.PLAY }
+        val selected = if (standardRepository == null) selectInitialRendition(available) else null
         val current = state
-        if (
-            current.video?.remoteRef == video.remoteRef &&
-            current.selectedRendition == selected &&
-            current.preparedSource is VideoPlaybackPreparedSource.Remote
-        ) {
+        val canReusePrepared = current.video?.remoteRef == video.remoteRef &&
+            current.preparedSource is VideoPlaybackPreparedSource.Remote &&
+            (
+                (standardRepository != null && current.selectedRendition in available) ||
+                    (standardRepository == null && current.selectedRendition == selected)
+            )
+        if (canReusePrepared) {
             state = current.copy(video = video, availableRenditions = available, presentation = VideoPresentation.Single)
             if (autoPlay) play()
             return
@@ -470,23 +519,44 @@ class VideoPlaybackSessionOwner internal constructor(
             activeRecentAdmissionSession = VideoRecentAdmissionSession()
         }
 
-        requestGeneration.incrementAndGet()
+        val openingGeneration = requestGeneration.incrementAndGet()
+        standardDiscoveryJob?.cancel()
+        pendingStandardFallback = null
+        standardQualityGeneration += 1L
         engineReportedPlaying = false
         stopPositionProjection()
         activeMediaGeneration = null
         activeHistoryVideo = null
         engine.pause()
+        val initialQualityOptions = if (standardRepository != null) {
+            initialStandardQualityOptions(video.remoteRef, available)
+        } else {
+            emptyList()
+        }
         state = VideoPlaybackSessionState(
             video = video,
             availableRenditions = available,
+            qualityOptions = initialQualityOptions,
             selectedRendition = selected,
             positionMs = if (current.video?.remoteRef == video.remoteRef) engine.currentPositionMs else 0L,
             userPlayIntent = autoPlay,
             presentation = VideoPresentation.Single,
-            phase = if (selected == null) VideoPlaybackPhase.Error else VideoPlaybackPhase.ResolvingSource,
-            failure = if (selected == null) VideoPlaybackFailure.NoSupportedRendition else null,
+            phase = if ((standardRepository != null && available.isNotEmpty()) || selected != null) {
+                VideoPlaybackPhase.ResolvingSource
+            } else {
+                VideoPlaybackPhase.Error
+            },
+            failure = if ((standardRepository != null && available.isNotEmpty()) || selected != null) {
+                null
+            } else {
+                VideoPlaybackFailure.NoSupportedRendition
+            },
         )
-        if (selected != null) resolveAndPrepare(selected, state.positionMs)
+        when {
+            standardRepository != null && available.isNotEmpty() ->
+                resolveStandardBootstrap(standardRepository, available, state.positionMs, openingGeneration)
+            selected != null -> resolveAndPrepare(selected, state.positionMs)
+        }
     }
 
     fun openDownloaded(
@@ -510,6 +580,9 @@ class VideoPlaybackSessionOwner internal constructor(
         activeRelationSongRef = null
         activeHistoryVideo = null
         activeRecentAdmissionSession = null
+        standardDiscoveryJob?.cancel()
+        pendingStandardFallback = null
+        standardQualityGeneration += 1L
         requestGeneration.incrementAndGet()
         engineReportedPlaying = false
         stopPositionProjection()
@@ -530,8 +603,32 @@ class VideoPlaybackSessionOwner internal constructor(
         if (rendition.videoRef != video.remoteRef || rendition !in state.availableRenditions) return
         if (!isCurrentlyAcceptedPlayableRendition(rendition)) return
         if (rendition == state.selectedRendition) return
+        val standardRepository = (sourceRepository as? StandardMvAuthorizedSourceRepository)
+            ?.takeIf { it.authorizedBehavior == StandardMvBehavior.PLAY }
+        if (standardRepository != null) {
+            val option = state.qualityOptions.firstOrNull { it.rendition == rendition } ?: return
+            if (!option.enabled) return
+        }
         val position = engine.currentPositionMs
         val intent = state.userPlayIntent
+        val fallback = if (standardRepository != null) {
+            pendingStandardFallback?.copy(
+                failedRendition = null,
+                requestGeneration = null,
+                mediaGeneration = null,
+            ) ?: run {
+                val previousRendition = state.selectedRendition
+                val previousSource = state.preparedSource as? VideoPlaybackPreparedSource.Remote
+                if (previousRendition != null && previousSource != null) {
+                    StandardRenditionSwitchFallback(previousRendition, previousSource, position)
+                } else {
+                    null
+                }
+            }
+        } else {
+            null
+        }
+        pendingStandardFallback = fallback
         requestGeneration.incrementAndGet()
         engineReportedPlaying = false
         stopPositionProjection()
@@ -546,7 +643,7 @@ class VideoPlaybackSessionOwner internal constructor(
             failure = null,
             userPlayIntent = intent,
         )
-        resolveAndPrepare(rendition, position)
+        resolveAndPrepare(rendition, position, fallback)
     }
 
     fun play() {
@@ -560,7 +657,7 @@ class VideoPlaybackSessionOwner internal constructor(
             state = state.copy(userPlayIntent = true)
             return
         }
-        if (!ensureCurrentLitePreparedAuthority()) return
+        if (!ensureCurrentPreparedAuthority()) return
         if (state.userPlayIntent && state.phase == VideoPlaybackPhase.Playing) return
         pauseCanonicalAudio()
         engine.play()
@@ -600,7 +697,7 @@ class VideoPlaybackSessionOwner internal constructor(
         if (!state.hasPlaybackIdentity() || !state.userPlayIntent || state.failure != null ||
             state.phase == VideoPlaybackPhase.Ended || state.preparedSource == null
         ) return
-        if (!ensureCurrentLitePreparedAuthority()) return
+        if (!ensureCurrentPreparedAuthority()) return
         pauseCanonicalAudio()
         engine.play()
         state = state.copy(phase = VideoPlaybackPhase.Playing)
@@ -609,7 +706,7 @@ class VideoPlaybackSessionOwner internal constructor(
 
     fun seekTo(positionMs: Long) {
         if (state.preparedSource == null) return
-        if (!ensureCurrentLitePreparedAuthority()) return
+        if (!ensureCurrentPreparedAuthority()) return
         val target = positionMs.coerceAtLeast(0L)
         engine.seekTo(target)
         state = state.copy(positionMs = target)
@@ -636,6 +733,9 @@ class VideoPlaybackSessionOwner internal constructor(
     /** Ends the feature-local Video session only; canonical audio is never resumed implicitly. */
     fun leaveVideoRouteFamily() {
         requestGeneration.incrementAndGet()
+        standardDiscoveryJob?.cancel()
+        pendingStandardFallback = null
+        standardQualityGeneration += 1L
         lifecycleSuspended = false
         engineReportedPlaying = false
         stopPositionProjection()
@@ -668,6 +768,132 @@ class VideoPlaybackSessionOwner internal constructor(
             phase = VideoPlaybackPhase.Error,
             failure = VideoPlaybackFailure.TransportPolicyRejected,
         )
+    }
+
+    private fun initialStandardQualityOptions(
+        videoRef: RemoteCatalogRef,
+        renditions: List<VideoRendition>,
+    ): List<VideoPlaybackQualityOption> = StandardMvProductRole.entries.map { role ->
+        when (val resolved = resolveStandardMvRole(videoRef, role, renditions)) {
+            is StandardMvRoleResolution.Present -> VideoPlaybackQualityOption(
+                label = role.productLabel,
+                rendition = resolved.rendition,
+                enabled = false,
+                disabledReason = "正在确认播放权限",
+            )
+            is StandardMvRoleResolution.Absent -> VideoPlaybackQualityOption(
+                label = role.productLabel,
+                rendition = null,
+                enabled = false,
+                disabledReason = "该视频不提供此清晰度",
+            )
+            is StandardMvRoleResolution.Invalid -> VideoPlaybackQualityOption(
+                label = role.productLabel,
+                rendition = null,
+                enabled = false,
+                disabledReason = "播放授权状态暂未验证",
+            )
+        }
+    }
+
+    private suspend fun resolveStandardPlayableSource(
+        repository: StandardMvAuthorizedSourceRepository,
+        rendition: VideoRendition,
+    ): VideoSourceResolutionResult {
+        val result = try {
+            kotlinx.coroutines.withTimeoutOrNull(25_000L) { repository.resolve(rendition) }
+                ?: VideoSourceResolutionResult.Failure(
+                    VideoSourceResolutionFailure.Transport(RemoteDataError.Timeout),
+                )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            VideoSourceResolutionResult.Failure(VideoSourceResolutionFailure.InvalidResponse)
+        }
+        return if (result is VideoSourceResolutionResult.Success &&
+            VideoTransportPolicy.approvedUrls(result.source).isEmpty()
+        ) {
+            VideoSourceResolutionResult.Failure(VideoSourceResolutionFailure.InvalidResponse)
+        } else result
+    }
+
+    private fun resolveStandardBootstrap(
+        repository: StandardMvAuthorizedSourceRepository,
+        renditions: List<VideoRendition>,
+        positionMs: Long,
+        openingGeneration: Long,
+    ) {
+        val videoRef = renditions.first().videoRef
+        val discoveryGeneration = standardQualityGeneration
+        fun currentDiscovery(): Boolean =
+            standardQualityGeneration == discoveryGeneration && state.video?.remoteRef == videoRef
+        fun publish(rendition: VideoRendition, result: VideoSourceResolutionResult) {
+            if (!currentDiscovery()) return
+            val granted = result is VideoSourceResolutionResult.Success &&
+                result.source.isCurrentAuthority() && repository.revalidateCurrentAuthority(rendition)
+            state = state.copy(qualityOptions = state.qualityOptions.map { option ->
+                if (option.rendition == rendition) option.copy(
+                    enabled = granted,
+                    disabledReason = if (granted) null else when (result) {
+                        is VideoSourceResolutionResult.Failure -> playbackFailureDisabledReason(result.reason)
+                        is VideoSourceResolutionResult.Success -> "播放授权状态暂未验证"
+                    },
+                ) else option
+            })
+            if (state.preparedSource != null) ensureCurrentStandardPreparedAuthority()
+        }
+        standardDiscoveryJob = scope.launch {
+            // Resolve low-to-high only until one exact playable source can start.
+            // No higher-tier request participates in this startup barrier.
+            if (!currentDiscovery() || requestGeneration.get() != openingGeneration) return@launch
+            val candidates = state.qualityOptions.mapNotNull { it.rendition }
+            var selectedIndex = -1
+            for ((index, rendition) in candidates.withIndex()) {
+                val resolved = resolveStandardPlayableSource(repository, rendition)
+                if (!currentDiscovery() || requestGeneration.get() != openingGeneration) return@launch
+                publish(rendition, resolved)
+                if (resolved is VideoSourceResolutionResult.Success &&
+                    resolved.source.isCurrentAuthority() && repository.revalidateCurrentAuthority(rendition)
+                ) {
+                    state = state.copy(selectedRendition = rendition)
+                    resolveAndPrepare(rendition, positionMs, preResolved = resolved)
+                    selectedIndex = index
+                    break
+                }
+            }
+            if (selectedIndex < 0) {
+                if (!currentDiscovery()) return@launch
+                state = state.copy(
+                    phase = VideoPlaybackPhase.Error,
+                    userPlayIntent = false,
+                    failure = VideoPlaybackFailure.SourceResolution(VideoSourceResolutionFailure.InvalidResponse),
+                )
+                return@launch
+            }
+            // Each remaining role has its own bounded discovery. A high-tier timeout
+            // changes that row only and cannot reset the selected source or intent.
+            for (rendition in candidates.drop(selectedIndex + 1)) {
+                launch {
+                    val result = resolveStandardPlayableSource(repository, rendition)
+                    publish(rendition, result)
+                }
+            }
+        }
+    }
+    private fun playbackAuthorityDisabledReason(decision: StandardMvDecision?): String = when (decision) {
+        StandardMvDecision.DENIED,
+        StandardMvDecision.DOWNGRADED,
+        StandardMvDecision.PROVIDER_REJECTED,
+        -> "当前账户无此清晰度播放权限"
+        else -> "播放授权状态暂未验证"
+    }
+
+    private fun playbackFailureDisabledReason(reason: VideoSourceResolutionFailure): String = when (reason) {
+        is VideoSourceResolutionFailure.Transport ->
+            if (reason.error == RemoteDataError.AccessDenied) "当前账户无此清晰度播放权限"
+            else "播放授权状态暂未验证"
+        is VideoSourceResolutionFailure.SourceUnavailable -> "该清晰度视频源暂不可用"
+        VideoSourceResolutionFailure.InvalidResponse -> "该清晰度视频源暂不可用"
     }
 
     private fun resolveDownloadedAndPrepare(
@@ -762,11 +988,16 @@ class VideoPlaybackSessionOwner internal constructor(
         )
     }
 
-    private fun resolveAndPrepare(rendition: VideoRendition, positionMs: Long) {
+    private fun resolveAndPrepare(
+        rendition: VideoRendition,
+        positionMs: Long,
+        fallback: StandardRenditionSwitchFallback? = null,
+        preResolved: VideoSourceResolutionResult? = null,
+    ) {
         val generation = requestGeneration.incrementAndGet()
         scope.launch {
             val resolved = try {
-                sourceRepository.resolve(rendition)
+                preResolved ?: sourceRepository.resolve(rendition)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -775,6 +1006,13 @@ class VideoPlaybackSessionOwner internal constructor(
             when (val result = resolved) {
                 is VideoSourceResolutionResult.Failure -> {
                     if (requestGeneration.get() != generation || state.selectedRendition != rendition) return@launch
+                    if (fallback != null && restoreStandardSwitchFallback(
+                            generation = generation,
+                            failedRendition = rendition,
+                            fallback = fallback,
+                            disabledReason = playbackFailureDisabledReason(result.reason),
+                        )
+                    ) return@launch
                     state = state.copy(
                         userPlayIntent = false,
                         phase = VideoPlaybackPhase.Error,
@@ -783,6 +1021,18 @@ class VideoPlaybackSessionOwner internal constructor(
                 }
                 is VideoSourceResolutionResult.Success -> {
                     if (requestGeneration.get() != generation || state.selectedRendition != rendition) return@launch
+                    if (sourceRepository is StandardMvAuthorizedSourceRepository &&
+                        (!result.source.isCurrentAuthority() || !sourceRepository.revalidateCurrentAuthority(rendition))
+                    ) {
+                        state = state.copy(
+                            userPlayIntent = false,
+                            phase = VideoPlaybackPhase.Error,
+                            failure = VideoPlaybackFailure.SourceResolution(
+                                VideoSourceResolutionFailure.Transport(RemoteDataError.AuthRequired),
+                            ),
+                        )
+                        return@launch
+                    }
                     if (sourceRepository is LiteForegroundVideoSourceRepository &&
                         (result.source.remoteTransportPolicy !=
                             VideoRemoteTransportPolicy.LiteZeroRedirectNoCredentials ||
@@ -796,6 +1046,13 @@ class VideoPlaybackSessionOwner internal constructor(
                         return@launch
                     }
                     if (VideoTransportPolicy.approvedUrls(result.source).isEmpty()) {
+                        if (fallback != null && restoreStandardSwitchFallback(
+                                generation = generation,
+                                failedRendition = rendition,
+                                fallback = fallback,
+                                disabledReason = "该清晰度视频源暂不可用",
+                            )
+                        ) return@launch
                         state = state.copy(
                             userPlayIntent = false,
                             phase = VideoPlaybackPhase.Error,
@@ -837,12 +1094,28 @@ class VideoPlaybackSessionOwner internal constructor(
                             state.selectedRendition != rendition
                         ) return@launch
                         activeMediaGeneration = null
+                        if (fallback != null && restoreStandardSwitchFallback(
+                                generation = generation,
+                                failedRendition = rendition,
+                                fallback = fallback,
+                                disabledReason = "该清晰度暂时无法播放",
+                            )
+                        ) return@launch
                         state = state.copy(
                             userPlayIntent = false,
                             phase = VideoPlaybackPhase.Error,
                             failure = VideoPlaybackFailure.PlayerFailure(failure.message),
                         )
                         return@launch
+                    }
+                    if (fallback != null) {
+                        pendingStandardFallback = fallback.copy(
+                            failedRendition = rendition,
+                            requestGeneration = generation,
+                            mediaGeneration = mediaGeneration,
+                        )
+                    } else {
+                        pendingStandardFallback = null
                     }
                     if (state.userPlayIntent && !lifecycleSuspended && state.failure == null &&
                         state.phase != VideoPlaybackPhase.Ended
@@ -854,6 +1127,90 @@ class VideoPlaybackSessionOwner internal constructor(
                 }
             }
         }
+    }
+
+    private fun restoreStandardSwitchFallback(
+        generation: Long,
+        failedRendition: VideoRendition,
+        fallback: StandardRenditionSwitchFallback,
+        disabledReason: String,
+    ): Boolean {
+        if (requestGeneration.get() != generation || state.selectedRendition != failedRendition) return false
+        val repository = (sourceRepository as? StandardMvAuthorizedSourceRepository)
+            ?.takeIf { it.authorizedBehavior == StandardMvBehavior.PLAY }
+            ?: return false
+        val options = state.qualityOptions.map { option ->
+            if (option.rendition == failedRendition) {
+                option.copy(enabled = false, disabledReason = disabledReason)
+            } else {
+                option
+            }
+        }
+        if (!fallback.preparedSource.resolvedSource.isCurrentAuthority() ||
+            !repository.revalidateCurrentAuthority(fallback.rendition)
+        ) {
+            pendingStandardFallback = null
+            activeMediaGeneration = null
+            activeHistoryVideo = null
+            engineReportedPlaying = false
+            stopPositionProjection()
+            engine.pause()
+            engine.clear()
+            state = state.copy(
+                qualityOptions = options.map { option ->
+                    if (option.rendition != null) {
+                        option.copy(enabled = false, disabledReason = "播放授权状态已过期，请刷新后重试")
+                    } else {
+                        option
+                    }
+                },
+                preparedSource = null,
+                userPlayIntent = false,
+                phase = VideoPlaybackPhase.Error,
+                failure = VideoPlaybackFailure.SourceResolution(
+                    VideoSourceResolutionFailure.Transport(RemoteDataError.AuthRequired),
+                ),
+            )
+            return true
+        }
+
+        val mediaGeneration = VideoPlaybackMediaGeneration(
+            sequence = playbackGenerationSequence.incrementAndGet(),
+            videoRef = fallback.rendition.videoRef,
+        )
+        activeMediaGeneration = mediaGeneration
+        activeHistoryVideo = state.video?.toPlaybackHistoryVideoOrNull(activeRelationSongRef)
+        engineReportedPlaying = false
+        stopPositionProjection()
+        val currentIntent = state.userPlayIntent
+        pendingStandardFallback = null
+        state = state.copy(
+            qualityOptions = options,
+            selectedRendition = fallback.rendition,
+            preparedSource = fallback.preparedSource,
+            positionMs = fallback.positionMs,
+            userPlayIntent = currentIntent,
+            phase = if (currentIntent) VideoPlaybackPhase.Ready else VideoPlaybackPhase.Paused,
+            failure = null,
+        )
+        try {
+            engine.prepare(fallback.preparedSource, fallback.positionMs, mediaGeneration)
+        } catch (failure: Exception) {
+            activeMediaGeneration = null
+            state = state.copy(
+                preparedSource = null,
+                userPlayIntent = false,
+                phase = VideoPlaybackPhase.Error,
+                failure = VideoPlaybackFailure.PlayerFailure(failure.message),
+            )
+            return true
+        }
+        if (currentIntent && !lifecycleSuspended) {
+            pauseCanonicalAudio()
+            engine.play()
+            state = state.copy(phase = VideoPlaybackPhase.Playing)
+        }
+        return true
     }
 
     private fun syncPositionProjection() {
@@ -888,10 +1245,51 @@ class VideoPlaybackSessionOwner internal constructor(
                 ) {
                     break
                 }
-                if (!ensureCurrentLitePreparedAuthority()) break
+                if (!ensureCurrentPreparedAuthority()) break
                 state = state.copy(positionMs = engine.currentPositionMs)
             }
         }
+    }
+
+    private fun ensureCurrentPreparedAuthority(): Boolean =
+        ensureCurrentLitePreparedAuthority() && ensureCurrentStandardPreparedAuthority()
+
+    private fun ensureCurrentStandardPreparedAuthority(): Boolean {
+        val repository = (sourceRepository as? StandardMvAuthorizedSourceRepository)
+            ?.takeIf { it.authorizedBehavior == StandardMvBehavior.PLAY }
+            ?: return true
+        val prepared = state.preparedSource as? VideoPlaybackPreparedSource.Remote ?: return true
+        if (prepared.resolvedSource.isCurrentAuthority() &&
+            repository.revalidateCurrentAuthority(prepared.resolvedSource.rendition)
+        ) return true
+
+        requestGeneration.incrementAndGet()
+        standardQualityGeneration += 1L
+        standardDiscoveryJob?.cancel()
+        pendingStandardFallback = null
+        lifecycleSuspended = false
+        engineReportedPlaying = false
+        stopPositionProjection()
+        activeMediaGeneration = null
+        activeHistoryVideo = null
+        engine.pause()
+        engine.clear()
+        state = state.copy(
+            qualityOptions = state.qualityOptions.map { option ->
+                if (option.rendition != null) {
+                    option.copy(enabled = false, disabledReason = "播放授权状态已过期，请刷新后重试")
+                } else {
+                    option
+                }
+            },
+            preparedSource = null,
+            userPlayIntent = false,
+            phase = VideoPlaybackPhase.Error,
+            failure = VideoPlaybackFailure.SourceResolution(
+                VideoSourceResolutionFailure.Transport(RemoteDataError.AuthRequired),
+            ),
+        )
+        return false
     }
 
     private fun ensureCurrentLitePreparedAuthority(): Boolean {

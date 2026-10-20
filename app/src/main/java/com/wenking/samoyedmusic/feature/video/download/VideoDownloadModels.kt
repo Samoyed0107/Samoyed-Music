@@ -150,6 +150,8 @@ data class VideoDownloadSourceDescriptor(
     val containerFamily: String,
     val extension: String,
     val mimeType: String,
+    /** Live only: not part of VideoDownloadIdentity, repository encoding or resume checkpoints. */
+    val isCurrentAuthority: () -> Boolean = { true },
 ) {
     init {
         require(sourceCandidates.all(String::isNotBlank))

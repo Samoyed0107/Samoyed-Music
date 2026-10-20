@@ -1,7 +1,12 @@
 package com.wenking.samoyedmusic.feature.video.download.platform
 
+import android.app.Application
 import android.content.Context
-import com.wenking.samoyedmusic.feature.video.defaultVideoSourceRepository
+import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
+import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeClient
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.feature.video.StandardMvAuthorizedSourceRepository
+import com.wenking.samoyedmusic.feature.video.StandardMvSessionSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoRegisteredAuthorityStore
 import com.wenking.samoyedmusic.feature.video.download.LiteVideoDownloadRepository
 import com.wenking.samoyedmusic.feature.video.download.backendVideoDownloadSourceRepository
@@ -58,12 +63,19 @@ internal object ProductionVideoDownloadGraph {
         repository: VideoDownloadRepository = AtomicFileVideoDownloadRepository(context.applicationContext),
     ): VideoDownloadProductionRuntime {
         val applicationContext = context.applicationContext
+        val application = applicationContext as? Application
+            ?: error("Video Download production graph requires Application context.")
+        val standardDownloadSources = StandardMvAuthorizedSourceRepository(
+            privileges = StandardMvPrivilegeClient(ProductionAuthRuntime.production(application)),
+            behavior = StandardMvBehavior.DOWNLOAD,
+            delegate = StandardMvSessionSourceRepository(ProductionAuthRuntime.production(application)),
+        )
         val storageLayout = VideoDownloadStorageLayout(applicationContext.noBackupFilesDir)
         val liteDownloads = LiteVideoDownloadRepository(LiteVideoRegisteredAuthorityStore(applicationContext))
         val lifecycle = VideoDownloadLifecycleCoordinator(
             repository = repository,
             storageLayout = storageLayout,
-            sourceRepository = backendVideoDownloadSourceRepository(defaultVideoSourceRepository(), liteDownloads),
+            sourceRepository = backendVideoDownloadSourceRepository(standardDownloadSources, liteDownloads),
             transferEngine = VideoDownloadTransferEngine(),
         )
         val completion = VideoDownloadCoordinator(

@@ -120,6 +120,8 @@ class VideoTransportPolicyTest {
                 "fsmvandroid.tx.kugou.com" to "false",
                 "fsmvpc.kugou.com" to "false",
                 "fsmvpc.tx.kugou.com" to "false",
+                "fs.youthandroid2.kugou.com" to "false",
+                "fs.youthandroid.kugou.com" to "false",
             ),
             actual,
         )

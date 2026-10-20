@@ -117,9 +117,12 @@ suspend fun resolveRemoteVideoEntry(
                 .firstOrNull { relation -> relation.videoRef == request.videoRef }
                 ?: return RemoteVideoEntryResolution.Unavailable
             val video = batch.videoFor(exactRelation.videoRef) ?: return RemoteVideoEntryResolution.Unavailable
+            val candidates = batch.renditionCandidatesFor(exactRelation.videoRef)
+            val standardProductRenditions =
+                projectStandardMvPlaybackRenditions(exactRelation.videoRef, candidates)
             RemoteVideoEntryResolution.Ready(
                 video = video,
-                renditions = batch.renditionsFor(exactRelation.videoRef),
+                renditions = standardProductRenditions ?: batch.renditionsFor(exactRelation.videoRef),
             )
         }
     }
@@ -241,6 +244,7 @@ fun RemoteFullscreenVideoPlaybackScreen(
     onBack: () -> Unit,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
+    showPlaybackQualityControl: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     DisposableEffect(owner) {
@@ -284,6 +288,8 @@ fun RemoteFullscreenVideoPlaybackScreen(
             Spacer(Modifier.width(KcpSpacing.sm))
             RemoteVideoQualityControl(
                 renditions = state.availableRenditions,
+                visible = showPlaybackQualityControl,
+                qualityOptions = state.qualityOptions,
                 selectedRendition = state.selectedRendition,
                 onQualitySelected = { rendition ->
                     restartControlsInactivity()
@@ -564,6 +570,7 @@ internal fun RemoteFullscreenChrome(
     onQualitySelected: (VideoRendition) -> Unit,
     onQualityMenuOpen: () -> Unit = {},
     onTimelineInteractionActiveChanged: (Boolean) -> Unit = {},
+    showPlaybackQualityControl: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     VideoPlaybackFullscreenChrome(
@@ -591,6 +598,8 @@ internal fun RemoteFullscreenChrome(
             Spacer(Modifier.width(KcpSpacing.sm))
             RemoteVideoQualityControl(
                 renditions = state.availableRenditions,
+                visible = showPlaybackQualityControl,
+                qualityOptions = state.qualityOptions,
                 selectedRendition = state.selectedRendition,
                 onQualitySelected = { rendition ->
                     restartControlsInactivity()
@@ -609,16 +618,27 @@ internal fun RemoteFullscreenChrome(
 @Composable
 private fun RemoteVideoQualityControl(
     renditions: List<VideoRendition>,
+    visible: Boolean = true,
+    qualityOptions: List<VideoPlaybackQualityOption> = emptyList(),
     selectedRendition: VideoRendition?,
     onQualitySelected: (VideoRendition) -> Unit,
     onMenuOpen: () -> Unit = {},
 ) {
-    val meaningful = renditions.mapNotNull { rendition ->
-        remoteVideoRenditionLabel(rendition)?.let { label -> rendition to label }
+    if (!visible || renditions.any { it.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE }) return
+    val meaningful = if (qualityOptions.isNotEmpty()) {
+        qualityOptions
+    } else {
+        renditions.mapNotNull { rendition ->
+            remoteVideoRenditionLabel(rendition)?.let { label ->
+                VideoPlaybackQualityOption(label = label, rendition = rendition, enabled = true)
+            }
+        }
     }
     if (meaningful.isEmpty()) return
-    val selected = meaningful.firstOrNull { it.first == selectedRendition } ?: meaningful.first()
-    var expanded by remember(renditions, selectedRendition) { mutableStateOf(false) }
+    val selected = meaningful.firstOrNull { it.rendition == selectedRendition }
+        ?: meaningful.firstOrNull { it.enabled }
+        ?: meaningful.first()
+    var expanded by remember(renditions, qualityOptions, selectedRendition) { mutableStateOf(false) }
     Box {
         val selectable = meaningful.size > 1
         Box(
@@ -631,15 +651,30 @@ private fun RemoteVideoQualityControl(
                 .padding(horizontal = KcpSpacing.sm),
             contentAlignment = Alignment.Center,
         ) {
-            Text(selected.second, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            Text(selected.label, color = Color.White, style = MaterialTheme.typography.bodyMedium)
         }
         DropdownMenu(expanded = expanded && selectable, onDismissRequest = { expanded = false }) {
-            meaningful.forEach { (rendition, label) ->
+            meaningful.forEach { option ->
+                val rendition = option.rendition
                 DropdownMenuItem(
-                    text = { Text(label) },
+                    text = {
+                        Column {
+                            Text(option.label)
+                            option.disabledReason?.let { reason ->
+                                Text(
+                                    reason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    enabled = option.enabled && rendition != null,
                     onClick = {
-                        expanded = false
-                        onQualitySelected(rendition)
+                        if (rendition != null) {
+                            expanded = false
+                            onQualitySelected(rendition)
+                        }
                     },
                 )
             }
@@ -655,7 +690,8 @@ internal fun remoteVideoArtistLabel(video: Video): String? =
 internal fun remoteVideoDurationLabel(durationMs: Long?): String? =
     durationMs?.coerceAtLeast(0L)?.let(::formatVideoPlaybackTime)
 
-internal fun remoteVideoRenditionLabel(rendition: VideoRendition): String? = when {
+internal fun remoteVideoRenditionLabel(rendition: VideoRendition): String? =
+    standardMvRoleFor(rendition)?.productLabel ?: when {
     rendition.height != null && rendition.height > 0 -> "${rendition.height}P"
     !rendition.providerTier.isNullOrBlank() -> rendition.providerTier
     else -> null
