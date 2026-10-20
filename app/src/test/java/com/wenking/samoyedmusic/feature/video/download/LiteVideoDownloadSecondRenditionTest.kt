@@ -22,15 +22,198 @@ import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
 import com.wenking.samoyedmusic.feature.video.VideoSourceRepository
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionFailure
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class LiteVideoDownloadSecondRenditionTest {
+    @Test
+    fun delayedSuccessfulCompletionCannotOverwriteNewerResolutionOwner() {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val rendition = runBlocking {
+            (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+                .single { it.label == "超清" }.rendition
+        }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val details = AtomicInteger()
+        wire.onDetail = {
+            if (details.incrementAndGet() == 1) {
+                started.countDown()
+                check(release.await(20, TimeUnit.SECONDS))
+            }
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val old = pool.submit<VideoSourceResolutionResult> { runBlocking { repository.resolve(rendition) } }
+            assertTrue(started.await(20, TimeUnit.SECONDS))
+            val fresh = runBlocking { repository.resolve(rendition) }
+            assertTrue(fresh is VideoSourceResolutionResult.Success)
+            // Inspect the exact slot owner, not the authority value: both attempts use B.
+            val slotMapField = repository.javaClass.getDeclaredField("resolvedAuthorities")
+            slotMapField.isAccessible = true
+            val slots = slotMapField.get(repository) as Map<*, *>
+            val slot = requireNotNull(slots[rendition])
+            val ownerField = slot.javaClass.getDeclaredField("attempt")
+            ownerField.isAccessible = true
+            val newerOwner = ownerField.get(slot)
+            release.countDown()
+            assertTrue(old.get(20, TimeUnit.SECONDS) is VideoSourceResolutionResult.Success)
+            val after = requireNotNull(slots[rendition])
+            assertSame(newerOwner, ownerField.get(after))
+            assertTrue(repository.isCurrentSourceAuthority(rendition))
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun differentRenditionsRemainIndependentDuringConcurrentResolution() {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val options = runBlocking {
+            (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+        }
+        val renditions = options.filter { it.label == "标清" || it.label == "超清" }
+            .map { it.rendition }
+        val entered = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        wire.onDetail = {
+            entered.countDown()
+            check(release.await(20, TimeUnit.SECONDS))
+        }
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val futures = renditions.map { rendition ->
+                pool.submit<VideoSourceResolutionResult> { runBlocking { repository.resolve(rendition) } }
+            }
+            assertTrue("Different renditions must enter Detail concurrently", entered.await(20, TimeUnit.SECONDS))
+            release.countDown()
+            assertTrue(futures.all { it.get(20, TimeUnit.SECONDS) is VideoSourceResolutionResult.Success })
+            assertTrue(renditions.all { repository.isCurrentSourceAuthority(it) })
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun oldAuthorityFailureMustNotDeleteNewAuthoritySuccess() {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val rendition = runBlocking {
+            (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+                .single { it.label == "超清" }.rendition
+        }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val details = AtomicInteger()
+        wire.onDetail = {
+            if (details.incrementAndGet() == 1) {
+                started.countDown()
+                check(release.await(20, TimeUnit.SECONDS))
+            }
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val old = pool.submit<VideoSourceResolutionResult> { runBlocking { repository.resolve(rendition) } }
+            assertTrue(started.await(20, TimeUnit.SECONDS))
+            wire.authority = AUTHORITY.copy(namespace = "new-authority", namespaceEpoch = 2)
+            val newSource = runBlocking {
+                (repository.resolve(rendition) as VideoSourceResolutionResult.Success).source
+            }
+            val runtime = VideoDownloadTransferRuntime(repository, VideoDownloadTransferEngine())
+            val descriptor = runBlocking {
+                (runtime.resolveDescriptor(rendition) as VideoDownloadResolvedDescriptorResult.Success).source
+            }
+            assertTrue(descriptor.isCurrentAuthority())
+            release.countDown()
+            assertEquals(
+                VideoSourceResolutionFailure.Transport(RemoteDataError.AuthRequired),
+                (old.get(20, TimeUnit.SECONDS) as VideoSourceResolutionResult.Failure).reason,
+            )
+            assertTrue(newSource.isCurrentAuthority())
+            assertTrue(repository.isCurrentSourceAuthority(rendition))
+            assertTrue(descriptor.isCurrentAuthority())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun sameAuthorityOldNetworkFailureMustNotDeleteNewSuccess() {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val rendition = runBlocking {
+            (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+                .single { it.label == "超清" }.rendition
+        }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val details = AtomicInteger()
+        wire.onDetail = {
+            if (details.incrementAndGet() == 1) {
+                started.countDown()
+                check(release.await(20, TimeUnit.SECONDS))
+                throw UnknownHostException("old request fails after successful B")
+            }
+        }
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val old = pool.submit<VideoSourceResolutionResult> { runBlocking { repository.resolve(rendition) } }
+            assertTrue(started.await(20, TimeUnit.SECONDS))
+            val newSource = runBlocking {
+                (repository.resolve(rendition) as VideoSourceResolutionResult.Success).source
+            }
+            val runtime = VideoDownloadTransferRuntime(repository, VideoDownloadTransferEngine())
+            val descriptor = runBlocking {
+                (runtime.resolveDescriptor(rendition) as VideoDownloadResolvedDescriptorResult.Success).source
+            }
+            assertTrue(descriptor.isCurrentAuthority())
+            release.countDown()
+            assertEquals(
+                VideoSourceResolutionFailure.Transport(RemoteDataError.Network),
+                (old.get(20, TimeUnit.SECONDS) as VideoSourceResolutionResult.Failure).reason,
+            )
+            assertTrue(newSource.isCurrentAuthority())
+            assertTrue(repository.isCurrentSourceAuthority(rendition))
+            assertTrue(descriptor.isCurrentAuthority())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun latestExplicitAuthenticationDenialInvalidatesEarlierCachedDescriptor() = runBlocking {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val rendition = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+            .single { it.label == "超清" }.rendition
+        val runtime = VideoDownloadTransferRuntime(repository, VideoDownloadTransferEngine())
+        val descriptor = (runtime.resolveDescriptor(rendition) as VideoDownloadResolvedDescriptorResult.Success).source
+        assertTrue(descriptor.isCurrentAuthority())
+        wire.detailStatus = 401
+        assertEquals(
+            VideoSourceResolutionFailure.Transport(RemoteDataError.AuthRequired),
+            (repository.resolve(rendition) as VideoSourceResolutionResult.Failure).reason,
+        )
+        assertFalse("Confirmed newest 401 must fence an older cached mapping", repository.isCurrentSourceAuthority(rendition))
+        assertFalse(descriptor.isCurrentAuthority())
+    }
+
     @Test
     fun allFourRealRolesHaveIndependentDownloadPrivilegeAndExactIdentity() = runBlocking {
         val wire = Wire().apply { includeExtraTiers = true }
@@ -539,6 +722,9 @@ class LiteVideoDownloadSecondRenditionTest {
     }
 
     private class Wire {
+        @Volatile var onDetail: (() -> Unit)? = null
+        @Volatile var detailStatus: Int = 200
+        @Volatile
         var authority: LiteVideoRealPlaybackAuthority? = AUTHORITY
         var includeSd = true
         var includeExtraTiers = false
@@ -570,7 +756,10 @@ class LiteVideoDownloadSecondRenditionTest {
             },
             http = LiteVideoProviderHttpExecutor { request ->
                 val body = when (request.url.encodedPath) {
-                    "/v1/video" -> transformDetail(detailBody())
+                    "/v1/video" -> {
+                        onDetail?.invoke()
+                        transformDetail(detailBody())
+                    }
                     "/v1/get_video_privilege" -> {
                         val buffer = Buffer()
                         requireNotNull(request.body).writeTo(buffer)
@@ -602,7 +791,7 @@ class LiteVideoDownloadSecondRenditionTest {
                     }
                     else -> error("Unexpected Provider request: ${request.url.encodedPath}")
                 }
-                LiteVideoProviderHttpResponse(200, body)
+                LiteVideoProviderHttpResponse(if (request.url.encodedPath == "/v1/video") detailStatus else 200, body)
             },
             clockSeconds = { 1_800_000_000L },
             ioDispatcher = Dispatchers.Unconfined,

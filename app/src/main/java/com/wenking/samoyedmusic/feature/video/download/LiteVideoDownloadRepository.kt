@@ -29,7 +29,12 @@ internal class LiteVideoDownloadRepository(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : VideoSourceRepository {
-    private val resolvedAuthorities = ConcurrentHashMap<VideoRendition, LiteVideoRealPlaybackAuthority>()
+    /** In-flight attempts have unique ownership, scoped to one exact rendition. */
+    private data class ResolutionSlot(
+        val attempt: Any,
+        val publishedAuthority: LiteVideoRealPlaybackAuthority?,
+    )
+    private val resolvedAuthorities = ConcurrentHashMap<VideoRendition, ResolutionSlot>()
 
     suspend fun loadOptions(
         videoRef: RemoteCatalogRef,
@@ -54,8 +59,14 @@ internal class LiteVideoDownloadRepository(
         Unit
     }
 
-    override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult =
-        when (val result = boundary {
+    override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult {
+        val attempt = Any()
+        // Only the most recently started attempt may publish or clean its slot.
+        // A pending attempt does not invalidate the last successfully published authority.
+        resolvedAuthorities.compute(rendition) { _, previous ->
+            ResolutionSlot(attempt, previous?.publishedAuthority)
+        }
+        return when (val result = boundary {
             val admitted = admittedRendition(rendition)
             val leaf = LiteVideoDirectSourceLeaf(clockSeconds)
             val sourceBody = exchange(admitted.detail.authority, leaf.downloadSource(
@@ -82,7 +93,11 @@ internal class LiteVideoDownloadRepository(
             }) reject(RemoteDataError.InvalidResponse)
             val responseAuthority = admitted.detail.authority
             ensureCurrent(responseAuthority)
-            resolvedAuthorities[rendition] = responseAuthority
+            // Atomic publication: a stale completion cannot overwrite a newer owner's mapping.
+            resolvedAuthorities.computeIfPresent(rendition) { _, slot ->
+                if (slot.attempt === attempt) slot.copy(publishedAuthority = responseAuthority)
+                else slot
+            }
             ResolvedVideoSource(
                 videoRef = rendition.videoRef,
                 rendition = rendition,
@@ -95,16 +110,31 @@ internal class LiteVideoDownloadRepository(
         }) {
             is RemoteDataResult.Success -> VideoSourceResolutionResult.Success(result.value)
             is RemoteDataResult.Failure -> {
-                resolvedAuthorities.remove(rendition)
+                // A late failure never deletes a different attempt's successful entry,
+                // including two concurrent resolutions under an identical authority.
+                resolvedAuthorities.computeIfPresent(rendition) { _, slot ->
+                    when {
+                        // A late failed attempt has no authority over a newer publication.
+                        slot.attempt !== attempt -> slot
+                        // A current attempt's explicit Provider denial fences any earlier
+                        // cached descriptor, even if local authority removal is delayed.
+                        result.error == RemoteDataError.AuthRequired ||
+                            result.error == RemoteDataError.AccessDenied -> null
+                        // Transient failures do not revoke an independently validated source.
+                        slot.publishedAuthority?.let(::isCurrent) == true -> slot
+                        else -> null
+                    }
+                }
                 VideoSourceResolutionResult.Failure(
                     VideoSourceResolutionFailure.Transport(result.error),
                 )
             }
         }
+    }
 
     override fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean {
         if (!isSupportedCurrentnessIdentity(rendition)) return false
-        val resolvedAuthority = resolvedAuthorities[rendition] ?: return false
+        val resolvedAuthority = resolvedAuthorities[rendition]?.publishedAuthority ?: return false
         return isCurrent(resolvedAuthority)
     }
 
