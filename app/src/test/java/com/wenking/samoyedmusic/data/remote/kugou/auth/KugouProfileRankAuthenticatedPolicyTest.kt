@@ -211,6 +211,8 @@ class KugouProfileRankAuthenticatedPolicyTest {
                 "tracker-source",
                 "audio-identity",
                 "standard-download-privilege",
+                "standard-mv-privilege-play",
+                "standard-mv-privilege-download",
             ),
             keys,
         )

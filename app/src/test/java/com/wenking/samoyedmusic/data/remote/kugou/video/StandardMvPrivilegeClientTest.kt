@@ -10,10 +10,63 @@ import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
 import com.wenking.samoyedmusic.core.model.*
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
+import com.wenking.samoyedmusic.feature.download.*
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouStandardDownloadQualityCapabilityRepository
 
 class StandardMvPrivilegeClientTest {
     private val hash = "0123456789abcdef0123456789abcdef"
     private val grant = """{"status":1,"error_code":0,"data":[{"id":123,"hash":"0123456789abcdef0123456789abcdef","level":2,"status":1,"privilege":0,"pay_type":0,"fail_process":0,"sale_mode":0}]}"""
+
+    @Test fun sharedRuntimeGenerationReplacementAndLogoutInvalidateAudioAndBothMvAuthorities() = runTest {
+        val runtime = runtime(this) { request ->
+            AuthenticatedResponse(200, when (request.endpoint) {
+                "/kmr/v2/audio" -> """{"status":1,"data":[{"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$hash"}}]}"""
+                "/v3/get_my_info" -> """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":6}}"""
+                "/v1/get_res_privilege/lite" -> """{"status":1,"error_code":0,"userinfo":{"vip_type":6},"data":[{"quality":"128","hash":"$hash","album_id":"444","album_audio_id":222,"status":2,"privilege":10,"fail_process":0,"pay_type":0,"relate_goods":[]}]}"""
+                else -> grant
+            })
+        }
+        advanceUntilIdle()
+        val audio = com.wenking.samoyedmusic.data.remote.kugou.download.KugouStandardDownloadPrivilegeAuthority(runtime)
+        val query = com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "123"), hash,
+        )
+        val snapshot = (audio.fetch(query) as RemoteDataResult.Success).value
+        val mv = StandardMvPrivilegeClient(runtime)
+        val grants = StandardMvBehavior.entries.map { mv.check("123", 2, hash, it) }
+        assertTrue(audio.isCurrent(snapshot))
+        assertTrue(grants.all { it.decision == StandardMvDecision.GRANTED && mv.isCurrent(it) })
+        assertEquals(DownloadAccess.ExactSourceCandidate, snapshot.evidence.capabilities.getValue(AudioQuality.Standard).access)
+        val request = DownloadRequestIdentity(query.songRef, AudioQuality.Standard, hash)
+        val exactSource = DownloadSourceDescriptor(request, AudioQuality.Standard, AudioQuality.Standard,
+            hash, DownloadContainerFamily.Mp3, "mp3", 128000, 1234, null,
+            listOf("https://fixture.invalid/audio"), false, DownloadSourceAuthorityScope.CurrentAccountSession)
+        val currentAuthority = {
+            runtime.authenticatedRequestContext?.takeIf {
+                runtime.isCurrent(it) && runtime.isCurrentSessionGeneration(it.sessionGeneration)
+            }?.let(VipPreparationAuthority::from)
+        }
+        val guarded = PreparedStandardTransferSource(
+            DownloadSourceRepository { DownloadSourceResult.Success(exactSource) },
+            KugouStandardDownloadQualityCapabilityRepository(audio), currentAuthority,
+        )
+        assertTrue(guarded.resolve(request) is DownloadSourceResult.Failure)
+        assertTrue(guarded.authorizeExisting(request, currentAuthority()))
+        assertTrue(guarded.resolve(request) is DownloadSourceResult.Success)
+
+        // Replacement advances the canonical generation before StateFlow publication.
+        runtime.generationAuthority.advance()
+        assertFalse(audio.isCurrent(snapshot))
+        assertTrue(grants.none(mv::isCurrent))
+        assertTrue(audio.fetch(query) is RemoteDataResult.Failure)
+        assertTrue(guarded.resolve(request) is DownloadSourceResult.Failure)
+        assertEquals(StandardMvDecision.STALE_SESSION, mv.check("123", 2, hash, StandardMvBehavior.DOWNLOAD).decision)
+        runtime.logout()
+        assertFalse(audio.isCurrent(snapshot))
+        assertTrue(grants.none(mv::isCurrent))
+        assertTrue(audio.fetch(query) is RemoteDataResult.Failure)
+        assertEquals(StandardMvDecision.AUTH_REQUIRED, mv.check("123", 2, hash, StandardMvBehavior.PLAY).decision)
+    }
 
     @Test fun sourceUsesValidatedSessionContextRatherThanAnonymousContext() = runTest {
         val runtime = runtime(this) { AuthenticatedResponse(200, grant) }
