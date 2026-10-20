@@ -285,18 +285,21 @@ fun RemoteFullscreenVideoPlaybackScreen(
                 },
                 selected = isFavorite,
             )
-            Spacer(Modifier.width(KcpSpacing.sm))
-            RemoteVideoQualityControl(
-                renditions = state.availableRenditions,
-                visible = showPlaybackQualityControl,
-                qualityOptions = state.qualityOptions,
-                selectedRendition = state.selectedRendition,
-                onQualitySelected = { rendition ->
-                    restartControlsInactivity()
-                    owner.selectRendition(rendition)
-                },
-                onMenuOpen = restartControlsInactivity,
-            )
+            if (showPlaybackQualityControl && state.availableRenditions.none {
+                    it.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE
+                }) {
+                Spacer(Modifier.width(KcpSpacing.sm))
+                RemoteVideoQualityControl(
+                    renditions = state.availableRenditions,
+                    qualityOptions = state.qualityOptions,
+                    selectedRendition = state.selectedRendition,
+                    onQualitySelected = { rendition ->
+                        restartControlsInactivity()
+                        owner.selectRendition(rendition)
+                    },
+                    onMenuOpen = restartControlsInactivity,
+                )
+            }
         },
         overlay = {
             if (state.phase == VideoPlaybackPhase.Buffering || state.phase == VideoPlaybackPhase.ResolvingSource) {
@@ -595,21 +598,24 @@ internal fun RemoteFullscreenChrome(
                 },
                 selected = isFavorite,
             )
-            Spacer(Modifier.width(KcpSpacing.sm))
-            RemoteVideoQualityControl(
-                renditions = state.availableRenditions,
-                visible = showPlaybackQualityControl,
-                qualityOptions = state.qualityOptions,
-                selectedRendition = state.selectedRendition,
-                onQualitySelected = { rendition ->
-                    restartControlsInactivity()
-                    onQualitySelected(rendition)
-                },
-                onMenuOpen = {
-                    restartControlsInactivity()
-                    onQualityMenuOpen()
-                },
-            )
+            if (showPlaybackQualityControl && state.availableRenditions.none {
+                    it.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE
+                }) {
+                Spacer(Modifier.width(KcpSpacing.sm))
+                RemoteVideoQualityControl(
+                    renditions = state.availableRenditions,
+                    qualityOptions = state.qualityOptions,
+                    selectedRendition = state.selectedRendition,
+                    onQualitySelected = { rendition ->
+                        restartControlsInactivity()
+                        onQualitySelected(rendition)
+                    },
+                    onMenuOpen = {
+                        restartControlsInactivity()
+                        onQualityMenuOpen()
+                    },
+                )
+            }
         },
         modifier = modifier,
     )
