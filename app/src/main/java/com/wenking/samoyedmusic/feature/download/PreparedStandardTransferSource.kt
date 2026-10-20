@@ -139,7 +139,8 @@ internal class PreparedStandardTransferSource(
             if (capability == null || !capability.providerRenditionHash.matches(Regex("[0-9a-fA-F]{32}")) ||
                 capability.quality != request.requestedQuality) DownloadSourceResult.Failure(DownloadSourceFailure.InvalidResponse)
             else if (capability.access != DownloadAccess.Free && capability.access != DownloadAccess.VipRequired &&
-                    capability.access != DownloadAccess.AuthRequired) DownloadSourceResult.Failure(
+                    capability.access != DownloadAccess.AuthRequired &&
+                    capability.access != DownloadAccess.ExactSourceCandidate) DownloadSourceResult.Failure(
                 DownloadSourceFailure.AccessRestricted(capability.access))
             else when (val result = sources.resolve(request)) {
                 is DownloadSourceResult.Failure -> result

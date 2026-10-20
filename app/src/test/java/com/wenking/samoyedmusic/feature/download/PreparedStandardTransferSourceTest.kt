@@ -20,14 +20,32 @@ class PreparedStandardTransferSourceTest {
         resolve: suspend (DownloadRequestIdentity) -> DownloadSourceResult,
         current: () -> VipPreparationAuthority? = { authority },
         hash: String = source.providerRenditionHash,
+        access: DownloadAccess = DownloadAccess.VipRequired,
     ) = PreparedStandardTransferSource(DownloadSourceRepository(resolve),
         DownloadQualityCapabilityRepository { DownloadCapabilityResult.Success(listOf(
-            DownloadQualityCapability(request.requestedQuality, hash, DownloadAccess.VipRequired))) }, current)
+            DownloadQualityCapability(request.requestedQuality, hash, access))) }, current)
 
     @Test fun freshExactSourceCanBeAuthorizedAtConfirmationWithoutAlbumMetadata() = runBlocking {
         val repository = wrapper({ DownloadSourceResult.Success(source) })
         assertTrue(repository.authorizeExisting(request, authority))
         assertTrue(repository.resolve(request) is DownloadSourceResult.Success)
+    }
+
+    @Test fun exactSourceCandidateCanBeAuthorizedAtTaskAdmissionWithoutPreparation() = runBlocking {
+        val repository = wrapper(
+            resolve = { DownloadSourceResult.Success(source) },
+            access = DownloadAccess.ExactSourceCandidate,
+        )
+        assertTrue(repository.authorizeExisting(request, authority))
+        assertTrue(repository.resolve(request) is DownloadSourceResult.Success)
+    }
+
+    @Test fun unavailableCandidateStillCannotEnterTaskAdmission() = runBlocking {
+        val repository = wrapper(
+            resolve = { error("Restricted capability must fail before source resolution") },
+            access = DownloadAccess.Unavailable("denied"),
+        )
+        assertFalse(repository.authorizeExisting(request, authority))
     }
 
     @Test fun processRecreationDoesNotRestoreAccountTransferPermission() = runBlocking {
