@@ -64,7 +64,8 @@ internal suspend fun admitLiteAlbumStandardDownloads(
                 DownloadAccess.Free -> outcomes += admit(check.request, candidate.presentation)
                 DownloadAccess.VipRequired -> vip++
                 DownloadAccess.AuthRequired -> auth++
-                is DownloadAccess.Unavailable, DownloadAccess.Unresolved -> unavailable++
+                is DownloadAccess.Unavailable, DownloadAccess.Unresolved,
+                DownloadAccess.ExactSourceCandidate -> unavailable++
             }
         }
     }

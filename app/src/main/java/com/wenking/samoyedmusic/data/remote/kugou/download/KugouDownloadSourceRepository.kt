@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou.download
 
+import android.util.Log
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
@@ -95,7 +96,8 @@ internal class KugouDownloadSourceRepository(
         }
         val useAuthenticatedSource = !isLiteRequest && (
             requestedAccess == DownloadAccess.VipRequired ||
-                requestedAccess == DownloadAccess.AuthRequired
+                requestedAccess == DownloadAccess.AuthRequired ||
+                requestedAccess == DownloadAccess.ExactSourceCandidate
             )
         if (requestedAccess is DownloadAccess.Unavailable || requestedAccess == DownloadAccess.Unresolved) {
             return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(requestedAccess))
@@ -135,6 +137,15 @@ internal class KugouDownloadSourceRepository(
         }
         coroutineContext.ensureActive()
         if (!authorityCurrent()) return stale()
+        if (requestedAccess == DownloadAccess.ExactSourceCandidate) {
+            // Diagnostic metadata only. Never emit signed URLs, credentials, or bodies.
+            runCatching {
+                Log.i("R41SourceProbe", "quality=${request.requestedQuality} requestedHash=$sourceHash " +
+                    "status=${source.status} errcode=${source.errcode} errorCode=${source.errorCode} " +
+                    "fail=${source.failProcess} returnedHash=${source.hash} marker=${source.qualityMarker} " +
+                    "extension=${source.extName} fallback=${source.isHashBackup} current=${authorityCurrent()}")
+            }
+        }
         providerFailure(source)?.let { return DownloadSourceResult.Failure(it) }
         if (source.status != 1) {
             return DownloadSourceResult.Failure(
@@ -192,6 +203,7 @@ internal class KugouDownloadSourceRepository(
             DownloadAccess.Free -> Unit
             DownloadAccess.VipRequired,
             DownloadAccess.AuthRequired,
+            DownloadAccess.ExactSourceCandidate,
             -> if (!useAuthenticatedSource) {
                 return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(resolvedAccess))
             }
@@ -203,6 +215,20 @@ internal class KugouDownloadSourceRepository(
             "mp3" -> DownloadContainerFamily.Mp3
             "flac" -> DownloadContainerFamily.Flac
             else -> DownloadContainerFamily.Unknown
+        }
+        if (requestedAccess == DownloadAccess.ExactSourceCandidate) {
+            val expectedContainer = when (request.requestedQuality) {
+                AudioQuality.Standard, AudioQuality.HighQuality -> DownloadContainerFamily.Mp3
+                AudioQuality.SuperQuality, AudioQuality.HiRes -> DownloadContainerFamily.Flac
+                else -> DownloadContainerFamily.Unknown
+            }
+            if (container != expectedContainer ||
+                source.isHashBackup !in listOf(null, 0) ||
+                (source.qualityMarker != null &&
+                    downloadProviderQuality(source.qualityMarker) != request.requestedQuality)
+            ) return DownloadSourceResult.Failure(
+                DownloadSourceFailure.InvalidSource("VIP candidate source container, quality or fallback mismatch."),
+            )
         }
         val fallback = source.isHashBackup == 1 || resolvedQuality != request.requestedQuality
         coroutineContext.ensureActive()

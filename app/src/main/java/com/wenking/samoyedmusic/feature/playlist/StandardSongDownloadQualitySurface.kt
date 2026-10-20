@@ -145,7 +145,10 @@ internal fun StandardSongDownloadQualitySurface(
             admissionBatch = null
             retryGeneration++
         },
-        showContentRetry = retryableUnresolved && isDownloadRootReady,
+        showContentRetry = isDownloadRootReady && (retryableUnresolved ||
+            ((rawState as? PlaylistDownloadQualityState.Content)?.options?.let { options ->
+                options.isNotEmpty() && options.none { it.enabled }
+            } == true)),
         onConfirm = {
             val (songs, quality) = standardDownloadConfirmation(
                 request = request,
@@ -201,6 +204,7 @@ internal suspend fun verifyStandardDownloadAdmissions(
 
                 DownloadAccess.VipRequired,
                 DownloadAccess.AuthRequired,
+                DownloadAccess.ExactSourceCandidate,
                 -> if (authorityGeneration?.let(isAuthorityCurrent) == true) {
                     try {
                         repository.verify(song, option.quality)
@@ -284,7 +288,8 @@ internal fun standardDownloadConfirmation(
     if (admission !is StandardDownloadQualityAdmission.Authorized && !isPreparingVip) return null
     val requiresCurrentSession = (admission as? StandardDownloadQualityAdmission.Authorized)
         ?.authorityScope == DownloadSourceAuthorityScope.CurrentAccountSession ||
-        access == DownloadAccess.VipRequired || access == DownloadAccess.AuthRequired
+        access == DownloadAccess.VipRequired || access == DownloadAccess.AuthRequired ||
+        access == DownloadAccess.ExactSourceCandidate
     if (requiresCurrentSession &&
         (batch.authorityGeneration != currentAuthorityGeneration ||
             !batch.hasCurrentRestrictedAuthority(isAuthorityCurrent))
@@ -302,6 +307,7 @@ private fun StandardDownloadAdmissionBatch.withRestrictedAdmissionsRevoked(
     admissions = admissions.mapValues { (quality, admission) ->
         val access = options.firstOrNull { it.quality == quality }?.downloadAccess
         if (access == DownloadAccess.VipRequired || access == DownloadAccess.AuthRequired ||
+            access == DownloadAccess.ExactSourceCandidate ||
             (admission as? StandardDownloadQualityAdmission.Authorized)?.authorityScope ==
             DownloadSourceAuthorityScope.CurrentAccountSession
         ) {
@@ -346,6 +352,7 @@ internal fun standardUpgradeOptions(
             admission is StandardDownloadQualityAdmission.Restricted -> when (val access = admission.access) {
                 DownloadAccess.AuthRequired -> "需要登录或重新验证下载授权"
                 DownloadAccess.VipRequired -> "当前账户的会员下载授权尚未通过验证"
+                DownloadAccess.ExactSourceCandidate -> "等待当前会员账号的精确取源验证"
                 is DownloadAccess.Unavailable -> access.reason ?: "当前账户无该音质下载权限"
                 DownloadAccess.Unresolved -> "下载授权状态尚未验证"
                 DownloadAccess.Free -> "下载授权状态尚未验证"

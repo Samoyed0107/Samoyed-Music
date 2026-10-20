@@ -102,6 +102,43 @@ class StandardAccountDownloadAuthorityR20FTest {
         assertTrue(success is DownloadSourceResult.Success)
     }
 
+    @Test fun r41VipCandidateSourceProbeIsReadOnlyAndExact() = runBlocking {
+        assertTrue(mapDownloadAccess(2, 10, 0, 0) is DownloadAccess.Unavailable)
+        val vip = Session().apply { privilege = privilegeBody("2,10,0,0") }
+        val snapshot = (vip.authority().fetch(query) as RemoteDataResult.Success).value
+        assertEquals(KugouDownloadProviderPrivilege(2, 10, 0, 0),
+            snapshot.evidence.renditions.getValue(AudioQuality.Standard).providerPrivilege)
+        assertEquals(DownloadAccess.ExactSourceCandidate,
+            snapshot.evidence.capabilities.getValue(AudioQuality.Standard).access)
+        var calls = 0
+        val denied = sourceRepository(vip.authority()) { _, _ -> calls++; source(status = 2) }.resolve(request())
+        assertTrue(denied is DownloadSourceResult.Failure)
+        assertEquals(1, calls)
+        for (invalid in listOf(source(status = 2, fail = listOf("buy")),
+            source(status = 2, fail = listOf("pkg")), source(hash = HQ), source(urls = emptyList()),
+            source().copy(extName = "flac"), source().copy(isHashBackup = 1), source().copy(qualityMarker = "320"))) {
+            assertTrue(sourceRepository(vip.authority()) { _, _ -> invalid }.resolve(request()) is DownloadSourceResult.Failure)
+        }
+        val verified = sourceRepository(vip.authority()) { hash, quality ->
+            assertEquals(HASH, hash)
+            assertEquals(AudioQuality.Standard, quality)
+            source()
+        }.resolve(request()) as DownloadSourceResult.Success
+        assertEquals(DownloadSourceAuthorityScope.CurrentAccountSession, verified.descriptor.authorityScope)
+        val free = Session().apply {
+            profile = """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":0}}"""
+            privilege = privilegeBody("2,10,0,0").replace("\"vip_type\":6", "\"vip_type\":0")
+        }
+        val freeSnapshot = (free.authority().fetch(query) as RemoteDataResult.Success).value
+        assertTrue(freeSnapshot.evidence.capabilities.getValue(AudioQuality.Standard).access is DownloadAccess.Unavailable)
+        val mismatch = Session().apply { privilege = privilegeBody("2,10,0,0").replace("\"vip_type\":6", "\"vip_type\":0") }
+        assertTrue(mismatch.authority().fetch(query) is RemoteDataResult.Failure)
+        val switched = Session().apply { privilege = privilegeBody("2,10,0,0") }
+        val before = (switched.authority().fetch(query) as RemoteDataResult.Success).value
+        switched.generation++
+        assertFalse(switched.authority().isCurrent(before))
+    }
+
     @Test fun r20hPickerCandidateActuallyInvokesExistingAdmissionAndSource() = runBlocking {
         val session = Session().apply { privilege = privilegeBody("0,8,4,3") }
         val capability = (KugouStandardDownloadQualityCapabilityRepository(session.authority()).query(query)

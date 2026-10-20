@@ -150,7 +150,7 @@ internal class KugouStandardDownloadPrivilegeAuthority(
         // candidate forward for source-side verification; this is not authorization.
         // A successful exact authenticated source is still required to admit it.
         val standard = parsed.renditions[AudioQuality.Standard]
-        val interpreted = if (vip > 0 && standard != null &&
+        val withStandard = if (vip > 0 && standard != null &&
             standard.providerPrivilege == KugouDownloadProviderPrivilege(0, 8, 4, 3) &&
             standard.capability.access is DownloadAccess.Unavailable
         ) {
@@ -158,6 +158,20 @@ internal class KugouStandardDownloadPrivilegeAuthority(
                 capability = standard.capability.copy(access = DownloadAccess.VipRequired),
             )))
         } else parsed
+        // Preserve all raw tuples/goods. Only this current-account, profile-verified
+        // snapshot may admit a read-only exact source probe. No global parser overlay.
+        val interpreted = if (vip > 0) withStandard.copy(renditions = withStandard.renditions.mapValues { (quality, rendition) ->
+            if (rendition.providerPrivilege == KugouDownloadProviderPrivilege(2, 10, 0, 0) &&
+                rendition.capability.access is DownloadAccess.Unavailable &&
+                rendition.capability.providerRenditionHash.matches(Regex("[0-9a-f]{32}")) &&
+                (quality == AudioQuality.Standard || rendition.goods?.let { goods ->
+                    goods.goodsId != null && goods.goodsId > 0 &&
+                        goods.albumId?.toString() == albumId &&
+                        goods.albumAudioId?.toString() == identity.albumAudioId
+                } == true)
+            ) rendition.copy(capability = rendition.capability.copy(access = DownloadAccess.ExactSourceCandidate))
+            else rendition
+        }) else withStandard
         coroutineContext.ensureActive()
         if (!isContextCurrent(context)) return authRequired()
         return RemoteDataResult.Success(StandardDownloadPrivilegeSnapshot(interpreted, context, vip))

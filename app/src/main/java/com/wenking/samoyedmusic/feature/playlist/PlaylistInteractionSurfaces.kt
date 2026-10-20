@@ -136,9 +136,10 @@ internal fun PlaylistDownloadQualitySurface(
                 HorizontalDivider(color = KcpTheme.colors.divider.copy(alpha = .55f))
             }
         }
-        if (state is PlaylistDownloadQualityState.Content && showContentRetry) {
+        if (showContentRetry) {
             TextButton(
                 onClick = onRetry,
+                enabled = state != PlaylistDownloadQualityState.Loading,
                 modifier = Modifier.align(Alignment.End).padding(horizontal = KcpSpacing.lg),
             ) { Text("重新验证") }
         }
