@@ -139,6 +139,17 @@ class StandardAccountDownloadAuthorityR20FTest {
         assertFalse(switched.authority().isCurrent(before))
     }
 
+    @Test fun r42NeutralZeroQualityMarkerDoesNotOverrideExactCandidateSource() = runBlocking {
+        val vip = Session().apply { privilege = privilegeBody("2,10,0,0") }
+        val neutral = sourceRepository(vip.authority()) { _, _ -> source(q = "0") }.resolve(request())
+        assertTrue(neutral is DownloadSourceResult.Success)
+
+        for (conflicting in listOf("320", "garbage")) {
+            val rejected = sourceRepository(vip.authority()) { _, _ -> source(q = conflicting) }.resolve(request())
+            assertTrue(rejected is DownloadSourceResult.Failure)
+        }
+    }
+
     @Test fun r20hPickerCandidateActuallyInvokesExistingAdmissionAndSource() = runBlocking {
         val session = Session().apply { privilege = privilegeBody("0,8,4,3") }
         val capability = (KugouStandardDownloadQualityCapabilityRepository(session.authority()).query(query)

@@ -222,10 +222,15 @@ internal class KugouDownloadSourceRepository(
                 AudioQuality.SuperQuality, AudioQuality.HiRes -> DownloadContainerFamily.Flac
                 else -> DownloadContainerFamily.Unknown
             }
+            val rawQualityMarker = source.qualityMarker?.trim()?.lowercase()
+            val declaredQuality = downloadProviderQuality(rawQualityMarker)
+            val hasConflictingQualityMarker = when (rawQualityMarker) {
+                null, "", "0" -> false
+                else -> declaredQuality != request.requestedQuality
+            }
             if (container != expectedContainer ||
                 source.isHashBackup !in listOf(null, 0) ||
-                (source.qualityMarker != null &&
-                    downloadProviderQuality(source.qualityMarker) != request.requestedQuality)
+                hasConflictingQualityMarker
             ) return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("VIP candidate source container, quality or fallback mismatch."),
             )
