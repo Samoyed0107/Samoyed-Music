@@ -100,6 +100,8 @@ data class ManagedDownloadAttempt(
     val mediaStoreAssetKey: MediaStoreAssetKey? = null,
     val updatedAtEpochMillis: Long,
     val failureDetail: String? = null,
+    /** Stable, non-secret account ownership only. Never a session fence or transfer permit. */
+    val accountNamespace: String? = null,
 ) {
     init {
         require(managedDownloadId.isNotBlank()) { "managedDownloadId must not be blank." }
@@ -108,6 +110,10 @@ data class ManagedDownloadAttempt(
         require(updatedAtEpochMillis >= 0L) { "updatedAtEpochMillis must be non-negative." }
         require(providerRenditionHash == null || providerRenditionHash.isNotBlank())
         require(extension == null || extension.isNotBlank())
+        require(accountNamespace == null || accountNamespace.matches(Regex("[0-9a-f]{64}")))
+        require(accountNamespace == null || requestIdentity.backendProvenance ==
+            com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
+                com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD))
         partialDescriptor?.let { partial ->
             require(partial.requestIdentity == requestIdentity) { "Partial request identity must match attempt identity." }
             require(partial.bytesStored >= 0L)

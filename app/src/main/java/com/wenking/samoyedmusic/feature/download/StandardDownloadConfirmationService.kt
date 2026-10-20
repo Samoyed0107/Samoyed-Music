@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.download
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 
 /** This seam is used only by explicit Standard download confirmation, never picker verification. */
 internal class StandardDownloadConfirmationService(
@@ -31,25 +32,30 @@ internal class StandardDownloadConfirmationService(
         var total = ManagedDownloadBatchResult(selected.size, 0, 0, 0, 0, 0)
         // Capture once, before any suspension. A new account cannot take over the rest of a batch.
         val capturedAuthority = authority()
+        val admitCaptured: suspend (Collection<Song>, AudioQuality) -> ManagedDownloadBatchResult = { selectedSongs, selectedQuality ->
+            withContext(StandardTransferAuthorization(capturedAuthority)) { admit(selectedSongs, selectedQuality) }
+        }
         for (song in selected) {
             var admitted: ManagedDownloadBatchResult? = null
             try {
+                check(capturedAuthority == authority()) { "Standard Download session changed." }
                 val existing = admissionRepository.verify(song, quality)
+                check(capturedAuthority == authority()) { "Standard Download session changed." }
                 if (existing is StandardDownloadQualityAdmission.Authorized) {
                     val request = downloadRequestFor(song, quality)
                     if (transferSources == null || (request != null &&
                             transferSources.authorizeExisting(request, capturedAuthority))) {
                         admitted = admitVerifiedStandardDownloads(listOf(song), quality,
                             StandardDownloadAdmissionRepository { _, _ -> existing },
-                            authorityGeneration, isAuthorityCurrent, admit)
+                            authorityGeneration, isAuthorityCurrent, admitCaptured)
                     }
                 } else {
                     val target = targetFor(song, quality)
-                    if (capturedAuthority != null && target != null) {
+                    if (capturedAuthority != null && target != null && capturedAuthority == authority()) {
                         preparation.confirm(VipDownloadIntent(target, capturedAuthority,
                             VipPreparationTrigger.ConfirmedDownload)) { source ->
                             if (transferSources == null || transferSources.authorizeConfirmed(source, capturedAuthority)) {
-                                admitted = admit(listOf(song), quality)
+                                admitted = admitCaptured(listOf(song), quality)
                             }
                         }
                     }

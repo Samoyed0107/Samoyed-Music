@@ -21,6 +21,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 sealed interface ProductionDownloadState {
     data object Starting : ProductionDownloadState
@@ -131,8 +135,12 @@ internal class ProductionDownloadRootController(
     private val deleteDownload: suspend (String) -> ManagedDownloadDeleteResult = coordinator::deleteDownload,
     private val deleteSelectedDownload: suspend (CompletedDownload) -> ManagedDownloadDeleteResult =
         coordinator::deleteDownloadIfCurrent,
+    private val authorizeExplicitResume: suspend (ManagedDownloadAttempt, File) -> DownloadResumeRejection? =
+        { _, _ -> null },
+    private val currentStandardAuthority: (() -> VipPreparationAuthority?)? = null,
 ) {
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val authorizingJobs = ConcurrentHashMap<String, Job>()
     private val transientStates = ConcurrentHashMap<String, ProductionDownloadState>()
 
     @Volatile
@@ -255,11 +263,14 @@ internal class ProductionDownloadRootController(
     fun pause(managedDownloadId: String): Boolean {
         val attempt = repository.getAttempt(managedDownloadId) ?: return false
         if (attempt.phase != ManagedDownloadAttemptPhase.TransferInProgress) return false
+        authorizingJobs[managedDownloadId]?.let { it.cancel(); return true }
         return executor.pause(attempt.requestIdentity, File(attempt.partialPath))
     }
 
     fun cancel(managedDownloadId: String): Boolean {
         val attempt = repository.getAttempt(managedDownloadId) ?: return false
+        // Cancelling the read-only authorization itself must retain the task and its partial.
+        authorizingJobs[managedDownloadId]?.let { it.cancel(); return true }
         return executor.cancel(attempt.requestIdentity, File(attempt.partialPath))
     }
 
@@ -344,10 +355,19 @@ internal class ProductionDownloadRootController(
             return ManagedDownloadAdmissionOutcome.NotReady
         }
         val outcome = try {
+            val inherited = currentCoroutineContext()[StandardTransferAuthorization]
+            val expectation = if (currentStandardAuthority != null &&
+                request.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD)) {
+                inherited ?: StandardTransferAuthorization(currentStandardAuthority.invoke())
+            } else null
             val partialFile = partialFileFor(request)
-            when (val admission = admitTransfer(request, presentation, partialFile, now())) {
+            val admission = if (expectation != null) withContext(expectation) {
+                admitTransfer(request, presentation, partialFile, now())
+            } else admitTransfer(request, presentation, partialFile, now())
+            when (admission) {
                 is ManagedDownloadAdmission.Admitted -> {
-                    launchAttempt(admission.attempt.managedDownloadId, explicit = false)
+                    launchAttempt(admission.attempt.managedDownloadId, explicit = false,
+                        initialAuthority = expectation?.authority)
                     ManagedDownloadAdmissionOutcome.Admitted
                 }
                 is ManagedDownloadAdmission.Existing -> {
@@ -424,15 +444,23 @@ internal class ProductionDownloadRootController(
         durationMs = durationMs,
     )
 
-    private fun launchAttempt(managedDownloadId: String, explicit: Boolean): Boolean {
+    private fun launchAttempt(
+        managedDownloadId: String,
+        explicit: Boolean,
+        initialAuthority: VipPreparationAuthority? = null,
+    ): Boolean {
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
+            var authorizingAttempt: ManagedDownloadAttempt? = null
+            var executionAuthority = initialAuthority
             try {
                 val prepared = if (explicit) {
                     coordinator.prepareExplicitTransfer(managedDownloadId, now())
                 } else {
                     repository.getAttempt(managedDownloadId)
                 } ?: return@launch
+                val standardOperation = currentStandardAuthority != null && prepared.requestIdentity.backendProvenance ==
+                    KugouBackendProvenance.Known(KugouBackend.STANDARD)
                 val partialFile = File(prepared.partialPath)
                 transientStates[managedDownloadId] = if (explicit) {
                     ProductionDownloadState.Resuming(prepared.progressFraction())
@@ -440,7 +468,25 @@ internal class ProductionDownloadRootController(
                     ProductionDownloadState.Starting
                 }
                 refresh(initialized = state.initialized)
-                val result = executor.execute(
+                if (explicit) {
+                    executionAuthority = if (standardOperation) currentStandardAuthority?.invoke() else null
+                    authorizingAttempt = prepared
+                    authorizingJobs[managedDownloadId] = job
+                    var rejection = authorizeExplicitResume(prepared, partialFile)
+                    currentCoroutineContext().ensureActive()
+                    if (rejection == null && standardOperation &&
+                        executionAuthority != currentStandardAuthority?.invoke()) {
+                        rejection = DownloadResumeRejection.SessionChanged
+                    }
+                    authorizingJobs.remove(managedDownloadId, job)
+                    if (rejection != null) {
+                        coordinator.rejectExplicitResume(prepared, rejection, now())
+                        authorizingAttempt = null
+                        return@launch
+                    }
+                    authorizingAttempt = null
+                }
+                val execute: suspend () -> DownloadTransferAttemptResult = { executor.execute(
                     request = prepared.requestIdentity,
                     partialFile = partialFile,
                     recordedPartial = prepared.partialDescriptor,
@@ -449,7 +495,26 @@ internal class ProductionDownloadRootController(
                         transientStates[managedDownloadId] = ProductionDownloadState.Transferring(progress.progressFraction)
                         refresh(initialized = state.initialized)
                     },
-                )
+                ) }
+                val result = if (standardOperation) {
+                    val reason = when {
+                        prepared.accountNamespace == null -> DownloadResumeRejection.UnprovenTaskAccount
+                        executionAuthority == null -> DownloadResumeRejection.ExplicitResumeRequired
+                        prepared.accountNamespace != executionAuthority.accountNamespace -> DownloadResumeRejection.AccountMismatch
+                        else -> null
+                    }
+                    if (reason != null) {
+                        coordinator.rejectExplicitResume(prepared, reason, now())
+                        return@launch
+                    }
+                    withContext(StandardTransferAuthorization(executionAuthority, prepared.partialDescriptor)) { execute() }
+                } else execute()
+                if (explicit && standardOperation && result is DownloadTransferAttemptResult.SourceFailure) {
+                    coordinator.rejectExplicitResume(prepared,
+                        if (executionAuthority != currentStandardAuthority?.invoke()) DownloadResumeRejection.SessionChanged
+                        else result.failure.resumeRejection(), now())
+                    return@launch
+                }
                 val transferResult = (result as? DownloadTransferAttemptResult.Transfer)?.result
                 if (transferResult is DownloadTransferResult.BytesComplete ||
                     transferResult is DownloadTransferResult.AwaitingValidation
@@ -458,7 +523,24 @@ internal class ProductionDownloadRootController(
                     refresh(initialized = state.initialized)
                 }
                 coordinator.settleTransferAttempt(managedDownloadId, result, partialFile, now())
+            } catch (cancelled: CancellationException) {
+                authorizingAttempt?.let { prepared ->
+                    withContext(NonCancellable) {
+                        val state = DownloadTransferState(prepared.requestIdentity, DownloadTransferPhase.Paused,
+                            prepared.partialDescriptor?.bytesStored ?: 0L, prepared.expectedFileSize,
+                            prepared.partialDescriptor)
+                        coordinator.settleTransferAttempt(managedDownloadId,
+                            DownloadTransferAttemptResult.Transfer(DownloadTransferResult.Paused(state)),
+                            File(prepared.partialPath), now())
+                    }
+                }
+                throw cancelled
+            } catch (error: Exception) {
+                authorizingAttempt?.let {
+                    coordinator.rejectExplicitResume(it, DownloadResumeRejection.SourceUnavailable, now())
+                } ?: throw error
             } finally {
+                authorizingJobs.remove(managedDownloadId, job)
                 activeJobs.remove(managedDownloadId, job)
                 transientStates.remove(managedDownloadId)
                 refresh(initialized = state.initialized)

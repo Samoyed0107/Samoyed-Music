@@ -7,11 +7,8 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
-import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
-import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
 import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
 import com.wenking.samoyedmusic.data.remote.kugou.auth.*
-import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol
 import com.wenking.samoyedmusic.feature.account.auth.*
 import com.wenking.samoyedmusic.feature.download.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -29,13 +26,26 @@ import kotlinx.coroutines.ensureActive
  * Dispatch occurs ONLY through R29's explicit-confirmation, reserve-before-send seam.
  */
 internal class StandardVipProviderPreparationPort(
-    private val application: Application,
-    private val runtime: ProductionAuthRuntime = ProductionAuthRuntime.production(application),
-    private val privilege: KugouDownloadPrivilegeDataSource =
-        KugouDownloadPrivilegeRemoteDataSource(
-            KugouHttpClient(), KugouDownloadPrivilegeRequestFactory(KugouAnonymousContext()),
-        ),
+    private val currentContext: () -> AuthenticatedRequestContext?,
+    private val isContextCurrent: (AuthenticatedRequestContext) -> Boolean,
+    private val privilege: StandardDownloadPrivilegeAuthority,
+    private val loadCredential: () -> AccountCredentialEnvelope?,
+    private val loadDevice: () -> InstallDeviceIdentity?,
+    private val dispatchAdmission: (AuthenticatedRequestContext) -> AuthenticatedDispatchAdmission?,
+    private val transport: KugouAuthTransport = OkHttpKugouAuthTransport(),
 ) : StandardVipPreparationPort {
+    constructor(
+        application: Application,
+        runtime: ProductionAuthRuntime = ProductionAuthRuntime.production(application),
+        privilege: StandardDownloadPrivilegeAuthority = KugouStandardDownloadPrivilegeAuthority(runtime),
+    ) : this(
+        { runtime.authenticatedRequestContext },
+        { runtime.isCurrent(it) && runtime.isCurrentSessionGeneration(it.sessionGeneration) },
+        privilege,
+        { KeystoreAccountCredentialStore(application).load(KugouSessionNamespace.STANDARD) },
+        { NoBackupInstallDeviceIdentityStore(application).load() },
+        runtime::dispatchAdmissionIfCurrent,
+    )
     override val supported: Boolean = true
 
     override fun isPreparationRequired(
@@ -52,15 +62,24 @@ internal class StandardVipProviderPreparationPort(
 
     override suspend fun prepare(binding: VipPreparationBinding): VipPreparationOperationResult {
         currentCoroutineContext().ensureActive()
-        val context = runtime.authenticatedRequestContext
-            ?.takeIf { runtime.isCurrent(it) && VipPreparationAuthority.from(it) == binding.authority }
+        val context = currentContext()
+            ?.takeIf { isContextCurrent(it) && VipPreparationAuthority.from(it) == binding.authority }
             ?: return VipPreparationOperationResult.Unknown
         val target = binding.target
         val name = target.displayName?.takeIf { it.length in 1..256 && it.none(Char::isISOControl) }
             ?: return VipPreparationOperationResult.Unknown
         // Read-only privilege request, before a side-effecting dispatch, to recover actual goods ID.
-        val evidence = (privilege.fetch(target.request.providerContentKey) as? RemoteDataResult.Success)
+        val snapshot = (privilege.fetch(DownloadCapabilityQuery(target.request.songRef,
+            target.request.providerContentKey)) as? RemoteDataResult.Success)
             ?.value ?: return VipPreparationOperationResult.Unknown
+        if (!privilege.isCurrent(snapshot) || !isContextCurrent(context) ||
+            snapshot.context.accountIdentity != context.accountIdentity ||
+            snapshot.context.sessionGeneration != context.sessionGeneration ||
+            snapshot.context.deviceContext != context.deviceContext ||
+            VipPreparationAuthority.from(snapshot.context) != binding.authority
+        ) return VipPreparationOperationResult.Unknown
+        val evidence = snapshot.evidence
+        val vip = snapshot.vipType?.takeIf { it > 0 } ?: return VipPreparationOperationResult.Unknown
         val rendition = evidence.renditions[target.request.requestedQuality]
             ?: return VipPreparationOperationResult.Unknown
         if (!rendition.capability.providerRenditionHash.equals(target.resourceHash, true) ||
@@ -79,18 +98,10 @@ internal class StandardVipProviderPreparationPort(
             (target.albumId != null && albumId.toString() != target.albumId)
         ) return VipPreparationOperationResult.Unknown
 
-        // Current account profile supplies current vip_type; never assume the R31 sample's 6.
-        val profile = context.executor.execute(KugouProfileProtocol.logicalReadRequest())
-        val profileRoot = runCatching { JsonParser.parseString(profile.body).asJsonObject }.getOrNull()
-        val vip = runCatching {
-            profileRoot?.get("status")?.asInt?.takeIf { it == 1 }
-                ?.let { profileRoot.getAsJsonObject("data").get("vip_type").asInt }
-        }.getOrNull()?.takeIf { it > 0 } ?: return VipPreparationOperationResult.Unknown
-        if (profile.statusCode != 200 || !runtime.isCurrent(context)) return VipPreparationOperationResult.Unknown
-        val credential = KeystoreAccountCredentialStore(application)
-            .load(KugouSessionNamespace.STANDARD) ?: return VipPreparationOperationResult.Unknown
-        val device = NoBackupInstallDeviceIdentityStore(application).load()
-            ?: return VipPreparationOperationResult.Unknown
+        // The authority has already validated profile/userinfo VIP and hydrated resource identity
+        // in this captured context. Never substitute an anonymous goods or account snapshot.
+        val credential = loadCredential() ?: return VipPreparationOperationResult.Unknown
+        val device = loadDevice() ?: return VipPreparationOperationResult.Unknown
         if (credential.accountIdentity != context.accountIdentity ||
             device.authenticatedDeviceContext() != context.deviceContext ||
             VipPreparationAuthority.from(context) != binding.authority
@@ -102,7 +113,7 @@ internal class StandardVipProviderPreparationPort(
                 logical.endpoint == "/v1/buy_res_vip" && logical.method == "POST")
             require(cred.protocolProfile == AuthPlatformProfile.repositoryStandardEvidenceBacked().id &&
                 cred.accountIdentity == context.accountIdentity && install == device &&
-                runtime.isCurrent(context) && VipPreparationAuthority.from(context) == binding.authority)
+                isContextCurrent(context) && VipPreparationAuthority.from(context) == binding.authority)
             val now = System.currentTimeMillis() / 1000L
             val body = Gson().toJson(linkedMapOf<String, Any>(
                 "msg" to "", "clientver" to KUGOU_CLIENT_VERSION, "vip" to vip, "time" to now,
@@ -136,16 +147,21 @@ internal class StandardVipProviderPreparationPort(
         }
         val crypto = JcaKugouAuthCrypto()
         val gateway = KugouAuthProviderGateway(
-            KugouAuthRequestFactory(crypto), crypto,
+            KugouAuthRequestFactory(crypto), crypto, transport = transport,
             authenticatedRequestPolicies = mapOf(PURPOSE to policy),
         )
         currentCoroutineContext().ensureActive()
-        if (!runtime.isCurrent(context)) return VipPreparationOperationResult.Unknown
+        if (!isContextCurrent(context)) return VipPreparationOperationResult.Unknown
+        val admission = dispatchAdmission(context) ?: return VipPreparationOperationResult.Unknown
         // There is exactly one application-layer operation; HTTP must not replay a one-shot body.
-        val response = gateway.authenticatedExecutor(credential, device).execute(AuthenticatedRequest(
+        val executor = gateway.authenticatedExecutor(credential, device) as? DispatchAwareAuthenticatedExecutor
+            ?: return VipPreparationOperationResult.Unknown
+        val response = executor.executeBound(AuthenticatedRequest(
             backend = KugouBackend.STANDARD, purpose = PURPOSE,
             endpoint = "/v1/buy_res_vip", method = "POST",
-        ))
+        ), admission)
+        currentCoroutineContext().ensureActive()
+        if (!isContextCurrent(context)) return VipPreparationOperationResult.Unknown
         val root = runCatching { JsonParser.parseString(response.body).asJsonObject }.getOrNull()
         val status = runCatching { root?.get("status")?.asString }.getOrNull()
         val error = runCatching {

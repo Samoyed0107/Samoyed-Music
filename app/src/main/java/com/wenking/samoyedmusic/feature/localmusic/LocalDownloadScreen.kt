@@ -77,6 +77,21 @@ internal data class ManagedDownloadActiveRowPresentation(
     val action: ManagedDownloadActiveAction?,
 )
 
+/** Show only our known Resume reasons; never expose raw Provider errors or internal codes. */
+private fun resumeAuthorizationFailureLabel(detail: String?): String? = when (detail) {
+    "ResumeAuthorization:AccountUnavailable" -> "登录状态失效，未继续下载"
+    "ResumeAuthorization:UnprovenTaskAccount" -> "无法确认原任务账号，文件已保留"
+    "ResumeAuthorization:AccountMismatch" -> "请使用原下载账号继续"
+    "ResumeAuthorization:SessionChanged" -> "账号状态已变化，请重新验证"
+    "ResumeAuthorization:AccessDenied" -> "当前账号无该音质下载权限"
+    "ResumeAuthorization:AuthorizationUnresolved" -> "下载权限尚未验证"
+    "ResumeAuthorization:SourceUnavailable" -> "精确音源暂不可用"
+    "ResumeAuthorization:RenditionChanged" -> "音源信息已变化，文件已保留"
+    "ResumeAuthorization:PartialMismatch" -> "已有文件不兼容，已保留"
+    "ResumeAuthorization:ExplicitResumeRequired" -> "请重试以重新验证下载权限"
+    else -> null
+}
+
 internal fun managedDownloadActiveRowPresentation(
     download: ActiveManagedDownload,
 ): ManagedDownloadActiveRowPresentation {
@@ -98,7 +113,7 @@ internal fun managedDownloadActiveRowPresentation(
         ManagedDownloadActivePhase.Paused -> "已暂停"
         ManagedDownloadActivePhase.Resuming -> "正在继续"
         ManagedDownloadActivePhase.Publishing -> "正在处理"
-        ManagedDownloadActivePhase.FailedTransfer -> "下载失败"
+        ManagedDownloadActivePhase.FailedTransfer -> resumeAuthorizationFailureLabel(download.failureDetail) ?: "下载失败"
         ManagedDownloadActivePhase.FailedPublication -> "处理失败"
     }
     val mayIndeterminate = download.phase in setOf(

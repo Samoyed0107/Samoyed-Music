@@ -27,6 +27,7 @@ import kotlin.coroutines.coroutineContext
 internal data class StandardDownloadPrivilegeSnapshot(
     val evidence: KugouDownloadPrivilegeEvidence,
     val context: AuthenticatedRequestContext,
+    val vipType: Int? = null,
 )
 
 internal interface StandardDownloadPrivilegeAuthority {
@@ -153,13 +154,13 @@ internal class KugouStandardDownloadPrivilegeAuthority(
             standard.providerPrivilege == KugouDownloadProviderPrivilege(0, 8, 4, 3) &&
             standard.capability.access is DownloadAccess.Unavailable
         ) {
-            KugouDownloadPrivilegeEvidence(parsed.renditions + (AudioQuality.Standard to standard.copy(
+            parsed.copy(renditions = parsed.renditions + (AudioQuality.Standard to standard.copy(
                 capability = standard.capability.copy(access = DownloadAccess.VipRequired),
             )))
         } else parsed
         coroutineContext.ensureActive()
         if (!isContextCurrent(context)) return authRequired()
-        return RemoteDataResult.Success(StandardDownloadPrivilegeSnapshot(interpreted, context))
+        return RemoteDataResult.Success(StandardDownloadPrivilegeSnapshot(interpreted, context, vip))
     }
 }
 
