@@ -237,7 +237,8 @@ internal class KugouTrackerAuthenticatedPolicy(
             put("version", KUGOU_SOURCE_CLIENT_VERSION)
             put("open_time", openTime)
             put("ptype", "0")
-            put("need_ogg", "1")
+            // Download must retain the advertised MP3/FLAC rendition identity, not an OGG transcode.
+            put("need_ogg", if (behavior == KugouTrackerBehavior.Download) "0" else "1")
             put("page_id", "151369488")
             put("auth", trackAuthorization)
             put("mtype", "0")

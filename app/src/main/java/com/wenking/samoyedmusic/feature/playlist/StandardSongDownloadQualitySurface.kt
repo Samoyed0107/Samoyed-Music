@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadSourceAuthorityScope
@@ -37,11 +36,12 @@ internal fun StandardSongDownloadQualitySurface(
     completedRequestedQualities: Set<AudioQuality> = emptySet(),
     activeRequestedQualities: Set<AudioQuality> = emptySet(),
     admissionRepository: StandardDownloadAdmissionRepository,
+    vipPreparationSupported: Boolean = false,
     authorityGeneration: StandardDownloadAuthorityGeneration?,
     isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean,
     onConfirm: (Song, AudioQuality) -> Unit,
     onDismiss: () -> Unit,
-    repository: DownloadQualityCapabilityRepository = remember { KugouDownloadQualityCapabilityRepository() },
+    repository: DownloadQualityCapabilityRepository,
 ) {
     val request = remember(song.id) {
         PlaylistDownloadRequest(PlaylistDownloadScope.Selection, listOf(song.id))
@@ -50,6 +50,7 @@ internal fun StandardSongDownloadQualitySurface(
         PlaylistDownloadQualityStateOwner(repository, PlaylistDownloadQualityPolicy.StandardAuthorizedSingle)
     }
     var retryGeneration by remember(song.id) { mutableIntStateOf(0) }
+    var admissionAttemptGeneration by remember(song.id) { mutableIntStateOf(0) }
     var selectedQuality by remember(song.id) { mutableStateOf<AudioQuality?>(null) }
     var admissionBatch by remember(song.id, admissionRepository) {
         mutableStateOf<StandardDownloadAdmissionBatch?>(null)
@@ -63,7 +64,8 @@ internal fun StandardSongDownloadQualitySurface(
         admissionRepository,
         authorityGeneration,
     ) {
-        if (admissionBatch?.authorityGeneration == authorityGeneration) admissionBatch = null
+        val attempt = ++admissionAttemptGeneration
+        admissionBatch = null
         if (isDownloadRootReady) {
             owner.load(request, listOf(song))
             val loaded = owner.state
@@ -78,12 +80,14 @@ internal fun StandardSongDownloadQualitySurface(
                     authorityGeneration = authorityGeneration,
                     isAuthorityCurrent = isAuthorityCurrent,
                 )
-                admissionBatch = publishStandardDownloadAdmissionBatch(
-                    current = admissionBatch,
-                    candidate = verified,
-                    currentAuthorityGeneration = authorityGeneration,
-                    isAuthorityCurrent = isAuthorityCurrent,
-                )
+                if (isCurrentStandardAdmissionAttempt(attempt, admissionAttemptGeneration)) {
+                    admissionBatch = publishStandardDownloadAdmissionBatch(
+                        current = admissionBatch,
+                        candidate = verified,
+                        currentAuthorityGeneration = authorityGeneration,
+                        isAuthorityCurrent = isAuthorityCurrent,
+                    )
+                }
             }
         } else {
             owner.invalidate()
@@ -91,6 +95,11 @@ internal fun StandardSongDownloadQualitySurface(
         }
     }
     val rawState = owner.state
+    val retryableUnresolved = admissionBatch?.let { batch ->
+        (rawState as? PlaylistDownloadQualityState.Content)?.options?.let { options ->
+            hasRetryableStandardUnresolved(options, batch.admissions)
+        }
+    } == true
     val state = if (rawState is PlaylistDownloadQualityState.Content &&
         rawState.request == request && rawState.tracks == listOf(song)
     ) {
@@ -108,6 +117,7 @@ internal fun StandardSongDownloadQualitySurface(
                 completedRequestedQualities,
                 activeRequestedQualities,
                 currentAdmissions,
+                vipPreparationSupported && authorityGeneration?.let(isAuthorityCurrent) == true,
             ))
         }
     } else if (rawState is PlaylistDownloadQualityState.Content) {
@@ -130,7 +140,15 @@ internal fun StandardSongDownloadQualitySurface(
                 state.options.any { it.quality == quality && it.enabled }
             ) selectedQuality = quality
         },
-        onRetry = { retryGeneration++ },
+        onRetry = {
+            admissionAttemptGeneration++
+            admissionBatch = null
+            retryGeneration++
+        },
+        showContentRetry = isDownloadRootReady && (retryableUnresolved ||
+            ((rawState as? PlaylistDownloadQualityState.Content)?.options?.let { options ->
+                options.isNotEmpty() && options.none { it.enabled }
+            } == true)),
         onConfirm = {
             val (songs, quality) = standardDownloadConfirmation(
                 request = request,
@@ -140,6 +158,7 @@ internal fun StandardSongDownloadQualitySurface(
                 admissionBatch = admissionBatch,
                 currentAuthorityGeneration = authorityGeneration,
                 isAuthorityCurrent = isAuthorityCurrent,
+                vipPreparationSupported = vipPreparationSupported,
             ) ?: return@PlaylistDownloadQualitySurface
             owner.invalidate()
             onDismiss()
@@ -150,6 +169,19 @@ internal fun StandardSongDownloadQualitySurface(
             onDismiss()
         },
     )
+}
+
+internal fun isCurrentStandardAdmissionAttempt(attempt: Int, latestAttempt: Int): Boolean =
+    attempt == latestAttempt
+
+internal fun hasRetryableStandardUnresolved(
+    options: List<PlaylistDownloadOption>,
+    admissions: Map<AudioQuality, StandardDownloadQualityAdmission>,
+): Boolean = options.any { option ->
+    option.downloadAccess != null &&
+        option.downloadAccess !is DownloadAccess.Unavailable &&
+        option.downloadAccess != DownloadAccess.Unresolved &&
+        admissions[option.quality] == StandardDownloadQualityAdmission.Unresolved
 }
 
 internal suspend fun verifyStandardDownloadAdmissions(
@@ -172,6 +204,7 @@ internal suspend fun verifyStandardDownloadAdmissions(
 
                 DownloadAccess.VipRequired,
                 DownloadAccess.AuthRequired,
+                DownloadAccess.ExactSourceCandidate,
                 -> if (authorityGeneration?.let(isAuthorityCurrent) == true) {
                     try {
                         repository.verify(song, option.quality)
@@ -235,20 +268,31 @@ internal fun standardDownloadConfirmation(
     admissionBatch: StandardDownloadAdmissionBatch?,
     currentAuthorityGeneration: StandardDownloadAuthorityGeneration?,
     isAuthorityCurrent: (StandardDownloadAuthorityGeneration) -> Boolean,
+    vipPreparationSupported: Boolean = false,
 ): Pair<List<Song>, AudioQuality>? {
     val confirmation = playlistDownloadConfirmation(request, state, chosenQuality, tracks) ?: return null
     val quality = confirmation.second
-    val admission = admissionBatch?.admissions?.get(quality)
-        as? StandardDownloadQualityAdmission.Authorized ?: return null
+    val batch = admissionBatch ?: return null
+    val admission = batch.admissions[quality]
     val access = (state as? PlaylistDownloadQualityState.Content)
         ?.options
         ?.firstOrNull { it.quality == quality }
         ?.downloadAccess
-    val requiresCurrentSession = admission.authorityScope == DownloadSourceAuthorityScope.CurrentAccountSession ||
-        access == DownloadAccess.VipRequired || access == DownloadAccess.AuthRequired
+    val isPreparingVip = vipPreparationSupported &&
+        quality in setOf(AudioQuality.HighQuality, AudioQuality.SuperQuality, AudioQuality.HiRes) &&
+        access == DownloadAccess.VipRequired &&
+        admission !is StandardDownloadQualityAdmission.Authorized &&
+        (admission == StandardDownloadQualityAdmission.Unresolved ||
+            (admission is StandardDownloadQualityAdmission.Restricted &&
+                admission.access == DownloadAccess.VipRequired))
+    if (admission !is StandardDownloadQualityAdmission.Authorized && !isPreparingVip) return null
+    val requiresCurrentSession = (admission as? StandardDownloadQualityAdmission.Authorized)
+        ?.authorityScope == DownloadSourceAuthorityScope.CurrentAccountSession ||
+        access == DownloadAccess.VipRequired || access == DownloadAccess.AuthRequired ||
+        access == DownloadAccess.ExactSourceCandidate
     if (requiresCurrentSession &&
-        (admissionBatch.authorityGeneration != currentAuthorityGeneration ||
-            !admissionBatch.hasCurrentRestrictedAuthority(isAuthorityCurrent))
+        (batch.authorityGeneration != currentAuthorityGeneration ||
+            !batch.hasCurrentRestrictedAuthority(isAuthorityCurrent))
     ) return null
     return confirmation
 }
@@ -263,6 +307,7 @@ private fun StandardDownloadAdmissionBatch.withRestrictedAdmissionsRevoked(
     admissions = admissions.mapValues { (quality, admission) ->
         val access = options.firstOrNull { it.quality == quality }?.downloadAccess
         if (access == DownloadAccess.VipRequired || access == DownloadAccess.AuthRequired ||
+            access == DownloadAccess.ExactSourceCandidate ||
             (admission as? StandardDownloadQualityAdmission.Authorized)?.authorityScope ==
             DownloadSourceAuthorityScope.CurrentAccountSession
         ) {
@@ -280,12 +325,18 @@ internal fun standardUpgradeOptions(
     completedRequestedQualities: Set<AudioQuality> = emptySet(),
     activeRequestedQualities: Set<AudioQuality> = emptySet(),
     admissions: Map<AudioQuality, StandardDownloadQualityAdmission>,
+    vipPreparationSupported: Boolean = false,
 ): List<PlaylistDownloadOption> {
     val ranking = AudioQuality.providerRequestable
     val bestIndex = downloadedResolvedQualities.map(ranking::indexOf).filter { it >= 0 }.maxOrNull() ?: -1
     return ranking.map { quality ->
         val existing = advertised.firstOrNull { it.quality == quality }
         val admission = admissions[quality]
+        val canPrepareVip = vipPreparationSupported && quality != AudioQuality.Standard &&
+            existing?.downloadAccess == DownloadAccess.VipRequired &&
+            (admission == StandardDownloadQualityAdmission.Unresolved ||
+                (admission is StandardDownloadQualityAdmission.Restricted &&
+                    admission.access == DownloadAccess.VipRequired))
         val index = ranking.indexOf(quality)
         val reason = when {
             quality in activeRequestedQualities -> "该音质已有进行中的下载任务，请在下载管理中查看"
@@ -295,11 +346,13 @@ internal fun standardUpgradeOptions(
             index <= bestIndex -> "已有更高音质的本地文件"
             existing == null -> "未提供可验证的下载资源或权限"
             admission is StandardDownloadQualityAdmission.Authorized -> null
+            canPrepareVip -> null
             admission is StandardDownloadQualityAdmission.Fallback ->
                 "Provider 未验证所选音质，实际只解析到 " + playlistDownloadQualityLabel(admission.resolvedQuality)
             admission is StandardDownloadQualityAdmission.Restricted -> when (val access = admission.access) {
                 DownloadAccess.AuthRequired -> "需要登录或重新验证下载授权"
                 DownloadAccess.VipRequired -> "当前账户的会员下载授权尚未通过验证"
+                DownloadAccess.ExactSourceCandidate -> "等待当前会员账号的精确取源验证"
                 is DownloadAccess.Unavailable -> access.reason ?: "当前账户无该音质下载权限"
                 DownloadAccess.Unresolved -> "下载授权状态尚未验证"
                 DownloadAccess.Free -> "下载授权状态尚未验证"
@@ -315,6 +368,8 @@ internal fun standardUpgradeOptions(
             estimatedBytes = null,
             requiresPrivilege = false,
         )).copy(
+            label = if (canPrepareVip && reason == null) "${playlistDownloadQualityLabel(quality)} · 会员确认后准备" else
+                (existing?.label ?: playlistDownloadQualityLabel(quality)),
             estimatedBytes = exactBytes,
             enabled = reason == null,
             unavailableReason = reason,

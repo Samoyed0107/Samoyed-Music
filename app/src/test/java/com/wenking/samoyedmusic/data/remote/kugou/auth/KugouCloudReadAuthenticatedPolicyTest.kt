@@ -344,6 +344,10 @@ class KugouCloudReadAuthenticatedPolicyTest {
                 AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs"),
                 AuthenticatedRequestPurpose("account-write-cloudlist-delete-list"),
                 AuthenticatedRequestPurpose("tracker-source"),
+                AuthenticatedRequestPurpose("audio-identity"),
+                AuthenticatedRequestPurpose("standard-download-privilege"),
+                AuthenticatedRequestPurpose("standard-mv-privilege-play"),
+                AuthenticatedRequestPurpose("standard-mv-privilege-download"),
             ),
             policies.keys,
         )

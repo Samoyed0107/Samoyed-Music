@@ -14,7 +14,7 @@ import com.wenking.samoyedmusic.feature.playlist.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 
-// External offline audit witness. No repository modification or network implementation.
+// Offline developer regression for canonical hydration-401 invalidation.
 class StandardHydration401CanonicalBoundaryTest {
     @org.junit.Test
     fun hydration401RevokesRealRuntimeAndFencesStandardPicker() = runTest {
@@ -65,12 +65,10 @@ class StandardHydration401CanonicalBoundaryTest {
         admissions = batch.currentAdmissions(options, token(), current)).associateBy { it.quality }
     fun assertRevoked(batch: StandardDownloadAdmissionBatch) {
         val rows = choices(batch)
-        for(q in listOf(AudioQuality.HighQuality, AudioQuality.SuperQuality)) {
+        for(q in listOf(AudioQuality.Standard, AudioQuality.HighQuality, AudioQuality.SuperQuality)) {
             check(!rows.getValue(q).enabled)
             check(rows.getValue(q).estimatedBytes == null)
         }
-        check(rows.getValue(AudioQuality.Standard).enabled)
-        check(rows.getValue(AudioQuality.Standard).estimatedBytes == 8L)
     }
     var metadataCalls = 0
     val dispatched = mutableListOf<String>()
@@ -107,6 +105,7 @@ class StandardHydration401CanonicalBoundaryTest {
             KugouDownloadProviderPrivilege(null,null,null,null))
     ))
     val source = KugouDownloadSourceRepository(
+        standardPrivilegeAuthority = fixtureStandardAuthority(KugouDownloadPrivilegeDataSource { RemoteDataResult.Success(privilege) }),
         httpClient = KugouHttpClient(okhttp3.Call.Factory { error("HTTP network forbidden") }),
         privilegeDataSource = KugouDownloadPrivilegeDataSource { RemoteDataResult.Success(privilege) },
         sourceDataSource = KugouDownloadSourceDataSource { _, _ -> RemoteDataResult.Success(

@@ -15,6 +15,26 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouTrackerAuthenticatedPolicyTest {
+    @Test
+    fun downloadDoesNotRequestUnadvertisedOggTranscode() {
+        val policy = productionAuthenticatedRequestPolicies().getValue(KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE)
+        AudioQuality.providerRequestable.forEach { quality ->
+            val prepared = policy.prepare(
+                kugouAuthenticatedTrackerRequest(
+                    albumAudioId = "32100650", albumId = null, fileHash = HASH,
+                    requestedQuality = quality, behavior = KugouTrackerBehavior.Download,
+                    trackAuthorization = "synthetic-track-auth", openTime = "1700000000",
+                ), credential, device,
+            ).request
+            assertEquals("download", prepared.url.queryParameter("behavior"))
+            assertEquals("0", prepared.url.queryParameter("need_ogg"))
+            assertEquals(HASH, prepared.url.queryParameter("hash"))
+            val unsigned = prepared.url.queryParameterNames.filterNot { it == "signature" }
+                .associateWith { requireNotNull(prepared.url.queryParameter(it)) }
+            assertEquals(KugouRequestSigner.sign(unsigned), prepared.url.queryParameter("signature"))
+        }
+    }
+
     private val credential = AccountCredentialEnvelope(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, "424242"),
         token = "synthetic-token",

@@ -158,6 +158,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
 import com.wenking.samoyedmusic.feature.video.DownloadedFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.DownloadedSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.LiteVideoForegroundNavigationHandoffRegistry
@@ -169,6 +170,7 @@ import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import com.wenking.samoyedmusic.feature.video.failClosedLiteVideoSourceRepository
 import com.wenking.samoyedmusic.feature.video.parseDownloadedVideoOperationId
 import com.wenking.samoyedmusic.feature.video.parseRemoteVideoRouteRequest
+import com.wenking.samoyedmusic.feature.video.productionStandardMvSourceRepository
 import com.wenking.samoyedmusic.feature.video.remoteVideoArtistLabel
 import com.wenking.samoyedmusic.feature.video.download.VideoDownloadProductOwner
 import com.wenking.samoyedmusic.feature.video.download.platform.ProductionVideoDownloadGraph
@@ -853,6 +855,7 @@ fun KcpNavHost(
                             canRemoveTrack = { false },
                             showSaveAction = false,
                             isDownloadRootReady = downloadLibrary.isRootReady,
+                            downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                             onDownloadsAdmitted = downloadLibrary::admitDownloads,
                         )
                     }
@@ -1259,6 +1262,7 @@ fun KcpNavHost(
                     onAddToPlaylist = onAddToPlaylist,
                     onRemoveFromPlaylist = { trackIds -> playlistLibrary.removeFromPlaylist(detail.id, trackIds) },
                     isDownloadRootReady = downloadLibrary.isRootReady,
+                    downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                     onDownloadsAdmitted = downloadLibrary::admitDownloads,
                     isSaved = favoriteState.isPlaylistSaved(detail.id),
                     onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
@@ -1345,6 +1349,7 @@ fun KcpNavHost(
                             },
                             optimisticRemovalFeedbackEnabled = false,
                             isDownloadRootReady = downloadLibrary.isRootReady,
+                            downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                             onDownloadsAdmitted = downloadLibrary::admitDownloads,
                         )
                     } else {
@@ -1442,6 +1447,7 @@ fun KcpNavHost(
                                     }
                                 },
                                 isDownloadRootReady = downloadLibrary.isRootReady,
+                                downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                                 onDownloadsAdmitted = downloadLibrary::admitDownloads,
                             )
                         },
@@ -1630,7 +1636,10 @@ fun KcpNavHost(
                         sourceRepository = if (litePlayback) {
                             liteRepository ?: failClosedLiteVideoSourceRepository()
                         } else {
-                            com.wenking.samoyedmusic.feature.video.defaultVideoSourceRepository()
+                            productionStandardMvSourceRepository(
+                                context.applicationContext,
+                                StandardMvBehavior.PLAY,
+                            )
                         },
                     )
                 }
@@ -1705,7 +1714,10 @@ fun KcpNavHost(
                         sourceRepository = if (litePlayback) {
                             failClosedLiteVideoSourceRepository()
                         } else {
-                            com.wenking.samoyedmusic.feature.video.defaultVideoSourceRepository()
+                            productionStandardMvSourceRepository(
+                                context.applicationContext,
+                                StandardMvBehavior.PLAY,
+                            )
                         },
                     )
                 }
@@ -1717,6 +1729,7 @@ fun KcpNavHost(
                 val remoteVideo = videoOwner.state.video
                 RemoteFullscreenVideoPlaybackScreen(
                     owner = videoOwner,
+                    showPlaybackQualityControl = !litePlayback,
                     onBack = navController::navigateUp,
                     isFavorite = remoteVideo?.let { favoriteState.isVideoFavorite(it) } == true,
                     onFavoriteToggle = { remoteVideo?.let { favoriteState.toggleVideo(it) } },

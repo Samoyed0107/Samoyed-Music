@@ -58,6 +58,7 @@ internal fun PlaylistDownloadQualitySurface(
     onRetry: () -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    showContentRetry: Boolean = false,
 ) {
     val options = (state as? PlaylistDownloadQualityState.Content)?.options.orEmpty()
     PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
@@ -134,6 +135,13 @@ internal fun PlaylistDownloadQualitySurface(
                 }
                 HorizontalDivider(color = KcpTheme.colors.divider.copy(alpha = .55f))
             }
+        }
+        if (showContentRetry) {
+            TextButton(
+                onClick = onRetry,
+                enabled = state != PlaylistDownloadQualityState.Loading,
+                modifier = Modifier.align(Alignment.End).padding(horizontal = KcpSpacing.lg),
+            ) { Text("重新验证") }
         }
         PanelActions(
             confirmLabel = if (request.scope == PlaylistDownloadScope.WholePlaylist) "下载整个歌单" else "下载已选歌曲",

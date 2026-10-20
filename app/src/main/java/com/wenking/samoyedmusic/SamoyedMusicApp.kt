@@ -46,6 +46,7 @@ import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.download.standardDownloadConfirmationFeedback
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudPlayerMoreActionRequest
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
@@ -1151,10 +1152,23 @@ fun SamoyedMusicApp(
                     completedRequestedQualities = downloadLibrary.standardCompletedRequestQualities(song),
                     activeRequestedQualities = downloadLibrary.standardActiveRequestQualities(song),
                     admissionRepository = downloadLibrary,
+                    vipPreparationSupported = downloadLibrary.standardVipPreparationSupported,
+                    repository = downloadLibrary.standardDownloadCapabilities,
                     authorityGeneration = downloadLibrary.standardDownloadAuthorityGeneration,
                     isAuthorityCurrent = downloadLibrary::isCurrentStandardDownloadAuthority,
                     onConfirm = { confirmedSong, quality ->
-                        uiScope.launch { downloadLibrary.admitDownloads(listOf(confirmedSong), quality) }
+                        uiScope.launch {
+                            val result = try {
+                                downloadLibrary.admitDownloads(listOf(confirmedSong), quality)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            standardDownloadConfirmationFeedback(quality, result)?.let { message ->
+                                snackbarHostState.showSnackbar(message)
+                            }
+                        }
                     },
                     onDismiss = { pendingStandardDownloadSong = null },
                 )

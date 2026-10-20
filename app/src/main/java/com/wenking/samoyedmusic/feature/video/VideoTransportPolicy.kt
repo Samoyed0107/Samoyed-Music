@@ -62,6 +62,7 @@ internal fun videoFailoverDataSourceFactory(
         VideoFailoverDataSource(
             candidates = approvedUrls,
             delegateFactory = delegateFactory,
+            isCurrentAuthority = source.isCurrentAuthority,
         )
     }
 }
@@ -69,6 +70,7 @@ internal fun videoFailoverDataSourceFactory(
 private class VideoFailoverDataSource(
     private val candidates: List<String>,
     private val delegateFactory: DataSource.Factory,
+    private val isCurrentAuthority: () -> Boolean,
 ) : DataSource {
     private val transferListeners = mutableListOf<TransferListener>()
     private var delegate: DataSource? = null
@@ -93,11 +95,13 @@ private class VideoFailoverDataSource(
     private fun openFromCandidate(startIndex: Int, dataSpec: DataSpec): Long {
         var lastFailure: IOException? = null
         for (index in startIndex until candidates.size) {
+            requireCurrentAuthority()
             val candidateUrl = candidates[index]
             val candidate = delegateFactory.createDataSource().also { dataSource ->
                 transferListeners.forEach(dataSource::addTransferListener)
             }
             try {
+                requireCurrentAuthority()
                 val length = candidate.open(dataSpec.withUri(Uri.parse(candidateUrl)))
                 delegate = candidate
                 activeCandidateIndex = index
@@ -111,6 +115,7 @@ private class VideoFailoverDataSource(
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        requireCurrentAuthority()
         val current = requireNotNull(delegate) { "Video DataSource is not open." }
         return try {
             current.read(buffer, offset, length).also { count ->
@@ -129,6 +134,10 @@ private class VideoFailoverDataSource(
 
     override fun getUri(): Uri? = delegate?.uri
     override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders.orEmpty()
+
+    private fun requireCurrentAuthority() {
+        if (!isCurrentAuthority()) throw IOException("Video source authority is no longer current.")
+    }
 
     override fun close() {
         val current = delegate

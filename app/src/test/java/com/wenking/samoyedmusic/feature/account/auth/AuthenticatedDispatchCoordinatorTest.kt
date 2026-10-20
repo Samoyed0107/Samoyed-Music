@@ -29,6 +29,19 @@ import org.junit.Test
 import kotlin.reflect.KClass
 
 class AuthenticatedDispatchCoordinatorTest {
+    @Test fun scopedAdapterAdmissionUsesControllerGenerationAndCannotSurviveLogout() = runBlocking {
+        val fixture = fixture(RecordingCallFactory(), probe = {})
+        val context = fixture.context()
+        val captured = requireNotNull(fixture.controller.dispatchAdmissionIfCurrent(context))
+        assertTrue(captured.isCurrent())
+        fixture.controller.logout()
+        org.junit.Assert.assertNull(fixture.controller.dispatchAdmissionIfCurrent(context))
+        assertTrue(!captured.isCurrent())
+        var starts = 0
+        org.junit.Assert.assertNull(captured.admit(AuthenticatedDispatchCancellation {}, { true }) { starts++ })
+        assertEquals(0, starts)
+    }
+
     private val request = AuthenticatedRequest(
         backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = AuthenticatedRequestPurpose("offline-dispatch-test"),

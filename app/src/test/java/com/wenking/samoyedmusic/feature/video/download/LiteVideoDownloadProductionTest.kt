@@ -30,7 +30,7 @@ class LiteVideoDownloadProductionTest {
         owner.open(VIDEO, null).join()
         owner.download().join()
         assertEquals(VideoDownloadProductPhase.ChoosingRendition, owner.state.phase)
-        assertEquals(listOf("HD", "SD", "SQ", "RQ"), owner.state.options.map { it.label })
+        assertEquals(listOf("标清", "高清", "超清", "蓝光"), owner.state.options.map { it.label })
         owner.state.options.filterNot { it.enabled }.forEach { owner.selectRendition(it).join() }
         val hd = owner.state.options.single { it.enabled }
         owner.selectRendition(hd.copy(rendition = hd.rendition.copy(providerHash = "e".repeat(32)))).join()
@@ -54,7 +54,7 @@ class LiteVideoDownloadProductionTest {
             val owner = owner(runtime, adapter, this)
             owner.open(VIDEO, null).join()
             owner.download().join()
-            val hd = owner.state.options.first()
+            val hd = owner.state.options.single { it.rendition.providerHash == HASH }
             wire.denied = true
             owner.selectRendition(hd).join()
             assertTrue(repository.loadState().activeAttemptsById.isEmpty())
@@ -139,7 +139,7 @@ class LiteVideoDownloadProductionTest {
         owner.open(VIDEO, null).join()
         assertEquals(VideoDownloadProductPhase.Available, owner.state.phase)
         owner.download().join()
-        owner.selectRendition(owner.state.options.first()).join()
+        owner.selectRendition(owner.state.options.single { it.enabled }).join()
         val current = repository.loadState().activeAttemptsById.values.single()
         assertNotEquals(old.managedVideoDownloadId, current.managedVideoDownloadId)
         val restored = AtomicFileVideoDownloadRepository(disk).getAttemptByOperationId(current.operationId)!!
@@ -289,6 +289,98 @@ class LiteVideoDownloadProductionTest {
     }
 
     @Test
+    fun revocationBetweenResolutionAndTransferPreflightOpensNothing() = runBlocking {
+        val wire = Wire()
+        val adapter = wire.adapter()
+        val hd = wire.hd(adapter)
+        var opens = 0
+        val engine = VideoDownloadTransferEngine(object : com.wenking.samoyedmusic.core.transfer.ByteRangeTransferTransport {
+            override fun open(url: String, startByte: Long): com.wenking.samoyedmusic.core.transfer.ByteRangeTransferResponse {
+                opens++
+                return com.wenking.samoyedmusic.core.transfer.ByteRangeTransferResponse(
+                    200, java.io.ByteArrayInputStream(ByteArray(32)), 32, null, null, null,
+                )
+            }
+        })
+        val runtime = VideoDownloadTransferRuntime(adapter, engine)
+        val descriptor = (runtime.resolveDescriptor(hd) as VideoDownloadResolvedDescriptorResult.Success).source
+        assertTrue(descriptor.isCurrentAuthority())
+
+        wire.authority = null
+
+        val root = Files.createTempDirectory("lite-authority-preflight").toFile()
+        try {
+            val result = runtime.transferResolved(descriptor, File(root, "partial"))
+            assertTrue(result is VideoDownloadTransferResult.Failed)
+            assertEquals(0, opens)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun revocationAfterPreflightBeforePrimaryOpenOpensNothing() = runBlocking {
+        val wire = Wire()
+        val adapter = wire.adapter()
+        val hd = wire.hd(adapter)
+        var opens = 0
+        val engine = VideoDownloadTransferEngine(object : com.wenking.samoyedmusic.core.transfer.ByteRangeTransferTransport {
+            override fun open(url: String, startByte: Long): com.wenking.samoyedmusic.core.transfer.ByteRangeTransferResponse {
+                opens++
+                return com.wenking.samoyedmusic.core.transfer.ByteRangeTransferResponse(
+                    200, java.io.ByteArrayInputStream(ByteArray(32)), 32, null, null, null,
+                )
+            }
+        })
+        val runtime = VideoDownloadTransferRuntime(adapter, engine)
+        val descriptor = (runtime.resolveDescriptor(hd) as VideoDownloadResolvedDescriptorResult.Success).source
+
+        wire.authorityReads = 0
+        wire.onAuthorityRead = { read ->
+            if (read == 3) wire.authority = null
+        }
+
+        val root = Files.createTempDirectory("lite-authority-open").toFile()
+        try {
+            val result = runtime.transferResolved(descriptor, File(root, "partial"))
+            assertTrue(result is VideoDownloadTransferResult.Failed)
+            assertEquals(0, opens)
+            assertNull(wire.authority)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun revocationAfterPrimaryOpenPreventsBackupOpen() = runBlocking {
+        val wire = Wire()
+        val adapter = wire.adapter()
+        val hd = wire.hd(adapter)
+        val opened = mutableListOf<String>()
+        val engine = VideoDownloadTransferEngine(object : com.wenking.samoyedmusic.core.transfer.ByteRangeTransferTransport {
+            override fun open(url: String, startByte: Long): com.wenking.samoyedmusic.core.transfer.ByteRangeTransferResponse {
+                opened += url
+                if (opened.size == 1) {
+                    wire.authority = null
+                    throw java.io.IOException("fixture primary open failure")
+                }
+                error("Backup transport must not open after Lite authority revocation")
+            }
+        })
+        val runtime = VideoDownloadTransferRuntime(adapter, engine)
+        val descriptor = (runtime.resolveDescriptor(hd) as VideoDownloadResolvedDescriptorResult.Success).source
+
+        val root = Files.createTempDirectory("lite-authority-fallback").toFile()
+        try {
+            val result = runtime.transferResolved(descriptor, File(root, "partial"))
+            assertTrue(result is VideoDownloadTransferResult.Failed)
+            assertEquals(listOf(wire.primary), opened)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun localHttpProgressPauseRestartRangeFallbackPublicationAndLocalPlayback() = runBlocking {
         for (supportsRange in listOf(true, false)) {
             val ranges = mutableListOf<Long>()
@@ -388,13 +480,19 @@ class LiteVideoDownloadProductionTest {
         var denied = false
         var failTransport = false
         var afterSource: () -> Unit = {}
+        var authorityReads = 0
+        var onAuthorityRead: (Int) -> Unit = {}
         val requests = mutableListOf<Request>()
         val behaviors = mutableListOf<String>()
         val commands = mutableListOf<String?>()
         val sourceHashes = mutableListOf<String?>()
         var sourceCalls = 0
         fun adapter(ioDispatcher: CoroutineDispatcher = Dispatchers.IO) = LiteVideoDownloadRepository(
-            authorityProvider = LiteVideoRealPlaybackAuthorityProvider { authority },
+            authorityProvider = LiteVideoRealPlaybackAuthorityProvider {
+                authorityReads += 1
+                onAuthorityRead(authorityReads)
+                authority
+            },
             http = LiteVideoProviderHttpExecutor { request ->
                 requests += request
                 if (failTransport) throw UnknownHostException("fixture DNS failure")
@@ -417,7 +515,8 @@ class LiteVideoDownloadProductionTest {
             }, clockSeconds = { now }, ioDispatcher = ioDispatcher,
         )
         suspend fun hd(adapter: LiteVideoDownloadRepository) =
-            (adapter.loadOptions(VIDEO.remoteRef, SEARCH_HASH) as RemoteDataResult.Success).value.first().rendition
+            (adapter.loadOptions(VIDEO.remoteRef, SEARCH_HASH) as RemoteDataResult.Success).value
+                .single { it.rendition.providerHash == HASH }.rendition
     }
 
     private class Publisher : VideoDownloadPublisher {

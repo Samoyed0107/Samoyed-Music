@@ -57,6 +57,10 @@ class KugouCloudWriteAuthenticatedPolicyTest {
                 "account-write-cloudlist-delete-songs",
                 "account-write-cloudlist-delete-list",
                 "tracker-source",
+                "audio-identity",
+                "standard-download-privilege",
+                "standard-mv-privilege-play",
+                "standard-mv-privilege-download",
             ),
             keys,
         )

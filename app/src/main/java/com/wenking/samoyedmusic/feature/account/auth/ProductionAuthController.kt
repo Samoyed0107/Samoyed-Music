@@ -57,6 +57,18 @@ class ProductionAuthController internal constructor(
     val sessionGeneration: SessionGeneration
         get() = generationAuthority.current()
 
+    /** Reuse this controller's transition/enqueue lock for a narrowly scoped adapter policy. */
+    internal fun dispatchAdmissionIfCurrent(expected: AuthenticatedRequestContext): AuthenticatedDispatchAdmission? =
+        synchronized(transitionLock) {
+            val current = (state as? ProductionAuthState.LoggedIn)?.context ?: return@synchronized null
+            if (expected.accountIdentity != current.accountIdentity ||
+                expected.sessionGeneration != current.sessionGeneration ||
+                expected.sessionNamespace != sessionNamespace ||
+                !generationAuthority.isCurrent(expected.sessionGeneration)
+            ) return@synchronized null
+            dispatchCoordinator.binding(expected.sessionGeneration, sessionNamespace.backend)
+        }
+
     internal fun initialRuntimeSnapshot(): CanonicalAuthSnapshot = withTransition {
         if (transitionRevision == 0L && state === ProductionAuthState.LoggedOut) {
             credentialStore.load()?.accountIdentity?.let { identity ->

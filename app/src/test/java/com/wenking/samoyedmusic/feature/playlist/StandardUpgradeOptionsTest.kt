@@ -98,6 +98,31 @@ class StandardUpgradeOptionsTest {
         assertFalse(choices.getValue(AudioQuality.HighQuality).enabled)
     }
 
+    @Test fun r32ConfirmedPreparationSelectableOnlyWithSupportedCurrentStandardVip() {
+        val hq = advertised(AudioQuality.HighQuality, DownloadAccess.VipRequired)
+        val unknown = mapOf(AudioQuality.HighQuality to StandardDownloadQualityAdmission.Unresolved)
+        val disabled = standardUpgradeOptions(listOf(hq), emptySet(), admissions = unknown)
+        assertFalse(disabled.single { it.quality == AudioQuality.HighQuality }.enabled)
+        val enabled = standardUpgradeOptions(
+            listOf(hq), emptySet(), admissions = unknown, vipPreparationSupported = true,
+        )
+        val selected = enabled.single { it.quality == AudioQuality.HighQuality }
+        assertTrue(selected.enabled)
+        assertTrue(selected.label.contains("会员确认后准备"))
+        assertFalse(standardUpgradeOptions(
+            listOf(hq), emptySet(), admissions = mapOf(
+                AudioQuality.HighQuality to StandardDownloadQualityAdmission.Restricted(
+                    DownloadAccess.Unavailable("no entitlement"),
+                ),
+            ), vipPreparationSupported = true,
+        ).single { it.quality == AudioQuality.HighQuality }.enabled)
+        assertFalse(standardUpgradeOptions(
+            listOf(advertised(AudioQuality.SuperQuality, DownloadAccess.Unresolved)), emptySet(),
+            admissions = mapOf(AudioQuality.SuperQuality to StandardDownloadQualityAdmission.Unresolved),
+            vipPreparationSupported = true,
+        ).single { it.quality == AudioQuality.SuperQuality }.enabled)
+    }
+
     @Test fun deniedLoggedOutAndUnresolvedAuthorityRemainDisabled() {
         val choices = standardUpgradeOptions(
             advertised = listOf(

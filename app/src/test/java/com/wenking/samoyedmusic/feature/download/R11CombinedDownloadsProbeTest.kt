@@ -66,7 +66,10 @@ class R11CombinedDownloadsProbeTest {
     private var overflow: SongActionRequest? = null
 
     @Before fun setupRealOwnersWithBoundedHostPorts() {
-        vm = ProductionDownloadRootViewModel(app)
+        // These R10B coordinator/UI probes replace the transfer executor and have no account
+        // or Provider source fixture. Use the existing port override explicitly; authenticated
+        // production admission/guard coverage lives in the R37 factory integration tests.
+        vm = ProductionDownloadRootViewModel(app, preparationPort = UnsupportedVipPreparationPort)
         store.put("r11", vm)
         // Empty startup cannot execute a source request. Wait for its actual IO recovery.
         val deadline = System.nanoTime() + 10_000_000_000L

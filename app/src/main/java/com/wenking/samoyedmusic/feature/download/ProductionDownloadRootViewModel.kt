@@ -11,14 +11,20 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.model.VideoEntity
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityRepository
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouAuthenticatedDownloadSourceRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouStandardDownloadPrivilegeAuthority
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
+import com.wenking.samoyedmusic.feature.download.data.persistence.FileVipPreparationLedger
 import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
 import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.mediaStoreAudioContentUri
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -353,6 +359,9 @@ interface DownloadLibraryProjection {
 
 @Stable
 interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloadAdmissionRepository {
+    val standardVipPreparationSupported: Boolean get() = false
+    val standardDownloadCapabilities: DownloadQualityCapabilityRepository
+        get() = DownloadQualityCapabilityRepository { DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired) }
     /** Actual available Standard renditions, not merely requested quality. */
     fun standardResolvedQualities(song: Song): Set<AudioQuality> = emptySet()
     fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> = emptySet()
@@ -382,11 +391,18 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
     suspend fun deleteTracks(trackIds: Collection<String>): ManagedDownloadDeleteSummary
 }
 
-class ProductionDownloadRootViewModel(application: Application) : AndroidViewModel(application), ProductionDownloadLibrary {
+class ProductionDownloadRootViewModel @JvmOverloads constructor(
+    application: Application,
+    // R33: same port in Debug and non-Debug builds. Transaction authorization stays
+    // behind the confirmed-download coordinator, current Standard session, and one-shot ledger.
+    preparationPort: StandardVipPreparationPort? = null,
+) : AndroidViewModel(application), ProductionDownloadLibrary {
     private val repository = AtomicFileManagedDownloadRepository(application)
     private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
     private val productionAuthRuntime = ProductionAuthRuntime.production(application)
+    private val standardPrivilegeAuthority = KugouStandardDownloadPrivilegeAuthority(productionAuthRuntime)
     private val sourceRepository = KugouDownloadSourceRepository(
+        standardPrivilegeAuthority = standardPrivilegeAuthority,
         authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceRemoteDataSource(
             KugouAuthenticatedTrackerClient(productionAuthRuntime),
         ),
@@ -395,9 +411,35 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         DownloadSourceStandardAdmissionRepository(sourceRepository)
     private val downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository =
         KugouDownloadQualityCapabilityRepository()
+    private val standardAssembly = StandardVipProductionAssembly(
+        privilege = standardPrivilegeAuthority,
+        sources = sourceRepository,
+        ledger = FileVipPreparationLedger(File(application.filesDir, "managed_download/vip_preparation.bin")),
+        authority = ::currentVipPreparationAuthority,
+        port = preparationPort ?: productionStandardVipPreparationPort(application, productionAuthRuntime, standardPrivilegeAuthority),
+        hydrate = { request, hashes, album ->
+            val current = productionAuthRuntime.authenticatedRequestContext
+                ?.takeIf(productionAuthRuntime::isCurrent)
+            if (current == null || request.songRef == null) null else {
+                when (val result = KugouAudioIdentityRepository().hydrate(
+                    KugouAudioIdentityLookup(request.songRef.nativeId, request.providerContentKey, album, hashes),
+                    current, productionAuthRuntime::isCurrent,
+                )) {
+                    is KugouAuthenticatedTrackerDataResult.Success -> result.value.albumAudioId to result.value.albumId
+                    else -> null
+                }
+            }
+        },
+    )
+    override val standardDownloadCapabilities: DownloadQualityCapabilityRepository = standardAssembly.capabilities
+    private val preparationEnabled = standardAssembly.preparationEnabled
+    override val standardVipPreparationSupported: Boolean
+        get() = preparationEnabled && currentVipPreparationAuthority() != null
+    private val preparedTransferSources = standardAssembly.transferSources
+    private val standardDownloadConfirmation = standardAssembly.confirmation
     private val transferTransport = OkHttpDownloadTransferTransport()
     private val transferEngine = DownloadTransferEngine(transferTransport)
-    private val transferRuntime = DownloadTransferRuntime(sourceRepository, transferEngine)
+    private val transferRuntime = DownloadTransferRuntime(preparedTransferSources ?: sourceRepository, transferEngine)
     private val coordinator = ManagedDownloadCoordinator(repository, mediaStorePublisher)
     private val downloadScope = CoroutineScope(viewModelScope.coroutineContext + Dispatchers.IO)
     private val partialDirectory = File(application.filesDir, "managed_download/partials")
@@ -476,6 +518,11 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
         partialFileFor = ::privatePartialFile,
         now = System::currentTimeMillis,
         onStateChanged = { rootState = it },
+        admitTransfer = { request, presentation, partial, timestamp ->
+            standardAssembly.admitTransfer(coordinator, request, presentation, partial, timestamp)
+        },
+        authorizeExplicitResume = { attempt, partial -> preparedTransferSources?.reauthorizeResume(attempt, partial) },
+        currentStandardAuthority = if (preparationEnabled) ::currentVipPreparationAuthority else null,
     )
 
     override val downloadedTracks: List<DownloadedKugouTrack>
@@ -565,10 +612,9 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
     ): ManagedDownloadBatchResult {
         if (quality == null) return controller.admitDownloads(songs, quality)
         val authorityGeneration = standardDownloadAuthorityGeneration
-        return admitVerifiedStandardDownloads(
+        return standardDownloadConfirmation.confirm(
             songs = songs,
             quality = quality,
-            admissionRepository = standardDownloadAdmissionRepository,
             authorityGeneration = authorityGeneration,
             isAuthorityCurrent = ::isCurrentStandardDownloadAuthority,
             admit = { authorizedSongs, authorizedQuality ->
@@ -576,6 +622,12 @@ class ProductionDownloadRootViewModel(application: Application) : AndroidViewMod
             },
         )
     }
+
+    private fun currentVipPreparationAuthority(): VipPreparationAuthority? =
+        productionAuthRuntime.authenticatedRequestContext
+            ?.takeIf { productionAuthRuntime.isCurrent(it) &&
+                productionAuthRuntime.isCurrentSessionGeneration(it.sessionGeneration) }
+            ?.let(VipPreparationAuthority::from)
 
     override suspend fun admitLiteDownloads(
         songs: Collection<Song>,

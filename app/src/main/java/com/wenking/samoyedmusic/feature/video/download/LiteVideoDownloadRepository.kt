@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionFailure
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -28,19 +29,26 @@ internal class LiteVideoDownloadRepository(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : VideoSourceRepository {
+    /** In-flight attempts have unique ownership, scoped to one exact rendition. */
+    private data class ResolutionSlot(
+        val attempt: Any,
+        val publishedAuthority: LiteVideoRealPlaybackAuthority?,
+    )
+    private val resolvedAuthorities = ConcurrentHashMap<VideoRendition, ResolutionSlot>()
+
     suspend fun loadOptions(
         videoRef: RemoteCatalogRef,
         searchMvHash: String,
     ): RemoteDataResult<List<ExactRenditionOption>> = boundary {
         val detail = detail(videoRef, searchMvHash)
         val options = listOf(
-            loadSupportedOption(detail, videoRef, searchMvHash, HD),
             loadSupportedOption(detail, videoRef, searchMvHash, SD),
-            disabled(videoRef, searchMvHash, "SQ", "sq", "暂不支持下载此清晰度"),
-            disabled(videoRef, searchMvHash, "RQ", "rq", "暂不支持下载此清晰度"),
+            loadSupportedOption(detail, videoRef, searchMvHash, QHD),
+            loadSupportedOption(detail, videoRef, searchMvHash, HD),
+            loadSupportedOption(detail, videoRef, searchMvHash, FHD),
         )
-        // Both independently checked roles belong to the same Detail authority generation.
-        // Invalidation after the last role must not publish an earlier enabled choice.
+        // All four independently checked roles belong to the same Detail authority generation.
+        // Invalidation after any later role must not publish an earlier enabled choice.
         ensureCurrent(detail.authority)
         options
     }
@@ -51,8 +59,14 @@ internal class LiteVideoDownloadRepository(
         Unit
     }
 
-    override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult =
-        when (val result = boundary {
+    override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult {
+        val attempt = Any()
+        // Only the most recently started attempt may publish or clean its slot.
+        // A pending attempt does not invalidate the last successfully published authority.
+        resolvedAuthorities.compute(rendition) { _, previous ->
+            ResolutionSlot(attempt, previous?.publishedAuthority)
+        }
+        return when (val result = boundary {
             val admitted = admittedRendition(rendition)
             val leaf = LiteVideoDirectSourceLeaf(clockSeconds)
             val sourceBody = exchange(admitted.detail.authority, leaf.downloadSource(
@@ -77,7 +91,13 @@ internal class LiteVideoDownloadRepository(
                 val path = it.uri.path.orEmpty()
                 !path.endsWith(".mp4", ignoreCase = true) && !path.endsWith(".m4v", ignoreCase = true)
             }) reject(RemoteDataError.InvalidResponse)
-            ensureCurrent(admitted.detail.authority)
+            val responseAuthority = admitted.detail.authority
+            ensureCurrent(responseAuthority)
+            // Atomic publication: a stale completion cannot overwrite a newer owner's mapping.
+            resolvedAuthorities.computeIfPresent(rendition) { _, slot ->
+                if (slot.attempt === attempt) slot.copy(publishedAuthority = responseAuthority)
+                else slot
+            }
             ResolvedVideoSource(
                 videoRef = rendition.videoRef,
                 rendition = rendition,
@@ -85,13 +105,49 @@ internal class LiteVideoDownloadRepository(
                 backupUrls = urls.drop(1).map { it.uri.toASCIIString() },
                 expectedFileSize = expected,
                 containerFamily = "mp4",
+                isCurrentAuthority = { isCurrent(responseAuthority) },
             )
         }) {
             is RemoteDataResult.Success -> VideoSourceResolutionResult.Success(result.value)
-            is RemoteDataResult.Failure -> VideoSourceResolutionResult.Failure(
-                VideoSourceResolutionFailure.Transport(result.error),
-            )
+            is RemoteDataResult.Failure -> {
+                // A late failure never deletes a different attempt's successful entry,
+                // including two concurrent resolutions under an identical authority.
+                resolvedAuthorities.computeIfPresent(rendition) { _, slot ->
+                    when {
+                        // A late failed attempt has no authority over a newer publication.
+                        slot.attempt !== attempt -> slot
+                        // A current attempt's explicit Provider denial fences any earlier
+                        // cached descriptor, even if local authority removal is delayed.
+                        result.error == RemoteDataError.AuthRequired ||
+                            result.error == RemoteDataError.AccessDenied -> null
+                        // Transient failures do not revoke an independently validated source.
+                        slot.publishedAuthority?.let(::isCurrent) == true -> slot
+                        else -> null
+                    }
+                }
+                VideoSourceResolutionResult.Failure(
+                    VideoSourceResolutionFailure.Transport(result.error),
+                )
+            }
         }
+    }
+
+    override fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean {
+        if (!isSupportedCurrentnessIdentity(rendition)) return false
+        val resolvedAuthority = resolvedAuthorities[rendition]?.publishedAuthority ?: return false
+        return isCurrent(resolvedAuthority)
+    }
+
+    private fun isSupportedCurrentnessIdentity(rendition: VideoRendition): Boolean =
+        rendition.backend == KugouBackend.LITE &&
+            rendition.codecFamily == "AVC_H264" &&
+            rendition.containerFamily == "mp4" &&
+            supportedRole(rendition.providerTier) != null &&
+            rendition.providerHash?.let(HASH::matches) == true &&
+            rendition.liteSearchMvHash?.let(HASH::matches) == true &&
+            rendition.width?.let { it > 0 } == true &&
+            rendition.height?.let { it > 0 } == true &&
+            rendition.filesize?.let { it > 0L } == true
 
     private fun admittedRendition(rendition: VideoRendition): AdmittedRendition {
         val role = supportedRole(rendition.providerTier) ?: reject(RemoteDataError.InvalidResponse)
@@ -202,7 +258,7 @@ internal class LiteVideoDownloadRepository(
                 searchHash,
                 role.label,
                 role.tier,
-                "该视频暂无可下载的 ${role.label} 版本",
+                "该视频不提供此清晰度",
             )
         val rendition = provider.toRendition(videoRef, searchHash, role)
             ?: return disabled(
@@ -221,10 +277,10 @@ internal class LiteVideoDownloadRepository(
             failure.error.optionDisabledReason()
         } catch (_: SocketTimeoutException) {
             ensureCurrent(detail.authority)
-            "下载权限查询失败，请稍后重试"
+            "下载授权状态暂未验证"
         } catch (_: IOException) {
             ensureCurrent(detail.authority)
-            "下载权限查询失败，请稍后重试"
+            "下载授权状态暂未验证"
         }
         return ExactRenditionOption(
             role.label,
@@ -236,13 +292,15 @@ internal class LiteVideoDownloadRepository(
 
     private fun RemoteDataError.optionDisabledReason(): String = when (this) {
         RemoteDataError.AuthRequired -> "下载授权已过期，请刷新后重试"
-        RemoteDataError.AccessDenied -> "当前下载权限不允许此清晰度"
-        else -> "下载权限查询失败，请稍后重试"
+        RemoteDataError.AccessDenied -> "当前账户无此清晰度下载权限"
+        else -> "下载授权状态暂未验证"
     }
 
     private fun supportedRole(providerTier: String?): SupportedRole? = when (providerTier) {
-        HD.tier -> HD
         SD.tier -> SD
+        QHD.tier -> QHD
+        HD.tier -> HD
+        FHD.tier -> FHD
         else -> null
     }
 
@@ -266,8 +324,14 @@ internal class LiteVideoDownloadRepository(
         }
     }
 
+    private fun currentAuthorityOrNull(): LiteVideoRealPlaybackAuthority? =
+        runCatching { authorityProvider.current() }.getOrNull()
+
+    private fun isCurrent(authority: LiteVideoRealPlaybackAuthority): Boolean =
+        currentAuthorityOrNull() == authority
+
     private fun ensureCurrent(authority: LiteVideoRealPlaybackAuthority) {
-        if (authorityProvider.current() != authority) reject(RemoteDataError.AuthRequired)
+        if (!isCurrent(authority)) reject(RemoteDataError.AuthRequired)
     }
 
     private suspend fun <T> boundary(block: () -> T): RemoteDataResult<T> = withContext(ioDispatcher) {
@@ -285,8 +349,10 @@ internal class LiteVideoDownloadRepository(
     private class DownloadRejection(val error: RemoteDataError) : RuntimeException()
     private companion object {
         val HASH = Regex("[a-fA-F0-9]{32}")
-        val HD = SupportedRole(LiteVideoRenditionRole.Mp4Hd, "HD", "hd")
-        val SD = SupportedRole(LiteVideoRenditionRole.Mp4Sd, "SD", "sd")
+        val SD = SupportedRole(LiteVideoRenditionRole.Mp4Sd, "标清", "sd")
+        val QHD = SupportedRole(LiteVideoRenditionRole.Mp4Qhd, "高清", "qhd")
+        val HD = SupportedRole(LiteVideoRenditionRole.Mp4Hd, "超清", "hd")
+        val FHD = SupportedRole(LiteVideoRenditionRole.Mp4Fhd, "蓝光", "fhd")
     }
 }
 
@@ -294,9 +360,16 @@ internal class LiteVideoDownloadRepository(
 internal fun backendVideoDownloadSourceRepository(
     standard: VideoSourceRepository,
     lite: VideoSourceRepository,
-): VideoSourceRepository = VideoSourceRepository { rendition ->
-    when (rendition.backend) {
-        KugouBackend.STANDARD -> standard.resolve(rendition)
-        KugouBackend.LITE -> lite.resolve(rendition)
-    }
+): VideoSourceRepository = object : VideoSourceRepository {
+    override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult =
+        when (rendition.backend) {
+            KugouBackend.STANDARD -> standard.resolve(rendition)
+            KugouBackend.LITE -> lite.resolve(rendition)
+        }
+
+    override fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean =
+        when (rendition.backend) {
+            KugouBackend.STANDARD -> standard.isCurrentSourceAuthority(rendition)
+            KugouBackend.LITE -> lite.isCurrentSourceAuthority(rendition)
+        }
 }

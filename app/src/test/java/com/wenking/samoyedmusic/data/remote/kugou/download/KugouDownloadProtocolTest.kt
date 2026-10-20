@@ -80,6 +80,22 @@ class KugouDownloadProtocolTest {
     }
 
     @Test
+    fun r12LiveDownloadTuplesKeepFreeVipPurchaseDeniedAndUnknownDistinct() {
+        val parser = KugouDownloadPrivilegeResponseParser()
+        // Pad: Secret Base / 昼夜; 晴天 / 周杰伦; 出现又离开 / 宇西.
+        val cases = listOf(
+            Pair(privilegeEnvelope(1, 0, 0, 0), DownloadAccess.Free),
+            Pair(privilegeEnvelope(0, 10, 4, 3), DownloadAccess.VipRequired),
+            Pair(privilegeEnvelope(0, 8, 4, 3), DownloadAccess.Unavailable()),
+            Pair(privilegeEnvelope(0, 42, 4, 3), DownloadAccess.Unavailable()),
+        )
+        cases.forEach { (body, expected) ->
+            val parsed = parser.parse(body) as RemoteDataResult.Success
+            assertEquals(expected, parsed.value.capabilities.getValue(AudioQuality.Standard).access)
+        }
+    }
+
+    @Test
     fun privilegeParser_mapsOnlyEvidenceBackedDownloadTuples() {
         val parser = KugouDownloadPrivilegeResponseParser()
 
@@ -134,6 +150,23 @@ class KugouDownloadProtocolTest {
         assertEquals(KugouDownloadProviderPrivilege(0, 0, 0, 0), superQuality.providerPrivilege)
 
         assertFalse(evidence.capabilities.containsKey(AudioQuality.HiRes))
+    }
+
+    @Test fun r32GoodsMetadataPreservesDistinctProviderIdsAndDuplicates() {
+        val result = KugouDownloadPrivilegeResponseParser().parse(privilegeEnvelope(
+            status = 1, privilege = 0, failProcess = 0, payType = 0,
+            related = """[
+              {"id":991,"album_id":443,"album_audio_id":552,"quality":"320","hash":"$HIGH_HASH","status":0,"privilege":10,"fail_process":4,"pay_type":3},
+              {"id":992,"album_id":443,"album_audio_id":552,"quality":"flac","hash":"$FLAC_HASH","status":0,"privilege":10,"fail_process":4,"pay_type":3},
+              {"id":993,"album_id":443,"album_audio_id":552,"quality":"flac","hash":"$FLAC_HASH","status":0,"privilege":10,"fail_process":4,"pay_type":3}
+            ]""",
+        )) as RemoteDataResult.Success
+        val goods = result.value.goodsCandidates
+        assertEquals(3, goods.size)
+        assertEquals(KugouDownloadGoodsIdentity(991, 443, 552),
+            goods.single { it.quality == AudioQuality.HighQuality }.identity)
+        assertEquals(2, goods.count { it.quality == AudioQuality.SuperQuality })
+        assertEquals(DownloadAccess.VipRequired, goods.first().access)
     }
 
     @Test

@@ -61,6 +61,8 @@ data class ResolvedVideoSource(
     val expectedFileSize: Long?,
     val containerFamily: String?,
     val remoteTransportPolicy: VideoRemoteTransportPolicy = VideoRemoteTransportPolicy.SharedDefault,
+    /** Bound to this response's authority, so a newer session cannot revive an older source. */
+    val isCurrentAuthority: () -> Boolean = { true },
 ) {
     init {
         require(videoRef == rendition.videoRef)
@@ -92,6 +94,9 @@ sealed interface VideoSourceResolutionResult {
 
 fun interface VideoSourceRepository {
     suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult
+
+    /** Ephemeral execution fence. This capability never enters durable download state. */
+    fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean = true
 }
 
 internal fun defaultVideoSourceRepository(): VideoSourceRepository = defaultKugouVideoSourceRepository()
