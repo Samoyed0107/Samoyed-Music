@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoBackend
 import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoContextKind
@@ -18,6 +19,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoRealPlaybackAuthority
 import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
+import com.wenking.samoyedmusic.feature.video.VideoSourceRepository
+import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionFailure
 import java.net.UnknownHostException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -394,6 +397,125 @@ class LiteVideoDownloadSecondRenditionTest {
         assertTrue(repository.loadState().activeAttemptsById.isEmpty())
         assertTrue(runtime.scheduled.isEmpty())
         assertTrue(wire.sourceHashes.isEmpty())
+    }
+
+    @Test
+    fun allFourResolvedSourcesAndDescriptorsExpireWhenAuthorityIsRemoved() = runBlocking {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val options = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+        assertEquals(listOf("sd", "qhd", "hd", "fhd"), options.map { it.rendition.providerTier })
+
+        var standardCalls = 0
+        val standard = object : VideoSourceRepository {
+            override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult {
+                standardCalls++
+                error("Standard branch must not resolve a Lite rendition")
+            }
+
+            override fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean {
+                standardCalls++
+                return false
+            }
+        }
+        val combined = backendVideoDownloadSourceRepository(standard, repository)
+        val runtime = VideoDownloadTransferRuntime(combined, VideoDownloadTransferEngine())
+        val resolved = options.map { option ->
+            val source = (combined.resolve(option.rendition) as VideoSourceResolutionResult.Success).source
+            val descriptor = (runtime.resolveDescriptor(option.rendition) as VideoDownloadResolvedDescriptorResult.Success).source
+            assertTrue(source.isCurrentAuthority())
+            assertTrue(repository.isCurrentSourceAuthority(option.rendition))
+            assertTrue(combined.isCurrentSourceAuthority(option.rendition))
+            assertTrue(descriptor.isCurrentAuthority())
+            Triple(option.rendition, source, descriptor)
+        }
+
+        wire.authority = null
+
+        for ((rendition, source, descriptor) in resolved) {
+            assertFalse(source.isCurrentAuthority())
+            assertFalse(repository.isCurrentSourceAuthority(rendition))
+            assertFalse(combined.isCurrentSourceAuthority(rendition))
+            assertFalse(descriptor.isCurrentAuthority())
+            val fresh = repository.resolve(rendition) as VideoSourceResolutionResult.Failure
+            assertEquals(
+                VideoSourceResolutionFailure.Transport(RemoteDataError.AuthRequired),
+                fresh.reason,
+            )
+        }
+        assertEquals(0, standardCalls)
+    }
+
+    @Test
+    fun replacementAuthorityCannotReviveOldSourceAndFreshAuthorityExpiresIndependently() = runBlocking {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val rendition = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+            .single { it.label == "超清" }.rendition
+        val runtime = VideoDownloadTransferRuntime(repository, VideoDownloadTransferEngine())
+
+        val sourceA = (repository.resolve(rendition) as VideoSourceResolutionResult.Success).source
+        val descriptorA = (runtime.resolveDescriptor(rendition) as VideoDownloadResolvedDescriptorResult.Success).source
+        assertTrue(sourceA.isCurrentAuthority())
+        assertTrue(descriptorA.isCurrentAuthority())
+
+        val authorityB = AUTHORITY.copy(
+            namespace = "fixture-namespace-b",
+            namespaceEpoch = AUTHORITY.namespaceEpoch + 1,
+            credentialEpoch = AUTHORITY.credentialEpoch + 1,
+        )
+        wire.authority = authorityB
+
+        assertFalse(sourceA.isCurrentAuthority())
+        assertFalse(descriptorA.isCurrentAuthority())
+        assertFalse(repository.isCurrentSourceAuthority(rendition))
+
+        val sourceCallsBeforeB = wire.sourceHashes.size
+        val privilegeCallsBeforeB = wire.privilegeHashes.size
+        val sourceB = (repository.resolve(rendition) as VideoSourceResolutionResult.Success).source
+        val descriptorB = (runtime.resolveDescriptor(rendition) as VideoDownloadResolvedDescriptorResult.Success).source
+        assertTrue(sourceB.isCurrentAuthority())
+        assertTrue(descriptorB.isCurrentAuthority())
+        assertTrue(repository.isCurrentSourceAuthority(rendition))
+        assertTrue(wire.sourceHashes.size > sourceCallsBeforeB)
+        assertTrue(wire.privilegeHashes.size > privilegeCallsBeforeB)
+        assertFalse(sourceA.isCurrentAuthority())
+        assertFalse(descriptorA.isCurrentAuthority())
+
+        wire.authority = null
+
+        assertFalse(sourceB.isCurrentAuthority())
+        assertFalse(descriptorB.isCurrentAuthority())
+        assertFalse(repository.isCurrentSourceAuthority(rendition))
+    }
+
+    @Test
+    fun repositoryCurrentnessFailsClosedForWrongBackendMalformedIdentityAndMissingRegistration() = runBlocking {
+        val wire = Wire().apply { includeExtraTiers = true }
+        val repository = wire.repository()
+        val valid = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+            .single { it.label == "超清" }.rendition
+
+        assertFalse(repository.isCurrentSourceAuthority(valid))
+        assertTrue(repository.resolve(valid) is VideoSourceResolutionResult.Success)
+        assertTrue(repository.isCurrentSourceAuthority(valid))
+        assertFalse(repository.isCurrentSourceAuthority(valid.copy(backend = KugouBackend.STANDARD)))
+        assertFalse(repository.isCurrentSourceAuthority(valid.copy(providerTier = "sq")))
+        assertFalse(repository.isCurrentSourceAuthority(valid.copy(providerHash = "bad")))
+        assertFalse(repository.isCurrentSourceAuthority(valid.copy(liteSearchMvHash = null)))
+        assertFalse(repository.isCurrentSourceAuthority(valid.copy(
+            videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "998877"),
+        )))
+        assertFalse(repository.isCurrentSourceAuthority(valid.copy(providerHash = "7e".repeat(16))))
+        assertFalse(repository.isCurrentSourceAuthority(valid.copy(
+            providerTier = "qhd",
+            providerHash = QHD_HASH,
+            width = 960,
+            height = 540,
+            filesize = QHD_SIZE,
+        )))
+        wire.authority = null
+        assertFalse(repository.isCurrentSourceAuthority(valid))
     }
 
     private fun assertRendition(

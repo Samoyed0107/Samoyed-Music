@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionFailure
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -28,6 +29,8 @@ internal class LiteVideoDownloadRepository(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : VideoSourceRepository {
+    private val resolvedAuthorities = ConcurrentHashMap<VideoRendition, LiteVideoRealPlaybackAuthority>()
+
     suspend fun loadOptions(
         videoRef: RemoteCatalogRef,
         searchMvHash: String,
@@ -77,7 +80,9 @@ internal class LiteVideoDownloadRepository(
                 val path = it.uri.path.orEmpty()
                 !path.endsWith(".mp4", ignoreCase = true) && !path.endsWith(".m4v", ignoreCase = true)
             }) reject(RemoteDataError.InvalidResponse)
-            ensureCurrent(admitted.detail.authority)
+            val responseAuthority = admitted.detail.authority
+            ensureCurrent(responseAuthority)
+            resolvedAuthorities[rendition] = responseAuthority
             ResolvedVideoSource(
                 videoRef = rendition.videoRef,
                 rendition = rendition,
@@ -85,13 +90,34 @@ internal class LiteVideoDownloadRepository(
                 backupUrls = urls.drop(1).map { it.uri.toASCIIString() },
                 expectedFileSize = expected,
                 containerFamily = "mp4",
+                isCurrentAuthority = { isCurrent(responseAuthority) },
             )
         }) {
             is RemoteDataResult.Success -> VideoSourceResolutionResult.Success(result.value)
-            is RemoteDataResult.Failure -> VideoSourceResolutionResult.Failure(
-                VideoSourceResolutionFailure.Transport(result.error),
-            )
+            is RemoteDataResult.Failure -> {
+                resolvedAuthorities.remove(rendition)
+                VideoSourceResolutionResult.Failure(
+                    VideoSourceResolutionFailure.Transport(result.error),
+                )
+            }
         }
+
+    override fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean {
+        if (!isSupportedCurrentnessIdentity(rendition)) return false
+        val resolvedAuthority = resolvedAuthorities[rendition] ?: return false
+        return isCurrent(resolvedAuthority)
+    }
+
+    private fun isSupportedCurrentnessIdentity(rendition: VideoRendition): Boolean =
+        rendition.backend == KugouBackend.LITE &&
+            rendition.codecFamily == "AVC_H264" &&
+            rendition.containerFamily == "mp4" &&
+            supportedRole(rendition.providerTier) != null &&
+            rendition.providerHash?.let(HASH::matches) == true &&
+            rendition.liteSearchMvHash?.let(HASH::matches) == true &&
+            rendition.width?.let { it > 0 } == true &&
+            rendition.height?.let { it > 0 } == true &&
+            rendition.filesize?.let { it > 0L } == true
 
     private fun admittedRendition(rendition: VideoRendition): AdmittedRendition {
         val role = supportedRole(rendition.providerTier) ?: reject(RemoteDataError.InvalidResponse)
@@ -268,8 +294,14 @@ internal class LiteVideoDownloadRepository(
         }
     }
 
+    private fun currentAuthorityOrNull(): LiteVideoRealPlaybackAuthority? =
+        runCatching { authorityProvider.current() }.getOrNull()
+
+    private fun isCurrent(authority: LiteVideoRealPlaybackAuthority): Boolean =
+        currentAuthorityOrNull() == authority
+
     private fun ensureCurrent(authority: LiteVideoRealPlaybackAuthority) {
-        if (authorityProvider.current() != authority) reject(RemoteDataError.AuthRequired)
+        if (!isCurrent(authority)) reject(RemoteDataError.AuthRequired)
     }
 
     private suspend fun <T> boundary(block: () -> T): RemoteDataResult<T> = withContext(ioDispatcher) {
