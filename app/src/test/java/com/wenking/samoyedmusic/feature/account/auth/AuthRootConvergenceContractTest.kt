@@ -72,14 +72,60 @@ class AuthRootConvergenceContractTest {
     }
 
     @Test
-    fun recoveringAccountProjectionDoesNotRouteListeningRankToLoginGate() {
+    fun nonAvailableListeningRankUsesBackendAwareCapabilityGateBeforeProviderScreen() {
         val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
         val listeningRankRoute = navigation.substringAfter("composable(AppDestination.ListeningRank.route)")
             .substringBefore("composable(AppDestination.PrivateMusicCloud.route)")
 
-        assertTrue(listeningRankRoute.contains("privateAccountSessionState == AccountSessionState.Recovering"))
-        assertTrue(listeningRankRoute.contains("正在恢复账号状态；暂时不会要求重新登录。"))
+        assertTrue(listeningRankRoute.contains("myCapabilityAccess(MyCapability.ListeningRank)"))
+        assertTrue(listeningRankRoute.contains("access.loginRequestOrNull()"))
+        assertTrue(listeningRankRoute.contains("if (access != MyCapabilityAccess.Available)"))
         assertTrue(listeningRankRoute.contains("ListeningRankScreen("))
+        assertTrue(
+            listeningRankRoute.indexOf("if (access != MyCapabilityAccess.Available)") <
+                listeningRankRoute.indexOf("ListeningRankScreen("),
+        )
+    }
+
+    @Test
+    fun selectedMySessionTruthIsSeparateFromPrivateProviderAdmission() {
+        val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
+        val libraryRoute = navigation.substringAfter("composable(AppDestination.Library.route)")
+            .substringBefore("composable(AppDestination.Search.route)")
+        val messageCenterRoute = navigation.substringAfter("composable(AppDestination.MessageCenter.route)")
+            .substringBefore("composable(AppDestination.MessageDetail.route)")
+        val profileRoute = navigation.substringAfter("composable(AppDestination.Profile.route)")
+            .substringBefore("composable(AppDestination.ListeningRank.route)")
+
+        assertTrue(navigation.contains("val selectedAccountSessionState = accountSessionState"))
+        assertTrue(
+            navigation.contains(
+                "if (standardPrivateAuthoritySelected) accountSessionState else AccountSessionState.LoggedOut",
+            ),
+        )
+        assertTrue(libraryRoute.contains("sessionState = selectedAccountSessionState"))
+        assertTrue(profileRoute.contains("sessionState = selectedAccountSessionState"))
+        assertTrue(messageCenterRoute.contains("sessionState = privateAccountSessionState"))
+    }
+
+    @Test
+    fun authenticatedLitePrivateActionsExplainUnsupportedCapabilityInsteadOfRequestingLogin() {
+        val app = source("java/com/wenking/samoyedmusic/SamoyedMusicApp.kt")
+
+        assertTrue(
+            app.contains(
+                "resolveMyCapability(selectedBackend, authState, MyCapability.Favorites)",
+            ),
+        )
+        assertTrue(
+            app.contains(
+                "resolveMyCapability(selectedBackend, authState, MyCapability.SyncedPlaylists)",
+            ),
+        )
+        assertTrue(app.contains("unsupportedReason = \"当前音乐服务暂不支持账号收藏\""))
+        assertTrue(app.contains("unsupportedReason = \"当前音乐服务暂不支持账号歌单写入\""))
+        assertTrue(app.contains("is MyCapabilityAccess.LoginRequired -> loginReason"))
+        assertTrue(app.contains("MyCapabilityAccess.NotSupported -> unsupportedReason"))
     }
 
     @Test

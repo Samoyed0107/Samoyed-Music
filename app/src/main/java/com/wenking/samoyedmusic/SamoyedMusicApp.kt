@@ -135,6 +135,9 @@ import com.wenking.samoyedmusic.feature.localmusic.Stage1ExternalLocalLibrarySta
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import com.wenking.samoyedmusic.feature.localmusic.localTrackSongActionRequest
 import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
+import com.wenking.samoyedmusic.feature.library.MyCapability
+import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
+import com.wenking.samoyedmusic.feature.library.resolveMyCapability
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
@@ -450,28 +453,19 @@ fun SamoyedMusicApp(
     val backendPreference by backendPreferenceOwner.state.collectAsState()
     val selectedBackend = backendPreference.backend
     val authState = authRootViewModel.authState(selectedBackend)
-    // R51 does not expose Standard account-private surfaces while Lite is selected.
-    val accountSessionState = if (selectedBackend == KugouBackend.STANDARD) {
-        authState.toAccountSessionState()
-    } else {
-        when (authState) {
-            is ProductionAuthState.Restoring,
-            is ProductionAuthState.Validating,
-            -> com.wenking.samoyedmusic.feature.account.session.AccountSessionState.Recovering
-            else -> com.wenking.samoyedmusic.feature.account.session.AccountSessionState.LoggedOut
-        }
-    }
+    val accountSessionState = authState.toAccountSessionState()
     val authenticatedRequestContext = accountPrivateAuthorityOrNull(
         selectedBackend,
-        authRootViewModel.authenticatedRequestContext,
+        authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
     val cloudDeleteAuthBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudReadStateOwner.productionFactory {
+                val backend = backendPreferenceOwner.state.value.backend
                 accountPrivateAuthorityOrNull(
-                    backendPreferenceOwner.state.value.backend,
-                    authRootViewModel.authenticatedRequestContext,
+                    backend,
+                    authRootViewModel.authenticatedRequestContext(backend),
                 )
             }
         },
@@ -479,9 +473,10 @@ fun SamoyedMusicApp(
     val cloudWriteStateOwner: CloudWriteStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudWriteStateOwner.productionFactory {
+                val backend = backendPreferenceOwner.state.value.backend
                 accountPrivateAuthorityOrNull(
-                    backendPreferenceOwner.state.value.backend,
-                    authRootViewModel.authenticatedRequestContext,
+                    backend,
+                    authRootViewModel.authenticatedRequestContext(backend),
                 )
             }
         },
@@ -489,9 +484,10 @@ fun SamoyedMusicApp(
     val accountLibraryStateOwner: AccountLibraryStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             AccountLibraryStateOwner.productionFactory {
+                val backend = backendPreferenceOwner.state.value.backend
                 accountPrivateAuthorityOrNull(
-                    backendPreferenceOwner.state.value.backend,
-                    authRootViewModel.authenticatedRequestContext,
+                    backend,
+                    authRootViewModel.authenticatedRequestContext(backend),
                 )
             }
         },
@@ -500,9 +496,10 @@ fun SamoyedMusicApp(
         factory = remember(authRootViewModel, backendPreferenceOwner, accountLibraryStateOwner) {
             AccountWriteStateOwner.productionFactory(
                 currentContext = {
+                    val backend = backendPreferenceOwner.state.value.backend
                     accountPrivateAuthorityOrNull(
-                        backendPreferenceOwner.state.value.backend,
-                        authRootViewModel.authenticatedRequestContext,
+                        backend,
+                        authRootViewModel.authenticatedRequestContext(backend),
                     )
                 },
                 onReconciledSuccess = accountLibraryStateOwner::refresh,
@@ -512,9 +509,10 @@ fun SamoyedMusicApp(
     val profileStateOwner: ProfileStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             ProfileStateOwner.productionFactory {
+                val backend = backendPreferenceOwner.state.value.backend
                 accountPrivateAuthorityOrNull(
-                    backendPreferenceOwner.state.value.backend,
-                    authRootViewModel.authenticatedRequestContext,
+                    backend,
+                    authRootViewModel.authenticatedRequestContext(backend),
                 )
             }
         },
@@ -522,9 +520,10 @@ fun SamoyedMusicApp(
     val listeningRankStateOwner = remember(authRootViewModel, backendPreferenceOwner, uiScope) {
         ListeningRankStateOwner(
             currentContext = {
+                val backend = backendPreferenceOwner.state.value.backend
                 accountPrivateAuthorityOrNull(
-                    backendPreferenceOwner.state.value.backend,
-                    authRootViewModel.authenticatedRequestContext,
+                    backend,
+                    authRootViewModel.authenticatedRequestContext(backend),
                 )
             },
             requestScope = uiScope,
@@ -534,6 +533,8 @@ fun SamoyedMusicApp(
         onDispose { listeningRankStateOwner.close() }
     }
     LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
         authenticatedRequestContext?.accountIdentity,
         authenticatedRequestContext?.sessionGeneration,
     ) {
@@ -556,7 +557,7 @@ fun SamoyedMusicApp(
             refresh = cloudReadStateOwner::refresh,
         )
     }
-    var wasAuthenticated by remember(authRootViewModel) {
+    var wasAuthenticated by remember(authRootViewModel, selectedBackend) {
         mutableStateOf(authState is ProductionAuthState.LoggedIn)
     }
     val playerState = playerController.state
@@ -650,23 +651,51 @@ fun SamoyedMusicApp(
             writePending = accountWritePending,
         ).isNotEmpty()
     }
+    fun accountActionUnavailableReason(
+        access: MyCapabilityAccess,
+        loginReason: String,
+        reauthReason: String,
+        unsupportedReason: String,
+        pendingReason: String,
+    ): String = when (access) {
+        is MyCapabilityAccess.LoginRequired -> loginReason
+        is MyCapabilityAccess.ReAuthRequired -> reauthReason
+        MyCapabilityAccess.NotSupported -> unsupportedReason
+        MyCapabilityAccess.ValidationPending -> "账号验证中，相关账号操作暂不可用"
+        MyCapabilityAccess.TemporarilyUnavailable -> "账号状态暂时无法验证，相关账号操作暂不可用"
+        MyCapabilityAccess.Available,
+        MyCapabilityAccess.Unavailable,
+        -> pendingReason
+    }
     fun productionSongActionRequest(request: SongActionRequest): SongActionRequest {
         val favoriteAction = request.capabilities.favoriteSong?.let(::accountFavoriteAction)
         val addReady = request.capabilities.playlistSong?.let(::canAddAccountSong) == true
+        val favoriteAccess = resolveMyCapability(selectedBackend, authState, MyCapability.Favorites)
+        val playlistAccess = resolveMyCapability(selectedBackend, authState, MyCapability.SyncedPlaylists)
         return request.copy(
             capabilities = request.capabilities.copy(
                 favoriteUnavailableReason = when {
                     request.capabilities.favoriteSong == null -> request.capabilities.favoriteUnavailableReason
                     favoriteAction !is AccountFavoriteWriteAction.Unavailable -> null
-                    authenticatedRequestContext == null -> "登录后可管理账号收藏"
-                    else -> "账号收藏状态或写入信息尚未就绪"
+                    else -> accountActionUnavailableReason(
+                        access = favoriteAccess,
+                        loginReason = "登录后可管理账号收藏",
+                        reauthReason = "重新验证账号后可管理账号收藏",
+                        unsupportedReason = "当前音乐服务暂不支持账号收藏",
+                        pendingReason = "账号收藏状态或写入信息尚未就绪",
+                    )
                 },
                 canAddToPlaylist = request.capabilities.playlistSong != null && addReady,
                 addToPlaylistUnavailableReason = when {
                     request.capabilities.playlistSong == null -> request.capabilities.addToPlaylistUnavailableReason
                     addReady -> null
-                    authenticatedRequestContext == null -> "登录后可添加到账号歌单"
-                    else -> "账号歌单或歌曲写入信息尚未就绪"
+                    else -> accountActionUnavailableReason(
+                        access = playlistAccess,
+                        loginReason = "登录后可添加到账号歌单",
+                        reauthReason = "重新验证账号后可添加到账号歌单",
+                        unsupportedReason = "当前音乐服务暂不支持账号歌单写入",
+                        pendingReason = "账号歌单或歌曲写入信息尚未就绪",
+                    )
                 },
             ),
         )
@@ -674,20 +703,32 @@ fun SamoyedMusicApp(
     fun productionPlayerMoreActionRequest(request: PlayerMoreActionRequest): PlayerMoreActionRequest {
         val favoriteAction = request.capabilities.favoriteSong?.let(::accountFavoriteAction)
         val addReady = request.capabilities.playlistSong?.let(::canAddAccountSong) == true
+        val favoriteAccess = resolveMyCapability(selectedBackend, authState, MyCapability.Favorites)
+        val playlistAccess = resolveMyCapability(selectedBackend, authState, MyCapability.SyncedPlaylists)
         return request.copy(
             capabilities = request.capabilities.copy(
                 favoriteUnavailableReason = when {
                     request.capabilities.favoriteSong == null -> request.capabilities.favoriteUnavailableReason
                     favoriteAction !is AccountFavoriteWriteAction.Unavailable -> null
-                    authenticatedRequestContext == null -> "登录后可管理账号收藏"
-                    else -> "账号收藏状态或写入信息尚未就绪"
+                    else -> accountActionUnavailableReason(
+                        access = favoriteAccess,
+                        loginReason = "登录后可管理账号收藏",
+                        reauthReason = "重新验证账号后可管理账号收藏",
+                        unsupportedReason = "当前音乐服务暂不支持账号收藏",
+                        pendingReason = "账号收藏状态或写入信息尚未就绪",
+                    )
                 },
                 canAddToPlaylist = request.capabilities.playlistSong != null && addReady,
                 addToPlaylistUnavailableReason = when {
                     request.capabilities.playlistSong == null -> request.capabilities.addToPlaylistUnavailableReason
                     addReady -> null
-                    authenticatedRequestContext == null -> "登录后可添加到账号歌单"
-                    else -> "账号歌单或歌曲写入信息尚未就绪"
+                    else -> accountActionUnavailableReason(
+                        access = playlistAccess,
+                        loginReason = "登录后可添加到账号歌单",
+                        reauthReason = "重新验证账号后可添加到账号歌单",
+                        unsupportedReason = "当前音乐服务暂不支持账号歌单写入",
+                        pendingReason = "账号歌单或歌曲写入信息尚未就绪",
+                    )
                 },
             ),
         )
@@ -749,6 +790,8 @@ fun SamoyedMusicApp(
             ),
         )
     LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
         authenticatedRequestContext?.accountIdentity,
         authenticatedRequestContext?.sessionGeneration,
     ) {
@@ -840,6 +883,7 @@ fun SamoyedMusicApp(
                 KcpNavHost(
                     navController = navController,
                     searchHistoryStateOwner = searchHistoryStateOwner,
+                    selectedAccountBackend = selectedBackend,
                     accountSessionState = accountSessionState,
                     authState = authState,
                     accountLibraryState = if (selectedBackend == KugouBackend.STANDARD) {

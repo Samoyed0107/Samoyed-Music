@@ -190,9 +190,16 @@ internal fun recoveringMyPresentation(
         val access = resolveMyCapability(AccountSessionState.Recovering, entry.capability())
         val action = when (access) {
             MyCapabilityAccess.Available -> RecoveringMyAction.Navigate(entry.destination())
-            MyCapabilityAccess.Unavailable -> RecoveringMyAction.Disabled
+            MyCapabilityAccess.ValidationPending,
+            MyCapabilityAccess.TemporarilyUnavailable,
+            MyCapabilityAccess.NotSupported,
+            MyCapabilityAccess.Unavailable,
+            -> RecoveringMyAction.Disabled
             is MyCapabilityAccess.LoginRequired -> error(
                 "Recovering presentation must not expose account login actions.",
+            )
+            is MyCapabilityAccess.ReAuthRequired -> error(
+                "Recovering presentation must not expose account reauthentication actions.",
             )
         }
         RecoveringMyMusicEntryPresentation(
@@ -229,6 +236,8 @@ fun LibraryScreen(
     accountIdentity: AccountIdentity?,
     profileSnapshot: ProfileProviderSnapshot? = null,
     musicSummary: MyMusicSummaryProjection,
+    capabilityAccess: (MyCapability) -> MyCapabilityAccess = { resolveMyCapability(sessionState, it) },
+    accountStatusMessage: String? = null,
     modifier: Modifier = Modifier,
     onProfileClick: () -> Unit = {},
     onMusicEntryClick: (AppDestination) -> Unit = {},
@@ -297,17 +306,46 @@ fun LibraryScreen(
                     item(key = "my-music-entries") {
                         MyMusicEntries(
                             entries = musicSummary.entries,
-                            onEntryClick = { entry -> onMusicEntryClick(entry.destination()) },
+                            onEntryClick = { entry ->
+                                val access = capabilityAccess(entry.capability())
+                                access.loginRequestOrNull()?.let(onLoginRequested)
+                                    ?: if (access == MyCapabilityAccess.Available) {
+                                        onMusicEntryClick(entry.destination())
+                                    } else Unit
+                            },
+                            isEntryEnabled = { entry ->
+                                val access = capabilityAccess(entry.capability())
+                                access == MyCapabilityAccess.Available || access.loginRequestOrNull() != null
+                            },
+                            detailLabel = { entry -> capabilityAccess(entry.capability()).presentationLabel() },
                         )
                     }
                     item(key = "listening-rank") {
+                        val access = capabilityAccess(MyCapability.ListeningRank)
                         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
                         ListeningRankEntry(
-                            summary = FakeMyData.listeningRank,
-                            onClick = onListeningRankClick,
+                            title = FakeMyData.listeningRank.title,
+                            detail = access.presentationLabel() ?: FakeMyData.listeningRank.summary,
+                            onClick = {
+                                access.loginRequestOrNull()?.let(onLoginRequested)
+                                    ?: if (access == MyCapabilityAccess.Available) onListeningRankClick() else Unit
+                            },
+                            enabled = access == MyCapabilityAccess.Available || access.loginRequestOrNull() != null,
                         )
                     }
-                    if (accountPlaylistStatusMessage != null) {
+                    val playlistAccess = capabilityAccess(MyCapability.SyncedPlaylists)
+                    if (playlistAccess != MyCapabilityAccess.Available) {
+                        item(key = "account-playlists-capability") {
+                            Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                            MySectionHeading(title = "我的歌单")
+                            Spacer(modifier = Modifier.height(MyDensity.HeadingToContentGap))
+                            Text(
+                                text = playlistAccess.presentationLabel() ?: "账号歌单暂不可用",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                    } else if (accountPlaylistStatusMessage != null) {
                         item(key = "account-playlists-status") {
                             Spacer(modifier = Modifier.height(MyDensity.SectionGap))
                             MySectionHeading(title = "我的歌单")
@@ -392,7 +430,7 @@ fun LibraryScreen(
                     item(key = "my-account-recovering") {
                         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
                         Text(
-                            text = "正在恢复账号状态；本地音乐和最近播放仍可使用",
+                            text = "${accountStatusMessage ?: "正在恢复账号状态"}；本地音乐和最近播放仍可使用",
                             style = MaterialTheme.typography.bodyLarge,
                             color = KcpTheme.colors.textSecondary,
                         )
@@ -456,20 +494,32 @@ fun LibraryScreen(
                         }
                     }
                 } else {
+                    if (accountStatusMessage != null) {
+                        item(key = "my-account-status") {
+                            Text(
+                                text = accountStatusMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                            Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                        }
+                    }
                     loggedOutLibraryItems(
                         musicEntries = musicSummary.entries,
                         onMusicEntryClick = { entry ->
-                            when (val access = resolveMyCapability(sessionState, entry.capability())) {
+                            when (val access = capabilityAccess(entry.capability())) {
                                 MyCapabilityAccess.Available -> onMusicEntryClick(entry.destination())
                                 is MyCapabilityAccess.LoginRequired -> onLoginRequested(access.request)
-                                MyCapabilityAccess.Unavailable -> Unit
+                                is MyCapabilityAccess.ReAuthRequired -> onLoginRequested(access.request)
+                                MyCapabilityAccess.ValidationPending,
+                                MyCapabilityAccess.TemporarilyUnavailable,
+                                MyCapabilityAccess.NotSupported,
+                                MyCapabilityAccess.Unavailable,
+                                -> Unit
                             }
                         },
                         onListeningRankClick = {
-                            val access = resolveMyCapability(sessionState, MyCapability.ListeningRank)
-                            if (access is MyCapabilityAccess.LoginRequired) {
-                                onLoginRequested(access.request)
-                            }
+                            capabilityAccess(MyCapability.ListeningRank).loginRequestOrNull()?.let(onLoginRequested)
                         },
                         onLoginRequested = onLoginRequested,
                     )
@@ -663,6 +713,7 @@ internal fun MyMusicEntries(
     loggedOut: Boolean = false,
     recovering: Boolean = false,
     isEntryEnabled: (MyMusicEntry) -> Boolean = { true },
+    detailLabel: (MyMusicEntry) -> String? = { null },
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columnCount = when {
@@ -689,6 +740,7 @@ internal fun MyMusicEntries(
                             loggedOut = loggedOut,
                             recovering = recovering,
                             enabled = isEntryEnabled(entry),
+                            detailLabelOverride = detailLabel(entry),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(cardHeight),
@@ -710,10 +762,12 @@ private fun MyMusicCard(
     loggedOut: Boolean,
     recovering: Boolean,
     enabled: Boolean,
+    detailLabelOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = myArtworkPalette(entry.artworkStyle)
     val detailLabel = when {
+        detailLabelOverride != null -> detailLabelOverride
         loggedOut -> entry.loggedOutDetailLabel()
         recovering && entry.capability().requiresAccount -> "账号恢复中"
         else -> entry.countLabel

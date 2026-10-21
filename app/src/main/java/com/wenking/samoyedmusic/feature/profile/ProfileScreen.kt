@@ -56,6 +56,7 @@ import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.library.MyIdentityAvatar
+import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
 import com.wenking.samoyedmusic.feature.library.components.LibraryCategoryTabs
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
@@ -72,6 +73,7 @@ fun ProfileScreen(
     profileState: ProfileState,
     listeningRankState: ListeningRankState,
     publicPlaylists: List<PlaylistSummary>?,
+    capabilityAccess: MyCapabilityAccess? = null,
     onBack: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
     onListeningRankClick: () -> Unit,
@@ -79,6 +81,11 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(ProfileTab.Music) }
+    val effectiveAccess = capabilityAccess ?: when (val legacy = resolveProfileAccess(sessionState)) {
+        ProfileAccess.Available -> MyCapabilityAccess.Available
+        ProfileAccess.Unavailable -> MyCapabilityAccess.ValidationPending
+        is ProfileAccess.LoginRequired -> MyCapabilityAccess.LoginRequired(legacy.request)
+    }
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Editorial) {
         Column(
             modifier = Modifier
@@ -87,8 +94,8 @@ fun ProfileScreen(
         ) {
             ProfilePageHeader(onBack = onBack)
             Spacer(modifier = Modifier.height(KcpSpacing.md))
-            when (val access = resolveProfileAccess(sessionState)) {
-                ProfileAccess.Available -> {
+            when (val access = effectiveAccess) {
+                MyCapabilityAccess.Available -> {
                     val verifiedIdentity = checkNotNull(accountIdentity) {
                         "LoggedIn profile projection requires a verified provider identity."
                     }
@@ -121,29 +128,65 @@ fun ProfileScreen(
                     }
                 }
 
-                ProfileAccess.Unavailable -> Box(
+                MyCapabilityAccess.NotSupported -> {
+                    val verifiedIdentity = checkNotNull(accountIdentity) {
+                        "Authenticated unsupported profile projection requires a verified provider identity."
+                    }
+                    ProfileIdentityHeader(profileIdentityProjection(verifiedIdentity, profileState))
+                    Spacer(modifier = Modifier.height(KcpSpacing.md))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "当前音乐服务已验证账号身份，但个人资料接口尚未接入。",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = KcpTheme.colors.textSecondary,
+                        )
+                    }
+                }
+
+                MyCapabilityAccess.ValidationPending,
+                MyCapabilityAccess.TemporarilyUnavailable,
+                MyCapabilityAccess.Unavailable,
+                -> Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "正在恢复账号状态；暂时不会要求重新登录",
+                        text = when (access) {
+                            MyCapabilityAccess.ValidationPending -> "正在恢复或验证账号状态；暂时不会要求重新登录"
+                            MyCapabilityAccess.TemporarilyUnavailable -> "账号状态或个人资料暂时无法验证"
+                            else -> "个人资料暂不可用"
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         color = KcpTheme.colors.textSecondary,
                     )
                 }
 
-                is ProfileAccess.LoginRequired -> Box(
+                is MyCapabilityAccess.LoginRequired,
+                is MyCapabilityAccess.ReAuthRequired,
+                -> Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center,
                 ) {
                     AccountCapabilityGate(
-                        title = "登录后查看个人主页",
+                        title = if (access is MyCapabilityAccess.ReAuthRequired) "重新验证后查看个人主页" else "登录后查看个人主页",
                         message = "个人主页使用账号身份与音乐资料；本地最近播放仍可在“我的”中使用。",
-                        onLogin = { onLoginRequested(access.request) },
+                        onLogin = {
+                            val request = when (access) {
+                                is MyCapabilityAccess.LoginRequired -> access.request
+                                is MyCapabilityAccess.ReAuthRequired -> access.request
+                                else -> error("unreachable")
+                            }
+                            onLoginRequested(request)
+                        },
                         modifier = Modifier.widthIn(max = 620.dp),
                     )
                 }

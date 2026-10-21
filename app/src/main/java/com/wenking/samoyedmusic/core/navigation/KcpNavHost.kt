@@ -50,7 +50,6 @@ import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityAvailable
-import com.wenking.samoyedmusic.feature.account.auth.accountPrivateSessionProjection
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
@@ -114,8 +113,14 @@ import com.wenking.samoyedmusic.feature.comments.commentsEligibility
 import com.wenking.samoyedmusic.feature.comments.remote.defaultKugouSongCommentsRepository
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.LibraryScreen
+import com.wenking.samoyedmusic.feature.library.MyCapability
+import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
 import com.wenking.samoyedmusic.feature.library.MySecondaryPlaceholderScreen
+import com.wenking.samoyedmusic.feature.library.accountProjectionStatusMessage
+import com.wenking.samoyedmusic.feature.library.loginRequestOrNull
+import com.wenking.samoyedmusic.feature.library.presentationLabel
+import com.wenking.samoyedmusic.feature.library.resolveMyCapability
 import com.wenking.samoyedmusic.feature.listeningrank.ListeningRankScreen
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadScreen
 import com.wenking.samoyedmusic.feature.localmusic.LocalImportCoordinator
@@ -212,6 +217,7 @@ internal class LocalMediaPermissionRefreshState(
 fun KcpNavHost(
     navController: NavHostController,
     searchHistoryStateOwner: SearchHistoryStateOwner,
+    selectedAccountBackend: KugouBackend,
     accountSessionState: AccountSessionState,
     authState: ProductionAuthState,
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
@@ -308,8 +314,10 @@ fun KcpNavHost(
         KugouBackendPreferenceOwner.production(context.applicationContext)
     }
     val kugouBackendPreference by kugouBackendPreferenceOwner.state.collectAsState()
-    val standardPrivateAuthoritySelected = accountPrivateAuthorityAvailable(kugouBackendPreference.backend)
-    val privateAccountSessionState = accountPrivateSessionProjection(kugouBackendPreference.backend, accountSessionState)
+    val standardPrivateAuthoritySelected = accountPrivateAuthorityAvailable(selectedAccountBackend)
+    val selectedAccountSessionState = accountSessionState
+    val privateAccountSessionState =
+        if (standardPrivateAuthoritySelected) accountSessionState else AccountSessionState.LoggedOut
     val privateProfileState = if (standardPrivateAuthoritySelected) profileState else ProfileState.LoggedOut
     val privateListeningRankState = if (standardPrivateAuthoritySelected) listeningRankState else ListeningRankState.LoginRequired
     val privateCloudReadState = if (standardPrivateAuthoritySelected) cloudReadState else CloudReadState.LoginRequired
@@ -321,7 +329,9 @@ fun KcpNavHost(
         mutableStateOf(pageLyricsPresentationPreferenceStore.read())
     }
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
-        .takeIf { standardPrivateAuthoritySelected }
+    fun myCapabilityAccess(capability: MyCapability): MyCapabilityAccess =
+        resolveMyCapability(selectedAccountBackend, authState, capability)
+    val accountStatusMessage = accountProjectionStatusMessage(authState)
     val accountLibraryPresentation = AccountLibraryPresentationState.from(
         if (standardPrivateAuthoritySelected) accountLibraryState else AccountLibraryState.Idle,
     )
@@ -657,10 +667,12 @@ fun KcpNavHost(
         }
         composable(AppDestination.Library.route) {
             LibraryScreen(
-                sessionState = privateAccountSessionState,
+                sessionState = selectedAccountSessionState,
                 accountIdentity = authenticatedAccountIdentity,
                 profileSnapshot = (privateProfileState as? ProfileState.Content)?.snapshot,
                 musicSummary = myMusicSummary,
+                capabilityAccess = ::myCapabilityAccess,
+                accountStatusMessage = accountStatusMessage,
                 onProfileClick = { navController.navigate(AppDestination.Profile.route) },
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
                 onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
@@ -824,72 +836,84 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Favorites.route) {
-            val favorites = accountLibraryContent?.favorites
-            if (favorites == null) {
+            val access = myCapabilityAccess(MyCapability.Favorites)
+            val loginRequest = access.loginRequestOrNull()
+            if (access != MyCapabilityAccess.Available) {
                 MySecondaryPlaceholderScreen(
                     title = AppDestination.Favorites.label,
-                    message = when (accountLibraryPresentation) {
-                        AccountLibraryPresentationState.Idle,
-                        AccountLibraryPresentationState.Loading,
-                        -> "正在加载账号收藏。"
-                        AccountLibraryPresentationState.Empty -> "账号收藏为空。"
-                        is AccountLibraryPresentationState.Error,
-                        AccountLibraryPresentationState.InvalidSnapshot,
-                        -> "账号收藏暂时无法加载。"
-                        is AccountLibraryPresentationState.Content -> "账号未返回可用的收藏歌单。"
-                    },
+                    message = access.presentationLabel() ?: accountStatusMessage ?: "账号收藏暂不可用。",
                     onBack = navController::navigateUp,
+                    actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
+                    onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
                 )
             } else {
-                val membershipState = accountLibraryContent.membership(favorites.routeRef.providerListId)
-                LaunchedEffect(favorites.routeRef.segment, accountLibraryContent.sessionGeneration) {
-                    if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
-                        onAccountMembershipLoad(favorites.routeRef.providerListId)
+                val favorites = accountLibraryContent?.favorites
+                if (favorites == null) {
+                    MySecondaryPlaceholderScreen(
+                        title = AppDestination.Favorites.label,
+                        message = when (accountLibraryPresentation) {
+                            AccountLibraryPresentationState.Idle,
+                            AccountLibraryPresentationState.Loading,
+                            -> "正在加载账号收藏。"
+                            AccountLibraryPresentationState.Empty -> "账号收藏为空。"
+                            is AccountLibraryPresentationState.Error,
+                            AccountLibraryPresentationState.InvalidSnapshot,
+                            -> "账号收藏暂时无法加载。"
+                            is AccountLibraryPresentationState.Content -> "账号未返回可用的收藏歌单。"
+                        },
+                        onBack = navController::navigateUp,
+                    )
+                } else {
+                    val membershipState = accountLibraryContent.membership(favorites.routeRef.providerListId)
+                    LaunchedEffect(favorites.routeRef.segment, accountLibraryContent.sessionGeneration) {
+                        if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
+                            onAccountMembershipLoad(favorites.routeRef.providerListId)
+                        }
                     }
-                }
-                when (membershipState) {
-                    is AccountPlaylistMembershipPresentationState.Content -> {
-                        val projection = accountPlaylistDetailProjection(favorites, membershipState.snapshot)
-                        PlaylistDetailScreen(
-                            detail = projection.detail,
-                            playerState = playerState,
+                    when (membershipState) {
+                        is AccountPlaylistMembershipPresentationState.Content -> {
+                            val projection = accountPlaylistDetailProjection(favorites, membershipState.snapshot)
+                            PlaylistDetailScreen(
+                                detail = projection.detail,
+                                playerState = playerState,
+                                onBack = navController::navigateUp,
+                                onPlayQueue = onPlayerPlayQueue,
+                                onEnqueueNext = onPlayerQueueNext,
+                                onPlayPause = onPlayerPlayPause,
+                                onSongActionRequest = resolvedSongActionRequest,
+                                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                                onAddToPlaylist = {},
+                                canAddToPlaylist = false,
+                                canRemoveFromSource = false,
+                                canRemoveTrack = { false },
+                                showSaveAction = false,
+                                isDownloadRootReady = downloadLibrary.isRootReady,
+                                downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
+                                onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                            )
+                        }
+                        AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
+                            title = AppDestination.Favorites.label,
+                            message = "账号收藏为空。",
                             onBack = navController::navigateUp,
-                            onPlayQueue = onPlayerPlayQueue,
-                            onEnqueueNext = onPlayerQueueNext,
-                            onPlayPause = onPlayerPlayPause,
-                            onSongActionRequest = resolvedSongActionRequest,
-                            onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                            onCollectionSearchActiveChange = onCollectionSearchActiveChange,
-                            onAddToPlaylist = {},
-                            canAddToPlaylist = false,
-                            canRemoveFromSource = false,
-                            canRemoveTrack = { false },
-                            showSaveAction = false,
-                            isDownloadRootReady = downloadLibrary.isRootReady,
-                            downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
-                            onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                        )
+                        is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
+                            title = AppDestination.Favorites.label,
+                            message = "账号收藏暂时无法加载。",
+                            onBack = navController::navigateUp,
+                            actionLabel = "重试",
+                            onAction = { onAccountMembershipRetry(favorites.routeRef.providerListId) },
+                        )
+                        AccountPlaylistMembershipPresentationState.Loading,
+                        AccountPlaylistMembershipPresentationState.NotLoaded,
+                        null,
+                        -> MySecondaryPlaceholderScreen(
+                            title = AppDestination.Favorites.label,
+                            message = "正在加载账号收藏。",
+                            onBack = navController::navigateUp,
                         )
                     }
-                    AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
-                        title = AppDestination.Favorites.label,
-                        message = "账号收藏为空。",
-                        onBack = navController::navigateUp,
-                    )
-                    is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
-                        title = AppDestination.Favorites.label,
-                        message = "账号收藏暂时无法加载。",
-                        onBack = navController::navigateUp,
-                        actionLabel = "重试",
-                        onAction = { onAccountMembershipRetry(favorites.routeRef.providerListId) },
-                    )
-                    AccountPlaylistMembershipPresentationState.Loading,
-                    AccountPlaylistMembershipPresentationState.NotLoaded,
-                    null,
-                    -> MySecondaryPlaceholderScreen(
-                        title = AppDestination.Favorites.label,
-                        message = "正在加载账号收藏。",
-                        onBack = navController::navigateUp,
-                    )
                 }
             }
         }
@@ -1142,11 +1166,12 @@ fun KcpNavHost(
         }
         composable(AppDestination.Profile.route) {
             ProfileScreen(
-                sessionState = privateAccountSessionState,
+                sessionState = selectedAccountSessionState,
                 accountIdentity = authenticatedAccountIdentity,
                 profileState = privateProfileState,
                 listeningRankState = privateListeningRankState,
                 publicPlaylists = null,
+                capabilityAccess = myCapabilityAccess(MyCapability.Profile),
                 onBack = navController::navigateUp,
                 onLoginRequested = onLoginRequested,
                 onListeningRankClick = {
@@ -1158,11 +1183,15 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.ListeningRank.route) {
-            if (privateAccountSessionState == AccountSessionState.Recovering) {
+            val access = myCapabilityAccess(MyCapability.ListeningRank)
+            val loginRequest = access.loginRequestOrNull()
+            if (access != MyCapabilityAccess.Available) {
                 MySecondaryPlaceholderScreen(
                     title = AppDestination.ListeningRank.label,
-                    message = "正在恢复账号状态；暂时不会要求重新登录。",
+                    message = access.presentationLabel() ?: accountStatusMessage ?: "听歌排行暂不可用。",
                     onBack = navController::navigateUp,
+                    actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
+                    onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
                 )
             } else {
                 ListeningRankScreen(
@@ -1180,68 +1209,104 @@ fun KcpNavHost(
             }
         }
         composable(AppDestination.PrivateMusicCloud.route) {
-            PrivateMusicCloudScreen(
-                sessionState = privateAccountSessionState,
-                state = privateCloudReadState,
-                writeState = privateCloudWriteState,
-                localTracks = localTracks,
-                playerState = playerState,
-                onLogin = {
-                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
-                },
-                onBack = navController::navigateUp,
-                onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
-                onRetry = { if (standardPrivateAuthoritySelected) onCloudRefresh() },
-                onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
-                deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
-                currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
-                onUpload = {
-                    cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = false)
-                    navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
-                },
-                onUploadAll = {
-                    cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = true)
-                    navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
-                },
-                onPlayQueue = onCloudPlayQueue,
-                onQueueNext = onCloudQueueNext,
-                onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
-                onAddToPlaylist = onAddToPlaylist,
-                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                videoIdForSong = { FakeEntityDetailCatalog.videoForSong(it)?.id },
-            )
+            val access = myCapabilityAccess(MyCapability.PrivateMusicCloud)
+            val loginRequest = access.loginRequestOrNull()
+            if (access != MyCapabilityAccess.Available) {
+                MySecondaryPlaceholderScreen(
+                    title = AppDestination.PrivateMusicCloud.label,
+                    message = access.presentationLabel() ?: accountStatusMessage ?: "私人云盘暂不可用。",
+                    onBack = navController::navigateUp,
+                    actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
+                    onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                )
+            } else {
+                PrivateMusicCloudScreen(
+                    sessionState = privateAccountSessionState,
+                    state = privateCloudReadState,
+                    writeState = privateCloudWriteState,
+                    localTracks = localTracks,
+                    playerState = playerState,
+                    onLogin = {
+                        onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                    },
+                    onBack = navController::navigateUp,
+                    onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
+                    onRetry = { if (standardPrivateAuthoritySelected) onCloudRefresh() },
+                    onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
+                    deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
+                    currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
+                    onUpload = {
+                        cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = false)
+                        navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
+                    },
+                    onUploadAll = {
+                        cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = true)
+                        navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
+                    },
+                    onPlayQueue = onCloudPlayQueue,
+                    onQueueNext = onCloudQueueNext,
+                    onPlayPause = onPlayerPlayPause,
+                    onSongActionRequest = resolvedSongActionRequest,
+                    onAddToPlaylist = onAddToPlaylist,
+                    onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                    videoIdForSong = { FakeEntityDetailCatalog.videoForSong(it)?.id },
+                )
+            }
         }
         composable(AppDestination.PrivateMusicCloudSearch.route) {
-            CloudSearchScreen(
-                sessionState = privateAccountSessionState,
-                state = privateCloudReadState,
-                writeState = privateCloudWriteState,
-                localTracks = localTracks,
-                playerState = playerState,
-                onLogin = {
-                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
-                },
-                onBack = navController::navigateUp,
-                onRetry = { if (standardPrivateAuthoritySelected) onCloudRefresh() },
-                onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
-                deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
-                currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
-                onPlayQueue = onCloudPlayQueue,
-                onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
-            )
+            val access = myCapabilityAccess(MyCapability.PrivateMusicCloud)
+            val loginRequest = access.loginRequestOrNull()
+            if (access != MyCapabilityAccess.Available) {
+                MySecondaryPlaceholderScreen(
+                    title = AppDestination.PrivateMusicCloudSearch.label,
+                    message = access.presentationLabel() ?: accountStatusMessage ?: "私人云盘搜索暂不可用。",
+                    onBack = navController::navigateUp,
+                    actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
+                    onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                )
+            } else {
+                CloudSearchScreen(
+                    sessionState = privateAccountSessionState,
+                    state = privateCloudReadState,
+                    writeState = privateCloudWriteState,
+                    localTracks = localTracks,
+                    playerState = playerState,
+                    onLogin = {
+                        onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                    },
+                    onBack = navController::navigateUp,
+                    onRetry = { if (standardPrivateAuthoritySelected) onCloudRefresh() },
+                    onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
+                    deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
+                    currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
+                    onPlayQueue = onCloudPlayQueue,
+                    onPlayPause = onPlayerPlayPause,
+                    onSongActionRequest = resolvedSongActionRequest,
+                )
+            }
         }
         composable(AppDestination.PrivateMusicCloudUpload.route) {
-            CloudUploadPickerScreen(
-                sessionState = privateAccountSessionState,
-                pickerStateOwner = cloudUploadPickerState,
-                onLogin = {
-                    onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
-                },
-                onCancel = navController::navigateUp,
-                onConfirmed = { navController.navigateUp() },
-            )
+            val access = myCapabilityAccess(MyCapability.PrivateMusicCloud)
+            val loginRequest = access.loginRequestOrNull()
+            if (access != MyCapabilityAccess.Available) {
+                MySecondaryPlaceholderScreen(
+                    title = AppDestination.PrivateMusicCloudUpload.label,
+                    message = access.presentationLabel() ?: accountStatusMessage ?: "私人云盘上传暂不可用。",
+                    onBack = navController::navigateUp,
+                    actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
+                    onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                )
+            } else {
+                CloudUploadPickerScreen(
+                    sessionState = privateAccountSessionState,
+                    pickerStateOwner = cloudUploadPickerState,
+                    onLogin = {
+                        onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
+                    },
+                    onCancel = navController::navigateUp,
+                    onConfirmed = { navController.navigateUp() },
+                )
+            }
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)

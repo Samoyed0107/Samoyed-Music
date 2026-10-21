@@ -1,7 +1,6 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
 import com.wenking.samoyedmusic.core.remote.KugouBackend
-import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,12 +8,8 @@ import org.junit.Test
 
 class BackendPrivateAuthorityTest {
     @Test
-    fun liteSelected_neverPresentsStandardLoggedInAsLitePrivateAuthority() {
+    fun liteSelected_neverAdmitsStandardPrivateAuthority() {
         assertFalse(accountPrivateAuthorityAvailable(KugouBackend.LITE))
-        assertEquals(
-            AccountSessionState.LoggedOut,
-            accountPrivateSessionProjection(KugouBackend.LITE, AccountSessionState.LoggedIn),
-        )
     }
 
     @Test
@@ -27,12 +22,7 @@ class BackendPrivateAuthorityTest {
     @Test
     fun standardSelected_behaviorIsUnchanged() {
         assertTrue(accountPrivateAuthorityAvailable(KugouBackend.STANDARD))
-        listOf(
-            AccountSessionState.LoggedIn,
-            AccountSessionState.Recovering,
-            AccountSessionState.LoggedOut,
-        ).forEach { state ->
-            assertEquals(state, accountPrivateSessionProjection(KugouBackend.STANDARD, state))
-        }
+        val marker = Any()
+        assertTrue(accountPrivateAuthorityOrNull(KugouBackend.STANDARD, marker) === marker)
     }
 }

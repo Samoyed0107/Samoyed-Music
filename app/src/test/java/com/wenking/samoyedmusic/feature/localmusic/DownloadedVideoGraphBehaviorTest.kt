@@ -27,6 +27,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.core.navigation.KcpNavHost
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
@@ -550,6 +551,7 @@ class DownloadedVideoGraphBehaviorTest {
         KcpNavHost(
             navController = navController,
             searchHistoryStateOwner = searchHistory,
+            selectedAccountBackend = KugouBackend.STANDARD,
             accountSessionState = AccountSessionState.LoggedOut,
             authState = ProductionAuthState.LoggedOut,
             cloudReadState = com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState.LoginRequired,

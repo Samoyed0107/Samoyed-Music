@@ -1,5 +1,16 @@
 package com.wenking.samoyedmusic.feature.library
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
@@ -262,4 +273,139 @@ class MyCapabilityGateTest {
         assertFalse(result is MyCapabilityAccess.Unavailable)
         assertEquals(MyCapabilityAccess.LoginRequired::class, result::class)
     }
+
+    @Test
+    fun liteLoggedIn_projectsAuthenticatedIdentityWithoutAdmittingUnsupportedPrivateCapabilities() {
+        val state = loggedInState(KugouSessionNamespace.LITE, "lite-user")
+
+        listOf(
+            MyCapability.Profile,
+            MyCapability.Favorites,
+            MyCapability.SyncedPlaylists,
+            MyCapability.ListeningRank,
+            MyCapability.PrivateMusicCloud,
+        ).forEach { capability ->
+            assertSame(
+                MyCapabilityAccess.NotSupported,
+                resolveMyCapability(KugouBackend.LITE, state, capability),
+            )
+        }
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(KugouBackend.LITE, state, MyCapability.RecentPlayback),
+        )
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(KugouBackend.LITE, state, MyCapability.LocalMedia),
+        )
+        assertEquals(
+            "lite-user",
+            (state as ProductionAuthState.LoggedIn).context.accountIdentity.nativeUserId,
+        )
+    }
+
+    @Test
+    fun standardLoggedIn_preservesAcceptedPrivateCapabilities() {
+        val state = loggedInState(KugouSessionNamespace.STANDARD, "standard-user")
+        listOf(
+            MyCapability.Profile,
+            MyCapability.Favorites,
+            MyCapability.SyncedPlaylists,
+            MyCapability.ListeningRank,
+            MyCapability.PrivateMusicCloud,
+        ).forEach { capability ->
+            assertSame(
+                MyCapabilityAccess.Available,
+                resolveMyCapability(KugouBackend.STANDARD, state, capability),
+            )
+        }
+    }
+
+    @Test
+    fun liteLoggedOut_requestsLiteSelectedLogin_butAuthenticatedUnsupportedNeverRequestsRelogin() {
+        val loggedOut = resolveMyCapability(
+            KugouBackend.LITE,
+            ProductionAuthState.LoggedOut,
+            MyCapability.Favorites,
+        )
+        assertTrue(loggedOut is MyCapabilityAccess.LoginRequired)
+        assertEquals(
+            AccountCapability.Favorites,
+            (loggedOut as MyCapabilityAccess.LoginRequired).request.intendedCapability,
+        )
+
+        val loggedIn = resolveMyCapability(
+            KugouBackend.LITE,
+            loggedInState(KugouSessionNamespace.LITE, "lite-user"),
+            MyCapability.Favorites,
+        )
+        assertSame(MyCapabilityAccess.NotSupported, loggedIn)
+        assertEquals(null, loggedIn.loginRequestOrNull())
+    }
+
+    @Test
+    fun validationAndReauthenticationStatesRemainDistinctFromLoggedOut() {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "standard-user")
+        assertSame(
+            MyCapabilityAccess.ValidationPending,
+            resolveMyCapability(
+                KugouBackend.STANDARD,
+                ProductionAuthState.Validating(identity),
+                MyCapability.Profile,
+            ),
+        )
+        assertSame(
+            MyCapabilityAccess.TemporarilyUnavailable,
+            resolveMyCapability(
+                KugouBackend.STANDARD,
+                ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
+                MyCapability.Profile,
+            ),
+        )
+        assertTrue(
+            resolveMyCapability(
+                KugouBackend.STANDARD,
+                ProductionAuthState.ReAuthRequired(identity, AuthFailure.SessionExpired),
+                MyCapability.Profile,
+            ) is MyCapabilityAccess.ReAuthRequired,
+        )
+        assertTrue(
+            accountProjectionStatusMessage(
+                ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
+            )!!.contains("不会视为已登出"),
+        )
+    }
+
+    @Test
+    fun sameNumericUidAcrossBackends_keepsCapabilityAdmissionBackendSpecific() {
+        val standard = loggedInState(KugouSessionNamespace.STANDARD, "same-user")
+        val lite = loggedInState(KugouSessionNamespace.LITE, "same-user")
+        assertEquals(
+            (standard as ProductionAuthState.LoggedIn).context.accountIdentity,
+            (lite as ProductionAuthState.LoggedIn).context.accountIdentity,
+        )
+        assertFalse(standard.context.sessionGeneration == lite.context.sessionGeneration)
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(KugouBackend.STANDARD, standard, MyCapability.Favorites),
+        )
+        assertSame(
+            MyCapabilityAccess.NotSupported,
+            resolveMyCapability(KugouBackend.LITE, lite, MyCapability.Favorites),
+        )
+    }
+
+    private fun loggedInState(
+        namespace: KugouSessionNamespace,
+        userId: String,
+    ): ProductionAuthState = ProductionAuthState.LoggedIn(
+        AuthenticatedRequestContext(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, userId),
+            sessionGeneration = SessionGeneration(7, namespace),
+            provider = AccountProvider.KUGOU,
+            deviceContext = AuthenticatedDeviceContext("mid", "uuid", null, "android"),
+            executor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
+            sessionNamespace = namespace,
+        ),
+    )
 }
