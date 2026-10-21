@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.write.remote.KugouAccountWriteRepository
 import java.util.concurrent.atomic.AtomicLong
@@ -41,16 +42,24 @@ class AccountWriteStateOwner(
     private val operationGeneration = AtomicLong(0L)
     private var boundIdentity: AccountIdentity? = null
     private var boundSession: SessionGeneration? = null
+    private var boundNamespace: KugouSessionNamespace? = null
 
     var state: AccountWriteState by mutableStateOf(AccountWriteState.Idle)
         private set
 
     fun refreshAuthBinding() {
         val context = currentContext()
-        if (context?.accountIdentity == boundIdentity && context?.sessionGeneration == boundSession) return
+        if (
+            context?.accountIdentity == boundIdentity &&
+            context?.sessionGeneration == boundSession &&
+            context?.sessionNamespace == boundNamespace
+        ) {
+            return
+        }
         operationGeneration.incrementAndGet()
         boundIdentity = context?.accountIdentity
         boundSession = context?.sessionGeneration
+        boundNamespace = context?.sessionNamespace
         state = AccountWriteState.Idle
     }
 
@@ -92,8 +101,12 @@ class AccountWriteStateOwner(
         context: AuthenticatedRequestContext,
         operation: suspend () -> AccountWriteOutcome,
     ) {
-        val generation = beginOperation()
+        val generation = beginOperation(context) ?: return
         (requestScope ?: viewModelScope).launch {
+            if (!isCurrentAuthority(context)) {
+                rejectStaleAdmission(generation)
+                return@launch
+            }
             val outcome = try {
                 operation()
             } catch (cancelled: CancellationException) {
@@ -110,8 +123,12 @@ class AccountWriteStateOwner(
         context: AuthenticatedRequestContext,
         operation: suspend () -> AccountWriteMultiTargetResult,
     ) {
-        val generation = beginOperation()
+        val generation = beginOperation(context) ?: return
         (requestScope ?: viewModelScope).launch {
+            if (!isCurrentAuthority(context)) {
+                rejectStaleAdmission(generation)
+                return@launch
+            }
             val result = try {
                 operation()
             } catch (cancelled: CancellationException) {
@@ -130,20 +147,37 @@ class AccountWriteStateOwner(
         }
     }
 
-    private fun beginOperation(): Long {
+    private fun beginOperation(captured: AuthenticatedRequestContext): Long? {
+        val current = currentContext() ?: return null
+        if (!sameAuthority(current, captured)) return null
         val generation = operationGeneration.incrementAndGet()
-        val context = currentContext()
-        boundIdentity = context?.accountIdentity
-        boundSession = context?.sessionGeneration
+        boundIdentity = current.accountIdentity
+        boundSession = current.sessionGeneration
+        boundNamespace = current.sessionNamespace
         state = AccountWriteState.Pending(generation)
         return generation
     }
 
     private fun mayPublish(generation: Long, captured: AuthenticatedRequestContext): Boolean {
         if (operationGeneration.get() != generation) return false
+        return isCurrentAuthority(captured)
+    }
+
+    private fun isCurrentAuthority(captured: AuthenticatedRequestContext): Boolean {
         val current = currentContext() ?: return false
-        return current.accountIdentity == captured.accountIdentity &&
-            current.sessionGeneration == captured.sessionGeneration
+        return sameAuthority(current, captured)
+    }
+
+    private fun sameAuthority(
+        current: AuthenticatedRequestContext,
+        captured: AuthenticatedRequestContext,
+    ): Boolean = current.accountIdentity == captured.accountIdentity &&
+        current.sessionGeneration == captured.sessionGeneration &&
+        current.sessionNamespace == captured.sessionNamespace
+
+    private fun rejectStaleAdmission(generation: Long) {
+        if (operationGeneration.get() != generation) return
+        refreshAuthBinding()
     }
 
     private fun publish(result: AccountWritePublishedResult) {

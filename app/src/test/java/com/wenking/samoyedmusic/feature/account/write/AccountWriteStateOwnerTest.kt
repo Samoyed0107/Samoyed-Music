@@ -9,6 +9,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -195,6 +196,119 @@ class AccountWriteStateOwnerTest {
         assertTrue(sessionOwner.state is AccountWriteState.Pending)
     }
 
+    @Test
+    fun staleCapturedContextIsRejectedBeforeSingleRepositoryDispatch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val stale = context("same-user", 7, KugouSessionNamespace.STANDARD)
+        var current: AuthenticatedRequestContext? = null
+        var repositoryCalls = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ ->
+                    repositoryCalls += 1
+                    AccountWriteOutcome.Succeeded()
+                },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+        )
+
+        owner.favoriteSong(stale, song())
+        scope.advanceUntilIdle()
+
+        assertEquals(0, repositoryCalls)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
+    fun backendSwitchBeforeCoroutineDispatchRejectsStaleWriteWithoutRepositoryCall() {
+        val scope = TestScope(StandardTestDispatcher())
+        val standard = context("same-user", 9, KugouSessionNamespace.STANDARD)
+        val lite = context("same-user", 9, KugouSessionNamespace.LITE)
+        var current: AuthenticatedRequestContext? = standard
+        var repositoryCalls = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ ->
+                    repositoryCalls += 1
+                    AccountWriteOutcome.Succeeded()
+                },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+        )
+
+        owner.favoriteSong(standard, song())
+        assertTrue(owner.state is AccountWriteState.Pending)
+        current = lite
+        scope.advanceUntilIdle()
+
+        assertEquals(0, repositoryCalls)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
+    fun sameNumericUidAcrossNamespacesCannotAdmitStaleMultiWrite() {
+        val scope = TestScope(StandardTestDispatcher())
+        val standard = context("same-user", 11, KugouSessionNamespace.STANDARD)
+        val lite = context("same-user", 11, KugouSessionNamespace.LITE)
+        var current: AuthenticatedRequestContext? = lite
+        var repositoryCalls = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                remove = { _, _, _ ->
+                    repositoryCalls += 1
+                    AccountWriteMultiTargetResult(emptyList())
+                },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+        )
+
+        owner.removeTracksFromOwnedPlaylists(
+            standard,
+            listOf("owned"),
+            listOf(song().canonicalSong),
+        )
+        scope.advanceUntilIdle()
+
+        assertEquals(0, repositoryCalls)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
+    fun backendSwitchBeforeMultiCoroutineDispatchRejectsStaleWriteWithoutRepositoryCall() {
+        val scope = TestScope(StandardTestDispatcher())
+        val standard = context("user-a", 13, KugouSessionNamespace.STANDARD)
+        val lite = context("user-a", 13, KugouSessionNamespace.LITE)
+        var current: AuthenticatedRequestContext? = standard
+        var repositoryCalls = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                remove = { _, _, _ ->
+                    repositoryCalls += 1
+                    AccountWriteMultiTargetResult(emptyList())
+                },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+        )
+
+        owner.removeTracksFromOwnedPlaylists(
+            standard,
+            listOf("owned"),
+            listOf(song().canonicalSong),
+        )
+        assertTrue(owner.state is AccountWriteState.Pending)
+        current = lite
+        scope.advanceUntilIdle()
+
+        assertEquals(0, repositoryCalls)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
     private fun song() = AccountWriteSong(
         canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1"),
         providerHash = "hash",
@@ -204,12 +318,17 @@ class AccountWriteStateOwnerTest {
         providerBitrate = 320_000,
     )
 
-    private fun context(user: String, generation: Long) = AuthenticatedRequestContext(
+    private fun context(
+        user: String,
+        generation: Long,
+        namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
+    ) = AuthenticatedRequestContext(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, user),
-        sessionGeneration = SessionGeneration(generation),
+        sessionGeneration = SessionGeneration(generation, namespace),
         provider = AccountProvider.KUGOU,
         deviceContext = AuthenticatedDeviceContext("mid", "uuid", null, "android"),
         executor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
+        sessionNamespace = namespace,
     )
 
     private class FakeWriteRepository(
