@@ -1,0 +1,489 @@
+package com.wenking.samoyedmusic.data.remote.kugou.auth
+
+import com.google.gson.Gson
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
+import com.wenking.samoyedmusic.feature.account.auth.AuthProviderGateway
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.DeviceRegistrationResult
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone
+import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
+import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
+import com.wenking.samoyedmusic.feature.account.auth.SecureSessionValidator
+import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
+import java.math.BigInteger
+import java.nio.charset.StandardCharsets
+import java.security.KeyFactory
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.interfaces.RSAPublicKey
+import java.security.spec.X509EncodedKeySpec
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.toByteString
+
+internal const val LITE_CREDENTIAL_PROFILE = "kugou-concept-5.2.9-token-restore"
+
+internal data class LitePairRequest(
+    val request: Request,
+    val responseDecryptSeed: String,
+    val expectedUserId: String,
+)
+
+/** Evidence-backed Concept 5.2.9 QR and token-restore request construction. */
+internal class KugouLiteAuthRequestFactory(
+    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val random: SecureRandom = SecureRandom(),
+    private val responseSeed: () -> String = {
+        ByteArray(8).also(random::nextBytes).toByteString().hex().uppercase()
+    },
+    private val gson: Gson = Gson(),
+) {
+    fun createQrChallenge(device: InstallDeviceIdentity): Request {
+        val now = clockMillis() / 1_000L
+        val params = liteBaseQuery(device, now, LITE_QR_CLIENT_VERSION).toMutableMap().apply {
+            this["appid"] = LITE_QR_OUTER_APP_ID
+            this["type"] = "1"
+            this["plat"] = "4"
+            this["qrcode_txt"] = "$LITE_QR_DISPLAY_BASE?appid=$LITE_APP_ID&"
+            this["srcappid"] = LITE_SOURCE_APP_ID
+        }
+        params["signature"] = webAuthSignature(params)
+        return Request.Builder()
+            .url(LITE_QR_CREATE_URL.toHttpUrl().newBuilder().addQuery(params).build())
+            .get()
+            .liteQrHeaders(device, now)
+            .boundedLiteAuthResponse()
+            .build()
+    }
+
+    fun pollQrChallenge(key: String, device: InstallDeviceIdentity): Request {
+        require(key.matches(Regex("[A-Za-z0-9_-]{1,512}"))) { "Invalid Lite QR challenge key." }
+        val now = clockMillis() / 1_000L
+        val params = liteBaseQuery(device, now, LITE_QR_CLIENT_VERSION).toMutableMap().apply {
+            this["plat"] = "4"
+            this["srcappid"] = LITE_SOURCE_APP_ID
+            this["qrcode"] = key
+            this["dev"] = liteDeviceCode(device)
+        }
+        params["signature"] = webAuthSignature(params)
+        return Request.Builder()
+            .url(LITE_QR_POLL_URL.toHttpUrl().newBuilder().addQuery(params).build())
+            .get()
+            .liteQrHeaders(device, now)
+            .boundedLiteAuthResponse()
+            .build()
+    }
+
+    fun qrPayload(key: String): String {
+        require(key.matches(Regex("[A-Za-z0-9_-]{1,512}")))
+        return LITE_QR_DISPLAY_BASE.toHttpUrl().newBuilder().addQueryParameter("qrcode", key).build().toString()
+    }
+
+    fun tokenRestore(credential: AccountCredentialEnvelope, device: InstallDeviceIdentity): LitePairRequest {
+        require(credential.protocolProfile == LITE_CREDENTIAL_PROFILE)
+        val uid = credential.accountIdentity.nativeUserId
+        require(uid.matches(Regex("[1-9][0-9]{0,19}"))) { "Invalid Lite native user id." }
+        val queryTimeSeconds = clockMillis() / 1_000L
+        val t1Clock = clockMillis()
+        val t2Clock = clockMillis()
+        val nativeClock = clockMillis()
+        val t1 = aesHex("|$t1Clock", LITE_T1_KEY, LITE_T1_IV)
+        val component1 = md5Hex(device.providerSeed)
+        val component2 = md5Hex(LITE_DEFAULT_MAC)
+        val t2 = aesHex(
+            "$component1|$component2|$LITE_DEFAULT_MAC|${liteDeviceCode(device)}|$t2Clock",
+            LITE_T2_KEY,
+            LITE_T2_IV,
+        )
+        var residue = 0
+        t2.toByteArray(StandardCharsets.US_ASCII).forEach { residue = (31 * residue + (it.toInt() and 0xff)) % 677 }
+        val clientTimeMs = nativeClock + residue
+        val seed = responseSeed().also { require(it.matches(Regex("[0-9A-F]{16}"))) }
+        val pk = rawRsaNoPadding(
+            gson.toJson(linkedMapOf("clienttime_ms" to clientTimeMs.toString(), "key" to seed))
+                .toByteArray(StandardCharsets.UTF_8),
+        ).toByteString().hex().uppercase()
+        val p3Plain = "{\"clienttime\":$queryTimeSeconds,\"token\":\"${credential.token.requireExactP3Token()}\"}"
+        val bodyObject = linkedMapOf<String, Any>(
+            "t1" to t1,
+            "t2" to t2,
+            "clienttime_ms" to clientTimeMs.toString(),
+            "dfid" to (device.dfid ?: "-"),
+            "plat" to 1,
+            "pk" to pk,
+            "userid" to uid.toLong(),
+            "p3" to aesHex(p3Plain, LITE_P3_KEY, LITE_P3_IV),
+            "dev" to liteDeviceCode(device),
+            "gitversion" to LITE_GIT_VERSION,
+            "params" to encryptResponseParams("{}", seed),
+        )
+        val body = gson.toJson(bodyObject)
+        val query = liteBaseQuery(device, queryTimeSeconds, LITE_PAIR_CLIENT_VERSION).toMutableMap()
+        query["signature"] = liteSignedQuery(query, body)
+        val request = Request.Builder()
+            .url(LITE_PAIR_URL.toHttpUrl().newBuilder().addQuery(query).build())
+            .post(body.toRequestBody(JSON))
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .header("User-Agent", "Android15-1070-$LITE_PAIR_CLIENT_VERSION-201-0-LOGIN-wifi")
+            .header("SUPPORT-CALM", "1")
+            .header("X-Router", LITE_PAIR_ROUTER)
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(MAX_RESPONSE_BYTES.toLong()))
+            .build()
+        check(request.url.isHttps && request.url.host == "gateway.kugou.com")
+        return LitePairRequest(request, seed, uid)
+    }
+
+    internal fun decryptSecuParams(ciphertext: String, seed: String): String? = runCatching {
+        require(ciphertext.matches(Regex("[0-9A-Fa-f]+")) && ciphertext.length % 32 == 0)
+        val digest = md5Hex(seed)
+        val decrypted = aesDecrypt(
+            ciphertext.hexBytes(),
+            digest.toByteArray(StandardCharsets.US_ASCII),
+            digest.takeLast(16).toByteArray(StandardCharsets.US_ASCII),
+        )
+        String(decrypted, StandardCharsets.UTF_8)
+    }.getOrNull()
+
+    private fun liteBaseQuery(
+        device: InstallDeviceIdentity,
+        clientTimeSeconds: Long,
+        clientVersion: String,
+    ): LinkedHashMap<String, String> = linkedMapOf(
+        "clienttime" to clientTimeSeconds.toString(),
+        "mid" to liteMid(device),
+        "dfid" to (device.dfid ?: "-"),
+        "uuid" to "-",
+        "appid" to LITE_APP_ID,
+        "clientver" to clientVersion,
+    )
+
+    private fun Request.Builder.liteQrHeaders(device: InstallDeviceIdentity, now: Long): Request.Builder =
+        header("User-Agent", LITE_QR_USER_AGENT)
+            .header("dfid", device.dfid ?: "-")
+            .header("mid", liteMid(device))
+            .header("clienttime", now.toString())
+            .header("kg-rc", "1")
+            .header("kg-thash", "5d816a0")
+            .header("kg-rec", "1")
+            .header("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
+            .header("Accept", "application/json")
+
+    private fun Request.Builder.boundedLiteAuthResponse(): Request.Builder =
+        tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(MAX_RESPONSE_BYTES.toLong()))
+
+    private fun okhttp3.HttpUrl.Builder.addQuery(params: Map<String, String>) = apply {
+        params.forEach { (key, value) -> addQueryParameter(key, value) }
+    }
+
+    private fun String.requireExactP3Token(): String = also {
+        require(isNotEmpty() && none { char -> char == '"' || char == '\\' || char == '\r' || char == '\n' }) {
+            "Unsupported Lite token shape."
+        }
+    }
+}
+
+/**
+ * Lite gateway owns the provisional status-4 pair. It never exposes Authorized until one
+ * evidence-backed same-UID Concept 5.2.9 token rotation returns a non-empty refreshed token.
+ */
+internal class KugouLiteAuthProviderGateway(
+    private val requestFactory: KugouLiteAuthRequestFactory = KugouLiteAuthRequestFactory(),
+    private val transport: KugouAuthTransport = OkHttpKugouAuthTransport(),
+    private val gson: Gson = Gson(),
+) : AuthProviderGateway, SecureSessionValidator {
+    override val isConfiguredByEvidence: Boolean = true
+
+    override suspend fun registerDevice(
+        device: InstallDeviceIdentity,
+        credential: AccountCredentialEnvelope?,
+    ): AuthGatewayResult<DeviceRegistrationResult> =
+        AuthGatewayResult.Success(DeviceRegistrationResult(device.dfid ?: "-"))
+
+    override suspend fun createQrChallenge(device: InstallDeviceIdentity): AuthGatewayResult<QrLoginChallenge> =
+        execute(requestFactory.createQrChallenge(device)) { response ->
+            parseEnvelope(response).flatMap { root ->
+                val data = root.objectValue("data") ?: root
+                val key = data.stringValue("qrcode")?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,512}")) }
+                    ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+                AuthGatewayResult.Success(QrLoginChallenge(key, requestFactory.qrPayload(key)))
+            }
+        }
+
+    override suspend fun pollQrChallenge(
+        challenge: QrLoginChallenge,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<QrPollResult> = execute(requestFactory.pollQrChallenge(challenge.key, device)) { response ->
+        parseEnvelope(response).flatMap { root ->
+            val data = root.objectValue("data") ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+            when (data.intValue("status")) {
+                0 -> AuthGatewayResult.Success(QrPollResult.Expired)
+                1 -> AuthGatewayResult.Success(QrPollResult.Waiting)
+                2 -> AuthGatewayResult.Success(QrPollResult.ScannedAwaitingConfirmation)
+                4 -> {
+                    val provisional = data.credentialOrNull(credentialVersion = 0L)
+                        ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+                    // Deliberately return an internal marker. The actual pair request is executed below.
+                    AuthGatewayResult.Success(QrPollResult.Authorized(provisional))
+                }
+                else -> AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+            }
+        }
+    }.let { parsed ->
+        val provisional = ((parsed as? AuthGatewayResult.Success)?.value as? QrPollResult.Authorized)?.credential
+            ?: return@let parsed
+        when (val validated = validatePair(provisional, device)) {
+            is AuthGatewayResult.Success -> AuthGatewayResult.Success(QrPollResult.Authorized(validated.value))
+            is AuthGatewayResult.Failure -> validated
+        }
+    }
+
+    override suspend fun validate(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> = validatePair(credential, device)
+
+    private suspend fun validatePair(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> {
+        if (credential.protocolProfile != LITE_CREDENTIAL_PROFILE) {
+            return AuthGatewayResult.Failure(AuthFailure.InvalidCredentials)
+        }
+        val prepared = try {
+            requestFactory.tokenRestore(credential, device)
+        } catch (_: IllegalArgumentException) {
+            return AuthGatewayResult.Failure(AuthFailure.InvalidCredentials)
+        }
+        return execute(prepared.request) { response -> parsePair(response, prepared, credential.credentialVersion) }
+    }
+
+    private fun parsePair(
+        response: KugouAuthHttpResponse,
+        prepared: LitePairRequest,
+        priorVersion: Long,
+    ): AuthGatewayResult<AccountCredentialEnvelope> = parseEnvelope(response).flatMap { root ->
+        val data = root.objectValue("data") ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val returnedUid = data.firstStringValue("userid", "uid")
+            ?.takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) }
+            ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        if (returnedUid != prepared.expectedUserId) {
+            return@flatMap AuthGatewayResult.Failure(AuthFailure.AccountIdentityMismatch)
+        }
+        val directToken = data.stringValue("token")?.takeIf(::isAcceptableLiteToken)
+        val refreshedToken = directToken ?: data.stringValue("secu_params")?.let { encrypted ->
+            requestFactory.decryptSecuParams(encrypted, prepared.responseDecryptSeed)
+                ?.let(::parseObject)
+                ?.stringValue("token")
+                ?.takeIf(::isAcceptableLiteToken)
+        } ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val nextVersion = runCatching { Math.addExact(priorVersion, 1L) }
+            .getOrElse { return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse) }
+        AuthGatewayResult.Success(
+            AccountCredentialEnvelope(
+                accountIdentity = AccountIdentity(AccountProvider.KUGOU, returnedUid),
+                token = refreshedToken,
+                protocolProfile = LITE_CREDENTIAL_PROFILE,
+                credentialVersion = nextVersion,
+            ),
+        )
+    }
+
+    override suspend fun sendSmsCode(
+        phone: MainlandChinaPhone,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<SmsSendReceipt> = AuthGatewayResult.Failure(
+        AuthFailure.ProviderFailure(null, "Lite SMS login is outside the accepted Concept 5.2.9 contract."),
+    )
+
+    override suspend fun loginBySms(
+        phone: MainlandChinaPhone,
+        verificationCode: String,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Failure(
+        AuthFailure.ProviderFailure(null, "Lite SMS login is outside the accepted Concept 5.2.9 contract."),
+    )
+
+    override fun authenticatedExecutor(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+        if (request.backend != KugouBackend.LITE || credential.protocolProfile != LITE_CREDENTIAL_PROFILE) {
+            AuthenticatedResponse(409, "Authenticated request backend does not match Lite session authority.")
+        } else {
+            AuthenticatedResponse(501, "Lite account-private operations are not implemented in R51.")
+        }
+    }
+
+    override fun cancelActiveRequests() = transport.cancelActiveRequests()
+
+    private suspend fun <T> execute(
+        request: Request,
+        parse: (KugouAuthHttpResponse) -> AuthGatewayResult<T>,
+    ): AuthGatewayResult<T> {
+        if (!request.url.isHttps) return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        return when (val result = transport.execute(request)) {
+            is AuthGatewayResult.Success -> parse(result.value)
+            is AuthGatewayResult.Failure -> result
+        }
+    }
+
+    private fun parseEnvelope(response: KugouAuthHttpResponse): AuthGatewayResult<JsonObject> {
+        if (response.headers.any { (name, value) ->
+                name.equals("ssa-code", true) && value.isNotBlank()
+            }
+        ) return AuthGatewayResult.Failure(AuthFailure.RiskVerificationRequired())
+        when (response.statusCode) {
+            401 -> return AuthGatewayResult.Failure(AuthFailure.InvalidCredentials)
+            403 -> return AuthGatewayResult.Failure(AuthFailure.AccessDenied)
+            429 -> return AuthGatewayResult.Failure(AuthFailure.RateLimited)
+        }
+        if (response.statusCode !in 200..299 || response.body.toByteArray().size > MAX_RESPONSE_BYTES) {
+            return AuthGatewayResult.Failure(AuthFailure.ProviderFailure(response.statusCode, null))
+        }
+        val root = parseObject(response.body) ?: return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        val error = root.intValue("error_code") ?: root.intValue("errcode")
+        val nestedError = root.objectValue("data")?.intValue("error_code")
+            ?: root.objectValue("data")?.intValue("errcode")
+        val effectiveError = nestedError?.takeIf { it != 0 } ?: error
+        if (effectiveError != null && effectiveError != 0) {
+            return AuthGatewayResult.Failure(mapLiteProviderFailure(effectiveError, root.firstStringValue("error_msg", "message")))
+        }
+        if (root.intValue("status") != 1) {
+            return AuthGatewayResult.Failure(AuthFailure.ProviderFailure(error, root.firstStringValue("error_msg", "message")))
+        }
+        return AuthGatewayResult.Success(root)
+    }
+
+    private fun parseObject(json: String): JsonObject? = runCatching {
+        JsonParser.parseString(json).takeIf(JsonElement::isJsonObject)?.asJsonObject
+    }.getOrNull()
+}
+
+private fun mapLiteProviderFailure(code: Int, message: String?): AuthFailure = when (code) {
+    20017 -> AuthFailure.SessionExpired
+    20028, 34139 -> AuthFailure.RiskVerificationRequired()
+    else -> AuthFailure.ProviderFailure(code, message)
+}
+
+private fun JsonObject.credentialOrNull(credentialVersion: Long): AccountCredentialEnvelope? {
+    val uid = firstStringValue("userid", "uid")?.takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) } ?: return null
+    val token = stringValue("token")?.takeIf(::isAcceptableLiteToken) ?: return null
+    return AccountCredentialEnvelope(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, uid),
+        token = token,
+        protocolProfile = LITE_CREDENTIAL_PROFILE,
+        credentialVersion = credentialVersion,
+    )
+}
+
+private fun isAcceptableLiteToken(value: String): Boolean =
+    value.isNotBlank() && value.length <= 8192 && value.none { it.code < 33 || it.code == 127 }
+
+private fun JsonObject.objectValue(name: String): JsonObject? = get(name)?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+private fun JsonObject.stringValue(name: String): String? = runCatching { get(name)?.takeUnless(JsonElement::isJsonNull)?.asString }.getOrNull()
+private fun JsonObject.intValue(name: String): Int? = runCatching { get(name)?.takeUnless(JsonElement::isJsonNull)?.asInt }.getOrNull()
+private fun JsonObject.firstStringValue(vararg names: String): String? = names.firstNotNullOfOrNull(::stringValue)
+
+private inline fun <T, R> AuthGatewayResult<T>.flatMap(transform: (T) -> AuthGatewayResult<R>): AuthGatewayResult<R> = when (this) {
+    is AuthGatewayResult.Success -> transform(value)
+    is AuthGatewayResult.Failure -> this
+}
+
+private fun liteMid(device: InstallDeviceIdentity): String =
+    BigInteger(1, md5Bytes(md5Hex(device.providerSeed))).toString(10)
+
+private fun liteDeviceCode(device: InstallDeviceIdentity): String {
+    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    val digest = MessageDigest.getInstance("SHA-256").digest(device.providerSeed.toByteArray(StandardCharsets.UTF_8))
+    return buildString(10) { repeat(10) { append(alphabet[(digest[it].toInt() and 0xff) % alphabet.length]) } }
+}
+
+private fun liteSignedQuery(query: Map<String, String>, body: String): String {
+    val fields = query.toSortedMap().entries.joinToString("") { (key, value) -> "$key=$value" }
+    return md5Hex(LITE_APP_KEY + fields + body + LITE_APP_KEY)
+}
+
+private fun encryptResponseParams(plain: String, seed: String): String {
+    val digest = md5Hex(seed)
+    return aesHex(
+        plain,
+        digest.toByteArray(StandardCharsets.US_ASCII),
+        digest.takeLast(16).toByteArray(StandardCharsets.US_ASCII),
+        uppercase = true,
+    )
+}
+
+private fun aesHex(plain: String, key: ByteArray, iv: ByteArray, uppercase: Boolean = false): String {
+    val result = Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+        init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        doFinal(plain.toByteArray(StandardCharsets.UTF_8))
+    }.toByteString().hex()
+    return if (uppercase) result.uppercase() else result
+}
+
+private fun aesDecrypt(ciphertext: ByteArray, key: ByteArray, iv: ByteArray): ByteArray =
+    Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+        init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+        doFinal(ciphertext)
+    }
+
+private fun rawRsaNoPadding(input: ByteArray): ByteArray {
+    val publicKey = KeyFactory.getInstance("RSA").generatePublic(
+        X509EncodedKeySpec(requireNotNull(LITE_RSA_PUBLIC_KEY.decodeBase64()).toByteArray()),
+    ) as RSAPublicKey
+    val length = (publicKey.modulus.bitLength() + 7) / 8
+    require(input.size <= length)
+    // Official Concept copies the clear bytes at the beginning and zero-fills the RSA block.
+    val block = ByteArray(length).also { input.copyInto(it) }
+    return Cipher.getInstance("RSA/ECB/NoPadding").run {
+        init(Cipher.ENCRYPT_MODE, publicKey)
+        doFinal(block)
+    }
+}
+
+private fun md5Hex(value: String): String = md5Bytes(value).toByteString().hex()
+private fun md5Bytes(value: String): ByteArray = MessageDigest.getInstance("MD5").digest(value.toByteArray(StandardCharsets.UTF_8))
+private fun String.hexBytes(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+private const val LITE_APP_ID = "3116"
+private const val LITE_QR_OUTER_APP_ID = "1001"
+private const val LITE_SOURCE_APP_ID = "2919"
+private const val LITE_QR_CLIENT_VERSION = "11440"
+private const val LITE_PAIR_CLIENT_VERSION = "11590"
+private const val LITE_GIT_VERSION = "257ad25"
+private const val LITE_APP_KEY = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA"
+private const val LITE_QR_CREATE_URL = "https://login-user.kugou.com/v2/qrcode"
+private const val LITE_QR_POLL_URL = "https://login-user.kugou.com/v2/get_userinfo_qrcode"
+private const val LITE_QR_DISPLAY_BASE = "https://h5.kugou.com/apps/loginQRCode/html/index.html"
+private const val LITE_PAIR_URL = "https://gateway.kugou.com/v5/login_by_token"
+private const val LITE_PAIR_ROUTER = "login.user.kugou.com"
+private const val LITE_QR_USER_AGENT = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
+private const val LITE_DEFAULT_MAC = "02:00:00:00:00:00"
+private const val MAX_RESPONSE_BYTES = 65_536
+private const val LITE_RSA_PUBLIC_KEY = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
+private val LITE_P3_KEY = "c24f74ca2820225badc01946dba4fdf7".toByteArray(StandardCharsets.US_ASCII)
+private val LITE_P3_IV = "adc01946dba4fdf7".toByteArray(StandardCharsets.US_ASCII)
+private val LITE_T1_KEY = "5e4ef500e9597fe004bd09a46d8add98".toByteArray(StandardCharsets.US_ASCII)
+private val LITE_T1_IV = "04bd09a46d8add98".toByteArray(StandardCharsets.US_ASCII)
+private val LITE_T2_KEY = "fd14b35e3f81af3817a20ae7adae7020".toByteArray(StandardCharsets.US_ASCII)
+private val LITE_T2_IV = "17a20ae7adae7020".toByteArray(StandardCharsets.US_ASCII)
+private val JSON = "application/json; charset=utf-8".toMediaType()

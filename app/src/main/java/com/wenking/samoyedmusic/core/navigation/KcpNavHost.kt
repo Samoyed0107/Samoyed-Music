@@ -49,6 +49,8 @@ import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
+import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityAvailable
+import com.wenking.samoyedmusic.feature.account.auth.accountPrivateSessionProjection
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
@@ -306,6 +308,12 @@ fun KcpNavHost(
         KugouBackendPreferenceOwner.production(context.applicationContext)
     }
     val kugouBackendPreference by kugouBackendPreferenceOwner.state.collectAsState()
+    val standardPrivateAuthoritySelected = accountPrivateAuthorityAvailable(kugouBackendPreference.backend)
+    val privateAccountSessionState = accountPrivateSessionProjection(kugouBackendPreference.backend, accountSessionState)
+    val privateProfileState = if (standardPrivateAuthoritySelected) profileState else ProfileState.LoggedOut
+    val privateListeningRankState = if (standardPrivateAuthoritySelected) listeningRankState else ListeningRankState.LoginRequired
+    val privateCloudReadState = if (standardPrivateAuthoritySelected) cloudReadState else CloudReadState.LoginRequired
+    val privateCloudWriteState = if (standardPrivateAuthoritySelected) cloudWriteState else CloudWriteState.Idle
     val pageLyricsPresentationPreferenceStore = remember(context.applicationContext) {
         PageLyricsPresentationPreferenceStore(context.applicationContext)
     }
@@ -313,7 +321,10 @@ fun KcpNavHost(
         mutableStateOf(pageLyricsPresentationPreferenceStore.read())
     }
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
-    val accountLibraryPresentation = AccountLibraryPresentationState.from(accountLibraryState)
+        .takeIf { standardPrivateAuthoritySelected }
+    val accountLibraryPresentation = AccountLibraryPresentationState.from(
+        if (standardPrivateAuthoritySelected) accountLibraryState else AccountLibraryState.Idle,
+    )
     val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
     fun accountFavoriteAction(song: Song): AccountFavoriteWriteAction {
         val content = accountLibraryContent ?: return AccountFavoriteWriteAction.Unavailable
@@ -437,7 +448,7 @@ fun KcpNavHost(
         },
         recentSongCount = recentPlaybackStateOwner.recentSongCount,
         localTrackCount = localTracks.size,
-        cloudUploadedCount = cloudMembershipCount(cloudReadState),
+        cloudUploadedCount = cloudMembershipCount(privateCloudReadState),
     )
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
         onSongActionRequest(
@@ -646,9 +657,9 @@ fun KcpNavHost(
         }
         composable(AppDestination.Library.route) {
             LibraryScreen(
-                sessionState = accountSessionState,
+                sessionState = privateAccountSessionState,
                 accountIdentity = authenticatedAccountIdentity,
-                profileSnapshot = (profileState as? ProfileState.Content)?.snapshot,
+                profileSnapshot = (privateProfileState as? ProfileState.Content)?.snapshot,
                 musicSummary = myMusicSummary,
                 onProfileClick = { navController.navigate(AppDestination.Profile.route) },
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
@@ -1094,7 +1105,7 @@ fun KcpNavHost(
         }
         composable(AppDestination.MessageCenter.route) {
             MessageCenterScreen(
-                sessionState = accountSessionState,
+                sessionState = privateAccountSessionState,
                 state = messageCenterState,
                 onMessageClick = { messageId ->
                     messageCenterState.markRead(messageId)
@@ -1131,10 +1142,10 @@ fun KcpNavHost(
         }
         composable(AppDestination.Profile.route) {
             ProfileScreen(
-                sessionState = accountSessionState,
+                sessionState = privateAccountSessionState,
                 accountIdentity = authenticatedAccountIdentity,
-                profileState = profileState,
-                listeningRankState = listeningRankState,
+                profileState = privateProfileState,
+                listeningRankState = privateListeningRankState,
                 publicPlaylists = null,
                 onBack = navController::navigateUp,
                 onLoginRequested = onLoginRequested,
@@ -1147,7 +1158,7 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.ListeningRank.route) {
-            if (accountSessionState == AccountSessionState.Recovering) {
+            if (privateAccountSessionState == AccountSessionState.Recovering) {
                 MySecondaryPlaceholderScreen(
                     title = AppDestination.ListeningRank.label,
                     message = "正在恢复账号状态；暂时不会要求重新登录。",
@@ -1155,9 +1166,9 @@ fun KcpNavHost(
                 )
             } else {
                 ListeningRankScreen(
-                    sessionState = accountSessionState,
-                    state = listeningRankState,
-                    onLoadPeriod = onListeningRankLoad,
+                    sessionState = privateAccountSessionState,
+                    state = privateListeningRankState,
+                    onLoadPeriod = { period -> if (standardPrivateAuthoritySelected) onListeningRankLoad(period) },
                     playerState = playerState,
                     onBack = navController::navigateUp,
                     onLoginRequested = onLoginRequested,
@@ -1170,9 +1181,9 @@ fun KcpNavHost(
         }
         composable(AppDestination.PrivateMusicCloud.route) {
             PrivateMusicCloudScreen(
-                sessionState = accountSessionState,
-                state = cloudReadState,
-                writeState = cloudWriteState,
+                sessionState = privateAccountSessionState,
+                state = privateCloudReadState,
+                writeState = privateCloudWriteState,
                 localTracks = localTracks,
                 playerState = playerState,
                 onLogin = {
@@ -1180,10 +1191,10 @@ fun KcpNavHost(
                 },
                 onBack = navController::navigateUp,
                 onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
-                onRetry = onCloudRefresh,
-                onDelete = onCloudDelete,
-                deleteAuthBinding = cloudDeleteAuthBinding,
-                currentDeleteAuthBinding = currentCloudDeleteAuthBinding,
+                onRetry = { if (standardPrivateAuthoritySelected) onCloudRefresh() },
+                onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
+                deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
+                currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
                 onUpload = {
                     cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = false)
                     navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
@@ -1203,19 +1214,19 @@ fun KcpNavHost(
         }
         composable(AppDestination.PrivateMusicCloudSearch.route) {
             CloudSearchScreen(
-                sessionState = accountSessionState,
-                state = cloudReadState,
-                writeState = cloudWriteState,
+                sessionState = privateAccountSessionState,
+                state = privateCloudReadState,
+                writeState = privateCloudWriteState,
                 localTracks = localTracks,
                 playerState = playerState,
                 onLogin = {
                     onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                 },
                 onBack = navController::navigateUp,
-                onRetry = onCloudRefresh,
-                onDelete = onCloudDelete,
-                deleteAuthBinding = cloudDeleteAuthBinding,
-                currentDeleteAuthBinding = currentCloudDeleteAuthBinding,
+                onRetry = { if (standardPrivateAuthoritySelected) onCloudRefresh() },
+                onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
+                deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
+                currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
                 onPlayQueue = onCloudPlayQueue,
                 onPlayPause = onPlayerPlayPause,
                 onSongActionRequest = resolvedSongActionRequest,
@@ -1223,7 +1234,7 @@ fun KcpNavHost(
         }
         composable(AppDestination.PrivateMusicCloudUpload.route) {
             CloudUploadPickerScreen(
-                sessionState = accountSessionState,
+                sessionState = privateAccountSessionState,
                 pickerStateOwner = cloudUploadPickerState,
                 onLogin = {
                     onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))

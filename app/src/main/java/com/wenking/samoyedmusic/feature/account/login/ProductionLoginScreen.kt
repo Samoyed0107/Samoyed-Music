@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.account.login
 
 import android.util.Base64
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
@@ -226,6 +231,7 @@ internal fun productionAuthStatusMessage(state: ProductionAuthState): String? = 
 
 internal fun providerQrArtworkModel(payload: String): Any? {
     val trimmed = payload.trim()
+    if (trimmed.startsWith(LITE_QR_PAYLOAD_PREFIX)) return renderQrBitmap(trimmed)
     if (trimmed.startsWith("https://")) return trimmed
     if (!trimmed.startsWith("data:image/")) return null
     val comma = trimmed.indexOf(',')
@@ -233,4 +239,27 @@ internal fun providerQrArtworkModel(payload: String): Any? {
     return runCatching { Base64.decode(trimmed.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
 }
 
+private fun renderQrBitmap(payload: String): Bitmap? = runCatching {
+    val matrix = MultiFormatWriter().encode(
+        payload,
+        BarcodeFormat.QR_CODE,
+        QR_BITMAP_SIZE,
+        QR_BITMAP_SIZE,
+        mapOf(
+            EncodeHintType.CHARACTER_SET to "UTF-8",
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+            EncodeHintType.MARGIN to 2,
+        ),
+    )
+    val pixels = IntArray(QR_BITMAP_SIZE * QR_BITMAP_SIZE)
+    for (y in 0 until QR_BITMAP_SIZE) {
+        for (x in 0 until QR_BITMAP_SIZE) {
+            pixels[y * QR_BITMAP_SIZE + x] = if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+        }
+    }
+    Bitmap.createBitmap(pixels, QR_BITMAP_SIZE, QR_BITMAP_SIZE, Bitmap.Config.ARGB_8888)
+}.getOrNull()
+
 private const val QR_POLL_INTERVAL_MS = 2_000L
+private const val QR_BITMAP_SIZE = 720
+private const val LITE_QR_PAYLOAD_PREFIX = "https://h5.kugou.com/apps/loginQRCode/html/index.html?"

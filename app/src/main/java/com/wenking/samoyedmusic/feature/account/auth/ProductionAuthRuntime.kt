@@ -4,6 +4,7 @@ import android.app.Application
 import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouLiteAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouStandardSecureSessionValidator
 import com.wenking.samoyedmusic.data.remote.kugou.auth.productionAuthenticatedRequestPolicies
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ProductionMediaAuthAvailability {
     data class Available(val context: AuthenticatedRequestContext) : ProductionMediaAuthAvailability
@@ -44,6 +46,7 @@ class ProductionAuthRuntime internal constructor(
     private val publicationProbe: AuthRuntimePublicationProbe = AuthRuntimePublicationProbe.None,
     private val dispatchRegistryFactory: (ProductionAuthRuntime) -> KugouRuntimeSessionRegistry =
         KugouRuntimeSessionRegistry::production,
+    private val restoreOnConstruction: Boolean = true,
 ) {
     val sessionNamespace: KugouSessionNamespace
         get() = controller.sessionNamespace
@@ -54,7 +57,7 @@ class ProductionAuthRuntime internal constructor(
     private val initialSnapshot = controller.initialRuntimeSnapshot()
     private val publicationLock = Any()
     private var lastPublishedSnapshot = initialSnapshot
-    // Owned once at the same process lifetime as this runtime. Production Lite remains logged out.
+    // Owned once at the same process lifetime as this namespace-local runtime.
     private val dispatchRegistry: KugouRuntimeSessionRegistry by lazy { dispatchRegistryFactory(this) }
     internal val dispatchResolver: KugouAuthenticatedDispatchResolver by lazy {
         KugouAuthenticatedDispatchResolver(dispatchRegistry)
@@ -86,7 +89,14 @@ class ProductionAuthRuntime internal constructor(
             controller.loginBySms(phone, verificationCode).also { publishControllerState() }
     }
 
+    private val restoreStarted = AtomicBoolean(false)
+
     init {
+        if (restoreOnConstruction) startRestore()
+    }
+
+    internal fun startRestore() {
+        if (!restoreStarted.compareAndSet(false, true)) return
         scope.launch {
             controller.restore()
             publishControllerState()
@@ -183,39 +193,89 @@ class ProductionAuthRuntime internal constructor(
     }
 
     companion object {
+        fun production(application: Application): ProductionAuthRuntime =
+            ProductionAuthRuntimes.production(application).standard
+    }
+}
+
+/** One process owner for two independent namespace runtimes and one canonical encrypted store. */
+class ProductionAuthRuntimes private constructor(
+    val standard: ProductionAuthRuntime,
+    val lite: ProductionAuthRuntime,
+    internal val registry: KugouRuntimeSessionRegistry,
+) {
+    fun runtime(namespace: KugouSessionNamespace): ProductionAuthRuntime = when (namespace) {
+        KugouSessionNamespace.STANDARD -> standard
+        KugouSessionNamespace.LITE -> lite
+        else -> error("Unsupported KuGou auth namespace.")
+    }
+
+    companion object {
         private val productionLock = Any()
 
         @Volatile
-        private var productionInstance: ProductionAuthRuntime? = null
+        private var productionInstance: ProductionAuthRuntimes? = null
 
-        fun production(application: Application): ProductionAuthRuntime =
+        fun production(application: Application): ProductionAuthRuntimes =
             productionInstance ?: synchronized(productionLock) {
                 productionInstance ?: createProduction(application).also { productionInstance = it }
             }
 
-        private fun createProduction(application: Application): ProductionAuthRuntime {
-            val installIdentityOwner = InstallDeviceIdentityOwner(
+        private fun createProduction(application: Application): ProductionAuthRuntimes {
+            val credentialStore: NamespacedAccountCredentialStore = KeystoreAccountCredentialStore(application)
+            val standardIdentityOwner = InstallDeviceIdentityOwner(
                 store = NoBackupInstallDeviceIdentityStore(application),
                 factory = InstallDeviceIdentityFactory(),
             )
-            val credentialStore: AccountCredentialStore = KeystoreAccountCredentialStore(application)
-            val crypto = JcaKugouAuthCrypto()
-            val gateway = KugouAuthProviderGateway(
-                requestFactory = KugouAuthRequestFactory(crypto),
-                crypto = crypto,
+            val liteIdentityOwner = InstallDeviceIdentityOwner(
+                store = NoBackupInstallDeviceIdentityStore(
+                    context = application,
+                    storageFileName = "samoyed_lite_install_device_identity_v1.json",
+                ),
+                factory = InstallDeviceIdentityFactory(deviceCode = { "lite" }),
+            )
+            val standardCrypto = JcaKugouAuthCrypto()
+            val standardGateway = KugouAuthProviderGateway(
+                requestFactory = KugouAuthRequestFactory(standardCrypto),
+                crypto = standardCrypto,
                 authenticatedRequestPolicies = productionAuthenticatedRequestPolicies(),
             )
-            val controller = ProductionAuthController(
-                installIdentityOwner = installIdentityOwner,
+            val liteGateway = KugouLiteAuthProviderGateway()
+            val standardController = ProductionAuthController(
+                installIdentityOwner = standardIdentityOwner,
                 credentialStore = credentialStore,
-                gateway = gateway,
-                secureSessionValidator = KugouStandardSecureSessionValidator(gateway),
+                gateway = standardGateway,
+                secureSessionValidator = KugouStandardSecureSessionValidator(standardGateway),
                 generationAuthority = SessionGenerationAuthority(namespace = KugouSessionNamespace.STANDARD),
             )
-            return ProductionAuthRuntime(
-                controller = controller,
-                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            val liteController = ProductionAuthController(
+                installIdentityOwner = liteIdentityOwner,
+                credentialStore = credentialStore,
+                gateway = liteGateway,
+                secureSessionValidator = liteGateway,
+                generationAuthority = SessionGenerationAuthority(namespace = KugouSessionNamespace.LITE),
             )
+            lateinit var registry: KugouRuntimeSessionRegistry
+            val standardRuntime = ProductionAuthRuntime(
+                controller = standardController,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                dispatchRegistryFactory = { registry },
+                restoreOnConstruction = false,
+            )
+            val liteRuntime = ProductionAuthRuntime(
+                controller = liteController,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                dispatchRegistryFactory = { registry },
+                restoreOnConstruction = false,
+            )
+            registry = KugouRuntimeSessionRegistry(
+                standardScope = KugouRuntimeSessionScope.fromRuntime(standardRuntime),
+                liteScope = KugouRuntimeSessionScope.fromRuntime(liteRuntime),
+            )
+            // No restore can publish a LoggedIn context until the cross-runtime registry exists.
+            standardRuntime.startRestore()
+            liteRuntime.startRestore()
+            return ProductionAuthRuntimes(standardRuntime, liteRuntime, registry)
         }
     }
 }

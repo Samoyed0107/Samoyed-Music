@@ -217,8 +217,8 @@ class CloudDeleteUiConvergenceTest {
         assertTrue(nav.contains("onCloudDelete: (CloudMembershipId) -> CloudWriteSubmitResult"))
         assertTrue(nav.contains("cloudDeleteAuthBinding: CloudDeleteAuthBinding?"))
         assertTrue(nav.contains("currentCloudDeleteAuthBinding"))
-        assertTrue(nav.contains("writeState = cloudWriteState"))
-        assertTrue(nav.contains("onDelete = onCloudDelete"))
+        assertTrue(nav.contains("writeState = privateCloudWriteState"))
+        assertTrue(nav.contains("if (standardPrivateAuthoritySelected) onCloudDelete(id)"))
     }
 
     @Test

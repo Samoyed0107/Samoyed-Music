@@ -11,6 +11,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +47,8 @@ import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.feature.download.standardDownloadConfirmationFeedback
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudPlayerMoreActionRequest
@@ -57,6 +60,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryStateOwner
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
@@ -440,49 +444,89 @@ fun SamoyedMusicApp(
     val accountSessionController = rememberSaveable(saver = AccountSessionControllerSaver) {
         AccountSessionController()
     }
-    val authState = authRootViewModel.authState
-    val accountSessionState = authState.toAccountSessionState()
-    val authenticatedRequestContext = authRootViewModel.authenticatedRequestContext
+    val backendPreferenceOwner = remember(context.applicationContext) {
+        KugouBackendPreferenceOwner.production(context.applicationContext)
+    }
+    val backendPreference by backendPreferenceOwner.state.collectAsState()
+    val selectedBackend = backendPreference.backend
+    val authState = authRootViewModel.authState(selectedBackend)
+    // R51 does not expose Standard account-private surfaces while Lite is selected.
+    val accountSessionState = if (selectedBackend == KugouBackend.STANDARD) {
+        authState.toAccountSessionState()
+    } else {
+        when (authState) {
+            is ProductionAuthState.Restoring,
+            is ProductionAuthState.Validating,
+            -> com.wenking.samoyedmusic.feature.account.session.AccountSessionState.Recovering
+            else -> com.wenking.samoyedmusic.feature.account.session.AccountSessionState.LoggedOut
+        }
+    }
+    val authenticatedRequestContext = accountPrivateAuthorityOrNull(
+        selectedBackend,
+        authRootViewModel.authenticatedRequestContext,
+    )
     val cloudDeleteAuthBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
-        factory = remember(authRootViewModel) {
+        factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudReadStateOwner.productionFactory {
-                authRootViewModel.authenticatedRequestContext
+                accountPrivateAuthorityOrNull(
+                    backendPreferenceOwner.state.value.backend,
+                    authRootViewModel.authenticatedRequestContext,
+                )
             }
         },
     )
     val cloudWriteStateOwner: CloudWriteStateOwner = viewModel(
-        factory = remember(authRootViewModel) {
+        factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudWriteStateOwner.productionFactory {
-                authRootViewModel.authenticatedRequestContext
+                accountPrivateAuthorityOrNull(
+                    backendPreferenceOwner.state.value.backend,
+                    authRootViewModel.authenticatedRequestContext,
+                )
             }
         },
     )
     val accountLibraryStateOwner: AccountLibraryStateOwner = viewModel(
-        factory = remember(authRootViewModel) {
+        factory = remember(authRootViewModel, backendPreferenceOwner) {
             AccountLibraryStateOwner.productionFactory {
-                authRootViewModel.authenticatedRequestContext
+                accountPrivateAuthorityOrNull(
+                    backendPreferenceOwner.state.value.backend,
+                    authRootViewModel.authenticatedRequestContext,
+                )
             }
         },
     )
     val accountWriteStateOwner: AccountWriteStateOwner = viewModel(
-        factory = remember(authRootViewModel, accountLibraryStateOwner) {
+        factory = remember(authRootViewModel, backendPreferenceOwner, accountLibraryStateOwner) {
             AccountWriteStateOwner.productionFactory(
-                currentContext = { authRootViewModel.authenticatedRequestContext },
+                currentContext = {
+                    accountPrivateAuthorityOrNull(
+                        backendPreferenceOwner.state.value.backend,
+                        authRootViewModel.authenticatedRequestContext,
+                    )
+                },
                 onReconciledSuccess = accountLibraryStateOwner::refresh,
             )
         },
     )
     val profileStateOwner: ProfileStateOwner = viewModel(
-        factory = remember(authRootViewModel) {
+        factory = remember(authRootViewModel, backendPreferenceOwner) {
             ProfileStateOwner.productionFactory {
-                authRootViewModel.authenticatedRequestContext
+                accountPrivateAuthorityOrNull(
+                    backendPreferenceOwner.state.value.backend,
+                    authRootViewModel.authenticatedRequestContext,
+                )
             }
         },
     )
-    val listeningRankStateOwner = remember(authRootViewModel, uiScope) {
+    val listeningRankStateOwner = remember(authRootViewModel, backendPreferenceOwner, uiScope) {
         ListeningRankStateOwner(
-            currentContext = { authRootViewModel.authenticatedRequestContext },
+            currentContext = {
+                accountPrivateAuthorityOrNull(
+                    backendPreferenceOwner.state.value.backend,
+                    authRootViewModel.authenticatedRequestContext,
+                )
+            },
             requestScope = uiScope,
         )
     }
@@ -506,7 +550,7 @@ fun SamoyedMusicApp(
         }
     }
     LaunchedEffect(cloudWriteStateOwner.state, cloudDeleteAuthBinding) {
-        val currentBinding = authRootViewModel.authenticatedRequestContext?.cloudDeleteAuthBinding()
+        val currentBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
         cloudWriteStateOwner.state.refreshCloudReadIfCurrent(
             currentBinding = currentBinding,
             refresh = cloudReadStateOwner::refresh,
@@ -649,7 +693,7 @@ fun SamoyedMusicApp(
         )
     }
     fun toggleAccountFavorite(song: Song) {
-        val current = authRootViewModel.authenticatedRequestContext ?: return
+        val current = authenticatedRequestContext ?: return
         if (accountWriteStateOwner.state is AccountWriteState.Pending) return
         val currentContent = AccountLibraryPresentationState.from(
             accountLibraryStateForCurrentContext(accountLibraryStateOwner.state, current),
@@ -682,7 +726,7 @@ fun SamoyedMusicApp(
     }
     fun openAccountPlaylistAdd(request: PlaylistAddRequest) {
         val content = accountLibraryContent
-        if (content == null || authRootViewModel.authenticatedRequestContext == null ||
+        if (content == null || authenticatedRequestContext == null ||
             accountWriteStateOwner.state is AccountWriteState.Pending
         ) {
             uiScope.launch { snackbarHostState.showSnackbar("账号歌单写入暂不可用") }
@@ -701,7 +745,7 @@ fun SamoyedMusicApp(
         AccountLibraryPresentationState.from(
             accountLibraryStateForCurrentContext(
                 accountLibraryStateOwner.state,
-                authRootViewModel.authenticatedRequestContext,
+                authenticatedRequestContext,
             ),
         )
     LaunchedEffect(
@@ -798,12 +842,16 @@ fun SamoyedMusicApp(
                     searchHistoryStateOwner = searchHistoryStateOwner,
                     accountSessionState = accountSessionState,
                     authState = authState,
-                    accountLibraryState = presentedAccountLibraryState,
+                    accountLibraryState = if (selectedBackend == KugouBackend.STANDARD) {
+                        presentedAccountLibraryState
+                    } else {
+                        AccountLibraryState.Idle
+                    },
                     accountWritePending = accountWritePending,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,
                     onAccountSavePlaylist = { canonicalPlaylist, name ->
-                        val current = authRootViewModel.authenticatedRequestContext
+                        val current = authenticatedRequestContext
                         if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
                             accountRemotePlaylistWriteAction(
                                 currentAccountLibraryPresentation(),
@@ -819,7 +867,7 @@ fun SamoyedMusicApp(
                         }
                     },
                     onAccountDeletePlaylist = { routeRef: AccountPlaylistRouteRef ->
-                        val current = authRootViewModel.authenticatedRequestContext
+                        val current = authenticatedRequestContext
                         val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
                         val presentation = content?.playlist(routeRef.providerListId)
                         if (current != null && routeRef.accountIdentity == current.accountIdentity && presentation != null &&
@@ -831,7 +879,7 @@ fun SamoyedMusicApp(
                         }
                     },
                     onAccountUnsavePlaylist = { canonicalPlaylist ->
-                        val current = authRootViewModel.authenticatedRequestContext
+                        val current = authenticatedRequestContext
                         if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
                             accountRemotePlaylistWriteAction(
                                 currentAccountLibraryPresentation(),
@@ -845,7 +893,7 @@ fun SamoyedMusicApp(
                     },
                     onAccountFavorite = ::toggleAccountFavorite,
                     onAccountRemoveFromOwned = { providerListId, songs ->
-                        val current = authRootViewModel.authenticatedRequestContext
+                        val current = authenticatedRequestContext
                         val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
                         val presentation = content?.playlist(providerListId)
                         if (current != null && presentation?.membership?.relationship ==
@@ -860,7 +908,7 @@ fun SamoyedMusicApp(
                         }
                     },
                     onAccountUnfavorite = { song ->
-                        val current = authRootViewModel.authenticatedRequestContext
+                        val current = authenticatedRequestContext
                         val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
                         val favoritesMembership = content?.favorites?.let { favorites ->
                             content.membership(favorites.routeRef.providerListId)
@@ -880,18 +928,27 @@ fun SamoyedMusicApp(
                             accountWriteStateOwner.unfavoriteSong(current, song)
                         }
                     },
-                    profileState = profileStateOwner.state,
-                    listeningRankState = listeningRankStateOwner.state,
-                    onListeningRankLoad = listeningRankStateOwner::load,
-                    cloudReadState = cloudReadStateOwner.state,
+                    profileState = if (selectedBackend == KugouBackend.STANDARD) profileStateOwner.state else com.wenking.samoyedmusic.feature.profile.provider.ProfileState.LoggedOut,
+                    listeningRankState = if (selectedBackend == KugouBackend.STANDARD) listeningRankStateOwner.state else com.wenking.samoyedmusic.feature.account.rank.ListeningRankState.LoginRequired,
+                    onListeningRankLoad = { period ->
+                        if (selectedBackend == KugouBackend.STANDARD) listeningRankStateOwner.load(period)
+                    },
+                    cloudReadState = if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.state else com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState.LoginRequired,
                     cloudWriteState = cloudWriteStateOwner.state,
-                    onCloudRefresh = cloudReadStateOwner::refresh,
+                    onCloudRefresh = {
+                        if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.refresh()
+                    },
+                    // KcpNavHost owns the R51 namespace guard before dispatching this Standard callback.
                     onCloudDelete = cloudWriteStateOwner::delete,
                     cloudDeleteAuthBinding = cloudDeleteAuthBinding,
                     currentCloudDeleteAuthBinding = {
-                        authRootViewModel.authenticatedRequestContext?.cloudDeleteAuthBinding()
+                        if (selectedBackend == KugouBackend.STANDARD) {
+                            authenticatedRequestContext?.cloudDeleteAuthBinding()
+                        } else {
+                            null
+                        }
                     },
-                    productionLoginStateOwner = authRootViewModel.loginStateOwner,
+                    productionLoginStateOwner = authRootViewModel.loginStateOwner(selectedBackend),
                     playerState = playerState,
                     lyricsState = lyricsState,
                     favoriteState = favoriteState,
@@ -1017,7 +1074,7 @@ fun SamoyedMusicApp(
                     onLoginCancelled = accountSessionController::cancelLogin,
                     onLogout = {
                         accountSessionController.cancelLogin()
-                        authRootViewModel.logout()
+                        authRootViewModel.logout(selectedBackend)
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -1240,7 +1297,7 @@ fun SamoyedMusicApp(
                         newPlaylistContext = NewPlaylistContext.My
                     },
                     onConfirm = {
-                        val current = authRootViewModel.authenticatedRequestContext
+                        val current = authenticatedRequestContext
                         val currentContent = currentAccountLibraryPresentation()
                             as? AccountLibraryPresentationState.Content
                         val currentTargets = currentContent?.let {
@@ -1278,7 +1335,7 @@ fun SamoyedMusicApp(
                     onNameChange = { newPlaylistName = it },
                     onConfirm = {
                         if (accountWriteStateOwner.state is AccountWriteState.Pending) return@NewPlaylistSurface
-                        val current = authRootViewModel.authenticatedRequestContext
+                        val current = authenticatedRequestContext
                             ?: return@NewPlaylistSurface
                         val name = newPlaylistName.trim()
                         if (name.isBlank()) return@NewPlaylistSurface

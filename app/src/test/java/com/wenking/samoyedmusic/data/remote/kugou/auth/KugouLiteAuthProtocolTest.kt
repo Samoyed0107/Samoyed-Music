@@ -1,0 +1,239 @@
+package com.wenking.samoyedmusic.data.remote.kugou.auth
+
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
+import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.test.runTest
+import okhttp3.Request
+import okio.ByteString.Companion.toByteString
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KugouLiteAuthProtocolTest {
+    private val device = InstallDeviceIdentity(
+        installationId = "fixture-install",
+        providerSeed = "fixture-origin-android-id",
+        mid = "standard-mid-must-not-be-used",
+        uuid = "standard-uuid-must-not-be-used",
+        deviceCode = "standard-device-must-not-be-used",
+        dfid = "-",
+    )
+    private val credential = AccountCredentialEnvelope(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
+        token = "synthetic-not-a-real-token",
+        protocolProfile = LITE_CREDENTIAL_PROFILE,
+        credentialVersion = 7,
+    )
+
+    @Test
+    fun tokenRestore_matchesAcceptedRouteEnvelopeAndP3GoldenVector() {
+        val clocks = ArrayDeque(listOf(1_000_000_000_000L, 11L, 12L, 13L))
+        val factory = KugouLiteAuthRequestFactory(
+            clockMillis = { clocks.removeFirst() },
+            responseSeed = { "0011223344556677" },
+        )
+
+        val prepared = factory.tokenRestore(credential, device)
+        val body = JsonParser.parseString(requireNotNull(prepared.request.body).utf8()).asJsonObject
+
+        assertEquals("https", prepared.request.url.scheme)
+        assertEquals("gateway.kugou.com", prepared.request.url.host)
+        assertEquals("/v5/login_by_token", prepared.request.url.encodedPath)
+        assertEquals("login.user.kugou.com", prepared.request.header("X-Router"))
+        assertEquals("3116", prepared.request.url.queryParameter("appid"))
+        assertEquals("11590", prepared.request.url.queryParameter("clientver"))
+        assertEquals("-", prepared.request.url.queryParameter("uuid"))
+        assertEquals(42L, body["userid"].asLong)
+        assertEquals(1, body["plat"].asInt)
+        assertEquals(
+            "b855e718d73c900426280def0bb15f845a0d8763d3f3b613dda73bffc1aac6c7" +
+                "6a00a0d4cd7ed7c7c9039418c97c1218933b22028dad6b06b2300ff471f179af",
+            body["p3"].asString,
+        )
+        assertFalse(requireNotNull(prepared.request.body).utf8().contains(credential.token))
+        assertTrue(body["t1"].asString.matches(Regex("[0-9a-f]+")))
+        assertTrue(body["t2"].asString.matches(Regex("[0-9a-f]+")))
+        assertTrue(body["pk"].asString.matches(Regex("[0-9A-F]{256}")))
+        assertNotNull(prepared.request.url.queryParameter("signature"))
+    }
+
+    @Test
+    fun qrProfile_staysDistinctFromPairProfileAndStandardIdentityFields() {
+        val factory = KugouLiteAuthRequestFactory(clockMillis = { 1_700_000_000_000L })
+        val create = factory.createQrChallenge(device)
+        val poll = factory.pollQrChallenge("fixture_key", device)
+
+        assertEquals("login-user.kugou.com", create.url.host)
+        assertEquals("1001", create.url.queryParameter("appid"))
+        assertEquals("11440", create.url.queryParameter("clientver"))
+        assertEquals("3116", poll.url.queryParameter("appid"))
+        assertEquals("2919", poll.url.queryParameter("srcappid"))
+        assertEquals("-", poll.url.queryParameter("uuid"))
+        assertFalse(poll.url.toString().contains(device.mid))
+        assertFalse(poll.url.toString().contains(device.uuid))
+        assertTrue(factory.qrPayload("fixture_key").startsWith("https://h5.kugou.com/"))
+    }
+
+    @Test
+    fun status4_thenMatchingPairProof_returnsOnlyRefreshedAuthorizedCredential() = runTest {
+        val seed = "0011223344556677"
+        val encrypted = encryptSecu("{\"token\":\"refreshed-token\"}", seed)
+        val transport = LiteProtocolQueueTransport(
+            success("""{"status":1,"error_code":0,"data":{"status":4,"userid":42,"token":"qr-token"}}"""),
+            success("""{"status":1,"error_code":0,"data":{"userid":42,"secu_params":"$encrypted"}}"""),
+        )
+        val gateway = KugouLiteAuthProviderGateway(
+            requestFactory = fixedFactory(seed),
+            transport = transport,
+        )
+
+        val result = gateway.pollQrChallenge(QrLoginChallenge("fixture_key"), device)
+
+        val authorized = (result as AuthGatewayResult.Success).value as QrPollResult.Authorized
+        assertEquals("42", authorized.credential.accountIdentity.nativeUserId)
+        assertEquals("refreshed-token", authorized.credential.token)
+        assertEquals(1L, authorized.credential.credentialVersion)
+        assertEquals(2, transport.requests.size)
+    }
+
+    @Test
+    fun status4_uidMismatch_failsClosed() = runTest {
+        val transport = LiteProtocolQueueTransport(
+            success("""{"status":1,"data":{"status":4,"userid":42,"token":"qr-token"}}"""),
+            success("""{"status":1,"data":{"userid":43,"token":"refreshed-token"}}"""),
+        )
+        val gateway = KugouLiteAuthProviderGateway(fixedFactory(), transport)
+
+        assertEquals(
+            AuthGatewayResult.Failure(AuthFailure.AccountIdentityMismatch),
+            gateway.pollQrChallenge(QrLoginChallenge("fixture_key"), device),
+        )
+    }
+
+    @Test
+    fun status4_missingOrMalformedRefreshedToken_failsClosed() = runTest {
+        listOf(
+            """{"status":1,"data":{"userid":42}}""",
+            """{"status":1,"data":{"userid":42,"secu_params":"not-hex"}}""",
+            """{"status":1,"data":{"userid":42,"token":""}}""",
+        ).forEach { pairBody ->
+            val gateway = KugouLiteAuthProviderGateway(
+                fixedFactory(),
+                LiteProtocolQueueTransport(
+                    success("""{"status":1,"data":{"status":4,"userid":42,"token":"qr-token"}}"""),
+                    success(pairBody),
+                ),
+            )
+            assertEquals(
+                AuthGatewayResult.Failure(AuthFailure.InvalidResponse),
+                gateway.pollQrChallenge(QrLoginChallenge("fixture_key"), device),
+            )
+        }
+    }
+
+    @Test
+    fun temporaryNetworkFailure_doesNotBecomeCredentialRejection() = runTest {
+        val gateway = KugouLiteAuthProviderGateway(
+            fixedFactory(),
+            LiteProtocolQueueTransport(AuthGatewayResult.Failure(AuthFailure.Timeout)),
+        )
+
+        assertEquals(AuthGatewayResult.Failure(AuthFailure.Timeout), gateway.validate(credential, device))
+    }
+
+    @Test
+    fun expiredAndRiskResponses_areTerminalClassifications() = runTest {
+        val expired = KugouLiteAuthProviderGateway(
+            fixedFactory(),
+            LiteProtocolQueueTransport(success("""{"status":0,"error_code":20017,"data":{}}""")),
+        )
+        val risk = KugouLiteAuthProviderGateway(
+            fixedFactory(),
+            LiteProtocolQueueTransport(success("""{"status":0,"error_code":34139,"data":{}}""")),
+        )
+
+        assertEquals(AuthGatewayResult.Failure(AuthFailure.SessionExpired), expired.validate(credential, device))
+        assertTrue((risk.validate(credential, device) as AuthGatewayResult.Failure).error is AuthFailure.RiskVerificationRequired)
+    }
+
+    @Test
+    fun restoreRotation_incrementsVersionAndRetainsExpectedIdentity() = runTest {
+        val gateway = KugouLiteAuthProviderGateway(
+            fixedFactory(),
+            LiteProtocolQueueTransport(success("""{"status":1,"data":{"userid":42,"token":"rotated-token"}}""")),
+        )
+
+        val rotated = (gateway.validate(credential, device) as AuthGatewayResult.Success).value
+
+        assertEquals(credential.accountIdentity, rotated.accountIdentity)
+        assertEquals("rotated-token", rotated.token)
+        assertEquals(8L, rotated.credentialVersion)
+    }
+
+    @Test
+    fun crossBackendAuthenticatedRequest_neverFallsBack() = runTest {
+        val gateway = KugouLiteAuthProviderGateway(fixedFactory(), LiteProtocolQueueTransport())
+        val executor = gateway.authenticatedExecutor(credential, device)
+
+        val response = executor.execute(
+            com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
+                purpose = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose("fixture"),
+                endpoint = "https://example.invalid",
+            ),
+        )
+
+        assertEquals(409, response.statusCode)
+    }
+
+    private fun fixedFactory(seed: String = "0011223344556677"): KugouLiteAuthRequestFactory {
+        var now = 1_700_000_000_000L
+        return KugouLiteAuthRequestFactory(clockMillis = { now++ }, responseSeed = { seed })
+    }
+
+    private fun success(body: String): AuthGatewayResult<KugouAuthHttpResponse> =
+        AuthGatewayResult.Success(KugouAuthHttpResponse(200, body))
+
+    private fun encryptSecu(clear: String, seed: String): String {
+        val digest = MessageDigest.getInstance("MD5")
+            .digest(seed.toByteArray(StandardCharsets.UTF_8)).toByteString().hex()
+        return Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+            init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(digest.toByteArray(StandardCharsets.US_ASCII), "AES"),
+                IvParameterSpec(digest.takeLast(16).toByteArray(StandardCharsets.US_ASCII)),
+            )
+            doFinal(clear.toByteArray(StandardCharsets.UTF_8)).toByteString().hex().uppercase()
+        }
+    }
+}
+
+private class LiteProtocolQueueTransport(vararg results: AuthGatewayResult<KugouAuthHttpResponse>) : KugouAuthTransport {
+    private val queued = ArrayDeque(results.toList())
+    val requests = mutableListOf<Request>()
+
+    override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> {
+        requests += request
+        return queued.removeFirst()
+    }
+}
+
+private fun okhttp3.RequestBody.utf8(): String {
+    val buffer = okio.Buffer()
+    writeTo(buffer)
+    return buffer.readUtf8()
+}

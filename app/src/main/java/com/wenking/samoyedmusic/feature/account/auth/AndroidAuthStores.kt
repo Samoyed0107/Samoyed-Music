@@ -19,8 +19,11 @@ import javax.crypto.spec.GCMParameterSpec
 class NoBackupInstallDeviceIdentityStore(
     context: Context,
     private val gson: Gson = Gson(),
+    storageFileName: String = DEFAULT_FILE_NAME,
 ) : InstallDeviceIdentityStore {
-    private val storage = AtomicFile(File(context.noBackupFilesDir, FILE_NAME))
+    private val storage = AtomicFile(File(context.noBackupFilesDir, storageFileName.also {
+        require(it.matches(Regex("[A-Za-z0-9_.-]+"))) { "Invalid device identity storage file name." }
+    }))
     override val processAuthorityKey: String = "no-backup-file:${storage.baseFile.absolutePath}"
 
     override fun load(): InstallDeviceIdentity? = storage.readUtf8OrNull()
@@ -31,7 +34,7 @@ class NoBackupInstallDeviceIdentityStore(
     }
 
     private companion object {
-        const val FILE_NAME = "samoyed_install_device_identity_v1.json"
+        const val DEFAULT_FILE_NAME = "samoyed_install_device_identity_v1.json"
     }
 }
 

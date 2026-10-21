@@ -54,6 +54,12 @@ data class KugouAuthHttpResponse(
     val headers: Map<String, String> = emptyMap(),
 )
 
+internal data class KugouAuthResponseLimit(val maximumBytes: Long) {
+    init {
+        require(maximumBytes in 1..1_048_576)
+    }
+}
+
 fun interface KugouAuthTransport {
     suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse>
 
@@ -219,7 +225,21 @@ internal class OkHttpKugouAuthTransport private constructor(
                 override fun onResponse(call: Call, response: Response) {
                     val result = try {
                         response.use {
-                            val bodyBytes = response.body.bytes()
+                            val limit = request.tag(KugouAuthResponseLimit::class.java)?.maximumBytes
+                            val bodyBytes = if (limit == null) {
+                                response.body.bytes()
+                            } else {
+                                val declared = response.body.contentLength()
+                                if (declared > limit) {
+                                    return@use AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+                                }
+                                val source = response.body.source()
+                                source.request(limit + 1L)
+                                if (source.buffer.size > limit) {
+                                    return@use AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+                                }
+                                source.readByteArray()
+                            }
                             AuthGatewayResult.Success(
                                 KugouAuthHttpResponse(
                                     statusCode = response.code,

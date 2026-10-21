@@ -64,6 +64,7 @@ dependencies {
     implementation(libs.androidx.media3.session)
     implementation(libs.okhttp)
     implementation(libs.gson)
+    implementation("com.google.zxing:core:3.5.3")
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.androidx.work.runtime.ktx)
