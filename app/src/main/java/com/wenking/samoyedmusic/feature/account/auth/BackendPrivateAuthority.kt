@@ -10,3 +10,16 @@ internal fun <T> accountPrivateAuthorityOrNull(
     selectedBackend: KugouBackend,
     standardAuthority: T?,
 ): T? = if (accountPrivateAuthorityAvailable(selectedBackend)) standardAuthority else null
+
+/**
+ * R53 read-only Profile admission. The broader private authority intentionally remains
+ * Standard-only so this cannot widen writes, rank, cloud, Favorites, or playlist access.
+ */
+internal fun <T> accountProfileReadAuthorityOrNull(
+    selectedBackend: KugouBackend,
+    selectedAuthority: T?,
+): T? = when (selectedBackend) {
+    KugouBackend.STANDARD,
+    KugouBackend.LITE,
+    -> selectedAuthority
+}

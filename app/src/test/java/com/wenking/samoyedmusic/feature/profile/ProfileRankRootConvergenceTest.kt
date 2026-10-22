@@ -34,13 +34,14 @@ class ProfileRankRootConvergenceTest {
             followerCount = 12,
         )
 
-        val projection = profileIdentityProjection(account, ProfileState.Content(snapshot))
+        val generation = SessionGeneration(7)
+        val projection = profileIdentityProjection(account, ProfileState.Content(snapshot, generation))
 
         assertEquals("真实昵称", projection.identity.nickname)
         assertEquals("https://img.example/avatar.jpg", projection.avatarUrl)
         assertEquals("会员状态未接入", projection.identity.vipLabel)
-        assertTrue(profileInformationProjection(account, ProfileState.Content(snapshot)).any { it.label == "昵称" && it.value == "真实昵称" })
-        assertTrue(profileInformationProjection(account, ProfileState.Content(snapshot)).any { it.label == "粉丝" && it.value == "12" })
+        assertTrue(profileInformationProjection(account, ProfileState.Content(snapshot, generation)).any { it.label == "昵称" && it.value == "真实昵称" })
+        assertTrue(profileInformationProjection(account, ProfileState.Content(snapshot, generation)).any { it.label == "粉丝" && it.value == "12" })
     }
 
     @Test
@@ -48,7 +49,7 @@ class ProfileRankRootConvergenceTest {
         val other = AccountIdentity(AccountProvider.KUGOU, "99")
         val projection = profileIdentityProjection(
             account,
-            ProfileState.Content(ProfileProviderSnapshot(other, nickname = "Other")),
+            ProfileState.Content(ProfileProviderSnapshot(other, nickname = "Other"), SessionGeneration(7)),
         )
 
         assertEquals("酷狗账号", projection.identity.nickname)

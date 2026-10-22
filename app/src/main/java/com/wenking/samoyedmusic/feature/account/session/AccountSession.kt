@@ -92,7 +92,6 @@ fun ProductionAuthState.toAccountSessionState(): AccountSessionState = when (thi
     is ProductionAuthState.ValidationUnavailable,
     is ProductionAuthState.RiskVerificationRequired,
     is ProductionAuthState.DeviceValidationRequired,
-    -> AccountSessionState.Recovering
     ProductionAuthState.LoggedOut,
     is ProductionAuthState.ReAuthRequired,
     is ProductionAuthState.Error,

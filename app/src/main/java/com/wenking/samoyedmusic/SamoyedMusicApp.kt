@@ -60,6 +60,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.accountProfileReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryStateOwner
@@ -458,6 +459,10 @@ fun SamoyedMusicApp(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
+    val profileAuthenticatedRequestContext = accountProfileReadAuthorityOrNull(
+        selectedBackend,
+        authRootViewModel.authenticatedRequestContext(selectedBackend),
+    )
     val cloudDeleteAuthBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
@@ -510,7 +515,7 @@ fun SamoyedMusicApp(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             ProfileStateOwner.productionFactory {
                 val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
+                accountProfileReadAuthorityOrNull(
                     backend,
                     authRootViewModel.authenticatedRequestContext(backend),
                 )
@@ -543,12 +548,19 @@ fun SamoyedMusicApp(
         accountLibraryStateOwner.refreshAuthBinding()
         accountWriteStateOwner.refreshAuthBinding()
         listeningRankStateOwner.refreshAuthBinding()
-        profileStateOwner.refresh()
         if (authenticatedRequestContext != null) {
             accountLibraryStateOwner.refresh()
             cloudReadStateOwner.refresh()
             listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)
         }
+    }
+    LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
+        profileAuthenticatedRequestContext?.accountIdentity,
+        profileAuthenticatedRequestContext?.sessionGeneration,
+    ) {
+        profileStateOwner.refresh()
     }
     LaunchedEffect(cloudWriteStateOwner.state, cloudDeleteAuthBinding) {
         val currentBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()

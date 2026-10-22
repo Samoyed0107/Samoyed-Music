@@ -22,7 +22,13 @@ class ProfileStateOwnerTest {
         assertEquals(ProfileState.LoggedOut, owner.state)
         current = KugouProfileRepositoryTest.context { error("unused") }
         owner.refresh()
-        assertEquals(ProfileState.Loading(KugouProfileRepositoryTest.identity), owner.state)
+        assertEquals(
+            ProfileState.Loading(
+                KugouProfileRepositoryTest.identity,
+                requireNotNull(current).sessionGeneration,
+            ),
+            owner.state,
+        )
         pending.complete(ProfileResult.Success(snapshot("N")))
         yield()
         assertEquals("N", (owner.state as ProfileState.Content).snapshot.nickname)

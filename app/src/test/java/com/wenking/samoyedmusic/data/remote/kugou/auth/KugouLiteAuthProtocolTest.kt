@@ -9,6 +9,8 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
 import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import javax.crypto.Cipher
@@ -182,6 +184,64 @@ class KugouLiteAuthProtocolTest {
         assertEquals(credential.accountIdentity, rotated.accountIdentity)
         assertEquals("rotated-token", rotated.token)
         assertEquals(8L, rotated.credentialVersion)
+    }
+
+    @Test
+    fun liteProfile_matchesAcceptedConceptCurrentAccountEnvelope() {
+        val factory = KugouLiteAuthRequestFactory(clockMillis = { 1_700_000_000_000L })
+        val request = factory.profileRead(
+            KugouProfileProtocol.logicalReadRequest(KugouBackend.LITE),
+            credential,
+            device,
+        )
+        val body = JsonParser.parseString(requireNotNull(request.body).utf8()).asJsonObject
+
+        assertEquals("https", request.url.scheme)
+        assertEquals("gateway.kugou.com", request.url.host)
+        assertEquals("/v3/get_my_info", request.url.encodedPath)
+        assertEquals("usercenter.kugou.com", request.header("X-Router"))
+        assertEquals("3116", request.url.queryParameter("appid"))
+        assertEquals("11440", request.url.queryParameter("clientver"))
+        assertEquals("42", request.url.queryParameter("userid"))
+        assertEquals(credential.token, request.url.queryParameter("token"))
+        assertEquals("1", request.url.queryParameter("plat"))
+        assertEquals(42L, body["userid"].asLong)
+        assertEquals(1, body["usertype"].asInt)
+        assertEquals(1_700_000_000L, body["visit_time"].asLong)
+        assertTrue(body["p"].asString.matches(Regex("[0-9A-F]{256}")))
+        assertNotNull(request.url.queryParameter("signature"))
+        assertFalse(requireNotNull(request.body).utf8().contains(credential.token))
+    }
+
+    @Test
+    fun liteAuthenticatedExecutor_admitsProfileOnly_andPreservesSafeRiskHeaders() = runTest {
+        val transport = LiteProtocolQueueTransport(
+            AuthGatewayResult.Success(
+                KugouAuthHttpResponse(
+                    statusCode = 200,
+                    body = """{"status":1,"error_code":0,"data":{"nickname":"fixture"}}""",
+                    headers = mapOf("SSA-Code" to "risk-fixture", "Set-Cookie" to "secret-cookie"),
+                ),
+            ),
+        )
+        val executor = KugouLiteAuthProviderGateway(fixedFactory(), transport)
+            .authenticatedExecutor(credential, device)
+
+        val profile = executor.execute(KugouProfileProtocol.logicalReadRequest(KugouBackend.LITE))
+        assertEquals(200, profile.statusCode)
+        assertEquals(mapOf("SSA-Code" to "risk-fixture"), profile.safeProviderHeaders)
+        assertEquals(1, transport.requests.size)
+
+        val unsupported = executor.execute(
+            com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose("account-read"),
+                endpoint = "/cloudlist.service/v8/get_all_list",
+                method = "POST",
+            ),
+        )
+        assertEquals(501, unsupported.statusCode)
+        assertEquals(1, transport.requests.size)
     }
 
     @Test

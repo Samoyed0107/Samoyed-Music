@@ -1,7 +1,6 @@
 package com.wenking.samoyedmusic.feature.library
 
 import com.wenking.samoyedmusic.core.remote.KugouBackend
-import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
@@ -91,7 +90,7 @@ fun resolveMyCapability(
     MyCapability.SyncedPlaylists,
     -> when (sessionState) {
         AccountSessionState.LoggedIn -> MyCapabilityAccess.Available
-        AccountSessionState.Recovering -> MyCapabilityAccess.Unavailable
+        AccountSessionState.Recovering,
         AccountSessionState.LoggedOut -> MyCapabilityAccess.LoginRequired(
             request = LoginRequest(
                 origin = LoginOrigin.My,
@@ -121,41 +120,24 @@ fun resolveMyCapability(
         val request = LoginRequest(LoginOrigin.My, capability.accountCapability())
         when (authState) {
             is ProductionAuthState.LoggedIn -> {
-                if (selectedBackend == KugouBackend.STANDARD) {
+                if (
+                    selectedBackend == KugouBackend.STANDARD ||
+                    (selectedBackend == KugouBackend.LITE && capability == MyCapability.Profile)
+                ) {
                     MyCapabilityAccess.Available
                 } else {
                     MyCapabilityAccess.NotSupported
                 }
             }
-            ProductionAuthState.LoggedOut -> MyCapabilityAccess.LoginRequired(request)
+            ProductionAuthState.LoggedOut,
             is ProductionAuthState.Restoring,
             is ProductionAuthState.Validating,
-            -> MyCapabilityAccess.ValidationPending
-            is ProductionAuthState.ValidationUnavailable -> MyCapabilityAccess.TemporarilyUnavailable
+            is ProductionAuthState.ValidationUnavailable,
             is ProductionAuthState.ReAuthRequired,
             is ProductionAuthState.RiskVerificationRequired,
             is ProductionAuthState.DeviceValidationRequired,
-            -> MyCapabilityAccess.ReAuthRequired(request)
-            is ProductionAuthState.Error -> when (authState.error) {
-                AuthFailure.Network,
-                AuthFailure.Timeout,
-                AuthFailure.RateLimited,
-                AuthFailure.InvalidResponse,
-                AuthFailure.SecureValidationUnavailable,
-                AuthFailure.AccessDenied,
-                is AuthFailure.ProviderFailure,
-                -> MyCapabilityAccess.TemporarilyUnavailable
-                AuthFailure.InvalidCredentials,
-                AuthFailure.ChallengeExpired,
-                AuthFailure.SessionExpired,
-                AuthFailure.ReAuthRequired,
-                AuthFailure.ProviderSessionRevoked,
-                AuthFailure.RemoteDeviceKick,
-                AuthFailure.AccountIdentityMismatch,
-                is AuthFailure.RiskVerificationRequired,
-                is AuthFailure.DeviceValidationRequired,
-                -> MyCapabilityAccess.ReAuthRequired(request)
-            }
+            is ProductionAuthState.Error,
+            -> MyCapabilityAccess.LoginRequired(request)
         }
     }
 }
@@ -176,27 +158,9 @@ internal fun MyCapabilityAccess.loginRequestOrNull(): LoginRequest? = when (this
     else -> null
 }
 
-internal fun accountProjectionStatusMessage(authState: ProductionAuthState): String? = when (authState) {
-    ProductionAuthState.LoggedOut -> null
-    is ProductionAuthState.Restoring -> "正在恢复已保存的账号状态"
-    is ProductionAuthState.Validating -> "正在验证已保存的账号状态"
-    is ProductionAuthState.LoggedIn -> null
-    is ProductionAuthState.ValidationUnavailable -> "暂时无法验证已保存的账号状态；不会视为已登出"
-    is ProductionAuthState.ReAuthRequired -> "账号需要重新验证"
-    is ProductionAuthState.RiskVerificationRequired -> "账号需要完成安全验证"
-    is ProductionAuthState.DeviceValidationRequired -> "账号需要完成设备验证"
-    is ProductionAuthState.Error -> when (authState.error) {
-        AuthFailure.Network,
-        AuthFailure.Timeout,
-        AuthFailure.RateLimited,
-        AuthFailure.InvalidResponse,
-        AuthFailure.SecureValidationUnavailable,
-        AuthFailure.AccessDenied,
-        is AuthFailure.ProviderFailure,
-        -> "账号状态暂时无法验证"
-        else -> "账号需要重新验证"
-    }
-}
+internal fun accountProjectionStatusMessage(
+    @Suppress("UNUSED_PARAMETER") authState: ProductionAuthState,
+): String? = null
 
 internal fun MyCapability.accountCapability(): AccountCapability = when (this) {
     MyCapability.Favorites -> AccountCapability.Favorites

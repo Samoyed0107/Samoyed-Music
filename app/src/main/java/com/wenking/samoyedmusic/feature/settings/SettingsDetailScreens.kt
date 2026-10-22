@@ -155,55 +155,18 @@ fun AccountBindingScreen(
                 modifier = Modifier.padding(KcpSpacing.xl),
                 verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
             ) {
-                when (authState) {
-                    ProductionAuthState.LoggedOut -> {
-                        Text("尚未登录", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        Text("登录后可查看已验证的账号身份。",
-                            color = KcpTheme.colors.textSecondary)
-                        Button(onClick = onLogin) { Text("登录") }
-                    }
-                    is ProductionAuthState.Restoring -> {
-                        Text("正在恢复账号状态", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        Text("正在读取本机保存的加密登录凭据。", color = KcpTheme.colors.textSecondary)
-                    }
-                    is ProductionAuthState.Validating -> {
-                        Text("正在验证账号状态", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        Text("尚未完成安全验证前不会视为已登录。", color = KcpTheme.colors.textSecondary)
-                    }
-                    is ProductionAuthState.LoggedIn -> {
-                        Text("酷狗账号已验证", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        Text("账号 ID：${authState.context.accountIdentity.nativeUserId}", color = KcpTheme.colors.textSecondary)
-                        Text("昵称、手机号、等级、会员状态尚未接入", color = KcpTheme.colors.textSecondary)
-                        TextButton(onClick = onLogout) { Text("退出登录") }
-                    }
-                    is ProductionAuthState.ReAuthRequired -> {
-                        Text("需要重新登录", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        authState.accountIdentity?.let { identity ->
-                            Text("账号 ID：${identity.nativeUserId}", color = KcpTheme.colors.textSecondary)
-                        }
-                        Text("已保存凭据不能作为已登录证明。", color = KcpTheme.colors.textSecondary)
-                        Button(onClick = onLogin) { Text("重新登录") }
-                    }
-                    is ProductionAuthState.RiskVerificationRequired -> {
-                        Text("需要服务商风险验证", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        Text("完成酷狗侧风险验证后再继续登录。", color = KcpTheme.colors.textSecondary)
-                        Button(onClick = onLogin) { Text("返回登录") }
-                    }
-                    is ProductionAuthState.DeviceValidationRequired -> {
-                        Text("需要设备验证", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        Text("当前会话尚未通过服务商设备验证。", color = KcpTheme.colors.textSecondary)
-                        Button(onClick = onLogin) { Text("返回登录") }
-                    }
-                    is ProductionAuthState.ValidationUnavailable -> {
-                        Text("暂时无法验证账号", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        Text("当前不会将本机凭据视为已登录状态。", color = KcpTheme.colors.textSecondary)
-                        Button(onClick = onLogin) { Text("重新登录") }
-                    }
-                    is ProductionAuthState.Error -> {
-                        Text("登录状态不可用", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
-                        Text("请重新进入登录流程。", color = KcpTheme.colors.textSecondary)
-                        Button(onClick = onLogin) { Text("登录") }
-                    }
+                if (authState is ProductionAuthState.LoggedIn) {
+                    Text("酷狗账号已验证", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
+                    Text("账号 ID：${authState.context.accountIdentity.nativeUserId}", color = KcpTheme.colors.textSecondary)
+                    Text("会员状态尚未接入；已支持的账号资料请在“我的”页面查看", color = KcpTheme.colors.textSecondary)
+                    TextButton(onClick = onLogout) { Text("退出登录") }
+                } else {
+                    Text("尚未登录", style = MaterialTheme.typography.headlineSmall, color = KcpTheme.colors.textPrimary)
+                    Text(
+                        "当前没有经过验证的登录会话。登录后可查看已验证的账号身份。",
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                    Button(onClick = onLogin) { Text("登录") }
                 }
             }
         }

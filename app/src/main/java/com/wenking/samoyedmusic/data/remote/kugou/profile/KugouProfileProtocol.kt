@@ -16,14 +16,25 @@ import java.math.BigInteger
 
 /** Shared Auth policy owns the provider URL, headers, credentials, device context and signing. */
 internal object KugouProfileProtocol {
-    fun logicalReadRequest(): AuthenticatedRequest = AuthenticatedRequest(
-        backend = KugouBackend.STANDARD,
+    fun logicalReadRequest(backend: KugouBackend = KugouBackend.STANDARD): AuthenticatedRequest = AuthenticatedRequest(
+        backend = backend,
         purpose = AuthenticatedRequestPurpose("profile-read"),
         endpoint = "/v3/get_my_info",
         method = "POST",
     )
 
     fun parse(response: AuthenticatedResponse, identity: AccountIdentity): ProfileResult {
+        response.safeProviderHeaders.entries
+            .firstOrNull { (name, value) ->
+                value.isNotBlank() && (
+                    name.equals("ssa-code", ignoreCase = true) ||
+                        name.equals("ssaCode", ignoreCase = true) ||
+                        name.equals("eventid", ignoreCase = true) ||
+                        name.equals("event-id", ignoreCase = true)
+                    )
+            }
+            ?.value
+            ?.let { return ProfileResult.Failure(ProfileFailure.RiskVerificationRequired(it)) }
         if (response.statusCode == 429) return ProfileResult.Failure(ProfileFailure.RateLimited)
         if (response.statusCode == 599) {
             val error = when {

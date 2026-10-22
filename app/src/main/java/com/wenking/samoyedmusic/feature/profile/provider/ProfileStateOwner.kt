@@ -16,9 +16,19 @@ import kotlinx.coroutines.launch
 
 sealed interface ProfileState {
     data object LoggedOut : ProfileState
-    data class Loading(val accountIdentity: AccountIdentity) : ProfileState
-    data class Content(val snapshot: ProfileProviderSnapshot) : ProfileState
-    data class Error(val accountIdentity: AccountIdentity, val error: ProfileFailure) : ProfileState
+    data class Loading(
+        val accountIdentity: AccountIdentity,
+        val sessionGeneration: SessionGeneration,
+    ) : ProfileState
+    data class Content(
+        val snapshot: ProfileProviderSnapshot,
+        val sessionGeneration: SessionGeneration,
+    ) : ProfileState
+    data class Error(
+        val accountIdentity: AccountIdentity,
+        val error: ProfileFailure,
+        val sessionGeneration: SessionGeneration,
+    ) : ProfileState
 }
 
 @Stable
@@ -41,13 +51,13 @@ class ProfileStateOwner(
         }
         val accountIdentity = context.accountIdentity
         val sessionGeneration = context.sessionGeneration
-        state = ProfileState.Loading(accountIdentity)
+        state = ProfileState.Loading(accountIdentity, sessionGeneration)
         (requestScope ?: viewModelScope).launch {
             val result = repository.load(context)
             if (!isCurrent(localGeneration, accountIdentity, sessionGeneration)) return@launch
             state = when (result) {
-                is ProfileResult.Success -> ProfileState.Content(result.snapshot)
-                is ProfileResult.Failure -> ProfileState.Error(accountIdentity, result.error)
+                is ProfileResult.Success -> ProfileState.Content(result.snapshot, sessionGeneration)
+                is ProfileResult.Failure -> ProfileState.Error(accountIdentity, result.error, sessionGeneration)
             }
         }
     }

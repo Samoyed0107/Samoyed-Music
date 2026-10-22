@@ -124,107 +124,6 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun recoveringSession_keepsDeviceCapabilitiesAvailable_withoutOfferingAccountRelogin() {
-        assertSame(
-            MyCapabilityAccess.Available,
-            resolveMyCapability(AccountSessionState.Recovering, MyCapability.RecentPlayback),
-        )
-        assertSame(
-            MyCapabilityAccess.Available,
-            resolveMyCapability(AccountSessionState.Recovering, MyCapability.LocalMedia),
-        )
-        listOf(
-            MyCapability.Favorites,
-            MyCapability.PrivateMusicCloud,
-            MyCapability.ListeningRank,
-            MyCapability.SyncedPlaylists,
-        ).forEach { capability ->
-            assertSame(
-                MyCapabilityAccess.Unavailable,
-                resolveMyCapability(AccountSessionState.Recovering, capability),
-            )
-        }
-    }
-
-    @Test
-    fun recoveringPresentation_keepsProfileAndAccountSectionsVisibleAsTruthfulPlaceholders() {
-        val presentation = recoveringMyPresentation(
-            MyMusicSummaryProjection(
-                favoriteSongCount = 88,
-                recentSongCount = 3,
-                localTrackCount = 5,
-                cloudUploadedCount = 66,
-            ),
-        )
-
-        assertTrue(presentation.profile.visible)
-        assertFalse(presentation.profile.enabled)
-        assertSame(RecoveringMyAction.Disabled, presentation.profile.action)
-        assertEquals("账号恢复中", presentation.profile.identity.nickname)
-        assertEquals("正在恢复登录状态", presentation.profile.identity.levelLabel)
-        assertEquals("暂不可用", presentation.profile.identity.vipLabel)
-        assertEquals(null, presentation.profile.avatarUrl)
-
-        assertTrue(presentation.listeningRank.visible)
-        assertFalse(presentation.listeningRank.enabled)
-        assertSame(RecoveringMyAction.Disabled, presentation.listeningRank.action)
-        assertEquals("我的听歌排行", presentation.listeningRank.title)
-        assertEquals("账号恢复中", presentation.listeningRank.detail)
-
-        assertTrue(presentation.createdPlaylists.visible)
-        assertEquals("我创建的歌单", presentation.createdPlaylists.title)
-        assertSame(RecoveringPlaylistContent.Placeholder, presentation.createdPlaylists.content)
-        assertTrue(presentation.savedPlaylists.visible)
-        assertEquals("我收藏的歌单", presentation.savedPlaylists.title)
-        assertSame(RecoveringPlaylistContent.Placeholder, presentation.savedPlaylists.content)
-    }
-
-    @Test
-    fun recoveringPresentation_exposesOnlyDeviceNavigationAndDisabledAccountActions() {
-        val presentation = recoveringMyPresentation(
-            MyMusicSummaryProjection(
-                favoriteSongCount = 88,
-                recentSongCount = 3,
-                localTrackCount = 5,
-                cloudUploadedCount = 66,
-            ),
-        )
-        val entries = presentation.musicEntries.associateBy { it.entry.source }
-
-        val favorite = requireNotNull(entries[MyMusicSource.AccountCollection])
-        assertTrue(favorite.visible)
-        assertFalse(favorite.enabled)
-        assertSame(RecoveringMyAction.Disabled, favorite.action)
-        assertEquals("账号恢复中", favorite.entry.countLabel)
-
-        val recent = requireNotNull(entries[MyMusicSource.DevicePlaybackHistory])
-        assertTrue(recent.visible)
-        assertTrue(recent.enabled)
-        assertEquals(
-            RecoveringMyAction.Navigate(AppDestination.RecentPlayback),
-            recent.action,
-        )
-        assertEquals("本设备 · 3首", recent.entry.countLabel)
-
-        val local = requireNotNull(entries[MyMusicSource.DeviceLocalMedia])
-        assertTrue(local.visible)
-        assertTrue(local.enabled)
-        assertEquals(
-            RecoveringMyAction.Navigate(AppDestination.LocalDownload),
-            local.action,
-        )
-        assertEquals("本设备 · 5首", local.entry.countLabel)
-
-        val cloud = requireNotNull(entries[MyMusicSource.AccountPrivateCloud])
-        assertTrue(cloud.visible)
-        assertFalse(cloud.enabled)
-        assertSame(RecoveringMyAction.Disabled, cloud.action)
-        assertEquals("账号恢复中", cloud.entry.countLabel)
-
-        assertEquals(4, entries.size)
-    }
-
-    @Test
     fun loggedInAndLoggedOutPresentationContractsRemainBehaviorallyFrozen() {
         listOf(
             MyCapability.Favorites,
@@ -275,11 +174,14 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun liteLoggedIn_projectsAuthenticatedIdentityWithoutAdmittingUnsupportedPrivateCapabilities() {
+    fun liteLoggedIn_admitsProfileOnly_andKeepsOtherPrivateCapabilitiesClosed() {
         val state = loggedInState(KugouSessionNamespace.LITE, "lite-user")
 
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(KugouBackend.LITE, state, MyCapability.Profile),
+        )
         listOf(
-            MyCapability.Profile,
             MyCapability.Favorites,
             MyCapability.SyncedPlaylists,
             MyCapability.ListeningRank,
@@ -344,36 +246,55 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun validationAndReauthenticationStatesRemainDistinctFromLoggedOut() {
+    fun nonValidatedAuthStates_useLoggedOutPresentationAndSafeLoginEntry() {
         val identity = AccountIdentity(AccountProvider.KUGOU, "standard-user")
-        assertSame(
-            MyCapabilityAccess.ValidationPending,
-            resolveMyCapability(
+        listOf<ProductionAuthState>(
+            ProductionAuthState.Restoring(identity),
+            ProductionAuthState.Validating(identity),
+            ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
+            ProductionAuthState.ReAuthRequired(identity, AuthFailure.SessionExpired),
+        ).forEach { state ->
+            assertTrue(resolveMyCapability(
                 KugouBackend.STANDARD,
-                ProductionAuthState.Validating(identity),
+                state,
                 MyCapability.Profile,
-            ),
-        )
-        assertSame(
-            MyCapabilityAccess.TemporarilyUnavailable,
-            resolveMyCapability(
-                KugouBackend.STANDARD,
-                ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
-                MyCapability.Profile,
-            ),
-        )
-        assertTrue(
-            resolveMyCapability(
-                KugouBackend.STANDARD,
-                ProductionAuthState.ReAuthRequired(identity, AuthFailure.SessionExpired),
-                MyCapability.Profile,
-            ) is MyCapabilityAccess.ReAuthRequired,
-        )
-        assertTrue(
-            accountProjectionStatusMessage(
-                ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
-            )!!.contains("不会视为已登出"),
-        )
+            ) is MyCapabilityAccess.LoginRequired)
+            assertEquals(null, accountProjectionStatusMessage(state))
+        }
+    }
+
+    @Test
+    fun riskDeviceAndGenericErrors_neverBecomePersistentThirdAccountPresentation() {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "standard-user")
+        listOf<ProductionAuthState>(
+            ProductionAuthState.RiskVerificationRequired(identity, AuthFailure.RiskVerificationRequired()),
+            ProductionAuthState.DeviceValidationRequired(identity, AuthFailure.DeviceValidationRequired()),
+            ProductionAuthState.Error(AuthFailure.Timeout),
+        ).forEach { state ->
+            assertTrue(
+                resolveMyCapability(
+                    KugouBackend.STANDARD,
+                    state,
+                    MyCapability.Profile,
+                ) is MyCapabilityAccess.LoginRequired,
+            )
+            assertEquals(null, accountProjectionStatusMessage(state))
+        }
+    }
+
+    @Test
+    fun legacyRecoveringSessionState_projectsAccountCapabilitiesThroughExistingLoginEntry() {
+        listOf(
+            MyCapability.Favorites,
+            MyCapability.PrivateMusicCloud,
+            MyCapability.ListeningRank,
+            MyCapability.SyncedPlaylists,
+        ).forEach { capability ->
+            assertTrue(
+                resolveMyCapability(AccountSessionState.Recovering, capability)
+                    is MyCapabilityAccess.LoginRequired,
+            )
+        }
     }
 
     @Test

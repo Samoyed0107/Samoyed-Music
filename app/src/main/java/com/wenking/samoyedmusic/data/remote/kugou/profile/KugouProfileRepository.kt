@@ -16,7 +16,7 @@ class KugouProfileRepository : ProfileRepository {
         }
         val identity = context.accountIdentity
         val response = try {
-            context.executor.execute(KugouProfileProtocol.logicalReadRequest())
+            context.executor.execute(KugouProfileProtocol.logicalReadRequest(context.sessionNamespace.backend))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: SocketTimeoutException) {

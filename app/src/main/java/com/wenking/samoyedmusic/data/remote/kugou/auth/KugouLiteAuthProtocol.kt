@@ -151,6 +151,58 @@ internal class KugouLiteAuthRequestFactory(
         return LitePairRequest(request, seed, uid)
     }
 
+    /**
+     * Evidence-backed Concept self-profile read. Provider authority is built only here from the
+     * validated Lite credential pair; the logical request is not allowed to inject provider wire.
+     */
+    fun profileRead(
+        logicalRequest: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): Request {
+        require(logicalRequest.backend == KugouBackend.LITE)
+        require(logicalRequest.purpose == PROFILE_READ_AUTHENTICATED_PURPOSE)
+        require(logicalRequest.method == "POST")
+        require(logicalRequest.endpoint == "/v3/get_my_info")
+        require(logicalRequest.query.isEmpty() && logicalRequest.body == null && logicalRequest.binaryBody == null)
+        require(credential.protocolProfile == LITE_CREDENTIAL_PROFILE)
+        require(credential.accountIdentity.provider == AccountProvider.KUGOU)
+        val uid = credential.accountIdentity.nativeUserId
+        require(uid.matches(Regex("[1-9][0-9]{0,19}"))) { "Invalid Lite native user id." }
+        val now = clockMillis() / 1_000L
+        val token = credential.token.requireExactP3Token()
+        val proofPlain = gson.toJson(linkedMapOf("token" to token, "clienttime" to now))
+        val proof = rawRsaNoPadding(proofPlain.toByteArray(StandardCharsets.UTF_8))
+            .toByteString()
+            .hex()
+            .uppercase()
+        val body = gson.toJson(
+            linkedMapOf<String, Any>(
+                "visit_time" to now,
+                "usertype" to 1,
+                "p" to proof,
+                "userid" to uid.toLong(),
+            ),
+        )
+        val query = liteBaseQuery(device, now, LITE_QR_CLIENT_VERSION).toMutableMap().apply {
+            this["userid"] = uid
+            this["token"] = token
+            this["plat"] = "1"
+        }
+        query["signature"] = liteSignedQuery(query, body)
+        return Request.Builder()
+            .url(LITE_PROFILE_URL.toHttpUrl().newBuilder().addQuery(query).build())
+            .post(body.toRequestBody(JSON))
+            .liteQrHeaders(device, now)
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .header("X-Router", LITE_PROFILE_ROUTER)
+            .boundedLiteAuthResponse()
+            .build()
+            .also { request ->
+                check(request.url.isHttps && request.url.host == "gateway.kugou.com")
+            }
+    }
+
     internal fun decryptSecuParams(ciphertext: String, seed: String): String? = runCatching {
         require(ciphertext.matches(Regex("[0-9A-Fa-f]+")) && ciphertext.length % 32 == 0)
         val digest = md5Hex(seed)
@@ -328,8 +380,31 @@ internal class KugouLiteAuthProviderGateway(
     ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
         if (request.backend != KugouBackend.LITE || credential.protocolProfile != LITE_CREDENTIAL_PROFILE) {
             AuthenticatedResponse(409, "Authenticated request backend does not match Lite session authority.")
+        } else if (request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE) {
+            AuthenticatedResponse(501, "No accepted Lite account-private policy is configured for ${request.purpose.value}.")
         } else {
-            AuthenticatedResponse(501, "Lite account-private operations are not implemented in R51.")
+            val providerRequest = runCatching { requestFactory.profileRead(request, credential, device) }
+                .getOrElse {
+                    return@AuthenticatedRequestExecutor AuthenticatedResponse(
+                        400,
+                        "Lite Profile logical request was rejected by the accepted provider policy.",
+                    )
+                }
+            when (val result = transport.execute(providerRequest)) {
+                is AuthGatewayResult.Success -> AuthenticatedResponse(
+                    statusCode = result.value.statusCode,
+                    body = result.value.body,
+                    bodyBytes = result.value.bodyBytes,
+                    safeProviderHeaders = result.value.headers
+                        .filterKeys { name ->
+                            LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
+                                safeName.equals(name, ignoreCase = true)
+                            }
+                        }
+                        .filterValues(String::isNotBlank),
+                )
+                is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
+            }
         }
     }
 
@@ -476,9 +551,12 @@ private const val LITE_QR_POLL_URL = "https://login-user.kugou.com/v2/get_userin
 private const val LITE_QR_DISPLAY_BASE = "https://h5.kugou.com/apps/loginQRCode/html/index.html"
 private const val LITE_PAIR_URL = "https://gateway.kugou.com/v5/login_by_token"
 private const val LITE_PAIR_ROUTER = "login.user.kugou.com"
+private const val LITE_PROFILE_URL = "https://gateway.kugou.com/v3/get_my_info"
+private const val LITE_PROFILE_ROUTER = "usercenter.kugou.com"
 private const val LITE_QR_USER_AGENT = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
 private const val LITE_DEFAULT_MAC = "02:00:00:00:00:00"
 private const val MAX_RESPONSE_BYTES = 65_536
+private val LITE_SAFE_PROVIDER_RESPONSE_HEADERS = setOf("ssa-code", "ssaCode", "eventid", "event-id")
 private const val LITE_RSA_PUBLIC_KEY = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
 private val LITE_P3_KEY = "c24f74ca2820225badc01946dba4fdf7".toByteArray(StandardCharsets.US_ASCII)
 private val LITE_P3_IV = "adc01946dba4fdf7".toByteArray(StandardCharsets.US_ASCII)

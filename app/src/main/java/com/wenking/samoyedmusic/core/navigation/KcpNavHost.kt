@@ -318,7 +318,19 @@ fun KcpNavHost(
     val selectedAccountSessionState = accountSessionState
     val privateAccountSessionState =
         if (standardPrivateAuthoritySelected) accountSessionState else AccountSessionState.LoggedOut
-    val privateProfileState = if (standardPrivateAuthoritySelected) profileState else ProfileState.LoggedOut
+    val selectedAuthContext = (authState as? ProductionAuthState.LoggedIn)?.context
+    val privateProfileState = when (profileState) {
+        is ProfileState.Content -> profileState.takeIf {
+            selectedAuthContext != null && it.sessionGeneration == selectedAuthContext.sessionGeneration
+        } ?: ProfileState.LoggedOut
+        is ProfileState.Loading -> profileState.takeIf {
+            selectedAuthContext != null && it.sessionGeneration == selectedAuthContext.sessionGeneration
+        } ?: ProfileState.LoggedOut
+        is ProfileState.Error -> profileState.takeIf {
+            selectedAuthContext != null && it.sessionGeneration == selectedAuthContext.sessionGeneration
+        } ?: ProfileState.LoggedOut
+        ProfileState.LoggedOut -> ProfileState.LoggedOut
+    }
     val privateListeningRankState = if (standardPrivateAuthoritySelected) listeningRankState else ListeningRankState.LoginRequired
     val privateCloudReadState = if (standardPrivateAuthoritySelected) cloudReadState else CloudReadState.LoginRequired
     val privateCloudWriteState = if (standardPrivateAuthoritySelected) cloudWriteState else CloudWriteState.Idle
