@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentityFactory
 import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
 import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
 import com.wenking.samoyedmusic.core.remote.KugouBackend
@@ -221,6 +222,7 @@ class KugouLiteAuthProtocolTest {
     fun liteCollectionRootAndMembers_useAccepted11590ExactBodySignedContracts() {
         val logical = KugouAccountReadRequestFactory()
         val factory = KugouLiteAuthRequestFactory(clockMillis = { 1_700_000_000_123L })
+        val acceptedLiteMid = factory.tokenRestore(credential, device).request.url.queryParameter("mid")
 
         val root = factory.accountCollectionRead(
             logical.playlists(page = 2, pageSize = 30, backend = KugouBackend.LITE),
@@ -232,7 +234,8 @@ class KugouLiteAuthProtocolTest {
         assertEquals("/cloudlist.service/v8/get_all_list", root.url.encodedPath)
         assertEquals("3116", root.url.queryParameter("appid"))
         assertEquals("11590", root.url.queryParameter("clientver"))
-        assertEquals(device.mid, root.url.queryParameter("mid"))
+        assertEquals(acceptedLiteMid, root.url.queryParameter("mid"))
+        assertFalse(device.mid == root.url.queryParameter("mid"))
         assertEquals(device.uuid, root.url.queryParameter("uuid"))
         assertEquals("1", root.url.queryParameter("plat"))
         assertEquals("27", root.header("KG-TID"))
@@ -269,6 +272,7 @@ class KugouLiteAuthProtocolTest {
         assertEquals("/cloudlist.service/v3/get_list_all_file", members.url.encodedPath)
         assertEquals("3116", members.url.queryParameter("appid"))
         assertEquals("11590", members.url.queryParameter("clientver"))
+        assertEquals(acceptedLiteMid, members.url.queryParameter("mid"))
         assertEquals("42", members.url.queryParameter("userid"))
         assertEquals(credential.token, members.url.queryParameter("token"))
         assertEquals(null, members.header("X-Router"))
@@ -293,6 +297,63 @@ class KugouLiteAuthProtocolTest {
             ),
             members.url.queryParameter("signature"),
         )
+    }
+
+    @Test
+    fun productionIdentity_tokenRestoreProfileRootAndMembers_shareAcceptedLiteMidProjection() {
+        val randomIds = ArrayDeque(
+            listOf(
+                "install-fixture",
+                "provider-seed-fixture",
+                "provider-uuid-fixture",
+            ),
+        )
+        val productionIdentity = InstallDeviceIdentityFactory(
+            randomId = { randomIds.removeFirst() },
+            deviceCode = { "lite" },
+        ).create()
+        val factory = KugouLiteAuthRequestFactory(
+            clockMillis = { 1_700_000_000_123L },
+            responseSeed = { "0011223344556677" },
+        )
+        val logical = KugouAccountReadRequestFactory()
+
+        val restore = factory.tokenRestore(credential, productionIdentity).request
+        val profile = factory.profileRead(
+            KugouProfileProtocol.logicalReadRequest(KugouBackend.LITE),
+            credential,
+            productionIdentity,
+        )
+        val root = factory.accountCollectionRead(
+            logical.playlists(page = 1, pageSize = 30, backend = KugouBackend.LITE),
+            credential,
+            productionIdentity,
+        )
+        val members = factory.accountCollectionRead(
+            logical.membership(
+                providerListId = "3003",
+                page = 1,
+                pageSize = 300,
+                providerType = 0,
+                backend = KugouBackend.LITE,
+            ),
+            credential,
+            productionIdentity,
+        )
+
+        val mids = listOf(restore, profile, root, members).map { request ->
+            requireNotNull(request.url.queryParameter("mid"))
+        }
+        assertEquals(1, mids.distinct().size)
+        assertFalse(productionIdentity.mid == mids.first())
+
+        // These fields have distinct official contracts; MID consistency must not collapse them.
+        assertEquals("-", restore.url.queryParameter("uuid"))
+        assertEquals("-", profile.url.queryParameter("uuid"))
+        assertEquals(productionIdentity.uuid, root.url.queryParameter("uuid"))
+        assertEquals(productionIdentity.uuid, members.url.queryParameter("uuid"))
+        assertEquals(productionIdentity.deviceCode, root.header("KG-DEVID"))
+        assertEquals(null, members.header("KG-DEVID"))
     }
 
     @Test

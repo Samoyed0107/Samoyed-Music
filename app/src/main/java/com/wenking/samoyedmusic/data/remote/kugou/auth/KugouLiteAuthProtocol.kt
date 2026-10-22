@@ -243,7 +243,7 @@ internal class KugouLiteAuthRequestFactory(
             "appid" to LITE_APP_ID,
             "clientver" to LITE_PAIR_CLIENT_VERSION,
             "clienttime" to nowSeconds.toString(),
-            "mid" to device.mid,
+            "mid" to liteMid(device),
             "uuid" to device.uuid,
             "dfid" to (device.dfid ?: "-"),
         )

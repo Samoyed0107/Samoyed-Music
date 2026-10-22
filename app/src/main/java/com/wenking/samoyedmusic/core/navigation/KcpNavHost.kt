@@ -709,6 +709,7 @@ fun KcpNavHost(
                 ownedPlaylists = accountLibraryContent?.owned?.map { it.summary }.orEmpty(),
                 savedPlaylists = accountLibraryContent?.saved?.map { it.summary }.orEmpty(),
                 accountLibraryPresentation = accountLibraryPresentation,
+                allowOwnedPlaylistCreate = standardPrivateAuthoritySelected,
                 allowOwnedPlaylistSort = false,
                 onCreatePlaylist = onCreatePlaylist,
                 onLoginRequested = onLoginRequested,

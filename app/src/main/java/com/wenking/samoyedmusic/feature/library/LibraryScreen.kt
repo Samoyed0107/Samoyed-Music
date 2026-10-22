@@ -134,6 +134,7 @@ fun LibraryScreen(
     ownedPlaylists: List<PlaylistSummary> = emptyList(),
     savedPlaylists: List<PlaylistSummary> = emptyList(),
     accountLibraryPresentation: AccountLibraryPresentationState? = null,
+    allowOwnedPlaylistCreate: Boolean = true,
     allowOwnedPlaylistSort: Boolean = true,
     ownedPlaylistSort: OwnedPlaylistSort = OwnedPlaylistSort.RecentlyUpdated,
     onOwnedPlaylistSortSelected: (OwnedPlaylistSort) -> Unit = {},
@@ -250,11 +251,13 @@ fun LibraryScreen(
                         MySectionHeading(
                             title = "我创建的歌单",
                             actions = {
-                                PlaylistAction(
-                                    label = "新建歌单",
-                                    graphic = MyGraphic.Add,
-                                    onClick = onCreatePlaylist,
-                                )
+                                if (allowOwnedPlaylistCreate) {
+                                    PlaylistAction(
+                                        label = "新建歌单",
+                                        graphic = MyGraphic.Add,
+                                        onClick = onCreatePlaylist,
+                                    )
+                                }
                                 if (allowOwnedPlaylistSort) {
                                     PlaylistAction(
                                         label = "排序",
