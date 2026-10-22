@@ -221,7 +221,10 @@ class KugouLiteAuthProtocolTest {
     @Test
     fun liteCollectionRootAndMembers_useAccepted11590ExactBodySignedContracts() {
         val logical = KugouAccountReadRequestFactory()
-        val factory = KugouLiteAuthRequestFactory(clockMillis = { 1_700_000_000_123L })
+        val factory = KugouLiteAuthRequestFactory(
+            clockMillis = { 1_700_000_000_123L },
+            machineModel = { "sdk_gphone_x86" },
+        )
         val acceptedLiteMid = factory.tokenRestore(credential, device).request.url.queryParameter("mid")
 
         val root = factory.accountCollectionRead(
@@ -239,7 +242,9 @@ class KugouLiteAuthProtocolTest {
         assertEquals(device.uuid, root.url.queryParameter("uuid"))
         assertEquals("1", root.url.queryParameter("plat"))
         assertEquals("27", root.header("KG-TID"))
-        assertEquals(device.deviceCode, root.header("KG-DEVID"))
+        assertTrue(requireNotNull(root.header("KG-DEVID")).matches(Regex("[0-9a-f]+")))
+        assertFalse(device.deviceCode == root.header("KG-DEVID"))
+        assertEquals("1700000000266", root.header("KG-CLIENTTIMEMS"))
         assertTrue(rootBody["userid"].asJsonPrimitive.isNumber)
         assertEquals(42L, rootBody["userid"].asLong)
         assertEquals(credential.token, rootBody["token"].asString)
@@ -315,6 +320,7 @@ class KugouLiteAuthProtocolTest {
         val factory = KugouLiteAuthRequestFactory(
             clockMillis = { 1_700_000_000_123L },
             responseSeed = { "0011223344556677" },
+            machineModel = { "sdk_gphone_x86" },
         )
         val logical = KugouAccountReadRequestFactory()
 
@@ -352,8 +358,63 @@ class KugouLiteAuthProtocolTest {
         assertEquals("-", profile.url.queryParameter("uuid"))
         assertEquals(productionIdentity.uuid, root.url.queryParameter("uuid"))
         assertEquals(productionIdentity.uuid, members.url.queryParameter("uuid"))
-        assertEquals(productionIdentity.deviceCode, root.header("KG-DEVID"))
+        assertTrue(requireNotNull(root.header("KG-DEVID")).matches(Regex("[0-9a-f]+")))
+        assertFalse(productionIdentity.deviceCode == root.header("KG-DEVID"))
         assertEquals(null, members.header("KG-DEVID"))
+    }
+
+    @Test
+    fun liteRootMachineHeaders_matchExecutedOfficialArm32DeniedIdentityVector() {
+        val factory = KugouLiteAuthRequestFactory(
+            clockMillis = { 1_791_741_217_855L },
+            machineModel = { "sdk_gphone_x86" },
+        )
+        val root = factory.accountCollectionRead(
+            KugouAccountReadRequestFactory().playlists(
+                page = 1,
+                pageSize = 30,
+                backend = KugouBackend.LITE,
+            ),
+            credential,
+            device,
+        )
+
+        assertEquals(
+            "0d66b00303a31e474b0a2b146fb820b5d31dd4caa312fdd287fb84b11ffeb8f" +
+                "2e46b082c0fd5aed2a2c993edb1a59fb102ab3945468a25d669befe6526e0041f" +
+                "d387fa56a8ad59280c1911517936f9e583c92a63d70632bf525213798d0132cd",
+            root.header("KG-DEVID"),
+        )
+        assertEquals("1791741217515", root.header("KG-CLIENTTIMEMS"))
+    }
+
+    @Test
+    fun liteRootFailsClosedWithoutMachineAuthority_whileMembersKeepNoDedicatedDeviceHeader() {
+        val factory = KugouLiteAuthRequestFactory(clockMillis = { 1_700_000_000_123L })
+        val logical = KugouAccountReadRequestFactory()
+
+        val rootFailure = runCatching {
+            factory.accountCollectionRead(
+                logical.playlists(page = 1, pageSize = 30, backend = KugouBackend.LITE),
+                credential,
+                device,
+            )
+        }
+        assertTrue(rootFailure.isFailure)
+
+        val members = factory.accountCollectionRead(
+            logical.membership(
+                providerListId = "3003",
+                page = 1,
+                pageSize = 300,
+                providerType = 0,
+                backend = KugouBackend.LITE,
+            ),
+            credential,
+            device,
+        )
+        assertEquals(null, members.header("KG-DEVID"))
+        assertEquals(null, members.header("KG-CLIENTTIMEMS"))
     }
 
     @Test
@@ -437,7 +498,11 @@ class KugouLiteAuthProtocolTest {
 
     private fun fixedFactory(seed: String = "0011223344556677"): KugouLiteAuthRequestFactory {
         var now = 1_700_000_000_000L
-        return KugouLiteAuthRequestFactory(clockMillis = { now++ }, responseSeed = { seed })
+        return KugouLiteAuthRequestFactory(
+            clockMillis = { now++ },
+            responseSeed = { seed },
+            machineModel = { "sdk_gphone_x86" },
+        )
     }
 
     private fun success(body: String): AuthGatewayResult<KugouAuthHttpResponse> =

@@ -1,10 +1,12 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
 import android.app.Application
+import android.os.Build
 import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouLiteAuthProviderGateway
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouLiteAuthRequestFactory
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouStandardSecureSessionValidator
 import com.wenking.samoyedmusic.data.remote.kugou.auth.productionAuthenticatedRequestPolicies
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
@@ -240,7 +242,11 @@ class ProductionAuthRuntimes private constructor(
                 crypto = standardCrypto,
                 authenticatedRequestPolicies = productionAuthenticatedRequestPolicies(),
             )
-            val liteGateway = KugouLiteAuthProviderGateway()
+            val liteGateway = KugouLiteAuthProviderGateway(
+                requestFactory = KugouLiteAuthRequestFactory(
+                    machineModel = { Build.MODEL },
+                ),
+            )
             val standardController = ProductionAuthController(
                 installIdentityOwner = standardIdentityOwner,
                 credentialStore = credentialStore,

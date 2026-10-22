@@ -47,6 +47,11 @@ internal data class LitePairRequest(
     val expectedUserId: String,
 )
 
+private data class LiteMachineHeaders(
+    val deviceEnvelope: String,
+    val clientTimeMs: String,
+)
+
 /** Evidence-backed Concept 5.2.9 QR and token-restore request construction. */
 internal class KugouLiteAuthRequestFactory(
     private val clockMillis: () -> Long = System::currentTimeMillis,
@@ -54,6 +59,7 @@ internal class KugouLiteAuthRequestFactory(
     private val responseSeed: () -> String = {
         ByteArray(8).also(random::nextBytes).toByteString().hex().uppercase()
     },
+    private val machineModel: (() -> String)? = null,
     private val gson: Gson = Gson(),
 ) {
     fun createQrChallenge(device: InstallDeviceIdentity): Request {
@@ -248,6 +254,7 @@ internal class KugouLiteAuthRequestFactory(
             "dfid" to (device.dfid ?: "-"),
         )
         val isRoot = logicalRequest.endpoint == LITE_COLLECTION_ROOT_PATH
+        val rootMachineHeaders = if (isRoot) liteMachineHeaders(nowMillis) else null
         if (isRoot) {
             query["plat"] = "1"
         } else {
@@ -271,14 +278,46 @@ internal class KugouLiteAuthRequestFactory(
                 KugouAuthResponseLimit(LITE_COLLECTION_MAX_RESPONSE_BYTES),
             )
         if (isRoot) {
+            val machineHeaders = checkNotNull(rootMachineHeaders)
             builder
                 .header("KG-TID", "27")
-                .header("KG-DEVID", device.deviceCode)
-                .header("KG-CLIENTTIMEMS", nowMillis.toString())
+                .header("KG-DEVID", machineHeaders.deviceEnvelope)
+                .header("KG-CLIENTTIMEMS", machineHeaders.clientTimeMs)
         }
         return builder.build().also { request ->
             check(request.url.isHttps && request.url.host == "gateway.kugou.com")
         }
+    }
+
+    /**
+     * Concept 5.2.9 NativeParams.getMachineIdCode/getTimeStamp denied-identity branch.
+     *
+     * Original ARM32 _e builds:
+     *   "" | MD5("02:00:00:00:00:00") | default MAC | Build.MODEL | unixMillis
+     * and AES-256-CBC encrypts that UTF-8 string with the same key/IV family used by Lite t2.
+     * Original _h then binds KG-CLIENTTIMEMS to the latest envelope through the base-31 mod-677
+     * residue. No generic InstallDeviceIdentity field is a substitute for this wire material.
+     */
+    private fun liteMachineHeaders(nowMillis: Long): LiteMachineHeaders {
+        require(nowMillis >= 0L)
+        val model = requireNotNull(machineModel) {
+            "Lite machine header material is unavailable outside an explicitly bound Android runtime."
+        }.invoke()
+        require(model.isNotBlank() && '|' !in model && model.none(Char::isISOControl)) {
+            "Invalid Lite machine model."
+        }
+        val normalizedDeviceId = md5Hex(LITE_DEFAULT_MAC)
+        val plain = "|$normalizedDeviceId|$LITE_DEFAULT_MAC|$model|$nowMillis"
+        val envelope = aesHex(plain, LITE_T2_KEY, LITE_T2_IV)
+        var residue = 0
+        envelope.toByteArray(StandardCharsets.US_ASCII).forEach { byte ->
+            residue = (31 * residue + (byte.toInt() and 0xff)) % 677
+        }
+        val clientTimeMs = Math.addExact(Math.floorDiv(nowMillis, 1_000L) * 1_000L, residue.toLong())
+        return LiteMachineHeaders(
+            deviceEnvelope = envelope,
+            clientTimeMs = clientTimeMs.toString(),
+        )
     }
 
     private fun validateLiteAccountCollectionFeatureBody(endpoint: String, body: JsonObject) {
