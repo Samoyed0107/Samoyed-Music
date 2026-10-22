@@ -20,6 +20,49 @@ internal sealed interface LiteVipRenditionDecision {
     data object NoProvenAuthorizedRendition : LiteVipRenditionDecision
 }
 
+internal data class LiteVipSelectedEvidence(
+    val rendition: LiteVipRendition,
+    val evidence: LitePrivilegeRenditionEvidence,
+)
+
+/**
+ * Provider-specific selector used by the charged resolver. Unlike the provider-neutral projection,
+ * this returns the exact row that authorized the selected rendition so duplicate quality/hash rows
+ * can never be re-looked-up as a different grant or identity record.
+ */
+internal fun LitePrivilegeEvidence.selectLiteVipRenditionEvidence(
+    requested: AudioQuality,
+    intent: LiteVipQualityIntent,
+    permits: (LiteVipRendition) -> Boolean,
+): LiteVipSelectedEvidence? {
+    val descending = listOf(
+        AudioQuality.HiRes,
+        AudioQuality.SuperQuality,
+        AudioQuality.HighQuality,
+        AudioQuality.Standard,
+    )
+    val index = descending.indexOf(requested)
+    if (index == -1) return null
+    val qualities = if (intent == LiteVipQualityIntent.EXACT_MANUAL) listOf(requested) else descending.drop(index)
+    for (quality in qualities) {
+        val exactChildren = orderedRelateGoods.filter { it.quality == quality }
+        val evidenceRows = if (exactChildren.isNotEmpty()) {
+            exactChildren
+        } else {
+            listOfNotNull(top.takeIf { it.quality == quality })
+        }
+        for (evidence in evidenceRows) {
+            val hash = normalizedRenditionHash(evidence.hash) ?: continue
+            if (!hash.matches(Regex("[a-f0-9]{32}"))) continue
+            val access = evidence.playbackAccess
+            if (access == PlaybackAccess.Unresolved) continue
+            val rendition = LiteVipRendition(quality, hash, access)
+            if (permits(rendition)) return LiteVipSelectedEvidence(rendition, evidence)
+        }
+    }
+    return null
+}
+
 /**
  * Ordered, fail-closed selector: a child hash is paired only with that same child's access.
  * A missing exact child may fall back to independent top-resource evidence, never to a

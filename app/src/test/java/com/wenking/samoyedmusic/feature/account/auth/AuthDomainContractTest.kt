@@ -1451,6 +1451,8 @@ class AuthDomainContractTest {
 
         assertTrue(controller.state is ProductionAuthState.ReAuthRequired)
         assertNull(store.load())
+        // Canonical generation retires before the delayed runtime publication completes.
+        assertFalse(runtime.isCurrent(first))
 
         runtime.loginOperations.loginBySms(phone, "222222")
         val second = runtime.state.value as ProductionAuthState.LoggedIn

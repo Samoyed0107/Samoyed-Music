@@ -130,7 +130,8 @@ class ProductionAuthRuntime internal constructor(
         return context.sessionNamespace == sessionNamespace &&
             current.sessionNamespace == sessionNamespace &&
             current.accountIdentity == context.accountIdentity &&
-            current.sessionGeneration == context.sessionGeneration
+            current.sessionGeneration == context.sessionGeneration &&
+            generationAuthority.isCurrent(context.sessionGeneration)
     }
 
     internal fun currentSessionGeneration(): SessionGeneration = generationAuthority.current()

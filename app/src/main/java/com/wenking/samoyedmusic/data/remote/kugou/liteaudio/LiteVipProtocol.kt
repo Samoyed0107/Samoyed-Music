@@ -15,6 +15,10 @@ import com.wenking.samoyedmusic.data.remote.kugou.normalizedRenditionHash
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import java.net.URI
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 internal data class LiteVipProductEvidence(
     val busiType: String?,
@@ -34,9 +38,24 @@ internal data class LiteAccountEntitlement(
     val sessionGeneration: SessionGeneration,
     val providerVipType: Int,
     val products: List<LiteVipProductEvidence>,
+    val evaluatedAtEpochSeconds: Long,
 ) {
+    val activeConceptProductTypes: Set<String>
+        get() = products
+            .filter { it.isActiveConceptProductAt(evaluatedAtEpochSeconds) }
+            .mapTo(linkedSetOf()) { it.productType }
+
     val hasActiveConceptVip: Boolean
-        get() = products.any { it.busiType == "concept" && it.isVip == 1 }
+        get() = activeConceptProductTypes.isNotEmpty()
+
+    /**
+     * Product presence and playback authority are deliberately separate. Official Concept 5.2.9
+     * proves the svip/Young-VIP state is "Concept VIP" with all quality access. Other recognized
+     * products remain preserved evidence but are not promoted to arbitrary rendition rights
+     * without a product/tier capability proof.
+     */
+    fun permitsVipRequired(quality: AudioQuality): Boolean =
+        quality.isProviderRequestable && "svip" in activeConceptProductTypes
 }
 
 internal sealed interface LiteVipEntitlementParseResult {
@@ -45,7 +64,9 @@ internal sealed interface LiteVipEntitlementParseResult {
     data object InvalidResponse : LiteVipEntitlementParseResult
 }
 
-internal class LiteVipEntitlementParser {
+internal class LiteVipEntitlementParser(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+) {
     fun parse(
         body: String,
         expectedAccount: AccountIdentity,
@@ -53,8 +74,8 @@ internal class LiteVipEntitlementParser {
     ): LiteVipEntitlementParseResult = runCatching {
         val root = JsonParser.parseString(body).asObjectOrNull()
             ?: return LiteVipEntitlementParseResult.InvalidResponse
-        val status = root.intOrNull("status") ?: return LiteVipEntitlementParseResult.InvalidResponse
-        val errorCode = root.intOrNull("error_code")
+        val status = root.requiredStrictInt("status")
+        val errorCode = root.optionalStrictInt("error_code")
         if (status != 1 || (errorCode != null && errorCode != 0)) {
             return LiteVipEntitlementParseResult.ProviderFailure(
                 errorCode,
@@ -67,7 +88,7 @@ internal class LiteVipEntitlementParser {
         if (returnedUserId != expectedAccount.nativeUserId) {
             return LiteVipEntitlementParseResult.InvalidResponse
         }
-        val providerVipType = data.intOrNull("vip_type")
+        val providerVipType = data.requiredStrictInt("vip_type")
             ?.takeIf { it >= 0 }
             ?: return LiteVipEntitlementParseResult.InvalidResponse
         val products = when {
@@ -76,18 +97,18 @@ internal class LiteVipEntitlementParser {
             else -> data.arrayOrNull("busi_vip")!!.mapObjectsStrict { product ->
                 val productType = product.stringOrNull("product_type")?.takeIf(String::isNotBlank)
                     ?: return@mapObjectsStrict null
-                val isVip = product.intOrNull("is_vip") ?: return@mapObjectsStrict null
-                val isPaidVip = product.intOrNull("is_paid_vip") ?: return@mapObjectsStrict null
+                val isVip = product.requiredStrictInt("is_vip")
+                val isPaidVip = product.requiredStrictInt("is_paid_vip")
                 LiteVipProductEvidence(
                     busiType = product.stringOrNull("busi_type"),
                     productType = productType,
                     isVip = isVip,
                     isPaidVip = isPaidVip,
-                    purchasedType = product.intOrNull("purchased_type"),
+                    purchasedType = product.optionalStrictInt("purchased_type"),
                     vipBeginTime = product.stringOrNull("vip_begin_time"),
                     vipEndTime = product.stringOrNull("vip_end_time"),
                     paidVipExpireTime = product.stringOrNull("paid_vip_expire_time"),
-                    yType = product.intOrNull("y_type"),
+                    yType = product.optionalStrictInt("y_type"),
                     userId = product.numericTextOrNull("userid"),
                 )
             } ?: return LiteVipEntitlementParseResult.InvalidResponse
@@ -101,6 +122,7 @@ internal class LiteVipEntitlementParser {
                 sessionGeneration = sessionGeneration,
                 providerVipType = providerVipType,
                 products = products,
+                evaluatedAtEpochSeconds = clockSeconds().also { require(it >= 0L) },
             ),
         )
     }.getOrElse { LiteVipEntitlementParseResult.InvalidResponse }
@@ -188,8 +210,8 @@ internal class LiteVipPrivilegeParser {
     fun parse(body: String): LiteVipPrivilegeParseResult = runCatching {
         val root = JsonParser.parseString(body).asObjectOrNull()
             ?: return LiteVipPrivilegeParseResult.InvalidResponse
-        val status = root.intOrNull("status") ?: return LiteVipPrivilegeParseResult.InvalidResponse
-        val errorCode = root.intOrNull("error_code") ?: return LiteVipPrivilegeParseResult.InvalidResponse
+        val status = root.requiredStrictInt("status")
+        val errorCode = root.requiredStrictInt("error_code")
         if (status != 1 || errorCode != 0) {
             return LiteVipPrivilegeParseResult.ProviderFailure(
                 status,
@@ -222,15 +244,28 @@ internal class LiteVipPrivilegeParser {
         val albumAudioId = row.numericTextOrNull("album_audio_id")?.let {
             if (it.matches(Regex("[1-9][0-9]*"))) it else return null
         }
-        val grant = parseGrant(row.objectOrNull("tracker_info"))
+        val rawQuality = when {
+            !row.has("quality") -> null
+            row.get("quality")?.let { it.isJsonPrimitive && it.asJsonPrimitive.isString } == true ->
+                row.get("quality").asString
+            else -> return null
+        }
+        val level = row.optionalStrictInt("level")
+        val quality = qualityFromEvidence(rawQuality, level)
+        if ((row.has("quality") || row.has("level")) && quality == null) return null
+        val grant = when {
+            !row.has("tracker_info") -> null
+            row.get("tracker_info")?.isJsonObject != true -> LiteVipContentGrantEvidence.Incomplete
+            else -> parseGrant(row.getAsJsonObject("tracker_info"))
+        }
         return LitePrivilegeRenditionEvidence(
-            quality = qualityFromEvidence(row.stringOrNull("quality"), row.intOrNull("level")),
-            level = row.intOrNull("level"),
+            quality = quality,
+            level = level,
             hash = hash,
-            status = row.intOrNull("status"),
-            privilege = row.intOrNull("privilege"),
-            failProcess = row.intOrNull("fail_process"),
-            payType = row.intOrNull("pay_type"),
+            status = row.optionalStrictInt("status"),
+            privilege = row.optionalStrictInt("privilege"),
+            failProcess = row.optionalStrictInt("fail_process"),
+            payType = row.optionalStrictInt("pay_type"),
             albumAudioId = albumAudioId,
             grant = grant,
         )
@@ -238,12 +273,23 @@ internal class LiteVipPrivilegeParser {
 
     private fun parseGrant(tracker: JsonObject?): LiteVipContentGrantEvidence? {
         tracker ?: return null
-        val auth = tracker.stringOrNull("auth")
-        val moduleId = tracker.intOrNull("module_id")
-        val openTime = tracker.stringOrNull("open_time")
-        val ticket = tracker.stringOrNull("ticket")
-        val anyGrantField = auth != null || moduleId != null || openTime != null || ticket != null
+        val grantNames = setOf("auth", "module_id", "open_time", "ticket")
+        val anyGrantField = tracker.keySet().any(grantNames::contains)
         if (!anyGrantField) return null
+        val auth = tracker.strictStringField("auth") ?: if (tracker.has("auth")) {
+            return LiteVipContentGrantEvidence.Incomplete
+        } else null
+        val moduleId = when (val field = tracker.strictIntField("module_id")) {
+            StrictIntField.Absent -> null
+            StrictIntField.Invalid -> return LiteVipContentGrantEvidence.Incomplete
+            is StrictIntField.Value -> field.value
+        }
+        val openTime = tracker.stringOrNumericTextField("open_time") ?: if (tracker.has("open_time")) {
+            return LiteVipContentGrantEvidence.Incomplete
+        } else null
+        val ticket = tracker.strictStringField("ticket") ?: if (tracker.has("ticket")) {
+            return LiteVipContentGrantEvidence.Incomplete
+        } else null
         if (!auth.isNullOrBlank() && ticket.isNullOrBlank() &&
             moduleId != null && moduleId != Int.MIN_VALUE && !openTime.isNullOrBlank()
         ) {
@@ -258,14 +304,20 @@ internal class LiteVipPrivilegeParser {
     }
 }
 
-private fun qualityFromEvidence(quality: String?, level: Int?): AudioQuality? =
-    kugouAudioQuality(quality) ?: when (level) {
+private fun qualityFromEvidence(quality: String?, level: Int?): AudioQuality? {
+    val qualityValue = quality?.let(::kugouAudioQuality)
+    if (quality != null && qualityValue == null) return null
+    val levelValue = when (level) {
         2 -> AudioQuality.Standard
         4 -> AudioQuality.HighQuality
         5 -> AudioQuality.SuperQuality
         6 -> AudioQuality.HiRes
-        else -> null
+        null -> null
+        else -> return null
     }
+    if (qualityValue != null && levelValue != null && qualityValue != levelValue) return null
+    return qualityValue ?: levelValue
+}
 
 internal data class LiteChargedSourceEvidence(
     val status: Int,
@@ -293,7 +345,9 @@ internal class LiteChargedSourceParser {
     fun parse(body: String): LiteChargedSourceParseResult = runCatching {
         val root = JsonParser.parseString(body).asObjectOrNull()
             ?: return LiteChargedSourceParseResult.InvalidResponse
-        val status = root.intOrNull("status") ?: return LiteChargedSourceParseResult.InvalidResponse
+        val status = root.requiredStrictInt("status")
+        val errcode = root.optionalStrictInt("errcode")
+        val errorCode = root.optionalStrictInt("error_code")
         val urls = when (val array = root.arrayOrNull("url")) {
             null -> emptyList()
             else -> array.mapStringsStrict() ?: return LiteChargedSourceParseResult.InvalidResponse
@@ -320,8 +374,8 @@ internal class LiteChargedSourceParser {
         LiteChargedSourceParseResult.Success(
             LiteChargedSourceEvidence(
                 status = status,
-                errcode = root.intOrNull("errcode"),
-                errorCode = root.intOrNull("error_code"),
+                errcode = errcode,
+                errorCode = errorCode,
                 error = root.stringOrNull("error") ?: root.stringOrNull("errmsg"),
                 urls = urls,
                 backupUrls = backupUrls,
@@ -329,7 +383,7 @@ internal class LiteChargedSourceParser {
                 standardHash = standardHash,
                 extName = root.stringOrNull("extName"),
                 timeLengthSeconds = root.longOrNull("timeLength"),
-                bitRate = root.intOrNull("bitRate"),
+                bitRate = root.optionalStrictInt("bitRate"),
                 fileSize = root.longOrNull("fileSize"),
                 failProcess = failProcess,
                 hasHashOffset = root.get("hash_offset")?.let { it.isJsonObject && it.asJsonObject.size() > 0 } == true,
@@ -366,9 +420,49 @@ private fun JsonObject.numericTextOrNull(name: String): String? = runCatching {
     get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString
 }.getOrNull()
 
-private fun JsonObject.intOrNull(name: String): Int? = runCatching {
-    get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
-}.getOrNull()
+private sealed interface StrictIntField {
+    data object Absent : StrictIntField
+    data object Invalid : StrictIntField
+    data class Value(val value: Int) : StrictIntField
+}
+
+private fun JsonObject.strictIntField(name: String): StrictIntField {
+    if (!has(name)) return StrictIntField.Absent
+    val element = get(name) ?: return StrictIntField.Invalid
+    if (!element.isJsonPrimitive) return StrictIntField.Invalid
+    val primitive = element.asJsonPrimitive
+    if (!primitive.isNumber && !primitive.isString) return StrictIntField.Invalid
+    val raw = runCatching { primitive.asString }.getOrNull() ?: return StrictIntField.Invalid
+    if (!raw.matches(Regex("-?[0-9]+"))) return StrictIntField.Invalid
+    val longValue = raw.toLongOrNull() ?: return StrictIntField.Invalid
+    if (longValue !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) return StrictIntField.Invalid
+    return StrictIntField.Value(longValue.toInt())
+}
+
+private fun JsonObject.requiredStrictInt(name: String): Int =
+    (strictIntField(name) as? StrictIntField.Value)?.value
+        ?: throw IllegalArgumentException("Missing or invalid integer field: $name")
+
+private fun JsonObject.optionalStrictInt(name: String): Int? = when (val field = strictIntField(name)) {
+    StrictIntField.Absent -> null
+    StrictIntField.Invalid -> throw IllegalArgumentException("Invalid integer field: $name")
+    is StrictIntField.Value -> field.value
+}
+
+private fun JsonObject.strictStringField(name: String): String? {
+    if (!has(name)) return null
+    val element = get(name) ?: return null
+    return element.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+}
+
+private fun JsonObject.stringOrNumericTextField(name: String): String? {
+    if (!has(name)) return null
+    val element = get(name) ?: return null
+    if (!element.isJsonPrimitive) return null
+    val primitive = element.asJsonPrimitive
+    if (!primitive.isString && !primitive.isNumber) return null
+    return runCatching { primitive.asString }.getOrNull()?.takeIf(String::isNotBlank)
+}
 
 private fun JsonObject.longOrNull(name: String): Long? = runCatching {
     get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
@@ -391,4 +485,49 @@ private fun JsonArray.mapStringsStrict(): List<String>? {
         values += element.asString
     }
     return values
+}
+
+private val ACTIVE_CONCEPT_PRODUCT_TYPES = setOf("dvip", "qvip", "svip", "wvip", "evip")
+private val PROVIDER_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+private fun LiteVipProductEvidence.isActiveConceptProductAt(nowEpochSeconds: Long): Boolean {
+    if (busiType != "concept" || productType !in ACTIVE_CONCEPT_PRODUCT_TYPES || isVip != 1) return false
+    when (val begin = parseProviderTime(vipBeginTime, dateIsEndExclusive = false)) {
+        ProviderTimeField.Invalid -> return false
+        is ProviderTimeField.Value -> if (begin.epochSeconds > nowEpochSeconds) return false
+        ProviderTimeField.Absent -> Unit
+    }
+    val expiryFields = listOf(vipEndTime, paidVipExpireTime).filterNotNull().filter { it.isNotBlank() }
+    if (expiryFields.isEmpty()) return false
+    for (rawEnd in expiryFields) {
+        when (val end = parseProviderTime(rawEnd, dateIsEndExclusive = true)) {
+            ProviderTimeField.Invalid -> return false
+            is ProviderTimeField.Value -> if (end.epochSeconds <= nowEpochSeconds) return false
+            ProviderTimeField.Absent -> Unit
+        }
+    }
+    return true
+}
+
+private sealed interface ProviderTimeField {
+    data object Absent : ProviderTimeField
+    data object Invalid : ProviderTimeField
+    data class Value(val epochSeconds: Long) : ProviderTimeField
+}
+
+private fun parseProviderTime(raw: String?, dateIsEndExclusive: Boolean): ProviderTimeField {
+    val value = raw?.trim().orEmpty()
+    if (value.isEmpty()) return ProviderTimeField.Absent
+    val zone = ZoneId.systemDefault()
+    runCatching { LocalDateTime.parse(value, PROVIDER_DATE_TIME).atZone(zone).toEpochSecond() }.getOrNull()?.let {
+        return ProviderTimeField.Value(it)
+    }
+    runCatching {
+        val date = LocalDate.parse(value)
+        val boundary = if (dateIsEndExclusive) date.plusDays(1).atStartOfDay() else date.atStartOfDay()
+        boundary.atZone(zone).toEpochSecond()
+    }.getOrNull()?.let {
+        return ProviderTimeField.Value(it)
+    }
+    return ProviderTimeField.Invalid
 }

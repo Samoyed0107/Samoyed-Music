@@ -2,6 +2,9 @@ package com.wenking.samoyedmusic.feature.account.auth
 
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.auth.OkHttpKugouAuthTransport
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouLiteAuthProviderGateway
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_CREDENTIAL_PROFILE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipEntitlementRequest
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -40,6 +43,58 @@ class AuthenticatedDispatchCoordinatorTest {
         var starts = 0
         org.junit.Assert.assertNull(captured.admit(AuthenticatedDispatchCancellation {}, { true }) { starts++ })
         assertEquals(0, starts)
+    }
+
+    @Test
+    fun liteVipGatewayUsesAtomicGenerationAdmissionBeforeTransportEnqueue() = runBlocking {
+        val attempted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = RecordingCallFactory()
+        val transport = OkHttpKugouAuthTransport(calls) { stage ->
+            if (stage == AuthenticatedDispatchStage.ADMISSION_ATTEMPT) {
+                attempted.countDown()
+                assertTrue(release.await(3, TimeUnit.SECONDS))
+            }
+        }
+        val gateway = KugouLiteAuthProviderGateway(transport = transport)
+        val credential = AccountCredentialEnvelope(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
+            token = "synthetic-lite-token",
+            protocolProfile = LITE_CREDENTIAL_PROFILE,
+            credentialVersion = 1,
+        )
+        val device = InstallDeviceIdentity(
+            installationId = "lite-dispatch-install",
+            providerSeed = "lite-dispatch-seed",
+            mid = "must-not-be-used",
+            uuid = "lite-dispatch-uuid",
+            deviceCode = "lite-dispatch-device",
+            dfid = "lite-dispatch-dfid",
+        )
+        val executor = gateway.authenticatedExecutor(credential, device) as DispatchAwareAuthenticatedExecutor
+        val transitionLock = Any()
+        val generations = SessionGenerationAuthority(namespace = KugouSessionNamespace.LITE)
+        val coordinator = AuthenticatedDispatchCoordinator(transitionLock, generations)
+        val admission = coordinator.binding(
+            generations.current(),
+            com.wenking.samoyedmusic.core.remote.KugouBackend.LITE,
+        )
+        val result = async(Dispatchers.Default) {
+            executor.executeBound(liteVipEntitlementRequest(), admission)
+        }
+        assertTrue(attempted.await(3, TimeUnit.SECONDS))
+
+        synchronized(transitionLock) {
+            generations.advance()
+            coordinator.detachSupersededLocked()
+        }
+        release.countDown()
+
+        assertEquals(
+            AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
+            withTimeout(3000) { result.await() }.statusCode,
+        )
+        assertEquals(0, calls.calls.single().enqueueCount.get())
     }
 
     private val request = AuthenticatedRequest(

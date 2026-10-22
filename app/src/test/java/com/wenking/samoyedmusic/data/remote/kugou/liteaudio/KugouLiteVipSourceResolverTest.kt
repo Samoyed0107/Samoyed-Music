@@ -63,6 +63,24 @@ class KugouLiteVipSourceResolverTest {
         assertTrue(result is LiteVipSourceResult.Success)
     }
 
+    @Test fun unsupportedImplicitPageTicketReturnsTypedFailureBeforeProviderDispatch() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequest>()
+        val session = SessionFixture { request ->
+            calls += request
+            error("Special page ticket authority is not owned by Stage A")
+        }
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.UnsupportedPageAuthorization),
+            KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(
+                    providerNativeRequest(AudioQuality.Standard),
+                    pageContext = LiteVipPageContext("810079944", "356753938"),
+                ),
+            ),
+        )
+        assertTrue(calls.isEmpty())
+    }
+
     @Test fun backupUrlAndDeviceValidationRemainFirstClassOutcomes() = runBlocking {
         val session = SessionFixture { request ->
             when (request.purpose) {
@@ -287,6 +305,90 @@ class KugouLiteVipSourceResolverTest {
         )
     }
 
+    @Test fun duplicateSameTierHashKeepsTheExactSelectedGrantAndAccessRow() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":0,"privilege":10,"fail_process":12,"pay_type":3,"album_audio_id":222,"tracker_info":{"auth":"incomplete"}},{"quality":"high","level":6,"hash":"$HI","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222}]}]}""",
+                )
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source(HI, "flac"))
+                else -> error("Unexpected")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
+        assertTrue(result is LiteVipSourceResult.Success)
+        assertEquals(
+            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            calls,
+        )
+    }
+
+    @Test fun malformedTrackerCannotCollapseIntoOrdinaryNoGrantChargedRequest() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"tracker_info":[]}]}]}""",
+                )
+                else -> error("Charged source must not run for malformed grant evidence")
+            }
+        }
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.MissingContentAuthorization),
+            KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
+        )
+        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+    }
+
+    @Test fun stringBusinessErrorCannotBeErasedIntoSourceSuccess() = runBlocking {
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilege(HI, false, null))
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":"39901","url":["https://fsandroid.kugou.com/a.flac"],"hash":"$HI","std_hash":"$STD","extName":"flac"}""",
+                )
+                else -> error("Unexpected")
+            }
+        }
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.ProviderFailure(39901)),
+            KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
+        )
+    }
+
+    @Test fun explicitUnrelatedPrivilegeResourceIsRejectedBeforeChargedDispatch() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$OTHER","status":1,"privilege":0,"fail_process":0,"pay_type":0,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":1,"privilege":0,"fail_process":0,"pay_type":0}]}]}""",
+                )
+                else -> error("Unrelated resource must not reach charged source")
+            }
+        }
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidIdentity),
+            KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
+        )
+        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+    }
+
     private class SessionFixture(
         namespace: KugouSessionNamespace = KugouSessionNamespace.LITE,
         execute: suspend (AuthenticatedRequest) -> AuthenticatedResponse,
@@ -330,7 +432,7 @@ class KugouLiteVipSourceResolverTest {
 
     private fun entitlement(active: Boolean): String {
         val flag = if (active) "1" else "0"
-        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"dvip","is_vip":$flag,"is_paid_vip":$flag,"purchased_type":1,"userid":42,"vip_begin_time":"2026","vip_end_time":"2027","y_type":7}]}}"""
+        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":$flag,"is_paid_vip":$flag,"purchased_type":1,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"2030-01-01","y_type":7}]}}"""
     }
 
     private fun privilege(hash: String, vip: Boolean, grant: String?, includeAlbumAudio: Boolean = true): String {
@@ -352,6 +454,7 @@ class KugouLiteVipSourceResolverTest {
         """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.$ext"],"hash":"$hash","std_hash":"$STD","extName":"$ext","timeLength":210,"bitRate":1000000,"fileSize":123456}"""
 
     private companion object {
+        const val OTHER = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
         const val STD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val SQ = "cccccccccccccccccccccccccccccccc"
         const val HI = "dddddddddddddddddddddddddddddddd"

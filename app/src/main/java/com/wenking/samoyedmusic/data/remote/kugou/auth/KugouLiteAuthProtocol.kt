@@ -14,6 +14,9 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthProviderGateway
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDispatchAdmission
+import com.wenking.samoyedmusic.feature.account.auth.DispatchAwareAuthenticatedExecutor
+import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
 import com.wenking.samoyedmusic.feature.account.auth.DeviceRegistrationResult
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone
@@ -535,10 +538,37 @@ internal class KugouLiteAuthProviderGateway(
     override fun authenticatedExecutor(
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
-    ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
+    ): AuthenticatedRequestExecutor = object : DispatchAwareAuthenticatedExecutor {
+        override suspend fun execute(request: AuthenticatedRequest): AuthenticatedResponse =
+            executeAuthenticatedRequest(request, credential, device, null)
+
+        override suspend fun executeBound(
+            request: AuthenticatedRequest,
+            admission: AuthenticatedDispatchAdmission,
+        ): AuthenticatedResponse = executeAuthenticatedRequest(request, credential, device, admission)
+    }
+
+    private suspend fun executeAuthenticatedRequest(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+        admission: AuthenticatedDispatchAdmission?,
+    ): AuthenticatedResponse {
         if (request.backend != KugouBackend.LITE || credential.protocolProfile != LITE_CREDENTIAL_PROFILE) {
-            AuthenticatedResponse(409, "Authenticated request backend does not match Lite session authority.")
-        } else if (
+            return AuthenticatedResponse(409, "Authenticated request backend does not match Lite session authority.")
+        }
+        if (admission != null) {
+            if (!admission.matchesBackend(request.backend)) {
+                return AuthenticatedResponse(409, "Authenticated request backend does not match Lite session authority.")
+            }
+            if (!admission.isCurrent()) {
+                return AuthenticatedResponse(
+                    AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
+                    "Authenticated session generation is stale.",
+                )
+            }
+        }
+        if (
             request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE &&
             request.purpose != ACCOUNT_READ_PURPOSE &&
             request.purpose != LITE_VIP_ENTITLEMENT_PURPOSE &&
@@ -546,41 +576,54 @@ internal class KugouLiteAuthProviderGateway(
             request.purpose != LITE_VIP_IDENTITY_PURPOSE &&
             request.purpose != LITE_VIP_CHARGED_SOURCE_PURPOSE
         ) {
-            AuthenticatedResponse(501, "No accepted Lite account-private policy is configured for ${request.purpose.value}.")
+            return AuthenticatedResponse(
+                501,
+                "No accepted Lite account-private policy is configured for ${request.purpose.value}.",
+            )
+        }
+        val providerRequest = runCatching {
+            when (request.purpose) {
+                PROFILE_READ_AUTHENTICATED_PURPOSE -> requestFactory.profileRead(request, credential, device)
+                ACCOUNT_READ_PURPOSE -> requestFactory.accountCollectionRead(request, credential, device)
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_PRIVILEGE_PURPOSE,
+                LITE_VIP_IDENTITY_PURPOSE,
+                LITE_VIP_CHARGED_SOURCE_PURPOSE,
+                -> vipWireFactory.prepare(request, credential, device)
+                else -> error("Unsupported Lite authenticated request purpose.")
+            }
+        }.getOrElse {
+            return AuthenticatedResponse(
+                400,
+                "Lite authenticated logical request was rejected by the accepted provider policy.",
+            )
+        }
+        val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {
+            transport.executeAuthenticated(providerRequest, admission)
+        } else if (
+            admission != null
+        ) {
+            return AuthenticatedResponse(
+                AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
+                "Lite authenticated transport cannot provide generation-bound admission.",
+            )
         } else {
-            val providerRequest = runCatching {
-                when (request.purpose) {
-                    PROFILE_READ_AUTHENTICATED_PURPOSE -> requestFactory.profileRead(request, credential, device)
-                    ACCOUNT_READ_PURPOSE -> requestFactory.accountCollectionRead(request, credential, device)
-                    LITE_VIP_ENTITLEMENT_PURPOSE,
-                    LITE_VIP_PRIVILEGE_PURPOSE,
-                    LITE_VIP_IDENTITY_PURPOSE,
-                    LITE_VIP_CHARGED_SOURCE_PURPOSE,
-                    -> vipWireFactory.prepare(request, credential, device)
-                    else -> error("Unsupported Lite authenticated request purpose.")
-                }
-            }
-                .getOrElse {
-                    return@AuthenticatedRequestExecutor AuthenticatedResponse(
-                        400,
-                        "Lite authenticated logical request was rejected by the accepted provider policy.",
-                    )
-                }
-            when (val result = transport.execute(providerRequest)) {
-                is AuthGatewayResult.Success -> AuthenticatedResponse(
-                    statusCode = result.value.statusCode,
-                    body = result.value.body,
-                    bodyBytes = result.value.bodyBytes,
-                    safeProviderHeaders = result.value.headers
-                        .filterKeys { name ->
-                            LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
-                                safeName.equals(name, ignoreCase = true)
-                            }
+            transport.execute(providerRequest)
+        }
+        return when (val result = transportResult) {
+            is AuthGatewayResult.Success -> AuthenticatedResponse(
+                statusCode = result.value.statusCode,
+                body = result.value.body,
+                bodyBytes = result.value.bodyBytes,
+                safeProviderHeaders = result.value.headers
+                    .filterKeys { name ->
+                        LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
+                            safeName.equals(name, ignoreCase = true)
                         }
-                        .filterValues(String::isNotBlank),
-                )
-                is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
-            }
+                    }
+                    .filterValues(String::isNotBlank),
+            )
+            is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
         }
     }
 

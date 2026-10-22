@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
+import com.wenking.samoyedmusic.data.remote.kugou.normalizedRenditionHash
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_CHARGED_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_IDENTITY_PURPOSE
@@ -74,6 +75,7 @@ internal sealed interface LiteVipSourceFailure {
     data object StaleSession : LiteVipSourceFailure
     data object InsufficientEntitlement : LiteVipSourceFailure
     data object MissingContentAuthorization : LiteVipSourceFailure
+    data object UnsupportedPageAuthorization : LiteVipSourceFailure
     data object IdentityHydrationFailed : LiteVipSourceFailure
     data object SourceUnavailable : LiteVipSourceFailure
     data object MediaUriRejected : LiteVipSourceFailure
@@ -113,6 +115,9 @@ internal class KugouLiteVipSourceResolver(
     suspend fun resolve(request: LiteVipSourceRequest): LiteVipSourceResult {
         val playback = request.playback
         if (!isQualifiedLiteIdentity(playback)) return failure(LiteVipSourceFailure.WrongBackend)
+        if (request.pageContext?.pageId == SPECIAL_PAGE_TICKET_ID) {
+            return failure(LiteVipSourceFailure.UnsupportedPageAuthorization)
+        }
         val baseHash = playback.fileHash?.trim()?.lowercase()
             ?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
             ?: return failure(LiteVipSourceFailure.InvalidIdentity)
@@ -187,29 +192,40 @@ internal class KugouLiteVipSourceResolver(
         }
         if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
 
-        val selection = privilege.providerNeutral().selectLiteVipRendition(
+        val selection = privilege.selectLiteVipRenditionEvidence(
             requested = requestedQuality,
             intent = request.qualityIntent,
         ) { candidate ->
             when (candidate.access) {
                 PlaybackAccess.Free -> true
-                PlaybackAccess.VipRequired -> entitlement.hasActiveConceptVip
+                PlaybackAccess.VipRequired -> entitlement.permitsVipRequired(candidate.quality)
                 is PlaybackAccess.Unavailable -> false
                 PlaybackAccess.Unresolved -> false
             }
         }
-        val selected = (selection as? LiteVipRenditionDecision.Selected)?.rendition
+        val selected = selection?.rendition
             ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
-        val selectedEvidence = privilege.evidenceFor(selected.quality, selected.hash)
-            ?: return failure(LiteVipSourceFailure.InvalidProviderResponse)
+        val selectedEvidence = selection.evidence
         if (selectedEvidence.grant == LiteVipContentGrantEvidence.Incomplete) {
             return failure(LiteVipSourceFailure.MissingContentAuthorization)
         }
+        val privilegeTopHash = normalizedRenditionHash(privilege.top.hash)
 
         val albumAudioId = when (val identity = playback.identity) {
             is RemotePlaybackSourceIdentity.KugouProviderNative -> {
                 if (selectedEvidence.albumAudioId != null &&
                     selectedEvidence.albumAudioId != identity.albumAudioId
+                ) {
+                    return failure(LiteVipSourceFailure.InvalidIdentity)
+                }
+                if (privilege.top.albumAudioId != null &&
+                    privilege.top.albumAudioId != identity.albumAudioId
+                ) {
+                    return failure(LiteVipSourceFailure.InvalidIdentity)
+                }
+                if (selectedEvidence.albumAudioId == null &&
+                    privilege.top.albumAudioId == null &&
+                    privilegeTopHash != baseHash
                 ) {
                     return failure(LiteVipSourceFailure.InvalidIdentity)
                 }
@@ -220,7 +236,12 @@ internal class KugouLiteVipSourceResolver(
                 if (alreadyKnown != null) {
                     if (!alreadyKnown.matches(Regex("[1-9][0-9]*")) ||
                         selectedEvidence.albumAudioId != null &&
-                        selectedEvidence.albumAudioId != alreadyKnown
+                        selectedEvidence.albumAudioId != alreadyKnown ||
+                        privilege.top.albumAudioId != null &&
+                        privilege.top.albumAudioId != alreadyKnown ||
+                        selectedEvidence.albumAudioId == null &&
+                        privilege.top.albumAudioId == null &&
+                        privilegeTopHash != baseHash
                     ) {
                         return failure(LiteVipSourceFailure.InvalidIdentity)
                     }
@@ -243,7 +264,12 @@ internal class KugouLiteVipSourceResolver(
                     }
                     if (!authRuntime.isCurrent(context) ||
                         selectedEvidence.albumAudioId != null &&
-                        selectedEvidence.albumAudioId != hydrated.albumAudioId
+                        selectedEvidence.albumAudioId != hydrated.albumAudioId ||
+                        privilege.top.albumAudioId != null &&
+                        privilege.top.albumAudioId != hydrated.albumAudioId ||
+                        selectedEvidence.albumAudioId == null &&
+                        privilege.top.albumAudioId == null &&
+                        privilegeTopHash != baseHash
                     ) {
                         return failure(
                             if (!authRuntime.isCurrent(context)) LiteVipSourceFailure.StaleSession
@@ -298,13 +324,9 @@ internal class KugouLiteVipSourceResolver(
         if (!sourceContainerMatches(selected.quality, sourceEvidence.extName)) {
             return failure(LiteVipSourceFailure.InvalidProviderResponse)
         }
-        val resolvedQuality = privilege.providerNeutral().let { neutral ->
-            neutral.qualityPlaybackAccesses.firstOrNull {
-                it.quality == selected.quality && it.hash == sourceEvidence.returnedHash
-            }?.quality ?: neutral.topRenditionEvidence?.takeIf {
-                it.quality == selected.quality && it.hash == sourceEvidence.returnedHash
-            }?.quality
-        } ?: return failure(LiteVipSourceFailure.InvalidProviderResponse)
+        val resolvedQuality = selectedEvidence.quality
+            ?.takeIf { selectedEvidence.hash == sourceEvidence.returnedHash }
+            ?: return failure(LiteVipSourceFailure.InvalidProviderResponse)
         if (resolvedQuality != selected.quality) return failure(LiteVipSourceFailure.InvalidProviderResponse)
         val sourceCandidates = sourceEvidence.urls + sourceEvidence.backupUrls
         val uri = sourceCandidates.firstOrNull(String::isSafeLiteVipChargedMediaUri)
@@ -363,6 +385,7 @@ internal class KugouLiteVipSourceResolver(
     companion object {
         /** Samoyed-local safety bound; Concept 5.2.9 did not expose an official charged URL TTL. */
         const val SOURCE_LEASE_MS = 10L * 60_000L
+        private const val SPECIAL_PAGE_TICKET_ID = "810079944"
 
         fun production(
             runtime: ProductionAuthRuntime,
