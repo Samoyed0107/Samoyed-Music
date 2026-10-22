@@ -418,6 +418,7 @@ internal class KugouLiteAuthProviderGateway(
     private val requestFactory: KugouLiteAuthRequestFactory = KugouLiteAuthRequestFactory(),
     private val transport: KugouAuthTransport = OkHttpKugouAuthTransport(),
     private val gson: Gson = Gson(),
+    private val vipWireFactory: KugouLiteVipWireFactory = KugouLiteVipWireFactory(),
 ) : AuthProviderGateway, SecureSessionValidator {
     override val isConfiguredByEvidence: Boolean = true
 
@@ -539,7 +540,11 @@ internal class KugouLiteAuthProviderGateway(
             AuthenticatedResponse(409, "Authenticated request backend does not match Lite session authority.")
         } else if (
             request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE &&
-            request.purpose != ACCOUNT_READ_PURPOSE
+            request.purpose != ACCOUNT_READ_PURPOSE &&
+            request.purpose != LITE_VIP_ENTITLEMENT_PURPOSE &&
+            request.purpose != LITE_VIP_PRIVILEGE_PURPOSE &&
+            request.purpose != LITE_VIP_IDENTITY_PURPOSE &&
+            request.purpose != LITE_VIP_CHARGED_SOURCE_PURPOSE
         ) {
             AuthenticatedResponse(501, "No accepted Lite account-private policy is configured for ${request.purpose.value}.")
         } else {
@@ -547,6 +552,11 @@ internal class KugouLiteAuthProviderGateway(
                 when (request.purpose) {
                     PROFILE_READ_AUTHENTICATED_PURPOSE -> requestFactory.profileRead(request, credential, device)
                     ACCOUNT_READ_PURPOSE -> requestFactory.accountCollectionRead(request, credential, device)
+                    LITE_VIP_ENTITLEMENT_PURPOSE,
+                    LITE_VIP_PRIVILEGE_PURPOSE,
+                    LITE_VIP_IDENTITY_PURPOSE,
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE,
+                    -> vipWireFactory.prepare(request, credential, device)
                     else -> error("Unsupported Lite authenticated request purpose.")
                 }
             }

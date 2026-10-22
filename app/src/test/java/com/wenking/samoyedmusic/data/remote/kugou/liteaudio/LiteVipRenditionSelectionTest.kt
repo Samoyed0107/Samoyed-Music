@@ -11,6 +11,28 @@ class LiteVipRenditionSelectionTest {
     private fun child(q: AudioQuality, hash: Char?, access: PlaybackAccess) =
         KugouQualityPlaybackAccessEvidence(q, access, hash?.toString()?.repeat(32))
 
+    @Test fun everyOrdinaryTierKeepsItsOwnExactHash() {
+        val tiers = listOf(
+            AudioQuality.Standard to 'a',
+            AudioQuality.HighQuality to 'b',
+            AudioQuality.SuperQuality to 'c',
+            AudioQuality.HiRes to 'd',
+        )
+        val source = KugouPrivilegeEvidence(
+            PlaybackAccess.Free,
+            emptyMap(),
+            tiers.map { (quality, hash) -> child(quality, hash, PlaybackAccess.Free) },
+        )
+        tiers.forEach { (quality, hash) ->
+            assertEquals(
+                LiteVipRenditionDecision.Selected(
+                    LiteVipRendition(quality, hash.toString().repeat(32), PlaybackAccess.Free),
+                ),
+                source.selectLiteVipRendition(quality, LiteVipQualityIntent.EXACT_MANUAL) { true },
+            )
+        }
+    }
+
     @Test fun fallbackUsesExactLowerTierHashWithPermission() {
         val source = KugouPrivilegeEvidence(
             PlaybackAccess.Unresolved, emptyMap(), listOf(

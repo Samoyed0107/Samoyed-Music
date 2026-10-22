@@ -1,0 +1,440 @@
+package com.wenking.samoyedmusic.data.remote.kugou.auth
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
+import com.wenking.samoyedmusic.data.remote.kugou.audioIdentityBody
+import com.wenking.samoyedmusic.data.remote.kugou.toKugouQuality
+import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import java.math.BigInteger
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+internal val LITE_VIP_ENTITLEMENT_PURPOSE = AuthenticatedRequestPurpose("lite-vip-entitlement")
+internal val LITE_VIP_PRIVILEGE_PURPOSE = AuthenticatedRequestPurpose("lite-vip-privilege")
+internal val LITE_VIP_IDENTITY_PURPOSE = AuthenticatedRequestPurpose("lite-vip-identity")
+internal val LITE_VIP_CHARGED_SOURCE_PURPOSE = AuthenticatedRequestPurpose("lite-vip-charged-source")
+
+internal const val LITE_VIP_ENTITLEMENT_ENDPOINT = "/v1/get_union_vip"
+internal const val LITE_VIP_PRIVILEGE_ENDPOINT = "/v2/get_res_privilege/lite"
+internal const val LITE_VIP_IDENTITY_ENDPOINT = "/kmr/v2/audio"
+internal const val LITE_VIP_CHARGED_SOURCE_ENDPOINT = "/v5/url"
+
+private const val LITE_VIP_APP_ID = "3116"
+private const val LITE_VIP_CLIENT_VERSION = "11430"
+private const val LITE_VIP_SOURCE_VERSION = "11430"
+private const val LITE_VIP_PID = "411"
+// Concept UrlRequestor reads the same global charged-source config keys used by the accepted
+// Lite v5 profile. The accepted resolved values are pidversion=3001 and this key salt; do not
+// substitute Standard endpoint policy or a caller-provided value.
+private const val LITE_VIP_PID_VERSION = "3001"
+private const val LITE_VIP_KEY_SALT = "185672dd44712f60bb1736df5a377e82"
+private const val LITE_VIP_ROUTER = "trackercdn.kugou.com"
+private const val LITE_VIP_USER_AGENT = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
+private const val LITE_VIP_KG_RF = "B9EDA08A64250DEFFBCADDEE00F8F25F"
+private const val LITE_VIP_KG_THASH = "5d816a0"
+private const val LITE_VIP_ENTITLEMENT_PRODUCTS = "dvip,qvip,wvip,evip"
+private const val LITE_VIP_SPECIAL_PAGE_TICKET_ID = "810079944"
+private val FILE_HASH = Regex("[0-9a-fA-F]{32}")
+private val POSITIVE_ID = Regex("[1-9][0-9]*")
+
+internal fun liteVipEntitlementRequest(): AuthenticatedRequest = AuthenticatedRequest(
+    backend = KugouBackend.LITE,
+    purpose = LITE_VIP_ENTITLEMENT_PURPOSE,
+    endpoint = LITE_VIP_ENTITLEMENT_ENDPOINT,
+    method = "GET",
+)
+
+internal fun liteVipPrivilegeRequest(
+    fileHash: String,
+    albumId: String?,
+    vipType: Int,
+): AuthenticatedRequest {
+    val hash = fileHash.trim().lowercase().also { require(FILE_HASH.matches(it)) }
+    val normalizedAlbumId = albumId?.also { require(POSITIVE_ID.matches(it)) }
+    require(vipType >= 0)
+    val resource = JsonObject().apply {
+        addProperty("type", "audio")
+        addProperty("page_id", 0)
+        addProperty("hash", hash)
+        addProperty("album_id", normalizedAlbumId?.toLong() ?: 0L)
+    }
+    val body = JsonObject().apply {
+        addProperty("behavior", "play")
+        addProperty("relate", 1)
+        add("qualities", JsonArray().apply {
+            add("128")
+            add("320")
+            add("flac")
+            add("high")
+        })
+        addProperty("area_code", 1)
+        addProperty("need_userinfo", 1)
+        addProperty("need_hash_offset", 1)
+        add("resource", JsonArray().apply { add(resource) })
+    }.toString()
+    return AuthenticatedRequest(
+        backend = KugouBackend.LITE,
+        purpose = LITE_VIP_PRIVILEGE_PURPOSE,
+        endpoint = LITE_VIP_PRIVILEGE_ENDPOINT,
+        method = "POST",
+        query = mapOf("vip_type" to vipType.toString()),
+        body = body,
+    )
+}
+
+internal fun liteVipIdentityRequest(mixSongId: String): AuthenticatedRequest {
+    require(POSITIVE_ID.matches(mixSongId))
+    return AuthenticatedRequest(
+        backend = KugouBackend.LITE,
+        purpose = LITE_VIP_IDENTITY_PURPOSE,
+        endpoint = LITE_VIP_IDENTITY_ENDPOINT,
+        method = "POST",
+        body = audioIdentityBody(mixSongId),
+    )
+}
+
+internal sealed interface LiteVipContentGrantWire {
+    val openTime: String
+
+    data class Auth(
+        val auth: String,
+        val moduleId: Int,
+        override val openTime: String,
+    ) : LiteVipContentGrantWire {
+        init {
+            require(auth.isNotBlank())
+            require(moduleId != Int.MIN_VALUE)
+            require(openTime.isNotBlank())
+        }
+    }
+
+    data class Ticket(
+        val ticket: String,
+        override val openTime: String,
+    ) : LiteVipContentGrantWire {
+        init {
+            require(ticket.isNotBlank())
+            require(openTime.isNotBlank())
+        }
+    }
+}
+
+internal data class LiteVipChargedSourceLogical(
+    val albumAudioId: String,
+    val albumId: String?,
+    val fileHash: String,
+    val quality: AudioQuality,
+    val vipType: Int,
+    val ptype: Int = 0,
+    val module: String = "",
+    val grant: LiteVipContentGrantWire? = null,
+    val pageId: String? = null,
+    val parentPageIds: String? = null,
+) {
+    init {
+        require(POSITIVE_ID.matches(albumAudioId))
+        albumId?.let { require(POSITIVE_ID.matches(it)) }
+        require(FILE_HASH.matches(fileHash))
+        require(quality.isProviderRequestable)
+        require(vipType >= 0)
+        require(ptype >= 0)
+        require(module.none(Char::isISOControl))
+        require((pageId == null) == (parentPageIds == null))
+        pageId?.let { require(it.matches(Regex("[1-9][0-9]*"))) }
+        parentPageIds?.let { require(it.matches(Regex("[0-9]+(?:,[0-9]+)*"))) }
+        // Concept musicfees.a injects a separate implicit ticket for this page id. Stage A does
+        // not own that page-ticket authority, so callers must not silently enter that branch.
+        require(pageId != LITE_VIP_SPECIAL_PAGE_TICKET_ID)
+    }
+}
+
+internal fun liteVipChargedSourceRequest(
+    logical: LiteVipChargedSourceLogical,
+): AuthenticatedRequest = AuthenticatedRequest(
+    backend = KugouBackend.LITE,
+    purpose = LITE_VIP_CHARGED_SOURCE_PURPOSE,
+    endpoint = LITE_VIP_CHARGED_SOURCE_ENDPOINT,
+    method = "GET",
+    query = linkedMapOf<String, String>().apply {
+        put("album_audio_id", logical.albumAudioId)
+        logical.albumId?.let { put("album_id", it) }
+        put("hash", logical.fileHash.lowercase())
+        put("quality", requireNotNull(logical.quality.toKugouQuality()))
+        put("vip_type", logical.vipType.toString())
+        put("ptype", logical.ptype.toString())
+        put("module", logical.module)
+        logical.pageId?.let { put("page_id", it) }
+        logical.parentPageIds?.let { put("ppage_id", it) }
+        when (val grant = logical.grant) {
+            is LiteVipContentGrantWire.Auth -> {
+                put("grant_kind", "auth")
+                put("grant_auth", grant.auth)
+                put("grant_module_id", grant.moduleId.toString())
+                put("grant_open_time", grant.openTime)
+            }
+            is LiteVipContentGrantWire.Ticket -> {
+                put("grant_kind", "ticket")
+                put("grant_ticket", grant.ticket)
+                put("grant_open_time", grant.openTime)
+            }
+            null -> put("grant_kind", "none")
+        }
+    },
+)
+
+/**
+ * Closed Concept 5.2.9 authenticated wire owner for Stage A. Logical callers may supply only
+ * resource semantics; userid/token/MID/DFID, source key and final signatures are injected here.
+ */
+internal class KugouLiteVipWireFactory(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+) {
+    fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): Request {
+        require(request.backend == KugouBackend.LITE)
+        require(credential.protocolProfile == LITE_CREDENTIAL_PROFILE)
+        require(credential.accountIdentity.provider == AccountProvider.KUGOU)
+        val userId = credential.accountIdentity.nativeUserId.trim().also { require(POSITIVE_ID.matches(it)) }
+        val token = credential.token.requireLiteVipToken()
+        val dfid = device.dfid?.trim()?.takeIf { it.isNotEmpty() && it != "-" }
+            ?: throw IllegalArgumentException("Lite VIP wire requires a non-placeholder DFID.")
+        val mid = liteVipMid(device)
+        val now = clockSeconds().also { require(it in 1_000_000_000L..9_999_999_999L) }.toString()
+        return when (request.purpose) {
+            LITE_VIP_ENTITLEMENT_PURPOSE -> entitlement(request, userId, token, mid, dfid, device.uuid, now)
+            LITE_VIP_PRIVILEGE_PURPOSE -> privilege(request, userId, token)
+            LITE_VIP_IDENTITY_PURPOSE -> identity(request, userId, token, mid, dfid, device.uuid, now)
+            LITE_VIP_CHARGED_SOURCE_PURPOSE ->
+                chargedSource(request, userId, token, mid, dfid, device.uuid, now)
+            else -> throw IllegalArgumentException("Unsupported Lite VIP authenticated purpose.")
+        }
+    }
+
+    private fun entitlement(
+        request: AuthenticatedRequest,
+        userId: String,
+        token: String,
+        mid: String,
+        dfid: String,
+        uuid: String,
+        now: String,
+    ): Request {
+        require(request.endpoint == LITE_VIP_ENTITLEMENT_ENDPOINT && request.method == "GET")
+        require(request.query.isEmpty() && request.body == null && request.binaryBody == null)
+        val params = linkedMapOf(
+            "busi_type" to "concept",
+            "opt_product_types" to LITE_VIP_ENTITLEMENT_PRODUCTS,
+            "userid" to userId,
+            "token" to token,
+            "appid" to LITE_VIP_APP_ID,
+            "clientver" to LITE_VIP_CLIENT_VERSION,
+            "clienttime" to now,
+            "mid" to mid,
+            "uuid" to uuid,
+            "dfid" to dfid,
+        )
+        params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params)
+        val url = "https://kugouvip.kugou.com$LITE_VIP_ENTITLEMENT_ENDPOINT".toHttpUrl().newBuilder()
+            .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
+        return Request.Builder().url(url).get()
+            .header("Accept", "application/json")
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
+            .build()
+    }
+
+    private fun privilege(
+        request: AuthenticatedRequest,
+        userId: String,
+        token: String,
+    ): Request {
+        require(request.endpoint == LITE_VIP_PRIVILEGE_ENDPOINT && request.method == "POST")
+        require(request.binaryBody == null)
+        require(request.query.keys == setOf("vip_type"))
+        val vipType = request.query.getValue("vip_type").toInt().also { require(it >= 0) }
+        val semantic = JsonParser.parseString(requireNotNull(request.body)).asJsonObject
+        require(
+            semantic.keySet() == setOf(
+                "behavior", "relate", "qualities", "area_code", "need_userinfo", "need_hash_offset", "resource",
+            ),
+        )
+        val body = JsonObject().apply {
+            addProperty("appid", LITE_VIP_APP_ID.toLong())
+            addProperty("clientver", LITE_VIP_CLIENT_VERSION)
+            addProperty("userid", userId.toLong())
+            addProperty("token", token)
+            addProperty("vip", vipType)
+            semantic.entrySet().forEach { (name, value) -> add(name, value.deepCopy()) }
+        }.toString()
+        // Official mediastore protocl/f -> protocl/b serializes this table directly as JSON
+        // (despite the historical form-urlencoded content type); it does not add a y.d signature.
+        return Request.Builder()
+            .url("https://gateway.kugou.com$LITE_VIP_PRIVILEGE_ENDPOINT")
+            .post(body.toRequestBody("application/x-www-form-urlencoded; charset=UTF-8".toMediaType()))
+            .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            .header("Accept-Encoding", "gzip")
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(1_048_576L))
+            .build()
+    }
+
+    private fun identity(
+        request: AuthenticatedRequest,
+        userId: String,
+        token: String,
+        mid: String,
+        dfid: String,
+        uuid: String,
+        now: String,
+    ): Request {
+        require(request.endpoint == LITE_VIP_IDENTITY_ENDPOINT && request.method == "POST")
+        require(request.query.isEmpty() && request.binaryBody == null)
+        val logicalBody = requireNotNull(request.body)
+        val entityId = JsonParser.parseString(logicalBody).asJsonObject
+            .getAsJsonArray("data").single().asJsonObject.get("entity_id").asString
+        require(POSITIVE_ID.matches(entityId))
+        require(logicalBody == audioIdentityBody(entityId))
+        val params = linkedMapOf(
+            "appid" to LITE_VIP_APP_ID,
+            "clientver" to LITE_VIP_CLIENT_VERSION,
+            "clienttime" to now,
+            "mid" to mid,
+            "dfid" to dfid,
+            "uuid" to uuid,
+            "userid" to userId,
+            "token" to token,
+        )
+        params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params, logicalBody)
+        val url = "https://gateway.kugou.com$LITE_VIP_IDENTITY_ENDPOINT".toHttpUrl().newBuilder()
+            .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
+        return Request.Builder().url(url)
+            .post(logicalBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("x-router", "openapi.kugou.com")
+            .header("kg-tid", "238")
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
+            .build()
+    }
+
+    private fun chargedSource(
+        request: AuthenticatedRequest,
+        userId: String,
+        token: String,
+        mid: String,
+        dfid: String,
+        uuid: String,
+        now: String,
+    ): Request {
+        require(request.endpoint == LITE_VIP_CHARGED_SOURCE_ENDPOINT && request.method == "GET")
+        require(request.body == null && request.binaryBody == null)
+        val permitted = setOf(
+            "album_audio_id", "album_id", "hash", "quality", "vip_type", "ptype", "module",
+            "page_id", "ppage_id",
+            "grant_kind", "grant_auth", "grant_module_id", "grant_ticket", "grant_open_time",
+        )
+        require(request.query.keys.all(permitted::contains))
+        val albumAudioId = request.query.getValue("album_audio_id").also { require(POSITIVE_ID.matches(it)) }
+        val albumId = request.query["album_id"]?.also { require(POSITIVE_ID.matches(it)) }
+        val hash = request.query.getValue("hash").lowercase().also { require(FILE_HASH.matches(it)) }
+        val quality = request.query.getValue("quality").also { require(it in setOf("128", "320", "flac", "high")) }
+        val vipType = request.query.getValue("vip_type").toInt().also { require(it >= 0) }
+        val ptype = request.query.getValue("ptype").toInt().also { require(it >= 0) }
+        val module = request.query.getValue("module").also { require(it.none(Char::isISOControl)) }
+        val params = linkedMapOf(
+            "dfid" to dfid,
+            "mid" to mid,
+            // ParamGenerator.a overwrites the charged request with the current persisted UUID.
+            "uuid" to uuid,
+            "appid" to LITE_VIP_APP_ID,
+            "clientver" to LITE_VIP_CLIENT_VERSION,
+            "clienttime" to now,
+            "album_id" to (albumId ?: "0"),
+            "area_code" to "1",
+            "hash" to hash,
+            "ssa_flag" to "is_fromtrack",
+            "version" to LITE_VIP_SOURCE_VERSION,
+            "token" to token,
+            "vipType" to vipType.toString(),
+            "userid" to userId,
+            "ptype" to ptype.toString(),
+            "quality" to quality,
+            "album_audio_id" to albumAudioId,
+            "behavior" to "play",
+            "pid" to LITE_VIP_PID,
+            "cmd" to "26",
+            "pidversion" to LITE_VIP_PID_VERSION,
+            "IsFreePart" to "0",
+            "cdnBackup" to "1",
+            "module" to module,
+        )
+        request.query["page_id"]?.let { params["page_id"] = it }
+        request.query["ppage_id"]?.let { params["ppage_id"] = it }
+        when (request.query.getValue("grant_kind")) {
+            "none" -> require(
+                request.query.keys.none { it in setOf("grant_auth", "grant_module_id", "grant_ticket", "grant_open_time") },
+            )
+            "auth" -> {
+                require("grant_ticket" !in request.query)
+                params["auth"] = request.query.getValue("grant_auth").also { require(it.isNotBlank()) }
+                params["module_id"] = request.query.getValue("grant_module_id").toInt().toString()
+                params["open_time"] = request.query.getValue("grant_open_time").also { require(it.isNotBlank()) }
+            }
+            "ticket" -> {
+                require("grant_auth" !in request.query && "grant_module_id" !in request.query)
+                params["ticket"] = request.query.getValue("grant_ticket").also { require(it.isNotBlank()) }
+                params["open_time"] = request.query.getValue("grant_open_time").also { require(it.isNotBlank()) }
+            }
+            else -> throw IllegalArgumentException("Unsupported Lite VIP content grant kind.")
+        }
+        params["key"] = md5Hex(hash + LITE_VIP_KEY_SALT + LITE_VIP_APP_ID + mid + userId)
+        params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params)
+        val url = "https://gateway.kugou.com$LITE_VIP_CHARGED_SOURCE_ENDPOINT".toHttpUrl().newBuilder()
+            .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
+        return Request.Builder().url(url).get()
+            .header("x-router", LITE_VIP_ROUTER)
+            .header("User-Agent", LITE_VIP_USER_AGENT)
+            .header("dfid", dfid)
+            .header("clienttime", now)
+            .header("mid", mid)
+            .header("kg-rc", "1")
+            .header("kg-thash", LITE_VIP_KG_THASH)
+            .header("kg-rec", "1")
+            .header("kg-rf", LITE_VIP_KG_RF)
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
+            .build()
+    }
+}
+
+private fun String.requireLiteVipToken(): String = also {
+    require(isNotBlank() && none { char -> char == '"' || char == '\\' || char == '\r' || char == '\n' }) {
+        "Unsupported Lite VIP token shape."
+    }
+}
+
+private fun liteVipMid(device: InstallDeviceIdentity): String =
+    BigInteger(1, md5Bytes(md5Hex(device.providerSeed))).toString(10)
+
+private fun md5Hex(value: String): String =
+    md5Bytes(value).joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+private fun md5Bytes(value: String): ByteArray =
+    MessageDigest.getInstance("MD5").digest(value.toByteArray(StandardCharsets.UTF_8))

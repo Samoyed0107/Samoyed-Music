@@ -1,0 +1,108 @@
+package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.feature.account.auth.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class LiteVipProtocolTest {
+    private val account = AccountIdentity(AccountProvider.KUGOU, "42")
+    private val generation = SessionGeneration(7, KugouSessionNamespace.LITE)
+
+    @Test fun entitlementPreservesProductsAndRejectsDifferentAccount() {
+        val parsed = LiteVipEntitlementParser().parse(entitlementBody(), account, generation)
+            as LiteVipEntitlementParseResult.Success
+        val snapshot = parsed.entitlement
+        assertEquals(7, snapshot.providerVipType)
+        assertEquals(account, snapshot.accountIdentity)
+        assertEquals(generation, snapshot.sessionGeneration)
+        assertTrue(snapshot.hasActiveConceptVip)
+        assertEquals(listOf("dvip", "qvip"), snapshot.products.map { it.productType })
+        assertEquals(listOf(1, 0), snapshot.products.map { it.isVip })
+        assertEquals(listOf(1, 0), snapshot.products.map { it.isPaidVip })
+        assertEquals("2026-01-01", snapshot.products.first().vipBeginTime)
+        assertEquals("2027-01-01", snapshot.products.first().vipEndTime)
+        assertFalse(
+            snapshot.copy(
+                products = snapshot.products.map { it.copy(busiType = "other") },
+            ).hasActiveConceptVip,
+        )
+        assertEquals(
+            LiteVipEntitlementParseResult.InvalidResponse,
+            LiteVipEntitlementParser().parse(
+                entitlementBody(), AccountIdentity(AccountProvider.KUGOU, "43"), generation,
+            ),
+        )
+    }
+
+    @Test fun privilegePreservesProviderOrderRawAccessAndGrant() {
+        val parsed = LiteVipPrivilegeParser().parse(
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":0,"privilege":10,"fail_process":12,"pay_type":3,"album_audio_id":222,"tracker_info":{"auth":"a","module_id":9,"open_time":"170"}},{"quality":"flac","level":5,"hash":"$SQ","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222}]}]}""",
+        ) as LiteVipPrivilegeParseResult.Success
+        val evidence = parsed.evidence
+        assertEquals(listOf(AudioQuality.HiRes, AudioQuality.SuperQuality), evidence.orderedRelateGoods.map { it.quality })
+        assertEquals(listOf(HI, SQ), evidence.orderedRelateGoods.map { it.hash })
+        assertEquals(PlaybackAccess.VipRequired, evidence.orderedRelateGoods[0].playbackAccess)
+        assertEquals(PlaybackAccess.Free, evidence.orderedRelateGoods[1].playbackAccess)
+        assertTrue(evidence.orderedRelateGoods[0].grant is LiteVipContentGrantEvidence.Auth)
+        assertEquals("222", evidence.orderedRelateGoods[0].albumAudioId)
+    }
+
+    @Test fun unknownPrivilegeAndIncompleteGrantFailClosed() {
+        val parsed = LiteVipPrivilegeParser().parse(
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":8,"fail_process":0,"pay_type":0,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":1,"privilege":8,"fail_process":0,"pay_type":0,"tracker_info":{"auth":"half-only"}}]}]}""",
+        ) as LiteVipPrivilegeParseResult.Success
+        assertEquals(PlaybackAccess.Unresolved, parsed.evidence.top.playbackAccess)
+        assertEquals(PlaybackAccess.Unresolved, parsed.evidence.orderedRelateGoods.single().playbackAccess)
+        assertEquals(LiteVipContentGrantEvidence.Incomplete, parsed.evidence.orderedRelateGoods.single().grant)
+    }
+
+    @Test fun malformedOrderedChildAndAmbiguousGrantFailClosed() {
+        assertEquals(
+            LiteVipPrivilegeParseResult.InvalidResponse,
+            LiteVipPrivilegeParser().parse(
+                """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"relate_goods":[{"quality":"high","level":6,"hash":"not-a-hash","status":0,"privilege":10,"fail_process":12,"pay_type":3}]}]}""",
+            ),
+        )
+        val ambiguous = LiteVipPrivilegeParser().parse(
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":0,"privilege":10,"fail_process":12,"pay_type":3,"tracker_info":{"auth":"a","module_id":9,"ticket":"t","open_time":"170"}}]}]}""",
+        ) as LiteVipPrivilegeParseResult.Success
+        assertEquals(
+            LiteVipContentGrantEvidence.Incomplete,
+            ambiguous.evidence.orderedRelateGoods.single().grant,
+        )
+    }
+
+    @Test fun chargedParserPreservesHashStdHashHashOffsetAndProcess() {
+        val parsed = LiteChargedSourceParser().parse(
+            """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.flac"],"backup_url":["https://backup.kugou.com/b.flac"],"hash":"$HI","std_hash":"$STD","extName":"flac","timeLength":210,"bitRate":1000000,"fileSize":123456,"hash_offset":{"offset":1}}""",
+        ) as LiteChargedSourceParseResult.Success
+        assertEquals(HI, parsed.evidence.returnedHash)
+        assertEquals(STD, parsed.evidence.standardHash)
+        assertEquals(listOf("https://backup.kugou.com/b.flac"), parsed.evidence.backupUrls)
+        assertTrue(parsed.evidence.hasHashOffset)
+        val process = LiteChargedSourceParser().parse(
+            """{"status":2,"errcode":0,"error_code":0,"fail_process":["pkg","buy"],"url":[]}""",
+        ) as LiteChargedSourceParseResult.Success
+        assertEquals(listOf("pkg", "buy"), process.evidence.failProcess)
+    }
+
+    @Test fun chargedMediaUriPolicyIsHttpsKugouAndAudioContainerOnly() {
+        assertTrue("https://fsandroid.kugou.com/a.mp3".isSafeLiteVipChargedMediaUri())
+        assertTrue("https://fsandroid.kugou.com/a.flac?token=opaque".isSafeLiteVipChargedMediaUri())
+        assertFalse("http://fsandroid.kugou.com/a.flac".isSafeLiteVipChargedMediaUri())
+        assertFalse("https://evil.example/a.flac".isSafeLiteVipChargedMediaUri())
+        assertFalse("https://user@fsandroid.kugou.com/a.flac".isSafeLiteVipChargedMediaUri())
+        assertFalse("https://fsandroid.kugou.com/a.exe".isSafeLiteVipChargedMediaUri())
+    }
+
+    private fun entitlementBody() =
+        """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"dvip","is_vip":1,"is_paid_vip":1,"purchased_type":2,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"2027-01-01","paid_vip_expire_time":"2027-01-01","y_type":7},{"busi_type":"concept","product_type":"qvip","is_vip":0,"is_paid_vip":0,"purchased_type":0,"userid":42,"vip_begin_time":"","vip_end_time":"","y_type":0}]}}"""
+
+    private companion object {
+        const val STD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        const val SQ = "cccccccccccccccccccccccccccccccc"
+        const val HI = "dddddddddddddddddddddddddddddddd"
+    }
+}
