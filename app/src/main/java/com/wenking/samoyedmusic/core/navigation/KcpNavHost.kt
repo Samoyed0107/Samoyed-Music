@@ -48,7 +48,9 @@ import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityAvailable
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
@@ -213,6 +215,26 @@ internal class LocalMediaPermissionRefreshState(
     fun isGranted(): Boolean = permissionQuery()
 }
 
+internal fun currentProfileState(
+    profileState: ProfileState,
+    accountIdentity: AccountIdentity?,
+    sessionGeneration: SessionGeneration?,
+): ProfileState {
+    if (accountIdentity == null || sessionGeneration == null) return ProfileState.LoggedOut
+    return when (profileState) {
+        is ProfileState.Content -> profileState.takeIf {
+            it.snapshot.accountIdentity == accountIdentity && it.sessionGeneration == sessionGeneration
+        } ?: ProfileState.LoggedOut
+        is ProfileState.Loading -> profileState.takeIf {
+            it.accountIdentity == accountIdentity && it.sessionGeneration == sessionGeneration
+        } ?: ProfileState.LoggedOut
+        is ProfileState.Error -> profileState.takeIf {
+            it.accountIdentity == accountIdentity && it.sessionGeneration == sessionGeneration
+        } ?: ProfileState.LoggedOut
+        ProfileState.LoggedOut -> ProfileState.LoggedOut
+    }
+}
+
 @Composable
 fun KcpNavHost(
     navController: NavHostController,
@@ -319,18 +341,11 @@ fun KcpNavHost(
     val privateAccountSessionState =
         if (standardPrivateAuthoritySelected) accountSessionState else AccountSessionState.LoggedOut
     val selectedAuthContext = (authState as? ProductionAuthState.LoggedIn)?.context
-    val privateProfileState = when (profileState) {
-        is ProfileState.Content -> profileState.takeIf {
-            selectedAuthContext != null && it.sessionGeneration == selectedAuthContext.sessionGeneration
-        } ?: ProfileState.LoggedOut
-        is ProfileState.Loading -> profileState.takeIf {
-            selectedAuthContext != null && it.sessionGeneration == selectedAuthContext.sessionGeneration
-        } ?: ProfileState.LoggedOut
-        is ProfileState.Error -> profileState.takeIf {
-            selectedAuthContext != null && it.sessionGeneration == selectedAuthContext.sessionGeneration
-        } ?: ProfileState.LoggedOut
-        ProfileState.LoggedOut -> ProfileState.LoggedOut
-    }
+    val privateProfileState = currentProfileState(
+        profileState = profileState,
+        accountIdentity = selectedAuthContext?.accountIdentity,
+        sessionGeneration = selectedAuthContext?.sessionGeneration,
+    )
     val privateListeningRankState = if (standardPrivateAuthoritySelected) listeningRankState else ListeningRankState.LoginRequired
     val privateCloudReadState = if (standardPrivateAuthoritySelected) cloudReadState else CloudReadState.LoginRequired
     val privateCloudWriteState = if (standardPrivateAuthoritySelected) cloudWriteState else CloudWriteState.Idle

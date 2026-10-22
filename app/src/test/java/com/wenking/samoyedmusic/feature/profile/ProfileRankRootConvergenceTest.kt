@@ -3,8 +3,10 @@ package com.wenking.samoyedmusic.feature.profile
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.navigation.currentProfileState
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod
@@ -12,6 +14,7 @@ import com.wenking.samoyedmusic.feature.account.rank.ListeningRankSnapshot
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
 import com.wenking.samoyedmusic.feature.listeningrank.accountPlayTotalFor
 import com.wenking.samoyedmusic.feature.listeningrank.entriesFor
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileFailure
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 import java.io.File
@@ -99,6 +102,65 @@ class ProfileRankRootConvergenceTest {
         assertFalse(profile.contains("entry.listenCount"))
         assertTrue(app.contains("ProfileStateOwner.productionFactory"))
         assertTrue(app.contains("ListeningRankStateOwner("))
+    }
+
+    @Test
+    fun productionRootPassesLiteCapableProfileStateWithoutWideningOtherPrivateAuthorities() {
+        val app = source("SamoyedMusicApp.kt")
+        val nav = source("core/navigation/KcpNavHost.kt")
+
+        assertTrue(app.contains("profileState = profileStateOwner.state"))
+        assertFalse(app.contains("profileState = if (selectedBackend == KugouBackend.STANDARD)"))
+        assertTrue(
+            app.contains(
+                "listeningRankState = if (selectedBackend == KugouBackend.STANDARD) listeningRankStateOwner.state",
+            ),
+        )
+        assertTrue(
+            app.contains(
+                "cloudReadState = if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.state",
+            ),
+        )
+        assertTrue(nav.contains("val privateProfileState = currentProfileState("))
+        assertTrue(
+            nav.contains(
+                "sessionGeneration = selectedAuthContext?.sessionGeneration",
+            ),
+        )
+    }
+
+    @Test
+    fun currentProfileState_acceptsCurrentLiteStates_andRejectsLoggedOutStaleOrCrossNamespaceState() {
+        val liteGeneration = SessionGeneration(7, KugouSessionNamespace.LITE)
+        val standardSameNumberGeneration = SessionGeneration(7, KugouSessionNamespace.STANDARD)
+        val nextLiteGeneration = SessionGeneration(8, KugouSessionNamespace.LITE)
+        val snapshot = ProfileProviderSnapshot(
+            accountIdentity = account,
+            nickname = "Lite Nickname",
+            avatarUrl = "https://img.example/lite.jpg",
+        )
+        val content = ProfileState.Content(snapshot, liteGeneration)
+        val loading = ProfileState.Loading(account, liteGeneration)
+        val error = ProfileState.Error(account, ProfileFailure.Network, liteGeneration)
+
+        assertEquals(content, currentProfileState(content, account, liteGeneration))
+        assertEquals(loading, currentProfileState(loading, account, liteGeneration))
+        assertEquals(error, currentProfileState(error, account, liteGeneration))
+
+        assertEquals(ProfileState.LoggedOut, currentProfileState(content, null, null))
+        assertEquals(ProfileState.LoggedOut, currentProfileState(content, account, nextLiteGeneration))
+        assertEquals(
+            ProfileState.LoggedOut,
+            currentProfileState(
+                ProfileState.Content(snapshot, standardSameNumberGeneration),
+                account,
+                liteGeneration,
+            ),
+        )
+        assertEquals(
+            ProfileState.LoggedOut,
+            currentProfileState(content, AccountIdentity(AccountProvider.KUGOU, "99"), liteGeneration),
+        )
     }
 
     private fun source(relative: String): String = File("src/main/java/com/wenking/samoyedmusic/$relative").readText()

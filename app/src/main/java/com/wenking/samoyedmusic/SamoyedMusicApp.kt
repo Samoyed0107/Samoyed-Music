@@ -984,7 +984,7 @@ fun SamoyedMusicApp(
                             accountWriteStateOwner.unfavoriteSong(current, song)
                         }
                     },
-                    profileState = if (selectedBackend == KugouBackend.STANDARD) profileStateOwner.state else com.wenking.samoyedmusic.feature.profile.provider.ProfileState.LoggedOut,
+                    profileState = profileStateOwner.state,
                     listeningRankState = if (selectedBackend == KugouBackend.STANDARD) listeningRankStateOwner.state else com.wenking.samoyedmusic.feature.account.rank.ListeningRankState.LoginRequired,
                     onListeningRankLoad = { period ->
                         if (selectedBackend == KugouBackend.STANDARD) listeningRankStateOwner.load(period)
