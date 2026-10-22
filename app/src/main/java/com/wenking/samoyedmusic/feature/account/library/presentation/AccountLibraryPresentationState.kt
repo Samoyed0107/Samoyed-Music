@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembershipState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
 
@@ -79,6 +80,7 @@ sealed interface AccountLibraryPresentationState {
                 if (source.providerListId == favoriteSource?.providerListId) continue
                 val presentation = AccountPlaylistPresentation.from(snapshot.accountIdentity, source)
                 byId[source.providerListId] = presentation
+                if (source.systemKind == AccountPlaylistSystemKind.DefaultCollection) continue
                 when (source.relationship) {
                     AccountPlaylistRelationship.Owned -> owned += presentation
                     AccountPlaylistRelationship.Saved -> saved += presentation

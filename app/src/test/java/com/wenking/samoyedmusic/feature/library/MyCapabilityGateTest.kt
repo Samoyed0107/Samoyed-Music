@@ -174,16 +174,20 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun liteLoggedIn_admitsProfileOnly_andKeepsOtherPrivateCapabilitiesClosed() {
+    fun liteLoggedIn_admitsProfileAndCollectionReads_only() {
         val state = loggedInState(KugouSessionNamespace.LITE, "lite-user")
 
-        assertSame(
-            MyCapabilityAccess.Available,
-            resolveMyCapability(KugouBackend.LITE, state, MyCapability.Profile),
-        )
         listOf(
+            MyCapability.Profile,
             MyCapability.Favorites,
             MyCapability.SyncedPlaylists,
+        ).forEach { capability ->
+            assertSame(
+                MyCapabilityAccess.Available,
+                resolveMyCapability(KugouBackend.LITE, state, capability),
+            )
+        }
+        listOf(
             MyCapability.ListeningRank,
             MyCapability.PrivateMusicCloud,
         ).forEach { capability ->
@@ -224,7 +228,7 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun liteLoggedOut_requestsLiteSelectedLogin_butAuthenticatedUnsupportedNeverRequestsRelogin() {
+    fun liteLoggedOut_requestsLiteSelectedLogin_andValidatedCollectionReadDoesNotRelogin() {
         val loggedOut = resolveMyCapability(
             KugouBackend.LITE,
             ProductionAuthState.LoggedOut,
@@ -241,7 +245,7 @@ class MyCapabilityGateTest {
             loggedInState(KugouSessionNamespace.LITE, "lite-user"),
             MyCapability.Favorites,
         )
-        assertSame(MyCapabilityAccess.NotSupported, loggedIn)
+        assertSame(MyCapabilityAccess.Available, loggedIn)
         assertEquals(null, loggedIn.loginRequestOrNull())
     }
 
@@ -311,9 +315,10 @@ class MyCapabilityGateTest {
             resolveMyCapability(KugouBackend.STANDARD, standard, MyCapability.Favorites),
         )
         assertSame(
-            MyCapabilityAccess.NotSupported,
+            MyCapabilityAccess.Available,
             resolveMyCapability(KugouBackend.LITE, lite, MyCapability.Favorites),
         )
+        assertFalse(standard.context.sessionGeneration == lite.context.sessionGeneration)
     }
 
     private fun loggedInState(

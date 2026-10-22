@@ -122,7 +122,14 @@ fun resolveMyCapability(
             is ProductionAuthState.LoggedIn -> {
                 if (
                     selectedBackend == KugouBackend.STANDARD ||
-                    (selectedBackend == KugouBackend.LITE && capability == MyCapability.Profile)
+                    (
+                        selectedBackend == KugouBackend.LITE &&
+                            capability in setOf(
+                                MyCapability.Profile,
+                                MyCapability.Favorites,
+                                MyCapability.SyncedPlaylists,
+                            )
+                        )
                 ) {
                     MyCapabilityAccess.Available
                 } else {

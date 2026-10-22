@@ -11,9 +11,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountMembershipDiagnostic
 import com.wenking.samoyedmusic.feature.account.library.AccountMembershipDiagnosticContext
@@ -50,17 +52,23 @@ internal class KugouAccountReadRepository(
     }
 
     override suspend fun readPlaylists(context: AuthenticatedRequestContext): AccountReadResult<AccountLibrarySnapshot> {
+        val backend = context.collectionBackend()
         val playlists = mutableListOf<AccountPlaylistMembership>()
         val fingerprints = mutableSetOf<String>()
+        val seenProviderListIds = mutableSetOf<String>()
         var expectedTotalVersion: Long? = null
         var rawRows = 0L
         var providerTotal = Long.MAX_VALUE
 
         for (page in 1..maxPages) {
-            val response = execute(context, requestFactory.playlists(page, pageSize))
+            val response = execute(context, requestFactory.playlists(page, pageSize, backend))
             val parsed = when (response) {
                 is AccountReadResult.Failure -> return response
-                is AccountReadResult.Success -> parsePlaylistPage(response.value)
+                is AccountReadResult.Success -> parsePlaylistPage(
+                    response = response.value,
+                    context = context,
+                    lite = backend == KugouBackend.LITE,
+                )
             }
             val pageValue = when (parsed) {
                 is AccountReadResult.Failure -> return parsed
@@ -76,7 +84,10 @@ internal class KugouAccountReadRepository(
             }
             if (pageValue.rawRowCount > 0 && !fingerprints.add(pageValue.fingerprint)) return invalid()
 
-            playlists += pageValue.playlists
+            pageValue.playlists.forEach { playlist ->
+                if (!seenProviderListIds.add(playlist.providerListId)) return invalid()
+                playlists += playlist
+            }
             rawRows += pageValue.rawRowCount
             if (rawRows > providerTotal) return invalid()
             if (rawRows < providerTotal && pageValue.rawRowCount < pageSize) return invalid()
@@ -114,6 +125,7 @@ internal class KugouAccountReadRepository(
         providerType: Int,
         diagnosticContext: AccountMembershipDiagnosticContext,
     ): AccountReadResult<AccountPlaylistTrackSnapshot> {
+        val backend = context.collectionBackend()
         if (standardV5MembershipListIdOrNull(providerListId) == null || providerType !in 0..1) {
             return MembershipDiagnosticRecorder(
                 context = diagnosticContext,
@@ -145,12 +157,23 @@ internal class KugouAccountReadRepository(
             lastRecorder = recorder
             val response = execute(
                 context,
-                requestFactory.membership(providerListId, page, membershipPageSize, snap, providerType),
+                requestFactory.membership(
+                    providerListId = providerListId,
+                    page = page,
+                    pageSize = membershipPageSize,
+                    snap = snap.takeIf { backend == KugouBackend.STANDARD },
+                    providerType = providerType,
+                    backend = backend,
+                ),
                 recorder,
             )
             val parsed = when (response) {
                 is AccountReadResult.Failure -> return response
-                is AccountReadResult.Success -> parseMembershipPage(response.value, recorder)
+                is AccountReadResult.Success -> if (backend == KugouBackend.LITE) {
+                    parseLiteMembershipPage(response.value, recorder)
+                } else {
+                    parseMembershipPage(response.value, recorder)
+                }
             }
             val pageValue = when (parsed) {
                 is AccountReadResult.Failure -> return parsed
@@ -209,7 +232,7 @@ internal class KugouAccountReadRepository(
                 }
             }
             rawRows += pageValue.rawRowCount
-            snap = pageValue.snap
+            snap = pageValue.snap.takeIf { backend == KugouBackend.STANDARD }
             recorder.update {
                 it.copy(
                     accumulatedRawRowCount = rawRows,
@@ -218,10 +241,14 @@ internal class KugouAccountReadRepository(
             }
             val total = providerTotal ?: pageValue.providerTotalCount
             if (rawRows > total) return recorder.invalid(AccountMembershipFailReason.ACCUMULATED_ROWS_EXCEED_COUNT)
-            if (rawRows < total && pageValue.snap.isNullOrBlank()) return recorder.invalid(AccountMembershipFailReason.SNAP_MISSING_BEFORE_COMPLETE)
+            if (
+                backend == KugouBackend.STANDARD &&
+                rawRows < total &&
+                pageValue.snap.isNullOrBlank()
+            ) return recorder.invalid(AccountMembershipFailReason.SNAP_MISSING_BEFORE_COMPLETE)
             if (rawRows < total && pageValue.rawRowCount < membershipPageSize) return recorder.invalid(AccountMembershipFailReason.SHORT_PAGE_BEFORE_COMPLETE)
             if (rawRows == total) {
-                val ordered = orderMembership(presentations)
+                val ordered = if (backend == KugouBackend.LITE) presentations.toList() else orderMembership(presentations)
                 recorder.emit()
                 return AccountReadResult.Success(
                     AccountPlaylistTrackSnapshot(
@@ -281,10 +308,18 @@ internal class KugouAccountReadRepository(
         AccountReadResult.Failure(AccountReadFailure.Transport)
     }
 
-    private fun parsePlaylistPage(response: AuthenticatedResponse): AccountReadResult<PlaylistPageEvidence> {
-        val data = when (val envelope = parseEnvelope(response.body)) {
+    private fun parsePlaylistPage(
+        response: AuthenticatedResponse,
+        context: AuthenticatedRequestContext,
+        lite: Boolean,
+    ): AccountReadResult<PlaylistPageEvidence> {
+        val data = when (val envelope = if (lite) parseLiteEnvelope(response.body) else parseEnvelope(response.body)) {
             is AccountReadResult.Failure -> return envelope
             is AccountReadResult.Success -> envelope.value
+        }
+        if (lite) {
+            val providerUserId = data.firstString("userid", "user_id") ?: return invalid()
+            if (!providerIdentityMatches(context.accountIdentity.nativeUserId, providerUserId)) return invalid()
         }
         val totalVersion = data.longOrNull("total_ver")?.takeIf { it >= 0L } ?: return invalid()
         val listCount = data.intOrNull("list_count")?.takeIf { it >= 0 } ?: return invalid()
@@ -309,7 +344,7 @@ internal class KugouAccountReadRepository(
         val mapped = ArrayList<AccountPlaylistMembership>(rows.size)
         for (element in rows) {
             val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return invalid()
-            mapped += mapPlaylist(row) ?: return invalid()
+            mapped += mapPlaylist(row, liteCompatibilityFallback = lite) ?: return invalid()
         }
         return AccountReadResult.Success(
             PlaylistPageEvidence(
@@ -403,6 +438,174 @@ internal class KugouAccountReadRepository(
                 rows = rows,
                 listName = null,
             ),
+        )
+    }
+
+    private fun parseLiteMembershipPage(
+        response: AuthenticatedResponse,
+        recorder: MembershipDiagnosticRecorder,
+    ): AccountReadResult<MembershipPageEvidence> {
+        val root = try {
+            JsonParser.parseString(response.body).takeIf(JsonElement::isJsonObject)?.asJsonObject
+        } catch (_: RuntimeException) {
+            null
+        }
+        if (root == null) {
+            recorder.update { it.copy(wireDecodeSuccess = false) }
+            return recorder.invalid(AccountMembershipFailReason.WIRE_DECODE_FAILED)
+        }
+        val status = root.intOrNull("status")
+        val errorCode = root.intOrNull("error_code")
+        val data = root.get("data")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+        recorder.update {
+            it.copy(
+                wireDecodeSuccess = true,
+                status = status?.toLong(),
+                errorCode = errorCode?.toLong(),
+                dataPresent = data != null,
+            )
+        }
+        if (status != 1) {
+            recorder.emit(AccountMembershipFailReason.WIRE_STATUS_REJECTED)
+            return AccountReadResult.Failure(
+                mapProviderFailure(
+                    errorCode,
+                    root.firstString("error_msg", "errmsg", "message", "msg"),
+                    root,
+                ),
+            )
+        }
+        if (errorCode != null && errorCode != 0) {
+            recorder.emit(AccountMembershipFailReason.WIRE_ERROR_CODE_REJECTED)
+            return AccountReadResult.Failure(
+                mapProviderFailure(
+                    errorCode,
+                    root.firstString("error_msg", "errmsg", "message", "msg"),
+                    root,
+                ),
+            )
+        }
+        val payload = data ?: return recorder.invalid(AccountMembershipFailReason.WIRE_DATA_MISSING)
+        val count = payload.intOrNull("count")?.takeIf { it >= 0 }
+            ?: return recorder.invalid(AccountMembershipFailReason.COUNT_MISSING_OR_NEGATIVE)
+        val providerUserId = payload.firstString("userid", "user_id")
+            ?.takeIf { it.toLongOrNull()?.let { id -> id > 0L } == true }
+            ?: return recorder.invalid(AccountMembershipFailReason.USERID_MISSING_OR_NONPOSITIVE)
+        val providerListId = payload.firstString("listid", "list_id")
+            ?.takeIf { it.toIntOrNull()?.let { id -> id > 0 } == true }
+            ?: return recorder.invalid(AccountMembershipFailReason.LISTID_MISSING_OR_NONPOSITIVE)
+        val listVersion = payload.intOrNull("list_ver")?.takeIf { it >= 0 }
+            ?: return recorder.invalid(AccountMembershipFailReason.LIST_VERSION_CHANGED)
+        val infoElement = payload.get("info")
+        val info = when {
+            infoElement == null || infoElement.isJsonNull -> {
+                if (count == 0) emptyList() else return recorder.invalid(AccountMembershipFailReason.WIRE_DATA_MISSING)
+            }
+            infoElement.isJsonArray -> infoElement.asJsonArray.toList()
+            else -> return recorder.invalid(AccountMembershipFailReason.WIRE_DECODE_FAILED)
+        }
+        recorder.update {
+            it.copy(
+                useridPresent = true,
+                listidPresent = true,
+                countPresent = true,
+                pagePresent = false,
+                pagesizePresent = false,
+                listVersionPresent = true,
+                snapPresent = false,
+                count = count,
+                rowCount = info.size,
+                rowsWithFileId = info.count { item ->
+                    item.takeIf(JsonElement::isJsonObject)?.asJsonObject?.intOrNull("fileid")?.let { id -> id > 0 } == true
+                },
+                rowsWithMixSongId = info.count { item ->
+                    item.takeIf(JsonElement::isJsonObject)?.asJsonObject?.longOrNull("mixsongid")?.let { id -> id > 0L } == true
+                },
+                rowsWithEmbeddedSong = info.count { item ->
+                    item.takeIf(JsonElement::isJsonObject)?.asJsonObject?.firstString("songname", "name") != null
+                },
+                rowsWithResourceHash = info.count { item ->
+                    item.takeIf(JsonElement::isJsonObject)?.asJsonObject?.litePlaybackHash() != null
+                },
+            )
+        }
+        val rows = ArrayList<MembershipRowEvidence>(info.size)
+        info.forEachIndexed { index, element ->
+            val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return recorder.invalid(AccountMembershipFailReason.WIRE_DECODE_FAILED)
+            val mixSongId = row.longOrNull("mixsongid")?.takeIf { it > 0L }?.toString()
+            rows += MembershipRowEvidence(
+                mixSongId = mixSongId,
+                fileId = row.intOrNull("fileid")?.takeIf { it > 0 }?.toString(),
+                providerFsort = row.doubleOrNull("sort"),
+                collectTime = row.liteCollectTimeOrNull(),
+                pagePosition = index,
+                song = mixSongId?.let { mapLiteMembershipSong(row, it) },
+                providerWriteMetadata = null,
+            )
+        }
+        return AccountReadResult.Success(
+            MembershipPageEvidence(
+                providerTotalCount = count,
+                providerUserId = providerUserId,
+                providerListId = providerListId,
+                listVersion = listVersion,
+                page = null,
+                pageSize = null,
+                snap = null,
+                rawRowCount = rows.size,
+                rows = rows,
+                listName = null,
+            ),
+        )
+    }
+
+    private fun mapLiteMembershipSong(row: JsonObject, mixSongId: String): Song? {
+        val rawTitle = row.firstString("songname", "name") ?: return null
+        val singerRows = row.get("singerinfo")
+            ?.takeIf(JsonElement::isJsonArray)
+            ?.asJsonArray
+            ?.mapNotNull { it.takeIf(JsonElement::isJsonObject)?.asJsonObject }
+            .orEmpty()
+        val singerNames = singerRows.mapNotNull { singer ->
+            singer.firstString("name", "singername", "singer_name")
+        }
+        val artist = row.firstString("singername", "singer_name")
+            ?: singerNames.takeIf(List<String>::isNotEmpty)?.joinToString("、")
+            ?: ""
+        val title = normalizeMembershipSongTitle(rawTitle, artist)
+        val artistRef = singerRows.singleOrNull()?.let { singer ->
+            val nativeId = singer.firstString("id", "singerid", "singer_id") ?: return@let null
+            val name = singer.firstString("name", "singername", "singer_name") ?: return@let null
+            ArtistRef(
+                id = RemoteCatalogRef(
+                    provider = RemoteCatalogProvider.Kugou,
+                    entityKind = RemoteCatalogEntityKind.Artist,
+                    nativeId = nativeId,
+                ).canonicalId(),
+                name = name,
+            )
+        }
+        val album = row.objectOrNull("albuminfo")?.firstString("name", "album_name")
+        val durationMs = row.longOrNull("timelen")?.takeIf { it >= 0L }
+        return Song(
+            id = RemoteCatalogRef(
+                RemoteCatalogProvider.Kugou,
+                RemoteCatalogEntityKind.Song,
+                mixSongId,
+            ).canonicalId(),
+            hash = row.litePlaybackHash(),
+            title = title,
+            artist = artist,
+            album = album,
+            artworkUrl = normalizeKugouPlaylistArtwork(row.stringOrNull("cover")),
+            durationMs = durationMs,
+            quality = AudioQuality.Standard,
+            playbackAccess = PlaybackAccess.Unresolved,
+            artistRef = artistRef,
+            providerAlbumAudioId = null,
+            providerAudioId = null,
+            providerAlbumId = row.stringOrNull("album_id")?.takeUnless { it == "0" },
         )
     }
 
@@ -515,6 +718,22 @@ internal class KugouAccountReadRepository(
         return AccountReadResult.Success(data)
     }
 
+    private fun parseLiteEnvelope(body: String): AccountReadResult<JsonObject> {
+        val root = try {
+            JsonParser.parseString(body).takeIf(JsonElement::isJsonObject)?.asJsonObject
+        } catch (_: RuntimeException) {
+            null
+        } ?: return invalid()
+        val status = root.intOrNull("status") ?: return invalid()
+        val errorCode = root.intOrNull("error_code")
+        val message = root.firstString("error_msg", "errmsg", "message", "msg")
+        if (status != 1 || (errorCode != null && errorCode != 0)) {
+            return AccountReadResult.Failure(mapProviderFailure(errorCode, message, root))
+        }
+        val data = root.get("data")?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return invalid()
+        return AccountReadResult.Success(data)
+    }
+
     private fun mapProviderFailure(code: Int?, message: String?, root: JsonObject): AccountReadFailure = when (code) {
         20017 -> AccountReadFailure.SessionExpired
         20028 -> root.firstString("ssaCode", "ssa_code")
@@ -523,7 +742,10 @@ internal class KugouAccountReadRepository(
         else -> AccountReadFailure.ProviderFailure(code, message)
     }
 
-    private fun mapPlaylist(row: JsonObject): AccountPlaylistMembership? {
+    private fun mapPlaylist(
+        row: JsonObject,
+        liteCompatibilityFallback: Boolean = false,
+    ): AccountPlaylistMembership? {
         val providerListId = row.firstString("listid", "list_id") ?: return null
         val title = row.stringOrNull("name") ?: return null
         val count = row.intOrNull("count")?.also { if (it < 0) return null }
@@ -541,6 +763,13 @@ internal class KugouAccountReadRepository(
         val systemKind = when (providerDefaultFlag) {
             1 -> AccountPlaylistSystemKind.DefaultCollection
             2 -> AccountPlaylistSystemKind.Favorites
+            null -> when {
+                liteCompatibilityFallback && providerType == 0 && title == "我喜欢" ->
+                    AccountPlaylistSystemKind.Favorites
+                liteCompatibilityFallback && providerType == 0 && title == "默认收藏" ->
+                    AccountPlaylistSystemKind.DefaultCollection
+                else -> AccountPlaylistSystemKind.Regular
+            }
             else -> AccountPlaylistSystemKind.Regular
         }
         val creator = AccountPlaylistCreatorIdentity(
@@ -733,6 +962,34 @@ private fun extractTags(element: JsonElement?): List<String> {
         element.isJsonObject -> element.asJsonObject.firstString("name", "title", "tag")?.let(::listOf).orEmpty()
         else -> emptyList()
     }.distinct()
+}
+
+private fun AuthenticatedRequestContext.collectionBackend(): KugouBackend = when (sessionNamespace) {
+    KugouSessionNamespace.STANDARD -> KugouBackend.STANDARD
+    KugouSessionNamespace.LITE -> KugouBackend.LITE
+    else -> error("Unsupported KuGou account collection session namespace.")
+}
+
+private fun JsonObject.litePlaybackHash(): String? {
+    val related128 = get("relate_goods")
+        ?.takeIf(JsonElement::isJsonArray)
+        ?.asJsonArray
+        ?.asSequence()
+        ?.mapNotNull { it.takeIf(JsonElement::isJsonObject)?.asJsonObject }
+        ?.firstNotNullOfOrNull { related ->
+            if (related.intOrNull("level") == 2) related.stringOrNull("hash")?.validKugouHashOrNull() else null
+        }
+    return related128 ?: stringOrNull("hash")?.validKugouHashOrNull()
+}
+
+private fun String.validKugouHashOrNull(): String? =
+    trim().takeIf { it.matches(Regex("(?i)[0-9a-f]{32}")) }?.lowercase()
+
+private fun JsonObject.liteCollectTimeOrNull(): Long? {
+    val raw = stringOrNull("collecttime") ?: stringOrNull("collect_time") ?: return null
+    if (!raw.all(Char::isDigit)) return raw.toLongOrNull()
+    val normalized = if (raw.length in 1..12) raw.padEnd(13, '0') else raw
+    return normalized.toLongOrNull()
 }
 
 private fun <T> invalid(): AccountReadResult<T> = AccountReadResult.Failure(AccountReadFailure.InvalidResponse)

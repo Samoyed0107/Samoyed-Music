@@ -11,14 +11,18 @@ internal val ACCOUNT_READ_PURPOSE = AuthenticatedRequestPurpose("account-read")
 internal class KugouAccountReadRequestFactory(
     private val gson: Gson = Gson(),
 ) {
-    fun playlists(page: Int, pageSize: Int): AuthenticatedRequest {
+    fun playlists(
+        page: Int,
+        pageSize: Int,
+        backend: KugouBackend = KugouBackend.STANDARD,
+    ): AuthenticatedRequest {
         requireRootPage(page, pageSize)
         return AuthenticatedRequest(
-            backend = KugouBackend.STANDARD,
+            backend = backend,
             purpose = ACCOUNT_READ_PURPOSE,
             endpoint = "/cloudlist.service/v8/get_all_list",
             method = "POST",
-            query = mapOf("plat" to "1"),
+            query = if (backend == KugouBackend.STANDARD) mapOf("plat" to "1") else emptyMap(),
             body = gson.toJson(
                 JsonObject().apply {
                     addProperty("total_ver", 0)
@@ -36,15 +40,21 @@ internal class KugouAccountReadRequestFactory(
         pageSize: Int,
         snap: String? = null,
         providerType: Int,
+        backend: KugouBackend = KugouBackend.STANDARD,
     ): AuthenticatedRequest {
         val wireListId = requireNotNull(standardV5MembershipListIdOrNull(providerListId)) {
-            "ACCOUNT-R V5 membership list identity must be a positive Int."
+            "ACCOUNT-R membership list identity must be a positive Int."
         }
         requireMembershipPage(page, pageSize)
+        require(providerType in 0..1) { "ACCOUNT-R membership type must be Owned(0) or Saved(1)." }
         return AuthenticatedRequest(
-            backend = KugouBackend.STANDARD,
+            backend = backend,
             purpose = ACCOUNT_READ_PURPOSE,
-            endpoint = "/cloudlist.service/v5/get_list_all_file",
+            endpoint = if (backend == KugouBackend.LITE) {
+                "/cloudlist.service/v3/get_list_all_file"
+            } else {
+                "/cloudlist.service/v5/get_list_all_file"
+            },
             method = "POST",
             query = emptyMap(),
             body = gson.toJson(
@@ -54,7 +64,13 @@ internal class KugouAccountReadRequestFactory(
                     addProperty("page", page)
                     addProperty("pagesize", pageSize)
                     addProperty("area_code", "1")
-                    snap?.let { addProperty("snap", it) }
+                    if (backend == KugouBackend.LITE) {
+                        addProperty("allplatform", 1)
+                        addProperty("show_cover", 1)
+                        addProperty("split_name", 1)
+                    } else {
+                        snap?.let { addProperty("snap", it) }
+                    }
                 },
             ),
         )

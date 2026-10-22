@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
@@ -643,6 +644,161 @@ class KugouAccountReadRepositoryTest {
         assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), skippedMembershipOffset)
     }
 
+    @Test
+    fun liteRoot_classifiesFavoritesDefaultOwnedSaved_andUsesCompleteV8Snapshot() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                AuthenticatedResponse(
+                    200,
+                    litePlaylistEnvelope(
+                        totalVersion = 9,
+                        listCount = 3,
+                        rows = listOf(
+                            litePlaylistRow("101", 0, null, "我喜欢", 8),
+                            litePlaylistRow("102", 0, 1, "默认收藏", 0),
+                        ),
+                    ),
+                ),
+                AuthenticatedResponse(
+                    200,
+                    litePlaylistEnvelope(
+                        totalVersion = 9,
+                        listCount = 3,
+                        rows = listOf(litePlaylistRow("103", 1, null, "我喜欢", 6)),
+                    ),
+                ),
+            ),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val result = KugouAccountReadRepository(pageSize = 2, maxPages = 3)
+            .readPlaylists(liteContext(responses, requests)) as AccountReadResult.Success
+
+        assertEquals(listOf(1, 2), requests.map(::requestPage))
+        assertTrue(requests.all { it.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE })
+        assertTrue(requests.all { it.endpoint == "/cloudlist.service/v8/get_all_list" })
+        assertTrue(requests.all { it.query.isEmpty() })
+        assertEquals("101", requireNotNull(result.value.favorites).providerListId)
+        assertEquals(AccountPlaylistSystemKind.Favorites, result.value.playlists[0].systemKind)
+        assertEquals(AccountPlaylistSystemKind.DefaultCollection, result.value.playlists[1].systemKind)
+        assertEquals(AccountPlaylistRelationship.Saved, result.value.playlists[2].relationship)
+        assertEquals(AccountPlaylistSystemKind.Regular, result.value.playlists[2].systemKind)
+
+        val presentation = AccountLibraryPresentationState.from(AccountLibraryState.Content(result.value))
+            as AccountLibraryPresentationState.Content
+        assertTrue(presentation.owned.isEmpty())
+        assertEquals(listOf("103"), presentation.saved.map { it.routeRef.providerListId })
+    }
+
+    @Test
+    fun liteV3Members_keepIdentityHashMetadataAndProviderOrderDistinct() = runBlocking {
+        val hashTop = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val hash128 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        val responses = ArrayDeque(
+            listOf(
+                liteMembershipEnvelope(
+                    count = 2,
+                    listVersion = 77,
+                    rows = listOf(
+                        """{"fileid":11,"mixsongid":9001,"hash":"$hashTop","album_id":"55","songname":"Artist - Track","singername":"Artist","albuminfo":{"name":"Album"},"cover":"https://example.invalid/a.jpg","timelen":180000,"sort":9,"relate_goods":[{"level":2,"hash":"$hash128"}]}""",
+                        """{"fileid":12,"mixsongid":9002,"hash":"cccccccccccccccccccccccccccccccc","songname":"Second","singername":"Singer","timelen":200000,"sort":1}""",
+                    ),
+                ),
+            ),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val result = KugouAccountReadRepository(maxPages = 3).readPlaylistMembership(
+            liteContext(responses, requests),
+            "3003",
+            0,
+        ) as AccountReadResult.Success
+
+        val first = result.value.presentations[0]
+        assertEquals("11", first.membership.providerFileId)
+        assertEquals("9001", first.membership.canonicalSong.nativeId)
+        assertEquals(0, first.membership.providerPosition)
+        assertEquals("9001", RemoteCatalogRef.parseCanonicalId(requireNotNull(first.song).id)?.nativeId)
+        assertEquals(hash128.lowercase(), first.song.hash)
+        assertEquals("Track", first.song.title)
+        assertEquals("Artist", first.song.artist)
+        assertEquals("Album", first.song.album)
+        assertEquals("55", first.song.providerAlbumId)
+        assertNull(first.song.providerAlbumAudioId)
+        assertNull(first.song.providerAudioId)
+        assertNull(first.providerWriteMetadata)
+        assertEquals(listOf("9001", "9002"), result.value.items.map { it.canonicalSong.nativeId })
+        val body = JsonParser.parseString(requireNotNull(requests.single().body)).asJsonObject
+        assertEquals("/cloudlist.service/v3/get_list_all_file", requests.single().endpoint)
+        assertTrue(body["area_code"].asJsonPrimitive.isString)
+        assertEquals("1", body["area_code"].asString)
+        assertFalse(body.has("snap"))
+        assertFalse(body.has("list_ver"))
+    }
+
+    @Test
+    fun liteV3Members_loadAllPagesBeforeComplete_andRejectPartialOrDuplicateMembership() = runBlocking {
+        fun row(index: Int): String =
+            """{"fileid":$index,"mixsongid":${9000 + index},"hash":"${"%032x".format(index)}","songname":"Song $index","singername":"Artist","timelen":180000,"sort":${301 - index}}"""
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val complete = KugouAccountReadRepository(maxPages = 3).readPlaylistMembership(
+            liteContext(
+                ArrayDeque(
+                    listOf(
+                        liteMembershipEnvelope(301, 88, (1..300).map(::row)),
+                        liteMembershipEnvelope(301, 88, listOf(row(301))),
+                    ),
+                ),
+                requests,
+            ),
+            "3003",
+            0,
+        ) as AccountReadResult.Success
+        assertEquals(listOf(1, 2), requests.map(::requestPage))
+        assertEquals(301, complete.value.rawRowCount)
+        assertEquals("9001", complete.value.items.first().canonicalSong.nativeId)
+        assertEquals("9301", complete.value.items.last().canonicalSong.nativeId)
+
+        val partial = KugouAccountReadRepository(maxPages = 3).readPlaylistMembership(
+            liteContext(ArrayDeque(listOf(liteMembershipEnvelope(301, 88, (1..299).map(::row))))),
+            "3003",
+            0,
+        )
+        assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), partial)
+
+        val duplicate = KugouAccountReadRepository(maxPages = 2).readPlaylistMembership(
+            liteContext(
+                ArrayDeque(
+                    listOf(
+                        liteMembershipEnvelope(
+                            2,
+                            88,
+                            listOf(row(1), row(1).replace("\"mixsongid\":9001", "\"mixsongid\":9999")),
+                        ),
+                    ),
+                ),
+            ),
+            "3003",
+            0,
+        )
+        assertEquals(AccountReadResult.Failure(AccountReadFailure.InvalidResponse), duplicate)
+    }
+
+    @Test
+    fun liteV3_validEmptyAndProviderFailureRemainDistinct() = runBlocking {
+        val empty = KugouAccountReadRepository().readPlaylistMembership(
+            liteContext(ArrayDeque(listOf(liteMembershipEnvelope(0, 3, emptyList(), omitInfo = true)))),
+            "3003",
+            0,
+        ) as AccountReadResult.Success
+        assertTrue(empty.value.items.isEmpty())
+
+        val failed = KugouAccountReadRepository().readPlaylistMembership(
+            liteContext(ArrayDeque(listOf(AuthenticatedResponse(200, """{"status":0,"error_code":20017}""")))),
+            "3003",
+            0,
+        )
+        assertEquals(AccountReadResult.Failure(AccountReadFailure.SessionExpired), failed)
+    }
+
     private suspend fun successMembership(response: AuthenticatedResponse) =
         (KugouAccountReadRepository(pageSize = 30, maxPages = 2)
             .readPlaylistMembership(context(ArrayDeque(listOf(response))), "3003", 0) as AccountReadResult.Success).value
@@ -664,6 +820,57 @@ class KugouAccountReadRepositoryTest {
         executor = AuthenticatedRequestExecutor { request ->
             requests += request
             responses.removeFirst()
+        },
+    )
+
+    private fun liteContext(
+        responses: ArrayDeque<AuthenticatedResponse>,
+        requests: MutableList<AuthenticatedRequest> = mutableListOf(),
+    ): AuthenticatedRequestContext = AuthenticatedRequestContext(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
+        sessionGeneration = SessionGeneration(7, KugouSessionNamespace.LITE),
+        provider = AccountProvider.KUGOU,
+        deviceContext = AuthenticatedDeviceContext("lite-mid", "lite-uuid", "lite-dfid", "lite-device"),
+        executor = AuthenticatedRequestExecutor { request ->
+            requests += request
+            responses.removeFirst()
+        },
+        sessionNamespace = KugouSessionNamespace.LITE,
+    )
+
+    private fun litePlaylistEnvelope(
+        totalVersion: Long,
+        listCount: Int,
+        rows: List<String>,
+    ): String =
+        """{"status":1,"data":{"userid":42,"list_count":$listCount,"collect_count":0,"total_ver":$totalVersion,"info":[${rows.joinToString()}]}}"""
+
+    private fun litePlaylistRow(
+        listId: String,
+        type: Int,
+        isDef: Int?,
+        title: String,
+        count: Int,
+    ): String = buildString {
+        append("{\"listid\":").append(listId)
+        append(",\"type\":").append(type)
+        isDef?.let { append(",\"is_def\":").append(it) }
+        append(",\"name\":\"").append(title).append("\"")
+        append(",\"list_ver\":7,\"count\":").append(count)
+        append(",\"global_collection_id\":\"global-").append(listId).append("\"}")
+    }
+
+    private fun liteMembershipEnvelope(
+        count: Int,
+        listVersion: Int,
+        rows: List<String>,
+        omitInfo: Boolean = false,
+    ): AuthenticatedResponse = AuthenticatedResponse(
+        200,
+        buildString {
+            append("""{"status":1,"data":{"userid":42,"listid":3003,"count":$count,"list_ver":$listVersion""")
+            if (!omitInfo) append(""","info":[${rows.joinToString()}]""")
+            append("}}")
         },
     )
 

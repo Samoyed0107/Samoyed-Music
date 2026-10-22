@@ -9,7 +9,9 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.auth.SessionGenerationAuthority
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -132,6 +134,55 @@ class AccountLibraryStateOwnerTest {
         scope.advanceUntilIdle()
 
         assertEquals(AccountLibraryState.Empty, currentOwner.state)
+    }
+
+    @Test
+    fun litePendingReadCannotCommitAfterLogoutOrSameUidBackendSwitch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val lite = context("same-user", SessionGenerationAuthority(7, KugouSessionNamespace.LITE).current())
+        val standard = context("same-user", SessionGenerationAuthority(7, KugouSessionNamespace.STANDARD).current())
+        var current: AuthenticatedRequestContext? = lite
+        val pending = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = { pending.await() }),
+            currentContext = { current },
+            requestScope = scope,
+        )
+
+        owner.load(lite)
+        scope.advanceUntilIdle()
+        current = standard
+        pending.complete(AccountReadResult.Success(snapshot(lite, "lite-stale")))
+        scope.advanceUntilIdle()
+        assertEquals(AccountLibraryState.Loading, owner.state)
+
+        current = null
+        owner.refreshAuthBinding()
+        assertEquals(AccountLibraryState.Idle, owner.state)
+    }
+
+    @Test
+    fun liteSameGenerationNewRuntimeIncarnationRejectsOldResult() {
+        val scope = TestScope(StandardTestDispatcher())
+        val first = context("same-user", SessionGenerationAuthority(9, KugouSessionNamespace.LITE).current())
+        val replacement = context("same-user", SessionGenerationAuthority(9, KugouSessionNamespace.LITE).current())
+        assertEquals(first.sessionGeneration.value, replacement.sessionGeneration.value)
+        assertFalse(first.sessionGeneration.runtimeIncarnation == replacement.sessionGeneration.runtimeIncarnation)
+        var current = first
+        val pending = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = { pending.await() }),
+            currentContext = { current },
+            requestScope = scope,
+        )
+
+        owner.load(first)
+        scope.advanceUntilIdle()
+        current = replacement
+        pending.complete(AccountReadResult.Success(snapshot(first, "old-runtime")))
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountLibraryState.Loading, owner.state)
     }
 
     @Test
@@ -627,6 +678,16 @@ class AccountLibraryStateOwnerTest {
         deviceContext = AuthenticatedDeviceContext("mid", "uuid", null, "android"),
         executor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
     )
+
+    private fun context(user: String, generation: SessionGeneration): AuthenticatedRequestContext =
+        AuthenticatedRequestContext(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, user),
+            sessionGeneration = generation,
+            provider = AccountProvider.KUGOU,
+            deviceContext = AuthenticatedDeviceContext("mid", "uuid", null, "android"),
+            executor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
+            sessionNamespace = generation.namespace,
+        )
 
     private class FakeRepository(
         private val readPlaylists: suspend (AuthenticatedRequestContext) -> AccountReadResult<AccountLibrarySnapshot>,

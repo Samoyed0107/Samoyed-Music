@@ -60,6 +60,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.accountCollectionReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountProfileReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
@@ -463,6 +464,10 @@ fun SamoyedMusicApp(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
+    val collectionAuthenticatedRequestContext = accountCollectionReadAuthorityOrNull(
+        selectedBackend,
+        authRootViewModel.authenticatedRequestContext(selectedBackend),
+    )
     val cloudDeleteAuthBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
@@ -490,7 +495,7 @@ fun SamoyedMusicApp(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             AccountLibraryStateOwner.productionFactory {
                 val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
+                accountCollectionReadAuthorityOrNull(
                     backend,
                     authRootViewModel.authenticatedRequestContext(backend),
                 )
@@ -545,13 +550,22 @@ fun SamoyedMusicApp(
     ) {
         cloudReadStateOwner.refreshAuthBinding()
         cloudWriteStateOwner.refreshAuthBinding()
-        accountLibraryStateOwner.refreshAuthBinding()
         accountWriteStateOwner.refreshAuthBinding()
         listeningRankStateOwner.refreshAuthBinding()
         if (authenticatedRequestContext != null) {
-            accountLibraryStateOwner.refresh()
             cloudReadStateOwner.refresh()
             listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)
+        }
+    }
+    LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
+        collectionAuthenticatedRequestContext?.accountIdentity,
+        collectionAuthenticatedRequestContext?.sessionGeneration,
+    ) {
+        accountLibraryStateOwner.refreshAuthBinding()
+        if (collectionAuthenticatedRequestContext != null) {
+            accountLibraryStateOwner.refresh()
         }
     }
     LaunchedEffect(
@@ -619,7 +633,7 @@ fun SamoyedMusicApp(
     val collectionSearchPresentation = remember { CollectionSearchPresentationState() }
     val presentedAccountLibraryState = accountLibraryStateForCurrentContext(
         accountLibraryStateOwner.state,
-        authenticatedRequestContext,
+        collectionAuthenticatedRequestContext,
     )
     val accountLibraryPresentation = AccountLibraryPresentationState.from(presentedAccountLibraryState)
     val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
@@ -689,6 +703,7 @@ fun SamoyedMusicApp(
                 favoriteUnavailableReason = when {
                     request.capabilities.favoriteSong == null -> request.capabilities.favoriteUnavailableReason
                     favoriteAction !is AccountFavoriteWriteAction.Unavailable -> null
+                    selectedBackend == KugouBackend.LITE -> "当前音乐服务暂不支持账号收藏写入"
                     else -> accountActionUnavailableReason(
                         access = favoriteAccess,
                         loginReason = "登录后可管理账号收藏",
@@ -701,6 +716,7 @@ fun SamoyedMusicApp(
                 addToPlaylistUnavailableReason = when {
                     request.capabilities.playlistSong == null -> request.capabilities.addToPlaylistUnavailableReason
                     addReady -> null
+                    selectedBackend == KugouBackend.LITE -> "当前音乐服务暂不支持账号歌单写入"
                     else -> accountActionUnavailableReason(
                         access = playlistAccess,
                         loginReason = "登录后可添加到账号歌单",
@@ -722,6 +738,7 @@ fun SamoyedMusicApp(
                 favoriteUnavailableReason = when {
                     request.capabilities.favoriteSong == null -> request.capabilities.favoriteUnavailableReason
                     favoriteAction !is AccountFavoriteWriteAction.Unavailable -> null
+                    selectedBackend == KugouBackend.LITE -> "当前音乐服务暂不支持账号收藏写入"
                     else -> accountActionUnavailableReason(
                         access = favoriteAccess,
                         loginReason = "登录后可管理账号收藏",
@@ -734,6 +751,7 @@ fun SamoyedMusicApp(
                 addToPlaylistUnavailableReason = when {
                     request.capabilities.playlistSong == null -> request.capabilities.addToPlaylistUnavailableReason
                     addReady -> null
+                    selectedBackend == KugouBackend.LITE -> "当前音乐服务暂不支持账号歌单写入"
                     else -> accountActionUnavailableReason(
                         access = playlistAccess,
                         loginReason = "登录后可添加到账号歌单",
@@ -898,11 +916,7 @@ fun SamoyedMusicApp(
                     selectedAccountBackend = selectedBackend,
                     accountSessionState = accountSessionState,
                     authState = authState,
-                    accountLibraryState = if (selectedBackend == KugouBackend.STANDARD) {
-                        presentedAccountLibraryState
-                    } else {
-                        AccountLibraryState.Idle
-                    },
+                    accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,

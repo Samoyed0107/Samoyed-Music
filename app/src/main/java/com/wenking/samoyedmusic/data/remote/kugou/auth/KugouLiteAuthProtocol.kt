@@ -21,6 +21,7 @@ import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
 import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
 import com.wenking.samoyedmusic.feature.account.auth.SecureSessionValidator
 import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
+import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
@@ -203,6 +204,123 @@ internal class KugouLiteAuthRequestFactory(
             }
     }
 
+    /**
+     * Concept 5.2.9 current-account CloudList read policy. The logical request owns only endpoint
+     * semantics; validated userid/token/device authority is injected here. [body] is serialized
+     * once and the exact same bytes are used for both signing and transmission.
+     */
+    fun accountCollectionRead(
+        logicalRequest: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): Request {
+        require(logicalRequest.backend == KugouBackend.LITE)
+        require(logicalRequest.purpose == ACCOUNT_READ_PURPOSE)
+        require(logicalRequest.method == "POST")
+        require(logicalRequest.query.isEmpty() && logicalRequest.binaryBody == null)
+        require(credential.protocolProfile == LITE_CREDENTIAL_PROFILE)
+        require(credential.accountIdentity.provider == AccountProvider.KUGOU)
+
+        val uid = credential.accountIdentity.nativeUserId
+        require(uid.matches(Regex("[1-9][0-9]{0,19}"))) { "Invalid Lite native user id." }
+        val token = credential.token.requireExactP3Token()
+        val featureBody = logicalRequest.body
+            ?.let { runCatching { JsonParser.parseString(it) }.getOrNull() }
+            ?.takeIf(JsonElement::isJsonObject)
+            ?.asJsonObject
+            ?: error("Lite account collection logical JSON body is required.")
+        validateLiteAccountCollectionFeatureBody(logicalRequest.endpoint, featureBody)
+
+        val bodyObject = JsonObject().apply {
+            addProperty("userid", uid.toLong())
+            addProperty("token", token)
+            featureBody.entrySet().forEach { (name, value) -> add(name, value.deepCopy()) }
+        }
+        val body = bodyObject.toString()
+        val nowMillis = clockMillis().also { require(it >= 0L) }
+        val nowSeconds = nowMillis / 1_000L
+        val query = linkedMapOf(
+            "appid" to LITE_APP_ID,
+            "clientver" to LITE_PAIR_CLIENT_VERSION,
+            "clienttime" to nowSeconds.toString(),
+            "mid" to device.mid,
+            "uuid" to device.uuid,
+            "dfid" to (device.dfid ?: "-"),
+        )
+        val isRoot = logicalRequest.endpoint == LITE_COLLECTION_ROOT_PATH
+        if (isRoot) {
+            query["plat"] = "1"
+        } else {
+            query["userid"] = uid
+            query["token"] = token
+        }
+        query["signature"] = liteSignedQuery(query, body)
+
+        val builder = Request.Builder()
+            .url(
+                "https://gateway.kugou.com".toHttpUrl().newBuilder()
+                    .encodedPath(logicalRequest.endpoint)
+                    .addQuery(query)
+                    .build(),
+            )
+            .post(body.toRequestBody(JSON))
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .header("Accept", "application/json")
+            .tag(
+                KugouAuthResponseLimit::class.java,
+                KugouAuthResponseLimit(LITE_COLLECTION_MAX_RESPONSE_BYTES),
+            )
+        if (isRoot) {
+            builder
+                .header("KG-TID", "27")
+                .header("KG-DEVID", device.deviceCode)
+                .header("KG-CLIENTTIMEMS", nowMillis.toString())
+        }
+        return builder.build().also { request ->
+            check(request.url.isHttps && request.url.host == "gateway.kugou.com")
+        }
+    }
+
+    private fun validateLiteAccountCollectionFeatureBody(endpoint: String, body: JsonObject) {
+        when (endpoint) {
+            LITE_COLLECTION_ROOT_PATH -> {
+                require(body.keySet() == setOf("total_ver", "type", "page", "pagesize"))
+                require(body["total_ver"].jsonLongOrNull()?.let { it >= 0L } == true)
+                require(body["type"].jsonIntOrNull() == 2)
+                require(body["page"].jsonIntOrNull()?.let { it >= 1 } == true)
+                require(body["pagesize"].jsonIntOrNull()?.let { it in 1..100 } == true)
+            }
+            LITE_COLLECTION_MEMBERS_PATH -> {
+                require(
+                    body.keySet() == setOf(
+                        "listid",
+                        "type",
+                        "page",
+                        "pagesize",
+                        "area_code",
+                        "allplatform",
+                        "show_cover",
+                        "split_name",
+                    ),
+                )
+                require(body["listid"].jsonIntOrNull()?.let { it > 0 } == true)
+                require(body["type"].jsonIntOrNull() in 0..1)
+                require(body["page"].jsonIntOrNull()?.let { it >= 1 } == true)
+                require(body["pagesize"].jsonIntOrNull()?.let { it in 1..300 } == true)
+                require(
+                    body["area_code"]
+                        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                        ?.asString == "1",
+                )
+                require(body["allplatform"].jsonIntOrNull() == 1)
+                require(body["show_cover"].jsonIntOrNull() == 1)
+                require(body["split_name"].jsonIntOrNull() == 1)
+                require(!body.has("snap") && !body.has("list_ver"))
+            }
+            else -> error("Unsupported Lite account collection endpoint.")
+        }
+    }
+
     internal fun decryptSecuParams(ciphertext: String, seed: String): String? = runCatching {
         require(ciphertext.matches(Regex("[0-9A-Fa-f]+")) && ciphertext.length % 32 == 0)
         val digest = md5Hex(seed)
@@ -380,14 +498,23 @@ internal class KugouLiteAuthProviderGateway(
     ): AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { request ->
         if (request.backend != KugouBackend.LITE || credential.protocolProfile != LITE_CREDENTIAL_PROFILE) {
             AuthenticatedResponse(409, "Authenticated request backend does not match Lite session authority.")
-        } else if (request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE) {
+        } else if (
+            request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE &&
+            request.purpose != ACCOUNT_READ_PURPOSE
+        ) {
             AuthenticatedResponse(501, "No accepted Lite account-private policy is configured for ${request.purpose.value}.")
         } else {
-            val providerRequest = runCatching { requestFactory.profileRead(request, credential, device) }
+            val providerRequest = runCatching {
+                when (request.purpose) {
+                    PROFILE_READ_AUTHENTICATED_PURPOSE -> requestFactory.profileRead(request, credential, device)
+                    ACCOUNT_READ_PURPOSE -> requestFactory.accountCollectionRead(request, credential, device)
+                    else -> error("Unsupported Lite authenticated request purpose.")
+                }
+            }
                 .getOrElse {
                     return@AuthenticatedRequestExecutor AuthenticatedResponse(
                         400,
-                        "Lite Profile logical request was rejected by the accepted provider policy.",
+                        "Lite authenticated logical request was rejected by the accepted provider policy.",
                     )
                 }
             when (val result = transport.execute(providerRequest)) {
@@ -497,6 +624,14 @@ private fun liteSignedQuery(query: Map<String, String>, body: String): String {
     return md5Hex(LITE_APP_KEY + fields + body + LITE_APP_KEY)
 }
 
+private fun JsonElement?.jsonIntOrNull(): Int? = runCatching {
+    this?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
+}.getOrNull()
+
+private fun JsonElement?.jsonLongOrNull(): Long? = runCatching {
+    this?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong
+}.getOrNull()
+
 private fun encryptResponseParams(plain: String, seed: String): String {
     val digest = md5Hex(seed)
     return aesHex(
@@ -544,6 +679,9 @@ private const val LITE_QR_OUTER_APP_ID = "1001"
 private const val LITE_SOURCE_APP_ID = "2919"
 private const val LITE_QR_CLIENT_VERSION = "11440"
 private const val LITE_PAIR_CLIENT_VERSION = "11590"
+private const val LITE_COLLECTION_ROOT_PATH = "/cloudlist.service/v8/get_all_list"
+private const val LITE_COLLECTION_MEMBERS_PATH = "/cloudlist.service/v3/get_list_all_file"
+private const val LITE_COLLECTION_MAX_RESPONSE_BYTES = 1_048_576L
 private const val LITE_GIT_VERSION = "257ad25"
 private const val LITE_APP_KEY = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA"
 private const val LITE_QR_CREATE_URL = "https://login-user.kugou.com/v2/qrcode"

@@ -360,7 +360,7 @@ fun KcpNavHost(
         resolveMyCapability(selectedAccountBackend, authState, capability)
     val accountStatusMessage = accountProjectionStatusMessage(authState)
     val accountLibraryPresentation = AccountLibraryPresentationState.from(
-        if (standardPrivateAuthoritySelected) accountLibraryState else AccountLibraryState.Idle,
+        accountLibraryState,
     )
     val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
     fun accountFavoriteAction(song: Song): AccountFavoriteWriteAction {
@@ -379,7 +379,7 @@ fun KcpNavHost(
                 )
             }
         return accountFavoriteWriteAction(
-            authenticated = authenticatedAccountIdentity != null,
+            authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
             writePending = accountWritePending,
             favoritesMembership = favoritesMembership,
             canonicalSong = canonicalSong,
@@ -904,10 +904,26 @@ fun KcpNavHost(
                                 detail = projection.detail,
                                 playerState = playerState,
                                 onBack = navController::navigateUp,
-                                onPlayQueue = onPlayerPlayQueue,
-                                onEnqueueNext = onPlayerQueueNext,
+                                qualifiedPlaybackEntries = { songs ->
+                                    songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                },
+                                onPlayQueue = { songs, index ->
+                                    val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                    if (entries.size == songs.size && index in entries.indices) {
+                                        onPlayerPlayQueueEntries(entries, index)
+                                    }
+                                },
+                                onEnqueueNext = { songs ->
+                                    val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                    if (entries.size == songs.size) onPlayerQueueNextEntries(entries)
+                                },
                                 onPlayPause = onPlayerPlayPause,
-                                onSongActionRequest = resolvedSongActionRequest,
+                                onSongActionRequest = { request ->
+                                    val entries = listOf(request.song).asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                    if (entries.size == 1) {
+                                        resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
+                                    }
+                                },
                                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                                 onAddToPlaylist = {},
@@ -917,7 +933,16 @@ fun KcpNavHost(
                                 showSaveAction = false,
                                 isDownloadRootReady = downloadLibrary.isRootReady,
                                 downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
-                                onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                                downloadQualityPolicy = if (selectedAccountBackend == KugouBackend.LITE) {
+                                    PlaylistDownloadQualityPolicy.LiteStandardOnly
+                                } else {
+                                    PlaylistDownloadQualityPolicy.ProviderCapabilities
+                                },
+                                onDownloadsAdmitted = if (selectedAccountBackend == KugouBackend.LITE) {
+                                    downloadLibrary::admitLiteDownloads
+                                } else {
+                                    downloadLibrary::admitDownloads
+                                },
                             )
                         }
                         AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
@@ -1383,7 +1408,7 @@ fun KcpNavHost(
                     }
                     val routeWriteAction = accountRoutePlaylistWriteAction(
                         presentation = presentation,
-                        authenticated = authenticatedAccountIdentity != null,
+                        authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
                         writePending = accountWritePending,
                     )
                     val authoritativeSnapshot = when (membershipState) {
@@ -1401,11 +1426,11 @@ fun KcpNavHost(
                     if (authoritativeSnapshot != null) {
                         val projection = accountPlaylistDetailProjection(presentation, authoritativeSnapshot)
                         val canRemoveOwned = presentation.membership.relationship == AccountPlaylistRelationship.Owned &&
-                            authenticatedAccountIdentity != null && !accountWritePending
+                            standardPrivateAuthoritySelected && authenticatedAccountIdentity != null && !accountWritePending
                         val canAddAccountTracks = accountLibraryContent?.let { content ->
                             accountOwnedAddTargets(
                                 content = content,
-                                authenticated = authenticatedAccountIdentity != null,
+                                authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
                                 writePending = accountWritePending,
                             ).isNotEmpty() && projection.renderedOccurrences.all { it.providerWriteMetadata != null }
                         } == true
@@ -1413,10 +1438,27 @@ fun KcpNavHost(
                             detail = projection.detail,
                             playerState = playerState,
                             onBack = navController::navigateUp,
-                            onPlayQueue = onPlayerPlayQueue,
-                            onEnqueueNext = onPlayerQueueNext,
+                            qualifiedPlaybackEntries = { songs ->
+                                songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                            },
+                            onPlayQueue = { songs, index ->
+                                val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                if (entries.size == songs.size && index in entries.indices) {
+                                    onPlayerPlayQueueEntries(entries, index)
+                                }
+                            },
+                            onEnqueueNext = { songs ->
+                                val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                if (entries.size == songs.size) onPlayerQueueNextEntries(entries)
+                            },
                             onPlayPause = onPlayerPlayPause,
-                            onSongActionRequest = resolvedSongActionRequest,
+                            onSongActionRequest = { request ->
+                                val entries = listOf(request.song)
+                                    .asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                if (entries.size == 1) {
+                                    resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
+                                }
+                            },
                             onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                             onAddToPlaylist = onAddToPlaylist,
@@ -1453,7 +1495,16 @@ fun KcpNavHost(
                             optimisticRemovalFeedbackEnabled = false,
                             isDownloadRootReady = downloadLibrary.isRootReady,
                             downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
-                            onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                            downloadQualityPolicy = if (selectedAccountBackend == KugouBackend.LITE) {
+                                PlaylistDownloadQualityPolicy.LiteStandardOnly
+                            } else {
+                                PlaylistDownloadQualityPolicy.ProviderCapabilities
+                            },
+                            onDownloadsAdmitted = if (selectedAccountBackend == KugouBackend.LITE) {
+                                downloadLibrary::admitLiteDownloads
+                            } else {
+                                downloadLibrary::admitDownloads
+                            },
                         )
                     } else {
                         when (membershipState) {
@@ -1509,7 +1560,7 @@ fun KcpNavHost(
                     val remoteWriteAction = accountRemotePlaylistWriteAction(
                         presentation = accountLibraryPresentation,
                         canonicalPlaylist = authority.ref,
-                        authenticated = authenticatedAccountIdentity != null,
+                        authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
                         writePending = accountWritePending,
                     )
                     RemotePlaylistDetailDestination(
@@ -2056,7 +2107,9 @@ private fun AlbumDetail.toPlaybackCollectionContextOrNull(): AudioPlaybackCollec
     )
 }
 
-internal fun List<Song>.asLitePlaylistPlaybackEntries(): List<PlaybackQueueEntry> = mapNotNull { song ->
+internal fun List<Song>.asAccountPlaylistPlaybackEntries(
+    backend: KugouBackend,
+): List<PlaybackQueueEntry> = mapNotNull { song ->
     val ref = com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(song.id)
         ?.takeIf { it.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
             it.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song }
@@ -2066,15 +2119,16 @@ internal fun List<Song>.asLitePlaylistPlaybackEntries(): List<PlaybackQueueEntry
         source = PlaybackQueueSource.RemoteCatalog,
         sourceContext = PlaybackSourceContext.RemoteResolution,
         remoteBinding = com.wenking.samoyedmusic.core.remote.KugouRemoteBinding(
-            provenance = com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
-                com.wenking.samoyedmusic.core.remote.KugouBackend.LITE,
-            ),
+            provenance = com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(backend),
             nativeIdentity = com.wenking.samoyedmusic.core.remote.KugouNativeIdentity(
                 com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole.MIX_SONG_ID, ref.nativeId,
             ),
         ),
     )
 }
+
+internal fun List<Song>.asLitePlaylistPlaybackEntries(): List<PlaybackQueueEntry> =
+    asAccountPlaylistPlaybackEntries(KugouBackend.LITE)
 
 private fun List<Song>.asRemotePlaybackEntries(
     collection: AudioPlaybackCollectionContext,

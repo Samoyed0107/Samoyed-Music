@@ -23,3 +23,16 @@ internal fun <T> accountProfileReadAuthorityOrNull(
     KugouBackend.LITE,
     -> selectedAuthority
 }
+
+/**
+ * R53-C read-only account-collection admission. The broader private authority intentionally
+ * remains Standard-only so Lite Favorites/playlist reads cannot widen write, Cloud, or Rank.
+ */
+internal fun <T> accountCollectionReadAuthorityOrNull(
+    selectedBackend: KugouBackend,
+    selectedAuthority: T?,
+): T? = when (selectedBackend) {
+    KugouBackend.STANDARD,
+    KugouBackend.LITE,
+    -> selectedAuthority
+}

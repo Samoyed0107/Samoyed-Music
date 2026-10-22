@@ -10,6 +10,10 @@ import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
 import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
+import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRequestFactory
 import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -214,7 +218,85 @@ class KugouLiteAuthProtocolTest {
     }
 
     @Test
-    fun liteAuthenticatedExecutor_admitsProfileOnly_andPreservesSafeRiskHeaders() = runTest {
+    fun liteCollectionRootAndMembers_useAccepted11590ExactBodySignedContracts() {
+        val logical = KugouAccountReadRequestFactory()
+        val factory = KugouLiteAuthRequestFactory(clockMillis = { 1_700_000_000_123L })
+
+        val root = factory.accountCollectionRead(
+            logical.playlists(page = 2, pageSize = 30, backend = KugouBackend.LITE),
+            credential,
+            device,
+        )
+        val rootBodyText = requireNotNull(root.body).utf8()
+        val rootBody = JsonParser.parseString(rootBodyText).asJsonObject
+        assertEquals("/cloudlist.service/v8/get_all_list", root.url.encodedPath)
+        assertEquals("3116", root.url.queryParameter("appid"))
+        assertEquals("11590", root.url.queryParameter("clientver"))
+        assertEquals(device.mid, root.url.queryParameter("mid"))
+        assertEquals(device.uuid, root.url.queryParameter("uuid"))
+        assertEquals("1", root.url.queryParameter("plat"))
+        assertEquals("27", root.header("KG-TID"))
+        assertEquals(device.deviceCode, root.header("KG-DEVID"))
+        assertTrue(rootBody["userid"].asJsonPrimitive.isNumber)
+        assertEquals(42L, rootBody["userid"].asLong)
+        assertEquals(credential.token, rootBody["token"].asString)
+        assertEquals(2, rootBody["type"].asInt)
+        assertEquals(2, rootBody["page"].asInt)
+        assertEquals(30, rootBody["pagesize"].asInt)
+        assertEquals(
+            KugouSigningProfile.LITE_ANDROID.sign(
+                root.url.queryParameterNames
+                    .filterNot { it == "signature" }
+                    .associateWith { requireNotNull(root.url.queryParameter(it)) },
+                rootBodyText,
+            ),
+            root.url.queryParameter("signature"),
+        )
+
+        val members = factory.accountCollectionRead(
+            logical.membership(
+                providerListId = "3003",
+                page = 3,
+                pageSize = 300,
+                providerType = 1,
+                backend = KugouBackend.LITE,
+            ),
+            credential,
+            device,
+        )
+        val memberBodyText = requireNotNull(members.body).utf8()
+        val memberBody = JsonParser.parseString(memberBodyText).asJsonObject
+        assertEquals("/cloudlist.service/v3/get_list_all_file", members.url.encodedPath)
+        assertEquals("3116", members.url.queryParameter("appid"))
+        assertEquals("11590", members.url.queryParameter("clientver"))
+        assertEquals("42", members.url.queryParameter("userid"))
+        assertEquals(credential.token, members.url.queryParameter("token"))
+        assertEquals(null, members.header("X-Router"))
+        assertTrue(memberBody["listid"].asJsonPrimitive.isNumber)
+        assertEquals(3003, memberBody["listid"].asInt)
+        assertEquals(1, memberBody["type"].asInt)
+        assertEquals(3, memberBody["page"].asInt)
+        assertEquals(300, memberBody["pagesize"].asInt)
+        assertTrue(memberBody["area_code"].asJsonPrimitive.isString)
+        assertEquals("1", memberBody["area_code"].asString)
+        assertEquals(1, memberBody["allplatform"].asInt)
+        assertEquals(1, memberBody["show_cover"].asInt)
+        assertEquals(1, memberBody["split_name"].asInt)
+        assertFalse(memberBody.has("snap"))
+        assertFalse(memberBody.has("list_ver"))
+        assertEquals(
+            KugouSigningProfile.LITE_ANDROID.sign(
+                members.url.queryParameterNames
+                    .filterNot { it == "signature" }
+                    .associateWith { requireNotNull(members.url.queryParameter(it)) },
+                memberBodyText,
+            ),
+            members.url.queryParameter("signature"),
+        )
+    }
+
+    @Test
+    fun liteAuthenticatedExecutor_admitsProfileAndCollectionReads_butNoOtherPrivateAuthority() = runTest {
         val transport = LiteProtocolQueueTransport(
             AuthGatewayResult.Success(
                 KugouAuthHttpResponse(
@@ -232,16 +314,48 @@ class KugouLiteAuthProtocolTest {
         assertEquals(mapOf("SSA-Code" to "risk-fixture"), profile.safeProviderHeaders)
         assertEquals(1, transport.requests.size)
 
-        val unsupported = executor.execute(
+        val collectionTransport = LiteProtocolQueueTransport(
+            success("""{"status":1,"data":{"userid":42,"list_count":0,"collect_count":0,"total_ver":1,"info":[]}}"""),
+        )
+        val collectionExecutor = KugouLiteAuthProviderGateway(fixedFactory(), collectionTransport)
+            .authenticatedExecutor(credential, device)
+        val collection = collectionExecutor.execute(
+            KugouAccountReadRequestFactory().playlists(1, 30, KugouBackend.LITE),
+        )
+        assertEquals(200, collection.statusCode)
+        assertEquals("/cloudlist.service/v8/get_all_list", collectionTransport.requests.single().url.encodedPath)
+
+        val unsupported = collectionExecutor.execute(
             com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest(
                 backend = KugouBackend.LITE,
-                purpose = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose("account-read"),
-                endpoint = "/cloudlist.service/v8/get_all_list",
+                purpose = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose("cloud-read"),
+                endpoint = "/cloud",
                 method = "POST",
             ),
         )
         assertEquals(501, unsupported.statusCode)
-        assertEquals(1, transport.requests.size)
+        assertEquals(1, collectionTransport.requests.size)
+    }
+
+    @Test
+    fun liteCollectionLogicalCaller_cannotInjectCredentialOrProviderAuthority() = runTest {
+        val transport = LiteProtocolQueueTransport()
+        val executor = KugouLiteAuthProviderGateway(fixedFactory(), transport)
+            .authenticatedExecutor(credential, device)
+
+        val response = executor.execute(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = ACCOUNT_READ_PURPOSE,
+                endpoint = "/cloudlist.service/v8/get_all_list",
+                method = "POST",
+                query = emptyMap(),
+                body = """{"userid":999,"token":"caller-token","total_ver":0,"type":2,"page":1,"pagesize":30}""",
+            ),
+        )
+
+        assertEquals(400, response.statusCode)
+        assertTrue(transport.requests.isEmpty())
     }
 
     @Test
