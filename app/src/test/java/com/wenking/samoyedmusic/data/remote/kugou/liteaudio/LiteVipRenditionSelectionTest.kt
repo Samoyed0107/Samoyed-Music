@@ -1,0 +1,52 @@
+package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeEvidence
+import com.wenking.samoyedmusic.data.remote.kugou.KugouQualityPlaybackAccessEvidence
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class LiteVipRenditionSelectionTest {
+    private fun child(q: AudioQuality, hash: Char?, access: PlaybackAccess) =
+        KugouQualityPlaybackAccessEvidence(q, access, hash?.toString()?.repeat(32))
+
+    @Test fun fallbackUsesExactLowerTierHashWithPermission() {
+        val source = KugouPrivilegeEvidence(
+            PlaybackAccess.Unresolved, emptyMap(), listOf(
+                child(AudioQuality.HiRes, 'a', PlaybackAccess.VipRequired),
+                child(AudioQuality.SuperQuality, 'b', PlaybackAccess.Free),
+            ),
+        )
+        assertEquals(
+            LiteVipRenditionDecision.Selected(LiteVipRendition(AudioQuality.SuperQuality, "b".repeat(32), PlaybackAccess.Free)),
+            source.selectLiteVipRendition(AudioQuality.HiRes, LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK) { it.access == PlaybackAccess.Free },
+        )
+    }
+
+    @Test fun exactManualCannotSilentlyDowngrade() {
+        val source = KugouPrivilegeEvidence(PlaybackAccess.Free, emptyMap(), listOf(child(AudioQuality.SuperQuality, 'b', PlaybackAccess.Free)))
+        assertEquals(LiteVipRenditionDecision.NoProvenAuthorizedRendition,
+            source.selectLiteVipRendition(AudioQuality.HiRes, LiteVipQualityIntent.EXACT_MANUAL) { true })
+    }
+
+    @Test fun unknownAccessAndMissingHashAreNotAuthorized() {
+        val source = KugouPrivilegeEvidence(PlaybackAccess.Free, emptyMap(), listOf(
+            child(AudioQuality.HiRes, 'a', PlaybackAccess.Unresolved),
+            child(AudioQuality.SuperQuality, null, PlaybackAccess.Free),
+        ))
+        assertEquals(LiteVipRenditionDecision.NoProvenAuthorizedRendition,
+            source.selectLiteVipRendition(AudioQuality.HiRes, LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK) { true })
+    }
+
+    @Test fun neverCrossPairsOrderedDuplicateHashAndAccess() {
+        val source = KugouPrivilegeEvidence(PlaybackAccess.Unresolved, mapOf(AudioQuality.SuperQuality to "c".repeat(32)), listOf(
+            child(AudioQuality.SuperQuality, 'a', PlaybackAccess.VipRequired),
+            child(AudioQuality.SuperQuality, 'b', PlaybackAccess.Free),
+        ))
+        assertEquals(
+            LiteVipRenditionDecision.Selected(LiteVipRendition(AudioQuality.SuperQuality, "b".repeat(32), PlaybackAccess.Free)),
+            source.selectLiteVipRendition(AudioQuality.SuperQuality, LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK) { it.access == PlaybackAccess.Free },
+        )
+    }
+}
