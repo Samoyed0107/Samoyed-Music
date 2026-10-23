@@ -984,7 +984,7 @@ internal class ServicePlaybackCoordinator(
             favoriteWriteMetadata = favoriteWriteMetadata,
             qualitySwitchAvailable = currentId != null &&
                 queueEntries.getOrNull(index)?.requiresRemoteSourceResolution() == true &&
-                queueEntries.getOrNull(index)?.isEligibleForCurrentStandardResolver() == true &&
+                queueEntries.getOrNull(index)?.isEligibleForCurrentRemoteQualitySwitch() == true &&
                 remoteSourceState is RemotePlaybackSourceState.Resolved,
             isPlaying = if (remoteSourceState.isRemoteSourcePreparing() || cloudPreparing || remoteSourceError != null) false else engine.isPlaying,
             positionMs = engine.positionMs.nonNegativeTime(),

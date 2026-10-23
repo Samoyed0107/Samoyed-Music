@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackQualityIntent
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttemptRegistry
@@ -190,10 +191,10 @@ internal class RemotePlaybackSourceStateMachine(
         val entry = queueByOccurrence[occurrenceId]
             ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
             ?: return false
-        if (!entry.isEligibleForCurrentStandardResolver()) return false
+        if (!entry.isEligibleForCurrentRemoteQualitySwitch()) return false
         val slot = sourceSlots[occurrenceId] ?: return false
         if (slot.state !is RemotePlaybackSourceState.Resolved) return false
-        val request = requestFor(entry, requestedQuality) ?: return false
+        val request = requestFor(entry, requestedQuality, RemotePlaybackQualityIntent.EXACT_MANUAL) ?: return false
 
         val attemptId = slot.lastAttemptId + 1L
         slot.lastAttemptId = attemptId
@@ -230,6 +231,13 @@ internal class RemotePlaybackSourceStateMachine(
         if (slot.state !is RemotePlaybackSourceState.Resolved) return false
         val pending = pendingQualitySwitches[occurrenceId]?.takeIf { it.attemptId == attemptId } ?: return false
         val candidate = pending.candidate ?: return false
+        if ((entry.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE) &&
+                candidate.source.resolvedQuality != pending.requestedQuality) ||
+            candidate.source.guard?.let { it.exactUri != candidate.source.uri || !it.isCurrent() } == true
+        ) {
+            rollbackQualitySwitch(occurrenceId, attemptId)
+            return false
+        }
         slot.state = RemotePlaybackSourceState.Resolved(candidate.source)
         slot.favoriteWriteMetadataFenced = false
         occurrenceOverrides[occurrenceId] = OccurrencePlaybackQualityOverride(occurrenceId, pending.requestedQuality)
@@ -240,6 +248,12 @@ internal class RemotePlaybackSourceStateMachine(
     fun rollbackQualitySwitch(occurrenceId: PlaybackQueueEntryId, attemptId: Long): Boolean {
         val pending = pendingQualitySwitches[occurrenceId]?.takeIf { it.attemptId == attemptId } ?: return false
         pendingQualitySwitches.remove(occurrenceId)
+        if (queueByOccurrence[occurrenceId]?.remoteBinding?.provenance ==
+            KugouBackendProvenance.Known(KugouBackend.LITE)
+        ) {
+            sourceSlots[occurrenceId]?.takeIf { it.state is RemotePlaybackSourceState.Resolved }
+                ?.favoriteWriteMetadataFenced = false
+        }
         activeJobs[occurrenceId]?.takeIf {
             it.attemptId == pending.attemptId &&
                 it.runtimeAttemptToken == pending.runtimeAttemptToken
@@ -370,15 +384,31 @@ internal class RemotePlaybackSourceStateMachine(
         ) return
 
         when (result) {
-            is RemotePlaybackSourceResult.Success -> {
+            is RemotePlaybackSourceResult.Success -> if (
+                (entry.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE) ||
+                    result.source.resolvedQuality == pending.requestedQuality) &&
+                (entry.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE) ||
+                    result.source.guard != null) &&
+                result.source.guard?.let { it.exactUri == result.source.uri && it.isCurrent() } != false
+            ) {
                 pending.candidate = RemotePlaybackQualitySwitchCandidate(
                     occurrenceId = occurrenceId,
                     attemptId = attemptId,
                     requestedQuality = pending.requestedQuality,
                     source = result.source,
                 )
+            } else {
+                pendingQualitySwitches.remove(occurrenceId)
+                if (entry.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
+                    slot.favoriteWriteMetadataFenced = false
+                }
             }
-            is RemotePlaybackSourceResult.Failure -> pendingQualitySwitches.remove(occurrenceId)
+            is RemotePlaybackSourceResult.Failure -> {
+                pendingQualitySwitches.remove(occurrenceId)
+                if (entry.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
+                    slot.favoriteWriteMetadataFenced = false
+                }
+            }
         }
         stateObserver?.invoke()
     }
@@ -416,7 +446,11 @@ internal class RemotePlaybackSourceStateMachine(
         return nextRuntimeAttemptToken
     }
 
-    private fun requestFor(entry: PlaybackQueueEntry, requestedQuality: AudioQuality): RemotePlaybackSourceRequest? {
+    private fun requestFor(
+        entry: PlaybackQueueEntry,
+        requestedQuality: AudioQuality,
+        qualityIntent: RemotePlaybackQualityIntent = RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK,
+    ): RemotePlaybackSourceRequest? {
         if (entry.requiresProviderNativeRemoteResolution()) {
             val context = entry.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return null
             return RemotePlaybackSourceRequest(
@@ -427,6 +461,7 @@ internal class RemotePlaybackSourceStateMachine(
                 fileHash = context.providerHash,
                 playbackAccess = entry.presentation.playbackAccess,
                 requestedQuality = requestedQuality,
+                qualityIntent = qualityIntent,
                 remoteBinding = entry.remoteBinding,
             )
         }
@@ -439,6 +474,7 @@ internal class RemotePlaybackSourceStateMachine(
             fileHash = song.hash,
             playbackAccess = song.playbackAccess,
             requestedQuality = requestedQuality,
+            qualityIntent = qualityIntent,
             albumAudioId = song.providerAlbumAudioId,
             albumId = song.providerAlbumId,
             remoteBinding = entry.remoteBinding,
@@ -498,6 +534,15 @@ internal fun PlaybackQueueEntry.isEligibleForCurrentStandardResolver(): Boolean 
         null -> false
     }
 
+/** Shared remote player: both qualified Standard and Lite occurrences can switch quality. */
+internal fun PlaybackQueueEntry.isEligibleForCurrentRemoteQualitySwitch(): Boolean =
+    when (val provenance = remoteBinding?.provenance) {
+        KugouBackendProvenance.UnknownLegacy -> true
+        is KugouBackendProvenance.Known ->
+            provenance.backend == KugouBackend.STANDARD || provenance.backend == KugouBackend.LITE
+        null -> false
+    }
+
 private fun PlaybackQueueEntry.remoteExecutionAuthorityDiffersFrom(other: PlaybackQueueEntry): Boolean =
     source != other.source ||
         sourceContext != other.sourceContext ||
@@ -544,8 +589,4 @@ internal fun RemotePlaybackSourceFailure.toPlaybackError(): PlaybackError = when
 internal fun negotiatePlaybackQuality(
     preferred: AudioQuality,
     provenance: KugouBackendProvenance?,
-): AudioQuality = if (provenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
-    AudioQuality.Standard
-} else {
-    preferred
-}
+): AudioQuality = preferred

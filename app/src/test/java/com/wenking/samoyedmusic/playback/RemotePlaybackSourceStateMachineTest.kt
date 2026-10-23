@@ -15,6 +15,8 @@ import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackQualityIntent
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
@@ -38,6 +40,67 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemotePlaybackSourceStateMachineTest {
+    @Test
+    fun `qualified Lite occurrence carries HiRes preference and exact manual intent through shared source state machine`() = runBlocking {
+        Harness(initialRequestedQuality = AudioQuality.HiRes).use { harness ->
+            val id = "42"
+            val entry = remoteEntry("lite-vip", nativeId = id).copy(
+                remoteBinding = KugouRemoteBinding(
+                    KugouBackendProvenance.Known(KugouBackend.LITE),
+                    KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, id),
+                ),
+                song = remoteSong(id).copy(hash = "0123456789abcdef0123456789abcdef"),
+            )
+            var current = true
+            fun guarded(uri: String, quality: AudioQuality) = RemotePlaybackSourceResult.Success(
+                RemotePlayableSource(uri, quality, guard = object : RemotePlaybackSourceGuard {
+                    override val exactUri = uri
+                    override fun isCurrent(): Boolean = current
+                }),
+            )
+            harness.owner.reconcile(listOf(entry), entry.occurrenceId)
+            val preference = harness.repository.calls.single()
+            assertEquals(AudioQuality.HiRes, preference.request.requestedQuality)
+            assertEquals(RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK, preference.request.qualityIntent)
+            assertEquals(entry.remoteBinding, preference.request.remoteBinding)
+            preference.result.complete(guarded("https://fsandroid.kugou.com/sq.flac", AudioQuality.SuperQuality))
+            yield()
+            assertEquals(
+                AudioQuality.SuperQuality,
+                (harness.owner.stateFor(entry.occurrenceId) as RemotePlaybackSourceState.Resolved).source.resolvedQuality,
+            )
+
+            assertTrue(harness.owner.requestQualitySwitch(entry.occurrenceId, AudioQuality.HiRes))
+            val manual = harness.repository.calls.last()
+            assertEquals(RemotePlaybackQualityIntent.EXACT_MANUAL, manual.request.qualityIntent)
+            manual.result.complete(guarded("https://fsandroid.kugou.com/another-sq.flac", AudioQuality.SuperQuality))
+            yield()
+            assertNull(harness.owner.pendingQualitySwitchCandidateFor(entry.occurrenceId))
+            assertEquals(
+                AudioQuality.SuperQuality,
+                (harness.owner.stateFor(entry.occurrenceId) as RemotePlaybackSourceState.Resolved).source.resolvedQuality,
+            )
+
+            assertTrue(harness.owner.requestQualitySwitch(entry.occurrenceId, AudioQuality.HiRes))
+            harness.repository.calls.last().result.complete(
+                RemotePlaybackSourceResult.Success(RemotePlayableSource("https://fsandroid.kugou.com/unguarded.flac", AudioQuality.HiRes)),
+            )
+            yield()
+            assertNull(harness.owner.pendingQualitySwitchCandidateFor(entry.occurrenceId))
+
+            assertTrue(harness.owner.requestQualitySwitch(entry.occurrenceId, AudioQuality.HiRes))
+            harness.repository.calls.last().result.complete(guarded("https://fsandroid.kugou.com/hi.flac", AudioQuality.HiRes))
+            yield()
+            val candidate = checkNotNull(harness.owner.pendingQualitySwitchCandidateFor(entry.occurrenceId))
+            assertTrue(harness.owner.commitQualitySwitch(entry.occurrenceId, candidate.attemptId))
+            assertEquals(AudioQuality.HiRes, (harness.owner.stateFor(entry.occurrenceId) as RemotePlaybackSourceState.Resolved).source.resolvedQuality)
+            current = false
+            harness.owner.expireInvalidSources()
+            assertEquals(RemotePlaybackSourceFailure.AccessDenied, (harness.owner.stateFor(entry.occurrenceId) as RemotePlaybackSourceState.Failed).failure)
+            assertTrue(entry.occurrenceId in harness.owner.takeRetiredSourceOccurrences())
+        }
+    }
+
     @Test
     fun `current remote occurrence starts exactly one request with backward compatible standard quality`() = runBlocking {
         Harness().use { harness ->

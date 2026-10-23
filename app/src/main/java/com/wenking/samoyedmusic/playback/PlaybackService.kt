@@ -20,6 +20,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouAuthenticatedSourceRemote
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteUnifiedPlaybackSourceRepository
+import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceResolver
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
 import kotlinx.coroutines.CoroutineScope
@@ -240,7 +242,12 @@ class PlaybackService : MediaSessionService() {
                     ),
                 ),
                 lite = if (providerNetworkAllowed) {
-                    KugouLitePlaybackSourceRepository.production(this)
+                    KugouLiteUnifiedPlaybackSourceRepository(
+                        freeStandard = KugouLitePlaybackSourceRepository.production(this),
+                        vip = KugouLiteVipSourceResolver.production(
+                            requireNotNull(productionAuthRuntime),
+                        )::resolve,
+                    )
                 } else {
                     KugouLitePlaybackSourceRepository.offline(this)
                 },

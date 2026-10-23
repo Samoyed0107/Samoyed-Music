@@ -173,6 +173,17 @@ class KugouLitePlaylistMembershipSourceTest {
         }
     }
 
+    @Test fun fourHundredNineteenMembersRequireFiveCompletePagesBeforeQueueSnapshot() = runBlocking {
+        val pages = listOf(0, 100, 200, 300, 400).map { start ->
+            200 to rows(start, 419, ((start + 1)..minOf(start + 100, 419)).toList())
+        }
+        exercise(pages, LiteMembershipDiagnosticSink.Stage.SOURCE_ACCEPTED, true) { membership, _, paths ->
+            assertEquals(419, membership.total)
+            assertMappedIds(membership, (1..419).toList())
+            assertEquals(listOf("0", "100", "200", "300", "400"), requestOffsets(paths))
+        }
+    }
+
     @Test fun mismatchedBeginIndexRejected() = runBlocking {
         exercise(listOf(200 to rows(1, 1, emptyList())), LiteMembershipDiagnosticSink.Stage.BEGIN_SIZE_MISMATCH)
     }

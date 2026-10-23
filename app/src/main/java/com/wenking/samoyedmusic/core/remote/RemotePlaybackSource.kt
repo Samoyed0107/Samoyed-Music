@@ -29,13 +29,33 @@ sealed interface RemotePlaybackSourceIdentity {
     }
 }
 
+/** Resolution policy travels with the source request, never inferred from quality alone. */
+enum class RemotePlaybackQualityIntent { PREFERENCE_WITH_FALLBACK, EXACT_MANUAL }
+
 data class RemotePlaybackSourceRequest(
     val identity: RemotePlaybackSourceIdentity,
     val fileHash: String?,
     val playbackAccess: PlaybackAccess,
     val requestedQuality: AudioQuality? = null,
     val remoteBinding: KugouRemoteBinding? = null,
+    val qualityIntent: RemotePlaybackQualityIntent = RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK,
 ) {
+    /** Keeps the pre-B JVM constructor available for frozen independent static probes. */
+    constructor(
+        identity: RemotePlaybackSourceIdentity,
+        fileHash: String?,
+        playbackAccess: PlaybackAccess,
+        requestedQuality: AudioQuality?,
+        remoteBinding: KugouRemoteBinding?,
+    ) : this(
+        identity = identity,
+        fileHash = fileHash,
+        playbackAccess = playbackAccess,
+        requestedQuality = requestedQuality,
+        remoteBinding = remoteBinding,
+        qualityIntent = RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK,
+    )
+
     constructor(
         catalogRef: RemoteCatalogRef,
         fileHash: String?,
@@ -44,12 +64,14 @@ data class RemotePlaybackSourceRequest(
         albumAudioId: String? = null,
         albumId: String? = null,
         remoteBinding: KugouRemoteBinding? = null,
+        qualityIntent: RemotePlaybackQualityIntent = RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK,
     ) : this(
         identity = RemotePlaybackSourceIdentity.CanonicalCatalog(catalogRef, albumAudioId, albumId),
         fileHash = fileHash,
         playbackAccess = playbackAccess,
         requestedQuality = requestedQuality,
         remoteBinding = remoteBinding,
+        qualityIntent = qualityIntent,
     )
 
     val albumAudioId: String?

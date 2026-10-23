@@ -8,11 +8,11 @@ import org.junit.Test
 
 class LiteQualityNegotiationTest {
     @Test
-    fun allFourPreferencesResolveToStandardOnKnownLite() {
+    fun allFourPreferencesReachTheUnifiedKnownLiteResolver() {
         val lite = KugouBackendProvenance.Known(KugouBackend.LITE)
         listOf(AudioQuality.Standard, AudioQuality.HighQuality, AudioQuality.SuperQuality, AudioQuality.HiRes)
             .forEach { preferred ->
-                assertEquals(AudioQuality.Standard, negotiatePlaybackQuality(preferred, lite))
+                assertEquals(preferred, negotiatePlaybackQuality(preferred, lite))
             }
     }
 

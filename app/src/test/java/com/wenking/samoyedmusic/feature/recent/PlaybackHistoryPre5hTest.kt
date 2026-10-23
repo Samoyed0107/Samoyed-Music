@@ -18,6 +18,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.isEligibleForCurrentStandardResolver
+import com.wenking.samoyedmusic.playback.isEligibleForCurrentRemoteQualitySwitch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -430,6 +431,7 @@ class PlaybackHistoryPre5hTest {
         assertEquals(canonical, replay.song?.id)
         assertEquals(lite, replay.remoteBinding)
         assertFalse(replay.isEligibleForCurrentStandardResolver())
+        assertTrue(replay.isEligibleForCurrentRemoteQualitySwitch())
     }
 
     @Test
