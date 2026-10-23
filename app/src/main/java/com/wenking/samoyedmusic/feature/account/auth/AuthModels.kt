@@ -97,6 +97,49 @@ interface InstallDeviceIdentityStore {
         }
 }
 
+data class LiteRegisteredDeviceAuthority(
+    val mid: String,
+    val dfid: String,
+) {
+    init {
+        require(mid.isNotEmpty() && mid.all(Char::isDigit)) { "Lite registered MID must be decimal digits." }
+        require(LiteDfidRules.isValid(dfid)) { "Lite registered DFID is invalid." }
+    }
+}
+
+/**
+ * Keeps the historical Lite auth JSON only for non-authoritative local fields while projecting the
+ * source-verified registration MID/DFID into every loaded/persisted identity. Migration is
+ * idempotent: the registration store remains the authority and an interrupted AtomicFile rewrite is
+ * retried on the next load.
+ */
+class LiteRegistrationBackedIdentityStore(
+    private val delegate: InstallDeviceIdentityStore,
+    private val registeredAuthority: () -> LiteRegisteredDeviceAuthority?,
+) : InstallDeviceIdentityStore {
+    override val processAuthorityKey: String = "lite-registration-backed:${delegate.processAuthorityKey}"
+
+    override fun load(): InstallDeviceIdentity? = synchronized(lock) {
+        val current = delegate.load() ?: return@synchronized null
+        canonicalize(current).also { canonical ->
+            if (canonical != current) delegate.replace(canonical)
+        }
+    }
+
+    override fun replace(identity: InstallDeviceIdentity) = synchronized(lock) {
+        delegate.replace(canonicalize(identity))
+    }
+
+    private fun canonicalize(identity: InstallDeviceIdentity): InstallDeviceIdentity {
+        val authority = registeredAuthority() ?: return identity
+        return identity.copy(mid = authority.mid, dfid = authority.dfid)
+    }
+
+    private companion object {
+        val lock = Any()
+    }
+}
+
 private object InstallDeviceIdentityProcessAuthority {
     private val locks = ConcurrentHashMap<String, Any>()
 

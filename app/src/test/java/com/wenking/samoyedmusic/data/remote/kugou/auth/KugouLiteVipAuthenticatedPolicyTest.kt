@@ -4,7 +4,6 @@ import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.*
-import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import okio.Buffer
@@ -13,7 +12,7 @@ import org.junit.Test
 
 class KugouLiteVipAuthenticatedPolicyTest {
     private val device = InstallDeviceIdentity(
-        "lite-vip-install", "lite-vip-provider-seed", "standard-mid-must-not-leak",
+        "lite-vip-install", "legacy-provider-seed-must-not-drive-wire", "281949768489412648962353822266799178366",
         "lite-vip-uuid", "standard-device-code-must-not-leak", "lite-vip-dfid",
     )
     private val credential = AccountCredentialEnvelope(
@@ -36,9 +35,9 @@ class KugouLiteVipAuthenticatedPolicyTest {
         assertEquals("11430", query["clientver"])
         assertEquals("42", query["userid"])
         assertEquals("synthetic-lite-token", query["token"])
-        assertEquals(expectedLiteMid(device.providerSeed), query["mid"])
+        assertEquals(device.mid, query["mid"])
         assertEquals(independentLiteSign(query - "signature"), query["signature"])
-        assertFalse(request.toString().contains("standard-mid-must-not-leak"))
+        assertFalse(request.toString().contains(device.providerSeed))
     }
 
     @Test fun privilegeWireInjectsCurrentLiteAuthorityWithoutLogicalCredentialFields() {
@@ -84,12 +83,12 @@ class KugouLiteVipAuthenticatedPolicyTest {
             assertFalse(query.containsKey("page_id"))
             assertFalse(query.containsKey("ppage_id"))
             assertEquals(
-                md5(HASH_HIGH + KEY_SALT + "3116" + expectedLiteMid(device.providerSeed) + "42"),
+                md5(HASH_HIGH + KEY_SALT + "3116" + device.mid + "42"),
                 query["key"],
             )
             if (grant == null) {
-                assertEquals("ca6fd51c5f04a302f64b950cd5dcb606", query["key"])
-                assertEquals("a7b4a5dc498ed334c35897d90d810ecd", query["signature"])
+                assertEquals("5593f85a23eaf72e7964136299cd4c82", query["key"])
+                assertEquals("ffc4a0af2eb47eac0ac469b65774fcb3", query["signature"])
             }
             when (grant) {
                 is LiteVipContentGrantWire.Auth -> {
@@ -168,7 +167,6 @@ class KugouLiteVipAuthenticatedPolicyTest {
         return md5(APP_KEY + canonical + body + APP_KEY)
     }
 
-    private fun expectedLiteMid(seed: String): String = BigInteger(1, md5Bytes(md5(seed))).toString(10)
     private fun md5(value: String): String = md5Bytes(value).joinToString("") { "%02x".format(it.toInt() and 0xff) }
     private fun md5Bytes(value: String) =
         MessageDigest.getInstance("MD5").digest(value.toByteArray(StandardCharsets.UTF_8))

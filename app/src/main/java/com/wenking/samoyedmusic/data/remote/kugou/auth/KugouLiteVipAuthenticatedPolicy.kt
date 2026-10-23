@@ -13,7 +13,6 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
-import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -430,8 +429,7 @@ private fun String.requireLiteVipToken(): String = also {
     }
 }
 
-private fun liteVipMid(device: InstallDeviceIdentity): String =
-    BigInteger(1, md5Bytes(md5Hex(device.providerSeed))).toString(10)
+private fun liteVipMid(device: InstallDeviceIdentity): String = device.mid
 
 private fun md5Hex(value: String): String =
     md5Bytes(value).joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }

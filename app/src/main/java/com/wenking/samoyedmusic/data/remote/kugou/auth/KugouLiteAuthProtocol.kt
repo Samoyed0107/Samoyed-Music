@@ -25,7 +25,6 @@ import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
 import com.wenking.samoyedmusic.feature.account.auth.SecureSessionValidator
 import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
 import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
-import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -115,10 +114,14 @@ internal class KugouLiteAuthRequestFactory(
         val t2Clock = clockMillis()
         val nativeClock = clockMillis()
         val t1 = aesHex("|$t1Clock", LITE_T1_KEY, LITE_T1_IV)
-        val component1 = md5Hex(device.providerSeed)
+        // Official Concept 5.2.9 j._e denied-identity projection:
+        // "" | MD5(default MAC) | default MAC | Build.MODEL | currentTimeMillis.
+        // Samoyed deliberately does not synthesize a telephony/Android-id input from providerSeed.
+        val model = machineModel?.invoke()?.trim()?.takeIf(String::isNotEmpty)
+            ?: error("Lite token restore requires source-backed machine model authority.")
         val component2 = md5Hex(LITE_DEFAULT_MAC)
         val t2 = aesHex(
-            "$component1|$component2|$LITE_DEFAULT_MAC|${liteDeviceCode(device)}|$t2Clock",
+            "|$component2|$LITE_DEFAULT_MAC|$model|$t2Clock",
             LITE_T2_KEY,
             LITE_T2_IV,
         )
@@ -702,8 +705,7 @@ private inline fun <T, R> AuthGatewayResult<T>.flatMap(transform: (T) -> AuthGat
     is AuthGatewayResult.Failure -> this
 }
 
-private fun liteMid(device: InstallDeviceIdentity): String =
-    BigInteger(1, md5Bytes(md5Hex(device.providerSeed))).toString(10)
+private fun liteMid(device: InstallDeviceIdentity): String = device.mid
 
 private fun liteDeviceCode(device: InstallDeviceIdentity): String {
     val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"

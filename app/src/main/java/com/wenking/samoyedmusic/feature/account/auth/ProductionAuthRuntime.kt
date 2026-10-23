@@ -2,6 +2,10 @@ package com.wenking.samoyedmusic.feature.account.auth
 
 import android.app.Application
 import android.os.Build
+import com.wenking.samoyedmusic.core.lite.Lite529MidDeriver
+import com.wenking.samoyedmusic.core.lite.LiteDfidRules
+import com.wenking.samoyedmusic.core.lite.MidProvenance
+import com.wenking.samoyedmusic.core.lite.SamoyedLiteRegistrationStore
 import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
@@ -230,12 +234,32 @@ class ProductionAuthRuntimes private constructor(
                 store = NoBackupInstallDeviceIdentityStore(application),
                 factory = InstallDeviceIdentityFactory(),
             )
+            val liteRegistrationStore = SamoyedLiteRegistrationStore(application)
+            val liteLegacyIdentityStore = NoBackupInstallDeviceIdentityStore(
+                context = application,
+                storageFileName = "samoyed_lite_install_device_identity_v1.json",
+            )
             val liteIdentityOwner = InstallDeviceIdentityOwner(
-                store = NoBackupInstallDeviceIdentityStore(
-                    context = application,
-                    storageFileName = "samoyed_lite_install_device_identity_v1.json",
+                store = LiteRegistrationBackedIdentityStore(liteLegacyIdentityStore) {
+                    val registered = liteRegistrationStore.identity()
+                    val mid = registered.mid
+                    val dfid = registered.dfid
+                    if (
+                        registered.midProvenance == MidProvenance.SOURCE_VERIFIED_SAMOYED &&
+                        mid != null && mid.isNotEmpty() && mid.all(Char::isDigit) &&
+                        dfid != null && LiteDfidRules.isValid(dfid)
+                    ) {
+                        LiteRegisteredDeviceAuthority(mid = mid, dfid = dfid)
+                    } else {
+                        null
+                    }
+                },
+                // Before a validated registration exists, never mint a second provider MID from a
+                // random seed. The official privacy-denied registration projection is U(MD5("")).
+                factory = InstallDeviceIdentityFactory(
+                    deviceCode = { "lite" },
+                    midFromProviderSeed = { Lite529MidDeriver.privacyDenied() },
                 ),
-                factory = InstallDeviceIdentityFactory(deviceCode = { "lite" }),
             )
             val standardCrypto = JcaKugouAuthCrypto()
             val standardGateway = KugouAuthProviderGateway(

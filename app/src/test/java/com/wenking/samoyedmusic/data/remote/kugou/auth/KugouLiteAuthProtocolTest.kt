@@ -41,11 +41,11 @@ class KugouLiteAuthProtocolTest {
 
     private val device = InstallDeviceIdentity(
         installationId = "fixture-install",
-        providerSeed = "fixture-origin-android-id",
-        mid = "standard-mid-must-not-be-used",
+        providerSeed = "legacy-random-seed-must-not-drive-provider-wire",
+        mid = "281949768489412648962353822266799178366",
         uuid = "standard-uuid-must-not-be-used",
         deviceCode = "standard-device-must-not-be-used",
-        dfid = "-",
+        dfid = "registered-lite-dfid",
     )
     private val credential = AccountCredentialEnvelope(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
@@ -60,6 +60,7 @@ class KugouLiteAuthProtocolTest {
         val factory = KugouLiteAuthRequestFactory(
             clockMillis = { clocks.removeFirst() },
             responseSeed = { "0011223344556677" },
+            machineModel = { "sdk_gphone_x86" },
         )
 
         val prepared = factory.tokenRestore(credential, device)
@@ -71,9 +72,15 @@ class KugouLiteAuthProtocolTest {
         assertEquals("login.user.kugou.com", prepared.request.header("X-Router"))
         assertEquals("3116", prepared.request.url.queryParameter("appid"))
         assertEquals("11590", prepared.request.url.queryParameter("clientver"))
+        assertEquals(device.mid, prepared.request.url.queryParameter("mid"))
         assertEquals("-", prepared.request.url.queryParameter("uuid"))
         assertEquals(42L, body["userid"].asLong)
         assertEquals(1, body["plat"].asInt)
+        assertEquals(device.dfid, body["dfid"].asString)
+        assertEquals(
+            "|0f607264fc6318a92b9e13c65db7cd3c|02:00:00:00:00:00|sdk_gphone_x86|12",
+            decryptLiteT2(body["t2"].asString),
+        )
         assertEquals(
             "b855e718d73c900426280def0bb15f845a0d8763d3f3b613dda73bffc1aac6c7" +
                 "6a00a0d4cd7ed7c7c9039418c97c1218933b22028dad6b06b2300ff471f179af",
@@ -84,6 +91,18 @@ class KugouLiteAuthProtocolTest {
         assertTrue(body["t2"].asString.matches(Regex("[0-9a-f]+")))
         assertTrue(body["pk"].asString.matches(Regex("[0-9A-F]{256}")))
         assertNotNull(prepared.request.url.queryParameter("signature"))
+    }
+
+    private fun decryptLiteT2(cipherHex: String): String {
+        val encrypted = cipherHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        return Cipher.getInstance("AES/CBC/PKCS5Padding").run {
+            init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec("fd14b35e3f81af3817a20ae7adae7020".toByteArray(StandardCharsets.US_ASCII), "AES"),
+                IvParameterSpec("17a20ae7adae7020".toByteArray(StandardCharsets.US_ASCII)),
+            )
+            doFinal(encrypted).toString(StandardCharsets.UTF_8)
+        }
     }
 
     @Test
@@ -98,7 +117,7 @@ class KugouLiteAuthProtocolTest {
         assertEquals("3116", poll.url.queryParameter("appid"))
         assertEquals("2919", poll.url.queryParameter("srcappid"))
         assertEquals("-", poll.url.queryParameter("uuid"))
-        assertFalse(poll.url.toString().contains(device.mid))
+        assertEquals(device.mid, poll.url.queryParameter("mid"))
         assertFalse(poll.url.toString().contains(device.uuid))
         assertTrue(factory.qrPayload("fixture_key").startsWith("https://h5.kugou.com/"))
     }
@@ -246,7 +265,7 @@ class KugouLiteAuthProtocolTest {
         assertEquals("3116", root.url.queryParameter("appid"))
         assertEquals("11590", root.url.queryParameter("clientver"))
         assertEquals(acceptedLiteMid, root.url.queryParameter("mid"))
-        assertFalse(device.mid == root.url.queryParameter("mid"))
+        assertEquals(device.mid, root.url.queryParameter("mid"))
         assertEquals(device.uuid, root.url.queryParameter("uuid"))
         assertEquals("1", root.url.queryParameter("plat"))
         assertEquals("27", root.header("KG-TID"))
@@ -359,7 +378,7 @@ class KugouLiteAuthProtocolTest {
             requireNotNull(request.url.queryParameter("mid"))
         }
         assertEquals(1, mids.distinct().size)
-        assertFalse(productionIdentity.mid == mids.first())
+        assertEquals(productionIdentity.mid, mids.first())
 
         // These fields have distinct official contracts; MID consistency must not collapse them.
         assertEquals("-", restore.url.queryParameter("uuid"))

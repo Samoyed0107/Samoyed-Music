@@ -146,7 +146,11 @@ class R51LiteDualRuntimeControllerTest {
 
     private fun fixedFactory(): KugouLiteAuthRequestFactory {
         var now = 1_700_000_000_000L
-        return KugouLiteAuthRequestFactory(clockMillis = { now++ }, responseSeed = { "0011223344556677" })
+        return KugouLiteAuthRequestFactory(
+            clockMillis = { now++ },
+            responseSeed = { "0011223344556677" },
+            machineModel = { "sdk_gphone_x86" },
+        )
     }
 
     private fun response(body: String): AuthGatewayResult<KugouAuthHttpResponse> =
@@ -165,7 +169,9 @@ class R51LiteDualRuntimeControllerTest {
         mid = "1",
         uuid = "uuid",
         deviceCode = "device",
-        dfid = "-",
+        // R51 exercises account pair/restore after the Lite Free registration authority exists.
+        // Since R1, "-" is deliberately rejected as an unregistered placeholder.
+        dfid = "registered-lite-dfid",
     )
 }
 
