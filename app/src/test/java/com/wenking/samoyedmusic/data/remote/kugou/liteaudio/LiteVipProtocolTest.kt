@@ -77,6 +77,25 @@ class LiteVipProtocolTest {
         }
     }
 
+    @Test fun presentBlankTemporalEvidenceCannotBeRescuedByAnotherValidExpiry() {
+        val parser = LiteVipEntitlementParser { NOW }
+        val baseline = """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":1,"is_paid_vip":1,"userid":42,%s}]}}"""
+        val invalidCases = listOf(
+            """"vip_begin_time":"","vip_end_time":"2035-01-01" """,
+            """"vip_end_time":"","paid_vip_expire_time":"2035-01-01" """,
+            """"paid_vip_expire_time":"   ","vip_end_time":"2035-01-01" """,
+        )
+        invalidCases.forEach { fields ->
+            val parsed = parser.parse(baseline.format(fields), account, generation)
+                as LiteVipEntitlementParseResult.Success
+            assertFalse(parsed.entitlement.permitsVipRequired(AudioQuality.HiRes))
+        }
+        val optionalAbsent = parser.parse(
+            baseline.format(""""vip_end_time":"2035-01-01" """), account, generation,
+        ) as LiteVipEntitlementParseResult.Success
+        assertTrue(optionalAbsent.entitlement.permitsVipRequired(AudioQuality.HiRes))
+    }
+
     @Test fun entitlementPreservesProductsAndRejectsDifferentAccount() {
         val parsed = LiteVipEntitlementParser().parse(entitlementBody(), account, generation)
             as LiteVipEntitlementParseResult.Success

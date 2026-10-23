@@ -510,7 +510,7 @@ private fun LiteVipProductEvidence.isActiveConceptProductAt(nowEpochSeconds: Lon
         is ProviderTimeField.Value -> if (begin.epochSeconds > nowEpochSeconds) return false
         ProviderTimeField.Absent -> Unit
     }
-    val expiryFields = listOf(vipEndTime, paidVipExpireTime).filterNotNull().filter { it.isNotBlank() }
+    val expiryFields = listOf(vipEndTime, paidVipExpireTime).filterNotNull()
     if (expiryFields.isEmpty()) return false
     for (rawEnd in expiryFields) {
         when (val end = parseProviderTime(rawEnd, dateIsEndExclusive = true)) {
@@ -529,8 +529,9 @@ private sealed interface ProviderTimeField {
 }
 
 private fun parseProviderTime(raw: String?, dateIsEndExclusive: Boolean): ProviderTimeField {
-    val value = raw?.trim().orEmpty()
-    if (value.isEmpty()) return ProviderTimeField.Absent
+    if (raw == null) return ProviderTimeField.Absent
+    val value = raw.trim()
+    if (value.isEmpty()) return ProviderTimeField.Invalid
     val zone = ZoneId.systemDefault()
     runCatching { LocalDateTime.parse(value, PROVIDER_DATE_TIME).atZone(zone).toEpochSecond() }.getOrNull()?.let {
         return ProviderTimeField.Value(it)
