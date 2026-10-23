@@ -19,6 +19,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 
 internal data class LiteVipProductEvidence(
     val busiType: String?,
@@ -105,9 +106,9 @@ internal class LiteVipEntitlementParser(
                     isVip = isVip,
                     isPaidVip = isPaidVip,
                     purchasedType = product.optionalStrictInt("purchased_type"),
-                    vipBeginTime = product.stringOrNull("vip_begin_time"),
-                    vipEndTime = product.stringOrNull("vip_end_time"),
-                    paidVipExpireTime = product.stringOrNull("paid_vip_expire_time"),
+                    vipBeginTime = product.optionalStrictString("vip_begin_time"),
+                    vipEndTime = product.optionalStrictString("vip_end_time"),
+                    paidVipExpireTime = product.optionalStrictString("paid_vip_expire_time"),
                     yType = product.optionalStrictInt("y_type"),
                     userId = product.numericTextOrNull("userid"),
                 )
@@ -455,6 +456,15 @@ private fun JsonObject.strictStringField(name: String): String? {
     return element.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 }
 
+private fun JsonObject.optionalStrictString(name: String): String? {
+    if (!has(name)) return null
+    val element = get(name) ?: throw IllegalArgumentException("Invalid string field: $name")
+    if (!element.isJsonPrimitive || !element.asJsonPrimitive.isString) {
+        throw IllegalArgumentException("Invalid string field: $name")
+    }
+    return element.asString
+}
+
 private fun JsonObject.stringOrNumericTextField(name: String): String? {
     if (!has(name)) return null
     val element = get(name) ?: return null
@@ -488,7 +498,10 @@ private fun JsonArray.mapStringsStrict(): List<String>? {
 }
 
 private val ACTIVE_CONCEPT_PRODUCT_TYPES = setOf("dvip", "qvip", "svip", "wvip", "evip")
-private val PROVIDER_DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+private val PROVIDER_DATE_TIME = DateTimeFormatter
+    .ofPattern("uuuu-MM-dd HH:mm:ss")
+    .withResolverStyle(ResolverStyle.STRICT)
+private val PROVIDER_DATE = DateTimeFormatter.ISO_LOCAL_DATE.withResolverStyle(ResolverStyle.STRICT)
 
 private fun LiteVipProductEvidence.isActiveConceptProductAt(nowEpochSeconds: Long): Boolean {
     if (busiType != "concept" || productType !in ACTIVE_CONCEPT_PRODUCT_TYPES || isVip != 1) return false
@@ -523,7 +536,7 @@ private fun parseProviderTime(raw: String?, dateIsEndExclusive: Boolean): Provid
         return ProviderTimeField.Value(it)
     }
     runCatching {
-        val date = LocalDate.parse(value)
+        val date = LocalDate.parse(value, PROVIDER_DATE)
         val boundary = if (dateIsEndExclusive) date.plusDays(1).atStartOfDay() else date.atStartOfDay()
         boundary.atZone(zone).toEpochSecond()
     }.getOrNull()?.let {

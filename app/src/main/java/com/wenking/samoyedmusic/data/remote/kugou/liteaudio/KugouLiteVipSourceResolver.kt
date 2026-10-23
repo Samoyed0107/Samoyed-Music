@@ -210,6 +210,10 @@ internal class KugouLiteVipSourceResolver(
             return failure(LiteVipSourceFailure.MissingContentAuthorization)
         }
         val privilegeTopHash = normalizedRenditionHash(privilege.top.hash)
+        val canonicalStandardConflict = privilege.orderedRelateGoods.any { evidence ->
+            evidence.quality == AudioQuality.Standard &&
+                normalizedRenditionHash(evidence.hash)?.let { it != baseHash } == true
+        }
 
         val albumAudioId = when (val identity = playback.identity) {
             is RemotePlaybackSourceIdentity.KugouProviderNative -> {
@@ -232,6 +236,15 @@ internal class KugouLiteVipSourceResolver(
                 identity.albumAudioId
             }
             is RemotePlaybackSourceIdentity.CanonicalCatalog -> {
+                if (selectedEvidence.albumAudioId == null &&
+                    privilege.top.albumAudioId == null &&
+                    privilegeTopHash != baseHash
+                ) {
+                    return failure(LiteVipSourceFailure.InvalidIdentity)
+                }
+                if (canonicalStandardConflict) {
+                    return failure(LiteVipSourceFailure.IdentityHydrationFailed)
+                }
                 val alreadyKnown = identity.albumAudioId
                 if (alreadyKnown != null) {
                     if (!alreadyKnown.matches(Regex("[1-9][0-9]*")) ||
@@ -255,7 +268,11 @@ internal class KugouLiteVipSourceResolver(
                         mixSongId = mixSongId,
                         expectedStandardHash = baseHash,
                         knownAlbumId = playback.albumId,
-                        expectedQualityHashes = privilege.qualityHashes(),
+                        expectedQualityHashes = if (selected.quality == AudioQuality.Standard) {
+                            emptyMap()
+                        } else {
+                            mapOf(selected.quality to selected.hash)
+                        },
                     )
                     val hydrated = when (val parsed = identityParser.parse(hydrationResponse.body, lookup)) {
                         is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success -> parsed.value
@@ -311,9 +328,11 @@ internal class KugouLiteVipSourceResolver(
         if ((sourceEvidence.errcode != null && sourceEvidence.errcode != 0) ||
             (sourceEvidence.errorCode != null && sourceEvidence.errorCode != 0)
         ) {
+            val diagnosticCode = sourceEvidence.errorCode?.takeIf { it != 0 }
+                ?: sourceEvidence.errcode?.takeIf { it != 0 }
             return failure(
                 LiteVipSourceFailure.ProviderFailure(
-                    sourceEvidence.errorCode ?: sourceEvidence.errcode,
+                    diagnosticCode,
                     sourceEvidence.error,
                 ),
             )

@@ -48,6 +48,35 @@ class LiteVipProtocolTest {
         )
     }
 
+    @Test fun entitlementRejectsImpossibleCalendarAndPresentWrongTypeTimeEvidence() {
+        val parser = LiteVipEntitlementParser { NOW }
+        val impossibleEnd = parser.parse(
+            """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":1,"is_paid_vip":1,"userid":42,"vip_begin_time":"2020-01-01 00:00:00","vip_end_time":"2030-02-30 00:00:00"}]}}""",
+            account,
+            generation,
+        ) as LiteVipEntitlementParseResult.Success
+        assertFalse(impossibleEnd.entitlement.permitsVipRequired(AudioQuality.HiRes))
+
+        val impossibleBegin = parser.parse(
+            """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":1,"is_paid_vip":1,"userid":42,"vip_begin_time":"2020-02-30 00:00:00","vip_end_time":"2035-01-01 00:00:00"}]}}""",
+            account,
+            generation,
+        ) as LiteVipEntitlementParseResult.Success
+        assertFalse(impossibleBegin.entitlement.permitsVipRequired(AudioQuality.HiRes))
+
+        val wrongTypeBodies = listOf(
+            """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":1,"is_paid_vip":1,"userid":42,"vip_begin_time":9999999999,"vip_end_time":"2035-01-01"}]}}""",
+            """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":1,"is_paid_vip":1,"userid":42,"vip_begin_time":"2020-01-01","vip_end_time":"2035-01-01","paid_vip_expire_time":1}]}}""",
+            """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":1,"is_paid_vip":1,"userid":42,"vip_begin_time":["2020-01-01"],"vip_end_time":"2035-01-01"}]}}""",
+        )
+        wrongTypeBodies.forEach { body ->
+            assertEquals(
+                LiteVipEntitlementParseResult.InvalidResponse,
+                parser.parse(body, account, generation),
+            )
+        }
+    }
+
     @Test fun entitlementPreservesProductsAndRejectsDifferentAccount() {
         val parsed = LiteVipEntitlementParser().parse(entitlementBody(), account, generation)
             as LiteVipEntitlementParseResult.Success
