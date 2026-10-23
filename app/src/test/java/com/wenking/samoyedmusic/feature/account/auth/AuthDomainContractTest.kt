@@ -391,6 +391,20 @@ class AuthDomainContractTest {
     }
 
     @Test
+    fun deviceRegistrationRejectsPlaceholderBlankAndMalformedDfid() {
+        listOf("-", "", " ", "a b", "\n", "x".repeat(257)).forEach { invalid ->
+            assertTrue("unexpectedly accepted invalid DFID", runCatching { DeviceRegistrationResult(invalid) }.isFailure)
+        }
+        assertEquals("valid-dfid", DeviceRegistrationResult("valid-dfid").dfid)
+        val owner = InstallDeviceIdentityOwner(
+            MemoryInstallStore(),
+            InstallDeviceIdentityFactory(randomId = sequenceOf("install", "seed", "uuid").iterator()::next),
+        )
+        assertTrue(runCatching { owner.updateDfid("-") }.isFailure)
+        assertEquals(null, owner.getOrCreate().dfid)
+    }
+
+    @Test
     fun credentialRotation_preservesCanonicalAccountIdentity_andAdvancesGeneration() {
         val identity = AccountIdentity(AccountProvider.KUGOU, "user-42")
         val store = MemoryCredentialStore(

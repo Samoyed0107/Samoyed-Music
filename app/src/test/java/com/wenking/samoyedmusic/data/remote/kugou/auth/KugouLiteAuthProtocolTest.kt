@@ -31,6 +31,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouLiteAuthProtocolTest {
+    @Test
+    fun liteGatewayNeverFabricatesDeviceRegistrationFromPlaceholder() = runTest {
+        val gateway = KugouLiteAuthProviderGateway()
+        val missing = InstallDeviceIdentity("install", "seed", "mid", "uuid", "lite")
+        assertTrue(gateway.registerDevice(missing, null) is AuthGatewayResult.Failure)
+        assertTrue(gateway.registerDevice(missing.copy(dfid = "-"), null) is AuthGatewayResult.Failure)
+    }
+
     private val device = InstallDeviceIdentity(
         installationId = "fixture-install",
         providerSeed = "fixture-origin-android-id",

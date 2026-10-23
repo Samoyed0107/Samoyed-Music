@@ -429,7 +429,7 @@ internal class KugouLiteAuthProviderGateway(
         device: InstallDeviceIdentity,
         credential: AccountCredentialEnvelope?,
     ): AuthGatewayResult<DeviceRegistrationResult> =
-        AuthGatewayResult.Success(DeviceRegistrationResult(device.dfid ?: "-"))
+        AuthGatewayResult.Failure(AuthFailure.SecureValidationUnavailable)
 
     override suspend fun createQrChallenge(device: InstallDeviceIdentity): AuthGatewayResult<QrLoginChallenge> =
         execute(requestFactory.createQrChallenge(device)) { response ->

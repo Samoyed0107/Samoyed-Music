@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.lite.LiteDfidRules
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -109,7 +110,7 @@ class InstallDeviceIdentityOwner(
     fun getOrCreate(): InstallDeviceIdentity = store.getOrCreateAtomically(factory::create)
 
     fun updateDfid(dfid: String): InstallDeviceIdentity {
-        val normalized = dfid.trim().also { require(it.isNotEmpty()) { "dfid must be nonblank." } }
+        val normalized = dfid.also { require(LiteDfidRules.isValid(it)) { "Invalid device DFID." } }
         return store.updateAtomically { current ->
             (current ?: factory.create()).copy(dfid = normalized)
         }
@@ -357,7 +358,7 @@ value class MainlandChinaPhone private constructor(val digits: String) {
 
 data class DeviceRegistrationResult(val dfid: String) {
     init {
-        require(dfid.isNotBlank())
+        require(LiteDfidRules.isValid(dfid)) { "Invalid device registration DFID." }
     }
 }
 

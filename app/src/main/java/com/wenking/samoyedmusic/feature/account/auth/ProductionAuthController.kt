@@ -166,7 +166,9 @@ class ProductionAuthController internal constructor(
         device: InstallDeviceIdentity,
         credential: AccountCredentialEnvelope?,
     ): AuthGatewayResult<InstallDeviceIdentity> {
-        if (device.dfid != null) return AuthGatewayResult.Success(device)
+        if (device.dfid?.let(com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid) == true) {
+            return AuthGatewayResult.Success(device)
+        }
         val result = gateway.registerDevice(device, credential)
         return when (result) {
             is AuthGatewayResult.Success -> AuthGatewayResult.Success(
