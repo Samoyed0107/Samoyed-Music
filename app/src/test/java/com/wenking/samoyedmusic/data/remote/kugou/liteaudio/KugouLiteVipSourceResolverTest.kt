@@ -3,8 +3,11 @@ package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 import com.wenking.samoyedmusic.core.model.*
 import com.wenking.samoyedmusic.core.remote.*
 import com.wenking.samoyedmusic.data.remote.kugou.auth.*
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -235,6 +238,124 @@ class KugouLiteVipSourceResolverTest {
                 { 1L },
             ).resolve(request),
         )
+    }
+
+    @Test fun earlyDiagnosticFailuresAreDistinctAndAlwaysTerminateSafely() = runBlocking {
+        val request = LiteVipSourceRequest(providerNativeRequest(AudioQuality.Standard))
+
+        suspend fun capture(
+            attemptId: Long,
+            resolver: KugouLiteVipSourceResolver,
+        ): Pair<LiteVipSourceResult, List<String>> {
+            val lines = mutableListOf<String>()
+            PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+            return try {
+                val result = withContext(PlaybackDiagnosticAttempt(attemptId)) {
+                    resolver.resolve(request)
+                }
+                result to lines.toList()
+            } finally {
+                PlaybackVipRankDiagnostics.setObserverForTesting(null)
+            }
+        }
+
+        fun unavailable(availability: ProductionMediaAuthAvailability) = object : LiteVipAuthRuntime {
+            override fun availability() = availability
+            override fun isCurrent(context: AuthenticatedRequestContext) = false
+        }
+
+        val restoring = capture(
+            8101L,
+            KugouLiteVipSourceResolver(
+                unavailable(ProductionMediaAuthAvailability.Restoring),
+                { 1L },
+            ),
+        )
+        val loggedOut = capture(
+            8102L,
+            KugouLiteVipSourceResolver(
+                unavailable(ProductionMediaAuthAvailability.LoggedOut),
+                { 1L },
+            ),
+        )
+        val wrongNamespace = capture(
+            8103L,
+            KugouLiteVipSourceResolver(
+                SessionFixture(KugouSessionNamespace.STANDARD) { error("No dispatch") }.runtime,
+                { 1L },
+            ),
+        )
+        val notCurrentSession = SessionFixture { error("No dispatch") }.also { it.current = false }
+        val notCurrent = capture(
+            8104L,
+            KugouLiteVipSourceResolver(notCurrentSession.runtime, { 1L }),
+        )
+        val http503 = capture(
+            8105L,
+            KugouLiteVipSourceResolver(
+                SessionFixture { AuthenticatedResponse(503, "provider secret must never be logged") }.runtime,
+                { 1L },
+            ),
+        )
+        val timeout599 = capture(
+            8107L,
+            KugouLiteVipSourceResolver(
+                SessionFixture { AuthenticatedResponse(599, "Timeout with secret-token-sentinel") }.runtime,
+                { 1L },
+            ),
+        )
+        val network599 = capture(
+            8108L,
+            KugouLiteVipSourceResolver(
+                SessionFixture { AuthenticatedResponse(599, "Network with secret-token-sentinel") }.runtime,
+                { 1L },
+            ),
+        )
+        val malformed = capture(
+            8106L,
+            KugouLiteVipSourceResolver(
+                SessionFixture {
+                    AuthenticatedResponse(200, """{"malformed":"secret-token-sentinel"}""")
+                }.runtime,
+                { 1L },
+            ),
+        )
+
+        assertTrue(restoring.second.any { it.contains("stage=VIP_AUTH_AVAILABILITY category=RESTORING") })
+        assertTrue(loggedOut.second.any { it.contains("stage=VIP_AUTH_AVAILABILITY category=LOGGED_OUT") })
+        assertNotEquals(restoring.second, loggedOut.second)
+
+        assertTrue(wrongNamespace.second.any {
+            it.contains("stage=VIP_NAMESPACE_CURRENTNESS category=NAMESPACE_MISMATCH")
+        })
+        assertTrue(notCurrent.second.any {
+            it.contains("stage=VIP_NAMESPACE_CURRENTNESS category=NOT_CURRENT")
+        })
+        assertNotEquals(wrongNamespace.second, notCurrent.second)
+
+        assertTrue(http503.second.any {
+            it.contains("stage=VIP_ENTITLEMENT_RESULT category=HTTP_ERROR http_status=503")
+        })
+        assertTrue(timeout599.second.any {
+            it.contains("stage=VIP_ENTITLEMENT_RESULT category=TIMEOUT http_status=599")
+        })
+        assertTrue(network599.second.any {
+            it.contains("stage=VIP_ENTITLEMENT_RESULT category=NETWORK http_status=599")
+        })
+        assertNotEquals(timeout599.second, network599.second)
+        assertTrue(malformed.second.any {
+            it.contains("stage=VIP_ENTITLEMENT_RESULT category=PARSE_ERROR http_status=200")
+        })
+        assertNotEquals(http503.second, malformed.second)
+
+        listOf(restoring, loggedOut, wrongNamespace, notCurrent, http503, timeout599, network599, malformed)
+            .forEach { (_, lines) ->
+            assertTrue(lines.any { it.contains("stage=VIP_SOURCE_RESULT category=FAILURE") })
+            assertFalse(lines.any {
+                it.contains("provider secret", ignoreCase = true) ||
+                    it.contains("secret-token-sentinel", ignoreCase = true)
+            })
+        }
     }
 
     @Test fun transportFailuresRemainTyped() = runBlocking {

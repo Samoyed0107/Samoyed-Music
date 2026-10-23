@@ -18,6 +18,25 @@ class LiteVipRepairDiagnosticSafetyTest {
             assertEquals(stages.size, recorded.size)
             assertTrue(recorded.all { it.contains("attempt_id=42") && it.contains("backend=LITE") })
 
+            val safeCategories = listOf(
+                "AVAILABLE", "RESTORING", "LOGGED_OUT", "REAUTH_REQUIRED", "TRANSIENT_FAILURE",
+                "NAMESPACE_MISMATCH", "NOT_CURRENT", "CURRENT",
+                "HTTP_ERROR", "NETWORK", "TIMEOUT", "RATE_LIMITED", "ACCESS_DENIED",
+                "PARSE_ERROR", "PROVIDER_ERROR", "STALE_RESPONSE",
+                "SUCCESS", "FAILURE",
+            )
+            safeCategories.forEach { category ->
+                LiteAudioPlaybackDiagnostics.emit(
+                    attempt,
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_SOURCE_RESULT,
+                    detail = category,
+                )
+            }
+            assertEquals(stages.size + safeCategories.size, recorded.size)
+            assertTrue(safeCategories.all { category ->
+                recorded.any { it.contains("category=$category") }
+            })
+
             val before = recorded.size
             LiteAudioPlaybackDiagnostics.emit(
                 attempt,

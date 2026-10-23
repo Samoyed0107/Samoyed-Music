@@ -117,7 +117,15 @@ internal class KugouLiteVipSourceResolver(
     private val sourceParser: LiteChargedSourceParser = LiteChargedSourceParser(),
 ) {
     suspend fun resolve(request: LiteVipSourceRequest): LiteVipSourceResult = try {
-        resolveInternal(request)
+        resolveInternal(request).also { result ->
+            if (result is LiteVipSourceResult.Failure) {
+                LiteAudioPlaybackDiagnostics.emit(
+                    coroutineContext[PlaybackDiagnosticAttempt],
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_SOURCE_RESULT,
+                    detail = "FAILURE",
+                )
+            }
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (unexpected: Exception) {
@@ -132,8 +140,11 @@ internal class KugouLiteVipSourceResolver(
 
     private suspend fun resolveInternal(request: LiteVipSourceRequest): LiteVipSourceResult {
         val diagnosticAttempt = coroutineContext[PlaybackDiagnosticAttempt]
-        fun trace(stage: LiteAudioPlaybackDiagnostics.Stage) =
-            LiteAudioPlaybackDiagnostics.emit(diagnosticAttempt, stage)
+        fun trace(
+            stage: LiteAudioPlaybackDiagnostics.Stage,
+            detail: String = "NONE",
+            httpStatus: Int? = null,
+        ) = LiteAudioPlaybackDiagnostics.emit(diagnosticAttempt, stage, detail, httpStatus)
         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_RESOLVER_ENTERED)
         val playback = request.playback
         if (!isQualifiedLiteIdentity(playback)) return failure(LiteVipSourceFailure.WrongBackend)
@@ -147,20 +158,34 @@ internal class KugouLiteVipSourceResolver(
         if (!requestedQuality.isProviderRequestable) return failure(LiteVipSourceFailure.InvalidIdentity)
 
         val context = when (val availability = authRuntime.availability()) {
-            is ProductionMediaAuthAvailability.Available -> availability.context
-            ProductionMediaAuthAvailability.Restoring -> return failure(LiteVipSourceFailure.Restoring)
-            ProductionMediaAuthAvailability.LoggedOut -> return failure(LiteVipSourceFailure.LoggedOut)
-            is ProductionMediaAuthAvailability.ReAuthRequired ->
-                return failure(
+            is ProductionMediaAuthAvailability.Available -> {
+                trace(LiteAudioPlaybackDiagnostics.Stage.VIP_AUTH_AVAILABILITY, "AVAILABLE")
+                availability.context
+            }
+            ProductionMediaAuthAvailability.Restoring -> {
+                trace(LiteAudioPlaybackDiagnostics.Stage.VIP_AUTH_AVAILABILITY, "RESTORING")
+                return failure(LiteVipSourceFailure.Restoring)
+            }
+            ProductionMediaAuthAvailability.LoggedOut -> {
+                trace(LiteAudioPlaybackDiagnostics.Stage.VIP_AUTH_AVAILABILITY, "LOGGED_OUT")
+                return failure(LiteVipSourceFailure.LoggedOut)
+            }
+            is ProductionMediaAuthAvailability.ReAuthRequired -> {
+                val sourceFailure =
                     when (availability.error) {
                         is AuthFailure.DeviceValidationRequired ->
                             LiteVipSourceFailure.DeviceValidationRequired
                         AuthFailure.AccessDenied -> LiteVipSourceFailure.AccessDenied
                         else -> LiteVipSourceFailure.ReAuthRequired(availability.error.toString())
-                    },
+                    }
+                trace(
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_AUTH_AVAILABILITY,
+                    diagnosticTransportCategory(sourceFailure, fallback = "REAUTH_REQUIRED"),
                 )
-            is ProductionMediaAuthAvailability.TransientFailure ->
-                return failure(
+                return failure(sourceFailure)
+            }
+            is ProductionMediaAuthAvailability.TransientFailure -> {
+                val sourceFailure =
                     when (availability.error) {
                         AuthFailure.Network -> LiteVipSourceFailure.Network
                         AuthFailure.Timeout -> LiteVipSourceFailure.Timeout
@@ -170,21 +195,39 @@ internal class KugouLiteVipSourceResolver(
                             availability.error.message,
                         )
                         else -> LiteVipSourceFailure.TransientAuthFailure(availability.error.toString())
-                    },
+                    }
+                trace(
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_AUTH_AVAILABILITY,
+                    diagnosticTransportCategory(sourceFailure, fallback = "TRANSIENT_FAILURE"),
                 )
+                return failure(sourceFailure)
+            }
         }
         if (context.sessionNamespace != KugouSessionNamespace.LITE ||
-            context.sessionGeneration.namespace != KugouSessionNamespace.LITE ||
-            !authRuntime.isCurrent(context)
+            context.sessionGeneration.namespace != KugouSessionNamespace.LITE
         ) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.VIP_NAMESPACE_CURRENTNESS, "NAMESPACE_MISMATCH")
             return failure(LiteVipSourceFailure.StaleSession)
         }
-        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_AUTH_AVAILABILITY)
-        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_NAMESPACE_CURRENTNESS)
+        if (!authRuntime.isCurrent(context)) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.VIP_NAMESPACE_CURRENTNESS, "NOT_CURRENT")
+            return failure(LiteVipSourceFailure.StaleSession)
+        }
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_NAMESPACE_CURRENTNESS, "CURRENT")
 
         val entitlementResponse = executeCurrent(context, liteVipEntitlementRequest())
-            ?: return failure(LiteVipSourceFailure.StaleSession)
-        responseFailure(entitlementResponse)?.let { return failure(it) }
+            ?: run {
+                trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT, "STALE_RESPONSE")
+                return failure(LiteVipSourceFailure.StaleSession)
+            }
+        responseFailure(entitlementResponse)?.let { sourceFailure ->
+            trace(
+                LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                diagnosticTransportCategory(sourceFailure),
+                entitlementResponse.statusCode,
+            )
+            return failure(sourceFailure)
+        }
         val entitlement = when (
             val parsed = entitlementParser.parse(
                 entitlementResponse.body,
@@ -193,30 +236,84 @@ internal class KugouLiteVipSourceResolver(
             )
         ) {
             is LiteVipEntitlementParseResult.Success -> parsed.entitlement
-            is LiteVipEntitlementParseResult.ProviderFailure ->
+            is LiteVipEntitlementParseResult.ProviderFailure -> {
+                trace(
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                    "PROVIDER_ERROR",
+                    entitlementResponse.statusCode,
+                )
                 return failure(LiteVipSourceFailure.ProviderFailure(parsed.errorCode, parsed.message))
-            LiteVipEntitlementParseResult.InvalidResponse ->
+            }
+            LiteVipEntitlementParseResult.InvalidResponse -> {
+                trace(
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                    "PARSE_ERROR",
+                    entitlementResponse.statusCode,
+                )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            }
         }
         if (!authRuntime.isCurrent(context) || entitlement.sessionGeneration != context.sessionGeneration) {
+            trace(
+                LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                "STALE_RESPONSE",
+                entitlementResponse.statusCode,
+            )
             return failure(LiteVipSourceFailure.StaleSession)
         }
-        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT)
+        trace(
+            LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+            "SUCCESS",
+            entitlementResponse.statusCode,
+        )
 
         val privilegeResponse = executeCurrent(
             context,
             liteVipPrivilegeRequest(baseHash, playback.albumId, entitlement.providerVipType),
-        ) ?: return failure(LiteVipSourceFailure.StaleSession)
-        responseFailure(privilegeResponse)?.let { return failure(it) }
+        ) ?: run {
+            trace(LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT, "STALE_RESPONSE")
+            return failure(LiteVipSourceFailure.StaleSession)
+        }
+        responseFailure(privilegeResponse)?.let { sourceFailure ->
+            trace(
+                LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
+                diagnosticTransportCategory(sourceFailure),
+                privilegeResponse.statusCode,
+            )
+            return failure(sourceFailure)
+        }
         val privilege = when (val parsed = privilegeParser.parse(privilegeResponse.body)) {
             is LiteVipPrivilegeParseResult.Success -> parsed.evidence
-            is LiteVipPrivilegeParseResult.ProviderFailure ->
+            is LiteVipPrivilegeParseResult.ProviderFailure -> {
+                trace(
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
+                    "PROVIDER_ERROR",
+                    privilegeResponse.statusCode,
+                )
                 return failure(LiteVipSourceFailure.ProviderFailure(parsed.errorCode ?: parsed.status, parsed.message))
-            LiteVipPrivilegeParseResult.InvalidResponse ->
+            }
+            LiteVipPrivilegeParseResult.InvalidResponse -> {
+                trace(
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
+                    "PARSE_ERROR",
+                    privilegeResponse.statusCode,
+                )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            }
         }
-        if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
-        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT)
+        if (!authRuntime.isCurrent(context)) {
+            trace(
+                LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
+                "STALE_RESPONSE",
+                privilegeResponse.statusCode,
+            )
+            return failure(LiteVipSourceFailure.StaleSession)
+        }
+        trace(
+            LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
+            "SUCCESS",
+            privilegeResponse.statusCode,
+        )
 
         val selection = privilege.selectLiteVipRenditionEvidence(
             requested = requestedQuality,
@@ -396,7 +493,7 @@ internal class KugouLiteVipSourceResolver(
             elapsedMs = elapsedMs,
             current = authRuntime::isCurrent,
         )
-        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_SOURCE_RESULT)
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_SOURCE_RESULT, "SUCCESS")
         return LiteVipSourceResult.Success(
             LiteVipResolvedSource(
                 playable = RemotePlayableSource(uri, resolvedQuality, guard = guard),
@@ -429,6 +526,19 @@ internal class KugouLiteVipSourceResolver(
             LiteVipSourceFailure.Network
         response.statusCode !in 200..299 -> LiteVipSourceFailure.ProviderFailure(response.statusCode)
         else -> null
+    }
+
+    private fun diagnosticTransportCategory(
+        failure: LiteVipSourceFailure,
+        fallback: String = "HTTP_ERROR",
+    ): String = when (failure) {
+        LiteVipSourceFailure.Network -> "NETWORK"
+        LiteVipSourceFailure.Timeout -> "TIMEOUT"
+        LiteVipSourceFailure.RateLimited -> "RATE_LIMITED"
+        LiteVipSourceFailure.AccessDenied -> "ACCESS_DENIED"
+        is LiteVipSourceFailure.ReAuthRequired -> "REAUTH_REQUIRED"
+        LiteVipSourceFailure.StaleSession -> "STALE_RESPONSE"
+        else -> fallback
     }
 
     private fun failure(value: LiteVipSourceFailure): LiteVipSourceResult =

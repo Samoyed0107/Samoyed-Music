@@ -5,6 +5,15 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 
 /** Closed-vocabulary, Debug-only trace. Never pass raw provider or Media3 input as a field. */
 internal object LiteAudioPlaybackDiagnostics {
+    private val SAFE_DETAILS = setOf(
+        "NONE", "SONGS", "ALBUM", "PLAYLIST", "OTHER", "LITE", "STANDARD", "UNKNOWN",
+        "AVAILABLE", "RESTORING", "LOGGED_OUT", "REAUTH_REQUIRED", "TRANSIENT_FAILURE",
+        "NAMESPACE_MISMATCH", "NOT_CURRENT", "CURRENT",
+        "HTTP_ERROR", "NETWORK", "TIMEOUT", "RATE_LIMITED", "ACCESS_DENIED",
+        "PARSE_ERROR", "PROVIDER_ERROR", "STALE_RESPONSE",
+        "SUCCESS", "FAILURE",
+    )
+
     enum class Stage {
         QUEUE_ACCEPTED, QUEUE_REJECTED, IDENTITY_VALID, IDENTITY_INVALID,
         CREDENTIAL_AVAILABLE, CREDENTIAL_MISSING, REQUEST_BUILT, REQUEST_REJECTED,
@@ -38,7 +47,7 @@ internal object LiteAudioPlaybackDiagnostics {
     fun emit(attempt: PlaybackDiagnosticAttempt?, stage: Stage, detail: String = "NONE", httpStatus: Int? = null) {
         if (!BuildConfig.DEBUG || attempt == null) return
         // Detail must be a hard-coded category selected from this fixed vocabulary.
-        if (detail !in setOf("NONE", "SONGS", "ALBUM", "PLAYLIST", "OTHER", "LITE", "STANDARD", "UNKNOWN")) return
+        if (detail !in SAFE_DETAILS) return
         val safeStatus = httpStatus?.takeIf { it in 100..599 }
         PlaybackVipRankDiagnostics.emit(
             PlaybackDiagnosticRecord("LITE_AUDIO_STAGE", attempt,
