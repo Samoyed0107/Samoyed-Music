@@ -67,6 +67,13 @@ internal fun mergePlaybackControllerState(
                     resolvedQuality = structural?.resolvedPlaybackQuality,
                     manualSwitchSupported = structural?.qualitySwitchAvailable == true,
                 )
+            } else if (entry.requiresProviderNativeRemoteResolution()) {
+                PlaybackQualityInfo.forProviderNativeResolvedPlayback(
+                    resolvedQuality = structural?.takeIf { it.currentOccurrenceId == entry.occurrenceId }
+                        ?.resolvedPlaybackQuality,
+                    manualSwitchSupported = structural?.currentOccurrenceId == entry.occurrenceId &&
+                        structural.qualitySwitchAvailable && entry.isEligibleForCurrentRemoteQualitySwitch(),
+                )
             } else {
                 entry.song?.let(PlaybackQualityInfo::forSong)
             }

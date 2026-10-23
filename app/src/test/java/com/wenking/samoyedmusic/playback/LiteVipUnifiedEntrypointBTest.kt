@@ -29,6 +29,9 @@ import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumDetail
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumId
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumSongMember
 import com.wenking.samoyedmusic.feature.entitydetail.liteAlbumPlaybackQueue
+import com.wenking.samoyedmusic.providerNativePlayerMoreActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongActionId
+import com.wenking.samoyedmusic.feature.songaction.playerMoreActionsFor
 import com.wenking.samoyedmusic.feature.recent.ProductionRecentSongEntry
 import com.wenking.samoyedmusic.feature.recent.toPlaybackQueueEntryOrNull
 import com.wenking.samoyedmusic.feature.search.SearchSongResult
@@ -42,11 +45,53 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiteVipUnifiedEntrypointBTest {
     private val hash = "0123456789abcdef0123456789abcdef"
+
+    @Test
+    fun productionNativeAlbumQueueProjectsActualQualityAndManualMenuOnlyWhenAuthorized() {
+        val entry = albumEntry()
+        assertNull(entry.song)
+        assertTrue(entry.requiresProviderNativeRemoteResolution())
+        assertEquals(KugouBackendProvenance.Known(KugouBackend.LITE), entry.remoteBinding?.provenance)
+
+        val structural = PlaybackStructuralSnapshot(
+            queueEntries = listOf(entry), currentQueueIndex = 0,
+            currentOccurrenceId = entry.occurrenceId,
+            resolvedPlaybackQuality = AudioQuality.SuperQuality,
+            playbackMode = PlaybackMode.Sequential, phase = PlaybackPhase.Ready, error = null,
+            qualitySwitchAvailable = true,
+        )
+        val merged = mergePlaybackControllerState(
+            structural, PlaybackControllerTiming(connected = true), emptyPlaybackControllerState(),
+        )
+        assertEquals(AudioQuality.SuperQuality, merged.currentPlaybackQuality)
+        assertTrue(merged.qualityInfo?.manualSwitchSupported == true)
+        assertEquals(PlaybackQualityAvailability.Current,
+            merged.qualityInfo?.capabilities?.single { it.quality == AudioQuality.SuperQuality }?.availability)
+        val menu = requireNotNull(providerNativePlayerMoreActionRequest(entry, qualitySwitchAvailable =
+            merged.qualityInfo?.manualSwitchSupported == true))
+        assertTrue(playerMoreActionsFor(menu).any { it.id == SongActionId.Quality })
+
+        val noQuality = mergePlaybackControllerState(
+            structural.copy(qualitySwitchAvailable = false),
+            PlaybackControllerTiming(), emptyPlaybackControllerState(),
+        )
+        assertFalse(noQuality.qualityInfo?.manualSwitchSupported == true)
+        val unavailable = requireNotNull(providerNativePlayerMoreActionRequest(entry,
+            qualitySwitchAvailable = noQuality.qualityInfo?.manualSwitchSupported == true))
+        assertFalse(playerMoreActionsFor(unavailable).any { it.id == SongActionId.Quality })
+        val unresolved = mergePlaybackControllerState(
+            structural.copy(resolvedPlaybackQuality = null),
+            PlaybackControllerTiming(), emptyPlaybackControllerState(),
+        )
+        assertEquals(AudioQuality.Unknown, unresolved.currentPlaybackQuality)
+    }
 
     @Test
     fun mandatoryLiteEntryPointsProduceTypedRequestsForTheSameRemoteStateMachine() = runBlocking {

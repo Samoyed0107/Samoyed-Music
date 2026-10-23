@@ -299,11 +299,16 @@ internal fun resolvePlayerMoreRequest(
             capabilities = SongActionCapabilities(canPlayNext = true, canShare = false),
             information = playbackPresentationInformation(current.presentation),
             anchor = anchor, playbackEntry = current,
+            nativeRemoteQualitySwitchAvailable = current.song == null &&
+                current.source == PlaybackQueueSource.ProviderNativeRemote &&
+                playerState.qualityInfo?.manualSwitchSupported == true,
         )
     }
     if (playerState.currentQueueSource == PlaybackQueueSource.ProviderNativeRemote) {
         val current = playerState.currentOccurrence ?: return null
-        return providerNativePlayerMoreActionRequest(current, anchor)
+        return providerNativePlayerMoreActionRequest(
+            current, anchor, playerState.qualityInfo?.manualSwitchSupported == true,
+        )
     }
     if (playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud) {
         val current = playerState.currentOccurrence ?: return null
@@ -362,6 +367,7 @@ internal fun resolvePlayerMoreRequest(
 internal fun providerNativePlayerMoreActionRequest(
     playbackEntry: com.wenking.samoyedmusic.playback.PlaybackQueueEntry,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor? = null,
+    qualitySwitchAvailable: Boolean = false,
 ): PlayerMoreActionRequest? {
     if (playbackEntry.source != PlaybackQueueSource.ProviderNativeRemote) return null
     if (playbackEntry.sourceContext !is com.wenking.samoyedmusic.playback.PlaybackSourceContext.KugouProviderNativeResolution) return null
@@ -382,6 +388,9 @@ internal fun providerNativePlayerMoreActionRequest(
         information = playbackPresentationInformation(playbackEntry.presentation),
         anchor = anchor,
         playbackEntry = playbackEntry,
+        nativeRemoteQualitySwitchAvailable = qualitySwitchAvailable &&
+            playbackEntry.remoteBinding?.provenance == com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
+                com.wenking.samoyedmusic.core.remote.KugouBackend.LITE),
     )
 }
 

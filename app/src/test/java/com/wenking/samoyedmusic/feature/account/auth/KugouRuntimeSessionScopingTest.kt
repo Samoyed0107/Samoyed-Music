@@ -2,6 +2,17 @@ package com.wenking.samoyedmusic.feature.account.auth
 
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.playback.PlaybackServiceAuthRuntimes
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceResolver
+import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.LiteVipSourceRequest
+import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.LiteVipSourceResult
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -19,6 +30,37 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class KugouRuntimeSessionScopingTest {
+    @Test
+    fun playbackServiceSelectedLiteAuthorityReachesEntitlementWithoutStandardDispatch() = runTest {
+        val standardGateway = TestGateway()
+        val liteGateway = TestGateway()
+        val store = MemoryNamespacedCredentialStore(mapOf(
+            KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 1),
+            KugouSessionNamespace.LITE to credential(KugouSessionNamespace.LITE, version = 1),
+        ))
+        val standard = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, standardGateway), this)
+        val lite = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, liteGateway), this,
+            dispatchRegistryFactory = ::syntheticLiteRegistry)
+        advanceUntilIdle()
+        val selected = PlaybackServiceAuthRuntimes(standard, lite)
+        val playback = RemotePlaybackSourceRequest(
+            identity = RemotePlaybackSourceIdentity.KugouProviderNative("222", "444"),
+            fileHash = "0123456789abcdef0123456789abcdef",
+            playbackAccess = PlaybackAccess.Unresolved,
+            requestedQuality = AudioQuality.HiRes,
+            remoteBinding = KugouRemoteBinding(
+                KugouBackendProvenance.Known(KugouBackend.LITE),
+                KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, "222"),
+            ),
+        )
+        val result = KugouLiteVipSourceResolver.production(selected.lite) { 0L }
+            .resolve(LiteVipSourceRequest(playback))
+        assertTrue(result is LiteVipSourceResult.Failure)
+        assertEquals(1, liteGateway.executionCount)
+        assertEquals(0, standardGateway.executionCount)
+        assertTrue(selected.lite.authenticatedRequestContext != null)
+    }
+
     @Test
     fun playbackServiceAssembly_usesIndependentCurrentStandardAndLiteAuthorities() = runTest {
         val standardGateway = TestGateway()

@@ -221,6 +221,7 @@ data class PlayerMoreActionRequest(
     val managedDownloadId: String? = null,
     val selectedLocalLocation: String? = null,
     val playerMoreOccurrence: PlayerMoreOccurrenceAuthorization? = null,
+    val nativeRemoteQualitySwitchAvailable: Boolean = false,
 )
 
 fun SongActionRequest.toPlayerMoreActionRequest(): PlayerMoreActionRequest = PlayerMoreActionRequest(
@@ -414,7 +415,7 @@ fun playerMoreActionsFor(request: PlayerMoreActionRequest): List<SongAction> = b
     if (request.capabilities.canShowInformation) {
         add(SongAction(SongActionId.SongInfo, "歌曲信息", group = SongActionGroup.ExternalInformation))
     }
-    if (request.song != null) {
+    if (request.song != null || request.nativeRemoteQualitySwitchAvailable) {
         add(SongAction(SongActionId.Quality, "音质", group = SongActionGroup.ExternalInformation))
     }
     request.toSongActionRequestOrNull()?.let(::sourceRemovalAction)?.let(::add)

@@ -290,6 +290,30 @@ data class PlaybackQualityInfo(
                 manualSwitchSupported = manualSwitchSupported,
             )
 
+        /** Native provider occurrences have no canonical Song or catalog playback access. */
+        fun forProviderNativeResolvedPlayback(
+            resolvedQuality: AudioQuality?,
+            manualSwitchSupported: Boolean,
+        ): PlaybackQualityInfo {
+            val current = resolvedQuality ?: AudioQuality.Unknown
+            return PlaybackQualityInfo(
+                currentQuality = current,
+                capabilities = if (current == AudioQuality.Unknown) {
+                    listOf(PlaybackQualityCapability(AudioQuality.Unknown, PlaybackQualityAvailability.Current))
+                } else {
+                    AudioQuality.providerRequestable.map { quality ->
+                        PlaybackQualityCapability(
+                            quality,
+                            if (quality == current) PlaybackQualityAvailability.Current
+                            else PlaybackQualityAvailability.Unknown,
+                        )
+                    }
+                },
+                playbackAccess = PlaybackAccess.Unresolved,
+                manualSwitchSupported = manualSwitchSupported,
+            )
+        }
+
         private fun forCurrentQuality(song: Song, currentQuality: AudioQuality): PlaybackQualityInfo = PlaybackQualityInfo(
             currentQuality = currentQuality,
             capabilities = if (currentQuality == AudioQuality.Unknown) {

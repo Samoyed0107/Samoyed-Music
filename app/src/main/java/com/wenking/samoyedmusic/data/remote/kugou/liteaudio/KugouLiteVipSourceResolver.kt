@@ -29,6 +29,10 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class LiteVipSourceRequest(
@@ -112,7 +116,25 @@ internal class KugouLiteVipSourceResolver(
     private val identityParser: KugouAudioIdentityResponseParser = KugouAudioIdentityResponseParser(),
     private val sourceParser: LiteChargedSourceParser = LiteChargedSourceParser(),
 ) {
-    suspend fun resolve(request: LiteVipSourceRequest): LiteVipSourceResult {
+    suspend fun resolve(request: LiteVipSourceRequest): LiteVipSourceResult = try {
+        resolveInternal(request)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (unexpected: Exception) {
+        // Diagnostic only: preserve the caller's existing error conversion and cancellation semantics.
+        LiteAudioPlaybackDiagnostics.emit(
+            coroutineContext[PlaybackDiagnosticAttempt],
+            LiteAudioPlaybackDiagnostics.Stage.VIP_RESOLVER_EXCEPTION,
+            detail = "UNKNOWN",
+        )
+        throw unexpected
+    }
+
+    private suspend fun resolveInternal(request: LiteVipSourceRequest): LiteVipSourceResult {
+        val diagnosticAttempt = coroutineContext[PlaybackDiagnosticAttempt]
+        fun trace(stage: LiteAudioPlaybackDiagnostics.Stage) =
+            LiteAudioPlaybackDiagnostics.emit(diagnosticAttempt, stage)
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_RESOLVER_ENTERED)
         val playback = request.playback
         if (!isQualifiedLiteIdentity(playback)) return failure(LiteVipSourceFailure.WrongBackend)
         if (request.pageContext?.pageId == SPECIAL_PAGE_TICKET_ID) {
@@ -157,6 +179,8 @@ internal class KugouLiteVipSourceResolver(
         ) {
             return failure(LiteVipSourceFailure.StaleSession)
         }
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_AUTH_AVAILABILITY)
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_NAMESPACE_CURRENTNESS)
 
         val entitlementResponse = executeCurrent(context, liteVipEntitlementRequest())
             ?: return failure(LiteVipSourceFailure.StaleSession)
@@ -177,6 +201,7 @@ internal class KugouLiteVipSourceResolver(
         if (!authRuntime.isCurrent(context) || entitlement.sessionGeneration != context.sessionGeneration) {
             return failure(LiteVipSourceFailure.StaleSession)
         }
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT)
 
         val privilegeResponse = executeCurrent(
             context,
@@ -191,6 +216,7 @@ internal class KugouLiteVipSourceResolver(
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
         }
         if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT)
 
         val selection = privilege.selectLiteVipRenditionEvidence(
             requested = requestedQuality,
@@ -205,10 +231,12 @@ internal class KugouLiteVipSourceResolver(
         }
         val selected = selection?.rendition
             ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_RENDITION_SELECTION)
         val selectedEvidence = selection.evidence
         if (selectedEvidence.grant == LiteVipContentGrantEvidence.Incomplete) {
             return failure(LiteVipSourceFailure.MissingContentAuthorization)
         }
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CONTENT_GRANT_CLASS)
         val privilegeTopHash = normalizedRenditionHash(privilege.top.hash)
         val canonicalStandardConflict = privilege.orderedRelateGoods.any { evidence ->
             evidence.quality == AudioQuality.Standard &&
@@ -261,6 +289,7 @@ internal class KugouLiteVipSourceResolver(
                     alreadyKnown
                 } else {
                     val mixSongId = identity.catalogRef.nativeId
+                    trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION)
                     val hydrationResponse = executeCurrent(context, liteVipIdentityRequest(mixSongId))
                         ?: return failure(LiteVipSourceFailure.StaleSession)
                     responseFailure(hydrationResponse)?.let { return failure(it) }
@@ -314,8 +343,10 @@ internal class KugouLiteVipSourceResolver(
                 parentPageIds = request.pageContext?.parentPageIds,
             ),
         )
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CHARGED_REQUEST)
         val sourceResponse = executeCurrent(context, sourceRequest)
             ?: return failure(LiteVipSourceFailure.StaleSession)
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CHARGED_RESPONSE)
         responseFailure(sourceResponse)?.let { return failure(it) }
         val sourceEvidence = when (val parsed = sourceParser.parse(sourceResponse.body)) {
             is LiteChargedSourceParseResult.Success -> parsed.evidence
@@ -356,6 +387,7 @@ internal class KugouLiteVipSourceResolver(
         if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
 
         val now = elapsedMs()
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_URI_ADMISSION)
         val expiresAt = if (now > Long.MAX_VALUE - SOURCE_LEASE_MS) Long.MAX_VALUE else now + SOURCE_LEASE_MS
         val guard = CurrentLiteVipSourceGuard(
             exactUri = uri,
@@ -364,6 +396,7 @@ internal class KugouLiteVipSourceResolver(
             elapsedMs = elapsedMs,
             current = authRuntime::isCurrent,
         )
+        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_SOURCE_RESULT)
         return LiteVipSourceResult.Success(
             LiteVipResolvedSource(
                 playable = RemotePlayableSource(uri, resolvedQuality, guard = guard),
