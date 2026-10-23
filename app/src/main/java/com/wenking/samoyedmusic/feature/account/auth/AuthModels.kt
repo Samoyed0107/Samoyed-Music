@@ -119,6 +119,23 @@ class LiteRegistrationBackedIdentityStore(
 ) : InstallDeviceIdentityStore {
     override val processAuthorityKey: String = "lite-registration-backed:${delegate.processAuthorityKey}"
 
+    override fun getOrCreateAtomically(create: () -> InstallDeviceIdentity): InstallDeviceIdentity =
+        synchronized(InstallDeviceIdentityProcessAuthority.lockFor(processAuthorityKey)) {
+            load() ?: canonicalize(create()).let { canonical ->
+                replace(canonical)
+                // Publish only the committed identity, never the pre-registration factory result.
+                load() ?: error("Persisted Lite identity missing after creation")
+            }
+        }
+
+    override fun updateAtomically(update: (InstallDeviceIdentity?) -> InstallDeviceIdentity): InstallDeviceIdentity =
+        synchronized(InstallDeviceIdentityProcessAuthority.lockFor(processAuthorityKey)) {
+            val canonical = canonicalize(update(load()))
+            replace(canonical)
+            // The update path has the same publication requirement as first creation.
+            load() ?: error("Persisted Lite identity missing after update")
+        }
+
     override fun load(): InstallDeviceIdentity? = synchronized(lock) {
         val current = delegate.load() ?: return@synchronized null
         canonicalize(current).also { canonical ->
