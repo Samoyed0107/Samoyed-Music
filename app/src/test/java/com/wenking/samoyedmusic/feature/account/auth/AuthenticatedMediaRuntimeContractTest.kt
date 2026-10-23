@@ -33,7 +33,9 @@ class AuthenticatedMediaRuntimeContractTest {
         val playback = productionSource("playback/PlaybackService.kt")
         val download = productionSource("feature/download/ProductionDownloadRootViewModel.kt")
 
-        assertTrue(playback.contains("ProductionAuthRuntime.production(application)"))
+        assertTrue(playback.contains("ProductionAuthRuntimes.production(application)"))
+        assertTrue(playback.contains("playbackAuthRuntimes?.standard"))
+        assertTrue(playback.contains("requireNotNull(playbackAuthRuntimes).lite"))
         assertTrue(download.contains("ProductionAuthRuntime.production(application)"))
         assertFalse(playback.contains("AccountCredentialEnvelope"))
         assertFalse(download.contains("AccountCredentialEnvelope"))

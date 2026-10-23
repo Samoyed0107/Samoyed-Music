@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.playback.PlaybackServiceAuthRuntimes
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -18,6 +19,36 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class KugouRuntimeSessionScopingTest {
+    @Test
+    fun playbackServiceAssembly_usesIndependentCurrentStandardAndLiteAuthorities() = runTest {
+        val standardGateway = TestGateway()
+        val liteGateway = TestGateway()
+        val store = MemoryNamespacedCredentialStore(mapOf(
+            KugouSessionNamespace.STANDARD to credential(KugouSessionNamespace.STANDARD, version = 1),
+            KugouSessionNamespace.LITE to credential(KugouSessionNamespace.LITE, version = 1),
+        ))
+        val standard = ProductionAuthRuntime(controller(KugouSessionNamespace.STANDARD, store, standardGateway), this)
+        val lite = ProductionAuthRuntime(controller(KugouSessionNamespace.LITE, store, liteGateway), this,
+            dispatchRegistryFactory = ::syntheticLiteRegistry)
+        advanceUntilIdle()
+        val assembly = PlaybackServiceAuthRuntimes(standard, lite)
+        val standardContext = requireNotNull(assembly.standard.authenticatedRequestContext)
+        val liteContext = requireNotNull(assembly.lite.authenticatedRequestContext)
+        assertEquals(KugouSessionNamespace.LITE, liteContext.sessionNamespace)
+        assertEquals(KugouSessionNamespace.STANDARD, standardContext.sessionNamespace)
+        assertFalse(assembly.lite.isCurrent(standardContext))
+        assertFalse(assembly.standard.isCurrent(liteContext))
+        assertThrows(IllegalArgumentException::class.java) { PlaybackServiceAuthRuntimes(lite, standard) }
+        assertThrows(IllegalArgumentException::class.java) { PlaybackServiceAuthRuntimes(standard, standard) }
+        assembly.standard.logout()
+        assertTrue(assembly.lite.isCurrent(liteContext))
+        assertFalse(assembly.standard.isCurrent(standardContext))
+        assembly.lite.logout()
+        assertFalse(assembly.lite.isCurrent(liteContext))
+        assertEquals(0, standardGateway.executionCount)
+        assertEquals(0, liteGateway.executionCount)
+    }
+
     @Test
     fun publishedExecutor_requiresSharedRegistryAuthority_beforeEnteringCapturedLowerExecutor() = runTest {
         val gateway = TestGateway()

@@ -20,6 +20,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouAuthenticatedSourceRemote
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteUnifiedPlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceResolver
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
@@ -48,6 +50,21 @@ internal fun createPlaybackMediaSourceFactory(
     ),
     registry = registry,
 )
+
+/** Executable production assembly seam: a Lite source may never receive Standard authority. */
+internal data class PlaybackServiceAuthRuntimes(
+    val standard: ProductionAuthRuntime,
+    val lite: ProductionAuthRuntime,
+) {
+    init {
+        require(standard.sessionNamespace == KugouSessionNamespace.STANDARD)
+        require(lite.sessionNamespace == KugouSessionNamespace.LITE)
+        require(standard !== lite)
+    }
+}
+
+internal fun playbackServiceAuthRuntimes(runtimes: ProductionAuthRuntimes?): PlaybackServiceAuthRuntimes? =
+    runtimes?.let { PlaybackServiceAuthRuntimes(it.standard, it.lite) }
 
 internal data class PlaybackAudioPolicy(val playWithOtherApps: Boolean) {
     val handleAudioFocus: Boolean get() = !playWithOtherApps
@@ -229,7 +246,10 @@ class PlaybackService : MediaSessionService() {
         // Do not start account restoration or construct a remotely executable Standard port then.
         val providerNetworkAllowed = checkSelfPermission(android.Manifest.permission.INTERNET) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
-        val productionAuthRuntime = if (providerNetworkAllowed) ProductionAuthRuntime.production(application) else null
+        val playbackAuthRuntimes = playbackServiceAuthRuntimes(
+            if (providerNetworkAllowed) ProductionAuthRuntimes.production(application) else null,
+        )
+        val productionAuthRuntime = playbackAuthRuntimes?.standard
         val remoteSourceStateMachine = RemotePlaybackSourceStateMachine(
             scope = serviceScope,
             repository = BackendBoundAudioSourceRepository(
@@ -245,7 +265,7 @@ class PlaybackService : MediaSessionService() {
                     KugouLiteUnifiedPlaybackSourceRepository(
                         freeStandard = KugouLitePlaybackSourceRepository.production(this),
                         vip = KugouLiteVipSourceResolver.production(
-                            requireNotNull(productionAuthRuntime),
+                            requireNotNull(playbackAuthRuntimes).lite,
                         )::resolve,
                     )
                 } else {
