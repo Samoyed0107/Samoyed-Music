@@ -40,21 +40,46 @@ class KugouLiteVipAuthenticatedPolicyTest {
         assertFalse(request.toString().contains(device.providerSeed))
     }
 
-    @Test fun privilegeWireInjectsCurrentLiteAuthorityWithoutLogicalCredentialFields() {
+    @Test fun privilegeWireUsesCompleteCurrentLiteV2ProfileInsteadOfMixedV1V2Contract() {
         val logical = liteVipPrivilegeRequest(HASH_128, "444", 7)
         assertFalse(logical.body.orEmpty().contains("synthetic-lite-token"))
         assertEquals(setOf("vip_type"), logical.query.keys)
+
         val request = factory.prepare(logical, credential, device)
-        val body = JsonParser.parseString(request.bodyText()).asJsonObject
+        val query = request.url.queryMap()
+        val bodyText = request.bodyText()
+        val body = JsonParser.parseString(bodyText).asJsonObject
+
+        assertEquals("POST", request.method)
+        assertEquals("gateway.kugou.com", request.url.host)
         assertEquals("/v2/get_res_privilege/lite", request.url.encodedPath)
+        assertEquals("media.store.kugou.com", request.header("x-router"))
+        assertTrue(request.header("Content-Type").orEmpty().startsWith("application/json"))
+        assertEquals("11440", query["clientver"])
+        assertEquals("3116", query["appid"])
+        assertEquals(device.mid, query["mid"])
+        assertEquals(device.dfid, query["dfid"])
+        assertEquals("-", query["uuid"])
+        assertEquals("42", query["userid"])
+        assertEquals("synthetic-lite-token", query["token"])
+        assertEquals(NOW.toString(), query["clienttime"])
+        assertEquals(independentLiteSign(query - "signature", bodyText), query["signature"])
+
         assertEquals(3116L, body["appid"].asLong)
-        assertEquals("11430", body["clientver"].asString)
-        assertEquals(42L, body["userid"].asLong)
-        assertEquals("synthetic-lite-token", body["token"].asString)
-        assertEquals(7, body["vip"].asInt)
+        assertEquals(11440L, body["clientver"].asLong)
+        assertFalse(body.has("userid"))
+        assertFalse(body.has("token"))
+        assertFalse(body.has("vip"))
+        assertFalse(body.has("need_userinfo"))
+        assertEquals(1, body["support_verify"].asInt)
         assertEquals("play", body["behavior"].asString)
-        assertEquals(listOf("128", "320", "flac", "high"), body["qualities"].asJsonArray.map { it.asString })
+        assertEquals(
+            listOf("128", "320", "flac", "high", "viper_atmos", "viper_tape", "viper_clear", "super", "multitrack"),
+            body["qualities"].asJsonArray.map { it.asString },
+        )
         assertEquals(HASH_128, body["resource"].asJsonArray.single().asJsonObject["hash"].asString)
+        assertNotEquals("11430", query["clientver"])
+        assertNotEquals("application/x-www-form-urlencoded; charset=UTF-8", request.header("Content-Type"))
     }
 
     @Test fun chargedWireSignsExactTransmittedQueryAndSupportsOfficialGrantBranches() {

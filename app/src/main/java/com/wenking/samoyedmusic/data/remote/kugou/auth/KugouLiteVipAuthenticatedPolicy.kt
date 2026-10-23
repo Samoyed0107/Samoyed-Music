@@ -32,6 +32,8 @@ internal const val LITE_VIP_CHARGED_SOURCE_ENDPOINT = "/v5/url"
 
 private const val LITE_VIP_APP_ID = "3116"
 private const val LITE_VIP_CLIENT_VERSION = "11430"
+private const val LITE_VIP_PRIVILEGE_CLIENT_VERSION = "11440"
+private const val LITE_VIP_PRIVILEGE_ROUTER = "media.store.kugou.com"
 private const val LITE_VIP_SOURCE_VERSION = "11430"
 private const val LITE_VIP_PID = "411"
 // Concept UrlRequestor reads the same global charged-source config keys used by the accepted
@@ -77,10 +79,15 @@ internal fun liteVipPrivilegeRequest(
             add("320")
             add("flac")
             add("high")
+            add("viper_atmos")
+            add("viper_tape")
+            add("viper_clear")
+            add("super")
+            add("multitrack")
         })
         addProperty("area_code", 1)
-        addProperty("need_userinfo", 1)
         addProperty("need_hash_offset", 1)
+        addProperty("support_verify", 1)
         add("resource", JsonArray().apply { add(resource) })
     }.toString()
     return AuthenticatedRequest(
@@ -216,7 +223,7 @@ internal class KugouLiteVipWireFactory(
         val now = clockSeconds().also { require(it in 1_000_000_000L..9_999_999_999L) }.toString()
         return when (request.purpose) {
             LITE_VIP_ENTITLEMENT_PURPOSE -> entitlement(request, userId, token, mid, dfid, device.uuid, now)
-            LITE_VIP_PRIVILEGE_PURPOSE -> privilege(request, userId, token)
+            LITE_VIP_PRIVILEGE_PURPOSE -> privilege(request, userId, token, mid, dfid, now)
             LITE_VIP_IDENTITY_PURPOSE -> identity(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_CHARGED_SOURCE_PURPOSE ->
                 chargedSource(request, userId, token, mid, dfid, device.uuid, now)
@@ -262,32 +269,52 @@ internal class KugouLiteVipWireFactory(
         request: AuthenticatedRequest,
         userId: String,
         token: String,
+        mid: String,
+        dfid: String,
+        now: String,
     ): Request {
         require(request.endpoint == LITE_VIP_PRIVILEGE_ENDPOINT && request.method == "POST")
         require(request.binaryBody == null)
         require(request.query.keys == setOf("vip_type"))
-        val vipType = request.query.getValue("vip_type").toInt().also { require(it >= 0) }
+        request.query.getValue("vip_type").toInt().also { require(it >= 0) }
         val semantic = JsonParser.parseString(requireNotNull(request.body)).asJsonObject
         require(
             semantic.keySet() == setOf(
-                "behavior", "relate", "qualities", "area_code", "need_userinfo", "need_hash_offset", "resource",
+                "behavior", "relate", "qualities", "area_code", "need_hash_offset", "support_verify", "resource",
             ),
         )
         val body = JsonObject().apply {
             addProperty("appid", LITE_VIP_APP_ID.toLong())
-            addProperty("clientver", LITE_VIP_CLIENT_VERSION)
-            addProperty("userid", userId.toLong())
-            addProperty("token", token)
-            addProperty("vip", vipType)
+            addProperty("clientver", LITE_VIP_PRIVILEGE_CLIENT_VERSION.toLong())
             semantic.entrySet().forEach { (name, value) -> add(name, value.deepCopy()) }
         }.toString()
-        // Official mediastore protocl/f -> protocl/b serializes this table directly as JSON
-        // (despite the historical form-urlencoded content type); it does not add a y.d signature.
+        val params = linkedMapOf(
+            "dfid" to dfid,
+            "mid" to mid,
+            "uuid" to "-",
+            "appid" to LITE_VIP_APP_ID,
+            "clientver" to LITE_VIP_PRIVILEGE_CLIENT_VERSION,
+            "clienttime" to now,
+            "token" to token,
+            "userid" to userId,
+        )
+        params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params, body)
+        val url = "https://gateway.kugou.com$LITE_VIP_PRIVILEGE_ENDPOINT".toHttpUrl().newBuilder()
+            .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
         return Request.Builder()
-            .url("https://gateway.kugou.com$LITE_VIP_PRIVILEGE_ENDPOINT")
-            .post(body.toRequestBody("application/x-www-form-urlencoded; charset=UTF-8".toMediaType()))
-            .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-            .header("Accept-Encoding", "gzip")
+            .url(url)
+            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Content-Type", "application/json")
+            .header("x-router", LITE_VIP_PRIVILEGE_ROUTER)
+            .header("User-Agent", LITE_VIP_USER_AGENT)
+            .header("dfid", dfid)
+            .header("clienttime", now)
+            .header("mid", mid)
+            .header("kg-rc", "1")
+            .header("kg-thash", LITE_VIP_KG_THASH)
+            .header("kg-rec", "1")
+            .header("kg-rf", LITE_VIP_KG_RF)
             .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
             .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(1_048_576L))
             .build()
