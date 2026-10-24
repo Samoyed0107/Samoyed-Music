@@ -3,6 +3,7 @@
     <base-config cleartextTrafficPermitted="false" />
 
     <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">kugou.com</domain>
         <domain includeSubdomains="false">kmr.service.kugou.com</domain>
         <domain includeSubdomains="false">trackermv.kugou.com</domain>
         <domain includeSubdomains="false">fsmvandroid.kugou.com</domain>

@@ -481,10 +481,12 @@ internal fun String.liteVipChargedMediaUriAdmission(): LiteVipChargedMediaUriAdm
     val uri = runCatching { URI(this) }.getOrElse { return LiteVipChargedMediaUriAdmission.FORMAT }
     val host = uri.host?.lowercase()?.takeIf(String::isNotBlank)
         ?: return LiteVipChargedMediaUriAdmission.FORMAT
-    if (uri.scheme?.lowercase() != "https") return LiteVipChargedMediaUriAdmission.SCHEME
-    if (uri.rawUserInfo != null || uri.rawFragment != null) return LiteVipChargedMediaUriAdmission.FORMAT
-    if (uri.port !in setOf(-1, 443)) return LiteVipChargedMediaUriAdmission.PORT
     if (!(host == "kugou.com" || host.endsWith(".kugou.com"))) return LiteVipChargedMediaUriAdmission.HOST
+    val scheme = uri.scheme?.lowercase()
+    if (scheme !in setOf("http", "https")) return LiteVipChargedMediaUriAdmission.SCHEME
+    if (uri.rawUserInfo != null || uri.rawFragment != null) return LiteVipChargedMediaUriAdmission.FORMAT
+    val allowedPorts = if (scheme == "http") setOf(-1, 80) else setOf(-1, 443)
+    if (uri.port !in allowedPorts) return LiteVipChargedMediaUriAdmission.PORT
     if (uri.rawPath != uri.path || !uri.path.startsWith("/")) return LiteVipChargedMediaUriAdmission.PATH
     val extension = uri.path.substringAfterLast('.', "").lowercase()
     if (extension !in setOf("mp3", "flac")) return LiteVipChargedMediaUriAdmission.EXTENSION

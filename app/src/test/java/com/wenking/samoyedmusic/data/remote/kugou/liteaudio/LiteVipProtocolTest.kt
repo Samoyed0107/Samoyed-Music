@@ -264,12 +264,20 @@ class LiteVipProtocolTest {
         )
         assertTrue("https://fsandroid.kugou.com/a.flac?token=opaque".isSafeLiteVipChargedMediaUri())
         assertEquals(
-            LiteVipChargedMediaUriAdmission.SCHEME,
+            LiteVipChargedMediaUriAdmission.SAFE,
             "http://fsandroid.kugou.com/a.flac".liteVipChargedMediaUriAdmission(),
         )
         assertEquals(
+            LiteVipChargedMediaUriAdmission.SAFE,
+            "http://fsandroid.kugou.com:80/a.flac".liteVipChargedMediaUriAdmission(),
+        )
+        assertEquals(
             LiteVipChargedMediaUriAdmission.HOST,
-            "https://evil.example/a.flac".liteVipChargedMediaUriAdmission(),
+            "http://evil.example/a.flac".liteVipChargedMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.PORT,
+            "http://fsandroid.kugou.com:8080/a.flac".liteVipChargedMediaUriAdmission(),
         )
         assertEquals(
             LiteVipChargedMediaUriAdmission.FORMAT,
