@@ -20,6 +20,11 @@ class LiteVipProtocolTest {
             """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":{}}]}""" to PrivilegeParseFailureReason.RELATE_GOODS_STRUCTURE,
             """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"quality":"viper_atmos","level":0}]}]}""" to PrivilegeParseFailureReason.QUALITY_LEVEL,
             """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"quality":"high","level":6,"hash":"illegal"}]}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
+            """{"status":1,"error_code":0,"data":[{"hash":"invalid","quality":"super","level":7}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
+            """{"status":1,"error_code":0,"data":[{"album_audio_id":0,"quality":"super","level":7}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
+            """{"status":1,"error_code":0,"data":[{"quality":"super","level":7}]}""" to PrivilegeParseFailureReason.QUALITY_LEVEL,
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"hash":"invalid","quality":"super","level":7}]}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"album_audio_id":0,"quality":"super","level":7}]}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
         )
         cases.forEach { (body, expectedReason) ->
             assertEquals(expectedReason, parser.failureReason(body))

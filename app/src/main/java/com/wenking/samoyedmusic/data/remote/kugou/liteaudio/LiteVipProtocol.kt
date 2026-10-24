@@ -230,6 +230,15 @@ internal class LiteVipPrivilegeParser {
     }.getOrDefault(PrivilegeParseFailureReason.OTHER_STRUCTURE)
 
     private fun classifyRowFailure(row: JsonObject): PrivilegeParseFailureReason {
+        // Preserve the first rejection order of parsePrivilegeRow, without exposing values.
+        val rawHash = row.stringOrNull("hash")
+        if (rawHash != null && rawHash.isNotBlank() &&
+            !rawHash.matches(Regex("[0-9a-fA-F]{32}"))
+        ) return PrivilegeParseFailureReason.RESOURCE_FIELDS
+        val albumAudioId = row.numericTextOrNull("album_audio_id")
+        if (albumAudioId != null && !albumAudioId.matches(Regex("[1-9][0-9]*"))) {
+            return PrivilegeParseFailureReason.RESOURCE_FIELDS
+        }
         val rawQuality = row.stringOrNull("quality")
         if (row.strictIntField("level") == StrictIntField.Invalid) return PrivilegeParseFailureReason.QUALITY_LEVEL
         val level = runCatching { row.optionalStrictInt("level") }.getOrNull()
