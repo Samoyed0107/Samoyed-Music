@@ -783,6 +783,59 @@ class KugouLiteVipSourceResolverTest {
         )
     }
 
+    @Test fun privilegeAlbumAudioMetadataCannotOverrideTrustedIdentity() = runBlocking {
+        suspend fun resolve(
+            request: RemotePlaybackSourceRequest,
+            hydrate: Boolean,
+        ): Pair<LiteVipSourceResult, List<AuthenticatedRequestPurpose>> {
+            val calls = mutableListOf<AuthenticatedRequestPurpose>()
+            val session = SessionFixture { wire ->
+                calls += wire.purpose
+                when (wire.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false))
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":999,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":999}]}]}""",
+                    )
+                    LITE_VIP_IDENTITY_PURPOSE -> {
+                        check(hydrate)
+                        AuthenticatedResponse(
+                            200,
+                            """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$STD","hash_high":"$HI"}}]}""",
+                        )
+                    }
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        assertEquals("222", wire.query["album_audio_id"])
+                        AuthenticatedResponse(200, source(HI, "flac"))
+                    }
+                    else -> error("Unexpected")
+                }
+            }
+            val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(request))
+            return result to calls
+        }
+
+        val (providerNative, nativeCalls) = resolve(providerNativeRequest(AudioQuality.HiRes), false)
+        assertTrue(providerNative is LiteVipSourceResult.Success)
+        assertEquals(
+            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            nativeCalls,
+        )
+
+        val (canonical, canonicalCalls) = resolve(canonicalRequest(), true)
+        assertTrue(canonical is LiteVipSourceResult.Success)
+        assertEquals(
+            listOf(
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_PRIVILEGE_PURPOSE,
+                LITE_VIP_IDENTITY_PURPOSE,
+                LITE_VIP_CHARGED_SOURCE_PURPOSE,
+            ),
+            canonicalCalls,
+        )
+    }
+
     @Test fun malformedTrackerCannotCollapseIntoOrdinaryNoGrantChargedRequest() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         val session = SessionFixture { request ->

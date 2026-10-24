@@ -77,6 +77,34 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertEquals(RemotePlaybackSourceResult.Failure(freeError), repository.resolve(request(AudioQuality.HiRes)))
     }
 
+    @Test fun standardTerminalFreeFailuresNeverEnterShortPath() = runBlocking {
+        val failures = listOf(
+            RemotePlaybackSourceFailure.Transport(com.wenking.samoyedmusic.core.remote.RemoteDataError.Network),
+            RemotePlaybackSourceFailure.Transport(com.wenking.samoyedmusic.core.remote.RemoteDataError.Timeout),
+            RemotePlaybackSourceFailure.Transport(com.wenking.samoyedmusic.core.remote.RemoteDataError.RateLimited),
+            RemotePlaybackSourceFailure.AccessDenied,
+            RemotePlaybackSourceFailure.AuthRequired,
+            RemotePlaybackSourceFailure.DeviceValidationRequired,
+            RemotePlaybackSourceFailure.InvalidResponse,
+        )
+        for (failure in failures) {
+            var shortCalls = 0
+            val repository = KugouLiteUnifiedPlaybackSourceRepository(
+                freeStandard = RemotePlaybackSourceRepository { RemotePlaybackSourceResult.Failure(failure) },
+                vip = { error("Standard terminal Free failure must not enter privilege resolver") },
+                shortVip = {
+                    shortCalls++
+                    LiteVipSourceResult.Failure(LiteVipSourceFailure.AccessDenied)
+                },
+            )
+            assertEquals(
+                RemotePlaybackSourceResult.Failure(failure),
+                repository.resolve(request(AudioQuality.Standard)),
+            )
+            assertEquals(0, shortCalls)
+        }
+    }
+
     @Test fun finalShortAuthRateAndNetworkErrorsAreNotMaskedByHighSourceMissing() = runBlocking {
         val terminal = listOf(
             LiteVipSourceFailure.ReAuthRequired("expired"),

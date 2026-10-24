@@ -322,6 +322,14 @@ class KugouLiteVipShortPathResolverTest {
             resolve("""{"status":1,"errcode":0,"error_code":0,"url":["http://fsandroid.kugou.com/a.mp3"]}""")
                 is LiteVipSourceResult.Success,
         )
+        assertTrue(
+            resolve("""{"status":1,"errcode":0,"error_code":0,"url":["http://fs.youthandroid2.kugou.com/a.mp3"]}""")
+                is LiteVipSourceResult.Success,
+        )
+        assertTrue(
+            resolve("""{"status":1,"errcode":0,"error_code":0,"url":["http://fs.youthandroid.kugou.com/a.mp3"]}""")
+                is LiteVipSourceResult.Success,
+        )
         assertEquals(
             LiteVipSourceResult.Failure(LiteVipSourceFailure.MediaUriRejected),
             resolve("""{"status":1,"errcode":0,"error_code":0,"url":["http://login-user.kugou.com/a.mp3"]}"""),

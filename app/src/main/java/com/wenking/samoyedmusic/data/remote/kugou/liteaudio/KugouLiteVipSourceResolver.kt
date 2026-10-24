@@ -355,6 +355,13 @@ internal class KugouLiteVipSourceResolver(
         }
         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CONTENT_GRANT_CLASS)
         val privilegeTopHash = normalizedRenditionHash(privilege.top.hash)
+        // /v2/get_res_privilege/lite is requested with the Standard hash and album_id;
+        // Samoyed does not send album_audio_id on that wire. Treat returned album_audio_id
+        // as advisory metadata, never as an identity echo that can override the queue-owned
+        // provider identity or the canonical identity-hydration result.
+        if (privilegeTopHash != null && privilegeTopHash != baseHash) {
+            return failure(LiteVipSourceFailure.InvalidIdentity)
+        }
         val canonicalStandardConflict = privilege.orderedRelateGoods.any { evidence ->
             evidence.quality == AudioQuality.Standard &&
                 normalizedRenditionHash(evidence.hash)?.let { it != baseHash } == true
@@ -362,45 +369,15 @@ internal class KugouLiteVipSourceResolver(
 
         val albumAudioId = when (val identity = playback.identity) {
             is RemotePlaybackSourceIdentity.KugouProviderNative -> {
-                if (selectedEvidence.albumAudioId != null &&
-                    selectedEvidence.albumAudioId != identity.albumAudioId
-                ) {
-                    return failure(LiteVipSourceFailure.InvalidIdentity)
-                }
-                if (privilege.top.albumAudioId != null &&
-                    privilege.top.albumAudioId != identity.albumAudioId
-                ) {
-                    return failure(LiteVipSourceFailure.InvalidIdentity)
-                }
-                if (selectedEvidence.albumAudioId == null &&
-                    privilege.top.albumAudioId == null &&
-                    privilegeTopHash != baseHash
-                ) {
-                    return failure(LiteVipSourceFailure.InvalidIdentity)
-                }
                 identity.albumAudioId
             }
             is RemotePlaybackSourceIdentity.CanonicalCatalog -> {
-                if (selectedEvidence.albumAudioId == null &&
-                    privilege.top.albumAudioId == null &&
-                    privilegeTopHash != baseHash
-                ) {
-                    return failure(LiteVipSourceFailure.InvalidIdentity)
-                }
                 if (canonicalStandardConflict) {
                     return failure(LiteVipSourceFailure.IdentityHydrationFailed)
                 }
                 val alreadyKnown = identity.albumAudioId
                 if (alreadyKnown != null) {
-                    if (!alreadyKnown.matches(Regex("[1-9][0-9]*")) ||
-                        selectedEvidence.albumAudioId != null &&
-                        selectedEvidence.albumAudioId != alreadyKnown ||
-                        privilege.top.albumAudioId != null &&
-                        privilege.top.albumAudioId != alreadyKnown ||
-                        selectedEvidence.albumAudioId == null &&
-                        privilege.top.albumAudioId == null &&
-                        privilegeTopHash != baseHash
-                    ) {
+                    if (!alreadyKnown.matches(Regex("[1-9][0-9]*"))) {
                         return failure(LiteVipSourceFailure.InvalidIdentity)
                     }
                     alreadyKnown
@@ -424,18 +401,9 @@ internal class KugouLiteVipSourceResolver(
                         is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Failure ->
                             return failure(LiteVipSourceFailure.IdentityHydrationFailed)
                     }
-                    if (!authRuntime.isCurrent(context) ||
-                        selectedEvidence.albumAudioId != null &&
-                        selectedEvidence.albumAudioId != hydrated.albumAudioId ||
-                        privilege.top.albumAudioId != null &&
-                        privilege.top.albumAudioId != hydrated.albumAudioId ||
-                        selectedEvidence.albumAudioId == null &&
-                        privilege.top.albumAudioId == null &&
-                        privilegeTopHash != baseHash
-                    ) {
+                    if (!authRuntime.isCurrent(context)) {
                         return failure(
-                            if (!authRuntime.isCurrent(context)) LiteVipSourceFailure.StaleSession
-                            else LiteVipSourceFailure.InvalidIdentity,
+                            LiteVipSourceFailure.StaleSession,
                         )
                     }
                     hydrated.albumAudioId
@@ -448,17 +416,6 @@ internal class KugouLiteVipSourceResolver(
             val candidateEvidence = selection.evidence
             if (candidateEvidence.grant == LiteVipContentGrantEvidence.Incomplete) {
                 return failure(LiteVipSourceFailure.MissingContentAuthorization)
-            }
-            if (candidateEvidence.albumAudioId != null &&
-                candidateEvidence.albumAudioId != albumAudioId
-            ) {
-                return failure(LiteVipSourceFailure.InvalidIdentity)
-            }
-            if (candidateEvidence.albumAudioId == null &&
-                privilege.top.albumAudioId == null &&
-                privilegeTopHash != baseHash
-            ) {
-                return failure(LiteVipSourceFailure.InvalidIdentity)
             }
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CONTENT_GRANT_CLASS)
 

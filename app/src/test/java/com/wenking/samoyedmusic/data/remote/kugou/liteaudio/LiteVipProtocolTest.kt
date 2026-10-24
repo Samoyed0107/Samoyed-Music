@@ -288,6 +288,14 @@ class LiteVipProtocolTest {
             "http://fsandroid.kugou.com/a.mp3".liteVipShortPathMediaUriAdmission(),
         )
         assertEquals(
+            LiteVipChargedMediaUriAdmission.SAFE,
+            "http://fs.youthandroid2.kugou.com/a.mp3".liteVipShortPathMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.SAFE,
+            "http://fs.youthandroid.kugou.com/a.mp3".liteVipShortPathMediaUriAdmission(),
+        )
+        assertEquals(
             LiteVipChargedMediaUriAdmission.HOST,
             "http://login-user.kugou.com/a.mp3".liteVipShortPathMediaUriAdmission(),
         )

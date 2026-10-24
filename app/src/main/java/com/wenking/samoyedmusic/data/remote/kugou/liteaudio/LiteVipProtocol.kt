@@ -587,7 +587,11 @@ internal fun String.liteVipShortPathMediaUriAdmission(): LiteVipChargedMediaUriA
     if (admission != LiteVipChargedMediaUriAdmission.SAFE) return admission
     val uri = runCatching { URI(this) }.getOrElse { return LiteVipChargedMediaUriAdmission.FORMAT }
     if (uri.scheme.equals("http", ignoreCase = true) &&
-        uri.host?.lowercase() !in setOf("fsandroid.kugou.com")
+        uri.host?.lowercase() !in setOf(
+            "fsandroid.kugou.com",
+            "fs.youthandroid2.kugou.com",
+            "fs.youthandroid.kugou.com",
+        )
     ) return LiteVipChargedMediaUriAdmission.HOST
     return LiteVipChargedMediaUriAdmission.SAFE
 }

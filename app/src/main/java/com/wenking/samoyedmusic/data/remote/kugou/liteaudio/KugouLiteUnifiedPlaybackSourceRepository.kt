@@ -72,6 +72,14 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             val freeResult = freeStandard.resolve(request.copy(requestedQuality = AudioQuality.Standard))
             if (freeResult is RemotePlaybackSourceResult.Success) return freeResult
             if (!attemptCurrent()) return stale()
+            val freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
+            if (freeFailure !in setOf(
+                    RemotePlaybackSourceFailure.SourceMissing,
+                    RemotePlaybackSourceFailure.VipRequired,
+                )
+            ) {
+                return freeResult
+            }
             val sourceRequest = LiteVipSourceRequest(
                 request,
                 qualityIntent = when (request.qualityIntent) {
