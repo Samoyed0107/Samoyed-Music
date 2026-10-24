@@ -122,6 +122,54 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         )
     }
 
+
+    @Test fun highPreferenceUsesAuthenticatedStandardOnlyAfterFreeMissing() = runBlocking {
+        val calls = mutableListOf<String>()
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                calls += "free:${it.requestedQuality}"
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+            },
+            vip = {
+                calls += "vip:${it.playback.requestedQuality}"
+                LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable)
+            },
+            shortVip = {
+                calls += "short:${it.playback.requestedQuality}"
+                assertEquals(LiteVipQualityIntent.EXACT_MANUAL, it.qualityIntent)
+                vipSuccess(AudioQuality.Standard)
+            },
+        )
+        val result = repository.resolve(request(AudioQuality.HiRes))
+        assertEquals(listOf("vip:HiRes", "free:Standard", "short:Standard"), calls)
+        assertEquals(AudioQuality.Standard, (result as RemotePlaybackSourceResult.Success).source.resolvedQuality)
+    }
+
+    @Test fun highExactManualNeverAttemptsShortPathFallback() = runBlocking {
+        var fallbackCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository { fallbackCalls++; RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing) },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+            shortVip = { fallbackCalls++; vipSuccess(AudioQuality.Standard) },
+        )
+        assertTrue(repository.resolve(request(AudioQuality.HiRes, RemotePlaybackQualityIntent.EXACT_MANUAL)) is RemotePlaybackSourceResult.Failure)
+        assertEquals(0, fallbackCalls)
+    }
+
+    @Test fun highPreferenceNeverPromotesStaleOrMislabelledStandardSource() = runBlocking {
+        for (result in listOf(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.StaleSession),
+            vipSuccess(AudioQuality.HighQuality),
+        )) {
+            val repository = KugouLiteUnifiedPlaybackSourceRepository(
+                freeStandard = RemotePlaybackSourceRepository { RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing) },
+                vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+                shortVip = { result },
+            )
+            assertTrue(repository.resolve(request(AudioQuality.HiRes)) is RemotePlaybackSourceResult.Failure)
+        }
+    }
+
     @Test fun loggedOutHighPreferenceFallsBackToRealFreeStandardOnly() = runBlocking {
         val invoked = mutableListOf<String>()
         val repository = KugouLiteUnifiedPlaybackSourceRepository(

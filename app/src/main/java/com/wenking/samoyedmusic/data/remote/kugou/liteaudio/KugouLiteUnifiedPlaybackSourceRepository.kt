@@ -84,11 +84,42 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
         }
 
-        // Preference fallback may only use an independently verified Free Standard source.
-        // A failed Free request never becomes a fabricated Success.
-        val freeResult = freeStandard.resolve(request.copy(requestedQuality = AudioQuality.Standard))
-        return if (freeResult is RemotePlaybackSourceResult.Success) freeResult
-        else RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
+        // First prefer an independently admitted Free Standard source. If it is absent,
+        // a valid Lite session may independently authorize VIP Standard via the Short Path.
+        // Never reuse the high-tier rendition, hash, grant or source URL as Standard.
+        val standardRequest = request.copy(requestedQuality = AudioQuality.Standard)
+        val freeResult = freeStandard.resolve(standardRequest)
+        if (freeResult is RemotePlaybackSourceResult.Success) return freeResult
+        if (failure in setOf(
+                LiteVipSourceFailure.InsufficientEntitlement,
+                LiteVipSourceFailure.SourceUnavailable,
+            ) && (freeResult as? RemotePlaybackSourceResult.Failure)?.failure in setOf(
+                RemotePlaybackSourceFailure.SourceMissing,
+                RemotePlaybackSourceFailure.VipRequired,
+            )
+        ) {
+            val shortResult = shortVip?.invoke(
+                LiteVipSourceRequest(standardRequest, LiteVipQualityIntent.EXACT_MANUAL),
+            )
+            if (shortResult is LiteVipSourceResult.Success) {
+                val source = shortResult.source
+                if (source.effectiveQuality == AudioQuality.Standard &&
+                    source.resolvedQuality == AudioQuality.Standard &&
+                    source.playable.resolvedQuality == AudioQuality.Standard
+                ) return RemotePlaybackSourceResult.Success(source.playable)
+                return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse)
+            }
+            if (shortResult is LiteVipSourceResult.Failure &&
+                shortResult.failure in setOf(
+                    LiteVipSourceFailure.AccessDenied,
+                    LiteVipSourceFailure.StaleSession,
+                    LiteVipSourceFailure.InvalidIdentity,
+                    LiteVipSourceFailure.InvalidProviderResponse,
+                    LiteVipSourceFailure.MissingContentAuthorization,
+                )
+            ) return RemotePlaybackSourceResult.Failure(shortResult.failure.toRemoteFailure())
+        }
+        return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
     }
 }
 

@@ -18,7 +18,6 @@ class LiteVipProtocolTest {
             """{"status":1,"error_code":0,"data":{}}""" to PrivilegeParseFailureReason.DATA_STRUCTURE,
             """{"status":1,"error_code":0,"data":[]}""" to PrivilegeParseFailureReason.DATA_CARDINALITY,
             """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":{}}]}""" to PrivilegeParseFailureReason.RELATE_GOODS_STRUCTURE,
-            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"quality":"viper_atmos","level":0}]}]}""" to PrivilegeParseFailureReason.CHILD_ROW_UNKNOWN_QUALITY,
             """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"quality":"high","level":6,"hash":"illegal"}]}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
             """{"status":1,"error_code":0,"data":[{"hash":"invalid","quality":"super","level":7}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
             """{"status":1,"error_code":0,"data":[{"album_audio_id":0,"quality":"super","level":7}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
@@ -33,6 +32,9 @@ class LiteVipProtocolTest {
             assertEquals(expectedReason, parser.failureReason(body))
             assertEquals(LiteVipPrivilegeParseResult.InvalidResponse, parser.parse(body))
         }
+        val unknownExtension = """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"quality":"viper_atmos","level":0}]}]}"""
+        assertEquals(PrivilegeParseFailureReason.CHILD_ROW_UNKNOWN_QUALITY, parser.failureReason(unknownExtension))
+        assertTrue(parser.parse(unknownExtension) is LiteVipPrivilegeParseResult.Success)
         val valid = """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0}]}"""
         assertTrue(parser.parse(valid) is LiteVipPrivilegeParseResult.Success)
     }
@@ -166,6 +168,19 @@ class LiteVipProtocolTest {
         assertEquals(PlaybackAccess.Free, evidence.orderedRelateGoods[1].playbackAccess)
         assertTrue(evidence.orderedRelateGoods[0].grant is LiteVipContentGrantEvidence.Auth)
         assertEquals("222", evidence.orderedRelateGoods[0].albumAudioId)
+    }
+
+
+    @Test fun unknownExtensionDoesNotPoisonKnownRenditionsOrGrantAuthority() {
+        val parsed = LiteVipPrivilegeParser().parse(
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"relate_goods":[{"quality":"future_lossless","level":99,"hash":"$HI","status":1,"privilege":8,"fail_process":0,"pay_type":0},{"quality":"high","level":6,"hash":"$HI","status":0,"privilege":10,"fail_process":12,"pay_type":3}]}]}""",
+        ) as LiteVipPrivilegeParseResult.Success
+        assertEquals(1, parsed.evidence.orderedRelateGoods.size)
+        assertEquals(AudioQuality.HiRes, parsed.evidence.orderedRelateGoods.single().quality)
+        assertEquals(PlaybackAccess.VipRequired, parsed.evidence.orderedRelateGoods.single().playbackAccess)
+        assertEquals(LiteVipPrivilegeParseResult.InvalidResponse, LiteVipPrivilegeParser().parse(
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","relate_goods":[{"quality":"future_lossless","level":6,"hash":"$HI"}]}]}""",
+        ))
     }
 
     @Test fun unknownPrivilegeAndIncompleteGrantFailClosed() {

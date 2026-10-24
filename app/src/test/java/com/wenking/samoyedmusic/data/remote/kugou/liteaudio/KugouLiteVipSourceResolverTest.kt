@@ -40,6 +40,40 @@ class KugouLiteVipSourceResolverTest {
         assertFalse(guard.isCurrent())
     }
 
+
+    @Test fun syntheticAuthorizedHqSqAndHiResResolveWithExactEffectiveQuality() = runBlocking {
+        data class Tier(val quality: AudioQuality, val wire: String, val level: Int, val hash: String, val ext: String)
+        val tiers = listOf(
+            Tier(AudioQuality.HighQuality, "320", 4, OTHER, "mp3"),
+            Tier(AudioQuality.SuperQuality, "flac", 5, SQ, "flac"),
+            Tier(AudioQuality.HiRes, "high", 6, HI, "flac"),
+        )
+        for (tier in tiers) {
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"${tier.wire}","level":${tier.level},"hash":"${tier.hash}","album_audio_id":222,"status":0,"privilege":10,"fail_process":12,"pay_type":3}]}]}""",
+                    )
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        assertEquals(tier.hash, request.query["hash"])
+                        assertEquals(tier.wire, request.query["quality"])
+                        AuthenticatedResponse(200, source(tier.hash, tier.ext))
+                    }
+                    else -> error("Unexpected provider dispatch")
+                }
+            }
+            val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(tier.quality), LiteVipQualityIntent.EXACT_MANUAL),
+            ) as LiteVipSourceResult.Success
+            assertEquals(tier.quality, result.source.effectiveQuality)
+            assertEquals(tier.quality, result.source.resolvedQuality)
+            assertEquals(tier.quality, result.source.playable.resolvedQuality)
+            assertEquals(tier.hash, result.source.effectiveRenditionHash)
+        }
+    }
+
     @Test fun pageAndModuleContextReachChargedLogicalRequestWithoutCredentialInjection() = runBlocking {
         val session = SessionFixture { request ->
             when (request.purpose) {

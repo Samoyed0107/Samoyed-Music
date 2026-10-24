@@ -289,16 +289,53 @@ internal class LiteVipPrivilegeParser {
         if (rows.size() != 1) return LiteVipPrivilegeParseResult.InvalidResponse
         val row = rows[0].asObjectOrNull() ?: return LiteVipPrivilegeParseResult.InvalidResponse
         val top = parsePrivilegeRow(row) ?: return LiteVipPrivilegeParseResult.InvalidResponse
-        val children = when {
-            !row.has("relate_goods") -> emptyList()
-            row.arrayOrNull("relate_goods") == null -> return LiteVipPrivilegeParseResult.InvalidResponse
-            else -> row.arrayOrNull("relate_goods")!!.mapObjectsStrict(::parsePrivilegeRow)
+        val children = mutableListOf<LitePrivilegeRenditionEvidence>()
+        if (row.has("relate_goods")) {
+            val related = row.arrayOrNull("relate_goods")
                 ?: return LiteVipPrivilegeParseResult.InvalidResponse
+            for (child in related) {
+                val item = child.asObjectOrNull()
+                    ?: return LiteVipPrivilegeParseResult.InvalidResponse
+                val evidence = parsePrivilegeRow(item)
+                if (evidence != null) {
+                    children += evidence
+                } else if (!isSafeUnknownExtension(item)) {
+                    return LiteVipPrivilegeParseResult.InvalidResponse
+                }
+            }
         }
         LiteVipPrivilegeParseResult.Success(
             LitePrivilegeEvidence(status, errorCode, null, top, children),
         )
     }.getOrElse { LiteVipPrivilegeParseResult.InvalidResponse }
+
+    /**
+     * Ignore only an explicitly non-target extension rendition, never a malformed
+     * known quality or a contradictory known quality/level pair. No skipped row can
+     * contribute a hash, access decision or Content Grant.
+     */
+    private fun isSafeUnknownExtension(row: JsonObject): Boolean {
+        val rawQuality = row.stringOrNull("quality") ?: return false
+        if (kugouAudioQuality(rawQuality) != null) return false
+        if (row.get("quality")?.isJsonPrimitive != true ||
+            row.get("quality").asJsonPrimitive.isString.not()
+        ) return false
+        val levelField = row.strictIntField("level")
+        if (levelField == StrictIntField.Invalid) return false
+        val level = (levelField as? StrictIntField.Value)?.value
+        if (level in setOf(2, 4, 5, 6)) return false
+        if (listOf("status", "privilege", "fail_process", "pay_type").any {
+                row.strictIntField(it) == StrictIntField.Invalid
+            }) return false
+        if (row.has("hash") && row.stringOrNull("hash")?.let {
+                it.isBlank() || it.matches(Regex("[0-9a-fA-F]{32}"))
+            } != true) return false
+        if (row.has("album_audio_id") && row.numericTextOrNull("album_audio_id")?.matches(
+                Regex("[1-9][0-9]*")
+            ) != true) return false
+        if (row.has("tracker_info") && row.get("tracker_info")?.isJsonObject != true) return false
+        return true
+    }
 
     private fun parsePrivilegeRow(row: JsonObject): LitePrivilegeRenditionEvidence? {
         val rawHash = row.stringOrNull("hash")
