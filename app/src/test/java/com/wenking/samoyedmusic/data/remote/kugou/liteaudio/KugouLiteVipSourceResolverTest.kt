@@ -172,6 +172,196 @@ class KugouLiteVipSourceResolverTest {
         assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.InsufficientEntitlement), exact)
     }
 
+    @Test fun preferenceRetriesFreshSqAfterExplicitHiResSourceDenial() = runBlocking {
+        val charged = mutableListOf<Pair<String?, String?>>()
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    charged += request.query["hash"] to request.query["grant_auth"]
+                    when (request.query["hash"]) {
+                        HI -> {
+                            assertEquals("high", request.query["quality"])
+                            assertEquals("hi-auth", request.query["grant_auth"])
+                            AuthenticatedResponse(200, """{"status":3,"errcode":0,"error_code":0,"url":[]}""")
+                        }
+                        SQ -> {
+                            assertEquals("flac", request.query["quality"])
+                            assertEquals("sq-auth", request.query["grant_auth"])
+                            AuthenticatedResponse(200, source(SQ, "flac"))
+                        }
+                        else -> error("Unexpected fallback tier")
+                    }
+                }
+                else -> error("Unexpected provider dispatch")
+            }
+        }
+
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+            LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)),
+        ) as LiteVipSourceResult.Success
+
+        assertEquals(AudioQuality.SuperQuality, result.source.effectiveQuality)
+        assertEquals(AudioQuality.SuperQuality, result.source.resolvedQuality)
+        assertEquals(listOf(HI to "hi-auth", SQ to "sq-auth"), charged)
+    }
+
+    @Test fun preferenceRetriesHiResThenSqThenHqButNeverVipStandard() = runBlocking {
+        val charged = mutableListOf<String>()
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    val hash = requireNotNull(request.query["hash"])
+                    charged += hash
+                    when (hash) {
+                        HI -> AuthenticatedResponse(200, """{"status":0,"errcode":0,"error_code":35002,"url":[]}""")
+                        SQ -> AuthenticatedResponse(200, """{"status":2,"errcode":0,"error_code":0,"url":[]}""")
+                        HQ -> AuthenticatedResponse(200, source(HQ, "mp3"))
+                        STD -> error("High-tier resolver must leave final Standard to Free-first/Short-Path routing")
+                        else -> error("Unexpected fallback tier")
+                    }
+                }
+                else -> error("Unexpected provider dispatch")
+            }
+        }
+
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+            LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)),
+        ) as LiteVipSourceResult.Success
+
+        assertEquals(AudioQuality.HighQuality, result.source.effectiveQuality)
+        assertEquals(AudioQuality.HighQuality, result.source.resolvedQuality)
+        assertEquals(listOf(HI, SQ, HQ), charged)
+    }
+
+    @Test fun allHighTierDenialsReturnSourceUnavailableWithoutVipStandardAttempt() = runBlocking {
+        val charged = mutableListOf<String>()
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    val hash = requireNotNull(request.query["hash"])
+                    charged += hash
+                    if (hash == STD) error("Standard must be resolved outside the high-tier resolver")
+                    AuthenticatedResponse(200, """{"status":3,"errcode":0,"error_code":0,"url":[]}""")
+                }
+                else -> error("Unexpected provider dispatch")
+            }
+        }
+
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable),
+            KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)),
+            ),
+        )
+        assertEquals(listOf(HI, SQ, HQ), charged)
+    }
+
+    @Test fun preferenceLaddersStartAtSqOrHqWithoutTryingHigherOrVipStandard() = runBlocking {
+        suspend fun resolve(
+            requested: AudioQuality,
+            successHash: String?,
+        ): Pair<LiteVipSourceResult, List<String>> {
+            val charged = mutableListOf<String>()
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        val hash = requireNotNull(request.query["hash"])
+                        charged += hash
+                        when {
+                            hash == STD || hash == HI -> error("Requested-tier ladder crossed a forbidden boundary")
+                            hash == successHash -> AuthenticatedResponse(
+                                200,
+                                source(hash, if (hash == HQ) "mp3" else "flac"),
+                            )
+                            else -> AuthenticatedResponse(
+                                200,
+                                """{"status":3,"errcode":0,"error_code":0,"url":[]}""",
+                            )
+                        }
+                    }
+                    else -> error("Unexpected provider dispatch")
+                }
+            }
+            return KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(requested)),
+            ) to charged
+        }
+
+        val sq = resolve(AudioQuality.SuperQuality, HQ)
+        assertEquals(AudioQuality.HighQuality, (sq.first as LiteVipSourceResult.Success).source.effectiveQuality)
+        assertEquals(listOf(SQ, HQ), sq.second)
+
+        val hq = resolve(AudioQuality.HighQuality, null)
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable), hq.first)
+        assertEquals(listOf(HQ), hq.second)
+    }
+
+    @Test fun exactManualAndHardFailuresNeverRetryLowerQuality() = runBlocking {
+        suspend fun resolve(exact: Boolean, body: String): Pair<LiteVipSourceResult, List<String>> {
+            val charged = mutableListOf<String>()
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        charged += requireNotNull(request.query["hash"])
+                        AuthenticatedResponse(200, body)
+                    }
+                    else -> error("Unexpected provider dispatch")
+                }
+            }
+            val intent = if (exact) LiteVipQualityIntent.EXACT_MANUAL else LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
+            return KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), intent),
+            ) to charged
+        }
+
+        val exact = resolve(true, """{"status":3,"errcode":0,"error_code":0,"url":[]}""")
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable), exact.first)
+        assertEquals(listOf(HI), exact.second)
+
+        val malformed = resolve(false, """{"status":1,"errcode":0,"error_code":0,"url":[],"hash":"$OTHER","extName":"flac"}""")
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse), malformed.first)
+        assertEquals(listOf(HI), malformed.second)
+
+        val unknownProviderFailure = resolve(false, """{"status":1,"errcode":39901,"error_code":0,"url":[]}""")
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.ProviderFailure(39901)), unknownProviderFailure.first)
+        assertEquals(listOf(HI), unknownProviderFailure.second)
+    }
+
+    @Test fun sessionGenerationChangeAtDeniedTierStopsBeforeLowerRetry() = runBlocking {
+        val charged = mutableListOf<String>()
+        lateinit var session: SessionFixture
+        session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    charged += requireNotNull(request.query["hash"])
+                    session.current = false
+                    AuthenticatedResponse(200, """{"status":3,"errcode":0,"error_code":0,"url":[]}""")
+                }
+                else -> error("Unexpected provider dispatch")
+            }
+        }
+
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.StaleSession),
+            KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)),
+            ),
+        )
+        assertEquals(listOf(HI), charged)
+    }
+
     @Test fun incompleteGrantFailsClosedBeforeChargedSource() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         val session = SessionFixture { request ->
@@ -726,6 +916,9 @@ class KugouLiteVipSourceResolverTest {
     private fun privilegeWithFreeSq() =
         """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":0,"privilege":10,"fail_process":12,"pay_type":3,"album_audio_id":222},{"quality":"flac","level":5,"hash":"$SQ","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222}]}]}"""
 
+    private fun privilegeWithAllHighTiers() =
+        """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"high","level":6,"hash":"$HI","status":0,"privilege":10,"fail_process":12,"pay_type":3,"album_audio_id":222,"tracker_info":{"auth":"hi-auth","module_id":6,"open_time":"170"}},{"quality":"flac","level":5,"hash":"$SQ","status":0,"privilege":10,"fail_process":12,"pay_type":3,"album_audio_id":222,"tracker_info":{"auth":"sq-auth","module_id":5,"open_time":"170"}},{"quality":"320","level":4,"hash":"$HQ","status":0,"privilege":10,"fail_process":12,"pay_type":3,"album_audio_id":222,"tracker_info":{"auth":"hq-auth","module_id":4,"open_time":"170"}}]}]}"""
+
     private fun source(hash: String, ext: String) =
         """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.$ext"],"hash":"$hash","std_hash":"$STD","extName":"$ext","timeLength":210,"bitRate":1000000,"fileSize":123456}"""
 
@@ -734,5 +927,6 @@ class KugouLiteVipSourceResolverTest {
         const val STD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val SQ = "cccccccccccccccccccccccccccccccc"
         const val HI = "dddddddddddddddddddddddddddddddd"
+        const val HQ = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
     }
 }
