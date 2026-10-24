@@ -89,6 +89,39 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertEquals(0, vipCalls)
     }
 
+    @Test fun debugShortPathIsUsedOnlyAfterRealFreeStandardFailsAndDoesNotInvokePrivilegeResolver() = runBlocking {
+        val invoked = mutableListOf<String>()
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                invoked += "free"
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+            },
+            vip = {
+                invoked += "privilege"
+                error("Privilege v2 must stay isolated while the Standard short-path experiment is enabled")
+            },
+            shortVip = {
+                invoked += "short"
+                LiteVipSourceResult.Success(
+                    LiteVipResolvedSource(
+                        playable = RemotePlayableSource("https://fsandroid.kugou.com/short.mp3", AudioQuality.Standard),
+                        requestedQuality = AudioQuality.Standard,
+                        effectiveQuality = AudioQuality.Standard,
+                        effectiveRenditionHash = hash,
+                        resolvedQuality = AudioQuality.Standard,
+                    ),
+                )
+            },
+        )
+
+        val result = repository.resolve(request(AudioQuality.Standard))
+        assertEquals(listOf("free", "short"), invoked)
+        assertEquals(
+            "https://fsandroid.kugou.com/short.mp3",
+            (result as RemotePlaybackSourceResult.Success).source.uri,
+        )
+    }
+
     @Test fun loggedOutHighPreferenceFallsBackToRealFreeStandardOnly() = runBlocking {
         val invoked = mutableListOf<String>()
         val repository = KugouLiteUnifiedPlaybackSourceRepository(

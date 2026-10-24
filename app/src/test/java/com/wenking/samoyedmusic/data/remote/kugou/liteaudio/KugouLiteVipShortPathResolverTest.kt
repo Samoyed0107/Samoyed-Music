@@ -1,0 +1,205 @@
+package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.remote.*
+import com.wenking.samoyedmusic.data.remote.kugou.auth.*
+import com.wenking.samoyedmusic.feature.account.auth.*
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class KugouLiteVipShortPathResolverTest {
+    @Test fun activeVipSongGrantProducesStandardSourceWithoutPrivilegeV2() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequest>()
+        var elapsed = 10L
+        val session = SessionFixture { request ->
+            calls += request
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE -> {
+                    assertEquals("222", request.query["album_audio_id"])
+                    assertEquals(STD, request.query["hash"])
+                    assertEquals("user-auth", request.query["authorization"])
+                    AuthenticatedResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"userid":42,"album_audio_id":222,"hash":"$STD","auth":"song-auth","open_time":1787673734,"module_id":51}}""",
+                    )
+                }
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    assertEquals(STD, request.query["hash"])
+                    assertEquals("128", request.query["quality"])
+                    assertEquals("auth", request.query["grant_kind"])
+                    assertEquals("song-auth", request.query["grant_auth"])
+                    assertEquals("51", request.query["grant_module_id"])
+                    assertEquals("1787673734", request.query["grant_open_time"])
+                    AuthenticatedResponse(200, source())
+                }
+                else -> error("Unexpected purpose")
+            }
+        }
+        val result = KugouLiteVipShortPathResolver(session.runtime, { elapsed })
+            .resolve(LiteVipSourceRequest(providerNativeRequest())) as LiteVipSourceResult.Success
+
+        assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
+        assertEquals(STD, result.source.effectiveRenditionHash)
+        assertFalse(calls.any { it.purpose == LITE_VIP_PRIVILEGE_PURPOSE })
+        assertEquals(
+            listOf(
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                LITE_VIP_CHARGED_SOURCE_PURPOSE,
+            ),
+            calls.map { it.purpose },
+        )
+        val guard = requireNotNull(result.source.playable.guard)
+        assertTrue(guard.isCurrent())
+        elapsed += KugouLiteVipShortPathResolver.SOURCE_LEASE_MS
+        assertFalse(guard.isCurrent())
+    }
+
+    @Test fun nonVipEntitlementCannotUseGenerallyAvailableAuthenticated128Route() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false))
+                else -> error("Non-VIP must stop before Song Auth")
+            }
+        }
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InsufficientEntitlement),
+            KugouLiteVipShortPathResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest())),
+        )
+        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE), calls)
+    }
+
+    @Test fun crossAccountAndWrongSongAuthorizationAreRejectedBeforeSource() {
+        fun run(userVerifyBody: String, songAuthBody: String): LiteVipSourceResult = runBlocking {
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_SHORT_USER_VERIFY_PURPOSE -> AuthenticatedResponse(200, userVerifyBody)
+                    LITE_VIP_SHORT_SONG_AUTH_PURPOSE -> AuthenticatedResponse(200, songAuthBody)
+                    else -> error("Rejected authorization must not reach charged source")
+                }
+            }
+            KugouLiteVipShortPathResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest()))
+        }
+
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
+            run(
+                """{"status":1,"error_code":0,"data":{"userid":999,"auth":"user-auth"}}""",
+                """{"status":1,"error_code":0,"data":{"auth":"unused","open_time":1}}""",
+            ),
+        )
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.MissingContentAuthorization),
+            run(
+                """{"status":1,"error_code":0,"data":{"userid":42,"auth":"user-auth"}}""",
+                """{"status":1,"error_code":0,"data":{"userid":42,"album_audio_id":333,"hash":"$STD","auth":"song-auth","open_time":1787673734,"module_id":51}}""",
+            ),
+        )
+    }
+
+    @Test fun partialOrIdentityMismatchedSourceCannotPublish() {
+        fun resolve(sourceBody: String): LiteVipSourceResult = runBlocking {
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                    LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, sourceBody)
+                    else -> error("Unexpected")
+                }
+            }
+            KugouLiteVipShortPathResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest()))
+        }
+
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable),
+            resolve("""{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$STD","std_hash":"$STD","extName":"mp3","fail_process":["preview"]}"""),
+        )
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
+            resolve("""{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$OTHER","std_hash":"$STD","extName":"mp3"}"""),
+        )
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.MediaUriRejected),
+            resolve("""{"status":1,"errcode":0,"error_code":0,"url":["https://evil.example/a.mp3"],"hash":"$STD","std_hash":"$STD","extName":"mp3"}"""),
+        )
+    }
+
+    @Test fun currentSessionLossRetiresPublishedSource() = runBlocking {
+        lateinit var session: SessionFixture
+        session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                else -> error("Unexpected")
+            }
+        }
+        val result = KugouLiteVipShortPathResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest())) as LiteVipSourceResult.Success
+        val guard = requireNotNull(result.source.playable.guard)
+        assertTrue(guard.isCurrent())
+        session.current = false
+        assertFalse(guard.isCurrent())
+    }
+
+    private class SessionFixture(
+        execute: suspend (AuthenticatedRequest) -> AuthenticatedResponse,
+    ) {
+        var current = true
+        private val context = AuthenticatedRequestContext(
+            AccountIdentity(AccountProvider.KUGOU, "42"),
+            SessionGeneration(17, KugouSessionNamespace.LITE),
+            AccountProvider.KUGOU,
+            AuthenticatedDeviceContext("mid", "uuid", "dfid", "device"),
+            AuthenticatedRequestExecutor { execute(it) },
+            KugouSessionNamespace.LITE,
+        )
+        val runtime = object : LiteVipAuthRuntime {
+            override fun availability() = ProductionMediaAuthAvailability.Available(context)
+            override fun isCurrent(context: AuthenticatedRequestContext) =
+                current && context == this@SessionFixture.context
+        }
+    }
+
+    private fun providerNativeRequest() = RemotePlaybackSourceRequest(
+        identity = RemotePlaybackSourceIdentity.KugouProviderNative("222", "444"),
+        fileHash = STD,
+        playbackAccess = PlaybackAccess.VipRequired,
+        requestedQuality = AudioQuality.Standard,
+        remoteBinding = KugouRemoteBinding(
+            KugouBackendProvenance.Known(KugouBackend.LITE),
+            KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, "222"),
+        ),
+    )
+
+    private fun entitlement(active: Boolean): String {
+        val flag = if (active) "1" else "0"
+        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":$flag,"is_paid_vip":$flag,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"2030-01-01"}]}}"""
+    }
+
+    private fun source() =
+        """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$STD","std_hash":"$STD","extName":"mp3","timeLength":210,"bitRate":128000,"fileSize":123456}"""
+
+    private companion object {
+        const val STD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        const val OTHER = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+}

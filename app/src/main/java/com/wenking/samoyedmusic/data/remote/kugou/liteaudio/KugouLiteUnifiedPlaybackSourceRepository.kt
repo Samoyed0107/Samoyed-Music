@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 internal class KugouLiteUnifiedPlaybackSourceRepository(
     private val freeStandard: RemotePlaybackSourceRepository,
     private val vip: suspend (LiteVipSourceRequest) -> LiteVipSourceResult,
+    private val shortVip: (suspend (LiteVipSourceRequest) -> LiteVipSourceResult)? = null,
 ) : RemotePlaybackSourceRepository {
     override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
         if (request.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE)) {
@@ -33,21 +34,28 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             // Free success is meaningful only when the original Provider validates the source.
             val freeResult = freeStandard.resolve(request.copy(requestedQuality = AudioQuality.Standard))
             if (freeResult is RemotePlaybackSourceResult.Success) return freeResult
-            val vipResult = vip(
-                LiteVipSourceRequest(
-                    request,
-                    qualityIntent = when (request.qualityIntent) {
-                        RemotePlaybackQualityIntent.EXACT_MANUAL -> LiteVipQualityIntent.EXACT_MANUAL
-                        RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK -> LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
-                    },
-                ),
+            val sourceRequest = LiteVipSourceRequest(
+                request,
+                qualityIntent = when (request.qualityIntent) {
+                    RemotePlaybackQualityIntent.EXACT_MANUAL -> LiteVipQualityIntent.EXACT_MANUAL
+                    RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK -> LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
+                },
             )
+            val shortResolver = shortVip
+            val vipResult = if (shortResolver != null) shortResolver(sourceRequest) else vip(sourceRequest)
             return when (vipResult) {
                 is LiteVipSourceResult.Success -> RemotePlaybackSourceResult.Success(vipResult.source.playable)
-                is LiteVipSourceResult.Failure ->
-                    if (vipResult.failure == LiteVipSourceFailure.LoggedOut ||
+                is LiteVipSourceResult.Failure -> {
+                    if (shortResolver != null) {
+                        RemotePlaybackSourceResult.Failure(vipResult.failure.toRemoteFailure())
+                    } else if (vipResult.failure == LiteVipSourceFailure.LoggedOut ||
                         vipResult.failure == LiteVipSourceFailure.Restoring
-                    ) freeResult else RemotePlaybackSourceResult.Failure(vipResult.failure.toRemoteFailure())
+                    ) {
+                        freeResult
+                    } else {
+                        RemotePlaybackSourceResult.Failure(vipResult.failure.toRemoteFailure())
+                    }
+                }
             }
         }
 

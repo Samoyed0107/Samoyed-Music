@@ -172,6 +172,39 @@ class KugouLiteVipAuthenticatedPolicyTest {
         assertEquals(independentLiteSign(query - "signature", request.bodyText()), query["signature"])
     }
 
+    @Test fun shortPathUserAndSongAuthorizationUseCurrentLiteAuthorityOnly() {
+        val verify = factory.prepare(liteVipShortUserVerifyRequest(), credential, device)
+        val verifyQuery = verify.url.queryMap()
+        assertEquals("gateway.kugou.com", verify.url.host)
+        assertEquals("/v1/user_verify", verify.url.encodedPath)
+        assertEquals("trackercdngz.kugou.com", verify.header("x-router"))
+        assertEquals("3116", verifyQuery["appid"])
+        assertEquals("11440", verifyQuery["clientver"])
+        assertEquals("51", verifyQuery["module_id"])
+        assertEquals("42", verifyQuery["userid"])
+        assertEquals("synthetic-lite-token", verifyQuery["token"])
+        assertEquals(device.mid, verifyQuery["mid"])
+        assertEquals(device.dfid, verifyQuery["dfid"])
+        assertEquals(independentLiteSign(verifyQuery - "signature"), verifyQuery["signature"])
+
+        val logical = liteVipShortSongAuthRequest("222", HASH_128, "user-authorization")
+        assertFalse(logical.query.containsKey("token"))
+        assertFalse(logical.query.containsKey("userid"))
+        val songAuth = factory.prepare(logical, credential, device)
+        val authQuery = songAuth.url.queryMap()
+        assertEquals("/v1/authorization", songAuth.url.encodedPath)
+        assertEquals("trackercdngz.kugou.com", songAuth.header("x-router"))
+        assertEquals("3116", authQuery["appid"])
+        assertEquals("11561", authQuery["clientver"])
+        assertEquals("51", authQuery["module_id"])
+        assertEquals("222", authQuery["album_audio_id"])
+        assertEquals(HASH_128, authQuery["hash"])
+        assertEquals("user-authorization", authQuery["authorization"])
+        assertEquals("42", authQuery["userid"])
+        assertEquals("synthetic-lite-token", authQuery["token"])
+        assertEquals(independentLiteSign(authQuery - "signature"), authQuery["signature"])
+    }
+
     @Test fun standardCredentialAndWrongBackendCannotEnterLiteWire() {
         assertTrue(runCatching {
             factory.prepare(liteVipEntitlementRequest(), credential.copy(protocolProfile = "kugou-standard-android"), device)

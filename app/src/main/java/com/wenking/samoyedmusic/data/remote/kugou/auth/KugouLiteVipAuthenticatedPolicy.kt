@@ -24,15 +24,22 @@ internal val LITE_VIP_ENTITLEMENT_PURPOSE = AuthenticatedRequestPurpose("lite-vi
 internal val LITE_VIP_PRIVILEGE_PURPOSE = AuthenticatedRequestPurpose("lite-vip-privilege")
 internal val LITE_VIP_IDENTITY_PURPOSE = AuthenticatedRequestPurpose("lite-vip-identity")
 internal val LITE_VIP_CHARGED_SOURCE_PURPOSE = AuthenticatedRequestPurpose("lite-vip-charged-source")
+internal val LITE_VIP_SHORT_USER_VERIFY_PURPOSE = AuthenticatedRequestPurpose("lite-vip-short-user-verify")
+internal val LITE_VIP_SHORT_SONG_AUTH_PURPOSE = AuthenticatedRequestPurpose("lite-vip-short-song-auth")
 
 internal const val LITE_VIP_ENTITLEMENT_ENDPOINT = "/v1/get_union_vip"
 internal const val LITE_VIP_PRIVILEGE_ENDPOINT = "/v2/get_res_privilege/lite"
 internal const val LITE_VIP_IDENTITY_ENDPOINT = "/kmr/v2/audio"
 internal const val LITE_VIP_CHARGED_SOURCE_ENDPOINT = "/v5/url"
+internal const val LITE_VIP_SHORT_USER_VERIFY_ENDPOINT = "/v1/user_verify"
+internal const val LITE_VIP_SHORT_SONG_AUTH_ENDPOINT = "/v1/authorization"
 
 private const val LITE_VIP_APP_ID = "3116"
 private const val LITE_VIP_CLIENT_VERSION = "11430"
 private const val LITE_VIP_PRIVILEGE_CLIENT_VERSION = "11440"
+private const val LITE_VIP_SHORT_SONG_AUTH_CLIENT_VERSION = "11561"
+private const val LITE_VIP_SHORT_MODULE_ID = "51"
+private const val LITE_VIP_SHORT_AUTH_ROUTER = "trackercdngz.kugou.com"
 private const val LITE_VIP_PRIVILEGE_ROUTER = "media.store.kugou.com"
 private const val LITE_VIP_SOURCE_VERSION = "11430"
 private const val LITE_VIP_PID = "411"
@@ -108,6 +115,36 @@ internal fun liteVipIdentityRequest(mixSongId: String): AuthenticatedRequest {
         endpoint = LITE_VIP_IDENTITY_ENDPOINT,
         method = "POST",
         body = audioIdentityBody(mixSongId),
+    )
+}
+
+internal fun liteVipShortUserVerifyRequest(): AuthenticatedRequest = AuthenticatedRequest(
+    backend = KugouBackend.LITE,
+    purpose = LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+    endpoint = LITE_VIP_SHORT_USER_VERIFY_ENDPOINT,
+    method = "GET",
+)
+
+internal fun liteVipShortSongAuthRequest(
+    albumAudioId: String,
+    fileHash: String,
+    userAuthorization: String,
+): AuthenticatedRequest {
+    val normalizedAlbumAudioId = albumAudioId.trim().also { require(POSITIVE_ID.matches(it)) }
+    val hash = fileHash.trim().lowercase().also { require(FILE_HASH.matches(it)) }
+    val authorization = userAuthorization.trim().also {
+        require(it.isNotEmpty() && it.none { char -> char == '\r' || char == '\n' || char.isISOControl() })
+    }
+    return AuthenticatedRequest(
+        backend = KugouBackend.LITE,
+        purpose = LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+        endpoint = LITE_VIP_SHORT_SONG_AUTH_ENDPOINT,
+        method = "GET",
+        query = linkedMapOf(
+            "album_audio_id" to normalizedAlbumAudioId,
+            "hash" to hash,
+            "authorization" to authorization,
+        ),
     )
 }
 
@@ -225,10 +262,100 @@ internal class KugouLiteVipWireFactory(
             LITE_VIP_ENTITLEMENT_PURPOSE -> entitlement(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_PRIVILEGE_PURPOSE -> privilege(request, userId, token, mid, dfid, now)
             LITE_VIP_IDENTITY_PURPOSE -> identity(request, userId, token, mid, dfid, device.uuid, now)
+            LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                shortUserVerify(request, userId, token, mid, dfid, device.uuid, now)
+            LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                shortSongAuth(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_CHARGED_SOURCE_PURPOSE ->
                 chargedSource(request, userId, token, mid, dfid, device.uuid, now)
             else -> throw IllegalArgumentException("Unsupported Lite VIP authenticated purpose.")
         }
+    }
+
+    private fun shortUserVerify(
+        request: AuthenticatedRequest,
+        userId: String,
+        token: String,
+        mid: String,
+        dfid: String,
+        uuid: String,
+        now: String,
+    ): Request {
+        require(request.endpoint == LITE_VIP_SHORT_USER_VERIFY_ENDPOINT && request.method == "GET")
+        require(request.query.isEmpty() && request.body == null && request.binaryBody == null)
+        val params = linkedMapOf(
+            "dfid" to dfid,
+            "mid" to mid,
+            "uuid" to uuid,
+            "appid" to LITE_VIP_APP_ID,
+            "clientver" to LITE_VIP_PRIVILEGE_CLIENT_VERSION,
+            "clienttime" to now,
+            "token" to token,
+            "userid" to userId,
+            "module_id" to LITE_VIP_SHORT_MODULE_ID,
+        )
+        params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params)
+        return trackerGrantRequest(LITE_VIP_SHORT_USER_VERIFY_ENDPOINT, params, mid, dfid, now)
+    }
+
+    private fun shortSongAuth(
+        request: AuthenticatedRequest,
+        userId: String,
+        token: String,
+        mid: String,
+        dfid: String,
+        uuid: String,
+        now: String,
+    ): Request {
+        require(request.endpoint == LITE_VIP_SHORT_SONG_AUTH_ENDPOINT && request.method == "GET")
+        require(request.body == null && request.binaryBody == null)
+        require(request.query.keys == setOf("album_audio_id", "hash", "authorization"))
+        val albumAudioId = request.query.getValue("album_audio_id").also { require(POSITIVE_ID.matches(it)) }
+        val hash = request.query.getValue("hash").lowercase().also { require(FILE_HASH.matches(it)) }
+        val authorization = request.query.getValue("authorization").also {
+            require(it.isNotBlank() && it.none { char -> char == '\r' || char == '\n' || char.isISOControl() })
+        }
+        val params = linkedMapOf(
+            "dfid" to dfid,
+            "mid" to mid,
+            "uuid" to uuid,
+            "appid" to LITE_VIP_APP_ID,
+            "clientver" to LITE_VIP_SHORT_SONG_AUTH_CLIENT_VERSION,
+            "clienttime" to now,
+            "token" to token,
+            "userid" to userId,
+            "module_id" to LITE_VIP_SHORT_MODULE_ID,
+            "album_audio_id" to albumAudioId,
+            "hash" to hash,
+            "authorization" to authorization,
+        )
+        params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params)
+        return trackerGrantRequest(LITE_VIP_SHORT_SONG_AUTH_ENDPOINT, params, mid, dfid, now)
+    }
+
+    private fun trackerGrantRequest(
+        endpoint: String,
+        params: LinkedHashMap<String, String>,
+        mid: String,
+        dfid: String,
+        now: String,
+    ): Request {
+        val url = "https://gateway.kugou.com$endpoint".toHttpUrl().newBuilder()
+            .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
+        return Request.Builder().url(url).get()
+            .header("x-router", LITE_VIP_SHORT_AUTH_ROUTER)
+            .header("User-Agent", LITE_VIP_USER_AGENT)
+            .header("dfid", dfid)
+            .header("clienttime", now)
+            .header("mid", mid)
+            .header("kg-rc", "1")
+            .header("kg-thash", LITE_VIP_KG_THASH)
+            .header("kg-rec", "1")
+            .header("kg-rf", LITE_VIP_KG_RF)
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
+            .build()
     }
 
     private fun entitlement(

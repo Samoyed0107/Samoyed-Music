@@ -1,0 +1,372 @@
+package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
+
+import android.content.Context
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.BuildConfig
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_CHARGED_SOURCE_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_IDENTITY_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_SHORT_SONG_AUTH_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_SHORT_USER_VERIFY_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LiteVipChargedSourceLogical
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LiteVipContentGrantWire
+import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipChargedSourceRequest
+import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipEntitlementRequest
+import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipIdentityRequest
+import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipShortSongAuthRequest
+import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipShortUserVerifyRequest
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
+
+/**
+ * Debug-only R1 experiment gate. Default production and debug behavior stays on Privilege v2
+ * unless the app-private marker is explicitly created after installation.
+ */
+internal object LiteVipShortPathExperiment {
+    private const val MARKER = "debug-lite-vip-short-path-r1.enabled"
+
+    fun isEnabled(context: Context): Boolean =
+        BuildConfig.DEBUG && File(context.filesDir, MARKER).isFile
+}
+
+/**
+ * Narrow Standard-only authenticated spike backed by Concept 5.2.9/5.26:
+ * user_verify -> per-song authorization -> charged v5 URL. It deliberately keeps the account
+ * entitlement check, but never invokes or parses Privilege v2.
+ */
+internal class KugouLiteVipShortPathResolver(
+    private val authRuntime: LiteVipAuthRuntime,
+    private val elapsedMs: () -> Long,
+    private val entitlementParser: LiteVipEntitlementParser = LiteVipEntitlementParser(),
+    private val identityParser: KugouAudioIdentityResponseParser = KugouAudioIdentityResponseParser(),
+    private val sourceParser: LiteChargedSourceParser = LiteChargedSourceParser(),
+) {
+    suspend fun resolve(request: LiteVipSourceRequest): LiteVipSourceResult = try {
+        resolveInternal(request)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "FAILURE")
+        LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse)
+    }
+
+    private suspend fun resolveInternal(request: LiteVipSourceRequest): LiteVipSourceResult {
+        trace(LiteAudioPlaybackDiagnostics.Stage.SHORT_PATH_ENTERED)
+        val playback = request.playback
+        if (!isQualifiedLiteShortIdentity(playback)) return fail(LiteVipSourceFailure.WrongBackend)
+        val requestedQuality = playback.requestedQuality ?: AudioQuality.Standard
+        if (requestedQuality != AudioQuality.Standard) return fail(LiteVipSourceFailure.InvalidIdentity)
+        val baseHash = playback.fileHash?.trim()?.lowercase()
+            ?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
+            ?: return fail(LiteVipSourceFailure.InvalidIdentity)
+
+        val context = when (val availability = authRuntime.availability()) {
+            is ProductionMediaAuthAvailability.Available -> availability.context
+            ProductionMediaAuthAvailability.Restoring -> return fail(LiteVipSourceFailure.Restoring)
+            ProductionMediaAuthAvailability.LoggedOut -> return fail(LiteVipSourceFailure.LoggedOut)
+            is ProductionMediaAuthAvailability.ReAuthRequired -> return fail(
+                when (availability.error) {
+                    is AuthFailure.DeviceValidationRequired -> LiteVipSourceFailure.DeviceValidationRequired
+                    AuthFailure.AccessDenied -> LiteVipSourceFailure.AccessDenied
+                    else -> LiteVipSourceFailure.ReAuthRequired(availability.error.toString())
+                },
+            )
+            is ProductionMediaAuthAvailability.TransientFailure -> return fail(
+                when (availability.error) {
+                    AuthFailure.Network -> LiteVipSourceFailure.Network
+                    AuthFailure.Timeout -> LiteVipSourceFailure.Timeout
+                    AuthFailure.RateLimited -> LiteVipSourceFailure.RateLimited
+                    else -> LiteVipSourceFailure.TransientAuthFailure(availability.error.toString())
+                },
+            )
+        }
+        if (context.sessionNamespace != KugouSessionNamespace.LITE ||
+            context.sessionGeneration.namespace != KugouSessionNamespace.LITE ||
+            !authRuntime.isCurrent(context)
+        ) return fail(LiteVipSourceFailure.StaleSession)
+
+        val entitlementResponse = executeCurrent(context, liteVipEntitlementRequest())
+            ?: return fail(LiteVipSourceFailure.StaleSession)
+        responseFailure(entitlementResponse)?.let { return fail(it) }
+        val entitlement = when (
+            val parsed = entitlementParser.parse(
+                entitlementResponse.body,
+                context.accountIdentity,
+                context.sessionGeneration,
+            )
+        ) {
+            is LiteVipEntitlementParseResult.Success -> parsed.entitlement
+            is LiteVipEntitlementParseResult.ProviderFailure ->
+                return fail(LiteVipSourceFailure.ProviderFailure(parsed.errorCode, parsed.message))
+            LiteVipEntitlementParseResult.InvalidResponse ->
+                return fail(LiteVipSourceFailure.InvalidProviderResponse)
+        }
+        if (!authRuntime.isCurrent(context) || entitlement.sessionGeneration != context.sessionGeneration) {
+            return fail(LiteVipSourceFailure.StaleSession)
+        }
+        if (!entitlement.permitsVipRequired(AudioQuality.Standard)) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION, "FAILURE")
+            return fail(LiteVipSourceFailure.InsufficientEntitlement)
+        }
+        trace(LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION, "SUCCESS")
+
+        val albumAudioId = when (val identity = playback.identity) {
+            is RemotePlaybackSourceIdentity.KugouProviderNative -> identity.albumAudioId
+                .takeIf { it.matches(Regex("[1-9][0-9]*")) }
+                ?: return fail(LiteVipSourceFailure.InvalidIdentity)
+            is RemotePlaybackSourceIdentity.CanonicalCatalog -> {
+                identity.albumAudioId?.takeIf { it.matches(Regex("[1-9][0-9]*")) } ?: run {
+                    val mixSongId = identity.catalogRef.nativeId
+                    val hydration = executeCurrent(context, liteVipIdentityRequest(mixSongId))
+                        ?: return fail(LiteVipSourceFailure.StaleSession)
+                    responseFailure(hydration)?.let { return fail(it) }
+                    val lookup = KugouAudioIdentityLookup(
+                        mixSongId = mixSongId,
+                        expectedStandardHash = baseHash,
+                        knownAlbumId = playback.albumId,
+                        expectedQualityHashes = emptyMap(),
+                    )
+                    when (val parsed = identityParser.parse(hydration.body, lookup)) {
+                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success -> parsed.value.albumAudioId
+                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Failure ->
+                            return fail(LiteVipSourceFailure.IdentityHydrationFailed)
+                    }
+                }
+            }
+        }
+
+        val userVerify = executeCurrent(context, liteVipShortUserVerifyRequest())
+            ?: return fail(LiteVipSourceFailure.StaleSession)
+        responseFailure(userVerify)?.let {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "FAILURE", userVerify.statusCode)
+            return fail(it)
+        }
+        val userAuthorization = parseUserAuthorization(userVerify.body, context.accountIdentity.nativeUserId)
+            ?: run {
+                trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "PARSE_ERROR", userVerify.statusCode)
+                return fail(LiteVipSourceFailure.InvalidProviderResponse)
+            }
+
+        val songAuth = executeCurrent(
+            context,
+            liteVipShortSongAuthRequest(albumAudioId, baseHash, userAuthorization),
+        ) ?: return fail(LiteVipSourceFailure.StaleSession)
+        responseFailure(songAuth)?.let {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "FAILURE", songAuth.statusCode)
+            return fail(it)
+        }
+        val grant = parseSongGrant(
+            songAuth.body,
+            context.accountIdentity.nativeUserId,
+            albumAudioId,
+            baseHash,
+        ) ?: run {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "PARSE_ERROR", songAuth.statusCode)
+            return fail(LiteVipSourceFailure.MissingContentAuthorization)
+        }
+        trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "SUCCESS", songAuth.statusCode)
+
+        val sourceRequest = liteVipChargedSourceRequest(
+            LiteVipChargedSourceLogical(
+                albumAudioId = albumAudioId,
+                albumId = playback.albumId,
+                fileHash = baseHash,
+                quality = AudioQuality.Standard,
+                vipType = entitlement.providerVipType,
+                ptype = 0,
+                module = request.module,
+                grant = LiteVipContentGrantWire.Auth(grant.auth, SHORT_MODULE_ID, grant.openTime),
+                pageId = request.pageContext?.pageId,
+                parentPageIds = request.pageContext?.parentPageIds,
+            ),
+        )
+        val sourceResponse = executeCurrent(context, sourceRequest)
+            ?: return fail(LiteVipSourceFailure.StaleSession)
+        responseFailure(sourceResponse)?.let {
+            trace(LiteAudioPlaybackDiagnostics.Stage.AUTH_URL_RESULT, "FAILURE", sourceResponse.statusCode)
+            return fail(it)
+        }
+        trace(LiteAudioPlaybackDiagnostics.Stage.AUTH_URL_RESULT, "SUCCESS", sourceResponse.statusCode)
+        val source = when (val parsed = sourceParser.parse(sourceResponse.body)) {
+            is LiteChargedSourceParseResult.Success -> parsed.evidence
+            LiteChargedSourceParseResult.InvalidResponse ->
+                return fail(LiteVipSourceFailure.InvalidProviderResponse)
+        }
+        if (source.status == 3) return fail(LiteVipSourceFailure.ProviderFailure(3))
+        if (source.status != 1) return fail(LiteVipSourceFailure.SourceUnavailable)
+        val businessCode = source.errorCode?.takeIf { it != 0 } ?: source.errcode?.takeIf { it != 0 }
+        if (businessCode != null) return fail(LiteVipSourceFailure.ProviderFailure(businessCode, source.error))
+        if (source.failProcess.isNotEmpty()) return fail(LiteVipSourceFailure.SourceUnavailable)
+        if (source.returnedHash != baseHash ||
+            source.standardHash?.let { it != baseHash } == true ||
+            source.extName?.lowercase() != "mp3"
+        ) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "FAILURE")
+            return fail(LiteVipSourceFailure.InvalidProviderResponse)
+        }
+        trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "SUCCESS")
+        val candidates = source.urls + source.backupUrls
+        val uri = candidates.firstOrNull(String::isSafeLiteVipChargedMediaUri)
+            ?: return fail(
+                if (candidates.isEmpty()) LiteVipSourceFailure.SourceUnavailable
+                else LiteVipSourceFailure.MediaUriRejected,
+            )
+        if (!authRuntime.isCurrent(context)) return fail(LiteVipSourceFailure.StaleSession)
+
+        val now = elapsedMs()
+        val expiry = if (now > Long.MAX_VALUE - SOURCE_LEASE_MS) Long.MAX_VALUE else now + SOURCE_LEASE_MS
+        val guard = ShortPathSourceGuard(uri, context, expiry, elapsedMs, authRuntime::isCurrent)
+        trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_READY, "SUCCESS")
+        return LiteVipSourceResult.Success(
+            LiteVipResolvedSource(
+                playable = RemotePlayableSource(uri, AudioQuality.Standard, guard = guard),
+                requestedQuality = AudioQuality.Standard,
+                effectiveQuality = AudioQuality.Standard,
+                effectiveRenditionHash = baseHash,
+                resolvedQuality = AudioQuality.Standard,
+            ),
+        )
+    }
+
+    private suspend fun executeCurrent(
+        context: AuthenticatedRequestContext,
+        request: AuthenticatedRequest,
+    ): AuthenticatedResponse? {
+        if (!authRuntime.isCurrent(context)) return null
+        val response = context.executor.execute(request)
+        return response.takeIf { authRuntime.isCurrent(context) }
+    }
+
+    private fun responseFailure(response: AuthenticatedResponse): LiteVipSourceFailure? = when {
+        response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS -> LiteVipSourceFailure.StaleSession
+        response.statusCode == 401 -> LiteVipSourceFailure.ReAuthRequired("Provider rejected Lite credentials.")
+        response.statusCode == 403 -> LiteVipSourceFailure.AccessDenied
+        response.statusCode == 429 -> LiteVipSourceFailure.RateLimited
+        response.statusCode == 599 && response.body.contains("Timeout", ignoreCase = true) -> LiteVipSourceFailure.Timeout
+        response.statusCode == 599 && response.body.contains("Network", ignoreCase = true) -> LiteVipSourceFailure.Network
+        response.statusCode !in 200..299 -> LiteVipSourceFailure.ProviderFailure(response.statusCode)
+        else -> null
+    }
+
+    private suspend fun fail(failure: LiteVipSourceFailure): LiteVipSourceResult {
+        trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "FAILURE")
+        return LiteVipSourceResult.Failure(failure)
+    }
+
+    private suspend fun trace(
+        stage: LiteAudioPlaybackDiagnostics.Stage,
+        detail: String = "NONE",
+        httpStatus: Int? = null,
+    ) = LiteAudioPlaybackDiagnostics.emit(
+        coroutineContext[PlaybackDiagnosticAttempt],
+        stage,
+        detail,
+        httpStatus,
+    )
+
+    companion object {
+        const val SOURCE_LEASE_MS = 10L * 60_000L
+        const val SHORT_MODULE_ID = 51
+
+        fun production(
+            runtime: ProductionAuthRuntime,
+            elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+        ): KugouLiteVipShortPathResolver = KugouLiteVipShortPathResolver(
+            authRuntime = object : LiteVipAuthRuntime {
+                override fun availability(): ProductionMediaAuthAvailability = runtime.mediaAuthAvailability()
+                override fun isCurrent(context: AuthenticatedRequestContext): Boolean = runtime.isCurrent(context)
+            },
+            elapsedMs = elapsedMs,
+        )
+    }
+}
+
+private data class ShortSongGrant(val auth: String, val openTime: String)
+
+private fun parseUserAuthorization(body: String, expectedUserId: String): String? {
+    val data = parseShortGrantData(body) ?: return null
+    data.shortText("userid")?.let { if (it != expectedUserId.trim()) return null }
+    data.shortText("module_id")?.let { if (it != KugouLiteVipShortPathResolver.SHORT_MODULE_ID.toString()) return null }
+    return data.shortText("auth")
+}
+
+private fun parseSongGrant(
+    body: String,
+    expectedUserId: String,
+    expectedAlbumAudioId: String,
+    expectedHash: String,
+): ShortSongGrant? {
+    val data = parseShortGrantData(body) ?: return null
+    data.shortText("userid")?.let { if (it != expectedUserId.trim()) return null }
+    data.shortText("module_id")?.let { if (it != KugouLiteVipShortPathResolver.SHORT_MODULE_ID.toString()) return null }
+    data.shortText("album_audio_id")?.let { if (it != expectedAlbumAudioId) return null }
+    data.shortText("hash")?.let { if (!it.equals(expectedHash, ignoreCase = true)) return null }
+    val auth = data.shortText("auth") ?: return null
+    val openTime = data.shortText("open_time")?.takeIf { it != "0" } ?: return null
+    return ShortSongGrant(auth, openTime)
+}
+
+private fun parseShortGrantData(body: String): JsonObject? = runCatching {
+    val root = JsonParser.parseString(body).takeIf { it.isJsonObject }?.asJsonObject ?: return null
+    if (root.shortText("status") != "1") return null
+    val error = root.shortText("error_code") ?: root.shortText("errcode") ?: "0"
+    if (error != "0") return null
+    root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+}.getOrNull()
+
+private fun JsonObject.shortText(name: String): String? = runCatching {
+    get(name)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)
+}.getOrNull()
+
+private class ShortPathSourceGuard(
+    override val exactUri: String,
+    private val context: AuthenticatedRequestContext,
+    private val expiresAtElapsedMs: Long,
+    private val elapsedMs: () -> Long,
+    private val current: (AuthenticatedRequestContext) -> Boolean,
+) : RemotePlaybackSourceGuard {
+    private val retired = AtomicBoolean(false)
+
+    override fun isCurrent(): Boolean {
+        if (retired.get()) return false
+        if (elapsedMs() >= expiresAtElapsedMs || !current(context)) retired.set(true)
+        return !retired.get()
+    }
+}
+
+private fun isQualifiedLiteShortIdentity(request: com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest): Boolean {
+    val binding = request.remoteBinding ?: return false
+    if (binding.provenance != KugouBackendProvenance.Known(KugouBackend.LITE)) return false
+    return when (val identity = request.identity) {
+        is RemotePlaybackSourceIdentity.CanonicalCatalog ->
+            binding.nativeIdentity.role == KugouNativeIdentityRole.MIX_SONG_ID &&
+                binding.nativeIdentity.value == identity.catalogRef.nativeId &&
+                identity.catalogRef.nativeId.matches(Regex("[1-9][0-9]*"))
+        is RemotePlaybackSourceIdentity.KugouProviderNative ->
+            binding.nativeIdentity.role == KugouNativeIdentityRole.ALBUM_AUDIO_ID &&
+                binding.nativeIdentity.value == identity.albumAudioId &&
+                identity.albumAudioId.matches(Regex("[1-9][0-9]*"))
+    }
+}

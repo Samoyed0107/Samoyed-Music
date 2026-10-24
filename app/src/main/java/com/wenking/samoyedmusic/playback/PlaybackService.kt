@@ -267,6 +267,13 @@ class PlaybackService : MediaSessionService() {
                         vip = KugouLiteVipSourceResolver.production(
                             requireNotNull(playbackAuthRuntimes).lite,
                         )::resolve,
+                        shortVip = if (LiteVipShortPathExperiment.isEnabled(this)) {
+                            KugouLiteVipShortPathResolver.production(
+                                requireNotNull(playbackAuthRuntimes).lite,
+                            )::resolve
+                        } else {
+                            null
+                        },
                     )
                 } else {
                     KugouLitePlaybackSourceRepository.offline(this)
