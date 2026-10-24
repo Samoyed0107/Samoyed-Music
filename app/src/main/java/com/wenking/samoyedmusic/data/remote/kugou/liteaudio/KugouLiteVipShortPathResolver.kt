@@ -126,7 +126,11 @@ internal class KugouLiteVipShortPathResolver(
         if (!authRuntime.isCurrent(context) || entitlement.sessionGeneration != context.sessionGeneration) {
             return fail(LiteVipSourceFailure.StaleSession)
         }
-        if (!entitlement.permitsVipRequired(AudioQuality.Standard)) {
+        // Concept 5.2.9's /v1/get_union_vip request explicitly asks for
+        // dvip,qvip,wvip,evip rather than svip. The short-path gate therefore requires
+        // a time-valid Concept VIP product, then leaves exact-song rights to the official
+        // Song Auth + charged-source grant instead of inventing local rendition authority.
+        if (!entitlement.hasActiveConceptVip) {
             trace(LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION, "FAILURE")
             return fail(LiteVipSourceFailure.InsufficientEntitlement)
         }

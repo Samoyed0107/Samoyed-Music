@@ -192,7 +192,8 @@ class KugouLiteVipShortPathResolverTest {
 
     private fun entitlement(active: Boolean): String {
         val flag = if (active) "1" else "0"
-        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":$flag,"is_paid_vip":$flag,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"2030-01-01"}]}}"""
+        // Matches Concept 5.2.9 GetYoungVipInfoProtocol's official union-VIP product set.
+        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"qvip","is_vip":$flag,"is_paid_vip":$flag,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"2030-01-01"}]}}"""
     }
 
     private fun source() =
