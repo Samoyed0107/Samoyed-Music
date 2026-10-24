@@ -126,11 +126,20 @@ internal class KugouLiteVipShortPathResolver(
         if (!authRuntime.isCurrent(context) || entitlement.sessionGeneration != context.sessionGeneration) {
             return fail(LiteVipSourceFailure.StaleSession)
         }
-        // Concept 5.2.9's /v1/get_union_vip request explicitly asks for
-        // dvip,qvip,wvip,evip rather than svip. The short-path gate therefore requires
-        // a time-valid Concept VIP product, then leaves exact-song rights to the official
-        // Song Auth + charged-source grant instead of inventing local rendition authority.
-        if (!entitlement.hasActiveConceptVip) {
+        val providerGeneralVip = entitlement.hasProviderReportedGeneralVip
+        val providerConceptVip = entitlement.hasProviderReportedConceptVip
+        trace(
+            LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VIP,
+            if (providerGeneralVip) "SUCCESS" else "FAILURE",
+        )
+        trace(
+            LiteAudioPlaybackDiagnostics.Stage.PROVIDER_RIGHTS,
+            if (providerConceptVip) "SUCCESS" else "FAILURE",
+        )
+        // Official Concept 5.2.9 trusts Provider current-state flags in UserData.isVip() and
+        // BusiVip.is*Vip(). The short path uses that only as account-level admission evidence;
+        // exact-song authority is still delegated to /v1/authorization and the charged source.
+        if (!providerGeneralVip && !providerConceptVip) {
             trace(LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION, "FAILURE")
             return fail(LiteVipSourceFailure.InsufficientEntitlement)
         }

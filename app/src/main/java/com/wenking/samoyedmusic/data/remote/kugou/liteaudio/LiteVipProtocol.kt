@@ -50,6 +50,21 @@ internal data class LiteAccountEntitlement(
         get() = activeConceptProductTypes.isNotEmpty()
 
     /**
+     * Mirrors the official Concept client account flags used by UserData.isVip() and
+     * BusiVip.isDVip/isQVip/isEVip/isWkVip: trust the Provider's current is_vip/vip_type
+     * state, but do not promote it to rendition authority by itself.
+     */
+    val hasProviderReportedConceptVip: Boolean
+        get() = products.any {
+            it.busiType == "concept" &&
+                it.productType in ACTIVE_CONCEPT_PRODUCT_TYPES &&
+                it.isVip == 1
+        }
+
+    val hasProviderReportedGeneralVip: Boolean
+        get() = providerVipType != 0 && providerVipType != 5
+
+    /**
      * Product presence and playback authority are deliberately separate. Official Concept 5.2.9
      * proves the svip/Young-VIP state is "Concept VIP" with all quality access. Other recognized
      * products remain preserved evidence but are not promoted to arbitrary rendition rights
