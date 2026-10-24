@@ -464,17 +464,35 @@ internal class LiteChargedSourceParser {
     }.getOrElse { LiteChargedSourceParseResult.InvalidResponse }
 }
 
-internal fun String.isSafeLiteVipChargedMediaUri(): Boolean = runCatching {
-    if (isBlank() || this != trim() || any { it.isWhitespace() || it.isISOControl() }) return false
-    val uri = URI(this)
-    val host = uri.host?.lowercase()?.takeIf(String::isNotBlank) ?: return false
-    if (uri.scheme?.lowercase() != "https" || uri.rawUserInfo != null || uri.rawFragment != null) return false
-    if (uri.port !in setOf(-1, 443)) return false
-    if (!(host == "kugou.com" || host.endsWith(".kugou.com"))) return false
-    if (uri.rawPath != uri.path || !uri.path.startsWith("/")) return false
+internal enum class LiteVipChargedMediaUriAdmission {
+    SAFE,
+    FORMAT,
+    SCHEME,
+    PORT,
+    HOST,
+    PATH,
+    EXTENSION,
+}
+
+internal fun String.liteVipChargedMediaUriAdmission(): LiteVipChargedMediaUriAdmission {
+    if (isBlank() || this != trim() || any { it.isWhitespace() || it.isISOControl() }) {
+        return LiteVipChargedMediaUriAdmission.FORMAT
+    }
+    val uri = runCatching { URI(this) }.getOrElse { return LiteVipChargedMediaUriAdmission.FORMAT }
+    val host = uri.host?.lowercase()?.takeIf(String::isNotBlank)
+        ?: return LiteVipChargedMediaUriAdmission.FORMAT
+    if (uri.scheme?.lowercase() != "https") return LiteVipChargedMediaUriAdmission.SCHEME
+    if (uri.rawUserInfo != null || uri.rawFragment != null) return LiteVipChargedMediaUriAdmission.FORMAT
+    if (uri.port !in setOf(-1, 443)) return LiteVipChargedMediaUriAdmission.PORT
+    if (!(host == "kugou.com" || host.endsWith(".kugou.com"))) return LiteVipChargedMediaUriAdmission.HOST
+    if (uri.rawPath != uri.path || !uri.path.startsWith("/")) return LiteVipChargedMediaUriAdmission.PATH
     val extension = uri.path.substringAfterLast('.', "").lowercase()
-    extension in setOf("mp3", "flac")
-}.getOrDefault(false)
+    if (extension !in setOf("mp3", "flac")) return LiteVipChargedMediaUriAdmission.EXTENSION
+    return LiteVipChargedMediaUriAdmission.SAFE
+}
+
+internal fun String.isSafeLiteVipChargedMediaUri(): Boolean =
+    liteVipChargedMediaUriAdmission() == LiteVipChargedMediaUriAdmission.SAFE
 
 private fun JsonElement?.asObjectOrNull(): JsonObject? =
     this?.takeIf(JsonElement::isJsonObject)?.asJsonObject

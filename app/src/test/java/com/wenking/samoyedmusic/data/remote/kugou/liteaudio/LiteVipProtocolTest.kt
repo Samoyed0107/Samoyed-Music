@@ -258,12 +258,27 @@ class LiteVipProtocolTest {
     }
 
     @Test fun chargedMediaUriPolicyIsHttpsKugouAndAudioContainerOnly() {
-        assertTrue("https://fsandroid.kugou.com/a.mp3".isSafeLiteVipChargedMediaUri())
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.SAFE,
+            "https://fsandroid.kugou.com/a.mp3".liteVipChargedMediaUriAdmission(),
+        )
         assertTrue("https://fsandroid.kugou.com/a.flac?token=opaque".isSafeLiteVipChargedMediaUri())
-        assertFalse("http://fsandroid.kugou.com/a.flac".isSafeLiteVipChargedMediaUri())
-        assertFalse("https://evil.example/a.flac".isSafeLiteVipChargedMediaUri())
-        assertFalse("https://user@fsandroid.kugou.com/a.flac".isSafeLiteVipChargedMediaUri())
-        assertFalse("https://fsandroid.kugou.com/a.exe".isSafeLiteVipChargedMediaUri())
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.SCHEME,
+            "http://fsandroid.kugou.com/a.flac".liteVipChargedMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.HOST,
+            "https://evil.example/a.flac".liteVipChargedMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.FORMAT,
+            "https://user@fsandroid.kugou.com/a.flac".liteVipChargedMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.EXTENSION,
+            "https://fsandroid.kugou.com/a.exe".liteVipChargedMediaUriAdmission(),
+        )
     }
 
     private fun entitlementBody() =

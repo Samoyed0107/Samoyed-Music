@@ -21,6 +21,8 @@ internal object LiteAudioPlaybackDiagnostics {
         "HASH_MISMATCH", "STD_HASH_MISMATCH", "EXT_MISMATCH", "HASH_OFFSET",
         "SOURCE_PARSE_ERROR", "SOURCE_STATUS_3", "SOURCE_STATUS_OTHER",
         "SOURCE_BUSINESS_ERROR", "SOURCE_FAIL_PROCESS",
+        "URI_EMPTY", "URI_FORMAT", "URI_SCHEME", "URI_PORT", "URI_HOST", "URI_PATH",
+        "URI_EXTENSION", "SESSION_STALE",
     )
 
     enum class Stage {

@@ -275,12 +275,31 @@ internal class KugouLiteVipShortPathResolver(
         }
         trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "SUCCESS")
         val candidates = source.urls + source.backupUrls
-        val uri = candidates.firstOrNull(String::isSafeLiteVipChargedMediaUri)
-            ?: return fail(
-                if (candidates.isEmpty()) LiteVipSourceFailure.SourceUnavailable
-                else LiteVipSourceFailure.MediaUriRejected,
-            )
-        if (!authRuntime.isCurrent(context)) return fail(LiteVipSourceFailure.StaleSession)
+        if (candidates.isEmpty()) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "URI_EMPTY")
+            return fail(LiteVipSourceFailure.SourceUnavailable)
+        }
+        val admitted = candidates
+            .map { it to it.liteVipChargedMediaUriAdmission() }
+            .firstOrNull { it.second == LiteVipChargedMediaUriAdmission.SAFE }
+        val uri = admitted?.first
+        if (uri == null) {
+            val detail = when (candidates.first().liteVipChargedMediaUriAdmission()) {
+                LiteVipChargedMediaUriAdmission.SAFE -> "URI_FORMAT"
+                LiteVipChargedMediaUriAdmission.FORMAT -> "URI_FORMAT"
+                LiteVipChargedMediaUriAdmission.SCHEME -> "URI_SCHEME"
+                LiteVipChargedMediaUriAdmission.PORT -> "URI_PORT"
+                LiteVipChargedMediaUriAdmission.HOST -> "URI_HOST"
+                LiteVipChargedMediaUriAdmission.PATH -> "URI_PATH"
+                LiteVipChargedMediaUriAdmission.EXTENSION -> "URI_EXTENSION"
+            }
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, detail)
+            return fail(LiteVipSourceFailure.MediaUriRejected)
+        }
+        if (!authRuntime.isCurrent(context)) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "SESSION_STALE")
+            return fail(LiteVipSourceFailure.StaleSession)
+        }
 
         val now = elapsedMs()
         val expiry = if (now > Long.MAX_VALUE - SOURCE_LEASE_MS) Long.MAX_VALUE else now + SOURCE_LEASE_MS
