@@ -172,19 +172,26 @@ class KugouLiteVipAuthenticatedPolicyTest {
         assertEquals(independentLiteSign(query - "signature", request.bodyText()), query["signature"])
     }
 
-    @Test fun shortIdentityWireUsesOfficialOpenapiRouteAndHashBinding() {
-        val request = factory.prepare(liteVipShortIdentityRequest("9001", HASH_128), credential, device)
+    @Test fun shortIdentityWireMatchesConcept529GenericOpenapiEnvelope() {
+        val request = factory.prepare(liteVipShortIdentityRequest("9001"), credential, device)
         val query = request.url.queryMap()
         val body = JsonParser.parseString(request.bodyText()).asJsonObject
         val row = body.getAsJsonArray("data").single().asJsonObject
 
         assertEquals("/openapi/kmr/v2/audio", request.url.encodedPath)
-        assertEquals("openapi.kugou.com", request.header("x-router"))
-        assertEquals("479", request.header("kg-tid"))
+        assertEquals(null, request.header("x-router"))
+        assertEquals(null, request.header("kg-tid"))
         assertEquals("base", body["fields"].asString)
+        assertTrue(row["entity_id"].asJsonPrimitive.isNumber)
         assertEquals("9001", row["entity_id"].asString)
-        assertEquals(HASH_128, row["hash"].asString)
-        assertEquals("42", query["userid"])
+        assertEquals(setOf("entity_id"), row.keySet())
+        assertEquals("3116", query["appid"])
+        assertEquals("11590", query["clientver"])
+        assertFalse(query.containsKey("userid"))
+        assertFalse(query.containsKey("token"))
+        assertEquals(device.mid, query["mid"])
+        assertEquals(device.uuid, query["uuid"])
+        assertEquals(device.dfid, query["dfid"])
         assertEquals(independentLiteSign(query - "signature", request.bodyText()), query["signature"])
     }
 

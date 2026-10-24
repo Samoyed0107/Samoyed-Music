@@ -494,12 +494,14 @@ class KugouLiteAuthProtocolTest {
         val executor = KugouLiteAuthProviderGateway(fixedFactory(), transport)
             .authenticatedExecutor(credential, device)
 
-        val response = executor.execute(liteVipShortIdentityRequest("9001", "0123456789abcdef0123456789abcdef"))
+        val response = executor.execute(liteVipShortIdentityRequest("9001"))
 
         assertEquals(200, response.statusCode)
         assertEquals(1, transport.requests.size)
         assertEquals("/openapi/kmr/v2/audio", transport.requests.single().url.encodedPath)
-        assertEquals("479", transport.requests.single().header("KG-TID"))
+        assertEquals(null, transport.requests.single().header("KG-TID"))
+        assertEquals(null, transport.requests.single().header("x-router"))
+        assertEquals("11590", transport.requests.single().url.queryParameter("clientver"))
     }
 
     @Test

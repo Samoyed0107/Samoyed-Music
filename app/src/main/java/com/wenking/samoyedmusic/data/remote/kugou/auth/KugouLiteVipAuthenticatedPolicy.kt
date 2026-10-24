@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import java.nio.charset.StandardCharsets
+import java.math.BigInteger
 import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -40,6 +41,7 @@ private const val LITE_VIP_APP_ID = "3116"
 private const val LITE_VIP_CLIENT_VERSION = "11430"
 private const val LITE_VIP_PRIVILEGE_CLIENT_VERSION = "11440"
 private const val LITE_VIP_SHORT_SONG_AUTH_CLIENT_VERSION = "11561"
+private const val LITE_VIP_SHORT_IDENTITY_CLIENT_VERSION = "11590"
 private const val LITE_VIP_SHORT_MODULE_ID = "51"
 private const val LITE_VIP_SHORT_AUTH_ROUTER = "trackercdngz.kugou.com"
 private const val LITE_VIP_PRIVILEGE_ROUTER = "media.store.kugou.com"
@@ -120,18 +122,13 @@ internal fun liteVipIdentityRequest(mixSongId: String): AuthenticatedRequest {
     )
 }
 
-internal fun liteVipShortIdentityRequest(
-    mixSongId: String,
-    fileHash: String,
-): AuthenticatedRequest {
+internal fun liteVipShortIdentityRequest(mixSongId: String): AuthenticatedRequest {
     require(POSITIVE_ID.matches(mixSongId))
-    val hash = fileHash.trim().lowercase().also { require(FILE_HASH.matches(it)) }
     val body = JsonObject().apply {
         addProperty("fields", "base")
         add("data", JsonArray().apply {
             add(JsonObject().apply {
-                addProperty("entity_id", mixSongId)
-                addProperty("hash", hash)
+                addProperty("entity_id", BigInteger(mixSongId))
             })
         })
     }.toString()
@@ -289,7 +286,7 @@ internal class KugouLiteVipWireFactory(
             LITE_VIP_PRIVILEGE_PURPOSE -> privilege(request, userId, token, mid, dfid, now)
             LITE_VIP_IDENTITY_PURPOSE -> identity(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_SHORT_IDENTITY_PURPOSE ->
-                shortIdentity(request, userId, token, mid, dfid, device.uuid, now)
+                shortIdentity(request, mid, dfid, device.uuid, now)
             LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
                 shortUserVerify(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
@@ -516,8 +513,6 @@ internal class KugouLiteVipWireFactory(
 
     private fun shortIdentity(
         request: AuthenticatedRequest,
-        userId: String,
-        token: String,
         mid: String,
         dfid: String,
         uuid: String,
@@ -529,18 +524,18 @@ internal class KugouLiteVipWireFactory(
         val root = JsonParser.parseString(logicalBody).asJsonObject
         require(root.get("fields")?.asString == "base")
         val row = root.getAsJsonArray("data").single().asJsonObject
-        val entityId = row.get("entity_id").asString.also { require(POSITIVE_ID.matches(it)) }
-        val hash = row.get("hash").asString.lowercase().also { require(FILE_HASH.matches(it)) }
-        require(logicalBody == liteVipShortIdentityRequest(entityId, hash).body)
+        val entityPrimitive = row.getAsJsonPrimitive("entity_id")
+        require(entityPrimitive.isNumber)
+        val entityId = entityPrimitive.asString.also { require(POSITIVE_ID.matches(it)) }
+        require(row.keySet() == setOf("entity_id"))
+        require(logicalBody == liteVipShortIdentityRequest(entityId).body)
         val params = linkedMapOf(
             "appid" to LITE_VIP_APP_ID,
-            "clientver" to LITE_VIP_CLIENT_VERSION,
+            "clientver" to LITE_VIP_SHORT_IDENTITY_CLIENT_VERSION,
             "clienttime" to now,
             "mid" to mid,
-            "dfid" to dfid,
             "uuid" to uuid,
-            "userid" to userId,
-            "token" to token,
+            "dfid" to dfid,
         )
         params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params, logicalBody)
         val url = "https://gateway.kugou.com$LITE_VIP_SHORT_IDENTITY_ENDPOINT".toHttpUrl().newBuilder()
@@ -548,8 +543,6 @@ internal class KugouLiteVipWireFactory(
             .build()
         return Request.Builder().url(url)
             .post(logicalBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .header("x-router", "openapi.kugou.com")
-            .header("kg-tid", "479")
             .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
             .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
             .build()

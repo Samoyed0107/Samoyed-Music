@@ -116,8 +116,9 @@ class KugouLiteVipShortPathResolverTest {
                     val body = com.google.gson.JsonParser.parseString(requireNotNull(request.body)).asJsonObject
                     val row = body.getAsJsonArray("data").single().asJsonObject
                     assertEquals("base", body["fields"].asString)
+                    assertTrue(row["entity_id"].asJsonPrimitive.isNumber)
                     assertEquals("9001", row["entity_id"].asString)
-                    assertEquals(STD, row["hash"].asString)
+                    assertEquals(setOf("entity_id"), row.keySet())
                     AuthenticatedResponse(
                         200,
                         """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"album_id":444}}]}""",

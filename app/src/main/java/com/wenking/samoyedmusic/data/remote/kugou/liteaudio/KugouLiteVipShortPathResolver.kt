@@ -153,7 +153,7 @@ internal class KugouLiteVipShortPathResolver(
                 identity.albumAudioId?.takeIf { it.matches(Regex("[1-9][0-9]*")) } ?: run {
                     val mixSongId = identity.catalogRef.nativeId
                     trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION)
-                    val hydration = executeCurrent(context, liteVipShortIdentityRequest(mixSongId, baseHash))
+                    val hydration = executeCurrent(context, liteVipShortIdentityRequest(mixSongId))
                         ?: return fail(LiteVipSourceFailure.StaleSession)
                     responseFailure(hydration)?.let {
                         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION, "FAILURE", hydration.statusCode)
