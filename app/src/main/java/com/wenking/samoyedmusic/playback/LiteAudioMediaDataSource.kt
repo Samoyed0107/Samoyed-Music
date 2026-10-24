@@ -98,7 +98,13 @@ internal class LiteAudioMediaDataSource(private val guard: RemotePlaybackSourceG
         val amount = if (remaining == C.LENGTH_UNSET.toLong()) length else minOf(remaining, length.toLong()).toInt()
         val count = input?.read(buffer, offset, amount) ?: throw IOException("Lite source is closed")
         requireCurrent()
-        if (count == -1) return C.RESULT_END_OF_INPUT
+        if (count == -1) {
+            if (remaining != C.LENGTH_UNSET.toLong() && remaining > 0L) {
+                close()
+                throw IOException("Lite source premature EOF: declared media range was truncated")
+            }
+            return C.RESULT_END_OF_INPUT
+        }
         if (remaining != C.LENGTH_UNSET.toLong()) remaining -= count
         bytesTransferred(count)
         return count

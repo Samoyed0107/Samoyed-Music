@@ -159,6 +159,54 @@ class LiteAudioMediaDataSourceRepairTest {
         }
     }
 
+
+    @Test
+    fun declaredRangePrematureEofFailsClosed() {
+        TestServer { socket, _, _ ->
+            val output = socket.getOutputStream()
+            output.write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nConnection: close\r\n\r\nefg".toByteArray(StandardCharsets.US_ASCII))
+            output.flush()
+        }.use { server ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+            assertEquals(4L, source.open(spec(server.uri, 4, 4)))
+            val bytes = ByteArray(4)
+            assertEquals(3, source.read(bytes, 0, 4))
+            val failure = runCatching { source.read(bytes, 0, 4) }.exceptionOrNull()
+            assertTrue("truncated declared 206 must fail", failure is IOException)
+            assertEquals(null, source.getUri())
+            source.close()
+        }
+    }
+
+    @Test
+    fun legalSmaller206AndUnknownTotalAreAccepted() {
+        listOf("Content-Range: bytes 4-6/8\r\n" to "efg", "Content-Range: bytes 4-7/*\r\n" to "efgh").forEach { (range, body) ->
+            TestServer { socket, _, _ -> reply(socket, 206, range, body) }.use { server ->
+                val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+                assertEquals(body.length.toLong(), source.open(spec(server.uri, 4, 4)))
+                val bytes = ByteArray(4)
+                assertEquals(body.length, source.read(bytes, 0, 4))
+                assertEquals(C.RESULT_END_OF_INPUT, source.read(bytes, 0, 4))
+                source.close()
+            }
+        }
+    }
+
+    @Test
+    fun trulyUnknownResponseLengthCanEndNormally() {
+        TestServer { socket, _, _ ->
+            val output = socket.getOutputStream()
+            output.write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabc".toByteArray(StandardCharsets.US_ASCII))
+            output.flush()
+        }.use { server ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+            assertEquals(C.LENGTH_UNSET.toLong(), source.open(spec(server.uri)))
+            assertEquals(3, source.read(ByteArray(8), 0, 8))
+            assertEquals(C.RESULT_END_OF_INPUT, source.read(ByteArray(8), 0, 8))
+            source.close()
+        }
+    }
+
     @Test
     fun exactUriAndCallerCredentialsFailBeforeDispatch() {
         TestServer { socket, _, _ -> reply(socket, 200, "", "abcd") }.use { server ->
