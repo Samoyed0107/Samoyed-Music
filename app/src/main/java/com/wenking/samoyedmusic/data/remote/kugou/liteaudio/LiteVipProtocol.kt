@@ -506,7 +506,7 @@ internal class LiteChargedSourceParser {
                 backupUrls = backupUrls,
                 returnedHash = returnedHash,
                 standardHash = standardHash,
-                extName = root.stringOrNull("extName"),
+                extName = root.optionalStrictString("extName"),
                 timeLengthSeconds = root.longOrNull("timeLength"),
                 bitRate = root.optionalStrictInt("bitRate"),
                 fileSize = root.longOrNull("fileSize"),

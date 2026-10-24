@@ -274,12 +274,14 @@ class PlaybackService : MediaSessionService() {
                         } else {
                             null
                         },
+                        // The canonical generation clock survives transient UI/Auth availability
+                        // changes. Never use the nullable availability projection as a fence.
                         sessionGeneration = {
-                            when (val availability = requireNotNull(playbackAuthRuntimes).lite.mediaAuthAvailability()) {
-                                is com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability.Available ->
-                                    availability.context.sessionGeneration
-                                else -> null
-                            }
+                            requireNotNull(playbackAuthRuntimes).lite.currentSessionGeneration()
+                        },
+                        authenticatedAttempt = {
+                            requireNotNull(playbackAuthRuntimes).lite.mediaAuthAvailability() is
+                                com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability.Available
                         },
                     )
                 } else {

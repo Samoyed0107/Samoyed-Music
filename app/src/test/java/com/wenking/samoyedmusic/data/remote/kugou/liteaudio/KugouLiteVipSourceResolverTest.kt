@@ -12,6 +12,47 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteVipSourceResolverTest {
+    @Test fun denialWithPresentUnsafeUriOrMalformedExtNeverAdvancesTier() = runBlocking {
+        val unsafeUrls = listOf(
+            "https://evil.example/a.flac",
+            "http://evil.example/a.flac",
+            "ftp://fsandroid.kugou.com/a.flac",
+            "https://fsandroid.kugou.com:8080/a.flac",
+            "https://fsandroid.kugou.com/a.exe",
+            "https://fsandroid.kugou.com/a.flac#fragment",
+            "https://user@fsandroid.kugou.com/a.flac",
+            "https://fsandroid.kugou.com/%2e%2e/a.flac",
+            "not-a-url",
+        )
+        val malformedExts = listOf("null", "{}", "[]", "123")
+        val denialBodies = unsafeUrls.map { url ->
+            """{"status":3,"errcode":0,"url":["$url"]}"""
+        } + malformedExts.map { ext ->
+            """{"status":3,"errcode":0,"extName":$ext}"""
+        }
+        for ((index, denial) in denialBodies.withIndex()) {
+            val charged = mutableListOf<String>()
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        val hash = requireNotNull(request.query["hash"])
+                        charged += hash
+                        if (hash == HI) AuthenticatedResponse(200, denial)
+                        else AuthenticatedResponse(200, source(hash, "flac"))
+                    }
+                    else -> error("Unexpected provider dispatch")
+                }
+            }
+            val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)),
+            )
+            assertTrue("case $index must reject, got $result", result is LiteVipSourceResult.Failure)
+            assertEquals("case $index must not query lower tiers", listOf(HI), charged)
+        }
+    }
+
     @Test fun chargedUrlPresentMalformedCollectionsAreRejectedButAbsentAndEmptyRemainValid() {
         val parser = LiteChargedSourceParser()
         for (field in listOf("url", "backupUrl", "backup_url")) {

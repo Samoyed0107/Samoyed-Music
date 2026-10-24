@@ -496,6 +496,12 @@ internal class KugouLiteVipSourceResolver(
                 sourceEvidence.standardHash != null && sourceEvidence.standardHash != baseHash ||
                 sourceEvidence.extName != null && !sourceContainerMatches(candidate.quality, sourceEvidence.extName)
             ) return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            // Even explicit quality denials cannot carry a malicious present URI.
+            // Validate every advertised location before deciding to downgrade.
+            if ((sourceEvidence.urls + sourceEvidence.backupUrls).any {
+                    !it.isSafeLiteVipChargedMediaUri()
+                }
+            ) return failure(LiteVipSourceFailure.MediaUriRejected)
             // Trial fragments and unimplemented additional purchase/auth flows are not
             // full-song source grants, even if a response also contains playable URLs.
             if (sourceEvidence.failProcess.isNotEmpty() || sourceEvidence.hasHashOffset) {
@@ -639,6 +645,7 @@ private class CurrentLiteVipSourceGuard(
     private val retired = AtomicBoolean(false)
     private val activePlayback = AtomicBoolean(false)
 
+    @Synchronized
     override fun isCurrent(): Boolean {
         if (retired.get()) return false
         if (!current(context)) retired.set(true)
@@ -646,6 +653,7 @@ private class CurrentLiteVipSourceGuard(
         return !retired.get()
     }
 
+    @Synchronized
     override fun activateForPlayback(): Boolean {
         if (retired.get() || elapsedMs() >= expiresAtElapsedMs || !current(context)) {
             retired.set(true)
@@ -659,6 +667,7 @@ private class CurrentLiteVipSourceGuard(
         return true
     }
 
+    @Synchronized
     override fun retire() {
         retired.set(true)
     }

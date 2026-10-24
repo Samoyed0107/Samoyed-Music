@@ -9,6 +9,9 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One Lite source entry for every qualified queue producer.
@@ -22,6 +25,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
     private val vip: suspend (LiteVipSourceRequest) -> LiteVipSourceResult,
     private val shortVip: (suspend (LiteVipSourceRequest) -> LiteVipSourceResult)? = null,
     private val sessionGeneration: (() -> Any?)? = null,
+    private val authenticatedAttempt: () -> Boolean = { true },
 ) : RemotePlaybackSourceRepository {
     override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
         if (request.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE)) {
@@ -32,16 +36,42 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         // Bind the whole high -> free -> short attempt to its initial Lite authority.
         // In particular, an A->B switch must not silently authorize B for A's queue attempt.
         val initialGeneration = sessionGeneration?.invoke()
+        val capturedAuthenticatedAttempt = authenticatedAttempt()
         fun attemptCurrent(): Boolean = sessionGeneration == null || sessionGeneration.invoke() == initialGeneration
         fun stale(): RemotePlaybackSourceResult =
             RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+        fun bindAuthenticatedFallback(source: RemotePlayableSource): RemotePlayableSource {
+            if (sessionGeneration == null || !capturedAuthenticatedAttempt) return source
+            val delegate = source.guard
+            val retired = AtomicBoolean(false)
+            val fenced = object : RemotePlaybackSourceGuard {
+                override val exactUri: String = source.uri
+                override fun isCurrent(): Boolean {
+                    if (retired.get()) return false
+                    if (!attemptCurrent() || delegate?.isCurrent() == false) retired.set(true)
+                    return !retired.get()
+                }
+                override fun activateForPlayback(): Boolean {
+                    if (!isCurrent() || delegate?.activateForPlayback() == false) {
+                        retire()
+                        return false
+                    }
+                    return isCurrent()
+                }
+                override fun retire() {
+                    retired.set(true)
+                    delegate?.retire()
+                }
+            }
+            return source.copy(guard = fenced)
+        }
         val quality = request.requestedQuality ?: AudioQuality.Standard
         if (quality == AudioQuality.Standard) {
             // Even an otherwise VIP-labeled song may have a genuinely Free Standard rendition.
             // Free success is meaningful only when the original Provider validates the source.
             val freeResult = freeStandard.resolve(request.copy(requestedQuality = AudioQuality.Standard))
-            if (!attemptCurrent()) return stale()
             if (freeResult is RemotePlaybackSourceResult.Success) return freeResult
+            if (!attemptCurrent()) return stale()
             val sourceRequest = LiteVipSourceRequest(
                 request,
                 qualityIntent = when (request.qualityIntent) {
@@ -100,7 +130,9 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         val standardRequest = request.copy(requestedQuality = AudioQuality.Standard)
         val freeResult = freeStandard.resolve(standardRequest)
         if (!attemptCurrent()) return stale()
-        if (freeResult is RemotePlaybackSourceResult.Success) return freeResult
+        if (freeResult is RemotePlaybackSourceResult.Success) {
+            return RemotePlaybackSourceResult.Success(bindAuthenticatedFallback(freeResult.source))
+        }
         if (failure in setOf(
                 LiteVipSourceFailure.InsufficientEntitlement,
                 LiteVipSourceFailure.SourceUnavailable,
@@ -137,7 +169,13 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 shortResult.failure is LiteVipSourceFailure.ReAuthRequired
             ) return RemotePlaybackSourceResult.Failure(shortResult.failure.toRemoteFailure())
         }
-        return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
+        val terminalFreeFailure = (freeResult as? RemotePlaybackSourceResult.Failure)?.failure
+        return RemotePlaybackSourceResult.Failure(
+            terminalFreeFailure?.takeUnless {
+                it == RemotePlaybackSourceFailure.SourceMissing ||
+                    it == RemotePlaybackSourceFailure.VipRequired
+            } ?: failure.toRemoteFailure(),
+        )
     }
 }
 

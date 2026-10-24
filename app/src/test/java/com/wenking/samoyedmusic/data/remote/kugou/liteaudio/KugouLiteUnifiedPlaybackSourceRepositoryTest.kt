@@ -19,6 +19,64 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteUnifiedPlaybackSourceRepositoryTest {
+    @Test fun freeStandardRemainsIndependentOfTemporaryAuthAvailability() = runBlocking {
+        var availability: String? = "A"
+        var freeCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                freeCalls++
+                availability = null
+                RemotePlaybackSourceResult.Success(RemotePlayableSource("https://fsandroid.kugou.com/free.mp3", AudioQuality.Standard))
+            },
+            vip = { error("Free success must never call VIP") },
+            sessionGeneration = { availability },
+        )
+        assertTrue(repository.resolve(request(AudioQuality.Standard)) is RemotePlaybackSourceResult.Success)
+        assertEquals(1, freeCalls)
+    }
+
+    @Test fun highAuthenticatedFreeFallbackCannotBeAcceptedAfterAccountSwitch() = runBlocking {
+        var generation = "A"
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Success(RemotePlayableSource("https://fsandroid.kugou.com/free.mp3", AudioQuality.Standard))
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+            sessionGeneration = { generation },
+        )
+        val result = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
+        assertTrue(result.source.guard!!.isCurrent())
+        generation = "B"
+        assertFalse(result.source.guard!!.isCurrent())
+        assertFalse(result.source.guard!!.activateForPlayback())
+    }
+
+    @Test fun anonymousHighPreferenceFreeFallbackRemainsDeviceIndependent() = runBlocking {
+        var generation = "anonymous"
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Success(RemotePlayableSource("https://fsandroid.kugou.com/free.mp3", AudioQuality.Standard))
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.LoggedOut) },
+            sessionGeneration = { generation },
+            authenticatedAttempt = { false },
+        )
+        val free = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
+        generation = "new-account"
+        assertEquals(AudioQuality.Standard, free.source.resolvedQuality)
+        assertNull(free.source.guard)
+    }
+
+    @Test fun terminalFreeNetworkErrorIsNotMaskedByHighSourceMissing() = runBlocking {
+        val freeError = RemotePlaybackSourceFailure.Transport(com.wenking.samoyedmusic.core.remote.RemoteDataError.Network)
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository { RemotePlaybackSourceResult.Failure(freeError) },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+            shortVip = { error("Terminal Free transport failure must not enter Short") },
+        )
+        assertEquals(RemotePlaybackSourceResult.Failure(freeError), repository.resolve(request(AudioQuality.HiRes)))
+    }
+
     @Test fun finalShortAuthRateAndNetworkErrorsAreNotMaskedByHighSourceMissing() = runBlocking {
         val terminal = listOf(
             LiteVipSourceFailure.ReAuthRequired("expired"),
