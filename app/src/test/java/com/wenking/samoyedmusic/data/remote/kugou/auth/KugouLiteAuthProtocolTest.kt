@@ -487,6 +487,22 @@ class KugouLiteAuthProtocolTest {
     }
 
     @Test
+    fun liteAuthenticatedExecutor_admitsShortIdentityPurposeToProviderWire() = runTest {
+        val transport = LiteProtocolQueueTransport(
+            success("""{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222}}]}"""),
+        )
+        val executor = KugouLiteAuthProviderGateway(fixedFactory(), transport)
+            .authenticatedExecutor(credential, device)
+
+        val response = executor.execute(liteVipShortIdentityRequest("9001", "0123456789abcdef0123456789abcdef"))
+
+        assertEquals(200, response.statusCode)
+        assertEquals(1, transport.requests.size)
+        assertEquals("/openapi/kmr/v2/audio", transport.requests.single().url.encodedPath)
+        assertEquals("479", transport.requests.single().header("KG-TID"))
+    }
+
+    @Test
     fun liteCollectionLogicalCaller_cannotInjectCredentialOrProviderAuthority() = runTest {
         val transport = LiteProtocolQueueTransport()
         val executor = KugouLiteAuthProviderGateway(fixedFactory(), transport)
