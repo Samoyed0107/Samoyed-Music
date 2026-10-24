@@ -194,9 +194,13 @@ class KugouLiteVipShortPathResolverTest {
             LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable),
             resolve("""{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$STD","std_hash":"$STD","extName":"mp3","fail_process":["preview"]}"""),
         )
+        val redirected = resolve(
+            """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$OTHER","std_hash":"$STD","extName":"mp3"}""",
+        ) as LiteVipSourceResult.Success
+        assertEquals(OTHER, redirected.source.effectiveRenditionHash)
         assertEquals(
             LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
-            resolve("""{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$OTHER","std_hash":"$STD","extName":"mp3"}"""),
+            resolve("""{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$OTHER","std_hash":"$OTHER","extName":"mp3"}"""),
         )
         assertEquals(
             LiteVipSourceResult.Failure(LiteVipSourceFailure.MediaUriRejected),

@@ -263,10 +263,12 @@ internal class KugouLiteVipShortPathResolver(
         // response echoes. The exact request is already account/session/song bound by the
         // signed charged-source wire plus the preceding /v1/authorization grant. Reject
         // contradictory echoes, but do not invent a contradiction when the Provider omits one.
-        if (source.returnedHash?.let { it != baseHash } == true) {
-            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "HASH_MISMATCH")
-            return fail(LiteVipSourceFailure.InvalidProviderResponse)
-        }
+        // Concept 5.2.9 tracker type 3 explicitly treats a differing response "hash"
+        // as an effective resource-hash redirect: it marks needCheckHash and updates the
+        // in-memory song hash instead of rejecting the source. Preserve the canonical
+        // Standard identity through std_hash when Provider echoes it, while accepting the
+        // authenticated Provider-selected resource hash as the effective rendition hash.
+        val effectiveResourceHash = source.returnedHash ?: baseHash
         if (source.standardHash?.let { it != baseHash } == true) {
             trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "STD_HASH_MISMATCH")
             return fail(LiteVipSourceFailure.InvalidProviderResponse)
@@ -293,7 +295,7 @@ internal class KugouLiteVipShortPathResolver(
                 playable = RemotePlayableSource(uri, AudioQuality.Standard, guard = guard),
                 requestedQuality = AudioQuality.Standard,
                 effectiveQuality = AudioQuality.Standard,
-                effectiveRenditionHash = baseHash,
+                effectiveRenditionHash = effectiveResourceHash,
                 resolvedQuality = AudioQuality.Standard,
             ),
         )
