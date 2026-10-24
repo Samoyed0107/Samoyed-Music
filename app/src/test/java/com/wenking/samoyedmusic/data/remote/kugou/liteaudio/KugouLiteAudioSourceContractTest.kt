@@ -34,7 +34,7 @@ class KugouLiteAudioSourceContractTest {
         assertEquals(
             listOf(
                 "dfid", "mid", "uuid", "appid", "clientver", "clienttime", "album_id", "area_code",
-                "hash", "ssa_flag", "version", "page_id", "quality", "album_audio_id", "behavior",
+                "hash", "ssa_flag", "version", "need_ogg", "page_id", "quality", "album_audio_id", "behavior",
                 "pid", "cmd", "pidversion", "IsFreePart", "ppage_id", "cdnBackup", "module", "key",
                 "signature",
             ),
@@ -51,6 +51,7 @@ class KugouLiteAudioSourceContractTest {
         assertEquals(fileHash, request.url.queryParameter("hash"))
         assertEquals("is_fromtrack", request.url.queryParameter("ssa_flag"))
         assertEquals("11430", request.url.queryParameter("version"))
+        assertEquals("1", request.url.queryParameter("need_ogg"))
         assertEquals("967177915", request.url.queryParameter("page_id"))
         assertEquals("128", request.url.queryParameter("quality"))
         assertEquals("0", request.url.queryParameter("album_audio_id"))
@@ -63,7 +64,7 @@ class KugouLiteAudioSourceContractTest {
         assertEquals("1", request.url.queryParameter("cdnBackup"))
         assertEquals("", request.url.queryParameter("module"))
         assertEquals("b8946c1e907f48072444c070f8488298", request.url.queryParameter("key"))
-        assertEquals("4aecafc4b479dfdad8bab92eaf3f917d", request.url.queryParameter("signature"))
+        assertEquals("1d105bdeb6df7512a72e90ba6ce33c24", request.url.queryParameter("signature"))
 
         assertEquals("trackercdn.kugou.com", request.header("x-router"))
         assertEquals("Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi", request.header("User-Agent"))
@@ -141,7 +142,7 @@ class KugouLiteAudioSourceContractTest {
         assertEquals("42", request.url.queryParameter("album_id"))
         assertEquals("77", request.url.queryParameter("album_audio_id"))
         assertEquals("1", request.url.queryParameter("IsFreePart"))
-        assertEquals("2cb8135f0de2fbacf1e4a070e6915f51", request.url.queryParameter("signature"))
+        assertEquals("12bbb4e39eff267107e60f250564bfaf", request.url.queryParameter("signature"))
     }
 
     @Test
@@ -186,7 +187,7 @@ class KugouLiteAudioSourceContractTest {
         assertEquals(mid, request.header("mid"))
         assertEquals(dfid, request.header("dfid"))
         assertEquals("b8946c1e907f48072444c070f8488298", request.url.queryParameter("key"))
-        assertEquals("4aecafc4b479dfdad8bab92eaf3f917d", request.url.queryParameter("signature"))
+        assertEquals("1d105bdeb6df7512a72e90ba6ce33c24", request.url.queryParameter("signature"))
     }
 
     private fun liteBinding(role: KugouNativeIdentityRole, value: String) = KugouRemoteBinding(

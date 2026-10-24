@@ -26,6 +26,21 @@ class KugouLiteAudioSourceAdmissionTest {
         assertEquals(128000, outcome.bitRate)
     }
 
+    @Test fun conceptOgg128IsBoundByStandardHashAndRestrictedCdn() {
+        val oggHash = "1234567890abcdef1234567890abcdef"
+        val oggUri = "https://fs.youthandroid2.kugou.com/audio/$oggHash.ogg"
+        fun ogg(stdHash: String) = bytes(
+            """{"status":1,"errcode":0,"priv_status":1,"bitRate":128000,"timeLength":402,"fileSize":3446384,"hash":"$oggHash","std_hash":"$stdHash","extName":"ogg","auth_through":[],"url":["$oggUri"]}""",
+        )
+        val outcome = KugouLiteAudioSourceAdmission.admit(200, ogg(hash), hash)
+        assertTrue(outcome is KugouLiteAudioSourceOutcome.Playable)
+        assertEquals(oggUri, (outcome as KugouLiteAudioSourceOutcome.Playable).uri)
+        assertEquals(
+            KugouLiteAudioSourceOutcome.InvalidResponse,
+            KugouLiteAudioSourceAdmission.admit(200, ogg(oggHash), hash),
+        )
+    }
+
     @Test fun statusTwoPackageBuyIsTypedPaywall() {
         assertEquals(
             KugouLiteAudioSourceOutcome.Paywall,

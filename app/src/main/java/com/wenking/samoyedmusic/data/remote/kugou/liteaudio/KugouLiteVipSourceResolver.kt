@@ -362,19 +362,11 @@ internal class KugouLiteVipSourceResolver(
         if (privilegeTopHash != null && privilegeTopHash != baseHash) {
             return failure(LiteVipSourceFailure.InvalidIdentity)
         }
-        val canonicalStandardConflict = privilege.orderedRelateGoods.any { evidence ->
-            evidence.quality == AudioQuality.Standard &&
-                normalizedRenditionHash(evidence.hash)?.let { it != baseHash } == true
-        }
-
         val albumAudioId = when (val identity = playback.identity) {
             is RemotePlaybackSourceIdentity.KugouProviderNative -> {
                 identity.albumAudioId
             }
             is RemotePlaybackSourceIdentity.CanonicalCatalog -> {
-                if (canonicalStandardConflict) {
-                    return failure(LiteVipSourceFailure.IdentityHydrationFailed)
-                }
                 val alreadyKnown = identity.albumAudioId
                 if (alreadyKnown != null) {
                     if (!alreadyKnown.matches(Regex("[1-9][0-9]*"))) {
@@ -392,9 +384,11 @@ internal class KugouLiteVipSourceResolver(
                         expectedStandardHash = baseHash,
                         knownAlbumId = playback.albumId,
                         expectedQualityHashes = selections
-                            .map { it.rendition }
-                            .filter { it.quality != AudioQuality.Standard }
-                            .associate { it.quality to it.hash },
+                            .filter { it.rendition.quality != AudioQuality.Standard }
+                            .associate { selection ->
+                                selection.rendition.quality to
+                                    requireNotNull(normalizedRenditionHash(selection.evidence.hash))
+                            },
                     )
                     val hydrated = when (val parsed = identityParser.parse(hydrationResponse.body, lookup)) {
                         is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success -> parsed.value
@@ -414,6 +408,13 @@ internal class KugouLiteVipSourceResolver(
         for (selection in selections) {
             val candidate = selection.rendition
             val candidateEvidence = selection.evidence
+            val playbackHash = when (candidate.quality) {
+                AudioQuality.Standard -> privilege.ogg128Hash ?: candidate.hash
+                AudioQuality.HighQuality -> privilege.ogg320Hash ?: candidate.hash
+                else -> candidate.hash
+            }
+            val oggRendition = playbackHash != candidate.hash &&
+                candidate.quality in setOf(AudioQuality.Standard, AudioQuality.HighQuality)
             if (candidateEvidence.grant == LiteVipContentGrantEvidence.Incomplete) {
                 return failure(LiteVipSourceFailure.MissingContentAuthorization)
             }
@@ -423,7 +424,7 @@ internal class KugouLiteVipSourceResolver(
                 LiteVipChargedSourceLogical(
                     albumAudioId = albumAudioId,
                     albumId = playback.albumId,
-                    fileHash = candidate.hash,
+                    fileHash = playbackHash,
                     quality = candidate.quality,
                     vipType = entitlement.providerVipType,
                     // Concept CommonSettingPrefs.B1(userid) stores mediastore_paid_record and
@@ -449,9 +450,10 @@ internal class KugouLiteVipSourceResolver(
 
             // Denial responses may omit success-only fields, but any fields that are
             // present must still agree with the selected protected resource.
-            if (sourceEvidence.returnedHash != null && sourceEvidence.returnedHash != candidate.hash ||
+            if (sourceEvidence.returnedHash != null && sourceEvidence.returnedHash != playbackHash ||
                 sourceEvidence.standardHash != null && sourceEvidence.standardHash != baseHash ||
-                sourceEvidence.extName != null && !sourceContainerMatches(candidate.quality, sourceEvidence.extName)
+                sourceEvidence.extName != null &&
+                !sourceContainerMatches(candidate.quality, sourceEvidence.extName, oggRendition)
             ) return failure(LiteVipSourceFailure.InvalidProviderResponse)
             // Even explicit quality denials cannot carry a malicious present URI.
             // Validate every advertised location before deciding to downgrade.
@@ -486,14 +488,14 @@ internal class KugouLiteVipSourceResolver(
                     ),
                 )
             }
-            if (sourceEvidence.returnedHash != candidate.hash) {
+            if (sourceEvidence.returnedHash != playbackHash) {
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
             }
-            if (!sourceContainerMatches(candidate.quality, sourceEvidence.extName)) {
+            if (!sourceContainerMatches(candidate.quality, sourceEvidence.extName, oggRendition)) {
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
             }
             val resolvedQuality = candidateEvidence.quality
-                ?.takeIf { candidateEvidence.hash == sourceEvidence.returnedHash }
+                ?.takeIf { normalizedRenditionHash(candidateEvidence.hash) == candidate.hash }
                 ?: return failure(LiteVipSourceFailure.InvalidProviderResponse)
             if (resolvedQuality != candidate.quality) {
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
@@ -522,7 +524,7 @@ internal class KugouLiteVipSourceResolver(
                     playable = RemotePlayableSource(uri, resolvedQuality, guard = guard),
                     requestedQuality = requestedQuality,
                     effectiveQuality = candidate.quality,
-                    effectiveRenditionHash = candidate.hash,
+                    effectiveRenditionHash = playbackHash,
                     resolvedQuality = resolvedQuality,
                 ),
             )
@@ -585,9 +587,14 @@ internal class KugouLiteVipSourceResolver(
     }
 }
 
-private fun sourceContainerMatches(quality: AudioQuality, extName: String?): Boolean =
+private fun sourceContainerMatches(
+    quality: AudioQuality,
+    extName: String?,
+    oggRendition: Boolean = false,
+): Boolean =
     when (quality) {
-        AudioQuality.Standard, AudioQuality.HighQuality -> extName?.lowercase() == "mp3"
+        AudioQuality.Standard, AudioQuality.HighQuality ->
+            extName?.lowercase() == if (oggRendition) "ogg" else "mp3"
         AudioQuality.SuperQuality, AudioQuality.HiRes -> extName?.lowercase() == "flac"
         AudioQuality.Unknown -> false
     }

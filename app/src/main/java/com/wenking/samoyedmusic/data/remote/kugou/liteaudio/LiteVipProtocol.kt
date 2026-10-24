@@ -190,6 +190,8 @@ internal data class LitePrivilegeEvidence(
     val providerErrorMessage: String?,
     val top: LitePrivilegeRenditionEvidence,
     val orderedRelateGoods: List<LitePrivilegeRenditionEvidence>,
+    val ogg128Hash: String? = null,
+    val ogg320Hash: String? = null,
 ) {
     fun providerNeutral(): KugouPrivilegeEvidence {
         val qualityHashes = linkedMapOf<AudioQuality, String>()
@@ -289,6 +291,22 @@ internal class LiteVipPrivilegeParser {
         if (rows.size() != 1) return LiteVipPrivilegeParseResult.InvalidResponse
         val row = rows[0].asObjectOrNull() ?: return LiteVipPrivilegeParseResult.InvalidResponse
         val top = parsePrivilegeRow(row) ?: return LiteVipPrivilegeParseResult.InvalidResponse
+        val transParam = when {
+            !row.has("trans_param") -> null
+            row.get("trans_param")?.isJsonObject == true -> row.getAsJsonObject("trans_param")
+            else -> return LiteVipPrivilegeParseResult.InvalidResponse
+        }
+        fun optionalRenditionHash(name: String): String? {
+            if (transParam?.has(name) != true) return null
+            val raw = transParam.stringOrNull(name)
+                ?: throw IllegalArgumentException("Invalid OGG rendition hash")
+            if (!raw.matches(Regex("[0-9a-fA-F]{32}"))) {
+                throw IllegalArgumentException("Invalid OGG rendition hash")
+            }
+            return raw.lowercase()
+        }
+        val ogg128Hash = optionalRenditionHash("ogg_128_hash")
+        val ogg320Hash = optionalRenditionHash("ogg_320_hash")
         val children = mutableListOf<LitePrivilegeRenditionEvidence>()
         if (row.has("relate_goods")) {
             val related = row.arrayOrNull("relate_goods")
@@ -305,7 +323,7 @@ internal class LiteVipPrivilegeParser {
             }
         }
         LiteVipPrivilegeParseResult.Success(
-            LitePrivilegeEvidence(status, errorCode, null, top, children),
+            LitePrivilegeEvidence(status, errorCode, null, top, children, ogg128Hash, ogg320Hash),
         )
     }.getOrElse { LiteVipPrivilegeParseResult.InvalidResponse }
 
@@ -574,7 +592,7 @@ internal fun String.liteVipChargedMediaUriAdmission(): LiteVipChargedMediaUriAdm
     if (uri.port !in allowedPorts) return LiteVipChargedMediaUriAdmission.PORT
     if (uri.rawPath != uri.path || !uri.path.startsWith("/")) return LiteVipChargedMediaUriAdmission.PATH
     val extension = uri.path.substringAfterLast('.', "").lowercase()
-    if (extension !in setOf("mp3", "flac")) return LiteVipChargedMediaUriAdmission.EXTENSION
+    if (extension !in setOf("mp3", "ogg", "flac")) return LiteVipChargedMediaUriAdmission.EXTENSION
     return LiteVipChargedMediaUriAdmission.SAFE
 }
 

@@ -585,6 +585,7 @@ internal class KugouLiteVipWireFactory(
             "hash" to hash,
             "ssa_flag" to "is_fromtrack",
             "version" to LITE_VIP_SOURCE_VERSION,
+            "need_ogg" to "1",
             "token" to token,
             "vipType" to vipType.toString(),
             "userid" to userId,

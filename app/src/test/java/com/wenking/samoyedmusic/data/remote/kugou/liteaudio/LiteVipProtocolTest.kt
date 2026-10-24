@@ -170,6 +170,22 @@ class LiteVipProtocolTest {
         assertEquals("222", evidence.orderedRelateGoods[0].albumAudioId)
     }
 
+    @Test fun privilegePreservesConceptOggRenditionHashes() {
+        val ogg128 = "11111111111111111111111111111111"
+        val ogg320 = "22222222222222222222222222222222"
+        val parsed = LiteVipPrivilegeParser().parse(
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"trans_param":{"ogg_128_hash":"$ogg128","ogg_320_hash":"$ogg320"},"relate_goods":[{"quality":"320","level":4,"hash":"$SQ","status":0,"privilege":10,"fail_process":12,"pay_type":3}]}]}""",
+        ) as LiteVipPrivilegeParseResult.Success
+        assertEquals(ogg128, parsed.evidence.ogg128Hash)
+        assertEquals(ogg320, parsed.evidence.ogg320Hash)
+        assertEquals(
+            LiteVipPrivilegeParseResult.InvalidResponse,
+            LiteVipPrivilegeParser().parse(
+                """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","trans_param":{"ogg_320_hash":"bad"}}]}""",
+            ),
+        )
+    }
+
 
     @Test fun unknownExtensionDoesNotPoisonKnownRenditionsOrGrantAuthority() {
         val parsed = LiteVipPrivilegeParser().parse(
@@ -294,6 +310,10 @@ class LiteVipProtocolTest {
         assertEquals(
             LiteVipChargedMediaUriAdmission.SAFE,
             "http://fs.youthandroid.kugou.com/a.mp3".liteVipShortPathMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.SAFE,
+            "https://fsandroid.kugou.com/a.ogg".liteVipChargedMediaUriAdmission(),
         )
         assertEquals(
             LiteVipChargedMediaUriAdmission.HOST,

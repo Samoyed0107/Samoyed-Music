@@ -100,6 +100,7 @@ class KugouLiteVipAuthenticatedPolicyTest {
             assertEquals("26", query["cmd"])
             assertEquals("411", query["pid"])
             assertEquals("high", query["quality"])
+            assertEquals("1", query["need_ogg"])
             assertEquals(HASH_HIGH, query["hash"])
             assertEquals("42", query["userid"])
             assertEquals("synthetic-lite-token", query["token"])
@@ -113,7 +114,7 @@ class KugouLiteVipAuthenticatedPolicyTest {
             )
             if (grant == null) {
                 assertEquals("5593f85a23eaf72e7964136299cd4c82", query["key"])
-                assertEquals("ffc4a0af2eb47eac0ac469b65774fcb3", query["signature"])
+                assertEquals("6563147db948b5fa19ec6576303739ad", query["signature"])
             }
             when (grant) {
                 is LiteVipContentGrantWire.Auth -> {

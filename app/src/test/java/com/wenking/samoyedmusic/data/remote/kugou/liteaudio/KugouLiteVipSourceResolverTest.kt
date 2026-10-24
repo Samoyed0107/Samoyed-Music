@@ -155,6 +155,32 @@ class KugouLiteVipSourceResolverTest {
         }
     }
 
+    @Test fun conceptHqUsesPrivilegeOgg320HashWithoutLosing320Authority() = runBlocking {
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"trans_param":{"ogg_320_hash":"$HQ"},"relate_goods":[{"quality":"320","level":4,"hash":"$OTHER","status":0,"privilege":10,"fail_process":12,"pay_type":3}]}]}""",
+                )
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    assertEquals(HQ, request.query["hash"])
+                    assertEquals("320", request.query["quality"])
+                    AuthenticatedResponse(200, source(HQ, "ogg"))
+                }
+                else -> error("Unexpected provider dispatch")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+            LiteVipSourceRequest(
+                providerNativeRequest(AudioQuality.HighQuality),
+                LiteVipQualityIntent.EXACT_MANUAL,
+            ),
+        ) as LiteVipSourceResult.Success
+        assertEquals(AudioQuality.HighQuality, result.source.resolvedQuality)
+        assertEquals(HQ, result.source.effectiveRenditionHash)
+    }
+
     @Test fun pageAndModuleContextReachChargedLogicalRequestWithoutCredentialInjection() = runBlocking {
         val session = SessionFixture { request ->
             when (request.purpose) {
@@ -978,7 +1004,7 @@ class KugouLiteVipSourceResolverTest {
         )
     }
 
-    @Test fun canonicalStandardChildCannotShadowRequestedBaseHash() = runBlocking {
+    @Test fun canonicalStandardSiblingCannotShadowRequestedBaseHash() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         val session = SessionFixture { request ->
             calls += request.purpose
@@ -988,15 +1014,30 @@ class KugouLiteVipSourceResolverTest {
                     200,
                     """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"relate_goods":[{"quality":"128","level":2,"hash":"$OTHER","status":1,"privilege":0,"fail_process":0,"pay_type":0},{"quality":"high","level":6,"hash":"$HI","status":1,"privilege":0,"fail_process":0,"pay_type":0}]}]}""",
                 )
-                else -> error("Contradictory Standard child must fail before canonical hydration or charged source")
+                LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$STD","hash_high":"$HI"}}]}""",
+                )
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    assertEquals(HI, request.query["hash"])
+                    AuthenticatedResponse(200, source(HI, "flac"))
+                }
+                else -> error("Unexpected")
             }
         }
-        assertEquals(
-            LiteVipSourceResult.Failure(LiteVipSourceFailure.IdentityHydrationFailed),
+        assertTrue(
             KugouLiteVipSourceResolver(session.runtime, { 1L })
-                .resolve(LiteVipSourceRequest(canonicalRequest())),
+                .resolve(LiteVipSourceRequest(canonicalRequest())) is LiteVipSourceResult.Success,
         )
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(
+            listOf(
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_PRIVILEGE_PURPOSE,
+                LITE_VIP_IDENTITY_PURPOSE,
+                LITE_VIP_CHARGED_SOURCE_PURPOSE,
+            ),
+            calls,
+        )
     }
 
     @Test fun conflictingChargedBusinessCodesPreserveTheNonzeroDiagnostic() = runBlocking {
