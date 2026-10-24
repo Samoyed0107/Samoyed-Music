@@ -68,13 +68,11 @@ internal data class LiteAccountEntitlement(
         get() = providerVipType != 0 && providerVipType != 5
 
     /**
-     * Product presence and playback authority are deliberately separate. Official Concept 5.2.9
-     * proves the svip/Young-VIP state is "Concept VIP" with all quality access. Other recognized
-     * products remain preserved evidence but are not promoted to arbitrary rendition rights
-     * without a product/tier capability proof.
+     * Standard Concept VIP products authorize the ordinary 128/320/FLAC/Hi-Res family.
+     * Provider-specific Super-VIP-only qualities are outside AudioQuality and remain closed.
      */
     fun permitsVipRequired(quality: AudioQuality): Boolean =
-        quality.isProviderRequestable && "svip" in activeConceptProductTypes
+        quality.isProviderRequestable && hasActiveConceptVip
 }
 
 internal sealed interface LiteVipEntitlementParseResult {
@@ -268,7 +266,7 @@ internal class LiteVipPrivilegeParser {
         if (row.strictIntField("level") == StrictIntField.Invalid) return qualityReason("INVALID_LEVEL_TYPE")
         val level = runCatching { row.optionalStrictInt("level") }.getOrNull()
         if (rawQuality != null && kugouAudioQuality(rawQuality) == null) return qualityReason("UNKNOWN_QUALITY")
-        if (level != null && level !in setOf(2, 4, 5, 6)) return qualityReason("UNSUPPORTED_LEVEL")
+        if (level != null && level !in setOf(1, 2, 4, 5, 6)) return qualityReason("UNSUPPORTED_LEVEL")
         if (rawQuality != null && level != null && qualityFromEvidence(rawQuality, level) == null) {
             return qualityReason("QUALITY_LEVEL_CONFLICT")
         }
@@ -341,7 +339,7 @@ internal class LiteVipPrivilegeParser {
         val levelField = row.strictIntField("level")
         if (levelField == StrictIntField.Invalid) return false
         val level = (levelField as? StrictIntField.Value)?.value
-        if (level in setOf(2, 4, 5, 6)) return false
+        if (level in setOf(1, 2, 4, 5, 6)) return false
         if (listOf("status", "privilege", "fail_process", "pay_type").any {
                 row.strictIntField(it) == StrictIntField.Invalid
             }) return false
@@ -438,6 +436,7 @@ private fun qualityFromEvidence(quality: String?, level: Int?): AudioQuality? {
     val qualityValue = quality?.let(::kugouAudioQuality)
     if (quality != null && qualityValue == null) return null
     val levelValue = when (level) {
+        1 -> AudioQuality.Standard
         2 -> AudioQuality.Standard
         4 -> AudioQuality.HighQuality
         5 -> AudioQuality.SuperQuality

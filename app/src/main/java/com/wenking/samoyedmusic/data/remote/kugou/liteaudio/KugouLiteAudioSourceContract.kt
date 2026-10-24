@@ -118,7 +118,6 @@ internal class KugouLiteAudioSourceRequestFactory(
             "hash" to identity.fileHash,
             "ssa_flag" to "is_fromtrack",
             "version" to KugouLiteAudioSourceProfile.VERSION,
-            "need_ogg" to "1",
             "page_id" to "967177915",
             "quality" to identity.rendition.wireQuality,
             "album_audio_id" to identity.albumAudioId.toString(),

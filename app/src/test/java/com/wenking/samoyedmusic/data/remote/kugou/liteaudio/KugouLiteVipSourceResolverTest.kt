@@ -158,7 +158,7 @@ class KugouLiteVipSourceResolverTest {
     @Test fun conceptHqUsesPrivilegeOgg320HashWithoutLosing320Authority() = runBlocking {
         val session = SessionFixture { request ->
             when (request.purpose) {
-                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true, "dvip"))
                 LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
                     200,
                     """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"trans_param":{"ogg_320_hash":"$HQ"},"relate_goods":[{"quality":"320","level":4,"hash":"$OTHER","status":0,"privilege":10,"fail_process":12,"pay_type":3}]}]}""",
@@ -1100,9 +1100,9 @@ class KugouLiteVipSourceResolverTest {
         ),
     )
 
-    private fun entitlement(active: Boolean): String {
+    private fun entitlement(active: Boolean, productType: String = "svip"): String {
         val flag = if (active) "1" else "0"
-        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":$flag,"is_paid_vip":$flag,"purchased_type":1,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"2030-01-01","y_type":7}]}}"""
+        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"$productType","is_vip":$flag,"is_paid_vip":$flag,"purchased_type":1,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"2030-01-01","y_type":7}]}}"""
     }
 
     private fun privilege(hash: String, vip: Boolean, grant: String?, includeAlbumAudio: Boolean = true): String {

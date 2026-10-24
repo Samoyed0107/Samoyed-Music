@@ -135,7 +135,7 @@ class LiteVipProtocolTest {
         assertTrue(snapshot.hasActiveConceptVip)
         assertEquals(listOf("dvip", "qvip"), snapshot.products.map { it.productType })
         assertEquals(listOf(1, 0), snapshot.products.map { it.isVip })
-        assertFalse(snapshot.permitsVipRequired(AudioQuality.HiRes))
+        assertTrue(snapshot.permitsVipRequired(AudioQuality.HiRes))
         val svip = snapshot.copy(
             products = listOf(snapshot.products.first().copy(productType = "svip")),
         )
@@ -184,6 +184,15 @@ class LiteVipProtocolTest {
                 """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","trans_param":{"ogg_320_hash":"bad"}}]}""",
             ),
         )
+    }
+
+    @Test fun conceptOggLevelOneStandardRowIsKnownEvidence() {
+        val ogg128 = "11111111111111111111111111111111"
+        val parsed = LiteVipPrivilegeParser().parse(
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"relate_goods":[{"quality":"128","level":1,"hash":"$ogg128","status":1,"privilege":0,"fail_process":0,"pay_type":0}]}]}""",
+        ) as LiteVipPrivilegeParseResult.Success
+        assertEquals(AudioQuality.Standard, parsed.evidence.orderedRelateGoods.single().quality)
+        assertEquals(ogg128, parsed.evidence.orderedRelateGoods.single().hash)
     }
 
 

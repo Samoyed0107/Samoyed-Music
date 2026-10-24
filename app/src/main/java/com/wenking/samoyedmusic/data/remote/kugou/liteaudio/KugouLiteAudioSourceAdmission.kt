@@ -84,21 +84,13 @@ internal object KugouLiteAudioSourceAdmission {
         if (urls.any { !uriPolicy(it) }) {
             return KugouLiteAudioSourceOutcome.InvalidResponse
         }
-        val returnedHash = root.string("hash")
-        val standardHash = root.string("std_hash")
-        val extName = root.string("extName")?.lowercase()
-        val renditionIdentityMatches = when (extName) {
-            "mp3" -> returnedHash.equals(expectedHash, ignoreCase = true) &&
-                standardHash.equals(expectedHash, ignoreCase = true)
-            "ogg" -> returnedHash?.matches(Regex("[0-9a-fA-F]{32}")) == true &&
-                standardHash.equals(expectedHash, ignoreCase = true)
-            else -> false
-        }
         if (root.strictInt("priv_status") != 1 ||
             root.strictInt("bitRate") != 128_000 ||
             root.strictInt("timeLength")?.let { it > 0 && it <= 24 * 60 * 60 } != true ||
             root.strictLong("fileSize")?.let { it > 0L && it <= 4L * 1024 * 1024 * 1024 } != true ||
-            !renditionIdentityMatches
+            !root.string("hash").equals(expectedHash, ignoreCase = true) ||
+            !root.string("std_hash").equals(expectedHash, ignoreCase = true) ||
+            root.string("extName")?.lowercase() != "mp3"
         ) {
             return KugouLiteAudioSourceOutcome.InvalidResponse
         }
