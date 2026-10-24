@@ -241,9 +241,17 @@ internal class KugouLiteVipShortPathResolver(
         val businessCode = source.errorCode?.takeIf { it != 0 } ?: source.errcode?.takeIf { it != 0 }
         if (businessCode != null) return fail(LiteVipSourceFailure.ProviderFailure(businessCode, source.error))
         if (source.failProcess.isNotEmpty()) return fail(LiteVipSourceFailure.SourceUnavailable)
-        if (source.returnedHash != baseHash ||
+        if (source.hasHashOffset) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "FAILURE")
+            return fail(LiteVipSourceFailure.SourceUnavailable)
+        }
+        // Concept 5.2.9's charged-source parser treats hash/std_hash/extName as optional
+        // response echoes. The exact request is already account/session/song bound by the
+        // signed charged-source wire plus the preceding /v1/authorization grant. Reject
+        // contradictory echoes, but do not invent a contradiction when the Provider omits one.
+        if (source.returnedHash?.let { it != baseHash } == true ||
             source.standardHash?.let { it != baseHash } == true ||
-            source.extName?.lowercase() != "mp3"
+            source.extName?.let { it.lowercase() != "mp3" } == true
         ) {
             trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "FAILURE")
             return fail(LiteVipSourceFailure.InvalidProviderResponse)
