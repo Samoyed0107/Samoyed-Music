@@ -208,6 +208,37 @@ internal sealed interface LiteVipPrivilegeParseResult {
 }
 
 internal class LiteVipPrivilegeParser {
+    /** Structural-only diagnostic; never changes parsing or grants playback rights. */
+    internal fun failureReason(body: String): PrivilegeParseFailureReason = runCatching {
+        val root = JsonParser.parseString(body).asObjectOrNull()
+            ?: return PrivilegeParseFailureReason.ROOT_STRUCTURE
+        if (root.strictIntField("status") !is StrictIntField.Value ||
+            root.strictIntField("error_code") !is StrictIntField.Value
+        ) return PrivilegeParseFailureReason.TOP_STATUS
+        val rows = root.arrayOrNull("data") ?: return PrivilegeParseFailureReason.DATA_STRUCTURE
+        if (rows.size() != 1) return PrivilegeParseFailureReason.DATA_CARDINALITY
+        val row = rows[0].asObjectOrNull() ?: return PrivilegeParseFailureReason.DATA_STRUCTURE
+        if (parsePrivilegeRow(row) == null) return classifyRowFailure(row)
+        if (row.has("relate_goods")) {
+            val children = row.arrayOrNull("relate_goods") ?: return PrivilegeParseFailureReason.RELATE_GOODS_STRUCTURE
+            for (child in children) {
+                val item = child.asObjectOrNull() ?: return PrivilegeParseFailureReason.RELATE_GOODS_STRUCTURE
+                if (parsePrivilegeRow(item) == null) return classifyRowFailure(item)
+            }
+        }
+        PrivilegeParseFailureReason.OTHER_STRUCTURE
+    }.getOrDefault(PrivilegeParseFailureReason.OTHER_STRUCTURE)
+
+    private fun classifyRowFailure(row: JsonObject): PrivilegeParseFailureReason {
+        val rawQuality = row.stringOrNull("quality")
+        if (row.strictIntField("level") == StrictIntField.Invalid) return PrivilegeParseFailureReason.QUALITY_LEVEL
+        val level = runCatching { row.optionalStrictInt("level") }.getOrNull()
+        if ((row.has("quality") && rawQuality == null) ||
+            ((row.has("quality") || row.has("level")) && qualityFromEvidence(rawQuality, level) == null)
+        ) return PrivilegeParseFailureReason.QUALITY_LEVEL
+        return PrivilegeParseFailureReason.RESOURCE_FIELDS
+    }
+
     fun parse(body: String): LiteVipPrivilegeParseResult = runCatching {
         val root = JsonParser.parseString(body).asObjectOrNull()
             ?: return LiteVipPrivilegeParseResult.InvalidResponse
@@ -303,6 +334,11 @@ internal class LiteVipPrivilegeParser {
         }
         return LiteVipContentGrantEvidence.Incomplete
     }
+}
+
+internal enum class PrivilegeParseFailureReason {
+    ROOT_STRUCTURE, TOP_STATUS, DATA_STRUCTURE, DATA_CARDINALITY,
+    RELATE_GOODS_STRUCTURE, QUALITY_LEVEL, RESOURCE_FIELDS, OTHER_STRUCTURE,
 }
 
 private fun qualityFromEvidence(quality: String?, level: Int?): AudioQuality? {

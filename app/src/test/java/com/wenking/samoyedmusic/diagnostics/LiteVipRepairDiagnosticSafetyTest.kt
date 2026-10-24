@@ -14,7 +14,7 @@ class LiteVipRepairDiagnosticSafetyTest {
             val attempt = PlaybackDiagnosticAttempt(42L)
             val stages = LiteAudioPlaybackDiagnostics.Stage.entries.filter { it.name.startsWith("VIP_") }
             stages.forEach { stage -> LiteAudioPlaybackDiagnostics.emit(attempt, stage) }
-            assertEquals(13, stages.size)
+            assertEquals(14, stages.size)
             assertEquals(stages.size, recorded.size)
             assertTrue(recorded.all { it.contains("attempt_id=42") && it.contains("backend=LITE") })
 
@@ -36,6 +36,19 @@ class LiteVipRepairDiagnosticSafetyTest {
             assertTrue(safeCategories.all { category ->
                 recorded.any { it.contains("category=$category") }
             })
+
+            val parseReasons = listOf(
+                "ROOT_STRUCTURE", "TOP_STATUS", "DATA_STRUCTURE", "DATA_CARDINALITY",
+                "RELATE_GOODS_STRUCTURE", "QUALITY_LEVEL", "RESOURCE_FIELDS", "OTHER_STRUCTURE",
+            )
+            parseReasons.forEach { category ->
+                LiteAudioPlaybackDiagnostics.emit(
+                    attempt,
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_PARSE_REASON,
+                    detail = category,
+                )
+            }
+            assertEquals(stages.size + safeCategories.size + parseReasons.size, recorded.size)
 
             val before = recorded.size
             LiteAudioPlaybackDiagnostics.emit(

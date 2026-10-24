@@ -10,6 +10,25 @@ class LiteVipProtocolTest {
     private val account = AccountIdentity(AccountProvider.KUGOU, "42")
     private val generation = SessionGeneration(7, KugouSessionNamespace.LITE)
 
+    @Test fun privilegeDiagnosticIdentifiesKnownFailuresWithoutChangingFailClosedOutcome() {
+        val parser = LiteVipPrivilegeParser()
+        val cases = mapOf(
+            "[]" to PrivilegeParseFailureReason.ROOT_STRUCTURE,
+            """{"status":1,"data":[]}""" to PrivilegeParseFailureReason.TOP_STATUS,
+            """{"status":1,"error_code":0,"data":{}}""" to PrivilegeParseFailureReason.DATA_STRUCTURE,
+            """{"status":1,"error_code":0,"data":[]}""" to PrivilegeParseFailureReason.DATA_CARDINALITY,
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":{}}]}""" to PrivilegeParseFailureReason.RELATE_GOODS_STRUCTURE,
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"quality":"viper_atmos","level":0}]}]}""" to PrivilegeParseFailureReason.QUALITY_LEVEL,
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"relate_goods":[{"quality":"high","level":6,"hash":"illegal"}]}]}""" to PrivilegeParseFailureReason.RESOURCE_FIELDS,
+        )
+        cases.forEach { (body, expectedReason) ->
+            assertEquals(expectedReason, parser.failureReason(body))
+            assertEquals(LiteVipPrivilegeParseResult.InvalidResponse, parser.parse(body))
+        }
+        val valid = """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0}]}"""
+        assertTrue(parser.parse(valid) is LiteVipPrivilegeParseResult.Success)
+    }
+
     @Test fun entitlementRejectsUnknownProductsExpiredWindowsAndMalformedActiveTimes() {
         val parser = LiteVipEntitlementParser { NOW }
         fun body(product: String, begin: String, end: String, isVip: String = "1") =

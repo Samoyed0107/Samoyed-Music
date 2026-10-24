@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 
+import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.remote.KugouBackend
@@ -293,6 +294,12 @@ internal class KugouLiteVipSourceResolver(
                 return failure(LiteVipSourceFailure.ProviderFailure(parsed.errorCode ?: parsed.status, parsed.message))
             }
             LiteVipPrivilegeParseResult.InvalidResponse -> {
+                if (BuildConfig.DEBUG) {
+                    trace(
+                        LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_PARSE_REASON,
+                        privilegeParser.failureReason(privilegeResponse.body).name,
+                    )
+                }
                 trace(
                     LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
                     "PARSE_ERROR",
