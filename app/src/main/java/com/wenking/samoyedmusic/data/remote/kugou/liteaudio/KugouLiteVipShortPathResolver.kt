@@ -233,14 +233,28 @@ internal class KugouLiteVipShortPathResolver(
         trace(LiteAudioPlaybackDiagnostics.Stage.AUTH_URL_RESULT, "SUCCESS", sourceResponse.statusCode)
         val source = when (val parsed = sourceParser.parse(sourceResponse.body)) {
             is LiteChargedSourceParseResult.Success -> parsed.evidence
-            LiteChargedSourceParseResult.InvalidResponse ->
+            LiteChargedSourceParseResult.InvalidResponse -> {
+                trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "SOURCE_PARSE_ERROR")
                 return fail(LiteVipSourceFailure.InvalidProviderResponse)
+            }
         }
-        if (source.status == 3) return fail(LiteVipSourceFailure.ProviderFailure(3))
-        if (source.status != 1) return fail(LiteVipSourceFailure.SourceUnavailable)
+        if (source.status == 3) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "SOURCE_STATUS_3")
+            return fail(LiteVipSourceFailure.ProviderFailure(3))
+        }
+        if (source.status != 1) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "SOURCE_STATUS_OTHER")
+            return fail(LiteVipSourceFailure.SourceUnavailable)
+        }
         val businessCode = source.errorCode?.takeIf { it != 0 } ?: source.errcode?.takeIf { it != 0 }
-        if (businessCode != null) return fail(LiteVipSourceFailure.ProviderFailure(businessCode, source.error))
-        if (source.failProcess.isNotEmpty()) return fail(LiteVipSourceFailure.SourceUnavailable)
+        if (businessCode != null) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "SOURCE_BUSINESS_ERROR")
+            return fail(LiteVipSourceFailure.ProviderFailure(businessCode, source.error))
+        }
+        if (source.failProcess.isNotEmpty()) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "SOURCE_FAIL_PROCESS")
+            return fail(LiteVipSourceFailure.SourceUnavailable)
+        }
         if (source.hasHashOffset) {
             trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "HASH_OFFSET")
             return fail(LiteVipSourceFailure.SourceUnavailable)
