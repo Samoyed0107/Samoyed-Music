@@ -26,6 +26,7 @@ internal val LITE_VIP_IDENTITY_PURPOSE = AuthenticatedRequestPurpose("lite-vip-i
 internal val LITE_VIP_CHARGED_SOURCE_PURPOSE = AuthenticatedRequestPurpose("lite-vip-charged-source")
 internal val LITE_VIP_SHORT_USER_VERIFY_PURPOSE = AuthenticatedRequestPurpose("lite-vip-short-user-verify")
 internal val LITE_VIP_SHORT_SONG_AUTH_PURPOSE = AuthenticatedRequestPurpose("lite-vip-short-song-auth")
+internal val LITE_VIP_SHORT_IDENTITY_PURPOSE = AuthenticatedRequestPurpose("lite-vip-short-identity")
 
 internal const val LITE_VIP_ENTITLEMENT_ENDPOINT = "/v1/get_union_vip"
 internal const val LITE_VIP_PRIVILEGE_ENDPOINT = "/v2/get_res_privilege/lite"
@@ -33,6 +34,7 @@ internal const val LITE_VIP_IDENTITY_ENDPOINT = "/kmr/v2/audio"
 internal const val LITE_VIP_CHARGED_SOURCE_ENDPOINT = "/v5/url"
 internal const val LITE_VIP_SHORT_USER_VERIFY_ENDPOINT = "/v1/user_verify"
 internal const val LITE_VIP_SHORT_SONG_AUTH_ENDPOINT = "/v1/authorization"
+internal const val LITE_VIP_SHORT_IDENTITY_ENDPOINT = "/openapi/kmr/v2/audio"
 
 private const val LITE_VIP_APP_ID = "3116"
 private const val LITE_VIP_CLIENT_VERSION = "11430"
@@ -115,6 +117,30 @@ internal fun liteVipIdentityRequest(mixSongId: String): AuthenticatedRequest {
         endpoint = LITE_VIP_IDENTITY_ENDPOINT,
         method = "POST",
         body = audioIdentityBody(mixSongId),
+    )
+}
+
+internal fun liteVipShortIdentityRequest(
+    mixSongId: String,
+    fileHash: String,
+): AuthenticatedRequest {
+    require(POSITIVE_ID.matches(mixSongId))
+    val hash = fileHash.trim().lowercase().also { require(FILE_HASH.matches(it)) }
+    val body = JsonObject().apply {
+        addProperty("fields", "base")
+        add("data", JsonArray().apply {
+            add(JsonObject().apply {
+                addProperty("entity_id", mixSongId)
+                addProperty("hash", hash)
+            })
+        })
+    }.toString()
+    return AuthenticatedRequest(
+        backend = KugouBackend.LITE,
+        purpose = LITE_VIP_SHORT_IDENTITY_PURPOSE,
+        endpoint = LITE_VIP_SHORT_IDENTITY_ENDPOINT,
+        method = "POST",
+        body = body,
     )
 }
 
@@ -262,6 +288,8 @@ internal class KugouLiteVipWireFactory(
             LITE_VIP_ENTITLEMENT_PURPOSE -> entitlement(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_PRIVILEGE_PURPOSE -> privilege(request, userId, token, mid, dfid, now)
             LITE_VIP_IDENTITY_PURPOSE -> identity(request, userId, token, mid, dfid, device.uuid, now)
+            LITE_VIP_SHORT_IDENTITY_PURPOSE ->
+                shortIdentity(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
                 shortUserVerify(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
@@ -481,6 +509,47 @@ internal class KugouLiteVipWireFactory(
             .post(logicalBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .header("x-router", "openapi.kugou.com")
             .header("kg-tid", "238")
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
+            .build()
+    }
+
+    private fun shortIdentity(
+        request: AuthenticatedRequest,
+        userId: String,
+        token: String,
+        mid: String,
+        dfid: String,
+        uuid: String,
+        now: String,
+    ): Request {
+        require(request.endpoint == LITE_VIP_SHORT_IDENTITY_ENDPOINT && request.method == "POST")
+        require(request.query.isEmpty() && request.binaryBody == null)
+        val logicalBody = requireNotNull(request.body)
+        val root = JsonParser.parseString(logicalBody).asJsonObject
+        require(root.get("fields")?.asString == "base")
+        val row = root.getAsJsonArray("data").single().asJsonObject
+        val entityId = row.get("entity_id").asString.also { require(POSITIVE_ID.matches(it)) }
+        val hash = row.get("hash").asString.lowercase().also { require(FILE_HASH.matches(it)) }
+        require(logicalBody == liteVipShortIdentityRequest(entityId, hash).body)
+        val params = linkedMapOf(
+            "appid" to LITE_VIP_APP_ID,
+            "clientver" to LITE_VIP_CLIENT_VERSION,
+            "clienttime" to now,
+            "mid" to mid,
+            "dfid" to dfid,
+            "uuid" to uuid,
+            "userid" to userId,
+            "token" to token,
+        )
+        params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params, logicalBody)
+        val url = "https://gateway.kugou.com$LITE_VIP_SHORT_IDENTITY_ENDPOINT".toHttpUrl().newBuilder()
+            .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
+        return Request.Builder().url(url)
+            .post(logicalBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("x-router", "openapi.kugou.com")
+            .header("kg-tid", "479")
             .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
             .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
             .build()

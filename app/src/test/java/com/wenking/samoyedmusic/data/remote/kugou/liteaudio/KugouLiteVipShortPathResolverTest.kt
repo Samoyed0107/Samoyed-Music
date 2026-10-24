@@ -2,6 +2,9 @@ package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.*
 import com.wenking.samoyedmusic.data.remote.kugou.auth.*
 import com.wenking.samoyedmusic.feature.account.auth.*
@@ -101,6 +104,42 @@ class KugouLiteVipShortPathResolverTest {
                 .resolve(LiteVipSourceRequest(providerNativeRequest())) is LiteVipSourceResult.Success,
         )
         assertTrue(calls.contains(LITE_VIP_SHORT_SONG_AUTH_PURPOSE))
+    }
+
+    @Test fun canonicalSongHydratesAlbumAudioIdThroughOfficialShortIdentityRoute() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequest>()
+        val session = SessionFixture { request ->
+            calls += request
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_SHORT_IDENTITY_PURPOSE -> {
+                    val body = com.google.gson.JsonParser.parseString(requireNotNull(request.body)).asJsonObject
+                    val row = body.getAsJsonArray("data").single().asJsonObject
+                    assertEquals("base", body["fields"].asString)
+                    assertEquals("9001", row["entity_id"].asString)
+                    assertEquals(STD, row["hash"].asString)
+                    AuthenticatedResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"album_id":444}}]}""",
+                    )
+                }
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE -> {
+                    assertEquals("222", request.query["album_audio_id"])
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                }
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                else -> error("Unexpected")
+            }
+        }
+
+        assertTrue(
+            KugouLiteVipShortPathResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(canonicalStandardRequest())) is LiteVipSourceResult.Success,
+        )
+        assertTrue(calls.any { it.purpose == LITE_VIP_SHORT_IDENTITY_PURPOSE })
+        assertFalse(calls.any { it.purpose == LITE_VIP_IDENTITY_PURPOSE })
     }
 
     @Test fun crossAccountAndWrongSongAuthorizationAreRejectedBeforeSource() {
@@ -203,6 +242,21 @@ class KugouLiteVipShortPathResolverTest {
                 current && context == this@SessionFixture.context
         }
     }
+
+    private fun canonicalStandardRequest() = RemotePlaybackSourceRequest(
+        identity = RemotePlaybackSourceIdentity.CanonicalCatalog(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "9001"),
+            null,
+            "444",
+        ),
+        fileHash = STD,
+        playbackAccess = PlaybackAccess.VipRequired,
+        requestedQuality = AudioQuality.Standard,
+        remoteBinding = KugouRemoteBinding(
+            KugouBackendProvenance.Known(KugouBackend.LITE),
+            KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, "9001"),
+        ),
+    )
 
     private fun providerNativeRequest() = RemotePlaybackSourceRequest(
         identity = RemotePlaybackSourceIdentity.KugouProviderNative("222", "444"),

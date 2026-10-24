@@ -22,7 +22,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.LiteVipChargedSourceLogic
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LiteVipContentGrantWire
 import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipChargedSourceRequest
 import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipEntitlementRequest
-import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipIdentityRequest
+import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipShortIdentityRequest
 import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipShortSongAuthRequest
 import com.wenking.samoyedmusic.data.remote.kugou.auth.liteVipShortUserVerifyRequest
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
@@ -152,9 +152,13 @@ internal class KugouLiteVipShortPathResolver(
             is RemotePlaybackSourceIdentity.CanonicalCatalog -> {
                 identity.albumAudioId?.takeIf { it.matches(Regex("[1-9][0-9]*")) } ?: run {
                     val mixSongId = identity.catalogRef.nativeId
-                    val hydration = executeCurrent(context, liteVipIdentityRequest(mixSongId))
+                    trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION)
+                    val hydration = executeCurrent(context, liteVipShortIdentityRequest(mixSongId, baseHash))
                         ?: return fail(LiteVipSourceFailure.StaleSession)
-                    responseFailure(hydration)?.let { return fail(it) }
+                    responseFailure(hydration)?.let {
+                        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION, "FAILURE", hydration.statusCode)
+                        return fail(it)
+                    }
                     val lookup = KugouAudioIdentityLookup(
                         mixSongId = mixSongId,
                         expectedStandardHash = baseHash,
@@ -162,9 +166,14 @@ internal class KugouLiteVipShortPathResolver(
                         expectedQualityHashes = emptyMap(),
                     )
                     when (val parsed = identityParser.parse(hydration.body, lookup)) {
-                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success -> parsed.value.albumAudioId
-                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Failure ->
+                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success -> {
+                            trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION, "SUCCESS", hydration.statusCode)
+                            parsed.value.albumAudioId
+                        }
+                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Failure -> {
+                            trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION, "PARSE_ERROR", hydration.statusCode)
                             return fail(LiteVipSourceFailure.IdentityHydrationFailed)
+                        }
                     }
                 }
             }
