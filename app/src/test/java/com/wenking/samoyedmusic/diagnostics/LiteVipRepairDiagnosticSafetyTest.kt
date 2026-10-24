@@ -40,6 +40,10 @@ class LiteVipRepairDiagnosticSafetyTest {
             val parseReasons = listOf(
                 "ROOT_STRUCTURE", "TOP_STATUS", "DATA_STRUCTURE", "DATA_CARDINALITY",
                 "RELATE_GOODS_STRUCTURE", "QUALITY_LEVEL", "RESOURCE_FIELDS", "OTHER_STRUCTURE",
+                "TOP_ROW_UNKNOWN_QUALITY", "TOP_ROW_UNSUPPORTED_LEVEL", "TOP_ROW_QUALITY_LEVEL_CONFLICT",
+                "TOP_ROW_INVALID_QUALITY_TYPE", "TOP_ROW_INVALID_LEVEL_TYPE",
+                "CHILD_ROW_UNKNOWN_QUALITY", "CHILD_ROW_UNSUPPORTED_LEVEL", "CHILD_ROW_QUALITY_LEVEL_CONFLICT",
+                "CHILD_ROW_INVALID_QUALITY_TYPE", "CHILD_ROW_INVALID_LEVEL_TYPE",
             )
             parseReasons.forEach { category ->
                 LiteAudioPlaybackDiagnostics.emit(

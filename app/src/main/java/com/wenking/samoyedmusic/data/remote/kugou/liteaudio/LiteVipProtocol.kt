@@ -218,18 +218,18 @@ internal class LiteVipPrivilegeParser {
         val rows = root.arrayOrNull("data") ?: return PrivilegeParseFailureReason.DATA_STRUCTURE
         if (rows.size() != 1) return PrivilegeParseFailureReason.DATA_CARDINALITY
         val row = rows[0].asObjectOrNull() ?: return PrivilegeParseFailureReason.DATA_STRUCTURE
-        if (parsePrivilegeRow(row) == null) return classifyRowFailure(row)
+        if (parsePrivilegeRow(row) == null) return classifyRowFailure(row, child = false)
         if (row.has("relate_goods")) {
             val children = row.arrayOrNull("relate_goods") ?: return PrivilegeParseFailureReason.RELATE_GOODS_STRUCTURE
             for (child in children) {
                 val item = child.asObjectOrNull() ?: return PrivilegeParseFailureReason.RELATE_GOODS_STRUCTURE
-                if (parsePrivilegeRow(item) == null) return classifyRowFailure(item)
+                if (parsePrivilegeRow(item) == null) return classifyRowFailure(item, child = true)
             }
         }
         PrivilegeParseFailureReason.OTHER_STRUCTURE
     }.getOrDefault(PrivilegeParseFailureReason.OTHER_STRUCTURE)
 
-    private fun classifyRowFailure(row: JsonObject): PrivilegeParseFailureReason {
+    private fun classifyRowFailure(row: JsonObject, child: Boolean): PrivilegeParseFailureReason {
         // Preserve the first rejection order of parsePrivilegeRow, without exposing values.
         val rawHash = row.stringOrNull("hash")
         if (rawHash != null && rawHash.isNotBlank() &&
@@ -240,11 +240,18 @@ internal class LiteVipPrivilegeParser {
             return PrivilegeParseFailureReason.RESOURCE_FIELDS
         }
         val rawQuality = row.stringOrNull("quality")
-        if (row.strictIntField("level") == StrictIntField.Invalid) return PrivilegeParseFailureReason.QUALITY_LEVEL
+        val prefix = if (child) "CHILD_ROW_" else "TOP_ROW_"
+        fun qualityReason(suffix: String) = PrivilegeParseFailureReason.valueOf(prefix + suffix)
+        if (row.has("quality") && row.get("quality")?.let {
+                !it.isJsonPrimitive || !it.asJsonPrimitive.isString
+            } != false) return qualityReason("INVALID_QUALITY_TYPE")
+        if (row.strictIntField("level") == StrictIntField.Invalid) return qualityReason("INVALID_LEVEL_TYPE")
         val level = runCatching { row.optionalStrictInt("level") }.getOrNull()
-        if ((row.has("quality") && rawQuality == null) ||
-            ((row.has("quality") || row.has("level")) && qualityFromEvidence(rawQuality, level) == null)
-        ) return PrivilegeParseFailureReason.QUALITY_LEVEL
+        if (rawQuality != null && kugouAudioQuality(rawQuality) == null) return qualityReason("UNKNOWN_QUALITY")
+        if (level != null && level !in setOf(2, 4, 5, 6)) return qualityReason("UNSUPPORTED_LEVEL")
+        if (rawQuality != null && level != null && qualityFromEvidence(rawQuality, level) == null) {
+            return qualityReason("QUALITY_LEVEL_CONFLICT")
+        }
         return PrivilegeParseFailureReason.RESOURCE_FIELDS
     }
 
@@ -348,6 +355,10 @@ internal class LiteVipPrivilegeParser {
 internal enum class PrivilegeParseFailureReason {
     ROOT_STRUCTURE, TOP_STATUS, DATA_STRUCTURE, DATA_CARDINALITY,
     RELATE_GOODS_STRUCTURE, QUALITY_LEVEL, RESOURCE_FIELDS, OTHER_STRUCTURE,
+    TOP_ROW_UNKNOWN_QUALITY, TOP_ROW_UNSUPPORTED_LEVEL, TOP_ROW_QUALITY_LEVEL_CONFLICT,
+    TOP_ROW_INVALID_QUALITY_TYPE, TOP_ROW_INVALID_LEVEL_TYPE,
+    CHILD_ROW_UNKNOWN_QUALITY, CHILD_ROW_UNSUPPORTED_LEVEL, CHILD_ROW_QUALITY_LEVEL_CONFLICT,
+    CHILD_ROW_INVALID_QUALITY_TYPE, CHILD_ROW_INVALID_LEVEL_TYPE,
 }
 
 private fun qualityFromEvidence(quality: String?, level: Int?): AudioQuality? {
