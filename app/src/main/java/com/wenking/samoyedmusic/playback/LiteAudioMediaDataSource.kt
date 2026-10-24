@@ -32,21 +32,59 @@ internal class LiteAudioMediaDataSource(private val guard: RemotePlaybackSourceG
         if (dataSpec.uri.toString() != guard.exactUri || dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET ||
             dataSpec.httpBody != null || (headers.isNotEmpty() && !internalIcyMarker)) throw IOException("Lite source transport policy rejected")
         val builder = Request.Builder().url(guard.exactUri).get()
+        if (dataSpec.position < 0 || dataSpec.length < C.LENGTH_UNSET.toLong() ||
+            (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.position > Long.MAX_VALUE - dataSpec.length)) {
+            throw IOException("Invalid Lite byte range")
+        }
         if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
             val end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) "" else (dataSpec.position + dataSpec.length - 1).toString()
             builder.header("Range", "bytes=${dataSpec.position}-$end")
         }
         val call = CLIENT.newCall(builder.build())
         activeCall = call
-        val reply = call.execute()
+        val reply = try { call.execute() } catch (e: IOException) { close(); throw e }
         response = reply
         requireCurrent()
         if (reply.code !in setOf(200, 206) || (dataSpec.position > 0 && reply.code != 206)) {
             close()
             throw IOException("Lite source HTTP admission rejected")
         }
-        val body = reply.body ?: throw IOException("Lite source body missing")
-        remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else body.contentLength()
+        val body = reply.body ?: run { close(); throw IOException("Lite source body missing") }
+        val contentLength = body.contentLength()
+        if (reply.code == 206) {
+            val match = reply.header("Content-Range")?.let { RANGE_PATTERN.matchEntire(it.trim()) }
+            val start = match?.groupValues?.get(1)?.toLongOrNull()
+            val end = match?.groupValues?.get(2)?.toLongOrNull()
+            val totalText = match?.groupValues?.get(3)
+            val total = totalText?.takeUnless { it == "*" }?.toLongOrNull()
+            val rangeLength = if (start != null && end != null && end >= start) {
+                val span = end - start
+                if (span == Long.MAX_VALUE) null else span + 1
+            } else {
+                null
+            }
+            if (start == null || end == null || rangeLength == null || start != dataSpec.position || end < start ||
+                (totalText != "*" && (total == null || total <= end)) ||
+                (contentLength >= 0 && contentLength != rangeLength) ||
+                (dataSpec.length != C.LENGTH_UNSET.toLong() && rangeLength > dataSpec.length)) {
+                close()
+                throw IOException("Lite source Content-Range rejected")
+            }
+            remaining = when {
+                dataSpec.length != C.LENGTH_UNSET.toLong() -> minOf(dataSpec.length, rangeLength)
+                else -> rangeLength
+            }
+        } else if (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.position > 0) {
+            close()
+            throw IOException("Lite source ignored byte range")
+        } else {
+            remaining = when {
+                dataSpec.length != C.LENGTH_UNSET.toLong() && contentLength >= 0 ->
+                    minOf(dataSpec.length, contentLength)
+                dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
+                else -> contentLength
+            }
+        }
         input = body.byteStream()
         started = true
         transferStarted(dataSpec)
@@ -75,20 +113,26 @@ internal class LiteAudioMediaDataSource(private val guard: RemotePlaybackSourceG
 
     override fun getUri(): Uri? = response?.let { Uri.parse(guard.exactUri) }
     override fun close() {
+        // Cancel is the authoritative concurrent-close primitive in OkHttp. A response body
+        // may simultaneously be blocked in Okio's socket read; closing that body from the
+        // caller thread can race AsyncTimeout enter/exit bookkeeping. Cancellation already
+        // tears down the exchange, so explicit Response.close() is best-effort cleanup.
         activeCall?.cancel()
         activeCall = null
         input = null
-        response?.close()
+        runCatching { response?.close() }
         response = null
         if (started) { started = false; transferEnded() }
     }
 
     private companion object {
+        val RANGE_PATTERN = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+|\\*)")
         val CLIENT = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).cookieJar(CookieJar.NO_COOKIES).proxy(Proxy.NO_PROXY)
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-            .callTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            // A progressive response can remain active for the whole song; readTimeout bounds stalls.
+            .callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
             .build()
     }
 }

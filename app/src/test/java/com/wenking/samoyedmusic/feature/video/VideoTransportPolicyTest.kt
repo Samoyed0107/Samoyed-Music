@@ -133,4 +133,19 @@ class VideoTransportPolicyTest {
         val owner = File("src/main/java/com/wenking/samoyedmusic/feature/video/VideoPlaybackSessionOwner.kt").readText()
         assertTrue(owner.contains("setAllowCrossProtocolRedirects(false)"))
     }
+
+    @Test
+    fun debugNetworkSecurityAddsOnlyLoopbackAndExactShortPathAudioHost() {
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(File("src/debug/res/xml/network_security_config.xml"))
+        val domains = document.getElementsByTagName("domain")
+        val actual = (0 until domains.length).associate { index ->
+            val domain = domains.item(index) as Element
+            domain.textContent.trim() to domain.getAttribute("includeSubdomains")
+        }
+        assertEquals("false", actual["127.0.0.1"])
+        assertEquals("false", actual["fsandroid.kugou.com"])
+        assertFalse(actual.containsKey("kugou.com"))
+        assertFalse(actual.values.contains("true"))
+    }
 }

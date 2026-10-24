@@ -17,6 +17,7 @@ import androidx.media3.exoplayer.source.TimelineWithUpdatedMediaItem
 import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.exoplayer.upstream.Allocator
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import java.io.IOException
 import java.util.Collections
 import java.util.IdentityHashMap
@@ -389,10 +390,14 @@ private class DeferredChildMediaSource(
     }
 
     fun invalidate() {
+        val guard: RemotePlaybackSourceGuard?
         synchronized(stateLock) {
+            if (invalidated) return
             invalidated = true
+            guard = requestedSource?.guard
             requestedSource = null
         }
+        guard?.retire()
     }
 
     private fun attachOnPlaybackLooper(source: RemotePlayableSource) {
@@ -402,7 +407,7 @@ private class DeferredChildMediaSource(
         }
         val resolvedItem = originalMediaItem.buildUpon().setUri(source.uri).build()
         val guard = source.guard
-        if (guard != null && (!guard.isCurrent() || guard.exactUri != source.uri)) {
+        if (guard != null && (guard.exactUri != source.uri || !guard.activateForPlayback())) {
             sourceInfoError = IOException("Remote source authority expired before attachment")
             return
         }
@@ -414,7 +419,10 @@ private class DeferredChildMediaSource(
                 androidx.media3.common.C.TIME_UNSET
         }).createMediaSource(resolvedItem)
         synchronized(stateLock) {
-            if (invalidated) return
+            if (invalidated) {
+                guard?.retire()
+                return
+            }
             childSource = createdChild
         }
         prepareChildSource(Unit, createdChild)

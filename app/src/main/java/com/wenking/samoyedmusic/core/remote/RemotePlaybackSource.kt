@@ -98,6 +98,17 @@ data class RemotePlayableSource(
 interface RemotePlaybackSourceGuard {
     val exactUri: String
     fun isCurrent(): Boolean
+    /**
+     * Called exactly when a deferred source is about to become an active Media3 child.
+     * Guards with an admission deadline may promote that admitted source into an active
+     * playback lifetime here. Existing guards keep their historical currentness semantics.
+     */
+    fun activateForPlayback(): Boolean = isCurrent()
+    /**
+     * Permanently fences the authority when the owning media source/queue occurrence is
+     * invalidated. Implementations that do not retain extra authority need no action.
+     */
+    fun retire() = Unit
 }
 
 data class RemoteFavoriteWriteMetadata(

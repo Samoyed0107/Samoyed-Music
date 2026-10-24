@@ -4,6 +4,8 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeEvidence
@@ -15,6 +17,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.normalizedRenditionHash
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import java.net.URI
+import java.io.StringReader
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -415,6 +418,9 @@ internal sealed interface LiteChargedSourceParseResult {
 
 internal class LiteChargedSourceParser {
     fun parse(body: String): LiteChargedSourceParseResult = runCatching {
+        if (!hasUniqueProtectedRootFields(body, CHARGED_SOURCE_PROTECTED_FIELDS)) {
+            return LiteChargedSourceParseResult.InvalidResponse
+        }
         val root = JsonParser.parseString(body).asObjectOrNull()
             ?: return LiteChargedSourceParseResult.InvalidResponse
         val status = root.requiredStrictInt("status")
@@ -435,14 +441,17 @@ internal class LiteChargedSourceParser {
         if (urls.size > 8 || backupUrls.size > 8 || urls.size + backupUrls.size > 12) {
             return LiteChargedSourceParseResult.InvalidResponse
         }
-        val returnedHash = root.stringOrNull("hash")?.let {
+        val returnedHash = (if (root.has("hash")) root.optionalStrictString("hash") else null)?.let {
             if (it.matches(Regex("[0-9a-fA-F]{32}"))) it.lowercase() else return LiteChargedSourceParseResult.InvalidResponse
         }
-        val standardHash = root.stringOrNull("std_hash")?.let {
+        val standardHash = (if (root.has("std_hash")) root.optionalStrictString("std_hash") else null)?.let {
             if (it.matches(Regex("[0-9a-fA-F]{32}"))) it.lowercase() else return LiteChargedSourceParseResult.InvalidResponse
         }
         val failProcess = root.arrayOrNull("fail_process")?.mapStringsStrict()
             ?: if (root.has("fail_process")) return LiteChargedSourceParseResult.InvalidResponse else emptyList()
+        if (root.has("hash_offset") && root.get("hash_offset")?.isJsonObject != true) {
+            return LiteChargedSourceParseResult.InvalidResponse
+        }
         LiteChargedSourceParseResult.Success(
             LiteChargedSourceEvidence(
                 status = status,
@@ -462,6 +471,38 @@ internal class LiteChargedSourceParser {
             ),
         )
     }.getOrElse { LiteChargedSourceParseResult.InvalidResponse }
+}
+
+private val CHARGED_SOURCE_PROTECTED_FIELDS = setOf(
+    "status",
+    "errcode",
+    "error_code",
+    "url",
+    "backupUrl",
+    "backup_url",
+    "hash",
+    "std_hash",
+    "extName",
+    "hash_offset",
+    "fail_process",
+)
+
+private fun hasUniqueProtectedRootFields(body: String, protected: Set<String>): Boolean = try {
+    JsonReader(StringReader(body)).use { reader ->
+        reader.isLenient = false
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) return false
+        val seen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val name = reader.nextName()
+            if (name in protected && !seen.add(name)) return false
+            reader.skipValue()
+        }
+        reader.endObject()
+        reader.peek() == JsonToken.END_DOCUMENT
+    }
+} catch (_: Exception) {
+    false
 }
 
 internal enum class LiteVipChargedMediaUriAdmission {
@@ -494,7 +535,18 @@ internal fun String.liteVipChargedMediaUriAdmission(): LiteVipChargedMediaUriAdm
 }
 
 internal fun String.isSafeLiteVipChargedMediaUri(): Boolean =
-    liteVipChargedMediaUriAdmission() == LiteVipChargedMediaUriAdmission.SAFE
+    startsWith("https://", ignoreCase = true) &&
+        liteVipChargedMediaUriAdmission() == LiteVipChargedMediaUriAdmission.SAFE
+
+internal fun String.liteVipShortPathMediaUriAdmission(): LiteVipChargedMediaUriAdmission {
+    val admission = liteVipChargedMediaUriAdmission()
+    if (admission != LiteVipChargedMediaUriAdmission.SAFE) return admission
+    val uri = runCatching { URI(this) }.getOrElse { return LiteVipChargedMediaUriAdmission.FORMAT }
+    if (uri.scheme.equals("http", ignoreCase = true) &&
+        uri.host?.lowercase() !in setOf("fsandroid.kugou.com")
+    ) return LiteVipChargedMediaUriAdmission.HOST
+    return LiteVipChargedMediaUriAdmission.SAFE
+}
 
 private fun JsonElement?.asObjectOrNull(): JsonObject? =
     this?.takeIf(JsonElement::isJsonObject)?.asJsonObject

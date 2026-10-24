@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 import android.content.Context
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
 import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.KugouBackend
@@ -36,6 +38,7 @@ import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
 import java.io.File
+import java.io.StringReader
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
@@ -110,6 +113,12 @@ internal class KugouLiteVipShortPathResolver(
         val entitlementResponse = executeCurrent(context, liteVipEntitlementRequest())
             ?: return fail(LiteVipSourceFailure.StaleSession)
         responseFailure(entitlementResponse)?.let { return fail(it) }
+        // The shared entitlement parser predates the short-path experiment and only owns
+        // error_code. For this path, reject any conflicting/malformed root business code
+        // before delegating so an explicit Provider failure cannot be masked by error_code=0.
+        if (parseShortGrantData(entitlementResponse.body) == null) {
+            return fail(LiteVipSourceFailure.InvalidProviderResponse)
+        }
         val entitlement = when (
             val parsed = entitlementParser.parse(
                 entitlementResponse.body,
@@ -280,11 +289,11 @@ internal class KugouLiteVipShortPathResolver(
             return fail(LiteVipSourceFailure.SourceUnavailable)
         }
         val admitted = candidates
-            .map { it to it.liteVipChargedMediaUriAdmission() }
+            .map { it to it.liteVipShortPathMediaUriAdmission() }
             .firstOrNull { it.second == LiteVipChargedMediaUriAdmission.SAFE }
         val uri = admitted?.first
         if (uri == null) {
-            val detail = when (candidates.first().liteVipChargedMediaUriAdmission()) {
+            val detail = when (candidates.first().liteVipShortPathMediaUriAdmission()) {
                 LiteVipChargedMediaUriAdmission.SAFE -> "URI_FORMAT"
                 LiteVipChargedMediaUriAdmission.FORMAT -> "URI_FORMAT"
                 LiteVipChargedMediaUriAdmission.SCHEME -> "URI_SCHEME"
@@ -373,6 +382,7 @@ private data class ShortSongGrant(val auth: String, val openTime: String)
 
 private fun parseUserAuthorization(body: String, expectedUserId: String): String? {
     val data = parseShortGrantData(body) ?: return null
+    if (!data.validShortDataFields("userid", "module_id", "auth")) return null
     data.shortText("userid")?.let { if (it != expectedUserId.trim()) return null }
     data.shortText("module_id")?.let { if (it != KugouLiteVipShortPathResolver.SHORT_MODULE_ID.toString()) return null }
     return data.shortText("auth")
@@ -385,6 +395,7 @@ private fun parseSongGrant(
     expectedHash: String,
 ): ShortSongGrant? {
     val data = parseShortGrantData(body) ?: return null
+    if (!data.validShortDataFields("userid", "module_id", "album_audio_id", "hash", "auth", "open_time")) return null
     data.shortText("userid")?.let { if (it != expectedUserId.trim()) return null }
     data.shortText("module_id")?.let { if (it != KugouLiteVipShortPathResolver.SHORT_MODULE_ID.toString()) return null }
     data.shortText("album_audio_id")?.let { if (it != expectedAlbumAudioId) return null }
@@ -395,15 +406,74 @@ private fun parseSongGrant(
 }
 
 private fun parseShortGrantData(body: String): JsonObject? = runCatching {
+    if (!hasUniqueProtectedShortFields(body)) return null
     val root = JsonParser.parseString(body).takeIf { it.isJsonObject }?.asJsonObject ?: return null
     if (root.shortText("status") != "1") return null
-    val error = root.shortText("error_code") ?: root.shortText("errcode") ?: "0"
-    if (error != "0") return null
+    if (!root.validShortRootFields("status", "error_code", "errcode")) return null
+    for (name in listOf("error_code", "errcode")) {
+        if (root.has(name) && root.shortText(name) != "0") return null
+    }
     root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
 }.getOrNull()
 
+private fun JsonObject.validShortRootFields(vararg names: String): Boolean = names.all { name ->
+    if (!has(name)) true else get(name)?.let { element ->
+        element.isJsonPrimitive && element.asJsonPrimitive.let { it.isString || it.isNumber } &&
+            element.asString.trim().matches(Regex("-?[0-9]+"))
+    } == true
+}
+
+private fun JsonObject.validShortDataFields(vararg names: String): Boolean = names.all { name ->
+    if (!has(name)) true else get(name)?.let { element ->
+        if (!element.isJsonPrimitive) return@let false
+        val primitive = element.asJsonPrimitive
+        val raw = runCatching { primitive.asString.trim() }.getOrNull().orEmpty()
+        when (name) {
+            "auth", "hash" -> primitive.isString && raw.isNotEmpty()
+            "userid", "module_id", "album_audio_id", "open_time" ->
+                (primitive.isString || primitive.isNumber) && raw.matches(Regex("[0-9]+"))
+            else -> false
+        }
+    } == true
+}
+
+private val SHORT_ROOT_PROTECTED_FIELDS = setOf("status", "error_code", "errcode", "data")
+private val SHORT_DATA_PROTECTED_FIELDS =
+    setOf("userid", "module_id", "album_audio_id", "hash", "auth", "open_time")
+
+private fun hasUniqueProtectedShortFields(body: String): Boolean = try {
+    JsonReader(StringReader(body)).use { reader ->
+        reader.isLenient = false
+        if (reader.peek() != JsonToken.BEGIN_OBJECT) return false
+        val rootSeen = mutableSetOf<String>()
+        reader.beginObject()
+        while (reader.hasNext()) {
+            val name = reader.nextName()
+            if (name in SHORT_ROOT_PROTECTED_FIELDS && !rootSeen.add(name)) return false
+            if (name == "data" && reader.peek() == JsonToken.BEGIN_OBJECT) {
+                val dataSeen = mutableSetOf<String>()
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    val dataName = reader.nextName()
+                    if (dataName in SHORT_DATA_PROTECTED_FIELDS && !dataSeen.add(dataName)) return false
+                    reader.skipValue()
+                }
+                reader.endObject()
+            } else {
+                reader.skipValue()
+            }
+        }
+        reader.endObject()
+        reader.peek() == JsonToken.END_DOCUMENT
+    }
+} catch (_: Exception) {
+    false
+}
+
 private fun JsonObject.shortText(name: String): String? = runCatching {
-    get(name)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf(String::isNotEmpty)
+    get(name)?.takeIf {
+        it.isJsonPrimitive && it.asJsonPrimitive.let { primitive -> primitive.isString || primitive.isNumber }
+    }?.asString?.trim()?.takeIf(String::isNotEmpty)
 }.getOrNull()
 
 private class ShortPathSourceGuard(
@@ -414,11 +484,30 @@ private class ShortPathSourceGuard(
     private val current: (AuthenticatedRequestContext) -> Boolean,
 ) : RemotePlaybackSourceGuard {
     private val retired = AtomicBoolean(false)
+    private val activePlayback = AtomicBoolean(false)
 
     override fun isCurrent(): Boolean {
         if (retired.get()) return false
-        if (elapsedMs() >= expiresAtElapsedMs || !current(context)) retired.set(true)
+        if (!current(context)) retired.set(true)
+        if (!activePlayback.get() && elapsedMs() >= expiresAtElapsedMs) retired.set(true)
         return !retired.get()
+    }
+
+    override fun activateForPlayback(): Boolean {
+        if (retired.get() || elapsedMs() >= expiresAtElapsedMs || !current(context)) {
+            retired.set(true)
+            return false
+        }
+        activePlayback.set(true)
+        if (!current(context)) {
+            retired.set(true)
+            return false
+        }
+        return true
+    }
+
+    override fun retire() {
+        retired.set(true)
     }
 }
 

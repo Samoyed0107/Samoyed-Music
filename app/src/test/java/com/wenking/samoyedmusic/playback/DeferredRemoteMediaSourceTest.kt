@@ -19,6 +19,7 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
@@ -51,6 +52,43 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class DeferredRemoteMediaSourceTest {
+    @Test
+    fun `guarded deferred attachment activates authority and release retires it`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val delegate = RecordingFactory()
+        val entry = remoteEntry("guard-lifecycle")
+        val source = deferredSource(entry.occurrenceId.value, delegate, registry)
+        val caller = RecordingCaller()
+        var active = true
+        var activations = 0
+        var retirements = 0
+        val uri = "https://fsandroid.kugou.com/guarded.mp3"
+        val guard = object : RemotePlaybackSourceGuard {
+            override val exactUri: String = uri
+            override fun isCurrent(): Boolean = active
+            override fun activateForPlayback(): Boolean {
+                activations += 1
+                return active
+            }
+            override fun retire() {
+                retirements += 1
+                active = false
+            }
+        }
+        val playable = RemotePlayableSource(uri, AudioQuality.Standard, guard = guard)
+        registry.reconcile(listOf(entry))
+        source.prepareSource(caller, null, PlayerId.UNSET)
+
+        assertTrue(registry.materialize(entry.occurrenceId, playable))
+        idleActiveLoopers()
+        assertEquals(1, activations)
+        assertTrue(guard.isCurrent())
+
+        source.releaseSource(caller)
+        assertEquals(1, retirements)
+        assertFalse(guard.isCurrent())
+    }
+
     @Test
     fun `prepare before occurrence activation promotes pending source and materializes after reconcile`() {
         val registry = DeferredRemoteMediaSourceRegistry()

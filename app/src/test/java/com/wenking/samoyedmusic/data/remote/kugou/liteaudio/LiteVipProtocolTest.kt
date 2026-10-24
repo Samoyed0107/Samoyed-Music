@@ -257,7 +257,7 @@ class LiteVipProtocolTest {
         )
     }
 
-    @Test fun chargedMediaUriPolicyIsHttpsKugouAndAudioContainerOnly() {
+    @Test fun chargedMediaUriPoliciesSeparateLegacyV2FromShortPathHttp() {
         assertEquals(
             LiteVipChargedMediaUriAdmission.SAFE,
             "https://fsandroid.kugou.com/a.mp3".liteVipChargedMediaUriAdmission(),
@@ -266,6 +266,15 @@ class LiteVipProtocolTest {
         assertEquals(
             LiteVipChargedMediaUriAdmission.SAFE,
             "http://fsandroid.kugou.com/a.flac".liteVipChargedMediaUriAdmission(),
+        )
+        assertFalse("http://fsandroid.kugou.com/a.flac".isSafeLiteVipChargedMediaUri())
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.SAFE,
+            "http://fsandroid.kugou.com/a.mp3".liteVipShortPathMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.HOST,
+            "http://login-user.kugou.com/a.mp3".liteVipShortPathMediaUriAdmission(),
         )
         assertEquals(
             LiteVipChargedMediaUriAdmission.SAFE,
@@ -286,6 +295,27 @@ class LiteVipProtocolTest {
         assertEquals(
             LiteVipChargedMediaUriAdmission.EXTENSION,
             "https://fsandroid.kugou.com/a.exe".liteVipChargedMediaUriAdmission(),
+        )
+    }
+
+    @Test fun chargedParserRejectsMalformedProtectedSourceFields() {
+        assertEquals(
+            LiteChargedSourceParseResult.InvalidResponse,
+            LiteChargedSourceParser().parse(
+                """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":{}}""",
+            ),
+        )
+        assertEquals(
+            LiteChargedSourceParseResult.InvalidResponse,
+            LiteChargedSourceParser().parse(
+                """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash_offset":"preview"}""",
+            ),
+        )
+        assertEquals(
+            LiteChargedSourceParseResult.InvalidResponse,
+            LiteChargedSourceParser().parse(
+                """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$STD","hash":"$HI"}""",
+            ),
         )
     }
 

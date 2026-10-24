@@ -1,0 +1,272 @@
+package com.wenking.samoyedmusic.playback
+
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [33])
+@UnstableApi
+class LiteAudioMediaDataSourceRepairTest {
+    @Test
+    fun healthyProgressiveStreamSurvivesTwentySecondBoundary() {
+        TestServer { socket, _, _ ->
+            val output = socket.getOutputStream()
+            output.write(
+                "HTTP/1.1 200 OK\r\nContent-Length: 21\r\nConnection: close\r\n\r\n"
+                    .toByteArray(StandardCharsets.US_ASCII),
+            )
+            output.flush()
+            repeat(21) {
+                output.write('x'.code)
+                output.flush()
+                Thread.sleep(1_000)
+            }
+        }.use { server ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+            val started = System.nanoTime()
+            assertEquals(21L, source.open(spec(server.uri)))
+            val buffer = ByteArray(1)
+            var count = 0
+            while (count < 21) {
+                val read = source.read(buffer, 0, 1)
+                if (read == C.RESULT_END_OF_INPUT) break
+                count += read
+            }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            assertEquals(21, count)
+            assertTrue("stream must cross former 20s callTimeout", elapsedMs >= 20_000)
+            assertEquals(C.RESULT_END_OF_INPUT, source.read(buffer, 0, 1))
+            source.close()
+        }
+    }
+
+    @Test
+    fun idleReadStillTimesOutAndCloseCancelsBlockedRead() {
+        TestServer { socket, _, _ ->
+            val output = socket.getOutputStream()
+            output.write(
+                "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n"
+                    .toByteArray(StandardCharsets.US_ASCII),
+            )
+            output.flush()
+            Thread.sleep(30_000)
+        }.use { server ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+            source.open(spec(server.uri))
+            val failure = runCatching { source.read(ByteArray(1), 0, 1) }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            source.close()
+        }
+
+        val handlerStarted = CountDownLatch(1)
+        TestServer { socket, _, _ ->
+            val output = socket.getOutputStream()
+            output.write(
+                "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\n"
+                    .toByteArray(StandardCharsets.US_ASCII),
+            )
+            output.flush()
+            handlerStarted.countDown()
+            Thread.sleep(30_000)
+        }.use { server ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+            source.open(spec(server.uri))
+            assertTrue(handlerStarted.await(2, TimeUnit.SECONDS))
+            val readFailure = AtomicReference<Throwable?>()
+            val done = CountDownLatch(1)
+            thread(isDaemon = true) {
+                try {
+                    source.read(ByteArray(1), 0, 1)
+                } catch (t: Throwable) {
+                    readFailure.set(t)
+                } finally {
+                    done.countDown()
+                }
+            }
+            Thread.sleep(200)
+            source.close()
+            assertTrue("close must cancel a blocked read", done.await(2, TimeUnit.SECONDS))
+            assertTrue(readFailure.get() is IOException)
+        }
+    }
+
+    @Test
+    fun rangeAdmissionRejectsMissingWrongAndIgnoredRanges() {
+        val cases = listOf(
+            ResponseCase(206, "", "efgh"),
+            ResponseCase(206, "Content-Range: bytes 0-3/8\r\n", "abcd"),
+            ResponseCase(206, "Content-Range: bytes 4-7/7\r\n", "efgh"),
+            ResponseCase(200, "", "abcdefgh"),
+        )
+        cases.forEach { response ->
+            TestServer { socket, _, _ -> reply(socket, response.status, response.extra, response.body) }.use { server ->
+                val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+                val failure = runCatching { source.open(spec(server.uri, position = 4)) }.exceptionOrNull()
+                assertTrue("case=$response", failure is IOException)
+                source.close()
+            }
+        }
+    }
+
+    @Test
+    fun validRangeReopenEofAndLengthStayAligned() {
+        TestServer { socket, _, headers ->
+            if (headers["range"] == "bytes=4-") {
+                reply(socket, 206, "Content-Range: bytes 4-7/8\r\n", "efgh")
+            } else {
+                reply(socket, 200, "", "abcdefgh")
+            }
+        }.use { server ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+            assertEquals(8L, source.open(spec(server.uri)))
+            val all = ByteArray(8)
+            assertEquals(8, source.read(all, 0, all.size))
+            assertEquals(C.RESULT_END_OF_INPUT, source.read(all, 0, all.size))
+            source.close()
+
+            assertEquals(4L, source.open(spec(server.uri, position = 4)))
+            val tail = ByteArray(8)
+            assertEquals(4, source.read(tail, 0, tail.size))
+            assertEquals("efgh", String(tail, 0, 4, StandardCharsets.US_ASCII))
+            assertEquals(C.RESULT_END_OF_INPUT, source.read(tail, 0, tail.size))
+            source.close()
+        }
+    }
+
+    @Test
+    fun exactUriAndCallerCredentialsFailBeforeDispatch() {
+        TestServer { socket, _, _ -> reply(socket, 200, "", "abcd") }.use { server ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri))
+            val headerFailure = runCatching {
+                source.open(
+                    DataSpec.Builder()
+                        .setUri(Uri.parse(server.uri))
+                        .setHttpRequestHeaders(mapOf("Authorization" to "forbidden"))
+                        .build(),
+                )
+            }.exceptionOrNull()
+            assertTrue(headerFailure is IOException)
+
+            val uriFailure = runCatching {
+                source.open(spec(server.uri + "?different=1"))
+            }.exceptionOrNull()
+            assertTrue(uriFailure is IOException)
+            assertEquals(0, server.hits)
+            source.close()
+        }
+    }
+
+    @Test
+    fun sessionRevocationStopsSubsequentRead() {
+        val current = AtomicBoolean(true)
+        TestServer { socket, _, _ -> reply(socket, 200, "", "abcdefgh") }.use { server ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri, current))
+            source.open(spec(server.uri))
+            assertEquals(1, source.read(ByteArray(1), 0, 1))
+            current.set(false)
+            val failure = runCatching { source.read(ByteArray(1), 0, 1) }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertFalse(source.getUri() != null)
+            source.close()
+        }
+    }
+
+    private fun spec(uri: String, position: Long = 0L, length: Long = C.LENGTH_UNSET.toLong()): DataSpec =
+        DataSpec.Builder()
+            .setUri(Uri.parse(uri))
+            .setPosition(position)
+            .setLength(length)
+            .build()
+
+    private class CurrentGuard(
+        override val exactUri: String,
+        private val current: AtomicBoolean = AtomicBoolean(true),
+    ) : RemotePlaybackSourceGuard {
+        override fun isCurrent(): Boolean = current.get()
+    }
+
+    private data class ResponseCase(val status: Int, val extra: String, val body: String)
+
+    private class TestServer(
+        private val handler: (Socket, String, Map<String, String>) -> Unit,
+    ) : AutoCloseable {
+        private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
+        private val closed = AtomicBoolean(false)
+        @Volatile var hits: Int = 0
+            private set
+        val uri: String = "http://127.0.0.1:${socket.localPort}/synthetic.mp3"
+        private val worker = thread(isDaemon = true, name = "lite-audio-repair-server") {
+            while (!closed.get()) {
+                try {
+                    socket.accept().use { client ->
+                        hits += 1
+                        val reader = BufferedReader(InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII))
+                        val first = reader.readLine().orEmpty()
+                        val headers = linkedMapOf<String, String>()
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            val colon = line.indexOf(':')
+                            if (colon > 0) {
+                                headers[line.substring(0, colon).lowercase(Locale.ROOT)] =
+                                    line.substring(colon + 1).trim()
+                            }
+                        }
+                        handler(client, first, headers)
+                    }
+                } catch (e: Exception) {
+                    if (!closed.get() && e !is SocketException) {
+                        throw e
+                    }
+                }
+            }
+        }
+
+        override fun close() {
+            closed.set(true)
+            runCatching { socket.close() }
+            worker.interrupt()
+            worker.join(1_000)
+        }
+    }
+
+    private fun reply(socket: Socket, status: Int, extra: String, body: String) {
+        val bytes = body.toByteArray(StandardCharsets.US_ASCII)
+        val output = socket.getOutputStream()
+        output.write(
+            ("HTTP/1.1 $status Synthetic\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Connection: close\r\n" +
+                extra +
+                "\r\n").toByteArray(StandardCharsets.US_ASCII),
+        )
+        output.write(bytes)
+        output.flush()
+    }
+}

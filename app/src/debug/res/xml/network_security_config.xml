@@ -8,7 +8,8 @@
     </domain-config>
 
     <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">kugou.com</domain>
+        <!-- Debug-only Lite VIP Standard short-path audio CDN. -->
+        <domain includeSubdomains="false">fsandroid.kugou.com</domain>
         <domain includeSubdomains="false">kmr.service.kugou.com</domain>
         <domain includeSubdomains="false">trackermv.kugou.com</domain>
         <domain includeSubdomains="false">fsmvandroid.kugou.com</domain>
