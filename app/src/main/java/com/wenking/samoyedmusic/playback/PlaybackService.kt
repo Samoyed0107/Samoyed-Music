@@ -274,6 +274,13 @@ class PlaybackService : MediaSessionService() {
                         } else {
                             null
                         },
+                        sessionGeneration = {
+                            when (val availability = requireNotNull(playbackAuthRuntimes).lite.mediaAuthAvailability()) {
+                                is com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability.Available ->
+                                    availability.context.sessionGeneration
+                                else -> null
+                            }
+                        },
                     )
                 } else {
                     KugouLitePlaybackSourceRepository.offline(this)

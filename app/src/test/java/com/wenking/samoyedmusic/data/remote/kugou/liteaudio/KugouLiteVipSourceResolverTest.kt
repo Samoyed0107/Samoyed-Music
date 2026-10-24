@@ -12,6 +12,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteVipSourceResolverTest {
+    @Test fun chargedUrlPresentMalformedCollectionsAreRejectedButAbsentAndEmptyRemainValid() {
+        val parser = LiteChargedSourceParser()
+        for (field in listOf("url", "backupUrl", "backup_url")) {
+            for (invalid in listOf("{}", "123", "null", "[[]]", "[123]")) {
+                val response = """{"status":3,"$field":$invalid}"""
+                assertEquals("$field=$invalid", LiteChargedSourceParseResult.InvalidResponse, parser.parse(response))
+            }
+            assertTrue(parser.parse("""{"status":3,"$field":[]}""") is LiteChargedSourceParseResult.Success)
+            assertTrue(parser.parse("""{"status":3,"$field":["https://example.org/a.mp3"]}""") is LiteChargedSourceParseResult.Success)
+        }
+        assertTrue(parser.parse("""{"status":3}""") is LiteChargedSourceParseResult.Success)
+    }
     @Test fun providerNativeHiResResolvesUnderOneAuthorityAndLeaseRetires() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequest>()
         var elapsed = 100L
@@ -38,6 +50,34 @@ class KugouLiteVipSourceResolverTest {
         assertTrue(guard.isCurrent())
         elapsed += KugouLiteVipSourceResolver.SOURCE_LEASE_MS
         assertFalse(guard.isCurrent())
+    }
+
+    @Test fun activatedHighSourceOutlivesAdmissionDeadlineButRetirementIsPermanent() = runBlocking {
+        var elapsed = 100L
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilege(HI, true, "auth"))
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source(HI, "flac"))
+                else -> error("Unexpected")
+            }
+        }
+        val resolver = KugouLiteVipSourceResolver(session.runtime, { elapsed })
+        val active = (resolver.resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
+            as LiteVipSourceResult.Success).source.playable.guard!!
+        elapsed += 599_999L
+        assertTrue(active.activateForPlayback())
+        elapsed += 30L * 60_000L
+        assertTrue(active.isCurrent())
+        active.retire()
+        assertFalse(active.isCurrent())
+        assertFalse(active.activateForPlayback())
+
+        val late = (resolver.resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
+            as LiteVipSourceResult.Success).source.playable.guard!!
+        elapsed += 600_001L
+        assertFalse(late.activateForPlayback())
+        assertFalse(late.isCurrent())
     }
 
 
@@ -335,6 +375,35 @@ class KugouLiteVipSourceResolverTest {
         val unknownProviderFailure = resolve(false, """{"status":1,"errcode":39901,"error_code":0,"url":[]}""")
         assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.ProviderFailure(39901)), unknownProviderFailure.first)
         assertEquals(listOf(HI), unknownProviderFailure.second)
+    }
+
+    @Test fun denialWithContradictoryPresentFieldsOrRestrictedGrantMustNotFallback() = runBlocking {
+        val blocked = listOf(
+            """{"status":3,"url":[],"hash":"$OTHER"}""",
+            """{"status":2,"url":[],"extName":"mp3"}""",
+            """{"status":3,"url":[],"fail_process":["purchase"]}""",
+            """{"status":1,"url":["https://example.org/full.flac"],"hash":"$HI","extName":"flac","hash_offset":{"start":10}}""",
+            """{"status":1,"url":["https://example.org/full.flac"],"hash":"$HI","extName":"flac","fail_process":["extra_auth"]}""",
+        )
+        for (body in blocked) {
+            var chargedCalls = 0
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        chargedCalls++
+                        assertEquals(HI, request.query["hash"])
+                        AuthenticatedResponse(200, body)
+                    }
+                    else -> error("Unexpected")
+                }
+            }
+            val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
+            assertTrue("$body returned $result", result is LiteVipSourceResult.Failure)
+            assertEquals("No SQ/HQ fallback for $body", 1, chargedCalls)
+        }
     }
 
     @Test fun sessionGenerationChangeAtDeniedTierStopsBeforeLowerRetry() = runBlocking {

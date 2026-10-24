@@ -19,6 +19,61 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteUnifiedPlaybackSourceRepositoryTest {
+    @Test fun finalShortAuthRateAndNetworkErrorsAreNotMaskedByHighSourceMissing() = runBlocking {
+        val terminal = listOf(
+            LiteVipSourceFailure.ReAuthRequired("expired"),
+            LiteVipSourceFailure.RateLimited,
+            LiteVipSourceFailure.Network,
+            LiteVipSourceFailure.Timeout,
+        )
+        for (failure in terminal) {
+            val repository = KugouLiteUnifiedPlaybackSourceRepository(
+                freeStandard = RemotePlaybackSourceRepository {
+                    RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+                },
+                vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+                shortVip = { LiteVipSourceResult.Failure(failure) },
+            )
+            assertEquals(
+                RemotePlaybackSourceResult.Failure(failure.toRemoteFailure()),
+                repository.resolve(request(AudioQuality.HiRes)),
+            )
+        }
+    }
+    @Test fun accountSwitchDuringFreeFallbackCannotCrossIntoShortOrPublishSource() = runBlocking {
+        var generation = "A"
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                generation = "B"
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+            shortVip = { shortCalls++; vipSuccess(AudioQuality.Standard) },
+            sessionGeneration = { generation },
+        )
+        assertEquals(
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+            repository.resolve(request(AudioQuality.HiRes)),
+        )
+        assertEquals(0, shortCalls)
+    }
+
+    @Test fun accountSwitchDuringShortFallbackCannotPublishNewAccountSource() = runBlocking {
+        var generation = "A"
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+            shortVip = { generation = "B"; vipSuccess(AudioQuality.Standard) },
+            sessionGeneration = { generation },
+        )
+        assertEquals(
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+            repository.resolve(request(AudioQuality.HiRes)),
+        )
+    }
     private val lite = KugouRemoteBinding(
         KugouBackendProvenance.Known(KugouBackend.LITE),
         KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, "222"),

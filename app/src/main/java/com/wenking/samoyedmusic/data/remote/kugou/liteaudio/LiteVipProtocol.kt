@@ -463,11 +463,18 @@ internal class LiteChargedSourceParser {
         val status = root.requiredStrictInt("status")
         val errcode = root.optionalStrictInt("errcode")
         val errorCode = root.optionalStrictInt("error_code")
-        val urls = when (val array = root.arrayOrNull("url")) {
-            null -> emptyList()
-            else -> array.mapStringsStrict() ?: return LiteChargedSourceParseResult.InvalidResponse
+        val urls = when {
+            !root.has("url") -> emptyList()
+            else -> (root.arrayOrNull("url") ?: return LiteChargedSourceParseResult.InvalidResponse)
+                .mapStringsStrict() ?: return LiteChargedSourceParseResult.InvalidResponse
         }
         val backupUrls = buildList {
+            if (root.has("backupUrl") && root.arrayOrNull("backupUrl") == null) {
+                return LiteChargedSourceParseResult.InvalidResponse
+            }
+            if (root.has("backup_url") && root.arrayOrNull("backup_url") == null) {
+                return LiteChargedSourceParseResult.InvalidResponse
+            }
             root.arrayOrNull("backupUrl")?.let { array ->
                 addAll(array.mapStringsStrict() ?: return LiteChargedSourceParseResult.InvalidResponse)
             }

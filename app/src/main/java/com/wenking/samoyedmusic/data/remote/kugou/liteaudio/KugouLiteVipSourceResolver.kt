@@ -490,6 +490,18 @@ internal class KugouLiteVipSourceResolver(
             }
             if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
 
+            // Denial responses may omit success-only fields, but any fields that are
+            // present must still agree with the selected protected resource.
+            if (sourceEvidence.returnedHash != null && sourceEvidence.returnedHash != candidate.hash ||
+                sourceEvidence.standardHash != null && sourceEvidence.standardHash != baseHash ||
+                sourceEvidence.extName != null && !sourceContainerMatches(candidate.quality, sourceEvidence.extName)
+            ) return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            // Trial fragments and unimplemented additional purchase/auth flows are not
+            // full-song source grants, even if a response also contains playable URLs.
+            if (sourceEvidence.failProcess.isNotEmpty() || sourceEvidence.hasHashOffset) {
+                return failure(LiteVipSourceFailure.MissingContentAuthorization)
+            }
+
             val businessCodes = listOfNotNull(sourceEvidence.errcode, sourceEvidence.errorCode)
                 .filter { it != 0 }
             val terminalCode = businessCodes.firstOrNull { it != QUALITY_SPECIFIC_DENIAL_CODE }
@@ -625,11 +637,30 @@ private class CurrentLiteVipSourceGuard(
     private val current: (AuthenticatedRequestContext) -> Boolean,
 ) : RemotePlaybackSourceGuard {
     private val retired = AtomicBoolean(false)
+    private val activePlayback = AtomicBoolean(false)
 
     override fun isCurrent(): Boolean {
         if (retired.get()) return false
-        if (elapsedMs() >= expiresAtElapsedMs || !current(context)) retired.set(true)
+        if (!current(context)) retired.set(true)
+        if (!activePlayback.get() && elapsedMs() >= expiresAtElapsedMs) retired.set(true)
         return !retired.get()
+    }
+
+    override fun activateForPlayback(): Boolean {
+        if (retired.get() || elapsedMs() >= expiresAtElapsedMs || !current(context)) {
+            retired.set(true)
+            return false
+        }
+        activePlayback.set(true)
+        if (!current(context)) {
+            retired.set(true)
+            return false
+        }
+        return true
+    }
+
+    override fun retire() {
+        retired.set(true)
     }
 }
 
