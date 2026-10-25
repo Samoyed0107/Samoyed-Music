@@ -353,6 +353,7 @@ data class PlayerUiState(
     val hasPrevious: Boolean,
     val hasNext: Boolean,
     val qualityInfo: PlaybackQualityInfo?,
+    val hasCurrentResolvedRemoteSourceAuthority: Boolean = false,
     val currentFavoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
     private val queueProjection: List<Song> = queueEntries.mapNotNull(PlaybackQueueEntry::song),
 ) {

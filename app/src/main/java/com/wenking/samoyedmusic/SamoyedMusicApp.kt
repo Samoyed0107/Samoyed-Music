@@ -664,12 +664,35 @@ fun SamoyedMusicApp(
         val content = accountLibraryContent ?: return AccountFavoriteWriteAction.Unavailable
         val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id)
             ?: return AccountFavoriteWriteAction.Unavailable
+        val currentPlaybackSong = playerState.currentSong
+        val currentPlaybackCanonicalSong = currentPlaybackSong
+            ?.let { RemoteCatalogRef.parseCanonicalId(it.id) }
+        val currentResolvedPlaybackSong = currentPlaybackSong?.takeIf {
+            currentPlaybackCanonicalSong == canonicalSong &&
+                playerState.hasCurrentResolvedRemoteSourceAuthority
+        }
+        val commonArgs = {
+            accountFavoriteWriteAction(
+                authenticated = authenticatedRequestContext != null,
+                writePending = accountWritePending,
+                favoritesMembership = accountFavoritesMembership,
+                canonicalSong = canonicalSong,
+                writeSongEvidence = accountWriteSongEvidence(content, song.id),
+            )
+        }
+        if (currentResolvedPlaybackSong == null) {
+            return commonArgs()
+        }
         return accountFavoriteWriteAction(
             authenticated = authenticatedRequestContext != null,
             writePending = accountWritePending,
             favoritesMembership = accountFavoritesMembership,
             canonicalSong = canonicalSong,
             writeSongEvidence = accountWriteSongEvidence(content, song.id),
+            currentPlaybackWriteSongEvidence = accountResolvedPlaybackWriteSongEvidence(
+                song = currentResolvedPlaybackSong,
+                metadata = playerState.currentFavoriteWriteMetadata,
+            ),
         )
     }
     fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {
@@ -782,22 +805,34 @@ fun SamoyedMusicApp(
         val currentFavoritesMembership = currentContent.favorites?.let { favorites ->
             currentContent.membership(favorites.routeRef.providerListId)
         }
-        val currentPlaybackWriteSongEvidence = playerState.currentSong
-            ?.takeIf { currentSong -> currentSong.id == song.id }
-            ?.let { currentSong ->
-                accountResolvedPlaybackWriteSongEvidence(
-                    song = currentSong,
+        val currentPlaybackSong = playerState.currentSong
+        val currentPlaybackCanonicalSong = currentPlaybackSong
+            ?.let { RemoteCatalogRef.parseCanonicalId(it.id) }
+        val currentResolvedPlaybackSong = currentPlaybackSong?.takeIf {
+            currentPlaybackCanonicalSong == canonicalSong &&
+                playerState.hasCurrentResolvedRemoteSourceAuthority
+        }
+        val action = if (currentResolvedPlaybackSong != null) {
+            accountFavoriteWriteAction(
+                authenticated = true,
+                writePending = false,
+                favoritesMembership = currentFavoritesMembership,
+                canonicalSong = canonicalSong,
+                writeSongEvidence = accountWriteSongEvidence(currentContent, song.id),
+                currentPlaybackWriteSongEvidence = accountResolvedPlaybackWriteSongEvidence(
+                    song = currentResolvedPlaybackSong,
                     metadata = playerState.currentFavoriteWriteMetadata,
-                )
-            }
-        val action = accountFavoriteWriteAction(
-            authenticated = true,
-            writePending = false,
-            favoritesMembership = currentFavoritesMembership,
-            canonicalSong = canonicalSong,
-            writeSongEvidence = accountWriteSongEvidence(currentContent, song.id),
-            currentPlaybackWriteSongEvidence = currentPlaybackWriteSongEvidence,
-        )
+                ),
+            )
+        } else {
+            accountFavoriteWriteAction(
+                authenticated = true,
+                writePending = false,
+                favoritesMembership = currentFavoritesMembership,
+                canonicalSong = canonicalSong,
+                writeSongEvidence = accountWriteSongEvidence(currentContent, song.id),
+            )
+        }
         when (action) {
             is AccountFavoriteWriteAction.Favorite -> accountWriteStateOwner.favoriteSong(current, action.song)
             is AccountFavoriteWriteAction.Unfavorite -> accountWriteStateOwner.unfavoriteSong(current, action.canonicalSong)

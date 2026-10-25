@@ -124,6 +124,7 @@ internal data class PlaybackEngineSnapshot(
     val queueEntries: List<PlaybackQueueEntry> = emptyList(),
     val currentQueueIndex: Int = -1,
     val resolvedPlaybackQuality: AudioQuality? = null,
+    val hasResolvedRemoteSourceAuthority: Boolean = false,
     val favoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
     val qualitySwitchAvailable: Boolean = false,
     val isPlaying: Boolean = false,
@@ -981,6 +982,7 @@ internal class ServicePlaybackCoordinator(
             queueEntries = queueEntries,
             currentQueueIndex = index,
             resolvedPlaybackQuality = resolvedPlaybackQuality,
+            hasResolvedRemoteSourceAuthority = remoteSourceState is RemotePlaybackSourceState.Resolved,
             favoriteWriteMetadata = favoriteWriteMetadata,
             qualitySwitchAvailable = currentId != null &&
                 queueEntries.getOrNull(index)?.requiresRemoteSourceResolution() == true &&

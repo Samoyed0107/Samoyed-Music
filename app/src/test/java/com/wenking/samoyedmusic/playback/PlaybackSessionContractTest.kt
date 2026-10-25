@@ -402,6 +402,7 @@ class PlaybackSessionContractTest {
             queueEntries = listOf(entry),
             currentQueueIndex = 0,
             resolvedPlaybackQuality = AudioQuality.Standard,
+            hasResolvedRemoteSourceAuthority = true,
             playbackMode = PlaybackMode.Sequential,
             phase = PlaybackPhase.Ready,
         )
@@ -413,7 +414,9 @@ class PlaybackSessionContractTest {
 
         assertEquals(entry.occurrenceId, resolved?.currentOccurrenceId)
         assertEquals(AudioQuality.Standard, resolved?.resolvedPlaybackQuality)
+        assertEquals(true, resolved?.hasResolvedRemoteSourceAuthority)
         assertNull(unknown?.resolvedPlaybackQuality)
+        assertEquals(true, unknown?.hasResolvedRemoteSourceAuthority)
     }
 
     @Test

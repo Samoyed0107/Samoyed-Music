@@ -100,6 +100,7 @@ class PlaybackConnectionCoreTest {
             currentQueueIndex = 0,
             currentOccurrenceId = entry.occurrenceId,
             resolvedPlaybackQuality = null,
+            hasResolvedRemoteSourceAuthority = true,
             playbackMode = PlaybackMode.Sequential,
             phase = PlaybackPhase.Ready,
             error = null,
@@ -113,6 +114,7 @@ class PlaybackConnectionCoreTest {
 
         assertEquals(AudioQuality.Unknown, projected.currentPlaybackQuality)
         assertEquals(AudioQuality.Unknown, projected.qualityInfo?.capabilities?.single()?.quality)
+        assertTrue(projected.hasCurrentResolvedRemoteSourceAuthority)
     }
 
     @Test
@@ -152,6 +154,7 @@ class PlaybackConnectionCoreTest {
             queueEntries = listOf(first, second),
             currentQueueIndex = 0,
             currentOccurrenceId = first.occurrenceId,
+            hasResolvedRemoteSourceAuthority = true,
             favoriteWriteMetadata = metadata,
             playbackMode = PlaybackMode.Sequential,
             phase = PlaybackPhase.Ready,
@@ -159,11 +162,13 @@ class PlaybackConnectionCoreTest {
         )
         val firstState = mergePlaybackControllerState(firstStructural, timing(), emptyPlaybackControllerState())
         assertEquals(metadata, firstState.currentFavoriteWriteMetadata)
+        assertTrue(firstState.hasCurrentResolvedRemoteSourceAuthority)
 
         val transitioned = mergePlaybackControllerState(
             structural = firstStructural.copy(
                 currentQueueIndex = 1,
                 currentOccurrenceId = second.occurrenceId,
+                hasResolvedRemoteSourceAuthority = false,
                 favoriteWriteMetadata = null,
             ),
             timing = timing(),
@@ -171,6 +176,7 @@ class PlaybackConnectionCoreTest {
         )
         assertEquals(second.occurrenceId, transitioned.currentOccurrence?.occurrenceId)
         assertNull(transitioned.currentFavoriteWriteMetadata)
+        assertFalse(transitioned.hasCurrentResolvedRemoteSourceAuthority)
     }
 
     @Test

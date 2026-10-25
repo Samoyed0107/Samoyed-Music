@@ -370,21 +370,32 @@ fun KcpNavHost(
         val favoritesMembership = content.favorites?.let { favorites ->
             content.membership(favorites.routeRef.providerListId)
         }
-        val currentPlaybackWriteSongEvidence = playerState.currentSong
-            ?.takeIf { currentSong -> currentSong.id == song.id }
-            ?.let { currentSong ->
-                accountResolvedPlaybackWriteSongEvidence(
-                    song = currentSong,
-                    metadata = playerState.currentFavoriteWriteMetadata,
-                )
-            }
+        val currentPlaybackSong = playerState.currentSong
+        val currentPlaybackCanonicalSong = currentPlaybackSong
+            ?.let { RemoteCatalogRef.parseCanonicalId(it.id) }
+        val commonArgs = {
+            accountFavoriteWriteAction(
+                authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
+                writePending = accountWritePending,
+                favoritesMembership = favoritesMembership,
+                canonicalSong = canonicalSong,
+                writeSongEvidence = accountWriteSongEvidence(content, song.id),
+            )
+        }
+        val currentResolvedPlaybackSong = currentPlaybackSong?.takeIf {
+            currentPlaybackCanonicalSong == canonicalSong &&
+                playerState.hasCurrentResolvedRemoteSourceAuthority
+        } ?: return commonArgs()
         return accountFavoriteWriteAction(
             authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
             writePending = accountWritePending,
             favoritesMembership = favoritesMembership,
             canonicalSong = canonicalSong,
             writeSongEvidence = accountWriteSongEvidence(content, song.id),
-            currentPlaybackWriteSongEvidence = currentPlaybackWriteSongEvidence,
+            currentPlaybackWriteSongEvidence = accountResolvedPlaybackWriteSongEvidence(
+                song = currentResolvedPlaybackSong,
+                metadata = playerState.currentFavoriteWriteMetadata,
+            ),
         )
     }
     fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {

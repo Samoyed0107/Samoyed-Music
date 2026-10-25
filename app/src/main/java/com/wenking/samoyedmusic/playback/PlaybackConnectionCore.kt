@@ -78,6 +78,12 @@ internal fun mergePlaybackControllerState(
                 entry.song?.let(PlaybackQualityInfo::forSong)
             }
         },
+        hasCurrentResolvedRemoteSourceAuthority = structural
+            ?.takeIf { snapshot ->
+                currentEntry?.requiresRemoteSourceResolution() == true &&
+                    snapshot.currentOccurrenceId == currentEntry.occurrenceId
+            }
+            ?.hasResolvedRemoteSourceAuthority == true,
         currentFavoriteWriteMetadata = structural
             ?.takeIf { snapshot ->
                 currentEntry?.requiresRemoteSourceResolution() == true &&
@@ -100,6 +106,7 @@ internal fun emptyPlaybackControllerState(): PlayerUiState = PlayerUiState(
     hasPrevious = false,
     hasNext = false,
     qualityInfo = null,
+    hasCurrentResolvedRemoteSourceAuthority = false,
     currentFavoriteWriteMetadata = null,
 )
 

@@ -112,29 +112,78 @@ fun accountResolvedPlaybackWriteSongEvidence(
     )
 }
 
+private sealed interface AccountFavoriteAddPlaybackAuthority {
+    data object NoApplicableCurrentPlaybackAuthority : AccountFavoriteAddPlaybackAuthority
+    data object CurrentPlaybackWriteTupleUnavailable : AccountFavoriteAddPlaybackAuthority
+    data class CurrentPlaybackWriteTupleAvailable(
+        val song: AccountWriteSong,
+    ) : AccountFavoriteAddPlaybackAuthority
+}
+
 fun accountFavoriteWriteAction(
     authenticated: Boolean,
     writePending: Boolean,
     favoritesMembership: AccountPlaylistMembershipPresentationState?,
     canonicalSong: RemoteCatalogRef,
     writeSongEvidence: AccountWriteSong?,
-    currentPlaybackWriteSongEvidence: AccountWriteSong? = null,
+): AccountFavoriteWriteAction = accountFavoriteWriteAction(
+    authenticated = authenticated,
+    writePending = writePending,
+    favoritesMembership = favoritesMembership,
+    canonicalSong = canonicalSong,
+    writeSongEvidence = writeSongEvidence,
+    currentPlaybackAuthority = AccountFavoriteAddPlaybackAuthority.NoApplicableCurrentPlaybackAuthority,
+)
+
+/**
+ * Six-argument form is intentionally reserved for an applicable current playback source.
+ *
+ * A null [currentPlaybackWriteSongEvidence] means that the current source authority exists for
+ * [canonicalSong], but its Favorite ADD tuple is unavailable. It must therefore fence stale
+ * membership/queue ADD fallback. Call the five-argument overload when no applicable current
+ * playback authority exists.
+ */
+fun accountFavoriteWriteAction(
+    authenticated: Boolean,
+    writePending: Boolean,
+    favoritesMembership: AccountPlaylistMembershipPresentationState?,
+    canonicalSong: RemoteCatalogRef,
+    writeSongEvidence: AccountWriteSong?,
+    currentPlaybackWriteSongEvidence: AccountWriteSong?,
+): AccountFavoriteWriteAction = accountFavoriteWriteAction(
+    authenticated = authenticated,
+    writePending = writePending,
+    favoritesMembership = favoritesMembership,
+    canonicalSong = canonicalSong,
+    writeSongEvidence = writeSongEvidence,
+    currentPlaybackAuthority = currentPlaybackWriteSongEvidence
+        ?.takeIf { it.canonicalSong == canonicalSong }
+        ?.let(AccountFavoriteAddPlaybackAuthority::CurrentPlaybackWriteTupleAvailable)
+        ?: if (currentPlaybackWriteSongEvidence == null) {
+            AccountFavoriteAddPlaybackAuthority.CurrentPlaybackWriteTupleUnavailable
+        } else {
+            AccountFavoriteAddPlaybackAuthority.NoApplicableCurrentPlaybackAuthority
+        },
+)
+
+private fun accountFavoriteWriteAction(
+    authenticated: Boolean,
+    writePending: Boolean,
+    favoritesMembership: AccountPlaylistMembershipPresentationState?,
+    canonicalSong: RemoteCatalogRef,
+    writeSongEvidence: AccountWriteSong?,
+    currentPlaybackAuthority: AccountFavoriteAddPlaybackAuthority,
 ): AccountFavoriteWriteAction {
     if (!authenticated || writePending) return AccountFavoriteWriteAction.Unavailable
-    val addEvidence = currentPlaybackWriteSongEvidence
-        ?.takeIf { it.canonicalSong == canonicalSong }
-        ?: writeSongEvidence?.takeIf { it.canonicalSong == canonicalSong }
     return when (favoritesMembership) {
         AccountPlaylistMembershipPresentationState.Empty ->
-            addEvidence?.let(AccountFavoriteWriteAction::Favorite)
-                ?: AccountFavoriteWriteAction.Unavailable
+            favoriteAddAction(canonicalSong, writeSongEvidence, currentPlaybackAuthority)
         is AccountPlaylistMembershipPresentationState.Content -> {
             val snapshot = favoritesMembership.snapshot
             if (!snapshot.hasCompleteMembershipTruth()) return AccountFavoriteWriteAction.Unavailable
             val matches = snapshot.items.filter { it.canonicalSong == canonicalSong }
             when (matches.size) {
-                0 -> addEvidence?.let(AccountFavoriteWriteAction::Favorite)
-                    ?: AccountFavoriteWriteAction.Unavailable
+                0 -> favoriteAddAction(canonicalSong, writeSongEvidence, currentPlaybackAuthority)
                 1 -> AccountFavoriteWriteAction.Unfavorite(canonicalSong)
                 else -> AccountFavoriteWriteAction.Unavailable
             }
@@ -145,6 +194,23 @@ fun accountFavoriteWriteAction(
         null,
         -> AccountFavoriteWriteAction.Unavailable
     }
+}
+
+private fun favoriteAddAction(
+    canonicalSong: RemoteCatalogRef,
+    writeSongEvidence: AccountWriteSong?,
+    currentPlaybackAuthority: AccountFavoriteAddPlaybackAuthority,
+): AccountFavoriteWriteAction {
+    val addEvidence = when (currentPlaybackAuthority) {
+        AccountFavoriteAddPlaybackAuthority.NoApplicableCurrentPlaybackAuthority ->
+            writeSongEvidence?.takeIf { it.canonicalSong == canonicalSong }
+        AccountFavoriteAddPlaybackAuthority.CurrentPlaybackWriteTupleUnavailable ->
+            null
+        is AccountFavoriteAddPlaybackAuthority.CurrentPlaybackWriteTupleAvailable ->
+            currentPlaybackAuthority.song.takeIf { it.canonicalSong == canonicalSong }
+    }
+    return addEvidence?.let(AccountFavoriteWriteAction::Favorite)
+        ?: AccountFavoriteWriteAction.Unavailable
 }
 
 fun accountOwnedAddTargets(

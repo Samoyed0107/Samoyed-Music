@@ -229,6 +229,7 @@ internal data class PlaybackStructuralSnapshot(
     val currentQueueIndex: Int,
     val currentOccurrenceId: PlaybackQueueEntryId?,
     val resolvedPlaybackQuality: AudioQuality? = null,
+    val hasResolvedRemoteSourceAuthority: Boolean = false,
     val favoriteWriteMetadata: RemoteFavoriteWriteMetadata? = null,
     val qualitySwitchAvailable: Boolean = false,
     val playbackMode: PlaybackMode,
@@ -246,6 +247,7 @@ internal object PlaybackSessionBundleCodec {
     private const val KEY_MODE = "mode"
     private const val KEY_CURRENT_INDEX = "current_index"
     private const val KEY_RESOLVED_PLAYBACK_QUALITY = "resolved_playback_quality"
+    private const val KEY_RESOLVED_REMOTE_SOURCE_AUTHORITY = "resolved_remote_source_authority"
     private const val KEY_FAVORITE_OCCURRENCE_ID = "favorite_occurrence_id"
     private const val KEY_FAVORITE_HASH = "favorite_hash"
     private const val KEY_FAVORITE_TIMELEN_MS = "favorite_timelen_ms"
@@ -407,6 +409,7 @@ internal object PlaybackSessionBundleCodec {
                 V6Field(KEY_CURRENT_INDEX, V6RuntimeType.INT, required = true, nullable = false),
                 V6Field(KEY_OCCURRENCE_ID, V6RuntimeType.STRING),
                 V6Field(KEY_RESOLVED_PLAYBACK_QUALITY, V6RuntimeType.STRING),
+                V6Field(KEY_RESOLVED_REMOTE_SOURCE_AUTHORITY, V6RuntimeType.BOOLEAN, nullable = false),
                 V6Field(KEY_FAVORITE_OCCURRENCE_ID, V6RuntimeType.STRING),
                 V6Field(KEY_FAVORITE_HASH, V6RuntimeType.STRING),
                 V6Field(KEY_FAVORITE_TIMELEN_MS, V6RuntimeType.LONG, nullable = false),
@@ -503,6 +506,7 @@ internal object PlaybackSessionBundleCodec {
         putInt(KEY_CURRENT_INDEX, snapshot.currentQueueIndex)
         putString(KEY_OCCURRENCE_ID, snapshot.currentOccurrence?.occurrenceId?.value)
         snapshot.resolvedPlaybackQuality?.let { putString(KEY_RESOLVED_PLAYBACK_QUALITY, it.name) }
+        putBoolean(KEY_RESOLVED_REMOTE_SOURCE_AUTHORITY, snapshot.hasResolvedRemoteSourceAuthority)
         snapshot.favoriteWriteMetadata?.let { metadata ->
             val occurrenceId = requireNotNull(snapshot.currentOccurrence?.occurrenceId) {
                 "Favorite write metadata requires a current playback occurrence"
@@ -583,6 +587,7 @@ internal object PlaybackSessionBundleCodec {
             currentQueueIndex = currentIndex,
             currentOccurrenceId = occurrence,
             resolvedPlaybackQuality = resolvedPlaybackQuality,
+            hasResolvedRemoteSourceAuthority = bundle.getBoolean(KEY_RESOLVED_REMOTE_SOURCE_AUTHORITY, false),
             favoriteWriteMetadata = favoriteWriteMetadata,
             qualitySwitchAvailable = bundle.getBoolean(KEY_QUALITY_SWITCH_AVAILABLE, false),
             playbackMode = mode,

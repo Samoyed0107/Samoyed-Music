@@ -155,6 +155,76 @@ class AccountProductionWriteCapabilitiesTest {
     }
 
     @Test
+    fun c01CompleteCurrentTupleOverridesStaleMembershipAddEvidence() {
+        val stale = AccountWriteSong(songRef, "old-h", song.title, 210_000L, 123_456L, 320_000)
+        val current = AccountWriteSong(songRef, "actual-b", song.title, 210_000L, 999_999L, 128_000)
+
+        assertEquals(
+            AccountFavoriteWriteAction.Favorite(current),
+            accountFavoriteWriteAction(
+                true,
+                false,
+                AccountPlaylistMembershipPresentationState.Empty,
+                songRef,
+                stale,
+                current,
+            ),
+        )
+    }
+
+    @Test
+    fun c05NoApplicableCurrentPlaybackAuthorityPreservesMembershipFallback() {
+        val membership = AccountWriteSong(songRef, "membership-h", song.title, 210_000L, 123_456L, 320_000)
+
+        assertEquals(
+            AccountFavoriteWriteAction.Favorite(membership),
+            accountFavoriteWriteAction(
+                true,
+                false,
+                AccountPlaylistMembershipPresentationState.Empty,
+                songRef,
+                membership,
+            ),
+        )
+    }
+
+    @Test
+    fun c06UnfavoriteIgnoresIncompleteCurrentAddTupleAndUsesMembershipAuthority() {
+        val present = AccountPlaylistMembershipPresentationState.Content(
+            trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata))),
+        )
+
+        assertEquals(
+            AccountFavoriteWriteAction.Unfavorite(songRef),
+            accountFavoriteWriteAction(
+                true,
+                false,
+                present,
+                songRef,
+                writeSongEvidence = null,
+                currentPlaybackWriteSongEvidence = null,
+            ),
+        )
+    }
+
+    @Test
+    fun c07ApplicableCurrentSourceWithoutTupleBlocksStaleMembershipAddFallback() {
+        val stale = AccountWriteSong(songRef, "old-high-h", song.title, 210_000L, 123_456L, 320_000)
+
+        assertEquals(
+            AccountFavoriteWriteAction.Unavailable,
+            accountFavoriteWriteAction(
+                true,
+                false,
+                AccountPlaylistMembershipPresentationState.Empty,
+                songRef,
+                stale,
+                currentPlaybackWriteSongEvidence = null,
+            ),
+        )
+    }
+
+    @Test
     fun favoriteRemoveIgnoresAddTupleAndPendingOrLoggedOutStillBlocksMutation() {
         val present = AccountPlaylistMembershipPresentationState.Content(
             trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata))),
