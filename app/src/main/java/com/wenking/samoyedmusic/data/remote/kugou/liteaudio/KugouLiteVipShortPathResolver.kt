@@ -396,6 +396,7 @@ private fun LiteVipSourceFailure.toShortPathDiagnosticCategory(): String = when 
     LiteVipSourceFailure.MissingContentAuthorization -> "FAIL_MISSING_AUTHORIZATION"
     LiteVipSourceFailure.UnsupportedPageAuthorization -> "FAIL_UNSUPPORTED_PAGE"
     LiteVipSourceFailure.IdentityHydrationFailed -> "FAIL_IDENTITY_HYDRATION"
+    is LiteVipSourceFailure.RenditionIdentityMismatch -> "FAIL_SOURCE_UNAVAILABLE"
     LiteVipSourceFailure.SourceUnavailable -> "FAIL_SOURCE_UNAVAILABLE"
     LiteVipSourceFailure.MediaUriRejected -> "FAIL_MEDIA_URI_REJECTED"
     LiteVipSourceFailure.InvalidProviderResponse -> "FAIL_INVALID_PROVIDER_RESPONSE"

@@ -40,6 +40,7 @@ internal data class KugouAudioIdentity(
     val albumAudioId: String,
     val audioId: String?,
     val albumId: String?,
+    val observedQualityHashes: Map<AudioQuality, String> = emptyMap(),
 )
 
 internal fun kugouAudioIdentityRequest(lookup: KugouAudioIdentityLookup): AuthenticatedRequest {
@@ -117,7 +118,10 @@ internal class KugouAudioIdentityResponseParser {
             val infoAlbumId = albumInfo?.optionalPositiveId("album_id")
             if (infoAlbumId != null && (albumId != null && infoAlbumId != albumId ||
                     lookup.knownAlbumId != null && infoAlbumId != lookup.knownAlbumId)) return invalid()
-            // Compare only the same provider tier, never equality between different renditions.
+            // Standard/base hash remains a canonical identity anchor. Higher-tier hashes are
+            // returned as provider observations so callers can qualify only the rendition they
+            // are actually about to materialize. Legacy callers that explicitly provide an
+            // expectedQualityHashes entry retain their existing same-tier fail-closed check.
             val audioInfo = row.optionalObject("audio_info")
             val hashFields = mapOf(
                 "hash" to AudioQuality.Standard,
@@ -126,15 +130,23 @@ internal class KugouAudioIdentityResponseParser {
                 "hash_flac" to AudioQuality.SuperQuality,
                 "hash_high" to AudioQuality.HiRes,
             )
+            val observedQualityHashes = linkedMapOf<AudioQuality, String>()
             for ((key, quality) in hashFields) {
-                val expectedHash = lookup.expectedQualityHashes[quality]
-                    ?: lookup.expectedStandardHash?.takeIf { quality == AudioQuality.Standard }
-                if (expectedHash == null && quality != AudioQuality.Standard) continue
                 if (audioInfo?.has(key) != true) continue
                 val hash = audioInfo.text(key)?.takeIf(FILE_HASH::matches) ?: return invalid()
+                val expectedHash = lookup.expectedQualityHashes[quality]
+                    ?: lookup.expectedStandardHash?.takeIf { quality == AudioQuality.Standard }
                 if (expectedHash != null && !hash.equals(expectedHash, ignoreCase = true)) return invalid()
+                observedQualityHashes.putIfAbsent(quality, hash.lowercase())
             }
-            RemoteDataResult.Success(KugouAudioIdentity(albumAudioId, audioId, albumId ?: infoAlbumId))
+            RemoteDataResult.Success(
+                KugouAudioIdentity(
+                    albumAudioId = albumAudioId,
+                    audioId = audioId,
+                    albumId = albumId ?: infoAlbumId,
+                    observedQualityHashes = observedQualityHashes,
+                ),
+            )
         } catch (_: IOException) {
             invalid()
         } catch (_: RuntimeException) {

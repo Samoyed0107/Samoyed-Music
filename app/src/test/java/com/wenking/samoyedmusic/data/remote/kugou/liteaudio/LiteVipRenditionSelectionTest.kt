@@ -52,6 +52,26 @@ class LiteVipRenditionSelectionTest {
             source.selectLiteVipRendition(AudioQuality.HiRes, LiteVipQualityIntent.EXACT_MANUAL) { true })
     }
 
+    @Test fun missingHiResChildStillUsesIndependentTopHiResEvidenceBeforeLowerTier() {
+        val source = KugouPrivilegeEvidence(
+            playbackAccess = PlaybackAccess.Free,
+            qualityHashes = emptyMap(),
+            qualityPlaybackAccesses = listOf(
+                child(AudioQuality.SuperQuality, 'b', PlaybackAccess.Free),
+            ),
+            topRenditionEvidence = child(AudioQuality.HiRes, 'd', PlaybackAccess.Free),
+        )
+        assertEquals(
+            LiteVipRenditionDecision.Selected(
+                LiteVipRendition(AudioQuality.HiRes, "d".repeat(32), PlaybackAccess.Free),
+            ),
+            source.selectLiteVipRendition(
+                AudioQuality.HiRes,
+                LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK,
+            ) { true },
+        )
+    }
+
     @Test fun unknownAccessAndMissingHashAreNotAuthorized() {
         val source = KugouPrivilegeEvidence(PlaybackAccess.Free, emptyMap(), listOf(
             child(AudioQuality.HiRes, 'a', PlaybackAccess.Unresolved),

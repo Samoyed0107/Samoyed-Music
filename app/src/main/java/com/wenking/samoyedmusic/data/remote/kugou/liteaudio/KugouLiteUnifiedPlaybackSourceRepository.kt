@@ -145,6 +145,13 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
         }
 
+        LiteAudioPlaybackDiagnostics.emitRenditionDecision(
+            kotlin.coroutines.coroutineContext[com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt],
+            requested = quality,
+            candidate = null,
+            effective = AudioQuality.Standard,
+            result = "STANDARD_FALLBACK_ENTERED",
+        )
         // First prefer an independently admitted Free Standard source. If it is absent,
         // a valid Lite session may independently authorize VIP Standard via the Short Path.
         // Never reuse the high-tier rendition, hash, grant or source URL as Standard.
@@ -219,6 +226,7 @@ internal fun LiteVipSourceFailure.toRemoteFailure(): RemotePlaybackSourceFailure
         RemotePlaybackSourceFailure.InvalidSource("Lite page authorization is unsupported.")
     LiteVipSourceFailure.IdentityHydrationFailed ->
         RemotePlaybackSourceFailure.InvalidSource("Lite audio identity could not be qualified.")
+    is LiteVipSourceFailure.RenditionIdentityMismatch -> RemotePlaybackSourceFailure.SourceMissing
     LiteVipSourceFailure.SourceUnavailable -> RemotePlaybackSourceFailure.SourceMissing
     LiteVipSourceFailure.MediaUriRejected, LiteVipSourceFailure.InvalidProviderResponse ->
         RemotePlaybackSourceFailure.InvalidResponse

@@ -29,6 +29,7 @@ internal object LiteAudioPlaybackDiagnostics {
         "FAIL_INSUFFICIENT_ENTITLEMENT", "FAIL_MISSING_AUTHORIZATION", "FAIL_UNSUPPORTED_PAGE",
         "FAIL_IDENTITY_HYDRATION", "FAIL_SOURCE_UNAVAILABLE", "FAIL_MEDIA_URI_REJECTED",
         "FAIL_INVALID_PROVIDER_RESPONSE", "FAIL_PROVIDER",
+        "CANONICAL_IDENTITY_SUCCESS", "CANONICAL_IDENTITY_CONFLICT", "RENDITION_LOCAL_MISMATCH",
         "HTTP_200", "HTTP_AUTH_DENIED", "HTTP_OTHER_2XX", "HTTP_OTHER",
         "JSON_ROOT_VALID", "JSON_ROOT_INVALID",
         "STATUS_0", "STATUS_1", "STATUS_2", "STATUS_OTHER", "STATUS_MISSING", "STATUS_INVALID_TYPE",
@@ -95,6 +96,38 @@ internal object LiteAudioPlaybackDiagnostics {
                     "backend" to "LITE",
                     "effective" to effective.name,
                     "reason" to "BACKEND_CAPABILITY",
+                ),
+            ),
+        )
+    }
+    fun emitRenditionDecision(
+        attempt: PlaybackDiagnosticAttempt?,
+        requested: AudioQuality,
+        candidate: AudioQuality?,
+        effective: AudioQuality?,
+        result: String,
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null) return
+        if (result !in setOf(
+                "CANDIDATE_ATTEMPT",
+                "CANDIDATE_REJECTED",
+                "RENDITION_LOCAL_MISMATCH",
+                "SOURCE_UNAVAILABLE",
+                "HIGH_TIER_EXHAUSTED",
+                "STANDARD_FALLBACK_ENTERED",
+                "SUCCESS",
+            )
+        ) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "LITE_QUALITY_RENDITION",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "requested" to requested.name,
+                    "candidate" to (candidate?.name ?: "NONE"),
+                    "effective" to (effective?.name ?: "NONE"),
+                    "result" to result,
                 ),
             ),
         )

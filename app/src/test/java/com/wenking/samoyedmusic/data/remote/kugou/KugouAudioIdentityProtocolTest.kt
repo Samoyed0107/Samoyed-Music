@@ -105,7 +105,11 @@ class KugouAudioIdentityProtocolTest {
             val conflicting = matching.replace("\"$field\":\"$OTHER_HASH\"", "\"$field\":\"cccccccccccccccccccccccccccccccc\"")
             assertTrue(parser.parse(matching, sameTierLookup) is RemoteDataResult.Success)
             assertTrue(parser.parse(conflicting, sameTierLookup) is RemoteDataResult.Failure)
-            assertTrue(parser.parse(conflicting, lookup) is RemoteDataResult.Success)
+            val observed = parser.parse(conflicting, lookup) as RemoteDataResult.Success
+            assertEquals(
+                "cccccccccccccccccccccccccccccccc",
+                observed.value.observedQualityHashes[quality],
+            )
         }
     }
 

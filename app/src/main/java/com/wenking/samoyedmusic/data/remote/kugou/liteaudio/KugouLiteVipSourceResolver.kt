@@ -6,12 +6,14 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentity
 import com.wenking.samoyedmusic.data.remote.kugou.normalizedRenditionHash
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_CHARGED_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
@@ -82,6 +84,7 @@ internal sealed interface LiteVipSourceFailure {
     data object MissingContentAuthorization : LiteVipSourceFailure
     data object UnsupportedPageAuthorization : LiteVipSourceFailure
     data object IdentityHydrationFailed : LiteVipSourceFailure
+    data class RenditionIdentityMismatch(val quality: AudioQuality) : LiteVipSourceFailure
     data object SourceUnavailable : LiteVipSourceFailure
     data object MediaUriRejected : LiteVipSourceFailure
     data object InvalidProviderResponse : LiteVipSourceFailure
@@ -362,6 +365,7 @@ internal class KugouLiteVipSourceResolver(
         if (privilegeTopHash != null && privilegeTopHash != baseHash) {
             return failure(LiteVipSourceFailure.InvalidIdentity)
         }
+        var hydratedIdentity: KugouAudioIdentity? = null
         val albumAudioId = when (val identity = playback.identity) {
             is RemotePlaybackSourceIdentity.KugouProviderNative -> {
                 identity.albumAudioId
@@ -383,23 +387,31 @@ internal class KugouLiteVipSourceResolver(
                         mixSongId = mixSongId,
                         expectedStandardHash = baseHash,
                         knownAlbumId = playback.albumId,
-                        expectedQualityHashes = selections
-                            .filter { it.rendition.quality != AudioQuality.Standard }
-                            .associate { selection ->
-                                selection.rendition.quality to
-                                    requireNotNull(normalizedRenditionHash(selection.evidence.hash))
-                            },
                     )
                     val hydrated = when (val parsed = identityParser.parse(hydrationResponse.body, lookup)) {
-                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success -> parsed.value
-                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Failure ->
+                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success -> {
+                            trace(
+                                LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION,
+                                "CANONICAL_IDENTITY_SUCCESS",
+                                hydrationResponse.statusCode,
+                            )
+                            parsed.value
+                        }
+                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Failure -> {
+                            trace(
+                                LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION,
+                                "CANONICAL_IDENTITY_CONFLICT",
+                                hydrationResponse.statusCode,
+                            )
                             return failure(LiteVipSourceFailure.IdentityHydrationFailed)
+                        }
                     }
                     if (!authRuntime.isCurrent(context)) {
                         return failure(
                             LiteVipSourceFailure.StaleSession,
                         )
                     }
+                    hydratedIdentity = hydrated
                     hydrated.albumAudioId
                 }
             }
@@ -408,6 +420,13 @@ internal class KugouLiteVipSourceResolver(
         for (selection in selections) {
             val candidate = selection.rendition
             val candidateEvidence = selection.evidence
+            LiteAudioPlaybackDiagnostics.emitRenditionDecision(
+                coroutineContext[PlaybackDiagnosticAttempt],
+                requested = requestedQuality,
+                candidate = candidate.quality,
+                effective = null,
+                result = "CANDIDATE_ATTEMPT",
+            )
             val playbackHash = when (candidate.quality) {
                 AudioQuality.Standard -> privilege.ogg128Hash ?: candidate.hash
                 AudioQuality.HighQuality -> privilege.ogg320Hash ?: candidate.hash
@@ -419,6 +438,26 @@ internal class KugouLiteVipSourceResolver(
                 return failure(LiteVipSourceFailure.MissingContentAuthorization)
             }
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CONTENT_GRANT_CLASS)
+            if (candidate.quality in HIGH_TIER_QUALITIES) {
+                val observedHash = hydratedIdentity?.observedQualityHashes?.get(candidate.quality)
+                if (observedHash != null && !observedHash.equals(candidate.hash, ignoreCase = true)) {
+                    trace(
+                        LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION,
+                        "RENDITION_LOCAL_MISMATCH",
+                    )
+                    LiteAudioPlaybackDiagnostics.emitRenditionDecision(
+                        coroutineContext[PlaybackDiagnosticAttempt],
+                        requested = requestedQuality,
+                        candidate = candidate.quality,
+                        effective = null,
+                        result = "RENDITION_LOCAL_MISMATCH",
+                    )
+                    if (request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL) {
+                        return failure(LiteVipSourceFailure.RenditionIdentityMismatch(candidate.quality))
+                    }
+                    continue
+                }
+            }
 
             val sourceRequest = liteVipChargedSourceRequest(
                 LiteVipChargedSourceLogical(
@@ -478,6 +517,13 @@ internal class KugouLiteVipSourceResolver(
                     sourceEvidence.status == QUALITY_DENIED_STATUS ||
                     sourceEvidence.status == QUALITY_UNAVAILABLE_STATUS
             if (explicitQualityDenial) {
+                LiteAudioPlaybackDiagnostics.emitRenditionDecision(
+                    coroutineContext[PlaybackDiagnosticAttempt],
+                    requested = requestedQuality,
+                    candidate = candidate.quality,
+                    effective = null,
+                    result = "CANDIDATE_REJECTED",
+                )
                 continue
             }
             if (sourceEvidence.status != 1) {
@@ -502,6 +548,13 @@ internal class KugouLiteVipSourceResolver(
             }
             val sourceCandidates = sourceEvidence.urls + sourceEvidence.backupUrls
             if (sourceCandidates.isEmpty()) {
+                LiteAudioPlaybackDiagnostics.emitRenditionDecision(
+                    coroutineContext[PlaybackDiagnosticAttempt],
+                    requested = requestedQuality,
+                    candidate = candidate.quality,
+                    effective = null,
+                    result = "SOURCE_UNAVAILABLE",
+                )
                 continue
             }
             val uri = sourceCandidates.firstOrNull(String::isSafeLiteVipChargedMediaUri)
@@ -518,10 +571,23 @@ internal class KugouLiteVipSourceResolver(
                 elapsedMs = elapsedMs,
                 current = authRuntime::isCurrent,
             )
+            val favoriteWriteMetadata = sourceEvidence.toFavoriteWriteMetadataOrNull(playbackHash)
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_SOURCE_RESULT, "SUCCESS")
+            LiteAudioPlaybackDiagnostics.emitRenditionDecision(
+                coroutineContext[PlaybackDiagnosticAttempt],
+                requested = requestedQuality,
+                candidate = candidate.quality,
+                effective = resolvedQuality,
+                result = "SUCCESS",
+            )
             return LiteVipSourceResult.Success(
                 LiteVipResolvedSource(
-                    playable = RemotePlayableSource(uri, resolvedQuality, guard = guard),
+                    playable = RemotePlayableSource(
+                        uri = uri,
+                        resolvedQuality = resolvedQuality,
+                        favoriteWriteMetadata = favoriteWriteMetadata,
+                        guard = guard,
+                    ),
                     requestedQuality = requestedQuality,
                     effectiveQuality = candidate.quality,
                     effectiveRenditionHash = playbackHash,
@@ -529,6 +595,13 @@ internal class KugouLiteVipSourceResolver(
                 ),
             )
         }
+        LiteAudioPlaybackDiagnostics.emitRenditionDecision(
+            coroutineContext[PlaybackDiagnosticAttempt],
+            requested = requestedQuality,
+            candidate = null,
+            effective = null,
+            result = "HIGH_TIER_EXHAUSTED",
+        )
         return failure(LiteVipSourceFailure.SourceUnavailable)
     }
 
@@ -578,6 +651,11 @@ internal class KugouLiteVipSourceResolver(
         private const val QUALITY_DENIED_STATUS = 2
         private const val QUALITY_UNAVAILABLE_STATUS = 3
         private const val QUALITY_SPECIFIC_DENIAL_CODE = 35002
+        private val HIGH_TIER_QUALITIES = setOf(
+            AudioQuality.HiRes,
+            AudioQuality.SuperQuality,
+            AudioQuality.HighQuality,
+        )
 
         fun production(
             runtime: ProductionAuthRuntime,
@@ -585,6 +663,21 @@ internal class KugouLiteVipSourceResolver(
         ): KugouLiteVipSourceResolver =
             KugouLiteVipSourceResolver(ProductionLiteVipAuthRuntime(runtime), elapsedMs)
     }
+}
+
+private fun LiteChargedSourceEvidence.toFavoriteWriteMetadataOrNull(
+    effectiveHash: String,
+): RemoteFavoriteWriteMetadata? {
+    val seconds = timeLengthSeconds?.takeIf { it >= 0L } ?: return null
+    if (seconds > Long.MAX_VALUE / 1_000L) return null
+    val sizeBytes = fileSize?.takeIf { it > 0L } ?: return null
+    val providerBitrate = bitRate?.takeIf { it >= 0 } ?: return null
+    return RemoteFavoriteWriteMetadata(
+        providerHash = effectiveHash,
+        timelenMs = seconds * 1_000L,
+        sizeBytes = sizeBytes,
+        providerBitrate = providerBitrate,
+    )
 }
 
 private fun sourceContainerMatches(

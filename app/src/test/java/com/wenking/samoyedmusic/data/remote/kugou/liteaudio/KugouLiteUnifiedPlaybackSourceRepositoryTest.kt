@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackQualityIntent
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
@@ -488,5 +489,42 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertTrue(repository.resolve(request(AudioQuality.HiRes, binding = standard)) is RemotePlaybackSourceResult.Failure)
         assertEquals(1, freeCalls)
         assertEquals(1, vipCalls)
+    }
+
+    @Test fun highTierExhaustionPreservesOnlyStandardEffectiveFavoriteMetadata() = runBlocking {
+        val standardHash = "99999999999999999999999999999999"
+        val standardMetadata = RemoteFavoriteWriteMetadata(
+            providerHash = standardHash,
+            timelenMs = 210_000L,
+            sizeBytes = 654321L,
+            providerBitrate = 128000,
+        )
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+            shortVip = {
+                LiteVipSourceResult.Success(
+                    LiteVipResolvedSource(
+                        playable = RemotePlayableSource(
+                            uri = "https://fsandroid.kugou.com/standard-effective.mp3",
+                            resolvedQuality = AudioQuality.Standard,
+                            favoriteWriteMetadata = standardMetadata,
+                        ),
+                        requestedQuality = AudioQuality.Standard,
+                        effectiveQuality = AudioQuality.Standard,
+                        effectiveRenditionHash = standardHash,
+                        resolvedQuality = AudioQuality.Standard,
+                    ),
+                )
+            },
+        )
+
+        val result = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
+
+        assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
+        assertEquals(standardHash, result.source.favoriteWriteMetadata?.providerHash)
+        assertNotEquals(hash, result.source.favoriteWriteMetadata?.providerHash)
     }
 }
