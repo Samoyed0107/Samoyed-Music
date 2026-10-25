@@ -49,6 +49,10 @@ class KugouLiteVipShortPathResolverTest {
 
         assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
         assertEquals(STD, result.source.effectiveRenditionHash)
+        assertEquals(STD, result.source.playable.favoriteWriteMetadata?.providerHash)
+        assertEquals(210_000L, result.source.playable.favoriteWriteMetadata?.timelenMs)
+        assertEquals(123456L, result.source.playable.favoriteWriteMetadata?.sizeBytes)
+        assertEquals(128000, result.source.playable.favoriteWriteMetadata?.providerBitrate)
         assertFalse(calls.any { it.purpose == LITE_VIP_PRIVILEGE_PURPOSE })
         assertEquals(
             listOf(
@@ -63,6 +67,27 @@ class KugouLiteVipShortPathResolverTest {
         assertTrue(guard.isCurrent())
         elapsed += KugouLiteVipShortPathResolver.SOURCE_LEASE_MS
         assertFalse(guard.isCurrent())
+    }
+
+    @Test fun returnedEffectiveStandardResourceOwnsFavoriteWriteMetadata() = runBlocking {
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source(OTHER))
+                else -> error("Unexpected purpose")
+            }
+        }
+
+        val result = KugouLiteVipShortPathResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest())) as LiteVipSourceResult.Success
+
+        assertEquals(OTHER, result.source.effectiveRenditionHash)
+        assertEquals(OTHER, result.source.playable.favoriteWriteMetadata?.providerHash)
+        assertNotEquals(STD, result.source.playable.favoriteWriteMetadata?.providerHash)
     }
 
     @Test fun activePlaybackPromotionSurvivesAdmissionLeaseButNotSessionRevocation() = runBlocking {
@@ -416,8 +441,8 @@ class KugouLiteVipShortPathResolverTest {
         return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":$vipType,"busi_vip":[{"busi_type":"concept","product_type":"qvip","is_vip":$flag,"is_paid_vip":$flag,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"$endTime"}]}}"""
     }
 
-    private fun source() =
-        """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$STD","std_hash":"$STD","extName":"mp3","timeLength":210,"bitRate":128000,"fileSize":123456}"""
+    private fun source(hash: String = STD) =
+        """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$hash","std_hash":"$STD","extName":"mp3","timeLength":210,"bitRate":128000,"fileSize":123456}"""
 
     private companion object {
         const val STD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

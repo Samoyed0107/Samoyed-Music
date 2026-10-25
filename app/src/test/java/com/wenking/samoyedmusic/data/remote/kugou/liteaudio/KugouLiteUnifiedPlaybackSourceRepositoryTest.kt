@@ -373,6 +373,47 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertEquals(AudioQuality.Standard, (result as RemotePlaybackSourceResult.Success).source.resolvedQuality)
     }
 
+    @Test fun highPreferenceStandardAdmissionAcceptsMissingVipAndResourceRedirectButNotInvalidResponse() = runBlocking {
+        for (freeFailure in listOf(
+            RemotePlaybackSourceFailure.SourceMissing,
+            RemotePlaybackSourceFailure.VipRequired,
+            RemotePlaybackSourceFailure.ResourceRedirect,
+        )) {
+            var shortCalls = 0
+            val repository = KugouLiteUnifiedPlaybackSourceRepository(
+                freeStandard = RemotePlaybackSourceRepository {
+                    RemotePlaybackSourceResult.Failure(freeFailure)
+                },
+                vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+                shortVip = {
+                    shortCalls++
+                    assertEquals(AudioQuality.Standard, it.playback.requestedQuality)
+                    assertEquals(LiteVipQualityIntent.EXACT_MANUAL, it.qualityIntent)
+                    vipSuccess(AudioQuality.Standard)
+                },
+            )
+            assertTrue(repository.resolve(request(AudioQuality.HiRes)) is RemotePlaybackSourceResult.Success)
+            assertEquals(1, shortCalls)
+        }
+
+        var invalidShortCalls = 0
+        val invalidRepository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse)
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+            shortVip = {
+                invalidShortCalls++
+                vipSuccess(AudioQuality.Standard)
+            },
+        )
+        assertEquals(
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse),
+            invalidRepository.resolve(request(AudioQuality.HiRes)),
+        )
+        assertEquals(0, invalidShortCalls)
+    }
+
     @Test fun highExactManualNeverAttemptsShortPathFallback() = runBlocking {
         var fallbackCalls = 0
         val repository = KugouLiteUnifiedPlaybackSourceRepository(

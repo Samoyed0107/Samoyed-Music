@@ -10,6 +10,7 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
@@ -314,10 +315,16 @@ internal class KugouLiteVipShortPathResolver(
         val now = elapsedMs()
         val expiry = if (now > Long.MAX_VALUE - SOURCE_LEASE_MS) Long.MAX_VALUE else now + SOURCE_LEASE_MS
         val guard = ShortPathSourceGuard(uri, context, expiry, elapsedMs, authRuntime::isCurrent)
+        val favoriteWriteMetadata = source.toShortPathFavoriteWriteMetadataOrNull(effectiveResourceHash)
         trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_READY, "SUCCESS")
         return LiteVipSourceResult.Success(
             LiteVipResolvedSource(
-                playable = RemotePlayableSource(uri, AudioQuality.Standard, guard = guard),
+                playable = RemotePlayableSource(
+                    uri = uri,
+                    resolvedQuality = AudioQuality.Standard,
+                    favoriteWriteMetadata = favoriteWriteMetadata,
+                    guard = guard,
+                ),
                 requestedQuality = AudioQuality.Standard,
                 effectiveQuality = AudioQuality.Standard,
                 effectiveRenditionHash = effectiveResourceHash,
@@ -377,6 +384,21 @@ internal class KugouLiteVipShortPathResolver(
             elapsedMs = elapsedMs,
         )
     }
+}
+
+private fun LiteChargedSourceEvidence.toShortPathFavoriteWriteMetadataOrNull(
+    effectiveHash: String,
+): RemoteFavoriteWriteMetadata? {
+    val seconds = timeLengthSeconds?.takeIf { it >= 0L } ?: return null
+    if (seconds > Long.MAX_VALUE / 1_000L) return null
+    val sizeBytes = fileSize?.takeIf { it > 0L } ?: return null
+    val providerBitrate = bitRate?.takeIf { it >= 0 } ?: return null
+    return RemoteFavoriteWriteMetadata(
+        providerHash = effectiveHash,
+        timelenMs = seconds * 1_000L,
+        sizeBytes = sizeBytes,
+        providerBitrate = providerBitrate,
+    )
 }
 
 private fun LiteVipSourceFailure.toShortPathDiagnosticCategory(): String = when (this) {

@@ -348,6 +348,12 @@ internal class KugouLiteVipSourceResolver(
                 }
             }
         }
+        val privilegeTopHash = normalizedRenditionHash(privilege.top.hash)
+        // Canonical Standard/base correlation is global song identity evidence. It must be
+        // checked before any fallback-eligible "no high-tier candidate" exit.
+        if (privilegeTopHash != null && privilegeTopHash != baseHash) {
+            return failure(LiteVipSourceFailure.InvalidIdentity)
+        }
         val primarySelection = selections.firstOrNull()
             ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
         val selected = primarySelection.rendition
@@ -357,14 +363,10 @@ internal class KugouLiteVipSourceResolver(
             return failure(LiteVipSourceFailure.MissingContentAuthorization)
         }
         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CONTENT_GRANT_CLASS)
-        val privilegeTopHash = normalizedRenditionHash(privilege.top.hash)
         // /v2/get_res_privilege/lite is requested with the Standard hash and album_id;
         // Samoyed does not send album_audio_id on that wire. Treat returned album_audio_id
         // as advisory metadata, never as an identity echo that can override the queue-owned
         // provider identity or the canonical identity-hydration result.
-        if (privilegeTopHash != null && privilegeTopHash != baseHash) {
-            return failure(LiteVipSourceFailure.InvalidIdentity)
-        }
         var hydratedIdentity: KugouAudioIdentity? = null
         val albumAudioId = when (val identity = playback.identity) {
             is RemotePlaybackSourceIdentity.KugouProviderNative -> {

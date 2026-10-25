@@ -167,6 +167,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             ) && (freeResult as? RemotePlaybackSourceResult.Failure)?.failure in setOf(
                 RemotePlaybackSourceFailure.SourceMissing,
                 RemotePlaybackSourceFailure.VipRequired,
+                RemotePlaybackSourceFailure.ResourceRedirect,
             )
         ) {
             val shortResult = shortVip?.invoke(

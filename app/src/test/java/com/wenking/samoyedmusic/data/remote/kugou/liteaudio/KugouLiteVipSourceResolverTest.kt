@@ -594,6 +594,49 @@ class KugouLiteVipSourceResolverTest {
         }
     }
 
+    @Test fun emptyHighTierInventoryStillChecksExplicitPrivilegeBaseConflictBeforeFallback() = runBlocking {
+        var laterCalls = 0
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$OTHER","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[]}]}""",
+                )
+                else -> {
+                    laterCalls++
+                    error("Canonical base conflict must terminate before hydration or charged source")
+                }
+            }
+        }
+
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidIdentity),
+            KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
+        )
+        assertEquals(0, laterCalls)
+    }
+
+    @Test fun emptyHighTierInventoryWithoutExplicitBaseConflictStillAllowsFallbackEligibleExhaustion() = runBlocking {
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[]}]}""",
+                )
+                else -> error("No high-tier candidate should dispatch later provider calls")
+            }
+        }
+
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InsufficientEntitlement),
+            KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
+        )
+    }
+
     @Test fun staleAuthorityDuringOperationCannotPublishSource() = runBlocking {
         lateinit var session: SessionFixture
         session = SessionFixture { request ->
