@@ -37,7 +37,11 @@ internal class KugouAudioIdentityRepository(
             else -> KugouAuthenticatedTrackerFailure.ProviderFailure(response.statusCode)
         }
         if (transportFailure != null) return failure(transportFailure)
-        return when (val result = parser.parseDetailed(response.body, lookup)) {
+        val result = parser.parseDetailed(response.body, lookup)
+        coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
+            emitAudioIdentityDiagnostics(attempt, result)
+        }
+        return when (result) {
             is KugouAudioIdentityParseResult.Failure -> {
                 coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
                     PlaybackVipRankDiagnostics.emit(
@@ -51,14 +55,55 @@ internal class KugouAudioIdentityRepository(
     }
 }
 
+internal fun emitAudioIdentityDiagnostics(
+    attempt: PlaybackDiagnosticAttempt,
+    result: KugouAudioIdentityParseResult,
+) {
+    result.observations.distinct().forEach { category ->
+        PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.identityObservation(attempt, category))
+    }
+    if (result is KugouAudioIdentityParseResult.Failure) {
+        PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.identityReject(attempt, result.reason))
+    }
+}
+
 internal fun KugouAudioIdentityInvalidReason.toDiagnosticReason(): PlaybackPreFinalInvalidReason = when (this) {
-    KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE -> PlaybackPreFinalInvalidReason.IDENTITY_RESPONSE_STRUCTURE
-    KugouAudioIdentityInvalidReason.STATUS -> PlaybackPreFinalInvalidReason.IDENTITY_STATUS
+    KugouAudioIdentityInvalidReason.STATUS_INVALID -> PlaybackPreFinalInvalidReason.IDENTITY_STATUS
     KugouAudioIdentityInvalidReason.PROVIDER_ERROR -> PlaybackPreFinalInvalidReason.IDENTITY_PROVIDER_ERROR
-    KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID -> PlaybackPreFinalInvalidReason.IDENTITY_ALBUM_AUDIO_ID
-    KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT -> PlaybackPreFinalInvalidReason.IDENTITY_LOCATOR_CONFLICT
-    KugouAudioIdentityInvalidReason.ALBUM_CONFLICT -> PlaybackPreFinalInvalidReason.IDENTITY_ALBUM_CONFLICT
-    KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT -> PlaybackPreFinalInvalidReason.IDENTITY_STANDARD_HASH_CONFLICT
-    KugouAudioIdentityInvalidReason.QUALITY_HASH_CONFLICT -> PlaybackPreFinalInvalidReason.IDENTITY_QUALITY_HASH_CONFLICT
+    KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID_MISSING,
+    KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID_INVALID_TYPE,
+    KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID_INVALID_VALUE,
+    -> PlaybackPreFinalInvalidReason.IDENTITY_ALBUM_AUDIO_ID
+    KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT,
+    KugouAudioIdentityInvalidReason.LOCATOR_FIELDS_CONFLICT,
+    -> PlaybackPreFinalInvalidReason.IDENTITY_LOCATOR_CONFLICT
+    KugouAudioIdentityInvalidReason.BASE_ALBUM_ID_CONFLICT,
+    KugouAudioIdentityInvalidReason.ALBUM_INFO_CONFLICT,
+    -> PlaybackPreFinalInvalidReason.IDENTITY_ALBUM_CONFLICT
+    KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT ->
+        PlaybackPreFinalInvalidReason.IDENTITY_STANDARD_HASH_CONFLICT
+    KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT,
+    KugouAudioIdentityInvalidReason.SQ_HASH_CONFLICT,
+    KugouAudioIdentityInvalidReason.HIRES_HASH_CONFLICT,
+    -> PlaybackPreFinalInvalidReason.IDENTITY_QUALITY_HASH_CONFLICT
     KugouAudioIdentityInvalidReason.DUPLICATE_KEY -> PlaybackPreFinalInvalidReason.IDENTITY_DUPLICATE_KEY
+    KugouAudioIdentityInvalidReason.LOOKUP_INVALID,
+    KugouAudioIdentityInvalidReason.ROOT_INVALID,
+    KugouAudioIdentityInvalidReason.DATA_MISSING,
+    KugouAudioIdentityInvalidReason.DATA_NOT_ARRAY,
+    KugouAudioIdentityInvalidReason.DATA_ZERO_ROWS,
+    KugouAudioIdentityInvalidReason.DATA_MULTIPLE_ROWS,
+    KugouAudioIdentityInvalidReason.DATA_ROW_INVALID,
+    KugouAudioIdentityInvalidReason.BASE_MISSING,
+    KugouAudioIdentityInvalidReason.BASE_AUDIO_ID_INVALID,
+    KugouAudioIdentityInvalidReason.BASE_ALBUM_ID_INVALID,
+    KugouAudioIdentityInvalidReason.ALBUM_INFO_INVALID,
+    KugouAudioIdentityInvalidReason.AUDIO_INFO_INVALID,
+    KugouAudioIdentityInvalidReason.STANDARD_HASH_INVALID,
+    KugouAudioIdentityInvalidReason.HQ_HASH_INVALID,
+    KugouAudioIdentityInvalidReason.SQ_HASH_INVALID,
+    KugouAudioIdentityInvalidReason.HIRES_HASH_INVALID,
+    KugouAudioIdentityInvalidReason.DEPTH_INVALID,
+    KugouAudioIdentityInvalidReason.JSON_PARSE_INVALID,
+    -> PlaybackPreFinalInvalidReason.IDENTITY_RESPONSE_STRUCTURE
 }

@@ -43,21 +43,78 @@ internal data class KugouAudioIdentity(
     val observedQualityHashes: Map<AudioQuality, String> = emptyMap(),
 )
 
-internal enum class KugouAudioIdentityInvalidReason {
-    RESPONSE_STRUCTURE,
-    STATUS,
-    PROVIDER_ERROR,
-    ALBUM_AUDIO_ID,
+internal enum class KugouAudioIdentityObservationCategory {
+    LOCATOR_ABSENT,
+    LOCATOR_MATCH,
     LOCATOR_CONFLICT,
-    ALBUM_CONFLICT,
+    LOCATOR_FIELDS_CONFLICT,
+    BASE_ALBUM_ID_ABSENT,
+    BASE_ALBUM_ID_MATCH,
+    BASE_ALBUM_ID_CONFLICT,
+    ALBUM_INFO_ABSENT,
+    ALBUM_INFO_MATCH,
+    ALBUM_INFO_CONFLICT,
+    STANDARD_HASH_ABSENT,
+    STANDARD_HASH_MATCH,
     STANDARD_HASH_CONFLICT,
-    QUALITY_HASH_CONFLICT,
+    HQ_HASH_ABSENT,
+    HQ_HASH_MATCH,
+    HQ_HASH_CONFLICT,
+    SQ_HASH_ABSENT,
+    SQ_HASH_MATCH,
+    SQ_HASH_CONFLICT,
+    HIRES_HASH_ABSENT,
+    HIRES_HASH_MATCH,
+    HIRES_HASH_CONFLICT,
+}
+
+internal enum class KugouAudioIdentityInvalidReason {
+    LOOKUP_INVALID,
+    ROOT_INVALID,
+    STATUS_INVALID,
+    PROVIDER_ERROR,
+    DATA_MISSING,
+    DATA_NOT_ARRAY,
+    DATA_ZERO_ROWS,
+    DATA_MULTIPLE_ROWS,
+    DATA_ROW_INVALID,
+    BASE_MISSING,
+    BASE_AUDIO_ID_INVALID,
+    ALBUM_AUDIO_ID_MISSING,
+    ALBUM_AUDIO_ID_INVALID_TYPE,
+    ALBUM_AUDIO_ID_INVALID_VALUE,
+    LOCATOR_CONFLICT,
+    LOCATOR_FIELDS_CONFLICT,
+    BASE_ALBUM_ID_INVALID,
+    BASE_ALBUM_ID_CONFLICT,
+    ALBUM_INFO_INVALID,
+    ALBUM_INFO_CONFLICT,
+    AUDIO_INFO_INVALID,
+    STANDARD_HASH_INVALID,
+    STANDARD_HASH_CONFLICT,
+    HQ_HASH_INVALID,
+    HQ_HASH_CONFLICT,
+    SQ_HASH_INVALID,
+    SQ_HASH_CONFLICT,
+    HIRES_HASH_INVALID,
+    HIRES_HASH_CONFLICT,
     DUPLICATE_KEY,
+    DEPTH_INVALID,
+    JSON_PARSE_INVALID,
 }
 
 internal sealed interface KugouAudioIdentityParseResult {
-    data class Success(val value: KugouAudioIdentity) : KugouAudioIdentityParseResult
-    data class Failure(val reason: KugouAudioIdentityInvalidReason) : KugouAudioIdentityParseResult
+    val observations: List<KugouAudioIdentityObservationCategory>
+
+    data class Success(
+        val value: KugouAudioIdentity,
+        override val observations: List<KugouAudioIdentityObservationCategory> = emptyList(),
+    ) : KugouAudioIdentityParseResult
+
+    data class Failure(
+        val reason: KugouAudioIdentityInvalidReason,
+        override val observations: List<KugouAudioIdentityObservationCategory> = emptyList(),
+    ) : KugouAudioIdentityParseResult
 }
 
 internal fun kugouAudioIdentityRequest(lookup: KugouAudioIdentityLookup): AuthenticatedRequest {
@@ -116,75 +173,135 @@ internal class KugouAudioIdentityResponseParser {
     }
 
     fun parseDetailed(body: String, lookup: KugouAudioIdentityLookup): KugouAudioIdentityParseResult {
-        fun invalid(reason: KugouAudioIdentityInvalidReason) = KugouAudioIdentityParseResult.Failure(reason)
+        val observations = mutableListOf<KugouAudioIdentityObservationCategory>()
+        fun observe(category: KugouAudioIdentityObservationCategory) {
+            observations += category
+        }
+        fun invalid(reason: KugouAudioIdentityInvalidReason) =
+            KugouAudioIdentityParseResult.Failure(reason, observations.distinct())
         if (positiveKugouIdentity(lookup.mixSongId) == null) {
-            return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+            return invalid(KugouAudioIdentityInvalidReason.LOOKUP_INVALID)
         }
         return try {
             validateAudioIdentityJson(body)
             val root = JsonParser.parseString(body).takeIf(JsonElement::isJsonObject)?.asJsonObject
-                ?: return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
-            if (root.text("status") != "1") return invalid(KugouAudioIdentityInvalidReason.STATUS)
+                ?: return invalid(KugouAudioIdentityInvalidReason.ROOT_INVALID)
+            if (root.text("status") != "1") return invalid(KugouAudioIdentityInvalidReason.STATUS_INVALID)
             for (key in listOf("error_code", "errcode")) {
                 if (root.has(key) && root.text(key) != "0") {
                     return invalid(KugouAudioIdentityInvalidReason.PROVIDER_ERROR)
                 }
             }
-            val row = root.get("data")?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.singleOrNull()
-                ?.takeIf(JsonElement::isJsonObject)?.asJsonObject
-                ?: return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+            val data = root.get("data") ?: return invalid(KugouAudioIdentityInvalidReason.DATA_MISSING)
+            if (!data.isJsonArray) return invalid(KugouAudioIdentityInvalidReason.DATA_NOT_ARRAY)
+            val rows = data.asJsonArray
+            if (rows.size() == 0) return invalid(KugouAudioIdentityInvalidReason.DATA_ZERO_ROWS)
+            if (rows.size() != 1) return invalid(KugouAudioIdentityInvalidReason.DATA_MULTIPLE_ROWS)
+            val row = rows[0].takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return invalid(KugouAudioIdentityInvalidReason.DATA_ROW_INVALID)
             val base = row.get("base")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
-                ?: return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+                ?: return invalid(KugouAudioIdentityInvalidReason.BASE_MISSING)
+            if (!base.has("album_audio_id")) {
+                return invalid(KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID_MISSING)
+            }
+            val albumAudioElement = base.get("album_audio_id")
+            if (albumAudioElement == null || albumAudioElement.isJsonNull ||
+                !albumAudioElement.isJsonPrimitive || albumAudioElement.asJsonPrimitive.isBoolean
+            ) {
+                return invalid(KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID_INVALID_TYPE)
+            }
             val albumAudioId = positiveKugouIdentity(base.text("album_audio_id"))
-                ?: return invalid(KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID)
-            val audioId = base.optionalPositiveId("audio_id")
-            val albumId = base.optionalPositiveId("album_id")
+                ?: return invalid(KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID_INVALID_VALUE)
+            val audioId = if (base.has("audio_id")) {
+                positiveKugouIdentity(base.text("audio_id"))
+                    ?: return invalid(KugouAudioIdentityInvalidReason.BASE_AUDIO_ID_INVALID)
+            } else null
+            val albumId = if (base.has("album_id")) {
+                positiveKugouIdentity(base.text("album_id"))
+                    ?: return invalid(KugouAudioIdentityInvalidReason.BASE_ALBUM_ID_INVALID)
+            } else null
             // Only explicit locator echoes are comparable to MixSongID. audio_id is independent.
-            for (objectWithLocator in listOf(row, base)) {
-                for (key in listOf("entity_id", "mixsongid", "mix_song_id", "MixSongID")) {
-                    if (objectWithLocator.has(key) && objectWithLocator.text(key) != lookup.mixSongId) {
-                        return invalid(KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT)
+            val locatorValues = buildList<String?> {
+                for (objectWithLocator in listOf(row, base)) {
+                    for (key in listOf("entity_id", "mixsongid", "mix_song_id", "MixSongID")) {
+                        if (objectWithLocator.has(key)) add(objectWithLocator.text(key))
                     }
                 }
             }
-            if (lookup.knownAlbumId != null && albumId != null && lookup.knownAlbumId != albumId) {
-                return invalid(KugouAudioIdentityInvalidReason.ALBUM_CONFLICT)
+            if (locatorValues.isEmpty()) {
+                observe(KugouAudioIdentityObservationCategory.LOCATOR_ABSENT)
+            } else if (locatorValues.distinct().size > 1) {
+                observe(KugouAudioIdentityObservationCategory.LOCATOR_FIELDS_CONFLICT)
+                return invalid(KugouAudioIdentityInvalidReason.LOCATOR_FIELDS_CONFLICT)
+            } else if (locatorValues.any { it != lookup.mixSongId }) {
+                observe(KugouAudioIdentityObservationCategory.LOCATOR_CONFLICT)
+                return invalid(KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT)
+            } else {
+                observe(KugouAudioIdentityObservationCategory.LOCATOR_MATCH)
             }
-            val albumInfo = row.optionalObject("album_info")
-            val infoAlbumId = albumInfo?.optionalPositiveId("album_id")
+            if (lookup.knownAlbumId != null && albumId != null && lookup.knownAlbumId != albumId) {
+                observe(KugouAudioIdentityObservationCategory.BASE_ALBUM_ID_CONFLICT)
+                return invalid(KugouAudioIdentityInvalidReason.BASE_ALBUM_ID_CONFLICT)
+            }
+            if (albumId == null) {
+                observe(KugouAudioIdentityObservationCategory.BASE_ALBUM_ID_ABSENT)
+            } else {
+                observe(KugouAudioIdentityObservationCategory.BASE_ALBUM_ID_MATCH)
+            }
+            val albumInfo = when {
+                !row.has("album_info") -> null
+                row.get("album_info")?.isJsonObject == true -> row.getAsJsonObject("album_info")
+                else -> return invalid(KugouAudioIdentityInvalidReason.ALBUM_INFO_INVALID)
+            }
+            val infoAlbumId = when {
+                albumInfo?.has("album_id") != true -> null
+                else -> positiveKugouIdentity(albumInfo.text("album_id"))
+                    ?: return invalid(KugouAudioIdentityInvalidReason.ALBUM_INFO_INVALID)
+            }
             if (infoAlbumId != null && (albumId != null && infoAlbumId != albumId ||
                     lookup.knownAlbumId != null && infoAlbumId != lookup.knownAlbumId)) {
-                return invalid(KugouAudioIdentityInvalidReason.ALBUM_CONFLICT)
+                observe(KugouAudioIdentityObservationCategory.ALBUM_INFO_CONFLICT)
+                return invalid(KugouAudioIdentityInvalidReason.ALBUM_INFO_CONFLICT)
+            }
+            if (infoAlbumId == null) {
+                observe(KugouAudioIdentityObservationCategory.ALBUM_INFO_ABSENT)
+            } else {
+                observe(KugouAudioIdentityObservationCategory.ALBUM_INFO_MATCH)
             }
             // Standard/base hash remains a canonical identity anchor. Higher-tier hashes are
             // returned as provider observations so callers can qualify only the rendition they
             // are actually about to materialize. Legacy callers that explicitly provide an
             // expectedQualityHashes entry retain their existing same-tier fail-closed check.
-            val audioInfo = row.optionalObject("audio_info")
-            val hashFields = mapOf(
-                "hash" to AudioQuality.Standard,
-                "hash_128" to AudioQuality.Standard,
-                "hash_320" to AudioQuality.HighQuality,
-                "hash_flac" to AudioQuality.SuperQuality,
-                "hash_high" to AudioQuality.HiRes,
+            val audioInfo = when {
+                !row.has("audio_info") -> null
+                row.get("audio_info")?.isJsonObject == true -> row.getAsJsonObject("audio_info")
+                else -> return invalid(KugouAudioIdentityInvalidReason.AUDIO_INFO_INVALID)
+            }
+            val hashFields = linkedMapOf(
+                AudioQuality.Standard to listOf("hash", "hash_128"),
+                AudioQuality.HighQuality to listOf("hash_320"),
+                AudioQuality.SuperQuality to listOf("hash_flac"),
+                AudioQuality.HiRes to listOf("hash_high"),
             )
             val observedQualityHashes = linkedMapOf<AudioQuality, String>()
-            for ((key, quality) in hashFields) {
-                if (audioInfo?.has(key) != true) continue
-                val hash = audioInfo.text(key)?.takeIf(FILE_HASH::matches)
-                    ?: return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
-                val expectedHash = lookup.expectedQualityHashes[quality]
-                    ?: lookup.expectedStandardHash?.takeIf { quality == AudioQuality.Standard }
-                if (expectedHash != null && !hash.equals(expectedHash, ignoreCase = true)) {
-                    return invalid(
-                        if (quality == AudioQuality.Standard) {
-                            KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT
-                        } else {
-                            KugouAudioIdentityInvalidReason.QUALITY_HASH_CONFLICT
-                        },
-                    )
+            for ((quality, fields) in hashFields) {
+                val presentFields = fields.filter { audioInfo?.has(it) == true }
+                if (presentFields.isEmpty()) {
+                    observe(hashObservation(quality, conflict = false, absent = true))
+                    continue
                 }
-                observedQualityHashes.putIfAbsent(quality, hash.lowercase())
+                for (key in presentFields) {
+                    val hash = audioInfo?.text(key)?.takeIf(FILE_HASH::matches)
+                        ?: return invalid(hashInvalidReason(quality))
+                    val expectedHash = lookup.expectedQualityHashes[quality]
+                        ?: lookup.expectedStandardHash?.takeIf { quality == AudioQuality.Standard }
+                    if (expectedHash != null && !hash.equals(expectedHash, ignoreCase = true)) {
+                        observe(hashObservation(quality, conflict = true, absent = false))
+                        return invalid(hashConflictReason(quality))
+                    }
+                    observedQualityHashes.putIfAbsent(quality, hash.lowercase())
+                }
+                observe(hashObservation(quality, conflict = false, absent = false))
             }
             KugouAudioIdentityParseResult.Success(
                 KugouAudioIdentity(
@@ -193,21 +310,68 @@ internal class KugouAudioIdentityResponseParser {
                     albumId = albumId ?: infoAlbumId,
                     observedQualityHashes = observedQualityHashes,
                 ),
+                observations.distinct(),
             )
         } catch (_: DuplicateAudioIdentityKeyException) {
             invalid(KugouAudioIdentityInvalidReason.DUPLICATE_KEY)
+        } catch (_: AudioIdentityDepthException) {
+            invalid(KugouAudioIdentityInvalidReason.DEPTH_INVALID)
         } catch (_: IOException) {
-            invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+            invalid(KugouAudioIdentityInvalidReason.JSON_PARSE_INVALID)
         } catch (_: RuntimeException) {
-            invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+            invalid(KugouAudioIdentityInvalidReason.JSON_PARSE_INVALID)
         }
+    }
+
+    private fun hashObservation(
+        quality: AudioQuality,
+        conflict: Boolean,
+        absent: Boolean,
+    ): KugouAudioIdentityObservationCategory = when (quality) {
+        AudioQuality.Standard -> when {
+            absent -> KugouAudioIdentityObservationCategory.STANDARD_HASH_ABSENT
+            conflict -> KugouAudioIdentityObservationCategory.STANDARD_HASH_CONFLICT
+            else -> KugouAudioIdentityObservationCategory.STANDARD_HASH_MATCH
+        }
+        AudioQuality.HighQuality -> when {
+            absent -> KugouAudioIdentityObservationCategory.HQ_HASH_ABSENT
+            conflict -> KugouAudioIdentityObservationCategory.HQ_HASH_CONFLICT
+            else -> KugouAudioIdentityObservationCategory.HQ_HASH_MATCH
+        }
+        AudioQuality.SuperQuality -> when {
+            absent -> KugouAudioIdentityObservationCategory.SQ_HASH_ABSENT
+            conflict -> KugouAudioIdentityObservationCategory.SQ_HASH_CONFLICT
+            else -> KugouAudioIdentityObservationCategory.SQ_HASH_MATCH
+        }
+        AudioQuality.HiRes -> when {
+            absent -> KugouAudioIdentityObservationCategory.HIRES_HASH_ABSENT
+            conflict -> KugouAudioIdentityObservationCategory.HIRES_HASH_CONFLICT
+            else -> KugouAudioIdentityObservationCategory.HIRES_HASH_MATCH
+        }
+        AudioQuality.Unknown -> error("Unknown quality is not an identity hash tier.")
+    }
+
+    private fun hashInvalidReason(quality: AudioQuality): KugouAudioIdentityInvalidReason = when (quality) {
+        AudioQuality.Standard -> KugouAudioIdentityInvalidReason.STANDARD_HASH_INVALID
+        AudioQuality.HighQuality -> KugouAudioIdentityInvalidReason.HQ_HASH_INVALID
+        AudioQuality.SuperQuality -> KugouAudioIdentityInvalidReason.SQ_HASH_INVALID
+        AudioQuality.HiRes -> KugouAudioIdentityInvalidReason.HIRES_HASH_INVALID
+        AudioQuality.Unknown -> error("Unknown quality is not an identity hash tier.")
+    }
+
+    private fun hashConflictReason(quality: AudioQuality): KugouAudioIdentityInvalidReason = when (quality) {
+        AudioQuality.Standard -> KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT
+        AudioQuality.HighQuality -> KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT
+        AudioQuality.SuperQuality -> KugouAudioIdentityInvalidReason.SQ_HASH_CONFLICT
+        AudioQuality.HiRes -> KugouAudioIdentityInvalidReason.HIRES_HASH_CONFLICT
+        AudioQuality.Unknown -> error("Unknown quality is not an identity hash tier.")
     }
 }
 
 /** Reject duplicate keys before the JSON tree can silently discard contradictory identity evidence. */
 private fun validateAudioIdentityJson(body: String) {
     fun value(reader: JsonReader, depth: Int) {
-        require(depth <= 64)
+        if (depth > 64) throw AudioIdentityDepthException()
         when (reader.peek()) {
             JsonToken.BEGIN_OBJECT -> {
                 reader.beginObject()
@@ -234,17 +398,8 @@ private fun validateAudioIdentityJson(body: String) {
 }
 
 private class DuplicateAudioIdentityKeyException : IllegalArgumentException()
+private class AudioIdentityDepthException : IllegalArgumentException()
 
 private fun JsonObject.text(key: String): String? = get(key)?.takeIf {
     it.isJsonPrimitive && !it.asJsonPrimitive.isBoolean
 }?.asString
-
-private fun JsonObject.optionalPositiveId(key: String): String? {
-    if (!has(key)) return null
-    return requireNotNull(positiveKugouIdentity(text(key)))
-}
-
-private fun JsonObject.optionalObject(key: String): JsonObject? {
-    if (!has(key)) return null
-    return requireNotNull(get(key)?.takeIf(JsonElement::isJsonObject)?.asJsonObject)
-}

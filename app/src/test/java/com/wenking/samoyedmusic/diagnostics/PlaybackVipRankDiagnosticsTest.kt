@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.diagnostics
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeEvidence
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityInvalidReason
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityObservationCategory
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouTrackerAuthenticatedPolicy
 import com.wenking.samoyedmusic.data.remote.kugou.auth.UnacceptedAuthProviderWireException
 import com.wenking.samoyedmusic.data.remote.kugou.auth.kugouTrackerUserVerifyRequest
@@ -150,6 +152,64 @@ class PlaybackVipRankDiagnosticsTest {
             "https://",
         )) {
             assertFalse("pre-final diagnostic leaked $secret: $line", line.contains(secret, ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun identityObservationRejectAndPrivilegeTupleAreClosedCategoryOnly() {
+        val attempt = PlaybackDiagnosticAttempt(13L, PlaybackDiagnosticSourceKind.SEARCH_RESTRICTED)
+        val observation = PlaybackDiagnosticRecords.identityObservation(
+            attempt,
+            KugouAudioIdentityObservationCategory.HQ_HASH_CONFLICT,
+        ).render()
+        val reject = PlaybackDiagnosticRecords.identityReject(
+            attempt,
+            KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT,
+        ).render()
+        val tuple = PlaybackDiagnosticRecords.privilegeTuple(
+            attempt = attempt,
+            backend = PlaybackPrivilegeBackend.LITE,
+            quality = PlaybackPrivilegeQualityCategory.HQ,
+            status = PlaybackPrivilegeStatusCategory.STATUS_0,
+            privilege = PlaybackPrivilegeValueCategory.PRIVILEGE_10,
+            failProcess = PlaybackPrivilegeFailProcessTupleCategory.FAIL_PROCESS_4,
+            payType = PlaybackPrivilegePayTypeCategory.PAY_TYPE_3,
+        ).render()
+
+        assertTrue(observation.contains("event=IDENTITY_OBSERVATION"))
+        assertTrue(observation.contains("category=HQ_HASH_CONFLICT"))
+        assertTrue(reject.contains("event=IDENTITY_REJECT"))
+        assertTrue(reject.contains("reason=HQ_HASH_CONFLICT"))
+        assertTrue(tuple.contains("event=PRIVILEGE_TUPLE"))
+        assertTrue(tuple.contains("backend=LITE"))
+        assertTrue(tuple.contains("quality=HQ"))
+        assertTrue(tuple.contains("status_category=STATUS_0"))
+        assertTrue(tuple.contains("privilege_category=PRIVILEGE_10"))
+        assertTrue(tuple.contains("fail_process_category=FAIL_PROCESS_4"))
+        assertTrue(tuple.contains("pay_type_category=PAY_TYPE_3"))
+
+        assertEquals(PlaybackPrivilegeStatusCategory.STATUS_2, privilegeStatusCategory(2))
+        assertEquals(PlaybackPrivilegeStatusCategory.STATUS_MISSING, privilegeStatusCategory(null))
+        assertEquals(PlaybackPrivilegeValueCategory.PRIVILEGE_8, privilegeValueCategory(8))
+        assertEquals(
+            PlaybackPrivilegeFailProcessTupleCategory.FAIL_PROCESS_12,
+            privilegeFailProcessTupleCategory(12),
+        )
+        assertEquals(PlaybackPrivilegePayTypeCategory.PAY_TYPE_2, privilegePayTypeCategory(2))
+        assertEquals(PlaybackPrivilegeQualityCategory.HIRES, privilegeProviderQualityCategory("high"))
+
+        val combined = listOf(observation, reject, tuple).joinToString(" ")
+        for (secret in listOf(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "mixsongid=",
+            "album_audio_id=",
+            "token=",
+            "userid=",
+            "authorization=",
+            "https://",
+            "cookie=",
+        )) {
+            assertFalse("closed-category diagnostics leaked $secret: $combined", combined.contains(secret, ignoreCase = true))
         }
     }
 

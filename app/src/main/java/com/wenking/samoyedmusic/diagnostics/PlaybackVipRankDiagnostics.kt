@@ -49,6 +49,28 @@ internal enum class PlaybackPreFinalInvalidReason {
     TRACK_AUTH_PARSE,
     OTHER_PRE_FINAL_INVALID,
 }
+internal enum class PlaybackPrivilegeBackend { STANDARD, LITE }
+internal enum class PlaybackPrivilegeQualityCategory { STANDARD, HQ, SQ, HIRES, OTHER, MISSING }
+internal enum class PlaybackPrivilegeStatusCategory {
+    STATUS_0, STATUS_1, STATUS_2, STATUS_OTHER, STATUS_MISSING,
+}
+internal enum class PlaybackPrivilegeValueCategory {
+    PRIVILEGE_0, PRIVILEGE_8, PRIVILEGE_10, PRIVILEGE_OTHER, PRIVILEGE_MISSING,
+}
+internal enum class PlaybackPrivilegeFailProcessTupleCategory {
+    FAIL_PROCESS_NONE,
+    FAIL_PROCESS_0,
+    FAIL_PROCESS_4,
+    FAIL_PROCESS_12,
+    FAIL_PROCESS_PKG,
+    FAIL_PROCESS_BUY,
+    FAIL_PROCESS_PKG_BUY,
+    FAIL_PROCESS_OTHER,
+    FAIL_PROCESS_MISSING,
+}
+internal enum class PlaybackPrivilegePayTypeCategory {
+    PAY_TYPE_0, PAY_TYPE_1, PAY_TYPE_2, PAY_TYPE_3, PAY_TYPE_OTHER, PAY_TYPE_MISSING,
+}
 internal enum class PlaybackFailProcessCategory { VIP, PKG, BUY, OTHER }
 internal enum class PlaybackTrackerStage { USER_VERIFY, TRACK_AUTH, FINAL_SOURCE }
 internal enum class PlaybackDiagnosticMediaState { IDLE, PREPARING, READY, BUFFERING, ENDED, ERROR, UNKNOWN }
@@ -236,6 +258,25 @@ internal object PlaybackDiagnosticRecords {
         "failure_class" to failureClass,
     )
 
+    fun privilegeTuple(
+        attempt: PlaybackDiagnosticAttempt,
+        backend: PlaybackPrivilegeBackend,
+        quality: PlaybackPrivilegeQualityCategory,
+        status: PlaybackPrivilegeStatusCategory,
+        privilege: PlaybackPrivilegeValueCategory,
+        failProcess: PlaybackPrivilegeFailProcessTupleCategory,
+        payType: PlaybackPrivilegePayTypeCategory,
+    ) = record(
+        "PRIVILEGE_TUPLE",
+        attempt,
+        "backend" to backend,
+        "quality" to quality,
+        "status_category" to status,
+        "privilege_category" to privilege,
+        "fail_process_category" to failProcess,
+        "pay_type_category" to payType,
+    )
+
     fun sessionProfile(
         attempt: PlaybackDiagnosticAttempt,
         profile: PlaybackSessionProfile,
@@ -265,6 +306,16 @@ internal object PlaybackDiagnosticRecords {
         attempt: PlaybackDiagnosticAttempt,
         reason: PlaybackPreFinalInvalidReason,
     ) = record("PRE_FINAL_INVALID", attempt, "reason" to reason)
+
+    fun identityObservation(
+        attempt: PlaybackDiagnosticAttempt,
+        category: Enum<*>,
+    ) = record("IDENTITY_OBSERVATION", attempt, "category" to category)
+
+    fun identityReject(
+        attempt: PlaybackDiagnosticAttempt,
+        reason: Enum<*>,
+    ) = record("IDENTITY_REJECT", attempt, "reason" to reason)
 
     fun trackerStage(
         attempt: PlaybackDiagnosticAttempt,
@@ -354,6 +405,48 @@ internal object PlaybackDiagnosticRecords {
         raw?.takeIf { MEDIA3_CODE_NAME.matches(it) } ?: fallback.name
 
     private val MEDIA3_CODE_NAME = Regex("ERROR_CODE_[A-Z0-9_]{1,80}")
+}
+
+internal fun privilegeStatusCategory(value: Int?): PlaybackPrivilegeStatusCategory = when (value) {
+    null -> PlaybackPrivilegeStatusCategory.STATUS_MISSING
+    0 -> PlaybackPrivilegeStatusCategory.STATUS_0
+    1 -> PlaybackPrivilegeStatusCategory.STATUS_1
+    2 -> PlaybackPrivilegeStatusCategory.STATUS_2
+    else -> PlaybackPrivilegeStatusCategory.STATUS_OTHER
+}
+
+internal fun privilegeValueCategory(value: Int?): PlaybackPrivilegeValueCategory = when (value) {
+    null -> PlaybackPrivilegeValueCategory.PRIVILEGE_MISSING
+    0 -> PlaybackPrivilegeValueCategory.PRIVILEGE_0
+    8 -> PlaybackPrivilegeValueCategory.PRIVILEGE_8
+    10 -> PlaybackPrivilegeValueCategory.PRIVILEGE_10
+    else -> PlaybackPrivilegeValueCategory.PRIVILEGE_OTHER
+}
+
+internal fun privilegeFailProcessTupleCategory(value: Int?): PlaybackPrivilegeFailProcessTupleCategory = when (value) {
+    null -> PlaybackPrivilegeFailProcessTupleCategory.FAIL_PROCESS_MISSING
+    0 -> PlaybackPrivilegeFailProcessTupleCategory.FAIL_PROCESS_0
+    4 -> PlaybackPrivilegeFailProcessTupleCategory.FAIL_PROCESS_4
+    12 -> PlaybackPrivilegeFailProcessTupleCategory.FAIL_PROCESS_12
+    else -> PlaybackPrivilegeFailProcessTupleCategory.FAIL_PROCESS_OTHER
+}
+
+internal fun privilegePayTypeCategory(value: Int?): PlaybackPrivilegePayTypeCategory = when (value) {
+    null -> PlaybackPrivilegePayTypeCategory.PAY_TYPE_MISSING
+    0 -> PlaybackPrivilegePayTypeCategory.PAY_TYPE_0
+    1 -> PlaybackPrivilegePayTypeCategory.PAY_TYPE_1
+    2 -> PlaybackPrivilegePayTypeCategory.PAY_TYPE_2
+    3 -> PlaybackPrivilegePayTypeCategory.PAY_TYPE_3
+    else -> PlaybackPrivilegePayTypeCategory.PAY_TYPE_OTHER
+}
+
+internal fun privilegeProviderQualityCategory(value: String?): PlaybackPrivilegeQualityCategory = when (value?.lowercase()) {
+    null -> PlaybackPrivilegeQualityCategory.MISSING
+    "128" -> PlaybackPrivilegeQualityCategory.STANDARD
+    "320" -> PlaybackPrivilegeQualityCategory.HQ
+    "flac" -> PlaybackPrivilegeQualityCategory.SQ
+    "high" -> PlaybackPrivilegeQualityCategory.HIRES
+    else -> PlaybackPrivilegeQualityCategory.OTHER
 }
 
 internal object RankPlaybackDiagnosticRegistry {

@@ -15,6 +15,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentity
+import com.wenking.samoyedmusic.data.remote.kugou.emitAudioIdentityDiagnostics
+import com.wenking.samoyedmusic.data.remote.kugou.toKugouQuality
 import com.wenking.samoyedmusic.data.remote.kugou.normalizedRenditionHash
 import com.wenking.samoyedmusic.data.remote.kugou.toDiagnosticReason
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_CHARGED_SOURCE_PURPOSE
@@ -37,6 +39,12 @@ import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailabi
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackPrivilegeBackend
+import com.wenking.samoyedmusic.diagnostics.privilegeFailProcessTupleCategory
+import com.wenking.samoyedmusic.diagnostics.privilegePayTypeCategory
+import com.wenking.samoyedmusic.diagnostics.privilegeProviderQualityCategory
+import com.wenking.samoyedmusic.diagnostics.privilegeStatusCategory
+import com.wenking.samoyedmusic.diagnostics.privilegeValueCategory
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
@@ -323,6 +331,23 @@ internal class KugouLiteVipSourceResolver(
             )
             return failure(LiteVipSourceFailure.StaleSession)
         }
+        if (BuildConfig.DEBUG) {
+            coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
+                (listOf(privilege.top) + privilege.orderedRelateGoods).forEach { tuple ->
+                    PlaybackVipRankDiagnostics.emit(
+                        PlaybackDiagnosticRecords.privilegeTuple(
+                            attempt = attempt,
+                            backend = PlaybackPrivilegeBackend.LITE,
+                            quality = privilegeProviderQualityCategory(tuple.quality?.toKugouQuality()),
+                            status = privilegeStatusCategory(tuple.status),
+                            privilege = privilegeValueCategory(tuple.privilege),
+                            failProcess = privilegeFailProcessTupleCategory(tuple.failProcess),
+                            payType = privilegePayTypeCategory(tuple.payType),
+                        ),
+                    )
+                }
+            }
+        }
         trace(
             LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
             "SUCCESS",
@@ -394,21 +419,25 @@ internal class KugouLiteVipSourceResolver(
                         expectedStandardHash = baseHash,
                         knownAlbumId = playback.albumId,
                     )
-                    val hydrated = when (val parsed = identityParser.parseDetailed(hydrationResponse.body, lookup)) {
+                    val parsedIdentity = identityParser.parseDetailed(hydrationResponse.body, lookup)
+                    coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
+                        emitAudioIdentityDiagnostics(attempt, parsedIdentity)
+                    }
+                    val hydrated = when (parsedIdentity) {
                         is KugouAudioIdentityParseResult.Success -> {
                             trace(
                                 LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION,
                                 "CANONICAL_IDENTITY_SUCCESS",
                                 hydrationResponse.statusCode,
                             )
-                            parsed.value
+                            parsedIdentity.value
                         }
                         is KugouAudioIdentityParseResult.Failure -> {
                             coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
                                 PlaybackVipRankDiagnostics.emit(
                                     PlaybackDiagnosticRecords.preFinalInvalid(
                                         attempt,
-                                        parsed.reason.toDiagnosticReason(),
+                                        parsedIdentity.reason.toDiagnosticReason(),
                                     ),
                                 )
                             }

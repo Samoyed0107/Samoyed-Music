@@ -17,6 +17,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
+import com.wenking.samoyedmusic.data.remote.kugou.emitAudioIdentityDiagnostics
 import com.wenking.samoyedmusic.data.remote.kugou.toDiagnosticReason
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_CHARGED_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
@@ -179,17 +180,21 @@ internal class KugouLiteVipShortPathResolver(
                         knownAlbumId = playback.albumId,
                         expectedQualityHashes = emptyMap(),
                     )
-                    when (val parsed = identityParser.parseDetailed(hydration.body, lookup)) {
+                    val parsedIdentity = identityParser.parseDetailed(hydration.body, lookup)
+                    coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
+                        emitAudioIdentityDiagnostics(attempt, parsedIdentity)
+                    }
+                    when (parsedIdentity) {
                         is KugouAudioIdentityParseResult.Success -> {
                             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION, "SUCCESS", hydration.statusCode)
-                            parsed.value.albumAudioId
+                            parsedIdentity.value.albumAudioId
                         }
                         is KugouAudioIdentityParseResult.Failure -> {
                             coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
                                 PlaybackVipRankDiagnostics.emit(
                                     PlaybackDiagnosticRecords.preFinalInvalid(
                                         attempt,
-                                        parsed.reason.toDiagnosticReason(),
+                                        parsedIdentity.reason.toDiagnosticReason(),
                                     ),
                                 )
                             }

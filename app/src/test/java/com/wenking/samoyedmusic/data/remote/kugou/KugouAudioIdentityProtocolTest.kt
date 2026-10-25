@@ -132,27 +132,99 @@ class KugouAudioIdentityProtocolTest {
         )
         val cases = listOf(
             body().replace(HASH, OTHER_HASH) to KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT,
-            highConflict to KugouAudioIdentityInvalidReason.QUALITY_HASH_CONFLICT,
+            highConflict to KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT,
             body().replace("\"base\":{", "\"base\":{\"mixsongid\":999,") to
                 KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT,
             body().replace("\"album_id\":444", "\"album_id\":999") to
-                KugouAudioIdentityInvalidReason.ALBUM_CONFLICT,
+                KugouAudioIdentityInvalidReason.BASE_ALBUM_ID_CONFLICT,
             body().replace("\"album_audio_id\":222", "\"album_audio_id\":0") to
-                KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID,
-            body().replace("\"status\":1", "\"status\":0") to KugouAudioIdentityInvalidReason.STATUS,
+                KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID_INVALID_VALUE,
+            body().replace("\"status\":1", "\"status\":0") to KugouAudioIdentityInvalidReason.STATUS_INVALID,
             body().replace("\"error_code\":0", "\"error_code\":9") to KugouAudioIdentityInvalidReason.PROVIDER_ERROR,
             body().replace("\"album_audio_id\":222", "\"album_audio_id\":999,\"album_audio_id\":222") to
                 KugouAudioIdentityInvalidReason.DUPLICATE_KEY,
-            "broken" to KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE,
+            "broken" to KugouAudioIdentityInvalidReason.JSON_PARSE_INVALID,
         )
         cases.forEach { (payload, expected) ->
             val effectiveLookup =
-                if (expected == KugouAudioIdentityInvalidReason.QUALITY_HASH_CONFLICT) highLookup else lookup
+                if (expected == KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT) highLookup else lookup
             assertEquals(
                 expected,
                 (parser.parseDetailed(payload, effectiveLookup) as KugouAudioIdentityParseResult.Failure).reason,
             )
         }
+    }
+
+    @Test
+    fun d01ToD10DiagnosticsPreserveCurrentAdmissionSemantics() {
+        val d01 = parser.parseDetailed(body(), lookup)
+        assertTrue(d01 is KugouAudioIdentityParseResult.Success)
+        assertTrue(d01.observations.contains(KugouAudioIdentityObservationCategory.STANDARD_HASH_MATCH))
+
+        val d02 = parser.parseDetailed(
+            """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"album_id":444}},{"base":{"album_audio_id":222,"album_id":444}}]}""",
+            lookup,
+        ) as KugouAudioIdentityParseResult.Failure
+        assertEquals(KugouAudioIdentityInvalidReason.DATA_MULTIPLE_ROWS, d02.reason)
+
+        val d03 = parser.parseDetailed(
+            body().replace("\"album_audio_id\":222", "\"album_audio_id\":0"),
+            lookup,
+        ) as KugouAudioIdentityParseResult.Failure
+        assertEquals(KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID_INVALID_VALUE, d03.reason)
+
+        val d04 = parser.parseDetailed(
+            body().replace("\"base\":{", "\"base\":{\"entity_id\":999,"),
+            lookup,
+        ) as KugouAudioIdentityParseResult.Failure
+        assertEquals(KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT, d04.reason)
+
+        val d05 = parser.parseDetailed(
+            body().replace("\"album_id\":444", "\"album_id\":999"),
+            lookup,
+        ) as KugouAudioIdentityParseResult.Failure
+        assertEquals(KugouAudioIdentityInvalidReason.BASE_ALBUM_ID_CONFLICT, d05.reason)
+
+        val d06 = parser.parseDetailed(body().replace(HASH, OTHER_HASH), lookup) as KugouAudioIdentityParseResult.Failure
+        assertEquals(KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT, d06.reason)
+
+        val hqBody = body().replace(
+            "\"hash\":\"$HASH\"",
+            "\"hash\":\"$HASH\",\"hash_320\":\"cccccccccccccccccccccccccccccccc\"",
+        )
+        val d07 = parser.parseDetailed(
+            hqBody,
+            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HighQuality to OTHER_HASH)),
+        ) as KugouAudioIdentityParseResult.Failure
+        assertEquals(KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT, d07.reason)
+        assertTrue(d07.observations.contains(KugouAudioIdentityObservationCategory.HQ_HASH_CONFLICT))
+
+        val sqBody = body().replace(
+            "\"hash\":\"$HASH\"",
+            "\"hash\":\"$HASH\",\"hash_flac\":\"cccccccccccccccccccccccccccccccc\"",
+        )
+        val d08 = parser.parseDetailed(
+            sqBody,
+            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.SuperQuality to OTHER_HASH)),
+        ) as KugouAudioIdentityParseResult.Failure
+        assertEquals(KugouAudioIdentityInvalidReason.SQ_HASH_CONFLICT, d08.reason)
+
+        val hiResBody = body().replace(
+            "\"hash\":\"$HASH\"",
+            "\"hash\":\"$HASH\",\"hash_high\":\"cccccccccccccccccccccccccccccccc\"",
+        )
+        val d09 = parser.parseDetailed(
+            hiResBody,
+            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HiRes to OTHER_HASH)),
+        ) as KugouAudioIdentityParseResult.Failure
+        assertEquals(KugouAudioIdentityInvalidReason.HIRES_HASH_CONFLICT, d09.reason)
+
+        val d10 = parser.parseDetailed(hqBody, lookup) as KugouAudioIdentityParseResult.Success
+        assertEquals(
+            "cccccccccccccccccccccccccccccccc",
+            d10.value.observedQualityHashes[AudioQuality.HighQuality],
+        )
+        assertTrue(d10.observations.contains(KugouAudioIdentityObservationCategory.HQ_HASH_MATCH))
     }
 
     private fun body() = """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"audio_id":333,"album_id":444},"audio_info":{"hash":"$HASH"}}]}"""

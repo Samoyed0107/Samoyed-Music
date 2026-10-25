@@ -78,6 +78,33 @@ class KugouPlaybackResponseParserTest {
     }
 
     @Test
+    fun privilegeDiagnosticParserPreservesOnlyTupleFieldsForClosedCategoryProjection() {
+        val observation = requireNotNull(
+            KugouPrivilegeDiagnosticParser().parse(
+                privilegeFixture(
+                    status = 0,
+                    privilege = 10,
+                    failProcess = 4,
+                    payType = 3,
+                    related = """[{"quality":"320","hash":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","status":1,"privilege":8,"fail_process":12,"pay_type":2}]""",
+                ),
+            ),
+        )
+
+        assertEquals(1, observation.providerStatus)
+        assertEquals(0, observation.providerErrorCode)
+        assertEquals(4, observation.failProcess)
+        assertEquals(2, observation.tuples.size)
+        assertEquals("128", observation.tuples[0].quality)
+        assertEquals(10, observation.tuples[0].privilege)
+        assertEquals(3, observation.tuples[0].payType)
+        assertEquals("320", observation.tuples[1].quality)
+        assertEquals(8, observation.tuples[1].privilege)
+        assertEquals(12, observation.tuples[1].failProcess)
+        assertEquals(2, observation.tuples[1].payType)
+    }
+
+    @Test
     fun sourceParser_preservesProviderFailureEvidenceWithoutInventingEntitlement() {
         val result = sourceParser.parse(
             """{"status":2,"errcode":20028,"error":"本次请求需要验证","url":[],"backupUrl":[]}""",

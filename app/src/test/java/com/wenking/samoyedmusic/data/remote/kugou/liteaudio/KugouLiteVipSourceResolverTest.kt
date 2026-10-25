@@ -565,6 +565,43 @@ class KugouLiteVipSourceResolverTest {
         )
     }
 
+    @Test fun canonicalHydrationEmitsExactClosedRejectWithoutPayload() = runBlocking {
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilege(HI, true, null, false))
+                LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"data":[{"base":{"album_audio_id":222,"album_id":444}},{"base":{"album_audio_id":333,"album_id":444}}]}""",
+                )
+                else -> error("Charged source must not run after identity rejection")
+            }
+        }
+        val lines = mutableListOf<String>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        try {
+            val result = withContext(PlaybackDiagnosticAttempt(8201L)) {
+                KugouLiteVipSourceResolver(session.runtime, { 1L })
+                    .resolve(LiteVipSourceRequest(canonicalRequest()))
+            }
+            assertEquals(
+                LiteVipSourceResult.Failure(LiteVipSourceFailure.IdentityHydrationFailed),
+                result,
+            )
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+        }
+
+        assertTrue(lines.any { it.contains("event=IDENTITY_REJECT") && it.contains("reason=DATA_MULTIPLE_ROWS") })
+        assertTrue(lines.any {
+            it.contains("event=PRE_FINAL_INVALID") && it.contains("reason=IDENTITY_RESPONSE_STRUCTURE")
+        })
+        assertTrue(lines.any { it.contains("event=PRIVILEGE_TUPLE") && it.contains("backend=LITE") })
+        assertFalse(lines.joinToString(" ").contains(STD, ignoreCase = true))
+        assertFalse(lines.joinToString(" ").contains(HI, ignoreCase = true))
+        assertFalse(lines.joinToString(" ").contains("album_audio_id=", ignoreCase = true))
+    }
+
     @Test fun canonicalLocatorBaseHashAndAlbumConflictsStayTerminalWithLowerTiersAvailable() = runBlocking {
         val conflicts = listOf(
             """{"status":1,"data":[{"entity_id":999,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$STD","hash_high":"$HI","hash_flac":"$SQ","hash_320":"$HQ"}}]}""",

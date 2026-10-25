@@ -71,10 +71,19 @@ internal fun KugouPrivilegeEvidence.effectivePlaybackAccess(requestedQuality: Au
         ?.let { quality -> qualityPlaybackAccesses.firstOrNull { it.quality == quality }?.playbackAccess }
         ?: playbackAccess
 
+internal data class KugouPrivilegeDiagnosticTuple(
+    val quality: String?,
+    val status: Int?,
+    val privilege: Int?,
+    val failProcess: Int?,
+    val payType: Int?,
+)
+
 internal data class KugouPrivilegeDiagnosticObservation(
     val providerStatus: Int?,
     val providerErrorCode: Int?,
     val failProcess: Int?,
+    val tuples: List<KugouPrivilegeDiagnosticTuple> = emptyList(),
 )
 
 internal class KugouPrivilegeDiagnosticParser(
@@ -82,10 +91,36 @@ internal class KugouPrivilegeDiagnosticParser(
 ) {
     fun parse(body: String): KugouPrivilegeDiagnosticObservation? {
         val envelope = parseJson(gson, body, KugouPrivilegeEnvelopeDto::class.java) ?: return null
+        val resource = envelope.data?.singleOrNull()
+        val tuples = buildList {
+            resource?.let { top ->
+                add(
+                    KugouPrivilegeDiagnosticTuple(
+                        quality = top.quality,
+                        status = top.status,
+                        privilege = top.privilege,
+                        failProcess = top.failProcess,
+                        payType = top.payType,
+                    ),
+                )
+                top.relateGoods.orEmpty().forEach { child ->
+                    add(
+                        KugouPrivilegeDiagnosticTuple(
+                            quality = child.quality,
+                            status = child.status,
+                            privilege = child.privilege,
+                            failProcess = child.failProcess,
+                            payType = child.payType,
+                        ),
+                    )
+                }
+            }
+        }
         return KugouPrivilegeDiagnosticObservation(
             providerStatus = envelope.status,
             providerErrorCode = envelope.errorCode,
-            failProcess = envelope.data?.singleOrNull()?.failProcess,
+            failProcess = resource?.failProcess,
+            tuples = tuples,
         )
     }
 }

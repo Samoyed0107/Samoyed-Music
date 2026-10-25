@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.data.remote.kugou
 
 import com.google.gson.Gson
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
@@ -15,6 +16,12 @@ import com.wenking.samoyedmusic.diagnostics.PlaybackDeviceRegisteredState
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticFailureClass
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticSourceKind
+import com.wenking.samoyedmusic.diagnostics.PlaybackPrivilegeBackend
+import com.wenking.samoyedmusic.diagnostics.privilegeFailProcessTupleCategory
+import com.wenking.samoyedmusic.diagnostics.privilegePayTypeCategory
+import com.wenking.samoyedmusic.diagnostics.privilegeProviderQualityCategory
+import com.wenking.samoyedmusic.diagnostics.privilegeStatusCategory
+import com.wenking.samoyedmusic.diagnostics.privilegeValueCategory
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import com.wenking.samoyedmusic.diagnostics.privilegeFailProcessCategories
 import kotlin.coroutines.coroutineContext
@@ -289,6 +296,21 @@ internal class KugouPrivilegeRemoteDataSource(
                     failureClass = (result as? RemoteDataResult.Failure)?.error.toDiagnosticFailureClass(),
                 ),
             )
+            if (BuildConfig.DEBUG) {
+                observation?.tuples.orEmpty().forEach { tuple ->
+                    PlaybackVipRankDiagnostics.emit(
+                        PlaybackDiagnosticRecords.privilegeTuple(
+                            attempt = diagnostic,
+                            backend = PlaybackPrivilegeBackend.STANDARD,
+                            quality = privilegeProviderQualityCategory(tuple.quality),
+                            status = privilegeStatusCategory(tuple.status),
+                            privilege = privilegeValueCategory(tuple.privilege),
+                            failProcess = privilegeFailProcessTupleCategory(tuple.failProcess),
+                            payType = privilegePayTypeCategory(tuple.payType),
+                        ),
+                    )
+                }
+            }
             diagnostic.privilegeEmitted = true
         }
         return result
