@@ -34,6 +34,7 @@ class KugouLiteVipShortPathResolverTest {
                 LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
                     assertEquals(STD, request.query["hash"])
                     assertEquals("128", request.query["quality"])
+                    assertFalse(request.query.containsKey("need_ogg"))
                     assertEquals("auth", request.query["grant_kind"])
                     assertEquals("song-auth", request.query["grant_auth"])
                     assertEquals("51", request.query["grant_module_id"])

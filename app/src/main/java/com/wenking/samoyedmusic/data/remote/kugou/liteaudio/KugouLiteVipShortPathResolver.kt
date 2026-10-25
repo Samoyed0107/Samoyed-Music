@@ -231,6 +231,7 @@ internal class KugouLiteVipShortPathResolver(
                 grant = LiteVipContentGrantWire.Auth(grant.auth, SHORT_MODULE_ID, grant.openTime),
                 pageId = request.pageContext?.pageId,
                 parentPageIds = request.pageContext?.parentPageIds,
+                needOgg = false,
             ),
         )
         val sourceResponse = executeCurrent(context, sourceRequest)
@@ -346,7 +347,7 @@ internal class KugouLiteVipShortPathResolver(
     }
 
     private suspend fun fail(failure: LiteVipSourceFailure): LiteVipSourceResult {
-        trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, "FAILURE")
+        trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, failure.toShortPathDiagnosticCategory())
         return LiteVipSourceResult.Failure(failure)
     }
 
@@ -376,6 +377,29 @@ internal class KugouLiteVipShortPathResolver(
             elapsedMs = elapsedMs,
         )
     }
+}
+
+private fun LiteVipSourceFailure.toShortPathDiagnosticCategory(): String = when (this) {
+    LiteVipSourceFailure.WrongBackend -> "FAIL_WRONG_BACKEND"
+    LiteVipSourceFailure.InvalidIdentity -> "FAIL_INVALID_IDENTITY"
+    LiteVipSourceFailure.Restoring -> "FAIL_RESTORING"
+    LiteVipSourceFailure.LoggedOut -> "FAIL_LOGGED_OUT"
+    is LiteVipSourceFailure.ReAuthRequired -> "FAIL_REAUTH_REQUIRED"
+    LiteVipSourceFailure.DeviceValidationRequired -> "FAIL_DEVICE_VALIDATION"
+    LiteVipSourceFailure.Network -> "FAIL_NETWORK"
+    LiteVipSourceFailure.Timeout -> "FAIL_TIMEOUT"
+    LiteVipSourceFailure.RateLimited -> "FAIL_RATE_LIMITED"
+    LiteVipSourceFailure.AccessDenied -> "FAIL_ACCESS_DENIED"
+    is LiteVipSourceFailure.TransientAuthFailure -> "FAIL_TRANSIENT_AUTH"
+    LiteVipSourceFailure.StaleSession -> "FAIL_STALE_SESSION"
+    LiteVipSourceFailure.InsufficientEntitlement -> "FAIL_INSUFFICIENT_ENTITLEMENT"
+    LiteVipSourceFailure.MissingContentAuthorization -> "FAIL_MISSING_AUTHORIZATION"
+    LiteVipSourceFailure.UnsupportedPageAuthorization -> "FAIL_UNSUPPORTED_PAGE"
+    LiteVipSourceFailure.IdentityHydrationFailed -> "FAIL_IDENTITY_HYDRATION"
+    LiteVipSourceFailure.SourceUnavailable -> "FAIL_SOURCE_UNAVAILABLE"
+    LiteVipSourceFailure.MediaUriRejected -> "FAIL_MEDIA_URI_REJECTED"
+    LiteVipSourceFailure.InvalidProviderResponse -> "FAIL_INVALID_PROVIDER_RESPONSE"
+    is LiteVipSourceFailure.ProviderFailure -> "FAIL_PROVIDER"
 }
 
 private data class ShortSongGrant(val auth: String, val openTime: String)

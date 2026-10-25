@@ -208,6 +208,7 @@ internal data class LiteVipChargedSourceLogical(
     val grant: LiteVipContentGrantWire? = null,
     val pageId: String? = null,
     val parentPageIds: String? = null,
+    val needOgg: Boolean = true,
 ) {
     init {
         require(POSITIVE_ID.matches(albumAudioId))
@@ -241,6 +242,7 @@ internal fun liteVipChargedSourceRequest(
         put("vip_type", logical.vipType.toString())
         put("ptype", logical.ptype.toString())
         put("module", logical.module)
+        if (logical.needOgg) put("need_ogg", "1")
         logical.pageId?.let { put("page_id", it) }
         logical.parentPageIds?.let { put("ppage_id", it) }
         when (val grant = logical.grant) {
@@ -561,6 +563,7 @@ internal class KugouLiteVipWireFactory(
         require(request.body == null && request.binaryBody == null)
         val permitted = setOf(
             "album_audio_id", "album_id", "hash", "quality", "vip_type", "ptype", "module",
+            "need_ogg",
             "page_id", "ppage_id",
             "grant_kind", "grant_auth", "grant_module_id", "grant_ticket", "grant_open_time",
         )
@@ -585,7 +588,6 @@ internal class KugouLiteVipWireFactory(
             "hash" to hash,
             "ssa_flag" to "is_fromtrack",
             "version" to LITE_VIP_SOURCE_VERSION,
-            "need_ogg" to "1",
             "token" to token,
             "vipType" to vipType.toString(),
             "userid" to userId,
@@ -600,6 +602,10 @@ internal class KugouLiteVipWireFactory(
             "cdnBackup" to "1",
             "module" to module,
         )
+        request.query["need_ogg"]?.let {
+            require(it == "1")
+            params["need_ogg"] = it
+        }
         request.query["page_id"]?.let { params["page_id"] = it }
         request.query["ppage_id"]?.let { params["ppage_id"] = it }
         when (request.query.getValue("grant_kind")) {

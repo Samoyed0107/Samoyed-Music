@@ -161,6 +161,36 @@ class KugouLiteVipAuthenticatedPolicyTest {
         )
     }
 
+    @Test fun standardShortProfileCanOmitOggWithoutChangingHighProfile() {
+        val standard = factory.prepare(
+            liteVipChargedSourceRequest(
+                LiteVipChargedSourceLogical(
+                    "222",
+                    "444",
+                    HASH_128,
+                    AudioQuality.Standard,
+                    7,
+                    grant = LiteVipContentGrantWire.Auth("grant-auth", 51, "1700000000"),
+                    needOgg = false,
+                ),
+            ),
+            credential,
+            device,
+        ).url.queryMap()
+        assertFalse(standard.containsKey("need_ogg"))
+        assertEquals("128", standard["quality"])
+
+        val high = factory.prepare(
+            liteVipChargedSourceRequest(
+                LiteVipChargedSourceLogical("222", "444", HASH_HIGH, AudioQuality.HiRes, 7),
+            ),
+            credential,
+            device,
+        ).url.queryMap()
+        assertEquals("1", high["need_ogg"])
+        assertEquals("high", high["quality"])
+    }
+
     @Test fun identityWireUsesLiteAuthorityAndPreservesLocator() {
         val request = factory.prepare(liteVipIdentityRequest("9001"), credential, device)
         val query = request.url.queryMap()

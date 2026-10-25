@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
@@ -11,7 +12,10 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.coroutineContext
 
 /**
  * One Lite source entry for every qualified queue producer.
@@ -73,11 +77,19 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             if (freeResult is RemotePlaybackSourceResult.Success) return freeResult
             if (!attemptCurrent()) return stale()
             val freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
+            val knownVipFreeRejection =
+                request.playbackAccess == PlaybackAccess.VipRequired &&
+                    freeFailure == RemotePlaybackSourceFailure.InvalidResponse
             if (freeFailure !in setOf(
                     RemotePlaybackSourceFailure.SourceMissing,
                     RemotePlaybackSourceFailure.VipRequired,
-                )
+                ) && !knownVipFreeRejection
             ) {
+                LiteAudioPlaybackDiagnostics.emit(
+                    coroutineContext[PlaybackDiagnosticAttempt],
+                    LiteAudioPlaybackDiagnostics.Stage.SHORT_PATH_NOT_ENTERED,
+                    "FREE_TERMINAL",
+                )
                 return freeResult
             }
             val sourceRequest = LiteVipSourceRequest(

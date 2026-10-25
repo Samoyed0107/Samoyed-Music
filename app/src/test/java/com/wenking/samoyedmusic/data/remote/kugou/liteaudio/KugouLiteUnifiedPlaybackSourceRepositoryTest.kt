@@ -85,7 +85,6 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             RemotePlaybackSourceFailure.AccessDenied,
             RemotePlaybackSourceFailure.AuthRequired,
             RemotePlaybackSourceFailure.DeviceValidationRequired,
-            RemotePlaybackSourceFailure.InvalidResponse,
         )
         for (failure in failures) {
             var shortCalls = 0
@@ -100,6 +99,47 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             assertEquals(
                 RemotePlaybackSourceResult.Failure(failure),
                 repository.resolve(request(AudioQuality.Standard)),
+            )
+            assertEquals(0, shortCalls)
+        }
+    }
+
+    @Test fun knownVipStandardInvalidFreeResponseMayEnterAuthenticatedShortPath() = runBlocking {
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse)
+            },
+            vip = { error("Known VIP Standard must use the authenticated short path") },
+            shortVip = {
+                shortCalls++
+                vipSuccess(AudioQuality.Standard)
+            },
+        )
+        assertTrue(
+            repository.resolve(
+                request(AudioQuality.Standard, access = PlaybackAccess.VipRequired),
+            ) is RemotePlaybackSourceResult.Success,
+        )
+        assertEquals(1, shortCalls)
+    }
+
+    @Test fun nonVipStandardInvalidFreeResponseRemainsTerminal() = runBlocking {
+        for (access in listOf(PlaybackAccess.Free, PlaybackAccess.Unresolved)) {
+            var shortCalls = 0
+            val repository = KugouLiteUnifiedPlaybackSourceRepository(
+                freeStandard = RemotePlaybackSourceRepository {
+                    RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse)
+                },
+                vip = { error("Malformed non-VIP Free response must stay terminal") },
+                shortVip = {
+                    shortCalls++
+                    vipSuccess(AudioQuality.Standard)
+                },
+            )
+            assertEquals(
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse),
+                repository.resolve(request(AudioQuality.Standard, access = access)),
             )
             assertEquals(0, shortCalls)
         }
