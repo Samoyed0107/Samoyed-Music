@@ -69,6 +69,23 @@ class KugouLiteAudioSourceAdmissionTest {
         assertEquals(KugouLiteFreeAdmissionClass.FINAL_PLAYABLE, free.finalAdmissionReason)
     }
 
+    @Test fun inspectionSeparatesReturnedHashAndStandardHashForIdentityCorrelation() {
+        val redirected = KugouLiteAudioSourceAdmission.inspect(
+            200,
+            bytes(
+                """{"status":1,"priv_status":1,"bitRate":128000,"timeLength":402,"fileSize":6446384,"hash":"11111111111111111111111111111111","std_hash":"$hash","extName":"mp3","auth_through":[],"url":["$uri"]}""",
+            ),
+            hash,
+        )
+        assertEquals(KugouLiteAudioSourceOutcome.InvalidResponse, redirected.outcome)
+        assertEquals(KugouLiteFreeAdmissionClass.HASH_MISMATCH, redirected.hashMatchClass)
+        assertEquals(KugouLiteFreeAdmissionClass.STD_HASH_MATCH, redirected.standardHashMatchClass)
+        assertEquals(KugouLiteFreeAdmissionClass.EXT_MP3, redirected.extClass)
+        assertEquals(KugouLiteFreeAdmissionClass.BITRATE_128, redirected.bitRateClass)
+        assertEquals("11111111111111111111111111111111", redirected.returnedHashForCorrelation)
+        assertEquals(hash, redirected.returnedStandardHashForCorrelation)
+    }
+
     @Test fun statusTwoMalformedOrContradictoryProtectedFieldsNeverBecomePaywall() {
         val invalidBodies = listOf(
             """{"status":2,"errcode":"0","fail_process":["pkg","buy"],"url":[]}""",

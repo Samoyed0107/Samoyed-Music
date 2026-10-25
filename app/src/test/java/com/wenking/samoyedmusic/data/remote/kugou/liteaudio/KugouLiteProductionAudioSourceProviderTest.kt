@@ -2,6 +2,9 @@ package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
@@ -13,6 +16,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecord
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -72,6 +76,54 @@ class KugouLiteProductionAudioSourceProviderTest {
         }
     }
 
+    @Test fun canonicalFavoriteRequestEmitsOnlyClosedHashEqualityRelations() {
+        LiteHashIdentityCorrelationDiagnostics.clearForTesting()
+        LiteHashIdentityCorrelationDiagnostics.registerFavorite(
+            mixSongId = "9001",
+            topLevelHash = "11111111111111111111111111111111",
+            level2Hash = hash,
+            selectedHash = hash,
+        )
+        LiteHashIdentityCorrelationDiagnostics.registerSearch(
+            "9001",
+            "11111111111111111111111111111111",
+        )
+        val records = mutableListOf<PlaybackDiagnosticRecord>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { records += it }
+        val body =
+            """{"status":1,"priv_status":1,"bitRate":128000,"timeLength":402,"fileSize":6446384,"hash":"22222222222222222222222222222222","std_hash":"11111111111111111111111111111111","extName":"mp3","auth_through":[],"url":["https://fsandroid.kugou.com/fixture.mp3"]}"""
+
+        val result = runBlocking(PlaybackDiagnosticAttempt(73L)) {
+            provider(body).resolve(canonicalRequest(), credentials())
+        }
+
+        assertEquals(
+            LiteQualifiedAudioSourceProviderResult.Failure(RemotePlaybackSourceFailure.InvalidResponse),
+            result,
+        )
+        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+            val rendered = records.map(PlaybackDiagnosticRecord::render)
+            assertTrue(rendered.any {
+                it.contains("stage=FREE_HASH_IDENTITY_RELATION") &&
+                    it.contains("category=REQUEST_EQ_FAVORITE_LEVEL2")
+            })
+            assertTrue(rendered.any {
+                it.contains("stage=FREE_HASH_IDENTITY_RELATION") &&
+                    it.contains("category=RETURNED_STD_HASH_EQ_FAVORITE_TOP")
+            })
+            assertTrue(rendered.any {
+                it.contains("stage=FREE_HASH_IDENTITY_RELATION") &&
+                    it.contains("category=RETURNED_STD_HASH_EQ_SEARCH")
+            })
+            assertTrue(rendered.none {
+                it.contains(hash, ignoreCase = true) ||
+                    it.contains("11111111111111111111111111111111") ||
+                    it.contains("22222222222222222222222222222222") ||
+                    it.contains("9001")
+            })
+        }
+    }
+
     private fun provider(body: String) = KugouLiteProductionAudioSourceProvider(
         exchange = LiteAudioSourceExchange {
             LiteAudioSourceExchangeResult.Response(200, body.toByteArray(Charsets.UTF_8))
@@ -88,6 +140,23 @@ class KugouLiteProductionAudioSourceProviderTest {
         remoteBinding = KugouRemoteBinding(
             KugouBackendProvenance.Known(KugouBackend.LITE),
             KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, "222"),
+        ),
+    )
+
+    private fun canonicalRequest() = RemotePlaybackSourceRequest(
+        identity = RemotePlaybackSourceIdentity.CanonicalCatalog(
+            RemoteCatalogRef(
+                RemoteCatalogProvider.Kugou,
+                RemoteCatalogEntityKind.Song,
+                "9001",
+            ),
+        ),
+        fileHash = hash,
+        playbackAccess = PlaybackAccess.Unresolved,
+        requestedQuality = AudioQuality.Standard,
+        remoteBinding = KugouRemoteBinding(
+            KugouBackendProvenance.Known(KugouBackend.LITE),
+            KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, "9001"),
         ),
     )
 

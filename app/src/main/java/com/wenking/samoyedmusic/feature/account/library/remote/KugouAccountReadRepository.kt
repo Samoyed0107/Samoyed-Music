@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
@@ -588,13 +589,20 @@ internal class KugouAccountReadRepository(
         }
         val album = row.objectOrNull("albuminfo")?.firstString("name", "album_name")
         val durationMs = row.longOrNull("timelen")?.takeIf { it >= 0L }
+        val hashEvidence = row.litePlaybackHashEvidence()
+        LiteHashIdentityCorrelationDiagnostics.registerFavorite(
+            mixSongId = mixSongId,
+            topLevelHash = hashEvidence.topLevelHash,
+            level2Hash = hashEvidence.level2Hash,
+            selectedHash = hashEvidence.selectedHash,
+        )
         return Song(
             id = RemoteCatalogRef(
                 RemoteCatalogProvider.Kugou,
                 RemoteCatalogEntityKind.Song,
                 mixSongId,
             ).canonicalId(),
-            hash = row.litePlaybackHash(),
+            hash = hashEvidence.selectedHash,
             title = title,
             artist = artist,
             album = album,
@@ -970,7 +978,13 @@ private fun AuthenticatedRequestContext.collectionBackend(): KugouBackend = when
     else -> error("Unsupported KuGou account collection session namespace.")
 }
 
-private fun JsonObject.litePlaybackHash(): String? {
+private data class LitePlaybackHashEvidence(
+    val topLevelHash: String?,
+    val level2Hash: String?,
+    val selectedHash: String?,
+)
+
+private fun JsonObject.litePlaybackHashEvidence(): LitePlaybackHashEvidence {
     val related128 = get("relate_goods")
         ?.takeIf(JsonElement::isJsonArray)
         ?.asJsonArray
@@ -979,8 +993,15 @@ private fun JsonObject.litePlaybackHash(): String? {
         ?.firstNotNullOfOrNull { related ->
             if (related.intOrNull("level") == 2) related.stringOrNull("hash")?.validKugouHashOrNull() else null
         }
-    return related128 ?: stringOrNull("hash")?.validKugouHashOrNull()
+    val topLevel = stringOrNull("hash")?.validKugouHashOrNull()
+    return LitePlaybackHashEvidence(
+        topLevelHash = topLevel,
+        level2Hash = related128,
+        selectedHash = related128 ?: topLevel,
+    )
 }
+
+private fun JsonObject.litePlaybackHash(): String? = litePlaybackHashEvidence().selectedHash
 
 private fun String.validKugouHashOrNull(): String? =
     trim().takeIf { it.matches(Regex("(?i)[0-9a-f]{32}")) }?.lowercase()

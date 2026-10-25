@@ -691,6 +691,7 @@ class KugouAccountReadRepositoryTest {
 
     @Test
     fun liteV3Members_keepIdentityHashMetadataAndProviderOrderDistinct() = runBlocking {
+        com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics.clearForTesting()
         val hashTop = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         val hash128 = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
         val responses = ArrayDeque(
@@ -724,6 +725,12 @@ class KugouAccountReadRepositoryTest {
         assertEquals("55", first.song.providerAlbumId)
         assertNull(first.song.providerAlbumAudioId)
         assertNull(first.song.providerAudioId)
+        val hashEvidence = requireNotNull(
+            com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics.snapshotForTesting("9001"),
+        )
+        assertEquals(hashTop, hashEvidence.favoriteTopLevelHash)
+        assertEquals(hash128.lowercase(), hashEvidence.favoriteLevel2Hash)
+        assertEquals(hash128.lowercase(), hashEvidence.favoriteSelectedHash)
         assertNull(first.providerWriteMetadata)
         assertEquals(listOf("9001", "9002"), result.value.items.map { it.canonicalSong.nativeId })
         val body = JsonParser.parseString(requireNotNull(requests.single().body)).asJsonObject

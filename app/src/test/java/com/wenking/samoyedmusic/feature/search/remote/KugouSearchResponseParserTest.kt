@@ -18,6 +18,7 @@ class KugouSearchResponseParserTest {
 
     @Test
     fun content_mapsCanonicalIdentityHashArtworkDurationAndUnresolvedAccess() {
+        com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics.clearForTesting()
         val result = parser.parse(contentFixture()) as RemoteDataResult.Success<SearchSongResults>
         val songs = result.value.songs
         val first = songs.first()
@@ -41,6 +42,12 @@ class KugouSearchResponseParserTest {
         assertEquals("remote_kugou_artist_MzUyMA", first.song.artistRef?.id)
         assertEquals("周杰伦", first.song.artistRef?.name)
         assertEquals(first.song.artistRef, remoteArtistTargetFor(first))
+        assertEquals(
+            first.song.hash?.lowercase(),
+            com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
+                .snapshotForTesting("32100650")
+                ?.searchFileHash,
+        )
     }
 
     @Test

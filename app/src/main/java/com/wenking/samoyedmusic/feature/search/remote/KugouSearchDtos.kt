@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.search.SearchSongResult
 import com.wenking.samoyedmusic.feature.search.SearchSongResults
+import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 
 internal data class KugouSearchEnvelopeDto(
     val status: Int?,
@@ -158,6 +159,7 @@ internal class KugouSearchResponseParser(
             artistRef = artistRef,
             providerAlbumId = dto.albumId?.trim()?.takeIf { it.matches(Regex("[1-9][0-9]*")) },
         )
+        LiteHashIdentityCorrelationDiagnostics.registerSearch(mixSongId, song.hash)
         return SearchSongResult(
             id = song.id,
             song = song,

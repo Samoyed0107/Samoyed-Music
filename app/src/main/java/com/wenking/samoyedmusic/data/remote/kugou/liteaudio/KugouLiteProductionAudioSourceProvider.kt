@@ -1,6 +1,8 @@
 package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.remote.*
 import java.io.IOException
 import java.net.Proxy
@@ -19,6 +21,7 @@ import okio.Buffer
 import kotlinx.coroutines.currentCoroutineContext
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 
 internal sealed interface LiteAudioSourceExchangeResult {
     data class Response(val httpStatus: Int, val body: ByteArray) : LiteAudioSourceExchangeResult
@@ -105,6 +108,7 @@ internal class KugouLiteProductionAudioSourceProvider(
                     sourceUriPolicy,
                 )
                 emitFreeAdmissionInspection(diagnosticAttempt, inspection)
+                emitFreeHashIdentityRelations(diagnosticAttempt, request, hash, inspection)
                 when (val outcome = inspection.outcome) {
                 is KugouLiteAudioSourceOutcome.Playable -> {
                     mark(LiteAudioPlaybackDiagnostics.Stage.URI_ADMITTED)
@@ -163,10 +167,43 @@ private fun emitFreeAdmissionInspection(
         LiteAudioPlaybackDiagnostics.Stage.FREE_PRIV_STATUS_CLASS to inspection.privStatusClass,
         LiteAudioPlaybackDiagnostics.Stage.FREE_HASH_PRESENCE to inspection.hashPresence,
         LiteAudioPlaybackDiagnostics.Stage.FREE_HASH_MATCH_CLASS to inspection.hashMatchClass,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_STD_HASH_PRESENCE to inspection.standardHashPresence,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_STD_HASH_MATCH_CLASS to inspection.standardHashMatchClass,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_EXT_CLASS to inspection.extClass,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_BITRATE_CLASS to inspection.bitRateClass,
         LiteAudioPlaybackDiagnostics.Stage.FREE_RESOURCE_RIGHTS_CATEGORY to inspection.resourceRightsCategory,
         LiteAudioPlaybackDiagnostics.Stage.FREE_FINAL_ADMISSION_REASON to inspection.finalAdmissionReason,
     ).forEach { (stage, category) ->
         LiteAudioPlaybackDiagnostics.emit(attempt, stage, detail = category.name)
+    }
+}
+
+private fun emitFreeHashIdentityRelations(
+    attempt: PlaybackDiagnosticAttempt?,
+    request: RemotePlaybackSourceRequest,
+    requestHash: String,
+    inspection: KugouLiteAudioAdmissionInspection,
+) {
+    val identity = request.identity as? RemotePlaybackSourceIdentity.CanonicalCatalog ?: return
+    if (identity.catalogRef.provider != RemoteCatalogProvider.Kugou ||
+        identity.catalogRef.entityKind != RemoteCatalogEntityKind.Song
+    ) return
+    val binding = request.remoteBinding ?: return
+    if (binding.provenance != KugouBackendProvenance.Known(KugouBackend.LITE) ||
+        binding.nativeIdentity.role != KugouNativeIdentityRole.MIX_SONG_ID ||
+        binding.nativeIdentity.value != identity.catalogRef.nativeId
+    ) return
+    LiteHashIdentityCorrelationDiagnostics.relations(
+        mixSongId = identity.catalogRef.nativeId,
+        requestHash = requestHash,
+        returnedHash = inspection.returnedHashForCorrelation,
+        returnedStandardHash = inspection.returnedStandardHashForCorrelation,
+    ).forEach { relation ->
+        LiteAudioPlaybackDiagnostics.emit(
+            attempt,
+            LiteAudioPlaybackDiagnostics.Stage.FREE_HASH_IDENTITY_RELATION,
+            relation.name,
+        )
     }
 }
 

@@ -35,6 +35,10 @@ internal enum class KugouLiteFreeAdmissionClass {
     PRIV_STATUS_ONE, PRIV_STATUS_ZERO, PRIV_STATUS_OTHER, PRIV_STATUS_MISSING, PRIV_STATUS_INVALID_TYPE,
     HASH_PRESENT, HASH_MISSING, HASH_INVALID_TYPE,
     HASH_MATCH, HASH_MISMATCH, HASH_NOT_COMPARABLE,
+    STD_HASH_PRESENT, STD_HASH_MISSING, STD_HASH_INVALID_TYPE,
+    STD_HASH_MATCH, STD_HASH_MISMATCH, STD_HASH_NOT_COMPARABLE,
+    EXT_MP3, EXT_OGG, EXT_OTHER, EXT_MISSING, EXT_INVALID_TYPE,
+    BITRATE_128, BITRATE_OTHER, BITRATE_MISSING, BITRATE_INVALID_TYPE,
     RIGHTS_FREE, RIGHTS_VIP, RIGHTS_VERIFICATION, RIGHTS_UNAUTHORIZED, RIGHTS_SOURCE_MISSING, RIGHTS_UNKNOWN,
     FINAL_PLAYABLE, FINAL_PAYWALL, FINAL_VERIFICATION_REQUIRED, FINAL_UNAUTHORIZED,
     FINAL_HTTP_INVALID, FINAL_EXPECTED_HASH_INVALID, FINAL_UTF8_INVALID, FINAL_JSON_INVALID,
@@ -57,8 +61,14 @@ internal data class KugouLiteAudioAdmissionInspection(
     val privStatusClass: KugouLiteFreeAdmissionClass,
     val hashPresence: KugouLiteFreeAdmissionClass,
     val hashMatchClass: KugouLiteFreeAdmissionClass,
+    val standardHashPresence: KugouLiteFreeAdmissionClass,
+    val standardHashMatchClass: KugouLiteFreeAdmissionClass,
+    val extClass: KugouLiteFreeAdmissionClass,
+    val bitRateClass: KugouLiteFreeAdmissionClass,
     val resourceRightsCategory: KugouLiteFreeAdmissionClass,
     val finalAdmissionReason: KugouLiteFreeAdmissionClass,
+    internal val returnedHashForCorrelation: String?,
+    internal val returnedStandardHashForCorrelation: String?,
 )
 
 /**
@@ -98,6 +108,12 @@ internal object KugouLiteAudioSourceAdmission {
         var privClass = KugouLiteFreeAdmissionClass.PRIV_STATUS_MISSING
         var hashPresence = KugouLiteFreeAdmissionClass.HASH_MISSING
         var hashMatch = KugouLiteFreeAdmissionClass.HASH_NOT_COMPARABLE
+        var standardHashPresence = KugouLiteFreeAdmissionClass.STD_HASH_MISSING
+        var standardHashMatch = KugouLiteFreeAdmissionClass.STD_HASH_NOT_COMPARABLE
+        var extClass = KugouLiteFreeAdmissionClass.EXT_MISSING
+        var bitRateClass = KugouLiteFreeAdmissionClass.BITRATE_MISSING
+        var returnedHashForCorrelation: String? = null
+        var returnedStandardHashForCorrelation: String? = null
 
         fun finish(
             outcome: KugouLiteAudioSourceOutcome,
@@ -116,8 +132,14 @@ internal object KugouLiteAudioSourceAdmission {
             privStatusClass = privClass,
             hashPresence = hashPresence,
             hashMatchClass = hashMatch,
+            standardHashPresence = standardHashPresence,
+            standardHashMatchClass = standardHashMatch,
+            extClass = extClass,
+            bitRateClass = bitRateClass,
             resourceRightsCategory = rights,
             finalAdmissionReason = finalReason,
+            returnedHashForCorrelation = returnedHashForCorrelation,
+            returnedStandardHashForCorrelation = returnedStandardHashForCorrelation,
         )
 
         if (httpStatus == 401 || httpStatus == 403) {
@@ -191,6 +213,55 @@ internal object KugouLiteAudioSourceAdmission {
                 KugouLiteFreeAdmissionClass.HASH_MISMATCH
             }
             else -> KugouLiteFreeAdmissionClass.HASH_NOT_COMPARABLE
+        }
+        returnedHashForCorrelation = (root.fields["hash"] as? LiteJson.StringValue)
+            ?.value
+            ?.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }
+            ?.lowercase()
+        standardHashPresence = when (val standardHash = root.fields["std_hash"]) {
+            null -> KugouLiteFreeAdmissionClass.STD_HASH_MISSING
+            is LiteJson.StringValue -> if (standardHash.value.matches(Regex("[0-9a-fA-F]{32}"))) {
+                KugouLiteFreeAdmissionClass.STD_HASH_PRESENT
+            } else {
+                KugouLiteFreeAdmissionClass.STD_HASH_INVALID_TYPE
+            }
+            else -> KugouLiteFreeAdmissionClass.STD_HASH_INVALID_TYPE
+        }
+        standardHashMatch = when (val standardHash = root.fields["std_hash"]) {
+            is LiteJson.StringValue -> when {
+                !standardHash.value.matches(Regex("[0-9a-fA-F]{32}")) ->
+                    KugouLiteFreeAdmissionClass.STD_HASH_NOT_COMPARABLE
+                standardHash.value.equals(expectedHash, ignoreCase = true) ->
+                    KugouLiteFreeAdmissionClass.STD_HASH_MATCH
+                else -> KugouLiteFreeAdmissionClass.STD_HASH_MISMATCH
+            }
+            else -> KugouLiteFreeAdmissionClass.STD_HASH_NOT_COMPARABLE
+        }
+        returnedStandardHashForCorrelation = (root.fields["std_hash"] as? LiteJson.StringValue)
+            ?.value
+            ?.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }
+            ?.lowercase()
+        extClass = when (val ext = root.fields["extName"]) {
+            null -> KugouLiteFreeAdmissionClass.EXT_MISSING
+            is LiteJson.StringValue -> when (ext.value.lowercase()) {
+                "mp3" -> KugouLiteFreeAdmissionClass.EXT_MP3
+                "ogg" -> KugouLiteFreeAdmissionClass.EXT_OGG
+                else -> KugouLiteFreeAdmissionClass.EXT_OTHER
+            }
+            else -> KugouLiteFreeAdmissionClass.EXT_INVALID_TYPE
+        }
+        bitRateClass = when (val bitRate = root.fields["bitRate"]) {
+            null -> KugouLiteFreeAdmissionClass.BITRATE_MISSING
+            !is LiteJson.NumberValue -> KugouLiteFreeAdmissionClass.BITRATE_INVALID_TYPE
+            else -> when (
+                bitRate.raw
+                    .takeIf { it.matches(Regex("-?(0|[1-9][0-9]*)")) }
+                    ?.toIntOrNull()
+            ) {
+                null -> KugouLiteFreeAdmissionClass.BITRATE_INVALID_TYPE
+                128_000 -> KugouLiteFreeAdmissionClass.BITRATE_128
+                else -> KugouLiteFreeAdmissionClass.BITRATE_OTHER
+            }
         }
 
         val status = root.strictInt("status")
