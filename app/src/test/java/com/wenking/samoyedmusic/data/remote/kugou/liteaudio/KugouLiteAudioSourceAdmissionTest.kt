@@ -37,6 +37,68 @@ class KugouLiteAudioSourceAdmissionTest {
         )
     }
 
+    @Test fun closedDiagnosticSnapshotDistinguishesPaywallMalformedAndPlayableFamilies() {
+        val paywall = KugouLiteAudioSourceAdmission.inspect(
+            200,
+            bytes("""{"status":2,"errcode":0,"fail_process":["pkg","buy"],"url":[]}"""),
+            hash,
+        )
+        assertEquals(KugouLiteAudioSourceOutcome.Paywall, paywall.outcome)
+        assertEquals(KugouLiteFreeAdmissionClass.HTTP_200, paywall.httpStatusClass)
+        assertEquals(KugouLiteFreeAdmissionClass.JSON_ROOT_VALID, paywall.jsonRootValidity)
+        assertEquals(KugouLiteFreeAdmissionClass.STATUS_2, paywall.statusClass)
+        assertEquals(KugouLiteFreeAdmissionClass.ERROR_ZERO, paywall.errorCodeClass)
+        assertEquals(KugouLiteFreeAdmissionClass.URL_ARRAY, paywall.urlFieldShape)
+        assertEquals(KugouLiteFreeAdmissionClass.URL_ZERO, paywall.urlCardinality)
+        assertEquals(KugouLiteFreeAdmissionClass.FAIL_PROCESS_ARRAY, paywall.failProcessShape)
+        assertEquals(KugouLiteFreeAdmissionClass.FAIL_PROCESS_PKG_BUY, paywall.failProcessCategory)
+        assertEquals(KugouLiteFreeAdmissionClass.RIGHTS_VIP, paywall.resourceRightsCategory)
+        assertEquals(KugouLiteFreeAdmissionClass.FINAL_PAYWALL, paywall.finalAdmissionReason)
+
+        val malformed = KugouLiteAudioSourceAdmission.inspect(200, bytes("not-json"), hash)
+        assertEquals(KugouLiteAudioSourceOutcome.InvalidResponse, malformed.outcome)
+        assertEquals(KugouLiteFreeAdmissionClass.JSON_ROOT_INVALID, malformed.jsonRootValidity)
+        assertEquals(KugouLiteFreeAdmissionClass.FINAL_JSON_INVALID, malformed.finalAdmissionReason)
+
+        val free = KugouLiteAudioSourceAdmission.inspect(200, playable(), hash)
+        assertTrue(free.outcome is KugouLiteAudioSourceOutcome.Playable)
+        assertEquals(KugouLiteFreeAdmissionClass.PRIV_STATUS_ONE, free.privStatusClass)
+        assertEquals(KugouLiteFreeAdmissionClass.HASH_PRESENT, free.hashPresence)
+        assertEquals(KugouLiteFreeAdmissionClass.HASH_MATCH, free.hashMatchClass)
+        assertEquals(KugouLiteFreeAdmissionClass.RIGHTS_FREE, free.resourceRightsCategory)
+        assertEquals(KugouLiteFreeAdmissionClass.FINAL_PLAYABLE, free.finalAdmissionReason)
+    }
+
+    @Test fun statusTwoMalformedOrContradictoryProtectedFieldsNeverBecomePaywall() {
+        val invalidBodies = listOf(
+            """{"status":2,"errcode":"0","fail_process":["pkg","buy"],"url":[]}""",
+            """{"status":2,"errcode":0,"error_code":9,"fail_process":["pkg","buy"],"url":[]}""",
+            """{"status":2,"errcode":9,"fail_process":["pkg","buy"],"url":[]}""",
+            """{"status":2,"errcode":0,"fail_process":["pkg","buy"],"url":""}""",
+            """{"status":2,"errcode":0,"fail_process":["pkg","buy",1],"url":[]}""",
+        )
+        invalidBodies.forEach { body ->
+            assertEquals(
+                KugouLiteAudioSourceOutcome.InvalidResponse,
+                KugouLiteAudioSourceAdmission.admit(200, bytes(body), hash),
+            )
+        }
+    }
+
+    @Test fun playableIdentityMismatchRemainsInvalidResponse() {
+        val foreignHash = "11111111111111111111111111111111"
+        assertEquals(
+            KugouLiteAudioSourceOutcome.InvalidResponse,
+            KugouLiteAudioSourceAdmission.admit(
+                200,
+                bytes(
+                    """{"status":1,"errcode":0,"priv_status":1,"bitRate":128000,"timeLength":402,"fileSize":6446384,"hash":"$foreignHash","std_hash":"$foreignHash","extName":"mp3","auth_through":[],"url":["$uri"]}""",
+                ),
+                hash,
+            ),
+        )
+    }
+
     @Test fun missingSourceIsDistinctFromMalformedSource() {
         assertEquals(
             KugouLiteAudioSourceOutcome.SourceMissing,

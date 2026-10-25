@@ -1,0 +1,108 @@
+package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
+
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecord
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KugouLiteProductionAudioSourceProviderTest {
+    private val hash = "abcdef0123456789abcdef0123456789"
+
+    @After fun cleanup() = PlaybackVipRankDiagnostics.setObserverForTesting(null)
+
+    @Test fun paywallAndInvalidResponsesEmitClosedAdmissionDiagnosticsWithoutChangingTypedFailures() {
+        val records = mutableListOf<PlaybackDiagnosticRecord>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { records += it }
+        val paywallProvider = provider("""{"status":2,"errcode":0,"fail_process":["pkg","buy"],"url":[]}""")
+        val paywall = runBlocking(PlaybackDiagnosticAttempt(71L)) {
+            paywallProvider.resolve(request(), credentials())
+        }
+        assertEquals(
+            LiteQualifiedAudioSourceProviderResult.Failure(RemotePlaybackSourceFailure.VipRequired),
+            paywall,
+        )
+        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+            val rendered = records.map(PlaybackDiagnosticRecord::render)
+            assertTrue(rendered.any {
+                it.contains("stage=FREE_FAIL_PROCESS_CATEGORY") &&
+                    it.contains("category=FAIL_PROCESS_PKG_BUY")
+            })
+            assertTrue(rendered.any {
+                it.contains("stage=FREE_RESOURCE_RIGHTS_CATEGORY") &&
+                    it.contains("category=RIGHTS_VIP")
+            })
+            assertTrue(rendered.any {
+                it.contains("stage=FREE_FINAL_ADMISSION_REASON") &&
+                    it.contains("category=FINAL_PAYWALL")
+            })
+        }
+
+        records.clear()
+        val malformed = runBlocking(PlaybackDiagnosticAttempt(72L)) {
+            provider("not-json").resolve(request(), credentials())
+        }
+        assertEquals(
+            LiteQualifiedAudioSourceProviderResult.Failure(RemotePlaybackSourceFailure.InvalidResponse),
+            malformed,
+        )
+        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+            val rendered = records.map(PlaybackDiagnosticRecord::render)
+            assertTrue(rendered.any {
+                it.contains("stage=FREE_JSON_ROOT_VALIDITY") &&
+                    it.contains("category=JSON_ROOT_INVALID")
+            })
+            assertTrue(rendered.any {
+                it.contains("stage=FREE_FINAL_ADMISSION_REASON") &&
+                    it.contains("category=FINAL_JSON_INVALID")
+            })
+        }
+    }
+
+    private fun provider(body: String) = KugouLiteProductionAudioSourceProvider(
+        exchange = LiteAudioSourceExchange {
+            LiteAudioSourceExchangeResult.Response(200, body.toByteArray(Charsets.UTF_8))
+        },
+        elapsedMs = { 100L },
+        clockSeconds = { 1_700_000_000L },
+    )
+
+    private fun request() = RemotePlaybackSourceRequest(
+        identity = RemotePlaybackSourceIdentity.KugouProviderNative("222", "444"),
+        fileHash = hash,
+        playbackAccess = PlaybackAccess.Unresolved,
+        requestedQuality = AudioQuality.Standard,
+        remoteBinding = KugouRemoteBinding(
+            KugouBackendProvenance.Known(KugouBackend.LITE),
+            KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, "222"),
+        ),
+    )
+
+    private fun credentials() = LiteAudioRegistrationCredentials(
+        snapshot = LiteAudioRegistrationSnapshot(
+            installKey = "fixture-install",
+            credentialEpoch = 1L,
+            generation = 1L,
+            dfidPresent = true,
+            sourceVerifiedMid = true,
+            credentialBindingSha256 = "fixture-binding",
+        ),
+        namespace = OwnKugouLiteAudioNamespaceBinding(
+            mid = "123456789012345",
+            dfid = "fixture-dfid",
+        ),
+    )
+}

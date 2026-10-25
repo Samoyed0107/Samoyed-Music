@@ -98,14 +98,14 @@ internal class KugouLiteProductionAudioSourceProvider(
             }
             is LiteAudioSourceExchangeResult.Response -> {
                 LiteAudioPlaybackDiagnostics.emit(diagnosticAttempt, LiteAudioPlaybackDiagnostics.Stage.TRANSPORT_RESPONSE, httpStatus = response.httpStatus)
-                when (
-                val outcome = KugouLiteAudioSourceAdmission.admit(
+                val inspection = KugouLiteAudioSourceAdmission.inspect(
                     response.httpStatus,
                     response.body,
                     hash,
                     sourceUriPolicy,
                 )
-            ) {
+                emitFreeAdmissionInspection(diagnosticAttempt, inspection)
+                when (val outcome = inspection.outcome) {
                 is KugouLiteAudioSourceOutcome.Playable -> {
                     mark(LiteAudioPlaybackDiagnostics.Stage.URI_ADMITTED)
                     val now = elapsedMs()
@@ -144,6 +144,29 @@ internal class KugouLiteProductionAudioSourceProvider(
     companion object {
         /** Conservative source lease independently accepted by R15; the URI itself is never persisted. */
         const val SOURCE_LEASE_MS = 30L * 60_000L
+    }
+}
+
+private fun emitFreeAdmissionInspection(
+    attempt: PlaybackDiagnosticAttempt?,
+    inspection: KugouLiteAudioAdmissionInspection,
+) {
+    listOf(
+        LiteAudioPlaybackDiagnostics.Stage.FREE_HTTP_STATUS_CLASS to inspection.httpStatusClass,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_JSON_ROOT_VALIDITY to inspection.jsonRootValidity,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_STATUS_CLASS to inspection.statusClass,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_ERROR_CODE_CLASS to inspection.errorCodeClass,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_URL_FIELD_SHAPE to inspection.urlFieldShape,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_URL_CARDINALITY to inspection.urlCardinality,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_FAIL_PROCESS_SHAPE to inspection.failProcessShape,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_FAIL_PROCESS_CATEGORY to inspection.failProcessCategory,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_PRIV_STATUS_CLASS to inspection.privStatusClass,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_HASH_PRESENCE to inspection.hashPresence,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_HASH_MATCH_CLASS to inspection.hashMatchClass,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_RESOURCE_RIGHTS_CATEGORY to inspection.resourceRightsCategory,
+        LiteAudioPlaybackDiagnostics.Stage.FREE_FINAL_ADMISSION_REASON to inspection.finalAdmissionReason,
+    ).forEach { (stage, category) ->
+        LiteAudioPlaybackDiagnostics.emit(attempt, stage, detail = category.name)
     }
 }
 

@@ -23,6 +23,44 @@ internal sealed interface KugouLiteAudioSourceOutcome {
     data object Unavailable : KugouLiteAudioSourceOutcome
 }
 
+internal enum class KugouLiteFreeAdmissionClass {
+    HTTP_200, HTTP_AUTH_DENIED, HTTP_OTHER_2XX, HTTP_OTHER,
+    JSON_ROOT_VALID, JSON_ROOT_INVALID,
+    STATUS_0, STATUS_1, STATUS_2, STATUS_OTHER, STATUS_MISSING, STATUS_INVALID_TYPE,
+    ERROR_NONE, ERROR_ZERO, ERROR_NONZERO, ERROR_CONFLICTING, ERROR_INVALID_TYPE,
+    URL_MISSING, URL_ARRAY, URL_INVALID_TYPE,
+    URL_ZERO, URL_ONE_TO_FOUR, URL_MANY, URL_CARDINALITY_NOT_ARRAY,
+    FAIL_PROCESS_MISSING, FAIL_PROCESS_ARRAY, FAIL_PROCESS_INVALID_TYPE,
+    FAIL_PROCESS_NONE, FAIL_PROCESS_PKG_BUY, FAIL_PROCESS_OTHER, FAIL_PROCESS_INVALID_MEMBERS,
+    PRIV_STATUS_ONE, PRIV_STATUS_ZERO, PRIV_STATUS_OTHER, PRIV_STATUS_MISSING, PRIV_STATUS_INVALID_TYPE,
+    HASH_PRESENT, HASH_MISSING, HASH_INVALID_TYPE,
+    HASH_MATCH, HASH_MISMATCH, HASH_NOT_COMPARABLE,
+    RIGHTS_FREE, RIGHTS_VIP, RIGHTS_VERIFICATION, RIGHTS_UNAUTHORIZED, RIGHTS_SOURCE_MISSING, RIGHTS_UNKNOWN,
+    FINAL_PLAYABLE, FINAL_PAYWALL, FINAL_VERIFICATION_REQUIRED, FINAL_UNAUTHORIZED,
+    FINAL_HTTP_INVALID, FINAL_EXPECTED_HASH_INVALID, FINAL_UTF8_INVALID, FINAL_JSON_INVALID,
+    FINAL_STATUS_INVALID, FINAL_STATUS_UNAVAILABLE, FINAL_BUSINESS_ERROR,
+    FINAL_URL_SHAPE_INVALID, FINAL_URL_CARDINALITY_INVALID, FINAL_URL_ITEM_INVALID,
+    FINAL_FAIL_PROCESS_INVALID, FINAL_SOURCE_MISSING, FINAL_URI_REJECTED,
+    FINAL_RESOURCE_FIELDS_INVALID, FINAL_AUTH_THROUGH_INVALID, FINAL_UNEXPECTED_FAIL_PROCESS,
+}
+
+internal data class KugouLiteAudioAdmissionInspection(
+    val outcome: KugouLiteAudioSourceOutcome,
+    val httpStatusClass: KugouLiteFreeAdmissionClass,
+    val jsonRootValidity: KugouLiteFreeAdmissionClass,
+    val statusClass: KugouLiteFreeAdmissionClass,
+    val errorCodeClass: KugouLiteFreeAdmissionClass,
+    val urlFieldShape: KugouLiteFreeAdmissionClass,
+    val urlCardinality: KugouLiteFreeAdmissionClass,
+    val failProcessShape: KugouLiteFreeAdmissionClass,
+    val failProcessCategory: KugouLiteFreeAdmissionClass,
+    val privStatusClass: KugouLiteFreeAdmissionClass,
+    val hashPresence: KugouLiteFreeAdmissionClass,
+    val hashMatchClass: KugouLiteFreeAdmissionClass,
+    val resourceRightsCategory: KugouLiteFreeAdmissionClass,
+    val finalAdmissionReason: KugouLiteFreeAdmissionClass,
+)
+
 /**
  * Strict R16 admission for the independently proven Lite /v5/url full128 response family.
  * Unknown metadata is tolerated, but duplicate keys, malformed UTF-8/JSON, non-canonical
@@ -36,13 +74,70 @@ internal object KugouLiteAudioSourceAdmission {
         body: ByteArray,
         expectedHash: String,
         uriPolicy: (String) -> Boolean = String::isRestrictedLiteAudioUri,
-    ): KugouLiteAudioSourceOutcome {
-        if (httpStatus == 401 || httpStatus == 403) return KugouLiteAudioSourceOutcome.Unauthorized
-        if (httpStatus != 200 || body.isEmpty() || body.size > RESPONSE_CAP_BYTES) {
-            return if (httpStatus in 200..299) KugouLiteAudioSourceOutcome.InvalidResponse
-            else KugouLiteAudioSourceOutcome.Unavailable
+    ): KugouLiteAudioSourceOutcome = inspect(httpStatus, body, expectedHash, uriPolicy).outcome
+
+    fun inspect(
+        httpStatus: Int,
+        body: ByteArray,
+        expectedHash: String,
+        uriPolicy: (String) -> Boolean = String::isRestrictedLiteAudioUri,
+    ): KugouLiteAudioAdmissionInspection {
+        val httpClass = when (httpStatus) {
+            200 -> KugouLiteFreeAdmissionClass.HTTP_200
+            401, 403 -> KugouLiteFreeAdmissionClass.HTTP_AUTH_DENIED
+            in 201..299 -> KugouLiteFreeAdmissionClass.HTTP_OTHER_2XX
+            else -> KugouLiteFreeAdmissionClass.HTTP_OTHER
         }
-        if (!expectedHash.matches(Regex("[0-9a-fA-F]{32}"))) return KugouLiteAudioSourceOutcome.InvalidResponse
+        var jsonClass = KugouLiteFreeAdmissionClass.JSON_ROOT_INVALID
+        var statusClass = KugouLiteFreeAdmissionClass.STATUS_MISSING
+        var errorClass = KugouLiteFreeAdmissionClass.ERROR_NONE
+        var urlShape = KugouLiteFreeAdmissionClass.URL_MISSING
+        var urlCardinality = KugouLiteFreeAdmissionClass.URL_CARDINALITY_NOT_ARRAY
+        var failShape = KugouLiteFreeAdmissionClass.FAIL_PROCESS_MISSING
+        var failCategory = KugouLiteFreeAdmissionClass.FAIL_PROCESS_NONE
+        var privClass = KugouLiteFreeAdmissionClass.PRIV_STATUS_MISSING
+        var hashPresence = KugouLiteFreeAdmissionClass.HASH_MISSING
+        var hashMatch = KugouLiteFreeAdmissionClass.HASH_NOT_COMPARABLE
+
+        fun finish(
+            outcome: KugouLiteAudioSourceOutcome,
+            finalReason: KugouLiteFreeAdmissionClass,
+            rights: KugouLiteFreeAdmissionClass = KugouLiteFreeAdmissionClass.RIGHTS_UNKNOWN,
+        ) = KugouLiteAudioAdmissionInspection(
+            outcome = outcome,
+            httpStatusClass = httpClass,
+            jsonRootValidity = jsonClass,
+            statusClass = statusClass,
+            errorCodeClass = errorClass,
+            urlFieldShape = urlShape,
+            urlCardinality = urlCardinality,
+            failProcessShape = failShape,
+            failProcessCategory = failCategory,
+            privStatusClass = privClass,
+            hashPresence = hashPresence,
+            hashMatchClass = hashMatch,
+            resourceRightsCategory = rights,
+            finalAdmissionReason = finalReason,
+        )
+
+        if (httpStatus == 401 || httpStatus == 403) {
+            return finish(
+                KugouLiteAudioSourceOutcome.Unauthorized,
+                KugouLiteFreeAdmissionClass.FINAL_UNAUTHORIZED,
+                KugouLiteFreeAdmissionClass.RIGHTS_UNAUTHORIZED,
+            )
+        }
+        if (httpStatus != 200 || body.isEmpty() || body.size > RESPONSE_CAP_BYTES) {
+            val outcome = if (httpStatus in 200..299) KugouLiteAudioSourceOutcome.InvalidResponse
+            else KugouLiteAudioSourceOutcome.Unavailable
+            return finish(outcome, KugouLiteFreeAdmissionClass.FINAL_HTTP_INVALID)
+        }
+        if (!expectedHash.matches(Regex("[0-9a-fA-F]{32}"))) {
+            return finish(
+                KugouLiteAudioSourceOutcome.InvalidResponse,
+                KugouLiteFreeAdmissionClass.FINAL_EXPECTED_HASH_INVALID,
+            )
+        }
         val decoded = try {
             Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -50,39 +145,126 @@ internal object KugouLiteAudioSourceAdmission {
                 .decode(ByteBuffer.wrap(body))
                 .toString()
         } catch (_: Exception) {
-            return KugouLiteAudioSourceOutcome.InvalidResponse
+            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_UTF8_INVALID)
         }
         val root = runCatching { parseStrictRoot(decoded) }.getOrNull()
-            ?: return KugouLiteAudioSourceOutcome.InvalidResponse
-        val status = root.strictInt("status") ?: return KugouLiteAudioSourceOutcome.InvalidResponse
+            ?: return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_JSON_INVALID)
+        jsonClass = KugouLiteFreeAdmissionClass.JSON_ROOT_VALID
+
+        statusClass = root.classifyInt(
+            "status",
+            zero = KugouLiteFreeAdmissionClass.STATUS_0,
+            one = KugouLiteFreeAdmissionClass.STATUS_1,
+            two = KugouLiteFreeAdmissionClass.STATUS_2,
+            other = KugouLiteFreeAdmissionClass.STATUS_OTHER,
+            missing = KugouLiteFreeAdmissionClass.STATUS_MISSING,
+            invalid = KugouLiteFreeAdmissionClass.STATUS_INVALID_TYPE,
+        )
+        errorClass = root.classifyBusinessErrors()
+        urlShape = root.classifyArrayShape("url", KugouLiteFreeAdmissionClass.URL_MISSING, KugouLiteFreeAdmissionClass.URL_ARRAY, KugouLiteFreeAdmissionClass.URL_INVALID_TYPE)
+        urlCardinality = root.classifyArrayCardinality("url")
+        failShape = root.classifyArrayShape(
+            "fail_process",
+            KugouLiteFreeAdmissionClass.FAIL_PROCESS_MISSING,
+            KugouLiteFreeAdmissionClass.FAIL_PROCESS_ARRAY,
+            KugouLiteFreeAdmissionClass.FAIL_PROCESS_INVALID_TYPE,
+        )
+        failCategory = root.classifyFailProcess()
+        privClass = root.classifyInt(
+            "priv_status",
+            zero = KugouLiteFreeAdmissionClass.PRIV_STATUS_ZERO,
+            one = KugouLiteFreeAdmissionClass.PRIV_STATUS_ONE,
+            two = KugouLiteFreeAdmissionClass.PRIV_STATUS_OTHER,
+            other = KugouLiteFreeAdmissionClass.PRIV_STATUS_OTHER,
+            missing = KugouLiteFreeAdmissionClass.PRIV_STATUS_MISSING,
+            invalid = KugouLiteFreeAdmissionClass.PRIV_STATUS_INVALID_TYPE,
+        )
+        hashPresence = when (val hash = root.fields["hash"]) {
+            null -> KugouLiteFreeAdmissionClass.HASH_MISSING
+            is LiteJson.StringValue -> KugouLiteFreeAdmissionClass.HASH_PRESENT
+            else -> KugouLiteFreeAdmissionClass.HASH_INVALID_TYPE
+        }
+        hashMatch = when (val hash = root.fields["hash"]) {
+            is LiteJson.StringValue -> if (hash.value.equals(expectedHash, ignoreCase = true)) {
+                KugouLiteFreeAdmissionClass.HASH_MATCH
+            } else {
+                KugouLiteFreeAdmissionClass.HASH_MISMATCH
+            }
+            else -> KugouLiteFreeAdmissionClass.HASH_NOT_COMPARABLE
+        }
+
+        val status = root.strictInt("status")
+            ?: return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_STATUS_INVALID)
+        if (errorClass == KugouLiteFreeAdmissionClass.ERROR_INVALID_TYPE ||
+            errorClass == KugouLiteFreeAdmissionClass.ERROR_CONFLICTING
+        ) {
+            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_BUSINESS_ERROR)
+        }
         val errorCodes = listOf("errcode", "error_code", "err_code").mapNotNull(root::strictInt)
 
         if (status == 0 && errorCodes.any { it == 20028 }) {
-            return KugouLiteAudioSourceOutcome.VerificationRequired
+            return finish(
+                KugouLiteAudioSourceOutcome.VerificationRequired,
+                KugouLiteFreeAdmissionClass.FINAL_VERIFICATION_REQUIRED,
+                KugouLiteFreeAdmissionClass.RIGHTS_VERIFICATION,
+            )
         }
         if (status == 2) {
-            if (errorCodes.any { it != 0 }) return KugouLiteAudioSourceOutcome.InvalidResponse
+            if (errorCodes.any { it != 0 }) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_BUSINESS_ERROR)
+            }
+            if (urlShape == KugouLiteFreeAdmissionClass.URL_INVALID_TYPE) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_SHAPE_INVALID)
+            }
             val urls = root.array("url")
-            if (urls != null && urls.values.isNotEmpty()) return KugouLiteAudioSourceOutcome.InvalidResponse
-            val fail = root.array("fail_process")?.values?.mapNotNull { (it as? LiteJson.StringValue)?.value }
-                ?: return KugouLiteAudioSourceOutcome.InvalidResponse
+            if (urls != null && urls.values.isNotEmpty()) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_CARDINALITY_INVALID)
+            }
+            if (failShape != KugouLiteFreeAdmissionClass.FAIL_PROCESS_ARRAY ||
+                failCategory == KugouLiteFreeAdmissionClass.FAIL_PROCESS_INVALID_MEMBERS
+            ) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_FAIL_PROCESS_INVALID)
+            }
+            val fail = root.array("fail_process")!!.values.map { (it as LiteJson.StringValue).value }
             return if (fail.size == 2 && fail.toSet() == setOf("pkg", "buy")) {
-                KugouLiteAudioSourceOutcome.Paywall
+                finish(
+                    KugouLiteAudioSourceOutcome.Paywall,
+                    KugouLiteFreeAdmissionClass.FINAL_PAYWALL,
+                    KugouLiteFreeAdmissionClass.RIGHTS_VIP,
+                )
             } else {
-                KugouLiteAudioSourceOutcome.InvalidResponse
+                finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_FAIL_PROCESS_INVALID)
             }
         }
-        if (status != 1) return KugouLiteAudioSourceOutcome.Unavailable
-        if (errorCodes.any { it != 0 }) return KugouLiteAudioSourceOutcome.InvalidResponse
+        if (status != 1) {
+            return finish(KugouLiteAudioSourceOutcome.Unavailable, KugouLiteFreeAdmissionClass.FINAL_STATUS_UNAVAILABLE)
+        }
+        if (errorCodes.any { it != 0 }) {
+            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_BUSINESS_ERROR)
+        }
 
-        val urlValues = root.array("url")?.values ?: return KugouLiteAudioSourceOutcome.SourceMissing
-        if (urlValues.isEmpty()) return KugouLiteAudioSourceOutcome.SourceMissing
-        if (urlValues.size > 4) return KugouLiteAudioSourceOutcome.InvalidResponse
+        if (urlShape == KugouLiteFreeAdmissionClass.URL_INVALID_TYPE) {
+            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_SHAPE_INVALID)
+        }
+        val urlValues = root.array("url")?.values ?: return finish(
+            KugouLiteAudioSourceOutcome.SourceMissing,
+            KugouLiteFreeAdmissionClass.FINAL_SOURCE_MISSING,
+            KugouLiteFreeAdmissionClass.RIGHTS_SOURCE_MISSING,
+        )
+        if (urlValues.isEmpty()) return finish(
+            KugouLiteAudioSourceOutcome.SourceMissing,
+            KugouLiteFreeAdmissionClass.FINAL_SOURCE_MISSING,
+            KugouLiteFreeAdmissionClass.RIGHTS_SOURCE_MISSING,
+        )
+        if (urlValues.size > 4) {
+            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_CARDINALITY_INVALID)
+        }
         val urls = urlValues.map {
-            (it as? LiteJson.StringValue)?.value ?: return KugouLiteAudioSourceOutcome.InvalidResponse
+            (it as? LiteJson.StringValue)?.value
+                ?: return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_ITEM_INVALID)
         }
         if (urls.any { !uriPolicy(it) }) {
-            return KugouLiteAudioSourceOutcome.InvalidResponse
+            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URI_REJECTED)
         }
         if (root.strictInt("priv_status") != 1 ||
             root.strictInt("bitRate") != 128_000 ||
@@ -92,18 +274,26 @@ internal object KugouLiteAudioSourceAdmission {
             !root.string("std_hash").equals(expectedHash, ignoreCase = true) ||
             root.string("extName")?.lowercase() != "mp3"
         ) {
-            return KugouLiteAudioSourceOutcome.InvalidResponse
+            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
         }
         root.array("auth_through")?.let {
-            if (it.values.isNotEmpty()) return KugouLiteAudioSourceOutcome.InvalidResponse
+            if (it.values.isNotEmpty()) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_AUTH_THROUGH_INVALID)
+            }
         }
-        if (root.fields.containsKey("fail_process")) return KugouLiteAudioSourceOutcome.InvalidResponse
+        if (root.fields.containsKey("fail_process")) {
+            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_UNEXPECTED_FAIL_PROCESS)
+        }
 
-        return KugouLiteAudioSourceOutcome.Playable(
-            uri = urls.first(),
-            bitRate = 128_000,
-            timeLengthSeconds = root.strictInt("timeLength")!!,
-            fileSizeBytes = root.strictLong("fileSize")!!,
+        return finish(
+            KugouLiteAudioSourceOutcome.Playable(
+                uri = urls.first(),
+                bitRate = 128_000,
+                timeLengthSeconds = root.strictInt("timeLength")!!,
+                fileSizeBytes = root.strictLong("fileSize")!!,
+            ),
+            KugouLiteFreeAdmissionClass.FINAL_PLAYABLE,
+            KugouLiteFreeAdmissionClass.RIGHTS_FREE,
         )
     }
 }
@@ -170,3 +360,74 @@ private fun LiteJson.ObjectValue.string(name: String): String? =
 
 private fun LiteJson.ObjectValue.array(name: String): LiteJson.ArrayValue? =
     fields[name] as? LiteJson.ArrayValue
+
+private fun LiteJson.ObjectValue.classifyInt(
+    name: String,
+    zero: KugouLiteFreeAdmissionClass,
+    one: KugouLiteFreeAdmissionClass,
+    two: KugouLiteFreeAdmissionClass,
+    other: KugouLiteFreeAdmissionClass,
+    missing: KugouLiteFreeAdmissionClass,
+    invalid: KugouLiteFreeAdmissionClass,
+): KugouLiteFreeAdmissionClass = when (val value = fields[name]) {
+    null -> missing
+    !is LiteJson.NumberValue -> invalid
+    else -> when (value.raw.takeIf { it.matches(Regex("-?(0|[1-9][0-9]*)")) }?.toIntOrNull()) {
+        null -> invalid
+        0 -> zero
+        1 -> one
+        2 -> two
+        else -> other
+    }
+}
+
+private fun LiteJson.ObjectValue.classifyBusinessErrors(): KugouLiteFreeAdmissionClass {
+    val names = listOf("errcode", "error_code", "err_code")
+    val present = names.filter(fields::containsKey)
+    if (present.isEmpty()) return KugouLiteFreeAdmissionClass.ERROR_NONE
+    val values = present.map { name ->
+        val node = fields.getValue(name)
+        if (node !is LiteJson.NumberValue) return KugouLiteFreeAdmissionClass.ERROR_INVALID_TYPE
+        node.raw.takeIf { it.matches(Regex("-?(0|[1-9][0-9]*)")) }?.toIntOrNull()
+            ?: return KugouLiteFreeAdmissionClass.ERROR_INVALID_TYPE
+    }
+    if (values.toSet().size > 1) return KugouLiteFreeAdmissionClass.ERROR_CONFLICTING
+    return if (values.all { it == 0 }) KugouLiteFreeAdmissionClass.ERROR_ZERO
+    else KugouLiteFreeAdmissionClass.ERROR_NONZERO
+}
+
+private fun LiteJson.ObjectValue.classifyArrayShape(
+    name: String,
+    missing: KugouLiteFreeAdmissionClass,
+    array: KugouLiteFreeAdmissionClass,
+    invalid: KugouLiteFreeAdmissionClass,
+): KugouLiteFreeAdmissionClass = when (fields[name]) {
+    null -> missing
+    is LiteJson.ArrayValue -> array
+    else -> invalid
+}
+
+private fun LiteJson.ObjectValue.classifyArrayCardinality(name: String): KugouLiteFreeAdmissionClass =
+    when (val value = fields[name]) {
+        !is LiteJson.ArrayValue -> KugouLiteFreeAdmissionClass.URL_CARDINALITY_NOT_ARRAY
+        else -> when (value.values.size) {
+            0 -> KugouLiteFreeAdmissionClass.URL_ZERO
+            in 1..4 -> KugouLiteFreeAdmissionClass.URL_ONE_TO_FOUR
+            else -> KugouLiteFreeAdmissionClass.URL_MANY
+        }
+    }
+
+private fun LiteJson.ObjectValue.classifyFailProcess(): KugouLiteFreeAdmissionClass {
+    val value = fields["fail_process"] ?: return KugouLiteFreeAdmissionClass.FAIL_PROCESS_NONE
+    if (value !is LiteJson.ArrayValue) return KugouLiteFreeAdmissionClass.FAIL_PROCESS_INVALID_MEMBERS
+    if (value.values.any { it !is LiteJson.StringValue }) {
+        return KugouLiteFreeAdmissionClass.FAIL_PROCESS_INVALID_MEMBERS
+    }
+    val strings = value.values.map { (it as LiteJson.StringValue).value }
+    if (strings.isEmpty()) return KugouLiteFreeAdmissionClass.FAIL_PROCESS_NONE
+    return if (strings.size == 2 && strings.toSet() == setOf("pkg", "buy")) {
+        KugouLiteFreeAdmissionClass.FAIL_PROCESS_PKG_BUY
+    } else {
+        KugouLiteFreeAdmissionClass.FAIL_PROCESS_OTHER
+    }
+}
