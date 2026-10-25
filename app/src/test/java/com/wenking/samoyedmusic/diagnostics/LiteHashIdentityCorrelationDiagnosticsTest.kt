@@ -1,6 +1,8 @@
 package com.wenking.samoyedmusic.diagnostics
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,5 +49,36 @@ class LiteHashIdentityCorrelationDiagnosticsTest {
         assertTrue(LiteHashIdentityCorrelationDiagnostics.hasFavoriteIdentity("9001"))
         assertFalse(LiteHashIdentityCorrelationDiagnostics.hasFavoriteIdentity("9002"))
         assertFalse(LiteHashIdentityCorrelationDiagnostics.hasFavoriteIdentity("invalid"))
+    }
+
+    @Test fun lastFavoritePlaybackTargetIsSetOnlyByExactFavoriteRequestCorrelation() {
+        LiteHashIdentityCorrelationDiagnostics.clearForTesting()
+        LiteHashIdentityCorrelationDiagnostics.registerFavorite(
+            mixSongId = "9001",
+            topLevelHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            level2Hash = null,
+            selectedHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
+        LiteHashIdentityCorrelationDiagnostics.registerSearch(
+            mixSongId = "9002",
+            fileHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        )
+
+        assertNull(LiteHashIdentityCorrelationDiagnostics.lastFavoritePlaybackMixSongIdForDebug())
+        LiteHashIdentityCorrelationDiagnostics.relations(
+            mixSongId = "9002",
+            requestHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            returnedHash = null,
+            returnedStandardHash = null,
+        )
+        assertNull(LiteHashIdentityCorrelationDiagnostics.lastFavoritePlaybackMixSongIdForDebug())
+
+        LiteHashIdentityCorrelationDiagnostics.relations(
+            mixSongId = "9001",
+            requestHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            returnedHash = "cccccccccccccccccccccccccccccccc",
+            returnedStandardHash = "cccccccccccccccccccccccccccccccc",
+        )
+        assertEquals("9001", LiteHashIdentityCorrelationDiagnostics.lastFavoritePlaybackMixSongIdForDebug())
     }
 }

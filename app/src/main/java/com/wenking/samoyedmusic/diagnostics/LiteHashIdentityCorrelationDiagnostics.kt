@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.diagnostics
 
 import com.wenking.samoyedmusic.BuildConfig
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 internal data class LiteHashIdentitySnapshot(
     val favoriteTopLevelHash: String? = null,
@@ -43,6 +44,7 @@ internal enum class LiteHashIdentityRelation {
 internal object LiteHashIdentityCorrelationDiagnostics {
     private const val MAX_ENTRIES = 256
     private val entries = ConcurrentHashMap<String, LiteHashIdentitySnapshot>()
+    private val lastFavoritePlaybackMixSongId = AtomicReference<String?>(null)
     private val hashRegex = Regex("(?i)[0-9a-f]{32}")
     private val mixRegex = Regex("[1-9][0-9]*")
 
@@ -81,6 +83,9 @@ internal object LiteHashIdentityCorrelationDiagnostics {
             snapshot.favoriteSelectedHash != null
     }
 
+    fun lastFavoritePlaybackMixSongIdForDebug(): String? =
+        if (BuildConfig.DEBUG) lastFavoritePlaybackMixSongId.get() else null
+
     fun relations(
         mixSongId: String,
         requestHash: String?,
@@ -96,6 +101,9 @@ internal object LiteHashIdentityCorrelationDiagnostics {
         val level2 = snapshot.favoriteLevel2Hash
         val selected = snapshot.favoriteSelectedHash
         val search = snapshot.searchFileHash
+        if (request != null && (top != null || level2 != null || selected != null)) {
+            lastFavoritePlaybackMixSongId.set(mixSongId)
+        }
         return buildSet {
             if (top != null || level2 != null || selected != null) add(LiteHashIdentityRelation.FAVORITE_PRESENT)
             if (top != null) add(LiteHashIdentityRelation.FAVORITE_TOP_PRESENT)
@@ -125,6 +133,7 @@ internal object LiteHashIdentityCorrelationDiagnostics {
 
     internal fun clearForTesting() {
         entries.clear()
+        lastFavoritePlaybackMixSongId.set(null)
     }
 
     private fun ensureCapacity() {

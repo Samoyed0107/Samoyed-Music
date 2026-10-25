@@ -16,5 +16,12 @@
             android:authorities="${applicationId}.media3.localruntime"
             android:exported="false"
             android:grantUriPermissions="false" />
+        <receiver
+            android:name=".diagnostics.FavoriteExactSearchProbeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.wenking.samoyedmusic.DEBUG_FAVORITE_EXACT_SEARCH_PROBE" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

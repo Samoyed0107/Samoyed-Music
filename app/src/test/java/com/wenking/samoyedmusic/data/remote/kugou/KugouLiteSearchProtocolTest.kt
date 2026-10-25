@@ -91,6 +91,35 @@ class KugouLiteSearchProtocolTest {
     }
 
     @Test
+    fun diagnosticPageFactoryChangesOnlyBoundedPageAndResignsTransmittedParameters() {
+        val request = fixtureFactory().createDiagnosticsPage("secret base", page = 2)
+        val transmitted = request.url.queryParameterNames.associateWith { key ->
+            request.url.queryParameter(key).orEmpty()
+        }.toMutableMap()
+        val signature = transmitted.remove("signature")
+
+        assertEquals("2", transmitted["page"])
+        assertEquals(
+            KugouRequestProfiles.ACCEPTED_LITE_SEARCH_3116_11520.sign(transmitted),
+            signature,
+        )
+        assertEquals("30", transmitted["pagesize"])
+    }
+
+    @Test
+    fun diagnosticPageFactoryRejectsUnboundedPages() {
+        listOf(0, 51).forEach { page ->
+            var rejected = false
+            try {
+                fixtureFactory().createDiagnosticsPage("secret base", page)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue(rejected)
+        }
+    }
+
+    @Test
     fun factory_rejectsCredentialOrRegisteredDeviceContext() {
         listOf(
             KugouAnonymousContext(mid = FIXED_MID, uuid = "registered", dfid = "-", userId = "0"),

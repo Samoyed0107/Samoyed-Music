@@ -32,7 +32,14 @@ internal class KugouLiteSearchRequestFactory(
         require(context.mid.matches(DECIMAL_MID)) { "Lite Search requires a synthetic decimal MID." }
     }
 
-    fun create(query: String): Request {
+    fun create(query: String): Request = create(query, page = 1)
+
+    internal fun createDiagnosticsPage(query: String, page: Int): Request {
+        require(page in 1..50) { "Diagnostic Lite Search page must stay bounded." }
+        return create(query, page)
+    }
+
+    private fun create(query: String, page: Int): Request {
         require(query.isNotBlank()) { "Lite Search query must be nonblank." }
 
         val clientTime = clockSeconds().toString()
@@ -49,7 +56,7 @@ internal class KugouLiteSearchRequestFactory(
             "token" to "",
             "userid" to context.userId,
             "keyword" to query,
-            "page" to "1",
+            "page" to page.toString(),
             "pagesize" to KUGOU_SEARCH_PAGE_SIZE.toString(),
             "platform" to "AndroidFilter",
             "tag" to "em",
