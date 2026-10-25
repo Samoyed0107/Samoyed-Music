@@ -100,7 +100,7 @@ class KugouAudioIdentityProtocolTest {
     fun establishedProviderQualityHashesCompareOnlyWithinTheirOwnTier() {
         mapOf("hash_320" to AudioQuality.HighQuality, "hash_flac" to AudioQuality.SuperQuality,
             "hash_high" to AudioQuality.HiRes).forEach { (field, quality) ->
-            val sameTierLookup = lookup.copy(expectedQualityHashes = mapOf(quality to OTHER_HASH))
+            val sameTierLookup = lookup.copy(expectedQualityHashes = mapOf(quality to OTHER_HASH), strictQualityHashes = true)
             val matching = body().replace("\"hash\":\"$HASH\"", "\"hash\":\"$HASH\",\"$field\":\"$OTHER_HASH\"")
             val conflicting = matching.replace("\"$field\":\"$OTHER_HASH\"", "\"$field\":\"cccccccccccccccccccccccccccccccc\"")
             assertTrue(parser.parse(matching, sameTierLookup) is RemoteDataResult.Success)
@@ -125,7 +125,7 @@ class KugouAudioIdentityProtocolTest {
 
     @Test
     fun detailedFailuresExposeOnlyClosedPredicateCategories() {
-        val highLookup = lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HighQuality to OTHER_HASH))
+        val highLookup = lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HighQuality to OTHER_HASH), strictQualityHashes = true)
         val highConflict = body().replace(
             "\"hash\":\"$HASH\"",
             "\"hash\":\"$HASH\",\"hash_320\":\"cccccccccccccccccccccccccccccccc\"",
@@ -194,7 +194,7 @@ class KugouAudioIdentityProtocolTest {
         )
         val d07 = parser.parseDetailed(
             hqBody,
-            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HighQuality to OTHER_HASH)),
+            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HighQuality to OTHER_HASH), strictQualityHashes = true),
         ) as KugouAudioIdentityParseResult.Failure
         assertEquals(KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT, d07.reason)
         assertTrue(d07.observations.contains(KugouAudioIdentityObservationCategory.HQ_HASH_CONFLICT))
@@ -205,7 +205,7 @@ class KugouAudioIdentityProtocolTest {
         )
         val d08 = parser.parseDetailed(
             sqBody,
-            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.SuperQuality to OTHER_HASH)),
+            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.SuperQuality to OTHER_HASH), strictQualityHashes = true),
         ) as KugouAudioIdentityParseResult.Failure
         assertEquals(KugouAudioIdentityInvalidReason.SQ_HASH_CONFLICT, d08.reason)
 
@@ -215,7 +215,7 @@ class KugouAudioIdentityProtocolTest {
         )
         val d09 = parser.parseDetailed(
             hiResBody,
-            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HiRes to OTHER_HASH)),
+            lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HiRes to OTHER_HASH), strictQualityHashes = true),
         ) as KugouAudioIdentityParseResult.Failure
         assertEquals(KugouAudioIdentityInvalidReason.HIRES_HASH_CONFLICT, d09.reason)
 
@@ -225,6 +225,40 @@ class KugouAudioIdentityProtocolTest {
             d10.value.observedQualityHashes[AudioQuality.HighQuality],
         )
         assertTrue(d10.observations.contains(KugouAudioIdentityObservationCategory.HQ_HASH_MATCH))
+    }
+
+    @Test
+    fun unrelatedMalformedRenditionDoesNotRejectCanonicalStandardOrLiteHq() {
+        for ((field, quality) in listOf(
+            "hash_320" to AudioQuality.HighQuality,
+            "hash_flac" to AudioQuality.SuperQuality,
+            "hash_high" to AudioQuality.HiRes,
+        )) {
+            val response = body().replace("\"hash\":\"$HASH\"", "\"hash\":\"$HASH\",\"$field\":\"invalid\"")
+            val parsed = parser.parseDetailed(response, lookup) as KugouAudioIdentityParseResult.Success
+            assertTrue(quality in parsed.value.malformedQualityHashes)
+            assertFalse(quality in parsed.value.observedQualityHashes)
+            val exact = lookup.copy(expectedQualityHashes = mapOf(quality to OTHER_HASH), strictQualityHashes = true)
+            assertTrue(parser.parse(response, exact) is RemoteDataResult.Failure)
+        }
+        val liteHq = body().replace("\"hash\":\"$HASH\"",
+            "\"hash\":\"$HASH\",\"hash_320\":\"$OTHER_HASH\",\"hash_high\":\"broken\"")
+        val parsed = parser.parseDetailed(liteHq, lookup) as KugouAudioIdentityParseResult.Success
+        assertEquals(OTHER_HASH, parsed.value.observedQualityHashes[AudioQuality.HighQuality])
+        assertTrue(AudioQuality.HiRes in parsed.value.malformedQualityHashes)
+        assertFalse(AudioQuality.HighQuality in parsed.value.malformedQualityHashes)
+    }
+
+    @Test
+    fun unrelatedMismatchIsRecordedRatherThanTerminal() {
+        val response = body().replace("\"hash\":\"$HASH\"",
+            "\"hash\":\"$HASH\",\"hash_320\":\"cccccccccccccccccccccccccccccccc\"")
+        val parsed = parser.parseDetailed(response, lookup.copy(
+            expectedQualityHashes = mapOf(AudioQuality.HighQuality to OTHER_HASH),
+        )) as KugouAudioIdentityParseResult.Success
+        assertTrue(AudioQuality.HighQuality in parsed.value.mismatchedQualityHashes)
+        assertTrue(parsed.observations.contains(KugouAudioIdentityObservationCategory.HQ_HASH_CONFLICT))
+        assertTrue(parser.parse(body().replace(HASH, OTHER_HASH), lookup) is RemoteDataResult.Failure)
     }
 
     private fun body() = """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"audio_id":333,"album_id":444},"audio_info":{"hash":"$HASH"}}]}"""

@@ -34,6 +34,8 @@ internal data class KugouAudioIdentityLookup(
     val expectedStandardHash: String?,
     val knownAlbumId: String?,
     val expectedQualityHashes: Map<AudioQuality, String> = emptyMap(),
+    val strictQualityHashes: Boolean = false,
+    val requiredQuality: AudioQuality? = null,
 )
 
 internal data class KugouAudioIdentity(
@@ -41,6 +43,8 @@ internal data class KugouAudioIdentity(
     val audioId: String?,
     val albumId: String?,
     val observedQualityHashes: Map<AudioQuality, String> = emptyMap(),
+    val malformedQualityHashes: Set<AudioQuality> = emptySet(),
+    val mismatchedQualityHashes: Set<AudioQuality> = emptySet(),
 )
 
 internal enum class KugouAudioIdentityObservationCategory {
@@ -60,12 +64,15 @@ internal enum class KugouAudioIdentityObservationCategory {
     HQ_HASH_ABSENT,
     HQ_HASH_MATCH,
     HQ_HASH_CONFLICT,
+    HQ_HASH_INVALID,
     SQ_HASH_ABSENT,
     SQ_HASH_MATCH,
     SQ_HASH_CONFLICT,
+    SQ_HASH_INVALID,
     HIRES_HASH_ABSENT,
     HIRES_HASH_MATCH,
     HIRES_HASH_CONFLICT,
+    HIRES_HASH_INVALID,
 }
 
 internal enum class KugouAudioIdentityInvalidReason {
@@ -284,6 +291,8 @@ internal class KugouAudioIdentityResponseParser {
                 AudioQuality.HiRes to listOf("hash_high"),
             )
             val observedQualityHashes = linkedMapOf<AudioQuality, String>()
+            val malformedQualityHashes = mutableSetOf<AudioQuality>()
+            val mismatchedQualityHashes = mutableSetOf<AudioQuality>()
             for ((quality, fields) in hashFields) {
                 val presentFields = fields.filter { audioInfo?.has(it) == true }
                 if (presentFields.isEmpty()) {
@@ -292,16 +301,28 @@ internal class KugouAudioIdentityResponseParser {
                 }
                 for (key in presentFields) {
                     val hash = audioInfo?.text(key)?.takeIf(FILE_HASH::matches)
-                        ?: return invalid(hashInvalidReason(quality))
+                    if (hash == null) {
+                        if (quality == AudioQuality.Standard ||
+                            (lookup.strictQualityHashes && quality in lookup.expectedQualityHashes) || quality == lookup.requiredQuality
+                        ) return invalid(hashInvalidReason(quality))
+                        malformedQualityHashes += quality
+                        observe(hashInvalidObservation(quality))
+                        continue
+                    }
                     val expectedHash = lookup.expectedQualityHashes[quality]
                         ?: lookup.expectedStandardHash?.takeIf { quality == AudioQuality.Standard }
                     if (expectedHash != null && !hash.equals(expectedHash, ignoreCase = true)) {
                         observe(hashObservation(quality, conflict = true, absent = false))
-                        return invalid(hashConflictReason(quality))
+                        if (quality == AudioQuality.Standard || lookup.strictQualityHashes || quality == lookup.requiredQuality) {
+                            return invalid(hashConflictReason(quality))
+                        }
+                        mismatchedQualityHashes += quality
                     }
                     observedQualityHashes.putIfAbsent(quality, hash.lowercase())
                 }
-                observe(hashObservation(quality, conflict = false, absent = false))
+                if (quality !in malformedQualityHashes && quality !in mismatchedQualityHashes) {
+                    observe(hashObservation(quality, conflict = false, absent = false))
+                }
             }
             KugouAudioIdentityParseResult.Success(
                 KugouAudioIdentity(
@@ -309,6 +330,8 @@ internal class KugouAudioIdentityResponseParser {
                     audioId = audioId,
                     albumId = albumId ?: infoAlbumId,
                     observedQualityHashes = observedQualityHashes,
+                    malformedQualityHashes = malformedQualityHashes,
+                    mismatchedQualityHashes = mismatchedQualityHashes,
                 ),
                 observations.distinct(),
             )
@@ -349,6 +372,13 @@ internal class KugouAudioIdentityResponseParser {
             else -> KugouAudioIdentityObservationCategory.HIRES_HASH_MATCH
         }
         AudioQuality.Unknown -> error("Unknown quality is not an identity hash tier.")
+    }
+
+    private fun hashInvalidObservation(quality: AudioQuality): KugouAudioIdentityObservationCategory = when (quality) {
+        AudioQuality.HighQuality -> KugouAudioIdentityObservationCategory.HQ_HASH_INVALID
+        AudioQuality.SuperQuality -> KugouAudioIdentityObservationCategory.SQ_HASH_INVALID
+        AudioQuality.HiRes -> KugouAudioIdentityObservationCategory.HIRES_HASH_INVALID
+        else -> error("Only high-tier malformed hashes are rendition-local.")
     }
 
     private fun hashInvalidReason(quality: AudioQuality): KugouAudioIdentityInvalidReason = when (quality) {

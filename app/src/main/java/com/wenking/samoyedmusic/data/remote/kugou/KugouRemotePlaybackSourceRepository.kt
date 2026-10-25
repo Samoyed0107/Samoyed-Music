@@ -151,11 +151,11 @@ internal class KugouRemotePlaybackSourceRepository(
                         expectedStandardHash = privilege.qualityHashes[AudioQuality.Standard],
                         knownAlbumId = request.albumId,
                         expectedQualityHashes = buildMap {
-                            putAll(privilege.qualityHashes)
                             effectiveRendition.quality?.let { quality ->
                                 effectiveRendition.hash?.let { hash -> put(quality, hash) }
                             }
                         },
+                        requiredQuality = effectiveRendition.quality,
                     ),
                     fileHash = sourceHash,
                     requestedQuality = effectiveRendition.quality,

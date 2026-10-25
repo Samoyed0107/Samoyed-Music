@@ -422,7 +422,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
                 ?.takeIf(productionAuthRuntime::isCurrent)
             if (current == null || request.songRef == null) null else {
                 when (val result = KugouAudioIdentityRepository().hydrate(
-                    KugouAudioIdentityLookup(request.songRef.nativeId, request.providerContentKey, album, hashes),
+                    KugouAudioIdentityLookup(request.songRef.nativeId, request.providerContentKey, album, hashes, strictQualityHashes = true),
                     current, productionAuthRuntime::isCurrent,
                 )) {
                     is KugouAuthenticatedTrackerDataResult.Success -> result.value.albumAudioId to result.value.albumId

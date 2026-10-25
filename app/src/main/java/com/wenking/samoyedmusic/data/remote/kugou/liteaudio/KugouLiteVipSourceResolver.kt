@@ -482,6 +482,20 @@ internal class KugouLiteVipSourceResolver(
             }
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CONTENT_GRANT_CLASS)
             if (candidate.quality in HIGH_TIER_QUALITIES) {
+                if (candidate.quality in (hydratedIdentity?.malformedQualityHashes ?: emptySet())) {
+                    trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION, "RENDITION_LOCAL_MALFORMED")
+                    LiteAudioPlaybackDiagnostics.emitRenditionDecision(
+                        coroutineContext[PlaybackDiagnosticAttempt],
+                        requested = requestedQuality,
+                        candidate = candidate.quality,
+                        effective = null,
+                        result = "RENDITION_LOCAL_MALFORMED",
+                    )
+                    if (request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL) {
+                        return failure(LiteVipSourceFailure.RenditionIdentityMismatch(candidate.quality))
+                    }
+                    continue
+                }
                 val observedHash = hydratedIdentity?.observedQualityHashes?.get(candidate.quality)
                 if (observedHash != null && !observedHash.equals(candidate.hash, ignoreCase = true)) {
                     trace(

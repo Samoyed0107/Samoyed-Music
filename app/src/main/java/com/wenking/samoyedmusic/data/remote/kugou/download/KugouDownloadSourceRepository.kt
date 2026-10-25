@@ -119,6 +119,7 @@ internal class KugouDownloadSourceRepository(
                 expectedQualityHashes = privilege.capabilities.mapValues { (_, capability) ->
                     capability.providerRenditionHash
                 },
+                strictQualityHashes = true,
             )
             when (val result = authenticated.fetchWithIdentity(
                 fileHash = sourceHash,

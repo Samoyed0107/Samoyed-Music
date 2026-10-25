@@ -1229,6 +1229,85 @@ class KugouLiteVipSourceResolverTest {
         assertEquals(0, chargedCalls)
     }
 
+
+    @Test fun canonicalHqSurvivesUnusedMalformedHiResField() = runBlocking {
+        val charged = mutableListOf<String>()
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200,
+                    """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$STD","hash_320":"$HQ","hash_flac":"$SQ","hash_high":"invalid"}}]}""",
+                )
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    charged += requireNotNull(request.query["hash"])
+                    assertEquals(HQ, request.query["hash"])
+                    AuthenticatedResponse(200, source(HQ, "mp3"))
+                }
+                else -> error("Unexpected")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(canonicalRequest().copy(requestedQuality = AudioQuality.HighQuality)))
+            as LiteVipSourceResult.Success
+        assertEquals(AudioQuality.HighQuality, result.source.effectiveQuality)
+        assertEquals(listOf(HQ), charged)
+    }
+
+    @Test fun canonicalHiResMalformedFallsToSqButExactManualRejects() = runBlocking {
+        suspend fun check(intent: LiteVipQualityIntent, expectFallback: Boolean) {
+            val charged = mutableListOf<String>()
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                    LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200,
+                        """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$STD","hash_320":"$HQ","hash_flac":"$SQ","hash_high":"invalid"}}]}""",
+                    )
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        charged += requireNotNull(request.query["hash"])
+                        assertEquals(SQ, request.query["hash"])
+                        AuthenticatedResponse(200, source(SQ, "flac"))
+                    }
+                    else -> error("Unexpected")
+                }
+            }
+            val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(canonicalRequest(), intent))
+            if (expectFallback) {
+                assertEquals(AudioQuality.SuperQuality, (result as LiteVipSourceResult.Success).source.effectiveQuality)
+                assertEquals(listOf(SQ), charged)
+            } else {
+                assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.RenditionIdentityMismatch(AudioQuality.HiRes)), result)
+                assertTrue(charged.isEmpty())
+            }
+        }
+        check(LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK, true)
+        check(LiteVipQualityIntent.EXACT_MANUAL, false)
+    }
+
+    @Test fun malformedSelectedHqRejectsWhileOtherTierValid() = runBlocking {
+        val charged = mutableListOf<String>()
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200,
+                    """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$STD","hash_320":"invalid","hash_flac":"$SQ","hash_high":"$HI"}}]}""",
+                )
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    charged += requireNotNull(request.query["hash"])
+                    error("Selected malformed HQ must never reach charged source")
+                }
+                else -> error("Unexpected")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(canonicalRequest().copy(requestedQuality = AudioQuality.HighQuality), LiteVipQualityIntent.EXACT_MANUAL))
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.RenditionIdentityMismatch(AudioQuality.HighQuality)), result)
+        assertTrue(charged.isEmpty())
+    }
+
     @Test fun networkFailureAtHighTierDoesNotRunLowerCandidate() = runBlocking {
         val charged = mutableListOf<String>()
         val session = SessionFixture { request ->
