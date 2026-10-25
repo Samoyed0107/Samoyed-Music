@@ -102,14 +102,28 @@ class KugouLiteAudioSourceAdmissionTest {
         }
     }
 
-    @Test fun playableIdentityMismatchRemainsInvalidResponse() {
+    @Test fun wellFormedStandardHashRedirectIsTypedSeparatelyFromMalformedResponse() {
+        val foreignHash = "11111111111111111111111111111111"
+        assertEquals(
+            KugouLiteAudioSourceOutcome.ResourceRedirect,
+            KugouLiteAudioSourceAdmission.admit(
+                200,
+                bytes(
+                    """{"status":1,"errcode":0,"priv_status":1,"bitRate":128000,"timeLength":402,"fileSize":6446384,"hash":"$foreignHash","std_hash":"$foreignHash","extName":"mp3","auth_through":[],"url":["$uri"]}""",
+                ),
+                hash,
+            ),
+        )
+    }
+
+    @Test fun redirectWithPreviewHashOffsetRemainsInvalidResponse() {
         val foreignHash = "11111111111111111111111111111111"
         assertEquals(
             KugouLiteAudioSourceOutcome.InvalidResponse,
             KugouLiteAudioSourceAdmission.admit(
                 200,
                 bytes(
-                    """{"status":1,"errcode":0,"priv_status":1,"bitRate":128000,"timeLength":402,"fileSize":6446384,"hash":"$foreignHash","std_hash":"$foreignHash","extName":"mp3","auth_through":[],"url":["$uri"]}""",
+                    """{"status":1,"errcode":0,"priv_status":1,"bitRate":128000,"timeLength":402,"fileSize":6446384,"hash":"$foreignHash","std_hash":"$foreignHash","extName":"mp3","hash_offset":{"start":1},"auth_through":[],"url":["$uri"]}""",
                 ),
                 hash,
             ),

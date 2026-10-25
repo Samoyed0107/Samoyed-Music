@@ -126,6 +126,14 @@ internal class KugouLiteProductionAudioSourceProvider(
                         ),
                     )
                 }
+                KugouLiteAudioSourceOutcome.ResourceRedirect -> {
+                    mark(LiteAudioPlaybackDiagnostics.Stage.SOURCE_REJECTED)
+                    if (request.hasExactLiteCanonicalMixSongIdBinding()) {
+                        failure(RemotePlaybackSourceFailure.ResourceRedirect)
+                    } else {
+                        failure(RemotePlaybackSourceFailure.InvalidResponse)
+                    }
+                }
                 KugouLiteAudioSourceOutcome.Paywall -> { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VIP); failure(RemotePlaybackSourceFailure.VipRequired) }
                 KugouLiteAudioSourceOutcome.VerificationRequired ->
                     { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VERIFICATION); failure(RemotePlaybackSourceFailure.DeviceValidationRequired) }
@@ -149,6 +157,17 @@ internal class KugouLiteProductionAudioSourceProvider(
         /** Conservative source lease independently accepted by R15; the URI itself is never persisted. */
         const val SOURCE_LEASE_MS = 30L * 60_000L
     }
+}
+
+private fun RemotePlaybackSourceRequest.hasExactLiteCanonicalMixSongIdBinding(): Boolean {
+    val identity = identity as? RemotePlaybackSourceIdentity.CanonicalCatalog ?: return false
+    if (identity.catalogRef.provider != RemoteCatalogProvider.Kugou ||
+        identity.catalogRef.entityKind != RemoteCatalogEntityKind.Song
+    ) return false
+    val binding = remoteBinding ?: return false
+    return binding.provenance == KugouBackendProvenance.Known(KugouBackend.LITE) &&
+        binding.nativeIdentity.role == KugouNativeIdentityRole.MIX_SONG_ID &&
+        binding.nativeIdentity.value == identity.catalogRef.nativeId
 }
 
 private fun emitFreeAdmissionInspection(

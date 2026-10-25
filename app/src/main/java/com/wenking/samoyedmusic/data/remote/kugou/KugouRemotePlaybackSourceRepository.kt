@@ -377,6 +377,7 @@ private fun RemotePlaybackSourceFailure.toDiagnosticFailureClass(): PlaybackDiag
     RemotePlaybackSourceFailure.AccessDenied -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
     is RemotePlaybackSourceFailure.Unavailable -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
     RemotePlaybackSourceFailure.SourceMissing -> PlaybackDiagnosticFailureClass.SOURCE_MISSING
+    RemotePlaybackSourceFailure.ResourceRedirect -> PlaybackDiagnosticFailureClass.INVALID_RESPONSE
     RemotePlaybackSourceFailure.InvalidResponse -> PlaybackDiagnosticFailureClass.INVALID_RESPONSE
     is RemotePlaybackSourceFailure.ProtocolFailure -> PlaybackDiagnosticFailureClass.PROTOCOL
     is RemotePlaybackSourceFailure.Unknown -> PlaybackDiagnosticFailureClass.UNKNOWN

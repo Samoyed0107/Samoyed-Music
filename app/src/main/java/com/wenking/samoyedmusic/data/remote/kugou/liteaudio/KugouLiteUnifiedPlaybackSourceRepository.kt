@@ -83,6 +83,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             if (freeFailure !in setOf(
                     RemotePlaybackSourceFailure.SourceMissing,
                     RemotePlaybackSourceFailure.VipRequired,
+                    RemotePlaybackSourceFailure.ResourceRedirect,
                 ) && !knownVipFreeRejection
             ) {
                 LiteAudioPlaybackDiagnostics.emit(

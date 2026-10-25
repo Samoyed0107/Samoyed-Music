@@ -15,6 +15,7 @@ internal sealed interface KugouLiteAudioSourceOutcome {
         val fileSizeBytes: Long,
     ) : KugouLiteAudioSourceOutcome
 
+    data object ResourceRedirect : KugouLiteAudioSourceOutcome
     data object Paywall : KugouLiteAudioSourceOutcome
     data object VerificationRequired : KugouLiteAudioSourceOutcome
     data object Unauthorized : KugouLiteAudioSourceOutcome
@@ -45,7 +46,7 @@ internal enum class KugouLiteFreeAdmissionClass {
     FINAL_STATUS_INVALID, FINAL_STATUS_UNAVAILABLE, FINAL_BUSINESS_ERROR,
     FINAL_URL_SHAPE_INVALID, FINAL_URL_CARDINALITY_INVALID, FINAL_URL_ITEM_INVALID,
     FINAL_FAIL_PROCESS_INVALID, FINAL_SOURCE_MISSING, FINAL_URI_REJECTED,
-    FINAL_RESOURCE_FIELDS_INVALID, FINAL_AUTH_THROUGH_INVALID, FINAL_UNEXPECTED_FAIL_PROCESS,
+    FINAL_RESOURCE_FIELDS_INVALID, FINAL_RESOURCE_REDIRECT, FINAL_AUTH_THROUGH_INVALID, FINAL_UNEXPECTED_FAIL_PROCESS,
 }
 
 internal data class KugouLiteAudioAdmissionInspection(
@@ -341,8 +342,6 @@ internal object KugouLiteAudioSourceAdmission {
             root.strictInt("bitRate") != 128_000 ||
             root.strictInt("timeLength")?.let { it > 0 && it <= 24 * 60 * 60 } != true ||
             root.strictLong("fileSize")?.let { it > 0L && it <= 4L * 1024 * 1024 * 1024 } != true ||
-            !root.string("hash").equals(expectedHash, ignoreCase = true) ||
-            !root.string("std_hash").equals(expectedHash, ignoreCase = true) ||
             root.string("extName")?.lowercase() != "mp3"
         ) {
             return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
@@ -354,6 +353,31 @@ internal object KugouLiteAudioSourceAdmission {
         }
         if (root.fields.containsKey("fail_process")) {
             return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_UNEXPECTED_FAIL_PROCESS)
+        }
+
+        val returnedHash = root.string("hash")
+        val returnedStandardHash = root.string("std_hash")
+        val exactHashEcho =
+            returnedHash.equals(expectedHash, ignoreCase = true) &&
+                returnedStandardHash.equals(expectedHash, ignoreCase = true)
+        if (!exactHashEcho) {
+            val redirectShape =
+                returnedHash?.matches(Regex("[0-9a-fA-F]{32}")) == true &&
+                    returnedStandardHash?.matches(Regex("[0-9a-fA-F]{32}")) == true &&
+                    returnedHash.equals(returnedStandardHash, ignoreCase = true) &&
+                    !returnedHash.equals(expectedHash, ignoreCase = true) &&
+                    !root.fields.containsKey("hash_offset")
+            return if (redirectShape) {
+                finish(
+                    KugouLiteAudioSourceOutcome.ResourceRedirect,
+                    KugouLiteFreeAdmissionClass.FINAL_RESOURCE_REDIRECT,
+                )
+            } else {
+                finish(
+                    KugouLiteAudioSourceOutcome.InvalidResponse,
+                    KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID,
+                )
+            }
         }
 
         return finish(

@@ -134,6 +134,7 @@ sealed interface RemotePlaybackSourceFailure {
     data class Unavailable(val reason: String? = null) : RemotePlaybackSourceFailure
     data object SourceMissing : RemotePlaybackSourceFailure
     data class InvalidSource(val detail: String? = null) : RemotePlaybackSourceFailure
+    data object ResourceRedirect : RemotePlaybackSourceFailure
     data object InvalidResponse : RemotePlaybackSourceFailure
     data class ProtocolFailure(val detail: String? = null) : RemotePlaybackSourceFailure
     data class Unknown(val detail: String? = null) : RemotePlaybackSourceFailure

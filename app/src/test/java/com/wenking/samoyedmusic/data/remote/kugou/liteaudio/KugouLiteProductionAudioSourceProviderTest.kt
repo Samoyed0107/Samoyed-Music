@@ -124,6 +124,21 @@ class KugouLiteProductionAudioSourceProviderTest {
         }
     }
 
+    @Test fun exactCanonicalMixSongIdRedirectMapsToRecoverableFailureWhileProviderNativeStaysInvalid() {
+        val redirected = "33333333333333333333333333333333"
+        val body =
+            """{"status":1,"errcode":0,"priv_status":1,"bitRate":128000,"timeLength":402,"fileSize":6446384,"hash":"$redirected","std_hash":"$redirected","extName":"mp3","auth_through":[],"url":["https://fsandroid.kugou.com/redirect.mp3"]}"""
+
+        assertEquals(
+            LiteQualifiedAudioSourceProviderResult.Failure(RemotePlaybackSourceFailure.ResourceRedirect),
+            runBlocking { provider(body).resolve(canonicalRequest(), credentials()) },
+        )
+        assertEquals(
+            LiteQualifiedAudioSourceProviderResult.Failure(RemotePlaybackSourceFailure.InvalidResponse),
+            runBlocking { provider(body).resolve(request(), credentials()) },
+        )
+    }
+
     private fun provider(body: String) = KugouLiteProductionAudioSourceProvider(
         exchange = LiteAudioSourceExchange {
             LiteAudioSourceExchangeResult.Response(200, body.toByteArray(Charsets.UTF_8))

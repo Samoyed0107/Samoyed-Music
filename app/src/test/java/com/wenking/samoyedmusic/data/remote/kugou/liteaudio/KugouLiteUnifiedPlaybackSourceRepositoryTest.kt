@@ -145,6 +145,52 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         }
     }
 
+    @Test fun unresolvedStandardResourceRedirectEntersAuthenticatedShortPath() = runBlocking {
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.ResourceRedirect)
+            },
+            vip = { error("Resource redirect should use authenticated short path when available") },
+            shortVip = {
+                shortCalls++
+                vipSuccess(AudioQuality.Standard)
+            },
+        )
+
+        assertTrue(
+            repository.resolve(
+                request(AudioQuality.Standard, access = PlaybackAccess.Unresolved),
+            ) is RemotePlaybackSourceResult.Success,
+        )
+        assertEquals(1, shortCalls)
+    }
+
+    @Test fun accountSwitchDuringResourceRedirectCannotEnterShortPath() = runBlocking {
+        var generation = "A"
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                generation = "B"
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.ResourceRedirect)
+            },
+            vip = { error("Stale redirect must not enter privilege resolver") },
+            shortVip = {
+                shortCalls++
+                vipSuccess(AudioQuality.Standard)
+            },
+            sessionGeneration = { generation },
+        )
+
+        assertEquals(
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+            repository.resolve(
+                request(AudioQuality.Standard, access = PlaybackAccess.Unresolved),
+            ),
+        )
+        assertEquals(0, shortCalls)
+    }
+
     @Test fun finalShortAuthRateAndNetworkErrorsAreNotMaskedByHighSourceMissing() = runBlocking {
         val terminal = listOf(
             LiteVipSourceFailure.ReAuthRequired("expired"),
