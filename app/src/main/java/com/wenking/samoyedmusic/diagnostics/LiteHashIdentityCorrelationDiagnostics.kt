@@ -73,6 +73,14 @@ internal object LiteHashIdentityCorrelationDiagnostics {
         }
     }
 
+    fun hasFavoriteIdentity(mixSongId: String): Boolean {
+        if (!BuildConfig.DEBUG || !mixRegex.matches(mixSongId)) return false
+        val snapshot = entries[mixSongId] ?: return false
+        return snapshot.favoriteTopLevelHash != null ||
+            snapshot.favoriteLevel2Hash != null ||
+            snapshot.favoriteSelectedHash != null
+    }
+
     fun relations(
         mixSongId: String,
         requestHash: String?,

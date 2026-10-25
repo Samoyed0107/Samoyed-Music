@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.diagnostics
 
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,5 +33,19 @@ class LiteHashIdentityCorrelationDiagnosticsTest {
         assertTrue(LiteHashIdentityRelation.RETURNED_STD_HASH_EQ_FAVORITE_TOP in relations)
         assertTrue(LiteHashIdentityRelation.RETURNED_STD_HASH_EQ_SEARCH in relations)
         assertTrue(LiteHashIdentityRelation.RETURNED_HASH_EQ_REQUEST !in relations)
+    }
+
+    @Test fun favoriteIdentityPresenceRequiresExactMixSongId() {
+        LiteHashIdentityCorrelationDiagnostics.clearForTesting()
+        LiteHashIdentityCorrelationDiagnostics.registerFavorite(
+            mixSongId = "9001",
+            topLevelHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            level2Hash = null,
+            selectedHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
+
+        assertTrue(LiteHashIdentityCorrelationDiagnostics.hasFavoriteIdentity("9001"))
+        assertFalse(LiteHashIdentityCorrelationDiagnostics.hasFavoriteIdentity("9002"))
+        assertFalse(LiteHashIdentityCorrelationDiagnostics.hasFavoriteIdentity("invalid"))
     }
 }

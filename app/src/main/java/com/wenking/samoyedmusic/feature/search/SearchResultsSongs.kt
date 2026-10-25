@@ -49,6 +49,9 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
@@ -187,6 +190,7 @@ internal fun SearchResultsSongs(
                 SearchSongRow(
                     rowNumber = index + 1,
                     result = result,
+                    routedResult = routedResults?.songs?.getOrNull(index),
                     isCurrentSong = isCurrentSong,
                     isPlaying = isCurrentSong && playerState.isPlaying,
                     onPlayPause = { onPlayResult(index) },
@@ -347,6 +351,7 @@ private fun SearchSongTableHeader() {
 private fun SearchSongRow(
     rowNumber: Int,
     result: SearchSongResult,
+    routedResult: RoutedSearchSongResult?,
     isCurrentSong: Boolean,
     isPlaying: Boolean,
     onPlayPause: () -> Unit,
@@ -358,7 +363,7 @@ private fun SearchSongRow(
 ) {
     LibrarySongRow(
         rowNumber = rowNumber,
-        title = result.song.title,
+        title = debugSearchFavoriteIdentityTitle(result.song.title, routedResult),
         isCurrentSong = isCurrentSong,
         isPlaying = isPlaying,
         onRowPlayback = onPlayPause,
@@ -387,6 +392,21 @@ private fun SearchSongRow(
             LibraryMetadataCell(formatSearchDuration(result.song.durationMs), Modifier.weight(0.72f))
         },
     )
+}
+
+internal fun debugSearchFavoriteIdentityTitle(
+    title: String,
+    routedResult: RoutedSearchSongResult?,
+): String {
+    val routed = routedResult ?: return title
+    if (routed.routeBinding.actualBackend != KugouBackend.LITE) return title
+    val nativeIdentity = routed.remoteBinding.nativeIdentity
+    if (nativeIdentity.role != KugouNativeIdentityRole.MIX_SONG_ID) return title
+    return if (LiteHashIdentityCorrelationDiagnostics.hasFavoriteIdentity(nativeIdentity.value)) {
+        "$title 〔Fav-ID〕"
+    } else {
+        title
+    }
 }
 
 @Composable

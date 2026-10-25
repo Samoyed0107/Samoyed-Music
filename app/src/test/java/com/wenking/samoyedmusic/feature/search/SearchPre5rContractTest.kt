@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouEndpointFamily
 import com.wenking.samoyedmusic.data.remote.kugou.KugouOperationRouteBinding
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfileId
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRoutingPolicy
+import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -145,6 +146,33 @@ class SearchPre5rContractTest {
         assertTrue(isSearchResultCurrentSong(songId, songId, standardRow))
         assertFalse(isSearchResultCurrentSong(songId, songId, liteRow))
         assertFalse(isSearchResultCurrentSong("different", songId, standardRow))
+    }
+
+    @Test
+    fun debugFavoriteIdentityMarkerRequiresExactLiteMixSongId() {
+        LiteHashIdentityCorrelationDiagnostics.clearForTesting()
+        LiteHashIdentityCorrelationDiagnostics.registerFavorite(
+            mixSongId = "123",
+            topLevelHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            level2Hash = null,
+            selectedHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )
+        val liteMatch = qualifySearchSongResults(
+            results("123"),
+            binding(KugouBackend.LITE, "synthetic-lite-search-test"),
+        ).songs.single()
+        val liteOther = qualifySearchSongResults(
+            results("124"),
+            binding(KugouBackend.LITE, "synthetic-lite-search-test"),
+        ).songs.single()
+        val standardMatch = qualifySearchSongResults(
+            results("123"),
+            binding(KugouBackend.STANDARD, "standard-search-r1"),
+        ).songs.single()
+
+        assertEquals("Test 〔Fav-ID〕", debugSearchFavoriteIdentityTitle("Test", liteMatch))
+        assertEquals("Test", debugSearchFavoriteIdentityTitle("Test", liteOther))
+        assertEquals("Test", debugSearchFavoriteIdentityTitle("Test", standardMatch))
     }
 
     private fun binding(backend: KugouBackend, revision: String) = KugouOperationRouteBinding(
