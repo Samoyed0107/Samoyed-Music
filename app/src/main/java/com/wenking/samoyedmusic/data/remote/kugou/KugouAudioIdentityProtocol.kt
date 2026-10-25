@@ -43,6 +43,23 @@ internal data class KugouAudioIdentity(
     val observedQualityHashes: Map<AudioQuality, String> = emptyMap(),
 )
 
+internal enum class KugouAudioIdentityInvalidReason {
+    RESPONSE_STRUCTURE,
+    STATUS,
+    PROVIDER_ERROR,
+    ALBUM_AUDIO_ID,
+    LOCATOR_CONFLICT,
+    ALBUM_CONFLICT,
+    STANDARD_HASH_CONFLICT,
+    QUALITY_HASH_CONFLICT,
+    DUPLICATE_KEY,
+}
+
+internal sealed interface KugouAudioIdentityParseResult {
+    data class Success(val value: KugouAudioIdentity) : KugouAudioIdentityParseResult
+    data class Failure(val reason: KugouAudioIdentityInvalidReason) : KugouAudioIdentityParseResult
+}
+
 internal fun kugouAudioIdentityRequest(lookup: KugouAudioIdentityLookup): AuthenticatedRequest {
     require(positiveKugouIdentity(lookup.mixSongId) != null)
     return AuthenticatedRequest(
@@ -92,32 +109,53 @@ internal class KugouAudioIdentityRequestFactory(
 
 internal class KugouAudioIdentityResponseParser {
     fun parse(body: String, lookup: KugouAudioIdentityLookup): RemoteDataResult<KugouAudioIdentity> {
-        fun invalid() = RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
-        if (positiveKugouIdentity(lookup.mixSongId) == null) return invalid()
+        return when (val result = parseDetailed(body, lookup)) {
+            is KugouAudioIdentityParseResult.Success -> RemoteDataResult.Success(result.value)
+            is KugouAudioIdentityParseResult.Failure -> RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        }
+    }
+
+    fun parseDetailed(body: String, lookup: KugouAudioIdentityLookup): KugouAudioIdentityParseResult {
+        fun invalid(reason: KugouAudioIdentityInvalidReason) = KugouAudioIdentityParseResult.Failure(reason)
+        if (positiveKugouIdentity(lookup.mixSongId) == null) {
+            return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+        }
         return try {
             validateAudioIdentityJson(body)
-            val root = JsonParser.parseString(body).takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return invalid()
-            if (root.text("status") != "1") return invalid()
+            val root = JsonParser.parseString(body).takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+            if (root.text("status") != "1") return invalid(KugouAudioIdentityInvalidReason.STATUS)
             for (key in listOf("error_code", "errcode")) {
-                if (root.has(key) && root.text(key) != "0") return invalid()
+                if (root.has(key) && root.text(key) != "0") {
+                    return invalid(KugouAudioIdentityInvalidReason.PROVIDER_ERROR)
+                }
             }
             val row = root.get("data")?.takeIf(JsonElement::isJsonArray)?.asJsonArray?.singleOrNull()
-                ?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return invalid()
-            val base = row.get("base")?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return invalid()
-            val albumAudioId = positiveKugouIdentity(base.text("album_audio_id")) ?: return invalid()
+                ?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+            val base = row.get("base")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
+            val albumAudioId = positiveKugouIdentity(base.text("album_audio_id"))
+                ?: return invalid(KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID)
             val audioId = base.optionalPositiveId("audio_id")
             val albumId = base.optionalPositiveId("album_id")
             // Only explicit locator echoes are comparable to MixSongID. audio_id is independent.
             for (objectWithLocator in listOf(row, base)) {
                 for (key in listOf("entity_id", "mixsongid", "mix_song_id", "MixSongID")) {
-                    if (objectWithLocator.has(key) && objectWithLocator.text(key) != lookup.mixSongId) return invalid()
+                    if (objectWithLocator.has(key) && objectWithLocator.text(key) != lookup.mixSongId) {
+                        return invalid(KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT)
+                    }
                 }
             }
-            if (lookup.knownAlbumId != null && albumId != null && lookup.knownAlbumId != albumId) return invalid()
+            if (lookup.knownAlbumId != null && albumId != null && lookup.knownAlbumId != albumId) {
+                return invalid(KugouAudioIdentityInvalidReason.ALBUM_CONFLICT)
+            }
             val albumInfo = row.optionalObject("album_info")
             val infoAlbumId = albumInfo?.optionalPositiveId("album_id")
             if (infoAlbumId != null && (albumId != null && infoAlbumId != albumId ||
-                    lookup.knownAlbumId != null && infoAlbumId != lookup.knownAlbumId)) return invalid()
+                    lookup.knownAlbumId != null && infoAlbumId != lookup.knownAlbumId)) {
+                return invalid(KugouAudioIdentityInvalidReason.ALBUM_CONFLICT)
+            }
             // Standard/base hash remains a canonical identity anchor. Higher-tier hashes are
             // returned as provider observations so callers can qualify only the rendition they
             // are actually about to materialize. Legacy callers that explicitly provide an
@@ -133,13 +171,22 @@ internal class KugouAudioIdentityResponseParser {
             val observedQualityHashes = linkedMapOf<AudioQuality, String>()
             for ((key, quality) in hashFields) {
                 if (audioInfo?.has(key) != true) continue
-                val hash = audioInfo.text(key)?.takeIf(FILE_HASH::matches) ?: return invalid()
+                val hash = audioInfo.text(key)?.takeIf(FILE_HASH::matches)
+                    ?: return invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
                 val expectedHash = lookup.expectedQualityHashes[quality]
                     ?: lookup.expectedStandardHash?.takeIf { quality == AudioQuality.Standard }
-                if (expectedHash != null && !hash.equals(expectedHash, ignoreCase = true)) return invalid()
+                if (expectedHash != null && !hash.equals(expectedHash, ignoreCase = true)) {
+                    return invalid(
+                        if (quality == AudioQuality.Standard) {
+                            KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT
+                        } else {
+                            KugouAudioIdentityInvalidReason.QUALITY_HASH_CONFLICT
+                        },
+                    )
+                }
                 observedQualityHashes.putIfAbsent(quality, hash.lowercase())
             }
-            RemoteDataResult.Success(
+            KugouAudioIdentityParseResult.Success(
                 KugouAudioIdentity(
                     albumAudioId = albumAudioId,
                     audioId = audioId,
@@ -147,10 +194,12 @@ internal class KugouAudioIdentityResponseParser {
                     observedQualityHashes = observedQualityHashes,
                 ),
             )
+        } catch (_: DuplicateAudioIdentityKeyException) {
+            invalid(KugouAudioIdentityInvalidReason.DUPLICATE_KEY)
         } catch (_: IOException) {
-            invalid()
+            invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
         } catch (_: RuntimeException) {
-            invalid()
+            invalid(KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE)
         }
     }
 }
@@ -164,7 +213,7 @@ private fun validateAudioIdentityJson(body: String) {
                 reader.beginObject()
                 val names = mutableSetOf<String>()
                 while (reader.hasNext()) {
-                    require(names.add(reader.nextName()))
+                    if (!names.add(reader.nextName())) throw DuplicateAudioIdentityKeyException()
                     value(reader, depth + 1)
                 }
                 reader.endObject()
@@ -183,6 +232,8 @@ private fun validateAudioIdentityJson(body: String) {
         require(reader.peek() == JsonToken.END_DOCUMENT)
     }
 }
+
+private class DuplicateAudioIdentityKeyException : IllegalArgumentException()
 
 private fun JsonObject.text(key: String): String? = get(key)?.takeIf {
     it.isJsonPrimitive && !it.asJsonPrimitive.isBoolean

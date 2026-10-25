@@ -133,6 +133,27 @@ class PlaybackVipRankDiagnosticsTest {
     }
 
     @Test
+    fun preFinalInvalidReasonIsClosedCategoryOnly() {
+        val line = PlaybackDiagnosticRecords.preFinalInvalid(
+            PlaybackDiagnosticAttempt(12L, PlaybackDiagnosticSourceKind.SEARCH_RESTRICTED),
+            PlaybackPreFinalInvalidReason.IDENTITY_QUALITY_HASH_CONFLICT,
+        ).render()
+
+        assertTrue(line.contains("event=PRE_FINAL_INVALID"))
+        assertTrue(line.contains("reason=IDENTITY_QUALITY_HASH_CONFLICT"))
+        for (secret in listOf(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "mixsongid=",
+            "album_audio_id=",
+            "token=",
+            "authorization=",
+            "https://",
+        )) {
+            assertFalse("pre-final diagnostic leaked $secret: $line", line.contains(secret, ignoreCase = true))
+        }
+    }
+
+    @Test
     fun freeAndRestrictedAttemptsAreDistinguishable() {
         val free = PlaybackDiagnosticRecords.privilege(
             PlaybackDiagnosticAttempt(1L, PlaybackDiagnosticSourceKind.SEARCH_FREE),

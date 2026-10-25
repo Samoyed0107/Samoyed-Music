@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.diagnostics.PlaybackDeviceRegisteredState
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticFailureClass
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackPreFinalInvalidReason
 import com.wenking.samoyedmusic.diagnostics.PlaybackSessionProfile
 import com.wenking.samoyedmusic.diagnostics.PlaybackSigningFamily
 import com.wenking.samoyedmusic.diagnostics.PlaybackTrackerStage
@@ -297,6 +298,12 @@ internal class KugouAuthenticatedTrackerClient(
         identityLookup: KugouAudioIdentityLookup? = null,
     ): KugouAuthenticatedTrackerDataResult<String> {
         val diagnostic = coroutineContext[PlaybackDiagnosticAttempt]
+        fun preFinalInvalid(reason: PlaybackPreFinalInvalidReason): KugouAuthenticatedTrackerDataResult.Failure {
+            diagnostic?.let { attempt ->
+                PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.preFinalInvalid(attempt, reason))
+            }
+            return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+        }
         val context = when (val availability = runtime.mediaAuthAvailability()) {
             is ProductionMediaAuthAvailability.Available -> availability.context
             ProductionMediaAuthAvailability.Restoring ->
@@ -360,14 +367,14 @@ internal class KugouAuthenticatedTrackerClient(
             }
         } else null
         val normalizedAlbumAudioId = (hydratedIdentity?.albumAudioId ?: albumAudioId).trim().takeIf { POSITIVE_ID.matches(it) }
-            ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+            ?: return preFinalInvalid(PlaybackPreFinalInvalidReason.TRACKER_ALBUM_AUDIO_ID_NORMALIZATION)
         val sourceAlbumId = albumId ?: hydratedIdentity?.albumId
         val normalizedAlbumId = sourceAlbumId?.trim()?.takeIf { POSITIVE_ID.matches(it) }
             ?: if (sourceAlbumId == null) null else {
-                return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+                return preFinalInvalid(PlaybackPreFinalInvalidReason.TRACKER_ALBUM_ID_NORMALIZATION)
             }
         val normalizedHash = fileHash.trim().lowercase().takeIf { TRACKER_HASH.matches(it) }
-            ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+            ?: return preFinalInvalid(PlaybackPreFinalInvalidReason.TRACKER_HASH_NORMALIZATION)
 
         val userVerify = executeCurrent(context, kugouTrackerUserVerifyRequest(), TrackerDispatchStage.USER_VERIFY)
         val userVerifyBody = when (userVerify) {
@@ -388,6 +395,11 @@ internal class KugouAuthenticatedTrackerClient(
             context.accountIdentity.nativeUserId,
         )
         if (userAuthorization == null) {
+            diagnostic?.let { attempt ->
+                PlaybackVipRankDiagnostics.emit(
+                    PlaybackDiagnosticRecords.preFinalInvalid(attempt, PlaybackPreFinalInvalidReason.USER_VERIFY_PARSE),
+                )
+            }
             diagnostic?.emitTrackerStage(
                 stage = PlaybackTrackerStage.USER_VERIFY,
                 failureClass = PlaybackDiagnosticFailureClass.INVALID_RESPONSE,
@@ -422,6 +434,11 @@ internal class KugouAuthenticatedTrackerClient(
             context.accountIdentity.nativeUserId,
         )
         if (trackGrant == null) {
+            diagnostic?.let { attempt ->
+                PlaybackVipRankDiagnostics.emit(
+                    PlaybackDiagnosticRecords.preFinalInvalid(attempt, PlaybackPreFinalInvalidReason.TRACK_AUTH_PARSE),
+                )
+            }
             diagnostic?.emitTrackerStage(
                 stage = PlaybackTrackerStage.TRACK_AUTH,
                 failureClass = PlaybackDiagnosticFailureClass.INVALID_RESPONSE,

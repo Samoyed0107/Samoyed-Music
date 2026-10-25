@@ -1,8 +1,11 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
-import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackPreFinalInvalidReason
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import kotlinx.coroutines.ensureActive
@@ -34,9 +37,28 @@ internal class KugouAudioIdentityRepository(
             else -> KugouAuthenticatedTrackerFailure.ProviderFailure(response.statusCode)
         }
         if (transportFailure != null) return failure(transportFailure)
-        return when (val result = parser.parse(response.body, lookup)) {
-            is RemoteDataResult.Failure -> failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
-            is RemoteDataResult.Success -> KugouAuthenticatedTrackerDataResult.Success(result.value)
+        return when (val result = parser.parseDetailed(response.body, lookup)) {
+            is KugouAudioIdentityParseResult.Failure -> {
+                coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
+                    PlaybackVipRankDiagnostics.emit(
+                        PlaybackDiagnosticRecords.preFinalInvalid(attempt, result.reason.toDiagnosticReason()),
+                    )
+                }
+                failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
+            }
+            is KugouAudioIdentityParseResult.Success -> KugouAuthenticatedTrackerDataResult.Success(result.value)
         }
     }
+}
+
+internal fun KugouAudioIdentityInvalidReason.toDiagnosticReason(): PlaybackPreFinalInvalidReason = when (this) {
+    KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE -> PlaybackPreFinalInvalidReason.IDENTITY_RESPONSE_STRUCTURE
+    KugouAudioIdentityInvalidReason.STATUS -> PlaybackPreFinalInvalidReason.IDENTITY_STATUS
+    KugouAudioIdentityInvalidReason.PROVIDER_ERROR -> PlaybackPreFinalInvalidReason.IDENTITY_PROVIDER_ERROR
+    KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID -> PlaybackPreFinalInvalidReason.IDENTITY_ALBUM_AUDIO_ID
+    KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT -> PlaybackPreFinalInvalidReason.IDENTITY_LOCATOR_CONFLICT
+    KugouAudioIdentityInvalidReason.ALBUM_CONFLICT -> PlaybackPreFinalInvalidReason.IDENTITY_ALBUM_CONFLICT
+    KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT -> PlaybackPreFinalInvalidReason.IDENTITY_STANDARD_HASH_CONFLICT
+    KugouAudioIdentityInvalidReason.QUALITY_HASH_CONFLICT -> PlaybackPreFinalInvalidReason.IDENTITY_QUALITY_HASH_CONFLICT
+    KugouAudioIdentityInvalidReason.DUPLICATE_KEY -> PlaybackPreFinalInvalidReason.IDENTITY_DUPLICATE_KEY
 }

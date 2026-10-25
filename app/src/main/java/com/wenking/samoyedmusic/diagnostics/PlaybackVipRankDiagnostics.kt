@@ -32,6 +32,23 @@ internal enum class PlaybackDiagnosticFailureClass {
     URI_INVALID,
     UNKNOWN,
 }
+internal enum class PlaybackPreFinalInvalidReason {
+    IDENTITY_RESPONSE_STRUCTURE,
+    IDENTITY_STATUS,
+    IDENTITY_PROVIDER_ERROR,
+    IDENTITY_ALBUM_AUDIO_ID,
+    IDENTITY_LOCATOR_CONFLICT,
+    IDENTITY_ALBUM_CONFLICT,
+    IDENTITY_STANDARD_HASH_CONFLICT,
+    IDENTITY_QUALITY_HASH_CONFLICT,
+    IDENTITY_DUPLICATE_KEY,
+    TRACKER_ALBUM_AUDIO_ID_NORMALIZATION,
+    TRACKER_ALBUM_ID_NORMALIZATION,
+    TRACKER_HASH_NORMALIZATION,
+    USER_VERIFY_PARSE,
+    TRACK_AUTH_PARSE,
+    OTHER_PRE_FINAL_INVALID,
+}
 internal enum class PlaybackFailProcessCategory { VIP, PKG, BUY, OTHER }
 internal enum class PlaybackTrackerStage { USER_VERIFY, TRACK_AUTH, FINAL_SOURCE }
 internal enum class PlaybackDiagnosticMediaState { IDLE, PREPARING, READY, BUFFERING, ENDED, ERROR, UNKNOWN }
@@ -243,6 +260,11 @@ internal object PlaybackDiagnosticRecords {
 
     fun deviceState(attempt: PlaybackDiagnosticAttempt, state: PlaybackDeviceRegisteredState) =
         record("DEVICE_REGISTERED_STATE", attempt, "state" to state)
+
+    fun preFinalInvalid(
+        attempt: PlaybackDiagnosticAttempt,
+        reason: PlaybackPreFinalInvalidReason,
+    ) = record("PRE_FINAL_INVALID", attempt, "reason" to reason)
 
     fun trackerStage(
         attempt: PlaybackDiagnosticAttempt,

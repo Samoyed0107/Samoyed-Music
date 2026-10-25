@@ -123,6 +123,38 @@ class KugouAudioIdentityProtocolTest {
         ).forEach { payload -> assertTrue(parser.parse(payload, lookup) is RemoteDataResult.Failure) }
     }
 
+    @Test
+    fun detailedFailuresExposeOnlyClosedPredicateCategories() {
+        val highLookup = lookup.copy(expectedQualityHashes = mapOf(AudioQuality.HighQuality to OTHER_HASH))
+        val highConflict = body().replace(
+            "\"hash\":\"$HASH\"",
+            "\"hash\":\"$HASH\",\"hash_320\":\"cccccccccccccccccccccccccccccccc\"",
+        )
+        val cases = listOf(
+            body().replace(HASH, OTHER_HASH) to KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT,
+            highConflict to KugouAudioIdentityInvalidReason.QUALITY_HASH_CONFLICT,
+            body().replace("\"base\":{", "\"base\":{\"mixsongid\":999,") to
+                KugouAudioIdentityInvalidReason.LOCATOR_CONFLICT,
+            body().replace("\"album_id\":444", "\"album_id\":999") to
+                KugouAudioIdentityInvalidReason.ALBUM_CONFLICT,
+            body().replace("\"album_audio_id\":222", "\"album_audio_id\":0") to
+                KugouAudioIdentityInvalidReason.ALBUM_AUDIO_ID,
+            body().replace("\"status\":1", "\"status\":0") to KugouAudioIdentityInvalidReason.STATUS,
+            body().replace("\"error_code\":0", "\"error_code\":9") to KugouAudioIdentityInvalidReason.PROVIDER_ERROR,
+            body().replace("\"album_audio_id\":222", "\"album_audio_id\":999,\"album_audio_id\":222") to
+                KugouAudioIdentityInvalidReason.DUPLICATE_KEY,
+            "broken" to KugouAudioIdentityInvalidReason.RESPONSE_STRUCTURE,
+        )
+        cases.forEach { (payload, expected) ->
+            val effectiveLookup =
+                if (expected == KugouAudioIdentityInvalidReason.QUALITY_HASH_CONFLICT) highLookup else lookup
+            assertEquals(
+                expected,
+                (parser.parseDetailed(payload, effectiveLookup) as KugouAudioIdentityParseResult.Failure).reason,
+            )
+        }
+    }
+
     private fun body() = """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"audio_id":333,"album_id":444},"audio_info":{"hash":"$HASH"}}]}"""
 
     companion object {

@@ -12,9 +12,11 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentity
 import com.wenking.samoyedmusic.data.remote.kugou.normalizedRenditionHash
+import com.wenking.samoyedmusic.data.remote.kugou.toDiagnosticReason
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_CHARGED_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_IDENTITY_PURPOSE
@@ -34,6 +36,8 @@ import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -390,8 +394,8 @@ internal class KugouLiteVipSourceResolver(
                         expectedStandardHash = baseHash,
                         knownAlbumId = playback.albumId,
                     )
-                    val hydrated = when (val parsed = identityParser.parse(hydrationResponse.body, lookup)) {
-                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success -> {
+                    val hydrated = when (val parsed = identityParser.parseDetailed(hydrationResponse.body, lookup)) {
+                        is KugouAudioIdentityParseResult.Success -> {
                             trace(
                                 LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION,
                                 "CANONICAL_IDENTITY_SUCCESS",
@@ -399,7 +403,15 @@ internal class KugouLiteVipSourceResolver(
                             )
                             parsed.value
                         }
-                        is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Failure -> {
+                        is KugouAudioIdentityParseResult.Failure -> {
+                            coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
+                                PlaybackVipRankDiagnostics.emit(
+                                    PlaybackDiagnosticRecords.preFinalInvalid(
+                                        attempt,
+                                        parsed.reason.toDiagnosticReason(),
+                                    ),
+                                )
+                            }
                             trace(
                                 LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION,
                                 "CANONICAL_IDENTITY_CONFLICT",
