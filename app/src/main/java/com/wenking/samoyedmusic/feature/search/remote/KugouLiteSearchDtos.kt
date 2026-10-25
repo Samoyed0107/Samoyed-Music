@@ -25,6 +25,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.search.SearchSongProviderMetadata
 import com.wenking.samoyedmusic.feature.search.SearchSongResult
 import com.wenking.samoyedmusic.feature.search.SearchSongResults
+import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 
 internal data class KugouLiteSearchEnvelopeDto(
     val status: Int?,
@@ -239,6 +240,7 @@ internal class KugouLiteSearchAdapter {
             playbackAccess = PlaybackAccess.Unresolved,
             providerAlbumId = albumId,
         )
+        LiteHashIdentityCorrelationDiagnostics.registerSearch(mixSongId, fileHash)
         return SearchSongResult(
             id = song.id,
             song = song,

@@ -76,6 +76,7 @@ class KugouLiteSearchRemoteDataSourceTest {
 
     @Test
     fun acceptedSongRow_mapsMixIdentityAndObservedMetadata_withoutInventingAudioIdentities() = runBlocking {
+        com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics.clearForTesting()
         var calls = 0
         var observedRequest: Request? = null
         val repository = repository(
@@ -117,6 +118,12 @@ class KugouLiteSearchRemoteDataSourceTest {
         assertEquals("11111111111111111111111111111111", metadata.highQualityFileHash)
         assertEquals("22222222222222222222222222222222", metadata.superQualityFileHash)
         assertEquals(10, metadata.privilege)
+        assertEquals(
+            "0123456789abcdef0123456789abcdef",
+            com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
+                .snapshotForTesting("32100650")
+                ?.searchFileHash,
+        )
     }
 
     @Test
