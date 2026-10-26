@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
 
 /**
@@ -23,13 +22,13 @@ internal fun LiteSongDownloadQualitySurface(
     isDownloadRootReady: Boolean,
     onConfirm: (Song, AudioQuality) -> Unit,
     onDismiss: () -> Unit,
-    repository: DownloadQualityCapabilityRepository = remember { KugouDownloadQualityCapabilityRepository() },
+    repository: DownloadQualityCapabilityRepository,
 ) {
     val request = remember(song.id) {
         PlaylistDownloadRequest(PlaylistDownloadScope.Selection, listOf(song.id))
     }
     val owner = remember(song.id, repository) {
-        PlaylistDownloadQualityStateOwner(repository, PlaylistDownloadQualityPolicy.LiteStandardOnly)
+        PlaylistDownloadQualityStateOwner(repository, PlaylistDownloadQualityPolicy.ProviderCapabilities)
     }
     var retryGeneration by remember(song.id) { mutableIntStateOf(0) }
     var selectedQuality by remember(song.id) { mutableStateOf<AudioQuality?>(null) }

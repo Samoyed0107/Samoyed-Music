@@ -41,6 +41,7 @@ internal class KugouDownloadSourceRepository(
     ),
     private val authenticatedSourceDataSource: KugouAuthenticatedDownloadSourceDataSource? = null,
     private val standardPrivilegeAuthority: StandardDownloadPrivilegeAuthority? = null,
+    private val liteDownloadAuthority: LiteDownloadAuthority? = null,
 ) : DownloadSourceRepository {
     override suspend fun resolve(request: DownloadRequestIdentity): DownloadSourceResult {
         coroutineContext.ensureActive()
@@ -55,6 +56,9 @@ internal class KugouDownloadSourceRepository(
         val contentKey = request.providerContentKey.trim().lowercase()
         val isLiteRequest =
             request.backendProvenance == KugouBackendProvenance.Known(KugouBackend.LITE)
+        if (isLiteRequest && liteDownloadAuthority != null) {
+            return liteDownloadAuthority.resolve(request)
+        }
         val accountAuthority = standardPrivilegeAuthority
         val accountSnapshot = if (!isLiteRequest) {
             if (request.backendProvenance != KugouBackendProvenance.Known(KugouBackend.STANDARD) || accountAuthority == null) {

@@ -330,6 +330,20 @@ internal class ProductionDownloadRootController(
         scope.launch { recoverStartup() }
     }
 
+    suspend fun admitExactAndAwait(
+        song: Song,
+        request: DownloadRequestIdentity,
+    ): ManagedDownloadAdmissionOutcome {
+        if (request.nativeAlbum != null) return ManagedDownloadAdmissionOutcome.NotRequestable
+        val expectedRef = RemoteCatalogRef.parseCanonicalId(song.id)
+            ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
+            ?: return ManagedDownloadAdmissionOutcome.NotRequestable
+        if (request.songRef != expectedRef) return ManagedDownloadAdmissionOutcome.NotRequestable
+        if (!state.initialized) return ManagedDownloadAdmissionOutcome.NotReady
+        markStarting(request)
+        return admitPreparedAndAwait(song.presentation(), request)
+    }
+
     suspend fun admitNativeAndAwait(
         request: DownloadRequestIdentity,
         presentation: ManagedDownloadPresentationMetadata,

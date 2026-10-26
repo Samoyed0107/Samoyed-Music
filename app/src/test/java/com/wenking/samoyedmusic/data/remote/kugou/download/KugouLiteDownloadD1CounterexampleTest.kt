@@ -1,0 +1,383 @@
+package com.wenking.samoyedmusic.data.remote.kugou.download
+
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_PRIVILEGE_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_SOURCE_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_IDENTITY_PURPOSE
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.download.DownloadAccess
+import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
+import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
+import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KugouLiteDownloadD1CounterexampleTest {
+    @Test
+    fun d01_freeStandardPreservedWithoutVipEntitlement() = runBlocking {
+        val fixture = Fixture(access = Access.Free)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+
+        assertTrue(admission is LiteDownloadAdmission.Accepted)
+        admission as LiteDownloadAdmission.Accepted
+        assertEquals(AudioQuality.Standard, admission.descriptor.requestedQuality)
+        assertEquals(STD, admission.descriptor.providerRenditionHash)
+        assertEquals(DownloadAccess.Free, admission.access)
+        assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertEquals(
+            listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_DOWNLOAD_SOURCE_PURPOSE),
+            fixture.purposes,
+        )
+    }
+
+    @Test
+    fun d02_freeHigherRenditionDoesNotInferVipFromQuality() = runBlocking {
+        val fixture = Fixture(access = Access.Free)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Accepted)
+        admission as LiteDownloadAdmission.Accepted
+        assertEquals(AudioQuality.HighQuality, admission.descriptor.resolvedQuality)
+        assertEquals(HQ, admission.descriptor.providerRenditionHash)
+        assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+    }
+
+    @Test
+    fun d03_d05_vipHqSqHiResPreserveExactTierHashAndContainer() = runBlocking {
+        val cases = listOf(
+            Triple(AudioQuality.HighQuality, HQ, "mp3"),
+            Triple(AudioQuality.SuperQuality, SQ, "flac"),
+            Triple(AudioQuality.HiRes, HI, "flac"),
+        )
+        for ((quality, hash, extension) in cases) {
+            val fixture = Fixture(access = Access.Vip)
+            val admission = fixture.authority.prepareSong(song(), quality)
+            assertTrue(quality.toString() + ": " + admission, admission is LiteDownloadAdmission.Accepted)
+            admission as LiteDownloadAdmission.Accepted
+            assertEquals(DownloadAccess.VipRequired, admission.access)
+            assertEquals(quality, admission.descriptor.requestedQuality)
+            assertEquals(quality, admission.descriptor.resolvedQuality)
+            assertEquals(hash, admission.descriptor.providerRenditionHash)
+            assertEquals(extension, admission.descriptor.extension)
+            assertFalse(admission.descriptor.providerFallback)
+            assertEquals(
+                listOf(
+                    LITE_DOWNLOAD_PRIVILEGE_PURPOSE,
+                    LITE_VIP_ENTITLEMENT_PURPOSE,
+                    LITE_VIP_IDENTITY_PURPOSE,
+                    LITE_DOWNLOAD_SOURCE_PURPOSE,
+                ),
+                fixture.purposes,
+            )
+        }
+    }
+
+    @Test
+    fun d06_vipRequiredWithoutEntitlementNeverRequestsSource() = runBlocking {
+        val fixture = Fixture(access = Access.Vip, entitlementActive = false)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertEquals(
+            DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired),
+            (admission as LiteDownloadAdmission.Rejected).failure,
+        )
+        assertEquals(
+            listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE),
+            fixture.purposes,
+        )
+        assertFalse(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+    }
+
+    @Test
+    fun d07_requestedHashMismatchIsTerminal() = runBlocking {
+        val fixture = Fixture(access = Access.Free, sourceHashOverride = OTHER)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertTrue((admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.InvalidSource)
+        assertEquals(LITE_DOWNLOAD_SOURCE_PURPOSE, fixture.purposes.last())
+    }
+
+    @Test
+    fun d08_requestedSqRejectsStandardQualityMarkerWithoutFallback() = runBlocking {
+        val fixture = Fixture(
+            access = Access.Free,
+            sourceQualityOverride = AudioQuality.Standard,
+        )
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.SuperQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertTrue((admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.InvalidSource)
+        assertEquals(listOf(SQ), fixture.sourceRequestedHashes)
+    }
+
+    @Test
+    fun d09_staleSessionAtEveryAsyncBoundaryCannotEnterAdmission() = runBlocking {
+        val boundaries = listOf(
+            LITE_DOWNLOAD_PRIVILEGE_PURPOSE,
+            LITE_VIP_ENTITLEMENT_PURPOSE,
+            LITE_VIP_IDENTITY_PURPOSE,
+            LITE_DOWNLOAD_SOURCE_PURPOSE,
+        )
+        for (boundary in boundaries) {
+            val fixture = Fixture(
+                access = Access.Vip,
+                staleAfterPurpose = boundary,
+            )
+            val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+            assertTrue(boundary.value + ": " + admission, admission is LiteDownloadAdmission.Rejected)
+            assertEquals(
+                DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired),
+                (admission as LiteDownloadAdmission.Rejected).failure,
+            )
+            assertFalse(boundary.value, fixture.current)
+        }
+    }
+
+    @Test
+    fun d10_backendFenceRejectsStandardAttemptWithoutProviderDispatch() = runBlocking {
+        val fixture = Fixture(access = Access.Free)
+        val request = DownloadRequestIdentity(
+            songRef = REF,
+            requestedQuality = AudioQuality.Standard,
+            providerContentKey = STD,
+            backendProvenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+        )
+        val result = fixture.authority.resolve(request)
+
+        assertTrue(result is DownloadSourceResult.Failure)
+        assertTrue((result as DownloadSourceResult.Failure).failure is DownloadSourceFailure.InvalidSource)
+        assertTrue(fixture.calls.isEmpty())
+    }
+
+    @Test
+    fun d11_unknownPrivilegeTupleFailsClosedBeforeEntitlementOrSource() = runBlocking {
+        val fixture = Fixture(access = Access.Unknown)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertEquals(
+            LiteDownloadAdmission.Rejected(
+                DownloadSourceFailure.AccessRestricted(DownloadAccess.Unresolved),
+            ),
+            admission,
+        )
+        assertEquals(listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE), fixture.purposes)
+    }
+
+    @Test
+    fun d09_resumeOfPersistedHighTierRehydratesStandardHashBeforePrivilege() = runBlocking {
+        val fixture = Fixture(access = Access.Vip)
+        val persisted = DownloadRequestIdentity(
+            songRef = REF,
+            requestedQuality = AudioQuality.HiRes,
+            providerContentKey = HI,
+            backendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE),
+        )
+
+        val resolved = fixture.authority.resolve(persisted)
+
+        assertTrue(resolved is DownloadSourceResult.Success)
+        assertEquals(STD, fixture.privilegeRequestedHashes.single())
+        assertEquals(HI, (resolved as DownloadSourceResult.Success).descriptor.providerRenditionHash)
+        assertEquals(LITE_VIP_IDENTITY_PURPOSE, fixture.purposes.first())
+        assertEquals(LITE_DOWNLOAD_PRIVILEGE_PURPOSE, fixture.purposes[1])
+    }
+
+    @Test
+    fun d12_acceptedAdmissionIsConsumedOnceWithoutSecondPrivilegeAllowList() = runBlocking {
+        val fixture = Fixture(access = Access.Vip)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HiRes) as LiteDownloadAdmission.Accepted
+        val providerCallsBeforeDownstream = fixture.calls.size
+
+        val repository = KugouDownloadSourceRepository(liteDownloadAuthority = fixture.authority)
+        val resolved = repository.resolve(admission.descriptor.requestIdentity)
+
+        assertTrue(resolved is DownloadSourceResult.Success)
+        resolved as DownloadSourceResult.Success
+        assertEquals(HI, resolved.descriptor.providerRenditionHash)
+        assertEquals(providerCallsBeforeDownstream, fixture.calls.size)
+        assertEquals(1, fixture.purposes.count { it == LITE_DOWNLOAD_PRIVILEGE_PURPOSE })
+    }
+
+    private enum class Access { Free, Vip, Unknown }
+
+    private class Fixture(
+        private val access: Access,
+        private val entitlementActive: Boolean = true,
+        private val sourceHashOverride: String? = null,
+        private val sourceQualityOverride: AudioQuality? = null,
+        private val staleAfterPurpose: AuthenticatedRequestPurpose? = null,
+    ) {
+        var current = true
+        val calls = mutableListOf<AuthenticatedRequest>()
+        val sourceRequestedHashes = mutableListOf<String>()
+        val privilegeRequestedHashes = mutableListOf<String>()
+        private val account = AccountIdentity(AccountProvider.KUGOU, "42")
+        private val generation = SessionGeneration(7, KugouSessionNamespace.LITE)
+        private val context: AuthenticatedRequestContext by lazy {
+            AuthenticatedRequestContext(
+                accountIdentity = account,
+                sessionGeneration = generation,
+                provider = AccountProvider.KUGOU,
+                deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "device"),
+                executor = AuthenticatedRequestExecutor { request ->
+                    calls += request
+                    val response = responseFor(request)
+                    if (request.purpose == staleAfterPurpose) current = false
+                    response
+                },
+                sessionNamespace = KugouSessionNamespace.LITE,
+            )
+        }
+        val authority: KugouLiteDownloadAuthority by lazy {
+            KugouLiteDownloadAuthority(
+                availability = { ProductionMediaAuthAvailability.Available(context) },
+                isCurrent = {
+                    current &&
+                        it.accountIdentity == account &&
+                        it.sessionGeneration == generation &&
+                        it.sessionNamespace == KugouSessionNamespace.LITE
+                },
+            )
+        }
+        val purposes: List<AuthenticatedRequestPurpose>
+            get() = calls.map { it.purpose }
+
+        private fun responseFor(request: AuthenticatedRequest): AuthenticatedResponse = when (request.purpose) {
+            LITE_DOWNLOAD_PRIVILEGE_PURPOSE -> {
+                val body = JsonParser.parseString(requireNotNull(request.body)).asJsonObject
+                privilegeRequestedHashes += body.getAsJsonArray("resource")[0].asJsonObject["hash"].asString
+                assertEquals("download", body["behavior"].asString)
+                assertEquals(0, body["relate"].asInt)
+                assertFalse(body.has("need_hash_offset"))
+                assertFalse(body.has("support_verify"))
+                val qualities = body.getAsJsonArray("qualities")
+                assertEquals(1, qualities.size())
+                val quality = fromWire(qualities[0].asString)
+                AuthenticatedResponse(200, privilege(quality, access))
+            }
+            LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive))
+            LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200, identity())
+            LITE_DOWNLOAD_SOURCE_PURPOSE -> {
+                assertEquals("download", request.query["behavior"] ?: "download")
+                val requestedHash = requireNotNull(request.query["hash"])
+                sourceRequestedHashes += requestedHash
+                val requestedQuality = fromWire(requireNotNull(request.query["quality"]))
+                val returnedQuality = sourceQualityOverride ?: requestedQuality
+                val returnedHash = sourceHashOverride ?: requestedHash
+                AuthenticatedResponse(200, source(returnedHash, returnedQuality))
+            }
+            else -> error("Unexpected D1 request purpose " + request.purpose.value)
+        }
+    }
+
+    private companion object {
+        val REF = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "9001")
+        const val STD = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        const val HQ = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        const val SQ = "cccccccccccccccccccccccccccccccc"
+        const val HI = "dddddddddddddddddddddddddddddddd"
+        const val OTHER = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+        fun song() = Song(
+            id = REF.canonicalId(),
+            hash = STD,
+            title = "D1 Fixture",
+            artist = "Fixture Artist",
+            album = "Fixture Album",
+            artworkUrl = null,
+            durationMs = 210_000,
+            quality = AudioQuality.HiRes,
+            playbackAccess = PlaybackAccess.VipRequired,
+            providerAlbumAudioId = null,
+            providerAudioId = null,
+            providerAlbumId = "444",
+        )
+
+        fun hash(quality: AudioQuality): String = when (quality) {
+            AudioQuality.Standard -> STD
+            AudioQuality.HighQuality -> HQ
+            AudioQuality.SuperQuality -> SQ
+            AudioQuality.HiRes -> HI
+            AudioQuality.Unknown -> error("Unknown quality")
+        }
+
+        fun wire(quality: AudioQuality): String = when (quality) {
+            AudioQuality.Standard -> "128"
+            AudioQuality.HighQuality -> "320"
+            AudioQuality.SuperQuality -> "flac"
+            AudioQuality.HiRes -> "high"
+            AudioQuality.Unknown -> error("Unknown quality")
+        }
+
+        fun level(quality: AudioQuality): Int = when (quality) {
+            AudioQuality.Standard -> 2
+            AudioQuality.HighQuality -> 4
+            AudioQuality.SuperQuality -> 5
+            AudioQuality.HiRes -> 6
+            AudioQuality.Unknown -> error("Unknown quality")
+        }
+
+        fun fromWire(value: String): AudioQuality = when (value) {
+            "128" -> AudioQuality.Standard
+            "320" -> AudioQuality.HighQuality
+            "flac" -> AudioQuality.SuperQuality
+            "high" -> AudioQuality.HiRes
+            else -> error("Unexpected quality " + value)
+        }
+
+        fun privilege(quality: AudioQuality, access: Access): String {
+            val tuple = when (access) {
+                Access.Free -> "\"status\":1,\"privilege\":0,\"fail_process\":0,\"pay_type\":0"
+                Access.Vip -> "\"status\":0,\"privilege\":10,\"fail_process\":4,\"pay_type\":3"
+                Access.Unknown -> "\"status\":0,\"privilege\":8,\"fail_process\":4,\"pay_type\":3"
+            }
+            return "{\"status\":1,\"error_code\":0,\"data\":[{\"quality\":\"" + wire(quality) +
+                "\",\"level\":" + level(quality) + ",\"hash\":\"" + hash(quality) + "\"," + tuple +
+                ",\"album_audio_id\":222}]}"
+        }
+
+        fun entitlement(active: Boolean): String {
+            val flag = if (active) 1 else 0
+            val vipType = if (active) 7 else 0
+            return "{\"status\":1,\"error_code\":0,\"data\":{\"userid\":42,\"vip_type\":" + vipType +
+                ",\"busi_vip\":[{\"busi_type\":\"concept\",\"product_type\":\"svip\",\"is_vip\":" + flag +
+                ",\"is_paid_vip\":" + flag + ",\"purchased_type\":1,\"userid\":42,\"vip_begin_time\":\"2026-01-01\",\"vip_end_time\":\"2030-01-01\",\"y_type\":7}]}}"
+        }
+
+        fun identity(): String =
+            "{\"status\":1,\"error_code\":0,\"data\":[{\"base\":{\"album_audio_id\":222,\"audio_id\":333,\"album_id\":444}," +
+                "\"audio_info\":{\"hash\":\"" + STD + "\",\"hash_320\":\"" + HQ + "\",\"hash_flac\":\"" + SQ +
+                "\",\"hash_high\":\"" + HI + "\"}}]}"
+
+        fun source(returnedHash: String, quality: AudioQuality): String {
+            val ext = if (quality in listOf(AudioQuality.SuperQuality, AudioQuality.HiRes)) "flac" else "mp3"
+            return "{\"status\":1,\"errcode\":0,\"error_code\":0,\"url\":[\"https://fsandroid.kugou.com/d1." + ext +
+                "\"],\"hash\":\"" + returnedHash + "\",\"std_hash\":\"" + STD + "\",\"extName\":\"" + ext +
+                "\",\"q\":\"" + wire(quality) + "\",\"timeLength\":210,\"bitRate\":1000000,\"fileSize\":123456}"
+        }
+    }
+}

@@ -944,12 +944,12 @@ fun KcpNavHost(
                                 canRemoveTrack = { false },
                                 showSaveAction = false,
                                 isDownloadRootReady = downloadLibrary.isRootReady,
-                                downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
-                                downloadQualityPolicy = if (selectedAccountBackend == KugouBackend.LITE) {
-                                    PlaylistDownloadQualityPolicy.LiteStandardOnly
+                                downloadQualityCapabilityRepository = if (selectedAccountBackend == KugouBackend.LITE) {
+                                    downloadLibrary.liteDownloadCapabilities
                                 } else {
-                                    PlaylistDownloadQualityPolicy.ProviderCapabilities
+                                    downloadLibrary.standardDownloadCapabilities
                                 },
+                                downloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
                                 onDownloadsAdmitted = if (selectedAccountBackend == KugouBackend.LITE) {
                                     downloadLibrary::admitLiteDownloads
                                 } else {
@@ -1506,12 +1506,12 @@ fun KcpNavHost(
                             },
                             optimisticRemovalFeedbackEnabled = false,
                             isDownloadRootReady = downloadLibrary.isRootReady,
-                            downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
-                            downloadQualityPolicy = if (selectedAccountBackend == KugouBackend.LITE) {
-                                PlaylistDownloadQualityPolicy.LiteStandardOnly
+                            downloadQualityCapabilityRepository = if (selectedAccountBackend == KugouBackend.LITE) {
+                                downloadLibrary.liteDownloadCapabilities
                             } else {
-                                PlaylistDownloadQualityPolicy.ProviderCapabilities
+                                downloadLibrary.standardDownloadCapabilities
                             },
+                            downloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
                             onDownloadsAdmitted = if (selectedAccountBackend == KugouBackend.LITE) {
                                 downloadLibrary::admitLiteDownloads
                             } else {
@@ -1562,7 +1562,8 @@ fun KcpNavHost(
                             canAddToPlaylist = false, canRemoveFromSource = false,
                             showSaveAction = false, catalogActionsEnabled = true,
                             isDownloadRootReady = downloadLibrary.isRootReady,
-                            downloadQualityPolicy = PlaylistDownloadQualityPolicy.LiteStandardOnly,
+                            downloadQualityCapabilityRepository = downloadLibrary.liteDownloadCapabilities,
+                            downloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
                             onDownloadsAdmitted = downloadLibrary::admitLiteDownloads,
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                         )

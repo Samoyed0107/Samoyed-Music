@@ -1306,6 +1306,7 @@ fun SamoyedMusicApp(
                 LiteSongDownloadQualitySurface(
                     song = song,
                     isDownloadRootReady = downloadLibrary.isRootReady,
+                    repository = downloadLibrary.liteDownloadCapabilities,
                     onConfirm = { confirmedSong, quality ->
                         uiScope.launch {
                             downloadLibrary.admitLiteDownloads(listOf(confirmedSong), quality)

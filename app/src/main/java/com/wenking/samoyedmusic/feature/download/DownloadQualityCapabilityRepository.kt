@@ -11,6 +11,7 @@ data class DownloadCapabilityQuery(
     val songRef: RemoteCatalogRef?,
     private val contentHash: String,
     val nativeAlbum: ProviderNativeAlbumDownloadIdentity? = null,
+    val providerAlbumId: String? = null,
 ) {
     val providerContentHash: String = contentHash.trim().lowercase()
 
@@ -27,7 +28,7 @@ data class DownloadCapabilityQuery(
                 ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
                 ?: return null
             val hash = song.hash?.trim()?.takeIf(String::isNotEmpty) ?: return null
-            return DownloadCapabilityQuery(ref, hash)
+            return DownloadCapabilityQuery(ref, hash, providerAlbumId = song.providerAlbumId)
         }
     }
 }

@@ -44,24 +44,37 @@ class R6AudioDownloadComposeAcceptanceTest {
     private val repository = DownloadQualityCapabilityRepository { query -> DownloadCapabilityResult.Success(
         listOf(DownloadQualityCapability(AudioQuality.Standard, query.providerContentHash, DownloadAccess.Free))) }
 
-    @Test fun realLiteSongPickerDisablesHigherTierClicksAndSubmitsOnlyStandard() {
+    @Test fun realLiteSongPickerUsesProviderAdvertisedTiersAndSubmitsSelectedHq() {
         val submitted = mutableListOf<AudioQuality>()
-        compose.setContent { KugouConceptTheme { LiteSongDownloadQualitySurface(song, true, { _, q -> submitted += q }, {}, repository) } }
-        compose.onNodeWithText("标准音质").assertExists()
-        listOf("HQ 高品音质", "SQ 无损音质", "Hi-Res 音质").forEach { label ->
-            compose.onNodeWithText(label).assertIsNotEnabled().performClick()
+        val providerRepository = DownloadQualityCapabilityRepository { query ->
+            DownloadCapabilityResult.Success(
+                listOf(
+                    DownloadQualityCapability(AudioQuality.Standard, query.providerContentHash, DownloadAccess.Free),
+                    DownloadQualityCapability(AudioQuality.HighQuality, "11111111111111111111111111111111", DownloadAccess.Free),
+                    DownloadQualityCapability(AudioQuality.SuperQuality, "22222222222222222222222222222222", DownloadAccess.Free),
+                    DownloadQualityCapability(AudioQuality.HiRes, "33333333333333333333333333333333", DownloadAccess.Free),
+                ),
+            )
         }
-        assertTrue(submitted.isEmpty())
+        compose.setContent { KugouConceptTheme {
+            LiteSongDownloadQualitySurface(song, true, { _, q -> submitted += q }, {}, providerRepository)
+        } }
+        compose.onNodeWithText("标准音质").assertExists()
+        compose.onNodeWithText("HQ 高品音质").assertIsEnabled().performClick()
+        compose.onNodeWithText("SQ 无损音质").assertIsEnabled()
+        compose.onNodeWithText("Hi-Res 音质").assertIsEnabled()
         compose.onNodeWithText("下载已选歌曲").performClick()
-        assertEquals(listOf(AudioQuality.Standard), submitted)
+        assertEquals(listOf(AudioQuality.HighQuality), submitted)
     }
 
-    @Test fun deniedLiteSongPickerShowsVipAndCannotConfirm() {
-        compose.setContent { KugouConceptTheme { LiteSongDownloadQualitySurface(song, true, { _, _ -> error("Denied submitted") }, {},
+    @Test fun vipRequiredLiteSongPickerDefersCurrentEntitlementDecisionToAdmission() {
+        val submitted = mutableListOf<AudioQuality>()
+        compose.setContent { KugouConceptTheme { LiteSongDownloadQualitySurface(song, true, { _, q -> submitted += q }, {},
             DownloadQualityCapabilityRepository { query -> DownloadCapabilityResult.Success(listOf(
                 DownloadQualityCapability(AudioQuality.Standard, query.providerContentHash, DownloadAccess.VipRequired))) }) } }
-        compose.onNodeWithText("当前歌曲需要会员下载权限").assertExists()
-        compose.onNodeWithText("下载已选歌曲").assertIsNotEnabled().performClick()
+        compose.onNodeWithText("标准音质").assertExists()
+        compose.onNodeWithText("下载已选歌曲").assertIsEnabled().performClick()
+        assertEquals(listOf(AudioQuality.Standard), submitted)
     }
 
     @Test fun realSearchScreenOverflowPassesLiteIdentityAndDownloadActionIsClickable() { searchClick(KugouBackend.LITE) }

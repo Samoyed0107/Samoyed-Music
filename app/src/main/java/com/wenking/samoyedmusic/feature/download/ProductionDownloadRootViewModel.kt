@@ -16,7 +16,9 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouAuthenticatedDownloadSourceRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadSourceRepository
-import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouLiteDownloadAuthority
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouLiteDownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.data.remote.kugou.download.LiteDownloadAdmission
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouStandardDownloadPrivilegeAuthority
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackend
@@ -362,6 +364,8 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
     val standardVipPreparationSupported: Boolean get() = false
     val standardDownloadCapabilities: DownloadQualityCapabilityRepository
         get() = DownloadQualityCapabilityRepository { DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired) }
+    val liteDownloadCapabilities: DownloadQualityCapabilityRepository
+        get() = DownloadQualityCapabilityRepository { DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired) }
     /** Actual available Standard renditions, not merely requested quality. */
     fun standardResolvedQualities(song: Song): Set<AudioQuality> = emptySet()
     fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> = emptySet()
@@ -401,16 +405,18 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
     private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
     private val productionAuthRuntime = ProductionAuthRuntime.production(application)
     private val standardPrivilegeAuthority = KugouStandardDownloadPrivilegeAuthority(productionAuthRuntime)
+    private val liteDownloadAuthority = KugouLiteDownloadAuthority(productionAuthRuntime)
     private val sourceRepository = KugouDownloadSourceRepository(
         standardPrivilegeAuthority = standardPrivilegeAuthority,
+        liteDownloadAuthority = liteDownloadAuthority,
         authenticatedSourceDataSource = KugouAuthenticatedDownloadSourceRemoteDataSource(
             KugouAuthenticatedTrackerClient(productionAuthRuntime),
         ),
     )
     private val standardDownloadAdmissionRepository =
         DownloadSourceStandardAdmissionRepository(sourceRepository)
-    private val downloadQualityCapabilityRepository: DownloadQualityCapabilityRepository =
-        KugouDownloadQualityCapabilityRepository()
+    override val liteDownloadCapabilities: DownloadQualityCapabilityRepository =
+        KugouLiteDownloadQualityCapabilityRepository(liteDownloadAuthority)
     private val standardAssembly = StandardVipProductionAssembly(
         privilege = standardPrivilegeAuthority,
         sources = sourceRepository,
@@ -644,7 +650,8 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             admissionFailedCount = 0,
             notReadyCount = selected.size,
         )
-        if (quality != AudioQuality.Standard) return ManagedDownloadBatchResult(
+        val requestedQuality = quality ?: AudioQuality.Standard
+        if (!requestedQuality.isProviderRequestable) return ManagedDownloadBatchResult(
             requestedCount = selected.size,
             newlyAdmittedCount = 0,
             alreadyDownloadedCount = 0,
@@ -653,19 +660,57 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             admissionFailedCount = 0,
         )
 
-        val eligibility = evaluateLiteStandardDownloadEligibility(
-            songs = selected,
-            repository = downloadQualityCapabilityRepository,
-        )
-        val admitted = controller.admitDownloads(
-            eligibility.eligibleSongs,
-            AudioQuality.Standard,
-            KugouBackendProvenance.Known(KugouBackend.LITE),
-        )
-        return admitted.copy(
+        var newlyAdmitted = 0
+        var alreadyDownloaded = 0
+        var alreadyManaged = 0
+        var notRequestable = 0
+        var admissionFailed = 0
+        var notReady = 0
+        for (song in selected) {
+            when (val admission = liteDownloadAuthority.prepareSong(song, requestedQuality)) {
+                is LiteDownloadAdmission.Rejected -> {
+                    if (admission.failure is DownloadSourceFailure.AccessRestricted) {
+                        notRequestable += 1
+                    } else {
+                        admissionFailed += 1
+                    }
+                }
+                is LiteDownloadAdmission.Accepted -> {
+                    val request = admission.descriptor.requestIdentity
+                    when (controller.admitExactAndAwait(song, request)) {
+                        ManagedDownloadAdmissionOutcome.Admitted -> newlyAdmitted += 1
+                        ManagedDownloadAdmissionOutcome.AlreadyDownloaded -> {
+                            liteDownloadAuthority.discard(request)
+                            alreadyDownloaded += 1
+                        }
+                        ManagedDownloadAdmissionOutcome.AlreadyManaged -> {
+                            liteDownloadAuthority.discard(request)
+                            alreadyManaged += 1
+                        }
+                        ManagedDownloadAdmissionOutcome.NotRequestable -> {
+                            liteDownloadAuthority.discard(request)
+                            notRequestable += 1
+                        }
+                        ManagedDownloadAdmissionOutcome.NotReady -> {
+                            liteDownloadAuthority.discard(request)
+                            notReady += 1
+                        }
+                        is ManagedDownloadAdmissionOutcome.Failed -> {
+                            liteDownloadAuthority.discard(request)
+                            admissionFailed += 1
+                        }
+                    }
+                }
+            }
+        }
+        return ManagedDownloadBatchResult(
             requestedCount = selected.size,
-            notRequestableCount = admitted.notRequestableCount + eligibility.notRequestableCount,
-            admissionFailedCount = admitted.admissionFailedCount + eligibility.capabilityFailureCount,
+            newlyAdmittedCount = newlyAdmitted,
+            alreadyDownloadedCount = alreadyDownloaded,
+            alreadyManagedCount = alreadyManaged,
+            notRequestableCount = notRequestable,
+            admissionFailedCount = admissionFailed,
+            notReadyCount = notReady,
         )
     }
 
@@ -681,7 +726,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             ManagedDownloadBatchResult(candidates.distinctBy { it.identity.stableKey }.size, 0, 0, 0, 0, 0,
                 candidates.distinctBy { it.identity.stableKey }.size), 0, 0, 0,
         )
-        return admitLiteAlbumStandardDownloads(candidates, downloadQualityCapabilityRepository) { request, presentation ->
+        return admitLiteAlbumStandardDownloads(candidates, liteDownloadCapabilities) { request, presentation ->
             controller.admitNativeAndAwait(request, presentation)
         }
     }

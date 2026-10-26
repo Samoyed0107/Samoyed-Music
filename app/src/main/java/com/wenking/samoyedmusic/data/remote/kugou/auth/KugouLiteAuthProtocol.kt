@@ -580,7 +580,9 @@ internal class KugouLiteAuthProviderGateway(
             request.purpose != LITE_VIP_SHORT_IDENTITY_PURPOSE &&
             request.purpose != LITE_VIP_SHORT_USER_VERIFY_PURPOSE &&
             request.purpose != LITE_VIP_SHORT_SONG_AUTH_PURPOSE &&
-            request.purpose != LITE_VIP_CHARGED_SOURCE_PURPOSE
+            request.purpose != LITE_VIP_CHARGED_SOURCE_PURPOSE &&
+            request.purpose != LITE_DOWNLOAD_PRIVILEGE_PURPOSE &&
+            request.purpose != LITE_DOWNLOAD_SOURCE_PURPOSE
         ) {
             return AuthenticatedResponse(
                 501,
@@ -598,6 +600,8 @@ internal class KugouLiteAuthProviderGateway(
                 LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
                 LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
                 LITE_VIP_CHARGED_SOURCE_PURPOSE,
+                LITE_DOWNLOAD_PRIVILEGE_PURPOSE,
+                LITE_DOWNLOAD_SOURCE_PURPOSE,
                 -> vipWireFactory.prepare(request, credential, device)
                 else -> error("Unsupported Lite authenticated request purpose.")
             }
