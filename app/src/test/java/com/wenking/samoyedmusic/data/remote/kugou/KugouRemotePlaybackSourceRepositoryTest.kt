@@ -633,6 +633,41 @@ class KugouRemotePlaybackSourceRepositoryTest {
         assertEquals(listOf(AudioQuality.HiRes), calls)
     }
 
+    @Test
+    fun identityHydrationSourceMissingMustNotDowngradePreference() = runBlocking {
+        var hydrationCalls = 0
+        var sourceCalls = 0
+        val repo = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(KugouPrivilegeEvidence(
+                    PlaybackAccess.VipRequired,
+                    mapOf(AudioQuality.HiRes to HIRES_HASH, AudioQuality.SuperQuality to SUPER_HASH),
+                ))
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ -> error("No anonymous fallback") },
+            authenticatedSourceDataSource = object : KugouAuthenticatedSourceDataSource {
+                override suspend fun fetch(albumAudioId: String, albumId: String?, fileHash: String, requestedQuality: AudioQuality?): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> {
+                    sourceCalls++
+                    return KugouAuthenticatedTrackerDataResult.Success(source(hash = SUPER_HASH))
+                }
+                override suspend fun fetchHydrated(lookup: KugouAudioIdentityLookup, fileHash: String, requestedQuality: AudioQuality?): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> {
+                    hydrationCalls++
+                    return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.IdentityHydrationSourceMissing)
+                }
+            },
+        )
+        val requested = request(AudioQuality.HiRes).let { original ->
+            original.copy(
+                identity = (original.identity as RemotePlaybackSourceIdentity.CanonicalCatalog).copy(albumAudioId = null),
+                playbackAccess = PlaybackAccess.VipRequired,
+            )
+        }
+        val result = repo.resolve(requested) as RemotePlaybackSourceResult.Failure
+        assertEquals(RemotePlaybackSourceFailure.InvalidResponse, result.failure)
+        assertEquals(1, hydrationCalls)
+        assertEquals(0, sourceCalls)
+    }
+
     private fun repository(
         privilege: KugouPrivilegeEvidence,
         source: KugouSourceEvidence,

@@ -313,6 +313,7 @@ private fun KugouAuthenticatedTrackerFailure.toDownloadFailure(): DownloadSource
         DownloadSourceFailure.AccessRestricted(DownloadAccess.Unavailable("Access denied."))
     KugouAuthenticatedTrackerFailure.RateLimited -> DownloadSourceFailure.Transport(RemoteDataError.RateLimited)
     KugouAuthenticatedTrackerFailure.SourceMissing -> DownloadSourceFailure.SourceMissing
+    KugouAuthenticatedTrackerFailure.IdentityHydrationSourceMissing -> DownloadSourceFailure.InvalidResponse
     KugouAuthenticatedTrackerFailure.InvalidResponse -> DownloadSourceFailure.InvalidResponse
     KugouAuthenticatedTrackerFailure.Transport -> DownloadSourceFailure.Transport(RemoteDataError.Network)
     is KugouAuthenticatedTrackerFailure.ProviderFailure ->

@@ -273,6 +273,7 @@ internal sealed interface KugouAuthenticatedTrackerFailure {
     data object AccessDenied : KugouAuthenticatedTrackerFailure
     data object RateLimited : KugouAuthenticatedTrackerFailure
     data object SourceMissing : KugouAuthenticatedTrackerFailure
+    data object IdentityHydrationSourceMissing : KugouAuthenticatedTrackerFailure
     data object InvalidResponse : KugouAuthenticatedTrackerFailure
     data object Transport : KugouAuthenticatedTrackerFailure
     data class ProviderFailure(val statusCode: Int?) : KugouAuthenticatedTrackerFailure
@@ -361,7 +362,9 @@ internal class KugouAuthenticatedTrackerClient(
                             },
                         )
                     }
-                    return result
+                    return if (result.failure == KugouAuthenticatedTrackerFailure.SourceMissing) {
+                        KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.IdentityHydrationSourceMissing)
+                    } else result
                 }
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
             }
@@ -592,7 +595,8 @@ private fun KugouAuthenticatedTrackerFailure.toDiagnosticFailureClass(
         KugouAuthenticatedTrackerFailure.StaleSession -> PlaybackDiagnosticFailureClass.STALE_SESSION
         KugouAuthenticatedTrackerFailure.AccessDenied -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
         KugouAuthenticatedTrackerFailure.RateLimited -> PlaybackDiagnosticFailureClass.RATE_LIMITED
-        KugouAuthenticatedTrackerFailure.SourceMissing -> PlaybackDiagnosticFailureClass.SOURCE_MISSING
+        KugouAuthenticatedTrackerFailure.SourceMissing,
+        KugouAuthenticatedTrackerFailure.IdentityHydrationSourceMissing -> PlaybackDiagnosticFailureClass.SOURCE_MISSING
         KugouAuthenticatedTrackerFailure.InvalidResponse -> PlaybackDiagnosticFailureClass.INVALID_RESPONSE
         KugouAuthenticatedTrackerFailure.Transport -> PlaybackDiagnosticFailureClass.TRANSPORT
         is KugouAuthenticatedTrackerFailure.ProviderFailure -> PlaybackDiagnosticFailureClass.PROVIDER

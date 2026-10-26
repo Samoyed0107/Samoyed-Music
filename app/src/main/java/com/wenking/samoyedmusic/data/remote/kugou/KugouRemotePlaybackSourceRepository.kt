@@ -368,6 +368,7 @@ private fun KugouAuthenticatedTrackerFailure.toSourceFailure(): RemotePlaybackSo
     KugouAuthenticatedTrackerFailure.AccessDenied -> RemotePlaybackSourceFailure.AccessDenied
     KugouAuthenticatedTrackerFailure.RateLimited -> RemotePlaybackSourceFailure.Transport(RemoteDataError.RateLimited)
     KugouAuthenticatedTrackerFailure.SourceMissing -> RemotePlaybackSourceFailure.SourceMissing
+    KugouAuthenticatedTrackerFailure.IdentityHydrationSourceMissing -> RemotePlaybackSourceFailure.InvalidResponse
     KugouAuthenticatedTrackerFailure.InvalidResponse -> RemotePlaybackSourceFailure.InvalidResponse
     KugouAuthenticatedTrackerFailure.Transport -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Network)
     is KugouAuthenticatedTrackerFailure.ProviderFailure ->
