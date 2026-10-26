@@ -273,6 +273,7 @@ internal sealed interface KugouAuthenticatedTrackerFailure {
     data object AccessDenied : KugouAuthenticatedTrackerFailure
     data object RateLimited : KugouAuthenticatedTrackerFailure
     data object SourceMissing : KugouAuthenticatedTrackerFailure
+    data class PreFinalSourceMissing(val stage: TrackerDispatchStage) : KugouAuthenticatedTrackerFailure
     data object IdentityHydrationSourceMissing : KugouAuthenticatedTrackerFailure
     data object InvalidResponse : KugouAuthenticatedTrackerFailure
     data object Transport : KugouAuthenticatedTrackerFailure
@@ -509,7 +510,7 @@ internal class KugouAuthenticatedTrackerClient(
         if (!runtime.isCurrent(context)) {
             return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession)
         }
-        val failure = responseFailure(response, context)
+        val failure = responseFailure(response, context, stage)
         return if (failure == null) {
             KugouAuthenticatedTrackerDataResult.Success(response.body)
         } else {
@@ -520,6 +521,7 @@ internal class KugouAuthenticatedTrackerClient(
     private fun responseFailure(
         response: AuthenticatedResponse,
         context: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
+        stage: TrackerDispatchStage,
     ): KugouAuthenticatedTrackerFailure? = when (response.statusCode) {
         in 200..299 -> null
         AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS -> KugouAuthenticatedTrackerFailure.StaleSession
@@ -529,7 +531,11 @@ internal class KugouAuthenticatedTrackerClient(
                 KugouAuthenticatedTrackerFailure.ReAuthRequired(AuthFailure.InvalidCredentials)
         }
         403 -> KugouAuthenticatedTrackerFailure.AccessDenied
-        404 -> KugouAuthenticatedTrackerFailure.SourceMissing
+        404 -> if (stage == TrackerDispatchStage.FINAL_SOURCE) {
+            KugouAuthenticatedTrackerFailure.SourceMissing
+        } else {
+            KugouAuthenticatedTrackerFailure.PreFinalSourceMissing(stage)
+        }
         429 -> KugouAuthenticatedTrackerFailure.RateLimited
         599 -> KugouAuthenticatedTrackerFailure.Transport
         400, 501 -> KugouAuthenticatedTrackerFailure.InvalidResponse
@@ -596,6 +602,7 @@ private fun KugouAuthenticatedTrackerFailure.toDiagnosticFailureClass(
         KugouAuthenticatedTrackerFailure.AccessDenied -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
         KugouAuthenticatedTrackerFailure.RateLimited -> PlaybackDiagnosticFailureClass.RATE_LIMITED
         KugouAuthenticatedTrackerFailure.SourceMissing,
+        is KugouAuthenticatedTrackerFailure.PreFinalSourceMissing,
         KugouAuthenticatedTrackerFailure.IdentityHydrationSourceMissing -> PlaybackDiagnosticFailureClass.SOURCE_MISSING
         KugouAuthenticatedTrackerFailure.InvalidResponse -> PlaybackDiagnosticFailureClass.INVALID_RESPONSE
         KugouAuthenticatedTrackerFailure.Transport -> PlaybackDiagnosticFailureClass.TRANSPORT
