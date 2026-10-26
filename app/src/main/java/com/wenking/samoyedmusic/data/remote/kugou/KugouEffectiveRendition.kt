@@ -35,6 +35,19 @@ internal fun KugouPrivilegeEvidence.resolveEffectiveRendition(
     return KugouEffectiveRendition(requestedQuality, null)
 }
 
+/** An explicit selection does not borrow another tier's advertised hash. */
+internal fun KugouPrivilegeEvidence.resolveExactRendition(quality: AudioQuality?): KugouEffectiveRendition {
+    if (quality == null) return KugouEffectiveRendition(null, null)
+    val child = qualityPlaybackAccesses.firstOrNull { it.quality == quality }
+    val hash = normalizedRenditionHash(child?.hash) ?: normalizedRenditionHash(qualityHashes[quality])
+    return KugouEffectiveRendition(quality, hash)
+}
+
+internal fun lowerKugouRenditionQualities(quality: AudioQuality?): List<AudioQuality> {
+    val index = ordinaryRenditionPriority.indexOf(quality)
+    return if (index < 0) emptyList() else ordinaryRenditionPriority.drop(index + 1)
+}
+
 internal fun KugouPrivilegeEvidence.renditionQualityForHash(hash: String): AudioQuality? {
     val normalizedHash = normalizedRenditionHash(hash) ?: return null
     qualityPlaybackAccesses.firstOrNull { it.hash == normalizedHash }?.let { return it.quality }

@@ -10,6 +10,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackQualityIntent
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
@@ -576,6 +577,60 @@ class KugouRemotePlaybackSourceRepositoryTest {
         val result = repository.resolve(request(AudioQuality.Unknown)) as RemotePlaybackSourceResult.Failure
 
         assertTrue(result.failure is RemotePlaybackSourceFailure.InvalidSource)
+    }
+
+    @Test
+    fun auditExactManualHiResMustNotSilentlyDowngradeToHqBeforeSourceAttempt() = runBlocking {
+        val calls = mutableListOf<AudioQuality?>()
+        val repo = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(freePrivilege(mapOf(AudioQuality.HighQuality to HQ_HASH)))
+            },
+            sourceDataSource = KugouSourceDataSource { _, quality ->
+                calls += quality
+                RemoteDataResult.Success(source(hash = HQ_HASH))
+            },
+        )
+        val result = repo.resolve(request(AudioQuality.HiRes).copy(qualityIntent = RemotePlaybackQualityIntent.EXACT_MANUAL))
+        assertEquals(RemotePlaybackSourceFailure.SourceMissing, (result as RemotePlaybackSourceResult.Failure).failure)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun auditPreferenceHiResSourceMissingMustTryNextAuthorizedSqRendition() = runBlocking {
+        val calls = mutableListOf<Pair<AudioQuality?, String>>()
+        val privilege = freePrivilege(mapOf(
+            AudioQuality.HiRes to HIRES_HASH,
+            AudioQuality.SuperQuality to SUPER_HASH,
+        ))
+        val repo = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(privilege) },
+            sourceDataSource = KugouSourceDataSource { hash, quality ->
+                calls += quality to hash
+                if (quality == AudioQuality.HiRes) RemoteDataResult.Success(
+                    source(status = 0, errorCode = 35104, urls = emptyList()),
+                ) else RemoteDataResult.Success(source(hash = SUPER_HASH))
+            },
+        )
+        val result = repo.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
+        assertEquals(listOf(AudioQuality.HiRes to HIRES_HASH, AudioQuality.SuperQuality to SUPER_HASH), calls)
+        assertEquals(AudioQuality.SuperQuality, result.source.resolvedQuality)
+    }
+
+    @Test
+    fun preferenceNetworkFailureDoesNotDowngrade() = runBlocking {
+        val calls = mutableListOf<AudioQuality?>()
+        val privilege = freePrivilege(mapOf(AudioQuality.HiRes to HIRES_HASH, AudioQuality.SuperQuality to SUPER_HASH))
+        val repo = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(privilege) },
+            sourceDataSource = KugouSourceDataSource { _, quality ->
+                calls += quality
+                RemoteDataResult.Failure(RemoteDataError.Network)
+            },
+        )
+        val result = repo.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Failure
+        assertEquals(RemotePlaybackSourceFailure.Transport(RemoteDataError.Network), result.failure)
+        assertEquals(listOf(AudioQuality.HiRes), calls)
     }
 
     private fun repository(

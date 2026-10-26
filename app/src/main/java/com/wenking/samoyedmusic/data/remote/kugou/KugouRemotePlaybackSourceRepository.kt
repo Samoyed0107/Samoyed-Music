@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackQualityIntent
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
@@ -123,7 +124,30 @@ internal class KugouRemotePlaybackSourceRepository(
                 attempt.privilegeEmitted = true
             }
         }
-        val effectiveRendition = privilege.resolveEffectiveRendition(request.requestedQuality)
+        val effectiveRendition = if (request.qualityIntent == RemotePlaybackQualityIntent.EXACT_MANUAL) {
+            privilege.resolveExactRendition(request.requestedQuality)
+        } else {
+            privilege.resolveEffectiveRendition(request.requestedQuality)
+        }
+        if (request.qualityIntent == RemotePlaybackQualityIntent.EXACT_MANUAL &&
+            request.requestedQuality != null && effectiveRendition.hash == null
+        ) return failure(RemotePlaybackSourceFailure.SourceMissing)
+
+        // Only the typed source-local missing outcome can trigger a preference retry.
+        // Each lower candidate receives an independent exact admission and request.
+        suspend fun fallbackAfterSourceMissing(): RemotePlaybackSourceResult {
+            if (request.qualityIntent != RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK) {
+                return failure(RemotePlaybackSourceFailure.SourceMissing)
+            }
+            for (quality in lowerKugouRenditionQualities(effectiveRendition.quality)) {
+                if (privilege.resolveExactRendition(quality).hash == null) continue
+                val next = resolve(request.copy(requestedQuality = quality, qualityIntent = RemotePlaybackQualityIntent.EXACT_MANUAL))
+                if (next is RemotePlaybackSourceResult.Success) return next
+                val reason = (next as RemotePlaybackSourceResult.Failure).failure
+                if (reason != RemotePlaybackSourceFailure.SourceMissing) return next
+            }
+            return failure(RemotePlaybackSourceFailure.SourceMissing)
+        }
         val sourceHash = effectiveRendition.hash ?: fileHash
         if (effectiveRendition.hash == null && effectiveRendition.quality != null) {
             val knownHashQuality = privilege.renditionQualityForHash(sourceHash)
@@ -167,7 +191,7 @@ internal class KugouRemotePlaybackSourceRepository(
                 is KugouAuthenticatedTrackerDataResult.Failure -> {
                     val sourceFailure = result.failure.toSourceFailure()
                     emitFinal(failureClass = sourceFailure.toDiagnosticFailureClass())
-                    return failure(sourceFailure)
+                    return if (sourceFailure == RemotePlaybackSourceFailure.SourceMissing) fallbackAfterSourceMissing() else failure(sourceFailure)
                 }
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
             }
@@ -176,7 +200,7 @@ internal class KugouRemotePlaybackSourceRepository(
                 is RemoteDataResult.Failure -> {
                     val sourceFailure = result.error.toSourceFailure()
                     emitFinal(failureClass = sourceFailure.toDiagnosticFailureClass())
-                    return failure(sourceFailure)
+                    return if (sourceFailure == RemotePlaybackSourceFailure.SourceMissing) fallbackAfterSourceMissing() else failure(sourceFailure)
                 }
                 is RemoteDataResult.Success -> result.value
             }
@@ -190,7 +214,7 @@ internal class KugouRemotePlaybackSourceRepository(
                 }
             }
             emitFinal(source, it.toDiagnosticFailureClass())
-            return failure(it)
+            return if (it == RemotePlaybackSourceFailure.SourceMissing) fallbackAfterSourceMissing() else failure(it)
         }
 
         if (source.status != 1) {
@@ -202,7 +226,7 @@ internal class KugouRemotePlaybackSourceRepository(
             is KugouUriSelection.Selected -> candidateResult.uri
             KugouUriSelection.Missing -> {
                 emitFinal(source, PlaybackDiagnosticFailureClass.SOURCE_MISSING)
-                return failure(RemotePlaybackSourceFailure.SourceMissing)
+                return fallbackAfterSourceMissing()
             }
             is KugouUriSelection.Invalid -> {
                 emitFinal(source, PlaybackDiagnosticFailureClass.URI_INVALID)
