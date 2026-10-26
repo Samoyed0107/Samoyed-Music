@@ -483,34 +483,59 @@ class DeferredRemoteMediaSourceRegistryTest {
     }
 
     @Test
-    fun `A4-A failure leaves handle unresolved and retry success materializes same handle`() = runBlocking {
+    fun `A4-A failure manual retry replaces generation and materializes retry into fresh handle`() = runBlocking {
         val repository = ControlledRepository()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val stateMachine = RemotePlaybackSourceStateMachine(scope, repository)
         val registry = DeferredRemoteMediaSourceRegistry()
+        var replacement: MediaItemDescriptor? = null
+        val engine = object : PlaybackEngine by TestPlaybackEngine() {
+            override fun replaceItem(index: Int, item: MediaItemDescriptor) {
+                assertEquals(0, index)
+                replacement = item
+            }
+        }
         val coordinator = ServicePlaybackCoordinator(
-            engine = TestPlaybackEngine(),
+            engine = engine,
             remoteSourceStateMachine = stateMachine,
             remoteMaterializationRegistry = registry,
         )
         try {
             assertTrue(coordinator.replaceQueue(listOf(validRemoteEntry("incoming")), 0, true))
             val admittedId = checkNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
-            val handle = RecordingHandle(admittedId)
-            registry.register(handle)
+            assertEquals(0L, registry.generationFor(admittedId))
+            val oldHandle = RecordingHandle(admittedId, generation = 0L)
+            registry.register(oldHandle)
             repository.calls.single().complete(
                 RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing),
             )
             yield()
 
-            assertTrue(handle.sources.isEmpty())
+            assertTrue(oldHandle.sources.isEmpty())
             assertTrue(coordinator.snapshot.error is PlaybackError.SourceUnavailable)
+            assertEquals(admittedId, coordinator.snapshot.currentOccurrence?.occurrenceId)
             coordinator.onPlayRequested()
             assertEquals(2, repository.calls.size)
+            assertEquals(1L, registry.generationFor(admittedId))
+            assertEquals(1L, checkNotNull(replacement).deferredGeneration)
+            assertEquals(admittedId, checkNotNull(replacement).occurrenceId)
+            assertEquals(admittedId, coordinator.snapshot.currentOccurrence?.occurrenceId)
+            assertTrue(oldHandle.invalidated)
+            assertTrue(oldHandle.sources.isEmpty())
+
+            val newHandle = RecordingHandle(admittedId, generation = 1L)
+            registry.register(newHandle)
+            assertFalse(registry.materialize(admittedId, 0L, 2L, playable("stale")))
             repository.calls.last().complete(RemotePlaybackSourceResult.Success(playable("retry")))
             yield()
 
-            assertEquals(listOf(playable("retry")), handle.sources)
+            assertTrue(oldHandle.sources.isEmpty())
+            assertTrue(oldHandle.invalidated)
+            assertFalse(newHandle.invalidated)
+            assertEquals(listOf(playable("retry")), newHandle.sources)
+            assertEquals(1L, registry.generationFor(admittedId))
+            assertEquals(2L, registry.acceptedSourceAttemptIdFor(admittedId))
+            assertEquals(2, repository.calls.size)
             assertEquals(admittedId, coordinator.snapshot.currentOccurrence?.occurrenceId)
         } finally {
             coordinator.release()
