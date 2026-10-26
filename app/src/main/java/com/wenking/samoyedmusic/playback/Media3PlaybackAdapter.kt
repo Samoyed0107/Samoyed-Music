@@ -360,6 +360,13 @@ internal class ServicePlaybackCoordinator(
         val playWhenReady: Boolean,
     )
 
+    private data class PendingFreshSourceRecovery(
+        val occurrenceId: PlaybackQueueEntryId,
+        val generation: Long,
+        val sourceAttemptId: Long,
+        val playWhenReady: Boolean,
+    )
+
     private var traversalSession = PlaybackTraversalSession.Empty
     private var queueEntries: List<PlaybackQueueEntry> = emptyList()
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
@@ -372,6 +379,7 @@ internal class ServicePlaybackCoordinator(
             if (value) publishDestructiveAuthority(null)
         }
     private var pendingPositionRestore: PendingPositionRestore? = null
+    private var pendingFreshSourceRecovery: PendingFreshSourceRecovery? = null
 
     var snapshot: PlaybackEngineSnapshot = PlaybackEngineSnapshot()
         private set
@@ -968,8 +976,20 @@ internal class ServicePlaybackCoordinator(
         cloudSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         remoteMaterializationRegistry?.reconcile(queueEntries)
         remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
+        discardStalePendingFreshSourceRecovery()
         deliverAcceptedRemoteSource()
         deliverAcceptedCloudSource()
+    }
+
+    private fun discardStalePendingFreshSourceRecovery() {
+        val pending = pendingFreshSourceRecovery ?: return
+        val registry = remoteMaterializationRegistry
+        if (
+            pending.occurrenceId != currentOccurrenceId ||
+            registry?.generationFor(pending.occurrenceId) != pending.generation
+        ) {
+            pendingFreshSourceRecovery = null
+        }
     }
 
     private fun deliverAcceptedRemoteSource() {
@@ -979,7 +999,26 @@ internal class ServicePlaybackCoordinator(
         val resolved = owner.stateFor(occurrenceId) as? RemotePlaybackSourceState.Resolved ?: return
         val attemptId = owner.attemptIdFor(occurrenceId) ?: return
         val generation = registry.generationFor(occurrenceId) ?: return
-        registry.materialize(occurrenceId, generation, attemptId, resolved.source)
+        if (!registry.materialize(occurrenceId, generation, attemptId, resolved.source)) return
+
+        val pending = pendingFreshSourceRecovery
+            ?.takeIf {
+                it.occurrenceId == occurrenceId &&
+                    it.generation == generation &&
+                    it.sourceAttemptId == attemptId
+            }
+            ?: return
+        pendingFreshSourceRecovery = null
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        try {
+            stableError = null
+            engine.prepare(pending.playWhenReady)
+        } catch (_: Exception) {
+            stableError = PlaybackError.EngineFailure("Fresh remote source re-prepare failed")
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
     }
 
     private fun onRemoteSourceOpenFailure(event: RemoteSourceOpenFailureEvent) {
@@ -1025,16 +1064,29 @@ internal class ServicePlaybackCoordinator(
                 "Remote source generation changed during recovery"
             }
             engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextGeneration))
+            if (context.sourceAttemptId == Long.MAX_VALUE) {
+                error("Remote source attempt id exhausted")
+            }
+            val retryAttemptId = context.sourceAttemptId + 1L
+            pendingFreshSourceRecovery = PendingFreshSourceRecovery(
+                occurrenceId = context.occurrenceId,
+                generation = nextGeneration,
+                sourceAttemptId = retryAttemptId,
+                playWhenReady = intendedPlayWhenReady,
+            )
             check(owner.startAdmittedFreshSourceRetry(context.occurrenceId, context.sourceAttemptId)) {
                 "Fresh remote source recovery lost authority"
             }
+            check(owner.attemptIdFor(context.occurrenceId) == retryAttemptId) {
+                "Fresh remote source retry attempt changed during recovery"
+            }
             stableError = null
-            engine.prepare(intendedPlayWhenReady)
             LiteAudioPlaybackDiagnostics.emit(
                 failedAttempt,
                 LiteAudioPlaybackDiagnostics.Stage.AUTO_FRESH_SOURCE_RETRY,
             )
         } catch (_: Exception) {
+            pendingFreshSourceRecovery = null
             stableError = PlaybackError.EngineFailure("Fresh remote source recovery failed")
         } finally {
             coordinatorMutationInProgress = wasMutating

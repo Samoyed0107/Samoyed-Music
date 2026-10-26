@@ -141,6 +141,7 @@ class RemoteSourceOpenRecoveryTest {
                     val initialGeneration = checkNotNull(registry.generationFor(occurrence))
                     assertEquals(0L, initialGeneration)
                     assertEquals(intendedPlayWhenReady, engine.playIntent)
+                    val prepareCallsBeforeFailure = engine.prepareCallCount
 
                     registry.reportSourceOpenFailure(
                         RemoteSourceOpenFailureEvent(
@@ -154,12 +155,15 @@ class RemoteSourceOpenRecoveryTest {
                     assertEquals(1L, registry.generationFor(occurrence))
                     assertEquals(2, h.repository.calls.size)
                     assertEquals(1L, engine.items.single().deferredGeneration)
-                    assertEquals(intendedPlayWhenReady, engine.playIntent)
+                    assertEquals(prepareCallsBeforeFailure, engine.prepareCallCount)
                     assertEquals(1, h.owner.automaticFreshSourceRetryCountFor(occurrence))
 
+                    engine.simulateLateSourceFailure()
                     h.repository.calls[1].result.complete(guardedSuccess("source-b"))
                     yield()
                     assertTrue(h.owner.stateFor(occurrence) is RemotePlaybackSourceState.Resolved)
+                    assertEquals(prepareCallsBeforeFailure + 1, engine.prepareCallCount)
+                    assertEquals(intendedPlayWhenReady, engine.playIntent)
                 } finally {
                     coordinator.release()
                 }
@@ -516,6 +520,11 @@ class RemoteSourceOpenRecoveryTest {
                 onApplicationThread = previous
             }
         }
+        fun simulateLateSourceFailure() {
+            playIntent = false
+            observer?.invoke()
+        }
+
         override fun preflightItems(items: List<MediaItemDescriptor>) = Unit
         override fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int) {
             this.items = items.toMutableList()
