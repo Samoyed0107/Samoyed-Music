@@ -205,6 +205,92 @@ class RemoteSourceOpenRecoveryTest {
         }
     }
 
+
+    @Test
+    fun registryAcceptedHeaderEofSurvivesGuardRetirementBeforeApplicationDispatch() = runBlocking {
+        Harness().use { h ->
+            val current = java.util.concurrent.atomic.AtomicBoolean(true)
+            val entry = liteEntry("retire-race")
+            val registry = DeferredRemoteMediaSourceRegistry()
+            val engine = RecoveryEngine()
+            val coordinator = ServicePlaybackCoordinator(
+                engine = engine,
+                remoteSourceStateMachine = h.owner,
+                remoteMaterializationRegistry = registry,
+            )
+            try {
+                assertTrue(coordinator.replaceQueue(listOf(entry), 0, true))
+                h.repository.calls.single().result.complete(guardedSuccess("source-a", current = current))
+                yield()
+                val occurrence = checkNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+                val generation = checkNotNull(registry.generationFor(occurrence))
+
+                engine.deferApplicationDispatch = true
+                engine.onApplicationThread = false
+                registry.reportSourceOpenFailure(
+                    RemoteSourceOpenFailureEvent(
+                        RemoteSourceOpenAttemptContext(occurrence, 1L, generation),
+                        RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
+                    ),
+                )
+                assertEquals(1, engine.pendingApplicationActionCount)
+
+                current.set(false)
+                engine.drainApplicationActions()
+
+                assertEquals(2, h.repository.calls.size)
+                assertEquals(1L, registry.generationFor(occurrence))
+                assertEquals(1, h.owner.automaticFreshSourceRetryCountFor(occurrence))
+            } finally {
+                engine.onApplicationThread = true
+                coordinator.release()
+            }
+        }
+    }
+
+    @Test
+    fun manualPlayAfterRetiredSourceUsesFreshGenerationAndReprepares() = runBlocking {
+        Harness().use { h ->
+            val current = java.util.concurrent.atomic.AtomicBoolean(true)
+            val entry = liteEntry("manual-retry")
+            val registry = DeferredRemoteMediaSourceRegistry()
+            val engine = RecoveryEngine()
+            val coordinator = ServicePlaybackCoordinator(
+                engine = engine,
+                remoteSourceStateMachine = h.owner,
+                remoteMaterializationRegistry = registry,
+            )
+            try {
+                assertTrue(coordinator.replaceQueue(listOf(entry), 0, true))
+                h.repository.calls.single().result.complete(guardedSuccess("source-a", current = current))
+                yield()
+                val occurrence = checkNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+
+                current.set(false)
+                h.owner.expireInvalidSources()
+                assertTrue(h.owner.stateFor(occurrence) is RemotePlaybackSourceState.Failed)
+                val retiredGeneration = checkNotNull(registry.generationFor(occurrence))
+                assertFalse(engine.playIntent)
+                val prepareCallsAfterRetire = engine.prepareCallCount
+
+                coordinator.onPlayRequested()
+
+                assertEquals(2, h.repository.calls.size)
+                assertEquals(retiredGeneration + 1L, registry.generationFor(occurrence))
+                assertEquals(retiredGeneration + 1L, engine.items.single().deferredGeneration)
+                assertTrue(engine.playIntent)
+                assertTrue(engine.prepareCallCount > prepareCallsAfterRetire)
+
+                h.repository.calls[1].result.complete(guardedSuccess("source-b"))
+                yield()
+                assertTrue(h.owner.stateFor(occurrence) is RemotePlaybackSourceState.Resolved)
+                assertEquals(2L, registry.acceptedSourceAttemptIdFor(occurrence))
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
     @Test
     fun coordinatorDropsStaleGenerationAndStopsAfterOneAutomaticRefresh() = runBlocking {
         Harness().use { h ->
@@ -288,21 +374,12 @@ class RemoteSourceOpenRecoveryTest {
     }
 
     @Test
-    fun guardOrRemoteAuthorityChangeRejectsCapturedFailure() = runBlocking {
+    fun remoteAuthorityChangeRejectsCapturedFailure() = runBlocking {
         Harness().use { h ->
-            val current = java.util.concurrent.atomic.AtomicBoolean(true)
             val entry = liteEntry("authority")
             h.owner.reconcile(listOf(entry), entry.occurrenceId)
-            h.repository.calls.single().result.complete(guardedSuccess("authority-a", current = current))
+            h.repository.calls.single().result.complete(guardedSuccess("authority-a"))
             yield()
-            current.set(false)
-            assertTrue(
-                h.owner.admitFreshSourceOpenFailure(
-                    entry.occurrenceId,
-                    1L,
-                    RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
-                ) is FreshSourceRecoveryAdmission.Rejected,
-            )
 
             val replacement = liteEntry("replacement-authority").copy(occurrenceId = entry.occurrenceId)
             h.owner.reconcile(listOf(replacement), replacement.occurrenceId)
@@ -393,6 +470,12 @@ class RemoteSourceOpenRecoveryTest {
         var onApplicationThread = true
         var applicationDispatchCount = 0
             private set
+        var deferApplicationDispatch = false
+        private val pendingApplicationActions = mutableListOf<() -> Unit>()
+        val pendingApplicationActionCount: Int
+            get() = pendingApplicationActions.size
+        var prepareCallCount = 0
+            private set
 
         override val currentMediaItemIndex: Int get() = currentIndex
         override val currentMediaId: String? get() = items.getOrNull(currentIndex)?.occurrenceId?.value
@@ -411,6 +494,20 @@ class RemoteSourceOpenRecoveryTest {
         override fun setObserver(observer: (() -> Unit)?) { this.observer = observer }
         override fun executeOnApplicationThread(action: () -> Unit) {
             applicationDispatchCount += 1
+            if (deferApplicationDispatch) {
+                pendingApplicationActions += action
+                return
+            }
+            runOnApplicationThread(action)
+        }
+
+        fun drainApplicationActions() {
+            val actions = pendingApplicationActions.toList()
+            pendingApplicationActions.clear()
+            actions.forEach(::runOnApplicationThread)
+        }
+
+        private fun runOnApplicationThread(action: () -> Unit) {
             val previous = onApplicationThread
             onApplicationThread = true
             try {
@@ -447,6 +544,7 @@ class RemoteSourceOpenRecoveryTest {
         }
         override fun applyTimelinePolicy(policy: Media3TimelinePolicy) = Unit
         override fun prepare(playWhenReady: Boolean) {
+            prepareCallCount += 1
             playIntent = playWhenReady
             observer?.invoke()
         }

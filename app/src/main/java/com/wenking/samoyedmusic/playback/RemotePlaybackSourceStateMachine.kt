@@ -169,16 +169,19 @@ internal class RemotePlaybackSourceStateMachine(
             return FreshSourceRecoveryAdmission.Rejected
         }
         val slot = sourceSlots[occurrenceId] ?: return FreshSourceRecoveryAdmission.Rejected
-        val resolved = slot.state as? RemotePlaybackSourceState.Resolved
-            ?: return FreshSourceRecoveryAdmission.Rejected
+        if (slot.state !is RemotePlaybackSourceState.Resolved) return FreshSourceRecoveryAdmission.Rejected
         if (
             slot.lastAttemptId != expectedAttemptId ||
             pendingQualitySwitches.containsKey(occurrenceId) ||
-            slot.pendingFreshSourceRetryFromAttemptId != null ||
-            resolved.source.guard?.isCurrent() != true
+            slot.pendingFreshSourceRetryFromAttemptId != null
         ) {
             return FreshSourceRecoveryAdmission.Rejected
         }
+        // The DataSource emits PRE_RESPONSE_HEADER_EOF only while its guard is current, and the
+        // registry fences occurrence + generation + sourceAttemptId before this callback crosses
+        // to the Player application thread. Media3 may release that same failed MediaSource in the
+        // meantime, which retires the guard; that self-caused retirement must not revoke an already
+        // accepted failure event.
         slot.favoriteWriteMetadataFenced = true
         if (slot.automaticFreshSourceRetryCount >= MAX_AUTOMATIC_FRESH_SOURCE_RETRIES) {
             slot.pendingFreshSourceRetryFromAttemptId = null

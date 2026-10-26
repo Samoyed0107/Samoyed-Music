@@ -264,7 +264,7 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
         if (Looper.myLooper() == player.applicationLooper) {
             action()
         } else {
-            applicationHandler.post(action)
+            applicationHandler.postAtFrontOfQueue(action)
         }
     }
 
@@ -589,9 +589,44 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun onPlayRequested() {
-        val catalogStarted = remoteSourceStateMachine?.onPlayRequested() == true
+        val remoteOwner = remoteSourceStateMachine
+        val remoteId = currentOccurrenceId
+        val manualRemoteRetry = remoteId != null && remoteOwner?.stateFor(remoteId) is RemotePlaybackSourceState.Failed
+        val remotePrepared = if (manualRemoteRetry) prepareFreshRemoteGenerationForManualRetry(remoteId) else false
+        val catalogStarted = remoteOwner?.onPlayRequested() == true
         val cloudStarted = cloudSourceStateMachine?.onPlayRequested() == true
-        if (catalogStarted || cloudStarted) publishSnapshot()
+        if (catalogStarted && manualRemoteRetry && remotePrepared) {
+            stableError = null
+            engine.prepare(true)
+        }
+        if (catalogStarted || cloudStarted || manualRemoteRetry) publishSnapshot()
+    }
+
+    private fun prepareFreshRemoteGenerationForManualRetry(occurrenceId: PlaybackQueueEntryId): Boolean {
+        val registry = remoteMaterializationRegistry ?: return false
+        val index = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
+        val entry = queueEntries.getOrNull(index)
+            ?.takeIf { it.requiresRemoteSourceResolution() }
+            ?: return false
+        val generation = registry.generationFor(occurrenceId) ?: return false
+        if (generation == Long.MAX_VALUE) {
+            stableError = PlaybackError.EngineFailure("Deferred remote generation exhausted")
+            return false
+        }
+        val nextGeneration = generation + 1L
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        return try {
+            val previousGeneration = registry.resetGeneration(occurrenceId, nextGeneration)
+            check(previousGeneration == generation) { "Remote source generation changed during manual recovery" }
+            engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextGeneration))
+            true
+        } catch (_: Exception) {
+            stableError = PlaybackError.EngineFailure("Manual remote source recovery preparation failed")
+            false
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
     }
 
     fun release() {
