@@ -33,6 +33,8 @@ internal enum class PlaybackDiagnosticFailureClass {
     UNKNOWN,
 }
 internal enum class PlaybackPreFinalInvalidReason {
+    RENDITION_LOCAL_HASH_INVALID,
+    RENDITION_LOCAL_HASH_CONFLICT,
     IDENTITY_RESPONSE_STRUCTURE,
     IDENTITY_STATUS,
     IDENTITY_PROVIDER_ERROR,
@@ -316,6 +318,12 @@ internal object PlaybackDiagnosticRecords {
         attempt: PlaybackDiagnosticAttempt,
         reason: Enum<*>,
     ) = record("IDENTITY_REJECT", attempt, "reason" to reason)
+
+    fun renditionLocalReject(
+        attempt: PlaybackDiagnosticAttempt,
+        quality: Enum<*>,
+        reason: Enum<*>,
+    ) = record("RENDITION_LOCAL_REJECT", attempt, "quality" to quality, "reason" to reason)
 
     fun trackerStage(
         attempt: PlaybackDiagnosticAttempt,

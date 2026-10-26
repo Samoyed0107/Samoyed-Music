@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
 import com.wenking.samoyedmusic.diagnostics.PlaybackPreFinalInvalidReason
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import kotlinx.coroutines.ensureActive
@@ -39,13 +40,13 @@ internal class KugouAudioIdentityRepository(
         if (transportFailure != null) return failure(transportFailure)
         val result = parser.parseDetailed(response.body, lookup)
         coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
-            emitAudioIdentityDiagnostics(attempt, result)
+            emitAudioIdentityDiagnostics(attempt, result, lookup.requiredQuality)
         }
         return when (result) {
             is KugouAudioIdentityParseResult.Failure -> {
                 coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
                     PlaybackVipRankDiagnostics.emit(
-                        PlaybackDiagnosticRecords.preFinalInvalid(attempt, result.reason.toDiagnosticReason()),
+                        PlaybackDiagnosticRecords.preFinalInvalid(attempt, result.reason.toDiagnosticReason(lookup.requiredQuality)),
                     )
                 }
                 failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
@@ -58,14 +59,33 @@ internal class KugouAudioIdentityRepository(
 internal fun emitAudioIdentityDiagnostics(
     attempt: PlaybackDiagnosticAttempt,
     result: KugouAudioIdentityParseResult,
+    selectedQuality: AudioQuality? = null,
 ) {
     result.observations.distinct().forEach { category ->
         PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.identityObservation(attempt, category))
     }
     if (result is KugouAudioIdentityParseResult.Failure) {
-        PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.identityReject(attempt, result.reason))
+        if (result.reason.isSelectedRenditionFailure(selectedQuality)) {
+            PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.renditionLocalReject(attempt, selectedQuality!!, result.reason))
+        } else {
+            PlaybackVipRankDiagnostics.emit(PlaybackDiagnosticRecords.identityReject(attempt, result.reason))
+        }
     }
 }
+
+private fun KugouAudioIdentityInvalidReason.isSelectedRenditionFailure(quality: AudioQuality?): Boolean = when (quality) {
+    AudioQuality.HighQuality -> this == KugouAudioIdentityInvalidReason.HQ_HASH_INVALID || this == KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT
+    AudioQuality.SuperQuality -> this == KugouAudioIdentityInvalidReason.SQ_HASH_INVALID || this == KugouAudioIdentityInvalidReason.SQ_HASH_CONFLICT
+    AudioQuality.HiRes -> this == KugouAudioIdentityInvalidReason.HIRES_HASH_INVALID || this == KugouAudioIdentityInvalidReason.HIRES_HASH_CONFLICT
+    else -> false
+}
+
+internal fun KugouAudioIdentityInvalidReason.toDiagnosticReason(selectedQuality: AudioQuality?): PlaybackPreFinalInvalidReason =
+    if (isSelectedRenditionFailure(selectedQuality)) {
+        if (this == KugouAudioIdentityInvalidReason.HQ_HASH_CONFLICT || this == KugouAudioIdentityInvalidReason.SQ_HASH_CONFLICT || this == KugouAudioIdentityInvalidReason.HIRES_HASH_CONFLICT)
+            PlaybackPreFinalInvalidReason.RENDITION_LOCAL_HASH_CONFLICT
+        else PlaybackPreFinalInvalidReason.RENDITION_LOCAL_HASH_INVALID
+    } else toDiagnosticReason()
 
 internal fun KugouAudioIdentityInvalidReason.toDiagnosticReason(): PlaybackPreFinalInvalidReason = when (this) {
     KugouAudioIdentityInvalidReason.STATUS_INVALID -> PlaybackPreFinalInvalidReason.IDENTITY_STATUS

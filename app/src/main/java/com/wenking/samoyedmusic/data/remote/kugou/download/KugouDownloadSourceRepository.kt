@@ -116,9 +116,7 @@ internal class KugouDownloadSourceRepository(
                 mixSongId = songRef.nativeId,
                 expectedStandardHash = privilege.capabilities[AudioQuality.Standard]?.providerRenditionHash,
                 knownAlbumId = null,
-                expectedQualityHashes = privilege.capabilities.mapValues { (_, capability) ->
-                    capability.providerRenditionHash
-                },
+                expectedQualityHashes = mapOf(request.requestedQuality to sourceHash),
                 strictQualityHashes = true,
             )
             when (val result = authenticated.fetchWithIdentity(

@@ -102,7 +102,7 @@ internal suspend fun resolveVipPreparationTarget(
     val knownAlbum = song.providerAlbumId?.takeIf { it.matches(Regex("[1-9][0-9]*")) }
     val hydrated = if (knownAudio == null) hydrate(
         request,
-        result.capabilities.associate { it.quality to it.providerRenditionHash },
+        mapOf(quality to hash),
         knownAlbum,
     ) else null
     if (hydrated != null && knownAlbum != null && hydrated.second != knownAlbum) return null
