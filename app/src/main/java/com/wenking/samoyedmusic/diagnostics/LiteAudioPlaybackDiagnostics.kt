@@ -5,6 +5,35 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 
 /** Closed-vocabulary, Debug-only trace. Never pass raw provider or Media3 input as a field. */
 internal object LiteAudioPlaybackDiagnostics {
+    private val CHARGED_TRANSPORT = setOf(
+        "HTTP_2XX", "HTTP_401", "HTTP_403", "HTTP_429", "HTTP_5XX",
+        "NETWORK", "TIMEOUT", "OTHER_HTTP",
+    )
+    private val CHARGED_PARSE = setOf(
+        "JSON_INVALID", "ROOT_INVALID", "PROTECTED_DUPLICATE_FIELD", "STATUS_INVALID",
+        "URL_FIELD_INVALID", "BACKUP_URL_FIELD_INVALID", "URL_CARDINALITY_INVALID",
+        "HASH_INVALID", "STANDARD_HASH_INVALID", "FAIL_PROCESS_INVALID", "HASH_OFFSET_INVALID",
+        "OTHER_PARSE_INVALID",
+    )
+    private val CHARGED_HASH_STATE = setOf("MATCH", "MISSING", "CONFLICT")
+    private val CHARGED_CONTAINER_STATE = setOf("MATCH", "MISSING", "CONFLICT")
+    private val CHARGED_URI_STATE = setOf("URI_NONE", "URI_PRESENT_SAFE", "URI_PRESENT_REJECTED")
+    private val CHARGED_URI_REJECT = setOf("NONE", "SCHEME", "HOST", "PORT", "PATH", "EXTENSION", "FORMAT")
+    private val CHARGED_DECISION = setOf("CANDIDATE_CONTINUE", "TERMINAL_FAILURE")
+    private val CHARGED_REJECT_REASON = setOf(
+        "STALE_SESSION",
+        "TRANSPORT_401", "TRANSPORT_403", "TRANSPORT_429", "TRANSPORT_5XX",
+        "TRANSPORT_NETWORK", "TRANSPORT_TIMEOUT", "TRANSPORT_OTHER_HTTP",
+        "PARSE_JSON_INVALID", "PARSE_ROOT_INVALID", "PARSE_PROTECTED_DUPLICATE_FIELD",
+        "PARSE_STATUS_INVALID", "PARSE_URL_FIELD_INVALID", "PARSE_BACKUP_URL_FIELD_INVALID",
+        "PARSE_URL_CARDINALITY_INVALID", "PARSE_HASH_INVALID", "PARSE_STANDARD_HASH_INVALID",
+        "PARSE_FAIL_PROCESS_INVALID", "PARSE_HASH_OFFSET_INVALID", "PARSE_OTHER_PARSE_INVALID",
+        "CONTENT_AUTH_REQUIRED", "RETURNED_HASH_CONFLICT", "RETURNED_HASH_MISSING",
+        "STANDARD_HASH_CONFLICT", "CONTAINER_CONFLICT", "CONTAINER_MISSING",
+        "URI_REJECTED", "QUALITY_DENIAL_35002", "QUALITY_DENIAL_STATUS_2",
+        "QUALITY_DENIAL_STATUS_3", "SOURCE_URL_EMPTY", "PROVIDER_CODE_20018",
+        "PROVIDER_CODE_OTHER", "PROVIDER_STATUS_OTHER", "RENDITION_EVIDENCE_MISMATCH",
+    )
     private val SAFE_DETAILS = setOf(
         "NONE", "SONGS", "ALBUM", "PLAYLIST", "OTHER", "LITE", "STANDARD", "UNKNOWN",
         "AVAILABLE", "RESTORING", "LOGGED_OUT", "REAUTH_REQUIRED", "TRANSIENT_FAILURE",
@@ -133,6 +162,166 @@ internal object LiteAudioPlaybackDiagnostics {
             ),
         )
     }
+
+    fun emitChargedTransport(
+        attempt: PlaybackDiagnosticAttempt?,
+        candidate: AudioQuality,
+        category: String,
+        httpStatus: Int?,
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null || category !in CHARGED_TRANSPORT) return
+        val safeStatus = httpStatus?.takeIf { it in 100..599 }
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "VIP_CHARGED_RESPONSE",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "candidate" to chargedQuality(candidate),
+                    "category" to category,
+                    "http_status" to (safeStatus?.toString() ?: "NONE"),
+                ),
+            ),
+        )
+    }
+
+    fun emitChargedParseReject(
+        attempt: PlaybackDiagnosticAttempt?,
+        candidate: AudioQuality,
+        reason: String,
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null || reason !in CHARGED_PARSE) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "VIP_CHARGED_PARSE_REJECT",
+                attempt,
+                listOf("backend" to "LITE", "candidate" to chargedQuality(candidate), "reason" to reason),
+            ),
+        )
+    }
+
+    fun emitChargedBusiness(
+        attempt: PlaybackDiagnosticAttempt?,
+        candidate: AudioQuality,
+        status: Int,
+        errcode: Int?,
+        errorCode: Int?,
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "VIP_CHARGED_BUSINESS",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "candidate" to chargedQuality(candidate),
+                    "status" to status.toString(),
+                    "errcode" to (errcode?.toString() ?: "NONE"),
+                    "error_code" to (errorCode?.toString() ?: "NONE"),
+                ),
+            ),
+        )
+    }
+
+    fun emitChargedContentAuth(
+        attempt: PlaybackDiagnosticAttempt?,
+        candidate: AudioQuality,
+        failProcessPresent: Boolean,
+        hashOffsetPresent: Boolean,
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "VIP_CHARGED_CONTENT_AUTH",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "candidate" to chargedQuality(candidate),
+                    "fail_process" to if (failProcessPresent) "FAIL_PROCESS_PRESENT" else "FAIL_PROCESS_EMPTY",
+                    "hash_offset" to if (hashOffsetPresent) "HASH_OFFSET_PRESENT" else "HASH_OFFSET_ABSENT",
+                ),
+            ),
+        )
+    }
+
+    fun emitChargedIdentity(
+        attempt: PlaybackDiagnosticAttempt?,
+        candidate: AudioQuality,
+        returnedHash: String,
+        standardHash: String,
+        container: String,
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null) return
+        if (returnedHash !in CHARGED_HASH_STATE || standardHash !in CHARGED_HASH_STATE ||
+            container !in CHARGED_CONTAINER_STATE
+        ) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "VIP_CHARGED_IDENTITY",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "candidate" to chargedQuality(candidate),
+                    "returned_hash" to "RETURNED_HASH_$returnedHash",
+                    "standard_hash" to "STANDARD_HASH_$standardHash",
+                    "container" to "CONTAINER_$container",
+                ),
+            ),
+        )
+    }
+
+    fun emitChargedUri(
+        attempt: PlaybackDiagnosticAttempt?,
+        candidate: AudioQuality,
+        state: String,
+        rejection: String = "NONE",
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null || state !in CHARGED_URI_STATE || rejection !in CHARGED_URI_REJECT) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "VIP_CHARGED_URI",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "candidate" to chargedQuality(candidate),
+                    "state" to state,
+                    "rejection" to rejection,
+                ),
+            ),
+        )
+    }
+
+    fun emitChargedReject(
+        attempt: PlaybackDiagnosticAttempt?,
+        candidate: AudioQuality,
+        reason: String,
+        decision: String,
+        providerCode: Int? = null,
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null || reason !in CHARGED_REJECT_REASON || decision !in CHARGED_DECISION) return
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "VIP_CHARGED_REJECT",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "candidate" to chargedQuality(candidate),
+                    "reason" to reason,
+                    "decision" to decision,
+                    "provider_code" to (providerCode?.toString() ?: "NONE"),
+                ),
+            ),
+        )
+    }
+
+    private fun chargedQuality(quality: AudioQuality): String = when (quality) {
+        AudioQuality.Standard -> "STANDARD"
+        AudioQuality.HighQuality -> "HQ"
+        AudioQuality.SuperQuality -> "SQ"
+        AudioQuality.HiRes -> "HIRES"
+        AudioQuality.Unknown -> "UNKNOWN"
+    }
+
     fun emit(attempt: PlaybackDiagnosticAttempt?, stage: Stage, detail: String = "NONE", httpStatus: Int? = null) {
         if (!BuildConfig.DEBUG || attempt == null) return
         // Detail must be a hard-coded category selected from this fixed vocabulary.

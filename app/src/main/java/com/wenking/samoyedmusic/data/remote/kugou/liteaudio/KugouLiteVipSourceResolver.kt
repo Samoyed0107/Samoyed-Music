@@ -551,32 +551,132 @@ internal class KugouLiteVipSourceResolver(
             )
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CHARGED_REQUEST)
             val sourceResponse = executeCurrent(context, sourceRequest)
-                ?: return failure(LiteVipSourceFailure.StaleSession)
+                ?: run {
+                    LiteAudioPlaybackDiagnostics.emitChargedReject(
+                        diagnosticAttempt, candidate.quality, "STALE_SESSION", "TERMINAL_FAILURE",
+                    )
+                    return failure(LiteVipSourceFailure.StaleSession)
+                }
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_CHARGED_RESPONSE)
-            responseFailure(sourceResponse)?.let { return failure(it) }
+            LiteAudioPlaybackDiagnostics.emitChargedTransport(
+                diagnosticAttempt,
+                candidate.quality,
+                chargedTransportCategory(sourceResponse),
+                sourceResponse.statusCode,
+            )
+            responseFailure(sourceResponse)?.let { sourceFailure ->
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt,
+                    candidate.quality,
+                    chargedTransportRejectReason(sourceResponse, sourceFailure),
+                    "TERMINAL_FAILURE",
+                    (sourceFailure as? LiteVipSourceFailure.ProviderFailure)?.statusCode,
+                )
+                return failure(sourceFailure)
+            }
             val sourceEvidence = when (val parsed = sourceParser.parse(sourceResponse.body)) {
                 is LiteChargedSourceParseResult.Success -> parsed.evidence
-                LiteChargedSourceParseResult.InvalidResponse ->
+                LiteChargedSourceParseResult.InvalidResponse -> {
+                    val parseReason = sourceParser.failureReason(sourceResponse.body).name
+                    LiteAudioPlaybackDiagnostics.emitChargedParseReject(
+                        diagnosticAttempt, candidate.quality, parseReason,
+                    )
+                    LiteAudioPlaybackDiagnostics.emitChargedReject(
+                        diagnosticAttempt,
+                        candidate.quality,
+                        "PARSE_$parseReason",
+                        "TERMINAL_FAILURE",
+                    )
                     return failure(LiteVipSourceFailure.InvalidProviderResponse)
+                }
             }
-            if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
+            LiteAudioPlaybackDiagnostics.emitChargedBusiness(
+                diagnosticAttempt,
+                candidate.quality,
+                sourceEvidence.status,
+                sourceEvidence.errcode,
+                sourceEvidence.errorCode,
+            )
+            LiteAudioPlaybackDiagnostics.emitChargedContentAuth(
+                diagnosticAttempt,
+                candidate.quality,
+                sourceEvidence.failProcess.isNotEmpty(),
+                sourceEvidence.hasHashOffset,
+            )
+            val returnedHashState = sourceIdentityState(sourceEvidence.returnedHash, playbackHash)
+            val standardHashState = sourceIdentityState(sourceEvidence.standardHash, baseHash)
+            val containerState = when {
+                sourceEvidence.extName == null -> "MISSING"
+                sourceContainerMatches(candidate.quality, sourceEvidence.extName, oggRendition) -> "MATCH"
+                else -> "CONFLICT"
+            }
+            LiteAudioPlaybackDiagnostics.emitChargedIdentity(
+                diagnosticAttempt,
+                candidate.quality,
+                returnedHashState,
+                standardHashState,
+                containerState,
+            )
+            val sourceCandidates = sourceEvidence.urls + sourceEvidence.backupUrls
+            val rejectedUri = sourceCandidates.firstOrNull { !it.isSafeLiteVipChargedMediaUri() }
+            when {
+                sourceCandidates.isEmpty() ->
+                    LiteAudioPlaybackDiagnostics.emitChargedUri(
+                        diagnosticAttempt, candidate.quality, "URI_NONE",
+                    )
+                rejectedUri != null ->
+                    LiteAudioPlaybackDiagnostics.emitChargedUri(
+                        diagnosticAttempt,
+                        candidate.quality,
+                        "URI_PRESENT_REJECTED",
+                        chargedUriRejectCategory(rejectedUri),
+                    )
+                else ->
+                    LiteAudioPlaybackDiagnostics.emitChargedUri(
+                        diagnosticAttempt, candidate.quality, "URI_PRESENT_SAFE",
+                    )
+            }
+            if (!authRuntime.isCurrent(context)) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "STALE_SESSION", "TERMINAL_FAILURE",
+                )
+                return failure(LiteVipSourceFailure.StaleSession)
+            }
 
             // Denial responses may omit success-only fields, but any fields that are
             // present must still agree with the selected protected resource.
-            if (sourceEvidence.returnedHash != null && sourceEvidence.returnedHash != playbackHash ||
-                sourceEvidence.standardHash != null && sourceEvidence.standardHash != baseHash ||
-                sourceEvidence.extName != null &&
-                !sourceContainerMatches(candidate.quality, sourceEvidence.extName, oggRendition)
-            ) return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            if (returnedHashState == "CONFLICT") {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "RETURNED_HASH_CONFLICT", "TERMINAL_FAILURE",
+                )
+                return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            }
+            if (standardHashState == "CONFLICT") {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "STANDARD_HASH_CONFLICT", "TERMINAL_FAILURE",
+                )
+                return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            }
+            if (containerState == "CONFLICT") {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "CONTAINER_CONFLICT", "TERMINAL_FAILURE",
+                )
+                return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            }
             // Even explicit quality denials cannot carry a malicious present URI.
             // Validate every advertised location before deciding to downgrade.
-            if ((sourceEvidence.urls + sourceEvidence.backupUrls).any {
-                    !it.isSafeLiteVipChargedMediaUri()
-                }
-            ) return failure(LiteVipSourceFailure.MediaUriRejected)
+            if (rejectedUri != null) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "URI_REJECTED", "TERMINAL_FAILURE",
+                )
+                return failure(LiteVipSourceFailure.MediaUriRejected)
+            }
             // Trial fragments and unimplemented additional purchase/auth flows are not
             // full-song source grants, even if a response also contains playable URLs.
             if (sourceEvidence.failProcess.isNotEmpty() || sourceEvidence.hasHashOffset) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "CONTENT_AUTH_REQUIRED", "TERMINAL_FAILURE",
+                )
                 return failure(LiteVipSourceFailure.MissingContentAuthorization)
             }
 
@@ -584,6 +684,13 @@ internal class KugouLiteVipSourceResolver(
                 .filter { it != 0 }
             val terminalCode = businessCodes.firstOrNull { it != QUALITY_SPECIFIC_DENIAL_CODE }
             if (terminalCode != null) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt,
+                    candidate.quality,
+                    if (terminalCode == 20018) "PROVIDER_CODE_20018" else "PROVIDER_CODE_OTHER",
+                    "TERMINAL_FAILURE",
+                    terminalCode,
+                )
                 return failure(LiteVipSourceFailure.ProviderFailure(terminalCode, sourceEvidence.error))
             }
             val explicitQualityDenial =
@@ -591,6 +698,15 @@ internal class KugouLiteVipSourceResolver(
                     sourceEvidence.status == QUALITY_DENIED_STATUS ||
                     sourceEvidence.status == QUALITY_UNAVAILABLE_STATUS
             if (explicitQualityDenial) {
+                val denialReason = when {
+                    QUALITY_SPECIFIC_DENIAL_CODE in businessCodes -> "QUALITY_DENIAL_35002"
+                    sourceEvidence.status == QUALITY_DENIED_STATUS -> "QUALITY_DENIAL_STATUS_2"
+                    else -> "QUALITY_DENIAL_STATUS_3"
+                }
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, denialReason, "CANDIDATE_CONTINUE",
+                    if (QUALITY_SPECIFIC_DENIAL_CODE in businessCodes) QUALITY_SPECIFIC_DENIAL_CODE else null,
+                )
                 LiteAudioPlaybackDiagnostics.emitRenditionDecision(
                     coroutineContext[PlaybackDiagnosticAttempt],
                     requested = requestedQuality,
@@ -601,6 +717,13 @@ internal class KugouLiteVipSourceResolver(
                 continue
             }
             if (sourceEvidence.status != 1) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt,
+                    candidate.quality,
+                    "PROVIDER_STATUS_OTHER",
+                    "TERMINAL_FAILURE",
+                    sourceEvidence.status,
+                )
                 return failure(
                     LiteVipSourceFailure.ProviderFailure(
                         sourceEvidence.status,
@@ -609,19 +732,35 @@ internal class KugouLiteVipSourceResolver(
                 )
             }
             if (sourceEvidence.returnedHash != playbackHash) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "RETURNED_HASH_MISSING", "TERMINAL_FAILURE",
+                )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
             }
             if (!sourceContainerMatches(candidate.quality, sourceEvidence.extName, oggRendition)) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "CONTAINER_MISSING", "TERMINAL_FAILURE",
+                )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
             }
             val resolvedQuality = candidateEvidence.quality
                 ?.takeIf { normalizedRenditionHash(candidateEvidence.hash) == candidate.hash }
-                ?: return failure(LiteVipSourceFailure.InvalidProviderResponse)
+                ?: run {
+                    LiteAudioPlaybackDiagnostics.emitChargedReject(
+                        diagnosticAttempt, candidate.quality, "RENDITION_EVIDENCE_MISMATCH", "TERMINAL_FAILURE",
+                    )
+                    return failure(LiteVipSourceFailure.InvalidProviderResponse)
+                }
             if (resolvedQuality != candidate.quality) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "RENDITION_EVIDENCE_MISMATCH", "TERMINAL_FAILURE",
+                )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
             }
-            val sourceCandidates = sourceEvidence.urls + sourceEvidence.backupUrls
             if (sourceCandidates.isEmpty()) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "SOURCE_URL_EMPTY", "CANDIDATE_CONTINUE",
+                )
                 LiteAudioPlaybackDiagnostics.emitRenditionDecision(
                     coroutineContext[PlaybackDiagnosticAttempt],
                     requested = requestedQuality,
@@ -632,8 +771,18 @@ internal class KugouLiteVipSourceResolver(
                 continue
             }
             val uri = sourceCandidates.firstOrNull(String::isSafeLiteVipChargedMediaUri)
-                ?: return failure(LiteVipSourceFailure.MediaUriRejected)
-            if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
+                ?: run {
+                    LiteAudioPlaybackDiagnostics.emitChargedReject(
+                        diagnosticAttempt, candidate.quality, "URI_REJECTED", "TERMINAL_FAILURE",
+                    )
+                    return failure(LiteVipSourceFailure.MediaUriRejected)
+                }
+            if (!authRuntime.isCurrent(context)) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "STALE_SESSION", "TERMINAL_FAILURE",
+                )
+                return failure(LiteVipSourceFailure.StaleSession)
+            }
 
             val now = elapsedMs()
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_URI_ADMISSION)
@@ -713,6 +862,41 @@ internal class KugouLiteVipSourceResolver(
         is LiteVipSourceFailure.ReAuthRequired -> "REAUTH_REQUIRED"
         LiteVipSourceFailure.StaleSession -> "STALE_RESPONSE"
         else -> fallback
+    }
+
+    private fun chargedTransportCategory(response: AuthenticatedResponse): String = when {
+        response.statusCode == 599 && response.body.contains("Timeout", ignoreCase = true) -> "TIMEOUT"
+        response.statusCode == 599 && response.body.contains("Network", ignoreCase = true) -> "NETWORK"
+        response.statusCode in 200..299 -> "HTTP_2XX"
+        response.statusCode == 401 -> "HTTP_401"
+        response.statusCode == 403 -> "HTTP_403"
+        response.statusCode == 429 -> "HTTP_429"
+        response.statusCode in 500..599 -> "HTTP_5XX"
+        else -> "OTHER_HTTP"
+    }
+
+    private fun chargedTransportRejectReason(
+        response: AuthenticatedResponse,
+        failure: LiteVipSourceFailure,
+    ): String = when {
+        failure == LiteVipSourceFailure.StaleSession -> "STALE_SESSION"
+        failure == LiteVipSourceFailure.Network -> "TRANSPORT_NETWORK"
+        failure == LiteVipSourceFailure.Timeout -> "TRANSPORT_TIMEOUT"
+        response.statusCode == 401 -> "TRANSPORT_401"
+        response.statusCode == 403 -> "TRANSPORT_403"
+        response.statusCode == 429 -> "TRANSPORT_429"
+        response.statusCode in 500..599 -> "TRANSPORT_5XX"
+        else -> "TRANSPORT_OTHER_HTTP"
+    }
+
+    private fun sourceIdentityState(actual: String?, expected: String): String = when {
+        actual == null -> "MISSING"
+        actual == expected -> "MATCH"
+        else -> "CONFLICT"
+    }
+
+    private fun chargedUriRejectCategory(uri: String): String {
+        return uri.liteVipChargedMediaUriAdmission().name
     }
 
     private fun failure(value: LiteVipSourceFailure): LiteVipSourceResult =

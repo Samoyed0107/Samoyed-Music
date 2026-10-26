@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.diagnostics
 
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,5 +28,38 @@ class LiteAudioPlaybackDiagnosticsTest {
     @Test fun `observer exception does not propagate into playback`() {
         PlaybackVipRankDiagnostics.setObserverForTesting { throw IllegalStateException("secret_url") }
         LiteAudioPlaybackDiagnostics.emit(PlaybackDiagnosticAttempt(32L), LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VIP)
+    }
+
+    @Test fun `charged diagnostics stay typed closed and payload free`() {
+        val lines = mutableListOf<String>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        val attempt = PlaybackDiagnosticAttempt(33L)
+
+        LiteAudioPlaybackDiagnostics.emitChargedTransport(attempt, AudioQuality.HighQuality, "HTTP_2XX", 200)
+        LiteAudioPlaybackDiagnostics.emitChargedParseReject(attempt, AudioQuality.HighQuality, "HASH_INVALID")
+        LiteAudioPlaybackDiagnostics.emitChargedBusiness(attempt, AudioQuality.HighQuality, 1, 20018, 0)
+        LiteAudioPlaybackDiagnostics.emitChargedContentAuth(attempt, AudioQuality.HighQuality, true, false)
+        LiteAudioPlaybackDiagnostics.emitChargedIdentity(attempt, AudioQuality.HighQuality, "MATCH", "MISSING", "CONFLICT")
+        LiteAudioPlaybackDiagnostics.emitChargedUri(attempt, AudioQuality.HighQuality, "URI_PRESENT_REJECTED", "HOST")
+        LiteAudioPlaybackDiagnostics.emitChargedReject(
+            attempt, AudioQuality.HighQuality, "PROVIDER_CODE_20018", "TERMINAL_FAILURE", 20018,
+        )
+        LiteAudioPlaybackDiagnostics.emitChargedReject(
+            attempt, AudioQuality.HighQuality, "token=https://private.example/rawhash", "TERMINAL_FAILURE",
+        )
+
+        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+            val rendered = lines.joinToString("\n")
+            assertTrue(rendered.contains("event=VIP_CHARGED_RESPONSE") && rendered.contains("candidate=HQ"))
+            assertTrue(rendered.contains("reason=HASH_INVALID"))
+            assertTrue(rendered.contains("status=1") && rendered.contains("errcode=20018"))
+            assertTrue(rendered.contains("FAIL_PROCESS_PRESENT") && rendered.contains("HASH_OFFSET_ABSENT"))
+            assertTrue(rendered.contains("RETURNED_HASH_MATCH") && rendered.contains("CONTAINER_CONFLICT"))
+            assertTrue(rendered.contains("URI_PRESENT_REJECTED") && rendered.contains("rejection=HOST"))
+            assertTrue(rendered.contains("reason=PROVIDER_CODE_20018") && rendered.contains("provider_code=20018"))
+            assertFalse(rendered.contains("private.example"))
+            assertFalse(rendered.contains("rawhash"))
+            assertFalse(rendered.contains("token="))
+        } else assertTrue(lines.isEmpty())
     }
 }

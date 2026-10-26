@@ -12,6 +12,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteVipSourceResolverTest {
+    @Test fun chargedHttpHqProductionPathAdmitsOnlyApprovedMediaHost() = runBlocking {
+        suspend fun resolve(url: String): LiteVipSourceResult {
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        assertEquals(HQ, request.query["hash"])
+                        AuthenticatedResponse(200,
+                            """{"status":1,"errcode":0,"error_code":0,"url":["$url"],"hash":"$HQ","std_hash":"$STD","extName":"mp3"}""",
+                        )
+                    }
+                    else -> error("Unexpected request in HQ charged production path")
+                }
+            }
+            return KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HighQuality), LiteVipQualityIntent.EXACT_MANUAL),
+            )
+        }
+
+        val good = resolve("http://fsandroid.kugou.com/a.mp3?token=opaque")
+        assertTrue("$good", good is LiteVipSourceResult.Success)
+        val successful = good as LiteVipSourceResult.Success
+        assertEquals(AudioQuality.HighQuality, successful.source.resolvedQuality)
+        assertEquals(HQ, successful.source.effectiveRenditionHash)
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.MediaUriRejected),
+            resolve("ftp://fsandroid.kugou.com/a.mp3"),
+        )
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.MediaUriRejected),
+            resolve("http://login-user.kugou.com/a.mp3"),
+        )
+    }
+
     @Test fun freeHqAndSqDoNotNeedVipEntitlement() = runBlocking {
         val cases = listOf(
             Triple(AudioQuality.HighQuality, "320", HQ),
@@ -134,6 +169,29 @@ class KugouLiteVipSourceResolverTest {
             assertTrue(parser.parse("""{"status":3,"$field":["https://example.org/a.mp3"]}""") is LiteChargedSourceParseResult.Success)
         }
         assertTrue(parser.parse("""{"status":3}""") is LiteChargedSourceParseResult.Success)
+    }
+
+    @Test fun chargedParserRejectionDiagnosticsClassifyWithoutChangingRejection() {
+        val parser = LiteChargedSourceParser()
+        val tooMany = (1..9).joinToString(",") { "\"https://fsandroid.kugou.com/$it.mp3\"" }
+        val cases = listOf(
+            "{" to LiteChargedSourceParseFailureReason.JSON_INVALID,
+            "[]" to LiteChargedSourceParseFailureReason.ROOT_INVALID,
+            """{"status":1,"status":2}""" to LiteChargedSourceParseFailureReason.PROTECTED_DUPLICATE_FIELD,
+            """{"url":[]}""" to LiteChargedSourceParseFailureReason.STATUS_INVALID,
+            """{"status":1,"url":{}}""" to LiteChargedSourceParseFailureReason.URL_FIELD_INVALID,
+            """{"status":1,"backup_url":{}}""" to LiteChargedSourceParseFailureReason.BACKUP_URL_FIELD_INVALID,
+            """{"status":1,"url":[$tooMany]}""" to LiteChargedSourceParseFailureReason.URL_CARDINALITY_INVALID,
+            """{"status":1,"hash":{}}""" to LiteChargedSourceParseFailureReason.HASH_INVALID,
+            """{"status":1,"std_hash":"bad"}""" to LiteChargedSourceParseFailureReason.STANDARD_HASH_INVALID,
+            """{"status":1,"fail_process":{}}""" to LiteChargedSourceParseFailureReason.FAIL_PROCESS_INVALID,
+            """{"status":1,"hash_offset":"preview"}""" to LiteChargedSourceParseFailureReason.HASH_OFFSET_INVALID,
+            """{"status":1,"extName":{}}""" to LiteChargedSourceParseFailureReason.OTHER_PARSE_INVALID,
+        )
+        for ((body, expectedReason) in cases) {
+            assertEquals(LiteChargedSourceParseResult.InvalidResponse, parser.parse(body))
+            assertEquals(expectedReason, parser.failureReason(body))
+        }
     }
     @Test fun providerNativeHiResResolvesUnderOneAuthorityAndLeaseRetires() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequest>()

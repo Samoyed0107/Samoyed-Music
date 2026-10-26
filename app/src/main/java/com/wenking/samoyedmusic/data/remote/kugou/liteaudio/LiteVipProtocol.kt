@@ -470,6 +470,21 @@ internal sealed interface LiteChargedSourceParseResult {
     data object InvalidResponse : LiteChargedSourceParseResult
 }
 
+internal enum class LiteChargedSourceParseFailureReason {
+    JSON_INVALID,
+    ROOT_INVALID,
+    PROTECTED_DUPLICATE_FIELD,
+    STATUS_INVALID,
+    URL_FIELD_INVALID,
+    BACKUP_URL_FIELD_INVALID,
+    URL_CARDINALITY_INVALID,
+    HASH_INVALID,
+    STANDARD_HASH_INVALID,
+    FAIL_PROCESS_INVALID,
+    HASH_OFFSET_INVALID,
+    OTHER_PARSE_INVALID,
+}
+
 internal class LiteChargedSourceParser {
     fun parse(body: String): LiteChargedSourceParseResult = runCatching {
         if (!hasUniqueProtectedRootFields(body, CHARGED_SOURCE_PROTECTED_FIELDS)) {
@@ -532,6 +547,64 @@ internal class LiteChargedSourceParser {
             ),
         )
     }.getOrElse { LiteChargedSourceParseResult.InvalidResponse }
+
+    fun failureReason(body: String): LiteChargedSourceParseFailureReason {
+        val rootElement = try {
+            JsonParser.parseString(body)
+        } catch (_: Exception) {
+            return LiteChargedSourceParseFailureReason.JSON_INVALID
+        }
+        val root = rootElement.asObjectOrNull()
+            ?: return LiteChargedSourceParseFailureReason.ROOT_INVALID
+        if (!hasUniqueProtectedRootFields(body, CHARGED_SOURCE_PROTECTED_FIELDS)) {
+            return LiteChargedSourceParseFailureReason.PROTECTED_DUPLICATE_FIELD
+        }
+        if (root.strictIntField("status") !is StrictIntField.Value) {
+            return LiteChargedSourceParseFailureReason.STATUS_INVALID
+        }
+        if (root.has("url")) {
+            val urls = root.arrayOrNull("url")
+                ?: return LiteChargedSourceParseFailureReason.URL_FIELD_INVALID
+            if (urls.mapStringsStrict() == null) {
+                return LiteChargedSourceParseFailureReason.URL_FIELD_INVALID
+            }
+        }
+        val backupUrls = mutableListOf<String>()
+        for (field in listOf("backupUrl", "backup_url")) {
+            if (!root.has(field)) continue
+            val array = root.arrayOrNull(field)
+                ?: return LiteChargedSourceParseFailureReason.BACKUP_URL_FIELD_INVALID
+            val values = array.mapStringsStrict()
+                ?: return LiteChargedSourceParseFailureReason.BACKUP_URL_FIELD_INVALID
+            backupUrls += values
+        }
+        val urls = root.arrayOrNull("url")?.mapStringsStrict().orEmpty()
+        if (urls.size > 8 || backupUrls.size > 8 || urls.size + backupUrls.size > 12) {
+            return LiteChargedSourceParseFailureReason.URL_CARDINALITY_INVALID
+        }
+        if (root.has("hash")) {
+            val value = runCatching { root.optionalStrictString("hash") }.getOrNull()
+            if (value == null || !value.matches(Regex("[0-9a-fA-F]{32}"))) {
+                return LiteChargedSourceParseFailureReason.HASH_INVALID
+            }
+        }
+        if (root.has("std_hash")) {
+            val value = runCatching { root.optionalStrictString("std_hash") }.getOrNull()
+            if (value == null || !value.matches(Regex("[0-9a-fA-F]{32}"))) {
+                return LiteChargedSourceParseFailureReason.STANDARD_HASH_INVALID
+            }
+        }
+        if (root.has("fail_process")) {
+            val value = root.arrayOrNull("fail_process")
+            if (value == null || value.mapStringsStrict() == null) {
+                return LiteChargedSourceParseFailureReason.FAIL_PROCESS_INVALID
+            }
+        }
+        if (root.has("hash_offset") && root.get("hash_offset")?.isJsonObject != true) {
+            return LiteChargedSourceParseFailureReason.HASH_OFFSET_INVALID
+        }
+        return LiteChargedSourceParseFailureReason.OTHER_PARSE_INVALID
+    }
 }
 
 private val CHARGED_SOURCE_PROTECTED_FIELDS = setOf(
@@ -586,6 +659,7 @@ internal fun String.liteVipChargedMediaUriAdmission(): LiteVipChargedMediaUriAdm
     if (!(host == "kugou.com" || host.endsWith(".kugou.com"))) return LiteVipChargedMediaUriAdmission.HOST
     val scheme = uri.scheme?.lowercase()
     if (scheme !in setOf("http", "https")) return LiteVipChargedMediaUriAdmission.SCHEME
+    if (scheme == "http" && host !in LITE_VIP_HTTP_MEDIA_HOSTS) return LiteVipChargedMediaUriAdmission.HOST
     if (uri.rawUserInfo != null || uri.rawFragment != null) return LiteVipChargedMediaUriAdmission.FORMAT
     val allowedPorts = if (scheme == "http") setOf(-1, 80) else setOf(-1, 443)
     if (uri.port !in allowedPorts) return LiteVipChargedMediaUriAdmission.PORT
@@ -596,19 +670,20 @@ internal fun String.liteVipChargedMediaUriAdmission(): LiteVipChargedMediaUriAdm
 }
 
 internal fun String.isSafeLiteVipChargedMediaUri(): Boolean =
-    startsWith("https://", ignoreCase = true) &&
-        liteVipChargedMediaUriAdmission() == LiteVipChargedMediaUriAdmission.SAFE
+    liteVipChargedMediaUriAdmission() == LiteVipChargedMediaUriAdmission.SAFE
+
+private val LITE_VIP_HTTP_MEDIA_HOSTS = setOf(
+    "fsandroid.kugou.com",
+    "fs.youthandroid2.kugou.com",
+    "fs.youthandroid.kugou.com",
+)
 
 internal fun String.liteVipShortPathMediaUriAdmission(): LiteVipChargedMediaUriAdmission {
     val admission = liteVipChargedMediaUriAdmission()
     if (admission != LiteVipChargedMediaUriAdmission.SAFE) return admission
     val uri = runCatching { URI(this) }.getOrElse { return LiteVipChargedMediaUriAdmission.FORMAT }
     if (uri.scheme.equals("http", ignoreCase = true) &&
-        uri.host?.lowercase() !in setOf(
-            "fsandroid.kugou.com",
-            "fs.youthandroid2.kugou.com",
-            "fs.youthandroid.kugou.com",
-        )
+        uri.host?.lowercase() !in LITE_VIP_HTTP_MEDIA_HOSTS
     ) return LiteVipChargedMediaUriAdmission.HOST
     return LiteVipChargedMediaUriAdmission.SAFE
 }
