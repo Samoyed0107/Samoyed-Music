@@ -349,6 +349,7 @@ class PlaybackQualityOccurrenceSwitchTest {
             assertNull(harness.stateMachine.overrideFor(occurrenceId))
             assertEquals(occurrenceId, harness.coordinator.snapshot.currentOccurrence?.occurrenceId)
             assertEquals(17_000L, harness.engine.lastSeekPosition)
+            assertEquals(1L, harness.registry.acceptedSourceAttemptIdFor(occurrenceId))
         }
     }
 

@@ -63,6 +63,9 @@ internal interface DeferredRemoteMediaSourceHandle {
 
     fun materialize(source: RemotePlayableSource): Boolean
 
+    fun materialize(source: RemotePlayableSource, sourceAttemptId: Long?): Boolean =
+        materialize(source)
+
     fun invalidate()
 }
 
@@ -73,6 +76,7 @@ internal interface DeferredRemoteMediaSourceHandle {
 internal class DeferredRemoteMediaSourceRegistry {
     private data class AcceptedDelivery(
         val generation: Long,
+        val sourceAttemptId: Long?,
         val source: RemotePlayableSource,
     )
     private data class InvalidatedHandle(
@@ -87,6 +91,7 @@ internal class DeferredRemoteMediaSourceRegistry {
     private val pendingHandles = mutableMapOf<PlaybackQueueEntryId, DeferredRemoteMediaSourceHandle>()
     private val retiredOccurrences = mutableSetOf<PlaybackQueueEntryId>()
     private val acceptedDeliveries = mutableMapOf<PlaybackQueueEntryId, AcceptedDelivery>()
+    private var sourceOpenFailureObserver: ((RemoteSourceOpenFailureEvent) -> Unit)? = null
     private var released = false
 
     fun reconcile(entries: List<PlaybackQueueEntry>) {
@@ -96,7 +101,7 @@ internal class DeferredRemoteMediaSourceRegistry {
             .map(PlaybackQueueEntry::occurrenceId)
             .toSet()
         val invalidatedHandles = mutableListOf<InvalidatedHandle>()
-        val deliveries = mutableListOf<Pair<DeferredRemoteMediaSourceHandle, RemotePlayableSource>>()
+        val deliveries = mutableListOf<Pair<DeferredRemoteMediaSourceHandle, AcceptedDelivery>>()
         synchronized(lock) {
             if (released) return
             retiredOccurrences += activeOccurrences - nextActive
@@ -151,17 +156,19 @@ internal class DeferredRemoteMediaSourceRegistry {
                 val handle = handles[occurrenceId]
                 val accepted = acceptedDeliveries[occurrenceId]
                 if (handle != null && accepted != null && handle.generation == accepted.generation) {
-                    deliveries += handle to accepted.source
+                    deliveries += handle to accepted
                 }
             }
         }
         invalidatedHandles.forEach { it.handle.invalidateWithReason(it.reason) }
-        deliveries.forEach { (handle, source) -> handle.materialize(source) }
+        deliveries.forEach { (handle, accepted) ->
+            handle.materialize(accepted.source, accepted.sourceAttemptId)
+        }
     }
 
     fun register(handle: DeferredRemoteMediaSourceHandle) {
         var replaced: InvalidatedHandle? = null
-        var accepted: RemotePlayableSource? = null
+        var accepted: AcceptedDelivery? = null
         synchronized(lock) {
             if (released) {
                 replaced = InvalidatedHandle(handle, DeferredGuardRetireReason.EXPLICIT_INVALIDATION)
@@ -182,7 +189,6 @@ internal class DeferredRemoteMediaSourceRegistry {
                     ?.let { InvalidatedHandle(it, DeferredGuardRetireReason.SOURCE_REPLACED) }
                 accepted = acceptedDeliveries[handle.occurrenceId]
                     ?.takeIf { it.generation == handle.generation }
-                    ?.source
                 return@synchronized
             }
             if (activeGeneration == null && handle.generation == INITIAL_GENERATION) {
@@ -194,7 +200,7 @@ internal class DeferredRemoteMediaSourceRegistry {
             replaced = InvalidatedHandle(handle, DeferredGuardRetireReason.EXPLICIT_INVALIDATION)
         }
         replaced?.let { it.handle.invalidateWithReason(it.reason) }
-        accepted?.let(handle::materialize)
+        accepted?.let { handle.materialize(it.source, it.sourceAttemptId) }
     }
 
     fun unregister(handle: DeferredRemoteMediaSourceHandle) {
@@ -210,12 +216,19 @@ internal class DeferredRemoteMediaSourceRegistry {
 
     fun materialize(occurrenceId: PlaybackQueueEntryId, source: RemotePlayableSource): Boolean {
         val generation = synchronized(lock) { activeGenerations[occurrenceId] } ?: return false
-        return materialize(occurrenceId, generation, source)
+        return materialize(occurrenceId, generation, null, source)
     }
 
     fun materialize(
         occurrenceId: PlaybackQueueEntryId,
         generation: Long,
+        source: RemotePlayableSource,
+    ): Boolean = materialize(occurrenceId, generation, null, source)
+
+    fun materialize(
+        occurrenceId: PlaybackQueueEntryId,
+        generation: Long,
+        sourceAttemptId: Long?,
         source: RemotePlayableSource,
     ): Boolean {
         val handle: DeferredRemoteMediaSourceHandle?
@@ -227,8 +240,13 @@ internal class DeferredRemoteMediaSourceRegistry {
                 activeGenerations[occurrenceId] != generation
             ) return false
             val existing = acceptedDeliveries[occurrenceId]
-            if (existing != null && (existing.generation != generation || existing.source != source)) return false
-            if (existing == null) acceptedDeliveries[occurrenceId] = AcceptedDelivery(generation, source)
+            if (
+                existing != null &&
+                (existing.generation != generation || existing.sourceAttemptId != sourceAttemptId || existing.source != source)
+            ) return false
+            if (existing == null) {
+                acceptedDeliveries[occurrenceId] = AcceptedDelivery(generation, sourceAttemptId, source)
+            }
             handle = handles[occurrenceId]?.takeIf { it.generation == generation }
         }
         if (source.guard != null) {
@@ -238,8 +256,34 @@ internal class DeferredRemoteMediaSourceRegistry {
                 source.uri,
             )
         }
-        handle?.materialize(source)
+        handle?.materialize(source, sourceAttemptId)
         return true
+    }
+
+    fun setSourceOpenFailureObserver(observer: ((RemoteSourceOpenFailureEvent) -> Unit)?) {
+        synchronized(lock) {
+            if (released) return
+            sourceOpenFailureObserver = observer
+        }
+    }
+
+    fun reportSourceOpenFailure(event: RemoteSourceOpenFailureEvent) {
+        val observer = synchronized(lock) {
+            if (released) return
+            val context = event.context
+            if (
+                context.occurrenceId in retiredOccurrences ||
+                context.occurrenceId !in activeOccurrences ||
+                activeGenerations[context.occurrenceId] != context.deferredGeneration
+            ) return
+            val accepted = acceptedDeliveries[context.occurrenceId] ?: return
+            if (
+                accepted.generation != context.deferredGeneration ||
+                accepted.sourceAttemptId != context.sourceAttemptId
+            ) return
+            sourceOpenFailureObserver
+        }
+        observer?.invoke(event)
     }
 
     fun resetGeneration(occurrenceId: PlaybackQueueEntryId, generation: Long): Long? {
@@ -276,6 +320,7 @@ internal class DeferredRemoteMediaSourceRegistry {
             acceptedDeliveries.clear()
             activeOccurrences.clear()
             activeGenerations.clear()
+            sourceOpenFailureObserver = null
         }
         invalidatedHandles.forEach { it.invalidateWithReason(DeferredGuardRetireReason.EXPLICIT_INVALIDATION) }
     }
@@ -283,6 +328,12 @@ internal class DeferredRemoteMediaSourceRegistry {
     internal fun activeHandleCount(): Int = synchronized(lock) { handles.size }
 
     internal fun acceptedDeliveryCount(): Int = synchronized(lock) { acceptedDeliveries.size }
+
+    internal fun acceptedSourceAttemptIdFor(occurrenceId: PlaybackQueueEntryId): Long? =
+        synchronized(lock) { acceptedDeliveries[occurrenceId]?.sourceAttemptId }
+
+    internal fun hasSourceOpenFailureObserver(): Boolean =
+        synchronized(lock) { sourceOpenFailureObserver != null }
 }
 
 private fun DeferredRemoteMediaSourceHandle.invalidateWithReason(reason: DeferredGuardRetireReason) {
@@ -339,7 +390,13 @@ internal class DeferredRemoteMediaSource private constructor(
         occurrenceId = occurrenceId,
         generation = generation,
         registry = registry,
-        deferredChild = DeferredChildMediaSource(originalMediaItem, childFactory),
+        deferredChild = DeferredChildMediaSource(
+            occurrenceId = occurrenceId,
+            generation = generation,
+            originalMediaItem = originalMediaItem,
+            childFactory = childFactory,
+            sourceOpenFailureReporter = registry::reportSourceOpenFailure,
+        ),
     )
 
     override fun getInitialTimeline(): Timeline = maskingSource.timeline
@@ -378,7 +435,10 @@ internal class DeferredRemoteMediaSource private constructor(
     }
 
     override fun materialize(source: RemotePlayableSource): Boolean =
-        deferredChild.requestMaterialization(source)
+        deferredChild.requestMaterialization(source, null)
+
+    override fun materialize(source: RemotePlayableSource, sourceAttemptId: Long?): Boolean =
+        deferredChild.requestMaterialization(source, sourceAttemptId)
 
     override fun invalidate() {
         deferredChild.invalidate(DeferredGuardRetireReason.EXPLICIT_INVALIDATION)
@@ -391,12 +451,16 @@ internal class DeferredRemoteMediaSource private constructor(
 
 @UnstableApi
 private class DeferredChildMediaSource(
+    private val occurrenceId: PlaybackQueueEntryId,
+    private val generation: Long,
     private val originalMediaItem: MediaItem,
     private val childFactory: MediaSource.Factory,
+    private val sourceOpenFailureReporter: (RemoteSourceOpenFailureEvent) -> Unit,
 ) : CompositeMediaSource<Unit>() {
     private val stateLock = Any()
     private var playbackHandler: Handler? = null
     private var requestedSource: RemotePlayableSource? = null
+    private var requestedSourceAttemptId: Long? = null
     private var childSource: MediaSource? = null
     private var attachmentStarted = false
     private var invalidated = false
@@ -420,20 +484,23 @@ private class DeferredChildMediaSource(
         super.prepareSourceInternal(mediaTransferListener)
         val looper = checkNotNull(Looper.myLooper()) { "MediaSource preparation requires a playback Looper" }
         val sourceToAttach: RemotePlayableSource?
+        val sourceAttemptId: Long?
         synchronized(stateLock) {
             if (invalidated) return
             playbackHandler = Handler(looper)
             sourceToAttach = requestedSource
+            sourceAttemptId = requestedSourceAttemptId
         }
-        if (sourceToAttach != null) attachOnPlaybackLooper(sourceToAttach)
+        if (sourceToAttach != null) attachOnPlaybackLooper(sourceToAttach, sourceAttemptId)
     }
 
-    fun requestMaterialization(source: RemotePlayableSource): Boolean {
+    fun requestMaterialization(source: RemotePlayableSource, sourceAttemptId: Long?): Boolean {
         val handler: Handler?
         val attempt = PlaybackDiagnosticAttemptRegistry.find(originalMediaItem.mediaId)
         synchronized(stateLock) {
             if (invalidated || requestedSource != null || attachmentStarted || childSource != null) return false
             requestedSource = source
+            requestedSourceAttemptId = sourceAttemptId
             diagnosticAttempt = attempt
             handler = playbackHandler
         }
@@ -443,9 +510,9 @@ private class DeferredChildMediaSource(
         }
         if (handler == null) return true
         if (Looper.myLooper() == handler.looper) {
-            attachOnPlaybackLooper(source)
+            attachOnPlaybackLooper(source, sourceAttemptId)
         } else {
-            handler.post { attachOnPlaybackLooper(source) }
+            handler.post { attachOnPlaybackLooper(source, sourceAttemptId) }
         }
         return true
     }
@@ -459,6 +526,7 @@ private class DeferredChildMediaSource(
             guard = requestedSource?.guard
             attempt = diagnosticAttempt ?: PlaybackDiagnosticAttemptRegistry.find(originalMediaItem.mediaId)
             requestedSource = null
+            requestedSourceAttemptId = null
         }
         if (guard != null) {
             LiteAudioPlaybackDiagnostics.emit(
@@ -470,7 +538,7 @@ private class DeferredChildMediaSource(
         guard?.retire()
     }
 
-    private fun attachOnPlaybackLooper(source: RemotePlayableSource) {
+    private fun attachOnPlaybackLooper(source: RemotePlayableSource, sourceAttemptId: Long?) {
         synchronized(stateLock) {
             if (invalidated || attachmentStarted || requestedSource != source) return
             attachmentStarted = true
@@ -489,7 +557,26 @@ private class DeferredChildMediaSource(
         }
         val createdChild = if (guard == null) childFactory.createMediaSource(resolvedItem)
         else androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory {
-            LiteAudioMediaDataSource(guard, attempt)
+            val failureContext = sourceAttemptId?.let {
+                RemoteSourceOpenAttemptContext(
+                    occurrenceId = occurrenceId,
+                    sourceAttemptId = it,
+                    deferredGeneration = generation,
+                )
+            }
+            LiteAudioMediaDataSource(
+                guard = guard,
+                diagnosticAttempt = attempt,
+                sourceOpenFailureContext = failureContext,
+                sourceOpenFailureReporter = { event ->
+                    val handler = synchronized(stateLock) { playbackHandler }
+                    if (handler == null) {
+                        sourceOpenFailureReporter(event)
+                    } else {
+                        handler.post { sourceOpenFailureReporter(event) }
+                    }
+                },
+            )
         }.setLoadErrorHandlingPolicy(object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0) {
             override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long =
                 androidx.media3.common.C.TIME_UNSET

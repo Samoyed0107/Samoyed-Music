@@ -373,6 +373,114 @@ class LiteAudioMediaDataSourceRepairTest {
         }
     }
 
+    @Test
+    fun preResponseHeaderEofReportsExactlyOneTypedFreshSourceFailure() {
+        TestServer { socket, _, _ ->
+            // Accept the request and close before writing any HTTP status line or response header.
+            socket.shutdownOutput()
+        }.use { server ->
+            val events = mutableListOf<RemoteSourceOpenFailureEvent>()
+            val context = RemoteSourceOpenAttemptContext(
+                occurrenceId = PlaybackQueueEntryId("pre-response-eof"),
+                sourceAttemptId = 7L,
+                deferredGeneration = 3L,
+            )
+            val lines = captureDiagnostics { attempt ->
+                val source = LiteAudioMediaDataSource(
+                    guard = CurrentGuard(server.uri),
+                    diagnosticAttempt = attempt,
+                    sourceOpenFailureContext = context,
+                    sourceOpenFailureReporter = events::add,
+                )
+                assertTrue(runCatching { source.open(spec(server.uri)) }.exceptionOrNull() is IOException)
+                source.close()
+            }
+            assertEquals(listOf(RemoteSourceOpenFailureEvent(context, RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF)), events)
+            assertTrue(lines.any { it.contains("stage=PRE_RESPONSE_HEADER_EOF") })
+        }
+    }
+
+    @Test
+    fun httpAndPolicyFailuresNeverReportFreshSourceFailure() {
+        listOf(403, 404, 429, 500).forEach { status ->
+            TestServer { socket, _, _ -> reply(socket, status, "", "rejected") }.use { server ->
+                val events = mutableListOf<RemoteSourceOpenFailureEvent>()
+                val context = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("http-$status"), 1L, 0L)
+                val source = LiteAudioMediaDataSource(
+                    guard = CurrentGuard(server.uri),
+                    sourceOpenFailureContext = context,
+                    sourceOpenFailureReporter = events::add,
+                )
+                assertTrue(runCatching { source.open(spec(server.uri)) }.exceptionOrNull() is IOException)
+                source.close()
+                assertTrue("HTTP $status must not request a fresh source", events.isEmpty())
+            }
+        }
+
+        TestServer { socket, _, _ -> reply(socket, 200, "", "ok") }.use { server ->
+            val events = mutableListOf<RemoteSourceOpenFailureEvent>()
+            val context = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("policy"), 1L, 0L)
+            val source = LiteAudioMediaDataSource(
+                guard = CurrentGuard(server.uri),
+                sourceOpenFailureContext = context,
+                sourceOpenFailureReporter = events::add,
+            )
+            val badSpec = DataSpec.Builder()
+                .setUri(Uri.parse(server.uri))
+                .setHttpRequestHeaders(mapOf("Authorization" to "forbidden"))
+                .build()
+            assertTrue(runCatching { source.open(badSpec) }.exceptionOrNull() is IOException)
+            source.close()
+            assertEquals(0, server.hits)
+            assertTrue(events.isEmpty())
+        }
+    }
+
+    @Test
+    fun staleGuardConnectFailureAndPost200EofNeverReportFreshSourceFailure() {
+        val staleEvents = mutableListOf<RemoteSourceOpenFailureEvent>()
+        val staleContext = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("stale"), 1L, 0L)
+        val staleSource = LiteAudioMediaDataSource(
+            guard = CurrentGuard("https://fsandroid.kugou.com/stale.mp3", AtomicBoolean(false)),
+            sourceOpenFailureContext = staleContext,
+            sourceOpenFailureReporter = staleEvents::add,
+        )
+        assertTrue(runCatching { staleSource.open(spec("https://fsandroid.kugou.com/stale.mp3")) }.exceptionOrNull() is IOException)
+        assertTrue(staleEvents.isEmpty())
+
+        val connectEvents = mutableListOf<RemoteSourceOpenFailureEvent>()
+        val connectUri = "https://fsandroid.kugou.com/connect.mp3"
+        val connectSource = LiteAudioMediaDataSource(
+            guard = CurrentGuard(connectUri),
+            client = OkHttpClient.Builder().addInterceptor(Interceptor { throw ConnectException("synthetic") }).build(),
+            sourceOpenFailureContext = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("connect"), 1L, 0L),
+            sourceOpenFailureReporter = connectEvents::add,
+        )
+        assertTrue(runCatching { connectSource.open(spec(connectUri)) }.exceptionOrNull() is ConnectException)
+        assertTrue(connectEvents.isEmpty())
+
+        TestServer { socket, _, _ ->
+            val output = socket.getOutputStream()
+            output.write(
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 4-7/8\r\nConnection: close\r\n\r\nefg"
+                    .toByteArray(StandardCharsets.US_ASCII),
+            )
+            output.flush()
+        }.use { server ->
+            val events = mutableListOf<RemoteSourceOpenFailureEvent>()
+            val source = LiteAudioMediaDataSource(
+                guard = CurrentGuard(server.uri),
+                sourceOpenFailureContext = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("post-200"), 1L, 0L),
+                sourceOpenFailureReporter = events::add,
+            )
+            assertEquals(4L, source.open(spec(server.uri, 4, 4)))
+            assertEquals(3, source.read(ByteArray(4), 0, 4))
+            assertTrue(runCatching { source.read(ByteArray(4), 0, 4) }.exceptionOrNull() is IOException)
+            source.close()
+            assertTrue(events.isEmpty())
+        }
+    }
+
     private fun spec(uri: String, position: Long = 0L, length: Long = C.LENGTH_UNSET.toLong()): DataSpec =
         DataSpec.Builder()
             .setUri(Uri.parse(uri))

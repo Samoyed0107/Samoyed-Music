@@ -363,6 +363,7 @@ internal class ServicePlaybackCoordinator(
 
     init {
         engine.setObserver(::onEngineChanged)
+        remoteMaterializationRegistry?.setSourceOpenFailureObserver(::onRemoteSourceOpenFailure)
         remoteSourceStateMachine?.setStateObserver {
             retireFailedLiteSource()
             installAcceptedQualitySwitch()
@@ -579,6 +580,7 @@ internal class ServicePlaybackCoordinator(
         snapshotObserver = null
         remoteSourceStateMachine?.setStateObserver(null)
         cloudSourceStateMachine?.setStateObserver(null)
+        remoteMaterializationRegistry?.setSourceOpenFailureObserver(null)
         remoteMaterializationRegistry?.release()
         queueEntries.forEach { RankPlaybackDiagnosticRegistry.removeOccurrence(it.occurrenceId.value) }
         engine.setObserver(null)
@@ -760,6 +762,7 @@ internal class ServicePlaybackCoordinator(
             stateMachine.rollbackQualitySwitch(occurrenceId, candidate.attemptId)
             return
         }
+        val previousSourceAttemptId = registry.acceptedSourceAttemptIdFor(occurrenceId)
         val candidateDescriptor = sourceAdapter.describeDeferredRemote(entry, candidate.attemptId)
         try {
             engine.preflightItems(listOf(candidateDescriptor))
@@ -785,7 +788,7 @@ internal class ServicePlaybackCoordinator(
             check(replacedOccurrence.occurrenceId == occurrenceId) {
                 "Quality replacement changed occurrence identity"
             }
-            check(registry.materialize(occurrenceId, candidate.attemptId, candidate.source)) {
+            check(registry.materialize(occurrenceId, candidate.attemptId, candidate.attemptId, candidate.source)) {
                 "Candidate remote source was rejected by deferred generation fencing"
             }
 
@@ -820,7 +823,14 @@ internal class ServicePlaybackCoordinator(
                 }
                 val rollbackDescriptor = sourceAdapter.describeDeferredRemote(entry, previousGeneration)
                 engine.replaceItem(index, rollbackDescriptor)
-                check(registry.materialize(occurrenceId, previousGeneration, previousResolved.source)) {
+                check(
+                    registry.materialize(
+                        occurrenceId,
+                        previousGeneration,
+                        previousSourceAttemptId,
+                        previousResolved.source,
+                    ),
+                ) {
                     "Previous resolved source could not be restored"
                 }
                 val rollbackPositionMs = latestPositionMs.clampToKnownDuration(previousDurationMs)
@@ -910,8 +920,72 @@ internal class ServicePlaybackCoordinator(
 
     private fun deliverAcceptedRemoteSource() {
         val occurrenceId = currentOccurrenceId ?: return
-        val resolved = remoteSourceStateMachine?.stateFor(occurrenceId) as? RemotePlaybackSourceState.Resolved ?: return
-        remoteMaterializationRegistry?.materialize(occurrenceId, resolved.source)
+        val owner = remoteSourceStateMachine ?: return
+        val registry = remoteMaterializationRegistry ?: return
+        val resolved = owner.stateFor(occurrenceId) as? RemotePlaybackSourceState.Resolved ?: return
+        val attemptId = owner.attemptIdFor(occurrenceId) ?: return
+        val generation = registry.generationFor(occurrenceId) ?: return
+        registry.materialize(occurrenceId, generation, attemptId, resolved.source)
+    }
+
+    private fun onRemoteSourceOpenFailure(event: RemoteSourceOpenFailureEvent) {
+        val owner = remoteSourceStateMachine ?: return
+        val registry = remoteMaterializationRegistry ?: return
+        val context = event.context
+        if (context.occurrenceId != currentOccurrenceId) return
+        if (registry.generationFor(context.occurrenceId) != context.deferredGeneration) return
+        val index = currentQueueIndex()
+        val entry = queueEntries.getOrNull(index)
+            ?.takeIf { it.occurrenceId == context.occurrenceId && it.requiresRemoteSourceResolution() }
+            ?: return
+        val intendedPlayWhenReady = engine.playWhenReady
+        val failedAttempt = PlaybackDiagnosticAttemptRegistry.find(context.occurrenceId.value)
+        when (
+            owner.admitFreshSourceOpenFailure(
+                occurrenceId = context.occurrenceId,
+                expectedAttemptId = context.sourceAttemptId,
+                failureKind = event.kind,
+            )
+        ) {
+            FreshSourceRecoveryAdmission.Rejected -> return
+            FreshSourceRecoveryAdmission.Exhausted -> {
+                LiteAudioPlaybackDiagnostics.emit(
+                    failedAttempt,
+                    LiteAudioPlaybackDiagnostics.Stage.AUTO_FRESH_SOURCE_RETRY_EXHAUSTED,
+                )
+                return
+            }
+            is FreshSourceRecoveryAdmission.Accepted -> Unit
+        }
+        if (context.deferredGeneration == Long.MAX_VALUE) {
+            stableError = PlaybackError.EngineFailure("Deferred remote generation exhausted")
+            publishSnapshot()
+            return
+        }
+        val nextGeneration = context.deferredGeneration + 1L
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        try {
+            val previousGeneration = registry.resetGeneration(context.occurrenceId, nextGeneration)
+            check(previousGeneration == context.deferredGeneration) {
+                "Remote source generation changed during recovery"
+            }
+            engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextGeneration))
+            check(owner.startAdmittedFreshSourceRetry(context.occurrenceId, context.sourceAttemptId)) {
+                "Fresh remote source recovery lost authority"
+            }
+            stableError = null
+            engine.prepare(intendedPlayWhenReady)
+            LiteAudioPlaybackDiagnostics.emit(
+                failedAttempt,
+                LiteAudioPlaybackDiagnostics.Stage.AUTO_FRESH_SOURCE_RETRY,
+            )
+        } catch (_: Exception) {
+            stableError = PlaybackError.EngineFailure("Fresh remote source recovery failed")
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
+        publishSnapshot()
     }
 
     private fun retireFailedLiteSource() {

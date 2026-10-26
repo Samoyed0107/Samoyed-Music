@@ -383,6 +383,31 @@ class DeferredRemoteMediaSourceRegistryTest {
     }
 
     @Test
+    fun `source open failure observer accepts only current generation and source attempt`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val entry = remoteEntry("failure-fence")
+        val observed = mutableListOf<RemoteSourceOpenFailureEvent>()
+        registry.reconcile(listOf(entry))
+        registry.setSourceOpenFailureObserver(observed::add)
+        assertTrue(registry.materialize(entry.occurrenceId, 0L, 7L, playable("current")))
+
+        val current = RemoteSourceOpenFailureEvent(
+            RemoteSourceOpenAttemptContext(entry.occurrenceId, 7L, 0L),
+            RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
+        )
+        registry.reportSourceOpenFailure(current)
+        assertEquals(listOf(current), observed)
+
+        registry.reportSourceOpenFailure(current.copy(context = current.context.copy(sourceAttemptId = 6L)))
+        registry.reportSourceOpenFailure(current.copy(context = current.context.copy(deferredGeneration = 1L)))
+        assertEquals(1, observed.size)
+
+        assertEquals(0L, registry.resetGeneration(entry.occurrenceId, 1L))
+        registry.reportSourceOpenFailure(current)
+        assertEquals(1, observed.size)
+    }
+
+    @Test
     fun `coordinator replays accepted A4-A result when source registers after completion`() = runBlocking {
         val repository = ControlledRepository()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)

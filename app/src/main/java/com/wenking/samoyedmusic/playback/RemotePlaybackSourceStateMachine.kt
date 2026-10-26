@@ -64,6 +64,8 @@ internal class RemotePlaybackSourceStateMachine(
         var state: RemotePlaybackSourceState = RemotePlaybackSourceState.Unresolved,
         var lastAttemptId: Long = 0L,
         var favoriteWriteMetadataFenced: Boolean = false,
+        var automaticFreshSourceRetryCount: Int = 0,
+        var pendingFreshSourceRetryFromAttemptId: Long? = null,
     )
 
     private data class ActiveJob(
@@ -143,8 +145,85 @@ internal class RemotePlaybackSourceStateMachine(
         val occurrenceId = currentOccurrenceId ?: return false
         val entry = queueByOccurrence[occurrenceId]?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution) ?: return false
         val slot = sourceSlots.getOrPut(entry.occurrenceId) { SourceSlot() }
+        if (slot.state is RemotePlaybackSourceState.Failed) {
+            // A user Play is a new manual recovery cycle. Automatic attempts never reset this budget.
+            slot.automaticFreshSourceRetryCount = 0
+            slot.pendingFreshSourceRetryFromAttemptId = null
+        }
         return if (slot.state.isRetryable()) startResolution(entry.occurrenceId, slot) else false
     }
+
+    fun admitFreshSourceOpenFailure(
+        occurrenceId: PlaybackQueueEntryId,
+        expectedAttemptId: Long,
+        failureKind: RemoteSourceOpenFailureKind,
+    ): FreshSourceRecoveryAdmission {
+        if (failureKind != RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF) {
+            return FreshSourceRecoveryAdmission.Rejected
+        }
+        if (occurrenceId != currentOccurrenceId) return FreshSourceRecoveryAdmission.Rejected
+        val entry = queueByOccurrence[occurrenceId]
+            ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
+            ?: return FreshSourceRecoveryAdmission.Rejected
+        if (entry.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE)) {
+            return FreshSourceRecoveryAdmission.Rejected
+        }
+        val slot = sourceSlots[occurrenceId] ?: return FreshSourceRecoveryAdmission.Rejected
+        val resolved = slot.state as? RemotePlaybackSourceState.Resolved
+            ?: return FreshSourceRecoveryAdmission.Rejected
+        if (
+            slot.lastAttemptId != expectedAttemptId ||
+            pendingQualitySwitches.containsKey(occurrenceId) ||
+            slot.pendingFreshSourceRetryFromAttemptId != null ||
+            resolved.source.guard?.isCurrent() != true
+        ) {
+            return FreshSourceRecoveryAdmission.Rejected
+        }
+        slot.favoriteWriteMetadataFenced = true
+        if (slot.automaticFreshSourceRetryCount >= MAX_AUTOMATIC_FRESH_SOURCE_RETRIES) {
+            slot.pendingFreshSourceRetryFromAttemptId = null
+            slot.state = RemotePlaybackSourceState.Failed(
+                RemotePlaybackSourceFailure.Unavailable("Remote source terminated before an HTTP response."),
+            )
+            retiredSourceOccurrences += occurrenceId
+            stateObserver?.invoke()
+            return FreshSourceRecoveryAdmission.Exhausted
+        }
+        slot.automaticFreshSourceRetryCount += 1
+        slot.pendingFreshSourceRetryFromAttemptId = expectedAttemptId
+        return FreshSourceRecoveryAdmission.Accepted(occurrenceId, expectedAttemptId)
+    }
+
+    fun startAdmittedFreshSourceRetry(
+        occurrenceId: PlaybackQueueEntryId,
+        failedAttemptId: Long,
+    ): Boolean {
+        if (occurrenceId != currentOccurrenceId) return false
+        val entry = queueByOccurrence[occurrenceId]
+            ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
+            ?: return false
+        val slot = sourceSlots[occurrenceId] ?: return false
+        val previousState = slot.state as? RemotePlaybackSourceState.Resolved ?: return false
+        if (
+            slot.pendingFreshSourceRetryFromAttemptId != failedAttemptId ||
+            slot.lastAttemptId != failedAttemptId ||
+            pendingQualitySwitches.containsKey(occurrenceId) ||
+            entry.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE)
+        ) {
+            return false
+        }
+        slot.pendingFreshSourceRetryFromAttemptId = null
+        slot.state = RemotePlaybackSourceState.Unresolved
+        val started = startResolution(occurrenceId, slot)
+        if (!started) {
+            slot.state = previousState
+            slot.pendingFreshSourceRetryFromAttemptId = failedAttemptId
+        }
+        return started
+    }
+
+    fun automaticFreshSourceRetryCountFor(occurrenceId: PlaybackQueueEntryId): Int =
+        sourceSlots[occurrenceId]?.automaticFreshSourceRetryCount ?: 0
 
     fun expireInvalidSources() {
         var changed = false
@@ -299,9 +378,15 @@ internal class RemotePlaybackSourceStateMachine(
         slot.lastAttemptId = attemptId
         val runtimeAttemptToken = newRuntimeAttemptToken()
         slot.favoriteWriteMetadataFenced = true
-        val preferredQuality = occurrenceOverrides[occurrenceId]?.requestedQuality ?: requestedQualityProvider()
-        val effectiveQuality = effectiveRequestedQualityFor(occurrenceId)
-        val request = requestFor(entry, effectiveQuality)
+        val qualityOverride = occurrenceOverrides[occurrenceId]
+        val preferredQuality = qualityOverride?.requestedQuality ?: requestedQualityProvider()
+        val effectiveQuality = qualityOverride?.requestedQuality ?: effectiveRequestedQualityFor(occurrenceId)
+        val qualityIntent = if (qualityOverride != null) {
+            RemotePlaybackQualityIntent.EXACT_MANUAL
+        } else {
+            RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK
+        }
+        val request = requestFor(entry, effectiveQuality, qualityIntent)
         val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
         if (entry.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
             LiteAudioPlaybackDiagnostics.emitQualityNegotiation(diagnosticAttempt, preferredQuality, effectiveQuality)
@@ -427,6 +512,10 @@ internal class RemotePlaybackSourceStateMachine(
         pendingQualitySwitches.remove(occurrenceId)
         PlaybackDiagnosticAttemptRegistry.remove(occurrenceId.value)
         RankPlaybackDiagnosticRegistry.removeOccurrence(occurrenceId.value)
+    }
+
+    private companion object {
+        const val MAX_AUTOMATIC_FRESH_SOURCE_RETRIES = 1
     }
 
     private fun clearOccurrenceOverrideAndPendingSwitch(occurrenceId: PlaybackQueueEntryId) {

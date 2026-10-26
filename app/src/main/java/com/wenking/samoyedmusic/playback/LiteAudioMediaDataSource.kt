@@ -8,6 +8,7 @@ import androidx.media3.datasource.DataSpec
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.net.ConnectException
@@ -27,6 +28,8 @@ internal class LiteAudioMediaDataSource(
     private val guard: RemotePlaybackSourceGuard,
     private val diagnosticAttempt: PlaybackDiagnosticAttempt? = null,
     private val client: OkHttpClient = CLIENT,
+    private val sourceOpenFailureContext: RemoteSourceOpenAttemptContext? = null,
+    private val sourceOpenFailureReporter: ((RemoteSourceOpenFailureEvent) -> Unit)? = null,
 ) : BaseDataSource(true) {
     private var response: Response? = null
     private var input: InputStream? = null
@@ -80,6 +83,7 @@ internal class LiteAudioMediaDataSource(
             call.execute()
         } catch (e: IOException) {
             trace(classifyNetwork(e))
+            reportEligiblePreResponseTermination(e)
             close()
             throw e
         }
@@ -222,6 +226,41 @@ internal class LiteAudioMediaDataSource(
         is SSLException -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_SSL
         is SocketException -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_RESET
         else -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_OTHER
+    }
+
+    private fun reportEligiblePreResponseTermination(failure: IOException) {
+        val context = sourceOpenFailureContext ?: return
+        val reporter = sourceOpenFailureReporter ?: return
+        if (
+            response != null ||
+            started ||
+            firstByteReported ||
+            !guard.isCurrent() ||
+            !failure.isResponseHeaderEof()
+        ) {
+            return
+        }
+        trace(LiteAudioPlaybackDiagnostics.Stage.PRE_RESPONSE_HEADER_EOF)
+        reporter(
+            RemoteSourceOpenFailureEvent(
+                context = context,
+                kind = RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
+            ),
+        )
+    }
+
+    private fun IOException.isResponseHeaderEof(): Boolean {
+        var cursor: Throwable? = this
+        var sawEof = false
+        var sawUnexpectedEnd = false
+        while (cursor != null) {
+            if (cursor is EOFException) sawEof = true
+            if (cursor.message?.contains("unexpected end of stream", ignoreCase = true) == true) {
+                sawUnexpectedEnd = true
+            }
+            cursor = cursor.cause
+        }
+        return sawEof && sawUnexpectedEnd
     }
 
     private fun traceHttp(status: Int) {
