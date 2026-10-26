@@ -167,6 +167,44 @@ class RemoteSourceOpenRecoveryTest {
         }
     }
 
+
+    @Test
+    fun sourceOpenFailureIsMarshaledToEngineApplicationThreadBeforePlayerAccess() = runBlocking {
+        Harness().use { h ->
+            val entry = liteEntry("thread-handoff")
+            val registry = DeferredRemoteMediaSourceRegistry()
+            val engine = RecoveryEngine()
+            val coordinator = ServicePlaybackCoordinator(
+                engine = engine,
+                remoteSourceStateMachine = h.owner,
+                remoteMaterializationRegistry = registry,
+            )
+            try {
+                assertTrue(coordinator.replaceQueue(listOf(entry), 0, true))
+                h.repository.calls.single().result.complete(guardedSuccess("source-a"))
+                yield()
+                val occurrence = checkNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+                val generation = checkNotNull(registry.generationFor(occurrence))
+
+                engine.onApplicationThread = false
+                registry.reportSourceOpenFailure(
+                    RemoteSourceOpenFailureEvent(
+                        RemoteSourceOpenAttemptContext(occurrence, 1L, generation),
+                        RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
+                    ),
+                )
+
+                assertEquals(1, engine.applicationDispatchCount)
+                assertEquals(2, h.repository.calls.size)
+                assertEquals(1L, registry.generationFor(occurrence))
+                assertFalse(engine.onApplicationThread)
+            } finally {
+                engine.onApplicationThread = true
+                coordinator.release()
+            }
+        }
+    }
+
     @Test
     fun coordinatorDropsStaleGenerationAndStopsAfterOneAutomaticRefresh() = runBlocking {
         Harness().use { h ->
@@ -352,11 +390,18 @@ class RemoteSourceOpenRecoveryTest {
         private var currentIndex = -1
         var playIntent = false
             private set
+        var onApplicationThread = true
+        var applicationDispatchCount = 0
+            private set
 
         override val currentMediaItemIndex: Int get() = currentIndex
         override val currentMediaId: String? get() = items.getOrNull(currentIndex)?.occurrenceId?.value
         override val isPlaying: Boolean get() = playIntent
-        override val playWhenReady: Boolean get() = playIntent
+        override val playWhenReady: Boolean
+            get() {
+                check(onApplicationThread) { "Player accessed off application thread" }
+                return playIntent
+            }
         override val positionMs: Long = 0L
         override val durationMs: Long = 60_000L
         override val bufferedPositionMs: Long = 0L
@@ -364,6 +409,16 @@ class RemoteSourceOpenRecoveryTest {
         override val error: PlaybackError.EngineFailure? = null
 
         override fun setObserver(observer: (() -> Unit)?) { this.observer = observer }
+        override fun executeOnApplicationThread(action: () -> Unit) {
+            applicationDispatchCount += 1
+            val previous = onApplicationThread
+            onApplicationThread = true
+            try {
+                action()
+            } finally {
+                onApplicationThread = previous
+            }
+        }
         override fun preflightItems(items: List<MediaItemDescriptor>) = Unit
         override fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int) {
             this.items = items.toMutableList()

@@ -1,5 +1,8 @@
 package com.wenking.samoyedmusic.playback
 
+import android.os.Handler
+import android.os.Looper
+
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -212,6 +215,9 @@ internal interface PlaybackEngine {
     val diagnosticDiscontinuityGeneration: Long get() = 0L
 
     fun setObserver(observer: (() -> Unit)?)
+    fun executeOnApplicationThread(action: () -> Unit) {
+        action()
+    }
     fun preflightItems(items: List<MediaItemDescriptor>)
     fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int)
     fun addItems(index: Int, items: List<MediaItemDescriptor>)
@@ -232,6 +238,7 @@ internal interface PlaybackEngine {
 internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEngine, Player.Listener {
     private var observer: (() -> Unit)? = null
     private var discontinuityGeneration = 0L
+    private val applicationHandler = Handler(player.applicationLooper)
     override val diagnosticDiscontinuityGeneration: Long get() = discontinuityGeneration
 
     override val currentMediaItemIndex: Int get() = player.currentMediaItemIndex
@@ -251,6 +258,14 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
         if (this.observer == null && observer != null) player.addListener(this)
         if (this.observer != null && observer == null) player.removeListener(this)
         this.observer = observer
+    }
+
+    override fun executeOnApplicationThread(action: () -> Unit) {
+        if (Looper.myLooper() == player.applicationLooper) {
+            action()
+        } else {
+            applicationHandler.post(action)
+        }
     }
 
     override fun preflightItems(items: List<MediaItemDescriptor>) {
@@ -363,7 +378,11 @@ internal class ServicePlaybackCoordinator(
 
     init {
         engine.setObserver(::onEngineChanged)
-        remoteMaterializationRegistry?.setSourceOpenFailureObserver(::onRemoteSourceOpenFailure)
+        remoteMaterializationRegistry?.setSourceOpenFailureObserver { event ->
+            engine.executeOnApplicationThread {
+                onRemoteSourceOpenFailure(event)
+            }
+        }
         remoteSourceStateMachine?.setStateObserver {
             retireFailedLiteSource()
             installAcceptedQualitySwitch()
