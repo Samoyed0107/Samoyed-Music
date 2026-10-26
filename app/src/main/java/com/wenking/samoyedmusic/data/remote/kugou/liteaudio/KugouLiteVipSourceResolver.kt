@@ -317,67 +317,44 @@ internal class KugouLiteVipSourceResolver(
         if (privilegeTopHash != null && privilegeTopHash != baseHash) {
             return failure(LiteVipSourceFailure.InvalidIdentity)
         }
-        val firstProvenCandidate = candidateQualities.firstNotNullOfOrNull { quality ->
-            privilege.selectLiteVipRenditionEvidence(quality, LiteVipQualityIntent.EXACT_MANUAL) { candidate ->
-                candidate.access == PlaybackAccess.Free || candidate.access == PlaybackAccess.VipRequired
-            }
-        }
-        val requiresVipEntitlement = firstProvenCandidate?.rendition?.access == PlaybackAccess.VipRequired
-        val entitlement: LiteAccountEntitlement? = if (requiresVipEntitlement) {
-            val entitlementResponse = executeCurrent(context, liteVipEntitlementRequest())
-                ?: run {
-                    trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT, "STALE_RESPONSE")
-                    return failure(LiteVipSourceFailure.StaleSession)
-                }
-            responseFailure(entitlementResponse)?.let { sourceFailure ->
+        // Preserve candidates until reached: a free first tier must not suppress
+        // entitlement checks for a later VIP tier after quality-local denial.
+        var entitlement: LiteAccountEntitlement? = null
+        var entitlementChecked = false
+        suspend fun ensureEntitlement(): LiteVipSourceFailure? {
+            if (entitlementChecked) return null
+            val response = executeCurrent(context, liteVipEntitlementRequest())
+                ?: return LiteVipSourceFailure.StaleSession
+            responseFailure(response)?.let { sourceFailure ->
                 trace(
                     LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
                     diagnosticTransportCategory(sourceFailure),
-                    entitlementResponse.statusCode,
+                    response.statusCode,
                 )
-                return failure(sourceFailure)
+                return sourceFailure
             }
-            val entitlement = when (
-                val parsed = entitlementParser.parse(
-                    entitlementResponse.body,
-                    context.accountIdentity,
-                    context.sessionGeneration,
-                )
-            ) {
+            val parsedEntitlement = when (val parsed = entitlementParser.parse(
+                response.body, context.accountIdentity, context.sessionGeneration,
+            )) {
                 is LiteVipEntitlementParseResult.Success -> parsed.entitlement
                 is LiteVipEntitlementParseResult.ProviderFailure -> {
-                    trace(
-                        LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                        "PROVIDER_ERROR",
-                        entitlementResponse.statusCode,
-                    )
-                    return failure(LiteVipSourceFailure.ProviderFailure(parsed.errorCode, parsed.message))
+                    trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT, "PROVIDER_ERROR", response.statusCode)
+                    return LiteVipSourceFailure.ProviderFailure(parsed.errorCode, parsed.message)
                 }
                 LiteVipEntitlementParseResult.InvalidResponse -> {
-                    trace(
-                        LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                        "PARSE_ERROR",
-                        entitlementResponse.statusCode,
-                    )
-                    return failure(LiteVipSourceFailure.InvalidProviderResponse)
+                    trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT, "PARSE_ERROR", response.statusCode)
+                    return LiteVipSourceFailure.InvalidProviderResponse
                 }
             }
-            if (!authRuntime.isCurrent(context) || entitlement.sessionGeneration != context.sessionGeneration) {
-                trace(
-                    LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                    "STALE_RESPONSE",
-                    entitlementResponse.statusCode,
-                )
-                return failure(LiteVipSourceFailure.StaleSession)
+            if (!authRuntime.isCurrent(context) || parsedEntitlement.sessionGeneration != context.sessionGeneration) {
+                trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT, "STALE_RESPONSE", response.statusCode)
+                return LiteVipSourceFailure.StaleSession
             }
-            trace(
-                LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                "SUCCESS",
-                entitlementResponse.statusCode,
-            )
-            entitlement
-        } else null
-
+            trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT, "SUCCESS", response.statusCode)
+            entitlement = parsedEntitlement
+            entitlementChecked = true
+            return null
+        }
         val selections = candidateQualities.mapNotNull { quality ->
             privilege.selectLiteVipRenditionEvidence(
                 requested = quality,
@@ -385,15 +362,30 @@ internal class KugouLiteVipSourceResolver(
             ) { candidate ->
                 when (candidate.access) {
                     PlaybackAccess.Free -> true
-                    PlaybackAccess.VipRequired -> entitlement?.permitsVipRequired(candidate.quality) == true
+                    PlaybackAccess.VipRequired -> true
                     is PlaybackAccess.Unavailable -> false
                     PlaybackAccess.Unresolved -> false
                 }
             }
         }
-        val primarySelection = selections.firstOrNull()
+        val initialSelection = selections.firstOrNull()
             ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
-        val selected = primarySelection.rendition
+        val selected = initialSelection.rendition
+        if (selected.access == PlaybackAccess.VipRequired) {
+            ensureEntitlement()?.let { return failure(it) }
+            if (entitlement?.permitsVipRequired(selected.quality) != true &&
+                request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL
+            ) return failure(LiteVipSourceFailure.InsufficientEntitlement)
+        }
+        val primarySelection = candidateQualities.firstNotNullOfOrNull { quality ->
+            privilege.selectLiteVipRenditionEvidence(
+                quality, LiteVipQualityIntent.EXACT_MANUAL,
+            ) { candidate ->
+                candidate.access == PlaybackAccess.Free ||
+                    candidate.access == PlaybackAccess.VipRequired &&
+                    entitlement?.permitsVipRequired(candidate.quality) == true
+            }
+        } ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_RENDITION_SELECTION)
         val selectedEvidence = primarySelection.evidence
         if (selectedEvidence.grant == LiteVipContentGrantEvidence.Incomplete) {
@@ -468,7 +460,24 @@ internal class KugouLiteVipSourceResolver(
             }
         }
 
-        for (selection in selections) {
+        for (provisional in selections) {
+            if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
+            if (provisional.rendition.access == PlaybackAccess.VipRequired) {
+                ensureEntitlement()?.let { return failure(it) }
+            }
+            val selection = privilege.selectLiteVipRenditionEvidence(
+                provisional.rendition.quality, LiteVipQualityIntent.EXACT_MANUAL,
+            ) { candidate ->
+                candidate.access == PlaybackAccess.Free ||
+                    candidate.access == PlaybackAccess.VipRequired &&
+                    entitlement?.permitsVipRequired(candidate.quality) == true
+            }
+            if (selection == null) {
+                if (request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL) {
+                    return failure(LiteVipSourceFailure.InsufficientEntitlement)
+                }
+                continue
+            }
             val candidate = selection.rendition
             val candidateEvidence = selection.evidence
             LiteAudioPlaybackDiagnostics.emitRenditionDecision(

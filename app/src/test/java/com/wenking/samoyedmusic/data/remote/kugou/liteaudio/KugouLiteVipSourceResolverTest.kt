@@ -1493,6 +1493,36 @@ class KugouLiteVipSourceResolverTest {
         ),
     )
 
+    @Test fun freeHiResDeniedThenVipSqQueriesEntitlementWhenReached() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val charged = mutableListOf<String>()
+        val mixedPrivilege = """{"status":1,"error_code":0,"data":[{"quality":"128","hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"high","hash":"$HI","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222},{"quality":"flac","hash":"$SQ","status":0,"privilege":10,"fail_process":12,"pay_type":3,"album_audio_id":222,"tracker_info":{"auth":"sq-auth","module_id":5,"open_time":"170"}}]}]}"""
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, mixedPrivilege)
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    val hash = requireNotNull(request.query["hash"])
+                    charged += hash
+                    if (hash == HI) AuthenticatedResponse(200, """{"status":3,"errcode":0,"error_code":0,"url":[]}""")
+                    else AuthenticatedResponse(200, source(SQ, "flac"))
+                }
+                else -> error("Unexpected dispatch")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+            LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)),
+        )
+        assertTrue("$result", result is LiteVipSourceResult.Success)
+        assertEquals(AudioQuality.SuperQuality, (result as LiteVipSourceResult.Success).source.effectiveQuality)
+        assertEquals(listOf(HI, SQ), charged)
+        assertEquals(
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            calls,
+        )
+    }
+
     private fun entitlement(active: Boolean, productType: String = "svip"): String {
         val flag = if (active) "1" else "0"
         return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"$productType","is_vip":$flag,"is_paid_vip":$flag,"purchased_type":1,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"2030-01-01","y_type":7}]}}"""
