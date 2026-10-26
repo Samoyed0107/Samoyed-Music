@@ -53,9 +53,10 @@ class SearchPre5qPlaybackHandoffTest {
         assertEquals(SearchProviderActionDispatch.Executed, result)
         assertEquals(SearchProviderActionDispatch.Executed, dispatchSearchProviderAction(routed.routeBinding, SearchProviderAction.PLAY_ALL) { callbacks++ })
         assertEquals(2, callbacks)
-        assertEquals(SearchProviderActionUnavailableReason.LITE_SEARCH_READ_ONLY,
-            (dispatchSearchProviderAction(routed.routeBinding, SearchProviderAction.SONG_ACTION) { callbacks++ } as SearchProviderActionDispatch.Rejected).reason)
-        assertEquals(2, callbacks)
+        // Lite song actions now open the capability-bounded sheet; provider write actions remain disabled.
+        assertEquals(SearchProviderActionDispatch.Executed,
+            dispatchSearchProviderAction(routed.routeBinding, SearchProviderAction.SONG_ACTION) { callbacks++ })
+        assertEquals(3, callbacks)
         assertNotEquals(
             standardEntry.remoteBinding,
             entries.single().remoteBinding,

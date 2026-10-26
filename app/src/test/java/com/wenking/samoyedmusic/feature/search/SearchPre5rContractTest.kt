@@ -39,14 +39,16 @@ class SearchPre5rContractTest {
     }
 
     @Test
-    fun liteProviderBoundActionsAreRejectedAtFinalGateWhileStandardRemainsAllowed() {
+    fun liteAllowsPlaybackAndBoundedSongActionsButRejectsOtherProviderActions() {
         var liteCalls = 0
         SearchProviderAction.entries.forEach { action ->
             assertFalse(searchProviderActionsEnabled(binding(KugouBackend.LITE, "synthetic-lite-search-test")))
             val outcome = dispatchSearchProviderAction(binding(KugouBackend.LITE, "synthetic-lite-search-test"), action) { liteCalls += 1 }
-            assertTrue(outcome is SearchProviderActionDispatch.Rejected)
+            val allowed = action.isAudioPlaybackAction() || action == SearchProviderAction.SONG_ACTION
+            if (allowed) assertEquals(SearchProviderActionDispatch.Executed, outcome)
+            else assertTrue(outcome is SearchProviderActionDispatch.Rejected)
         }
-        assertEquals(0, liteCalls)
+        assertEquals(SearchProviderAction.entries.count { it.isAudioPlaybackAction() || it == SearchProviderAction.SONG_ACTION }, liteCalls)
         var standardCalls = 0
         SearchProviderAction.entries.forEach { action ->
             assertTrue(searchProviderActionsEnabled(binding(KugouBackend.STANDARD, "standard-search-r1")))
