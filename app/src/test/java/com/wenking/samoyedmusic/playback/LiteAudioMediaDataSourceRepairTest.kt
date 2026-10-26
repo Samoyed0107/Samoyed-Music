@@ -5,9 +5,13 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -19,6 +23,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -33,6 +39,128 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [33])
 @UnstableApi
 class LiteAudioMediaDataSourceRepairTest {
+    @Test
+    fun d01CurrentGuardActivatesAndOpensWithoutChangingSuccessSemantics() {
+        TestServer { socket, _, _ -> reply(socket, 200, "", "abc") }.use { server ->
+            val guard = CurrentGuard(server.uri)
+            assertTrue(guard.activateForPlayback())
+            val lines = captureDiagnostics { attempt ->
+                val source = LiteAudioMediaDataSource(guard, attempt)
+                assertEquals(3L, source.open(spec(server.uri)))
+                assertEquals(1, source.read(ByteArray(1), 0, 1))
+                source.close()
+            }
+            assertTrue(lines.any { it.contains("stage=GUARD_OPEN_CHECK_CURRENT") })
+            assertTrue(lines.any { it.contains("stage=SOURCE_OPEN_SUCCESS") })
+            assertTrue(lines.any { it.contains("stage=FIRST_BYTE_SUCCESS") })
+        }
+    }
+
+    @Test
+    fun d02GuardRetiredAfterAttachBeforeOpenIsTypedStaleBeforeOpen() {
+        val current = AtomicBoolean(true)
+        TestServer { socket, _, _ -> reply(socket, 200, "", "abc") }.use { server ->
+            val guard = CurrentGuard(server.uri, current)
+            assertTrue(guard.activateForPlayback())
+            guard.retire()
+            val lines = captureDiagnostics { attempt ->
+                val source = LiteAudioMediaDataSource(guard, attempt)
+                val failure = runCatching { source.open(spec(server.uri)) }.exceptionOrNull()
+                assertTrue(failure is IOException)
+                source.close()
+            }
+            assertTrue(lines.any { it.contains("stage=GUARD_OPEN_CHECK_STALE") })
+            assertTrue(lines.any { it.contains("stage=GUARD_STALE_BEFORE_OPEN") })
+            assertEquals(0, server.hits)
+        }
+    }
+
+    @Test
+    fun d03Http403IsTypedWithoutChangingRejection() {
+        TestServer { socket, _, _ -> reply(socket, 403, "", "denied") }.use { server ->
+            val lines = captureDiagnostics { attempt ->
+                val source = LiteAudioMediaDataSource(CurrentGuard(server.uri), attempt)
+                val failure = runCatching { source.open(spec(server.uri)) }.exceptionOrNull()
+                assertTrue(failure is IOException)
+                source.close()
+            }
+            assertTrue(lines.any { it.contains("stage=HTTP_403") && it.contains("http_status=403") })
+        }
+    }
+
+    @Test
+    fun d04Http302IsTypedWithoutFollowingRedirect() {
+        TestServer { socket, _, _ -> reply(socket, 302, "Location: https://example.invalid/next\r\n", "") }.use { server ->
+            val lines = captureDiagnostics { attempt ->
+                val source = LiteAudioMediaDataSource(CurrentGuard(server.uri), attempt)
+                val failure = runCatching { source.open(spec(server.uri)) }.exceptionOrNull()
+                assertTrue(failure is IOException)
+                source.close()
+            }
+            assertTrue(lines.any { it.contains("stage=HTTP_3XX") && it.contains("http_status=302") })
+            assertEquals(1, server.hits)
+        }
+    }
+
+    @Test
+    fun d05ConnectFailureIsTypedNetworkConnect() {
+        val uri = "https://fsandroid.kugou.com/synthetic.mp3"
+        val client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { throw ConnectException("synthetic") })
+            .build()
+        val lines = captureDiagnostics { attempt ->
+            val source = LiteAudioMediaDataSource(CurrentGuard(uri), attempt, client)
+            val failure = runCatching { source.open(spec(uri)) }.exceptionOrNull()
+            assertTrue(failure is ConnectException)
+            source.close()
+        }
+        assertTrue(lines.any { it.contains("stage=NETWORK_CONNECT") })
+        assertFalse(lines.joinToString("\n").contains(uri))
+    }
+
+    @Test
+    fun d06Valid200BodyEmitsOpenAndFirstByteSuccess() {
+        TestServer { socket, _, _ -> reply(socket, 200, "", "abcdef") }.use { server ->
+            val lines = captureDiagnostics { attempt ->
+                val source = LiteAudioMediaDataSource(CurrentGuard(server.uri), attempt)
+                assertEquals(6L, source.open(spec(server.uri)))
+                val bytes = ByteArray(6)
+                assertEquals(6, source.read(bytes, 0, bytes.size))
+                assertEquals("abcdef", String(bytes, StandardCharsets.US_ASCII))
+                source.close()
+            }
+            assertTrue(lines.any { it.contains("stage=HTTP_200") })
+            assertTrue(lines.any { it.contains("stage=SOURCE_OPEN_SUCCESS") })
+            assertTrue(lines.any { it.contains("stage=FIRST_BYTE_SUCCESS") })
+        }
+    }
+
+    @Test
+    fun sourceRelationIsAttemptScopedEqualityOnlyAndNeverLogsUri() {
+        val first = PlaybackDiagnosticAttempt(9101)
+        val second = PlaybackDiagnosticAttempt(9102)
+        val third = PlaybackDiagnosticAttempt(9103)
+        val lines = mutableListOf<String>()
+        LiteAudioPlaybackDiagnostics.clearEphemeralSourceRelationsForTesting()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        try {
+            val uriA = "https://fsandroid.kugou.com/private-a.mp3?secret=one"
+            val uriB = "https://fsandroid.kugou.com/private-b.mp3?secret=two"
+            LiteAudioPlaybackDiagnostics.emitSourceRelation(first, "occurrence", uriA)
+            LiteAudioPlaybackDiagnostics.emitSourceRelation(second, "occurrence", uriA)
+            LiteAudioPlaybackDiagnostics.emitSourceRelation(third, "occurrence", uriB)
+            assertTrue(lines.any { it.contains("same_as_previous_for_song=TRUE") })
+            assertTrue(lines.any { it.contains("same_as_previous_for_song=FALSE") })
+            val rendered = lines.joinToString("\n")
+            assertFalse(rendered.contains(uriA))
+            assertFalse(rendered.contains(uriB))
+            assertFalse(rendered.contains("secret="))
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+            LiteAudioPlaybackDiagnostics.clearEphemeralSourceRelationsForTesting()
+        }
+    }
+
     @Test
     fun healthyProgressiveStreamSurvivesTwentySecondBoundary() {
         TestServer { socket, _, _ ->
@@ -252,11 +380,27 @@ class LiteAudioMediaDataSourceRepairTest {
             .setLength(length)
             .build()
 
+    private fun captureDiagnostics(block: (PlaybackDiagnosticAttempt) -> Unit): List<String> {
+        val lines = mutableListOf<String>()
+        LiteAudioPlaybackDiagnostics.clearEphemeralSourceRelationsForTesting()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        try {
+            block(PlaybackDiagnosticAttempt(9001))
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+            LiteAudioPlaybackDiagnostics.clearEphemeralSourceRelationsForTesting()
+        }
+        return lines
+    }
+
     private class CurrentGuard(
         override val exactUri: String,
         private val current: AtomicBoolean = AtomicBoolean(true),
     ) : RemotePlaybackSourceGuard {
         override fun isCurrent(): Boolean = current.get()
+        override fun retire() {
+            current.set(false)
+        }
     }
 
     private data class ResponseCase(val status: Int, val extra: String, val body: String)

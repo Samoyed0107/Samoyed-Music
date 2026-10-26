@@ -59,9 +59,11 @@ class DeferredRemoteMediaSourceTest {
         val entry = remoteEntry("guard-lifecycle")
         val source = deferredSource(entry.occurrenceId.value, delegate, registry)
         val caller = RecordingCaller()
+        val lines = mutableListOf<String>()
         var active = true
         var activations = 0
         var retirements = 0
+        var released = false
         val uri = "https://fsandroid.kugou.com/guarded.mp3"
         val guard = object : RemotePlaybackSourceGuard {
             override val exactUri: String = uri
@@ -76,17 +78,38 @@ class DeferredRemoteMediaSourceTest {
             }
         }
         val playable = RemotePlayableSource(uri, AudioQuality.Standard, guard = guard)
-        registry.reconcile(listOf(entry))
-        source.prepareSource(caller, null, PlayerId.UNSET)
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        PlaybackDiagnosticAttemptRegistry.register(
+            entry.occurrenceId.value,
+            PlaybackDiagnosticAttemptRegistry.newAttempt(),
+        )
+        try {
+            registry.reconcile(listOf(entry))
+            source.prepareSource(caller, null, PlayerId.UNSET)
 
-        assertTrue(registry.materialize(entry.occurrenceId, playable))
-        idleActiveLoopers()
-        assertEquals(1, activations)
-        assertTrue(guard.isCurrent())
+            assertTrue(registry.materialize(entry.occurrenceId, playable))
+            idleActiveLoopers()
+            assertEquals(1, activations)
+            assertTrue(guard.isCurrent())
+            assertTrue(lines.any { it.contains("stage=GUARD_CREATED") })
+            assertTrue(lines.any { it.contains("stage=GUARD_ACTIVATE_START") })
+            assertTrue(lines.any { it.contains("stage=GUARD_ACTIVATE_SUCCESS") })
 
-        source.releaseSource(caller)
-        assertEquals(1, retirements)
-        assertFalse(guard.isCurrent())
+            source.releaseSource(caller)
+            released = true
+            assertEquals(1, retirements)
+            assertFalse(guard.isCurrent())
+            assertTrue(
+                lines.any {
+                    it.contains("stage=GUARD_RETIRED") &&
+                        it.contains("category=MEDIA_SOURCE_RELEASE")
+                },
+            )
+        } finally {
+            if (!released) runCatching { source.releaseSource(caller) }
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+            PlaybackDiagnosticAttemptRegistry.clear()
+        }
     }
 
     @Test

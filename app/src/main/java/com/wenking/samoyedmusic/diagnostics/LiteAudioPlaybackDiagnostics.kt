@@ -2,6 +2,8 @@ package com.wenking.samoyedmusic.diagnostics
 
 import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import java.net.URI
+import java.util.LinkedHashMap
 
 /** Closed-vocabulary, Debug-only trace. Never pass raw provider or Media3 input as a field. */
 internal object LiteAudioPlaybackDiagnostics {
@@ -89,6 +91,10 @@ internal object LiteAudioPlaybackDiagnostics {
         "FINAL_URL_SHAPE_INVALID", "FINAL_URL_CARDINALITY_INVALID", "FINAL_URL_ITEM_INVALID",
         "FINAL_FAIL_PROCESS_INVALID", "FINAL_SOURCE_MISSING", "FINAL_URI_REJECTED",
         "FINAL_RESOURCE_FIELDS_INVALID", "FINAL_RESOURCE_REDIRECT", "FINAL_AUTH_THROUGH_INVALID", "FINAL_UNEXPECTED_FAIL_PROCESS",
+        "MEDIA_SOURCE_RELEASE", "QUEUE_OCCURRENCE_RETIRED", "GENERATION_REPLACED",
+        "SESSION_STALE", "LEASE_EXPIRED", "SOURCE_REPLACED", "EXPLICIT_INVALIDATION", "UNKNOWN",
+        "NETWORK_DNS", "NETWORK_CONNECT", "NETWORK_TIMEOUT", "NETWORK_SSL", "NETWORK_RESET", "NETWORK_OTHER",
+        "PREMATURE_EOF", "SOURCE_CLOSED", "IO_OTHER",
     )
 
     enum class Stage {
@@ -113,6 +119,102 @@ internal object LiteAudioPlaybackDiagnostics {
         FREE_HASH_IDENTITY_RELATION,
         FREE_RESOURCE_RIGHTS_CATEGORY, FREE_FINAL_ADMISSION_REASON,
         VIP_RESOLVER_EXCEPTION,
+        GUARD_CREATED, GUARD_ACTIVATE_START, GUARD_ACTIVATE_SUCCESS, GUARD_ACTIVATE_REJECTED,
+        GUARD_OPEN_CHECK_CURRENT, GUARD_OPEN_CHECK_STALE,
+        GUARD_READ_CHECK_CURRENT, GUARD_READ_CHECK_STALE, GUARD_RETIRED,
+        GUARD_STALE_BEFORE_OPEN,
+        SOURCE_OPEN_START,
+        DATASPEC_URI_MISMATCH, DATASPEC_METHOD_REJECTED, DATASPEC_BODY_REJECTED,
+        DATASPEC_HEADER_REJECTED, DATASPEC_RANGE_INVALID,
+        NETWORK_DNS, NETWORK_CONNECT, NETWORK_TIMEOUT, NETWORK_SSL, NETWORK_RESET, NETWORK_OTHER,
+        HTTP_200, HTTP_206, HTTP_3XX, HTTP_401, HTTP_403, HTTP_404, HTTP_429, HTTP_5XX, HTTP_OTHER,
+        BODY_MISSING, CONTENT_RANGE_INVALID, RANGE_IGNORED, PREMATURE_EOF,
+        SOURCE_OPEN_SUCCESS, FIRST_BYTE_SUCCESS, FIRST_BYTE_FAILURE,
+    }
+
+    private data class EphemeralSourceObservation(
+        val attemptId: Long,
+        val uri: String,
+    )
+
+    private val sourceRelationLock = Any()
+    private val sourceByOccurrence = object : LinkedHashMap<String, EphemeralSourceObservation>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, EphemeralSourceObservation>?,
+        ): Boolean = size > 64
+    }
+
+    /**
+     * Debug-only, process-local equality relation. Raw URIs never leave this in-memory map and the
+     * map is intentionally bounded. Repeated materialization within one attempt is ignored.
+     */
+    fun emitSourceRelation(
+        attempt: PlaybackDiagnosticAttempt?,
+        occurrenceKey: String,
+        sourceUri: String,
+    ) {
+        if (!BuildConfig.DEBUG || attempt == null) return
+        val previous = synchronized(sourceRelationLock) {
+            val current = sourceByOccurrence[occurrenceKey]
+            if (current?.attemptId == attempt.attemptId) return
+            sourceByOccurrence[occurrenceKey] = EphemeralSourceObservation(attempt.attemptId, sourceUri)
+            current
+        }
+        val relation = when {
+            previous == null -> "NONE"
+            previous.uri == sourceUri -> "TRUE"
+            else -> "FALSE"
+        }
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "SOURCE_RELATION",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "scope" to "OCCURRENCE",
+                    "same_as_previous_for_song" to relation,
+                ),
+            ),
+        )
+    }
+
+    /** Emits only a closed structural view of the URI; never the host, path, query, or URI itself. */
+    fun emitSourceUriStructure(attempt: PlaybackDiagnosticAttempt?, sourceUri: String) {
+        if (!BuildConfig.DEBUG || attempt == null) return
+        val parsed = runCatching { URI(sourceUri) }.getOrNull()
+        val scheme = when (parsed?.scheme?.lowercase()) {
+            "http" -> "HTTP"
+            "https" -> "HTTPS"
+            else -> "OTHER"
+        }
+        val host = parsed?.host?.lowercase()
+        val hostCategory = if (host == "kugou.com" || host?.endsWith(".kugou.com") == true) {
+            "TRUSTED_KUGOU_CDN"
+        } else {
+            "OTHER"
+        }
+        val portCategory = when {
+            parsed == null || parsed.port == -1 -> "DEFAULT"
+            scheme == "HTTP" && parsed.port == 80 -> "EXPLICIT_ALLOWED"
+            scheme == "HTTPS" && parsed.port == 443 -> "EXPLICIT_ALLOWED"
+            else -> "OTHER"
+        }
+        PlaybackVipRankDiagnostics.emit(
+            PlaybackDiagnosticRecord(
+                "SOURCE_URI_STRUCTURE",
+                attempt,
+                listOf(
+                    "backend" to "LITE",
+                    "scheme" to scheme,
+                    "host_category" to hostCategory,
+                    "port_category" to portCategory,
+                ),
+            ),
+        )
+    }
+
+    internal fun clearEphemeralSourceRelationsForTesting() {
+        synchronized(sourceRelationLock) { sourceByOccurrence.clear() }
     }
 
     fun emitQualityNegotiation(attempt: PlaybackDiagnosticAttempt?, preferred: AudioQuality, effective: AudioQuality) {

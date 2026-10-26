@@ -6,9 +6,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import java.io.IOException
 import java.io.InputStream
+import java.net.ConnectException
 import java.net.Proxy
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -16,40 +23,83 @@ import okhttp3.Response
 
 /** The qualified Lite leaf supports direct progressive HTTPS, with no inherited HTTP authority. */
 @UnstableApi
-internal class LiteAudioMediaDataSource(private val guard: RemotePlaybackSourceGuard) : BaseDataSource(true) {
+internal class LiteAudioMediaDataSource(
+    private val guard: RemotePlaybackSourceGuard,
+    private val diagnosticAttempt: PlaybackDiagnosticAttempt? = null,
+    private val client: OkHttpClient = CLIENT,
+) : BaseDataSource(true) {
     private var response: Response? = null
     private var input: InputStream? = null
     private var remaining = C.LENGTH_UNSET.toLong()
     private var started = false
+    private var openCurrentReported = false
+    private var readCurrentReported = false
+    private var firstByteReported = false
     @Volatile private var activeCall: okhttp3.Call? = null
 
     override fun open(dataSpec: DataSpec): Long {
+        openCurrentReported = false
+        readCurrentReported = false
+        firstByteReported = false
         transferInitializing(dataSpec)
-        requireCurrent()
+        trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_OPEN_START)
+        LiteAudioPlaybackDiagnostics.emitSourceUriStructure(diagnosticAttempt, guard.exactUri)
+        requireCurrent(GuardCheck.OPEN)
         val headers = dataSpec.httpRequestHeaders
         // ProgressiveMediaPeriod adds this internal marker. It is never inherited by the CDN Call.
         val internalIcyMarker = headers.size == 1 && headers.entries.single().let { it.key.equals("Icy-MetaData", true) && it.value == "1" }
-        if (dataSpec.uri.toString() != guard.exactUri || dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET ||
-            dataSpec.httpBody != null || (headers.isNotEmpty() && !internalIcyMarker)) throw IOException("Lite source transport policy rejected")
+        if (dataSpec.uri.toString() != guard.exactUri) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.DATASPEC_URI_MISMATCH)
+            throw IOException("Lite source transport policy rejected")
+        }
+        if (dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.DATASPEC_METHOD_REJECTED)
+            throw IOException("Lite source transport policy rejected")
+        }
+        if (dataSpec.httpBody != null) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.DATASPEC_BODY_REJECTED)
+            throw IOException("Lite source transport policy rejected")
+        }
+        if (headers.isNotEmpty() && !internalIcyMarker) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.DATASPEC_HEADER_REJECTED)
+            throw IOException("Lite source transport policy rejected")
+        }
         val builder = Request.Builder().url(guard.exactUri).get()
         if (dataSpec.position < 0 || dataSpec.length < C.LENGTH_UNSET.toLong() ||
             (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.position > Long.MAX_VALUE - dataSpec.length)) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.DATASPEC_RANGE_INVALID)
             throw IOException("Invalid Lite byte range")
         }
         if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
             val end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) "" else (dataSpec.position + dataSpec.length - 1).toString()
             builder.header("Range", "bytes=${dataSpec.position}-$end")
         }
-        val call = CLIENT.newCall(builder.build())
+        val call = client.newCall(builder.build())
         activeCall = call
-        val reply = try { call.execute() } catch (e: IOException) { close(); throw e }
+        val reply = try {
+            call.execute()
+        } catch (e: IOException) {
+            trace(classifyNetwork(e))
+            close()
+            throw e
+        }
         response = reply
-        requireCurrent()
-        if (reply.code !in setOf(200, 206) || (dataSpec.position > 0 && reply.code != 206)) {
+        requireCurrent(GuardCheck.OPEN)
+        traceHttp(reply.code)
+        if (dataSpec.position > 0 && reply.code == 200) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.RANGE_IGNORED, httpStatus = reply.code)
+            close()
+            throw IOException("Lite source ignored byte range")
+        }
+        if (reply.code !in setOf(200, 206)) {
             close()
             throw IOException("Lite source HTTP admission rejected")
         }
-        val body = reply.body ?: run { close(); throw IOException("Lite source body missing") }
+        val body = reply.body ?: run {
+            trace(LiteAudioPlaybackDiagnostics.Stage.BODY_MISSING, httpStatus = reply.code)
+            close()
+            throw IOException("Lite source body missing")
+        }
         val contentLength = body.contentLength()
         if (reply.code == 206) {
             val match = reply.header("Content-Range")?.let { RANGE_PATTERN.matchEntire(it.trim()) }
@@ -67,6 +117,7 @@ internal class LiteAudioMediaDataSource(private val guard: RemotePlaybackSourceG
                 (totalText != "*" && (total == null || total <= end)) ||
                 (contentLength >= 0 && contentLength != rangeLength) ||
                 (dataSpec.length != C.LENGTH_UNSET.toLong() && rangeLength > dataSpec.length)) {
+                trace(LiteAudioPlaybackDiagnostics.Stage.CONTENT_RANGE_INVALID, httpStatus = reply.code)
                 close()
                 throw IOException("Lite source Content-Range rejected")
             }
@@ -88,34 +139,113 @@ internal class LiteAudioMediaDataSource(private val guard: RemotePlaybackSourceG
         input = body.byteStream()
         started = true
         transferStarted(dataSpec)
+        trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_OPEN_SUCCESS, httpStatus = reply.code)
         return remaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        requireCurrent()
+        requireCurrent(GuardCheck.READ)
         if (length == 0) return 0
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
         val amount = if (remaining == C.LENGTH_UNSET.toLong()) length else minOf(remaining, length.toLong()).toInt()
-        val count = input?.read(buffer, offset, amount) ?: throw IOException("Lite source is closed")
-        requireCurrent()
+        val source = input ?: run {
+            trace(LiteAudioPlaybackDiagnostics.Stage.FIRST_BYTE_FAILURE, "SOURCE_CLOSED")
+            throw IOException("Lite source is closed")
+        }
+        val count = try {
+            source.read(buffer, offset, amount)
+        } catch (e: IOException) {
+            val category = if (e is java.net.ProtocolException && remaining != C.LENGTH_UNSET.toLong() && remaining > 0L) {
+                LiteAudioPlaybackDiagnostics.Stage.PREMATURE_EOF
+            } else {
+                classifyNetwork(e)
+            }
+            trace(category)
+            if (!firstByteReported) trace(LiteAudioPlaybackDiagnostics.Stage.FIRST_BYTE_FAILURE, category.name)
+            throw e
+        }
+        requireCurrent(GuardCheck.READ)
         if (count == -1) {
             if (remaining != C.LENGTH_UNSET.toLong() && remaining > 0L) {
+                trace(LiteAudioPlaybackDiagnostics.Stage.PREMATURE_EOF)
+                if (!firstByteReported) trace(LiteAudioPlaybackDiagnostics.Stage.FIRST_BYTE_FAILURE, "PREMATURE_EOF")
                 close()
                 throw IOException("Lite source premature EOF: declared media range was truncated")
             }
             return C.RESULT_END_OF_INPUT
+        }
+        if (count > 0 && !firstByteReported) {
+            firstByteReported = true
+            trace(LiteAudioPlaybackDiagnostics.Stage.FIRST_BYTE_SUCCESS)
         }
         if (remaining != C.LENGTH_UNSET.toLong()) remaining -= count
         bytesTransferred(count)
         return count
     }
 
-    private fun requireCurrent() {
-        if (!guard.isCurrent()) {
+    private enum class GuardCheck { OPEN, READ }
+
+    private fun requireCurrent(check: GuardCheck) {
+        val current = guard.isCurrent()
+        if (current) {
+            when (check) {
+                GuardCheck.OPEN -> if (!openCurrentReported) {
+                    openCurrentReported = true
+                    trace(LiteAudioPlaybackDiagnostics.Stage.GUARD_OPEN_CHECK_CURRENT)
+                }
+                GuardCheck.READ -> if (!readCurrentReported) {
+                    readCurrentReported = true
+                    trace(LiteAudioPlaybackDiagnostics.Stage.GUARD_READ_CHECK_CURRENT)
+                }
+            }
+            return
+        }
+        trace(
+            when (check) {
+                GuardCheck.OPEN -> LiteAudioPlaybackDiagnostics.Stage.GUARD_OPEN_CHECK_STALE
+                GuardCheck.READ -> LiteAudioPlaybackDiagnostics.Stage.GUARD_READ_CHECK_STALE
+            },
+        )
+        if (check == GuardCheck.OPEN) {
+            trace(LiteAudioPlaybackDiagnostics.Stage.GUARD_STALE_BEFORE_OPEN)
+        }
+        if (!current) {
             close()
             throw IOException("Lite source authority expired")
         }
     }
+
+    private fun classifyNetwork(failure: IOException): LiteAudioPlaybackDiagnostics.Stage = when (failure) {
+        is UnknownHostException -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_DNS
+        is ConnectException -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_CONNECT
+        is SocketTimeoutException -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_TIMEOUT
+        is SSLException -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_SSL
+        is SocketException -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_RESET
+        else -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_OTHER
+    }
+
+    private fun traceHttp(status: Int) {
+        trace(
+            when {
+                status == 200 -> LiteAudioPlaybackDiagnostics.Stage.HTTP_200
+                status == 206 -> LiteAudioPlaybackDiagnostics.Stage.HTTP_206
+                status in 300..399 -> LiteAudioPlaybackDiagnostics.Stage.HTTP_3XX
+                status == 401 -> LiteAudioPlaybackDiagnostics.Stage.HTTP_401
+                status == 403 -> LiteAudioPlaybackDiagnostics.Stage.HTTP_403
+                status == 404 -> LiteAudioPlaybackDiagnostics.Stage.HTTP_404
+                status == 429 -> LiteAudioPlaybackDiagnostics.Stage.HTTP_429
+                status in 500..599 -> LiteAudioPlaybackDiagnostics.Stage.HTTP_5XX
+                else -> LiteAudioPlaybackDiagnostics.Stage.HTTP_OTHER
+            },
+            httpStatus = status,
+        )
+    }
+
+    private fun trace(
+        stage: LiteAudioPlaybackDiagnostics.Stage,
+        detail: String = "NONE",
+        httpStatus: Int? = null,
+    ) = LiteAudioPlaybackDiagnostics.emit(diagnosticAttempt, stage, detail, httpStatus)
 
     override fun getUri(): Uri? = response?.let { Uri.parse(guard.exactUri) }
     override fun close() {
