@@ -40,15 +40,23 @@ class SearchPre5rContractTest {
 
     @Test
     fun liteAllowsPlaybackAndBoundedSongActionsButRejectsOtherProviderActions() {
+        // Keep the oracle independent of the classifier used by production dispatch.
+        val allowedActions = setOf(
+            SearchProviderAction.PLAY_ALL,
+            SearchProviderAction.ROW_PLAYBACK,
+            SearchProviderAction.QUEUE,
+            SearchProviderAction.PLAYER_HANDOFF,
+            SearchProviderAction.SONG_ACTION,
+        )
         var liteCalls = 0
         SearchProviderAction.entries.forEach { action ->
             assertFalse(searchProviderActionsEnabled(binding(KugouBackend.LITE, "synthetic-lite-search-test")))
             val outcome = dispatchSearchProviderAction(binding(KugouBackend.LITE, "synthetic-lite-search-test"), action) { liteCalls += 1 }
-            val allowed = action.isAudioPlaybackAction() || action == SearchProviderAction.SONG_ACTION
-            if (allowed) assertEquals(SearchProviderActionDispatch.Executed, outcome)
-            else assertTrue(outcome is SearchProviderActionDispatch.Rejected)
+            val expected = if (action in allowedActions) SearchProviderActionDispatch.Executed
+            else SearchProviderActionDispatch.Rejected(action, SearchProviderActionUnavailableReason.LITE_SEARCH_READ_ONLY)
+            assertEquals("Lite action $action", expected, outcome)
         }
-        assertEquals(SearchProviderAction.entries.count { it.isAudioPlaybackAction() || it == SearchProviderAction.SONG_ACTION }, liteCalls)
+        assertEquals(5, liteCalls)
         var standardCalls = 0
         SearchProviderAction.entries.forEach { action ->
             assertTrue(searchProviderActionsEnabled(binding(KugouBackend.STANDARD, "standard-search-r1")))
