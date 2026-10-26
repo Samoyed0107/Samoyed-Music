@@ -10,6 +10,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedResolutionBinding
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAccess
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackDeviceRegisteredState
@@ -206,6 +207,26 @@ internal fun interface KugouAuthenticatedSourceDataSource {
         requestedQuality: AudioQuality?,
     ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence>
 
+    // Captured once per logical Standard quality resolution; synthetic sources may opt out.
+    fun captureResolutionBinding(): KugouAuthenticatedResolutionBinding? = null
+
+    suspend fun fetchBound(
+        albumAudioId: String,
+        albumId: String?,
+        fileHash: String,
+        requestedQuality: AudioQuality?,
+        binding: KugouAuthenticatedResolutionBinding,
+    ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> =
+        fetch(albumAudioId, albumId, fileHash, requestedQuality)
+
+    suspend fun fetchHydratedBound(
+        lookup: KugouAudioIdentityLookup,
+        fileHash: String,
+        requestedQuality: AudioQuality?,
+        binding: KugouAuthenticatedResolutionBinding,
+    ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> =
+        fetchHydrated(lookup, fileHash, requestedQuality)
+
     suspend fun fetchHydrated(
         lookup: KugouAudioIdentityLookup,
         fileHash: String,
@@ -218,6 +239,28 @@ internal class KugouAuthenticatedSourceRemoteDataSource(
     private val client: KugouAuthenticatedTrackerClient,
     private val parser: KugouSourceResponseParser = KugouSourceResponseParser(),
 ) : KugouAuthenticatedSourceDataSource {
+    override fun captureResolutionBinding(): KugouAuthenticatedResolutionBinding = client.captureResolutionBinding()
+
+    override suspend fun fetchBound(
+        albumAudioId: String,
+        albumId: String?,
+        fileHash: String,
+        requestedQuality: AudioQuality?,
+        binding: KugouAuthenticatedResolutionBinding,
+    ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> = parseSource(
+        client.fetch(albumAudioId, albumId, fileHash, requestedQuality, KugouTrackerBehavior.Play, binding = binding),
+    )
+
+    override suspend fun fetchHydratedBound(
+        lookup: KugouAudioIdentityLookup,
+        fileHash: String,
+        requestedQuality: AudioQuality?,
+        binding: KugouAuthenticatedResolutionBinding,
+    ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> = parseSource(
+        client.fetch("", lookup.knownAlbumId, fileHash, requestedQuality,
+            KugouTrackerBehavior.Play, identityLookup = lookup, binding = binding),
+    )
+
     override suspend fun fetchHydrated(
         lookup: KugouAudioIdentityLookup,
         fileHash: String,

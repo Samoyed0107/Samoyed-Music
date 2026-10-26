@@ -16,6 +16,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackQualityIntent
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedResolutionBinding
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAccess
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticFailureClass
@@ -43,7 +44,16 @@ internal class KugouRemotePlaybackSourceRepository(
     ),
     private val authenticatedSourceDataSource: KugouAuthenticatedSourceDataSource? = null,
 ) : RemotePlaybackSourceRepository {
-    override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
+    override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult =
+        resolveCandidate(request, authenticatedSourceDataSource?.captureResolutionBinding())
+
+    private suspend fun resolveCandidate(
+        request: RemotePlaybackSourceRequest,
+        binding: KugouAuthenticatedResolutionBinding?,
+    ): RemotePlaybackSourceResult {
+        fun bindingCurrent(): Boolean = binding?.isCurrent?.invoke() != false
+        fun staleFailure(): RemotePlaybackSourceResult = failure(RemotePlaybackSourceFailure.AuthRequired)
+        if (!bindingCurrent()) return staleFailure()
         val diagnostic = coroutineContext[PlaybackDiagnosticAttempt]
 
         fun emitFinal(
@@ -96,7 +106,9 @@ internal class KugouRemotePlaybackSourceRepository(
             PlaybackAccess.Free, PlaybackAccess.Unresolved -> Unit
         }
 
-        val privilege = when (val result = privilegeDataSource.fetch(fileHash)) {
+        val privilegeResult = privilegeDataSource.fetch(fileHash)
+        if (!bindingCurrent()) return staleFailure()
+        val privilege = when (val result = privilegeResult) {
             is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
             is RemoteDataResult.Success -> result.value
         }
@@ -140,8 +152,13 @@ internal class KugouRemotePlaybackSourceRepository(
                 return failure(RemotePlaybackSourceFailure.SourceMissing)
             }
             for (quality in lowerKugouRenditionQualities(effectiveRendition.quality)) {
+                if (!bindingCurrent()) return staleFailure()
                 if (privilege.resolveExactRendition(quality).hash == null) continue
-                val next = resolve(request.copy(requestedQuality = quality, qualityIntent = RemotePlaybackQualityIntent.EXACT_MANUAL))
+                val next = resolveCandidate(
+                    request.copy(requestedQuality = quality, qualityIntent = RemotePlaybackQualityIntent.EXACT_MANUAL),
+                    binding,
+                )
+                if (!bindingCurrent()) return staleFailure()
                 if (next is RemotePlaybackSourceResult.Success) return next
                 val reason = (next as RemotePlaybackSourceResult.Failure).failure
                 if (reason != RemotePlaybackSourceFailure.SourceMissing) return next
@@ -162,15 +179,19 @@ internal class KugouRemotePlaybackSourceRepository(
             val authenticated = authenticatedSourceDataSource
                 ?: return failure(RemotePlaybackSourceFailure.VipRequired)
             val albumAudioId = request.albumAudioId?.trim()?.takeIf(String::isNotEmpty)
+            if (!bindingCurrent()) return staleFailure()
             val authenticatedResult = if (albumAudioId != null) {
-                authenticated.fetch(albumAudioId, request.albumId, sourceHash, effectiveRendition.quality)
+                if (binding != null) {
+                    authenticated.fetchBound(albumAudioId, request.albumId, sourceHash, effectiveRendition.quality, binding)
+                } else {
+                    authenticated.fetch(albumAudioId, request.albumId, sourceHash, effectiveRendition.quality)
+                }
             } else {
                 val canonical = canonicalIdentity
                     ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Provider-native restricted playback requires a real AlbumAudioID."))
                 val mixSongId = positiveKugouIdentity(canonical.catalogRef.nativeId)
                     ?: return failure(RemotePlaybackSourceFailure.InvalidSource("Identity hydration requires canonical positive MixSongID."))
-                authenticated.fetchHydrated(
-                    lookup = KugouAudioIdentityLookup(
+                val lookup = KugouAudioIdentityLookup(
                         mixSongId = mixSongId,
                         expectedStandardHash = privilege.qualityHashes[AudioQuality.Standard],
                         knownAlbumId = request.albumId,
@@ -180,11 +201,14 @@ internal class KugouRemotePlaybackSourceRepository(
                             }
                         },
                         requiredQuality = effectiveRendition.quality,
-                    ),
-                    fileHash = sourceHash,
-                    requestedQuality = effectiveRendition.quality,
                 )
+                if (binding != null) {
+                    authenticated.fetchHydratedBound(lookup, sourceHash, effectiveRendition.quality, binding)
+                } else {
+                    authenticated.fetchHydrated(lookup, sourceHash, effectiveRendition.quality)
+                }
             }
+            if (!bindingCurrent()) return staleFailure()
             when (
                 val result = authenticatedResult
             ) {
@@ -196,7 +220,9 @@ internal class KugouRemotePlaybackSourceRepository(
                 is KugouAuthenticatedTrackerDataResult.Success -> result.value
             }
         } else {
-            when (val result = sourceDataSource.fetch(sourceHash, effectiveRendition.quality)) {
+            val sourceResult = sourceDataSource.fetch(sourceHash, effectiveRendition.quality)
+            if (!bindingCurrent()) return staleFailure()
+            when (val result = sourceResult) {
                 is RemoteDataResult.Failure -> {
                     val sourceFailure = result.error.toSourceFailure()
                     emitFinal(failureClass = sourceFailure.toDiagnosticFailureClass())
@@ -235,6 +261,7 @@ internal class KugouRemotePlaybackSourceRepository(
         }
         val resolvedQuality = resolveKugouQuality(source, privilege)
         val favoriteWriteMetadata = source.toFavoriteWriteMetadataOrNull()
+        if (!bindingCurrent()) return staleFailure()
         emitFinal(source, PlaybackDiagnosticFailureClass.NONE, selectedUri = true)
         return RemotePlaybackSourceResult.Success(
             RemotePlayableSource(

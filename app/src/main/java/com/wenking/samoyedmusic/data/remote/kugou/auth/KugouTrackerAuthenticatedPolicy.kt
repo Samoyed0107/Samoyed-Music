@@ -30,6 +30,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
@@ -287,10 +288,23 @@ internal sealed interface KugouAuthenticatedTrackerDataResult<out T> {
 
 internal enum class TrackerDispatchStage { USER_VERIFY, TRACK_AUTHORIZATION, FINAL_SOURCE }
 
+internal class KugouAuthenticatedResolutionBinding(
+    val context: AuthenticatedRequestContext?,
+    val isCurrent: () -> Boolean,
+)
+
 internal class KugouAuthenticatedTrackerClient(
     private val runtime: ProductionAuthRuntime,
     private val beforeStageDispatch: (TrackerDispatchStage) -> Unit = {},
 ) {
+    fun captureResolutionBinding(): KugouAuthenticatedResolutionBinding {
+        val captured = runtime.authenticatedRequestContext
+        return KugouAuthenticatedResolutionBinding(captured) {
+            if (captured == null) runtime.authenticatedRequestContext == null
+            else runtime.isCurrent(captured)
+        }
+    }
+
     suspend fun fetch(
         albumAudioId: String,
         albumId: String?,
@@ -298,6 +312,7 @@ internal class KugouAuthenticatedTrackerClient(
         requestedQuality: AudioQuality?,
         behavior: KugouTrackerBehavior,
         identityLookup: KugouAudioIdentityLookup? = null,
+        binding: KugouAuthenticatedResolutionBinding? = null,
     ): KugouAuthenticatedTrackerDataResult<String> {
         val diagnostic = coroutineContext[PlaybackDiagnosticAttempt]
         fun preFinalInvalid(reason: PlaybackPreFinalInvalidReason): KugouAuthenticatedTrackerDataResult.Failure {
@@ -306,7 +321,12 @@ internal class KugouAuthenticatedTrackerClient(
             }
             return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.InvalidResponse)
         }
-        val context = when (val availability = runtime.mediaAuthAvailability()) {
+        if (binding != null && !binding.isCurrent()) {
+            return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.StaleSession)
+        }
+        val context = if (binding != null) {
+            binding.context ?: return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.LoggedOut)
+        } else when (val availability = runtime.mediaAuthAvailability()) {
             is ProductionMediaAuthAvailability.Available -> availability.context
             ProductionMediaAuthAvailability.Restoring ->
                 return KugouAuthenticatedTrackerDataResult.Failure(KugouAuthenticatedTrackerFailure.Restoring)
