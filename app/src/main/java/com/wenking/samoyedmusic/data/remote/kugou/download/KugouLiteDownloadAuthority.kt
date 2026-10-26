@@ -63,6 +63,10 @@ internal sealed interface LiteDownloadAdmission {
 internal interface LiteDownloadAuthority {
     suspend fun queryCapabilities(request: DownloadCapabilityQuery): DownloadCapabilityResult
     suspend fun prepareSong(song: Song, quality: AudioQuality): LiteDownloadAdmission
+    suspend fun prepareNativeAlbum(
+        candidate: com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate,
+        quality: AudioQuality,
+    ): LiteDownloadAdmission
     suspend fun resolve(request: DownloadRequestIdentity): DownloadSourceResult
     fun discard(request: DownloadRequestIdentity)
 }
@@ -138,8 +142,54 @@ internal class KugouLiteDownloadAuthority(
             requestedQuality = quality,
             providerContentKey = privilege.capability.providerRenditionHash,
             backendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE),
+            canonicalBaseContentKey = query.providerContentHash,
         )
-        val admission = finishAdmission(context, request, privilege, query.providerAlbumId)
+        val admission = finishAdmission(
+            context = context,
+            request = request,
+            privilege = privilege,
+            knownAlbumId = query.providerAlbumId,
+            canonicalBaseHash = query.providerContentHash.trim().lowercase(),
+        )
+        if (admission is LiteDownloadAdmission.Accepted) staged[request.stableId] = admission
+        return admission
+    }
+
+    override suspend fun prepareNativeAlbum(
+        candidate: com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate,
+        quality: AudioQuality,
+    ): LiteDownloadAdmission {
+        if (!quality.isProviderRequestable) {
+            return reject("Lite Album Download quality is not provider-requestable.")
+        }
+        val context = currentContext() ?: return LiteDownloadAdmission.Rejected(
+            DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired),
+        )
+        val baseHash = candidate.candidateHash.trim().lowercase()
+        val privilege = when (val result = fetchPrivilege(
+            context,
+            baseHash,
+            candidate.identity.albumId.toString(),
+            quality,
+        )) {
+            is PrivilegeResult.Failure -> return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
+            is PrivilegeResult.Success -> result.selection
+        }
+        val request = DownloadRequestIdentity(
+            songRef = null,
+            requestedQuality = quality,
+            providerContentKey = privilege.capability.providerRenditionHash,
+            nativeAlbum = candidate.identity,
+            backendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE),
+            canonicalBaseContentKey = baseHash,
+        )
+        val admission = finishAdmission(
+            context = context,
+            request = request,
+            privilege = privilege,
+            knownAlbumId = candidate.identity.albumId.toString(),
+            canonicalBaseHash = baseHash,
+        )
         if (admission is LiteDownloadAdmission.Accepted) staged[request.stableId] = admission
         return admission
     }
@@ -168,7 +218,14 @@ internal class KugouLiteDownloadAuthority(
          * post-process-death resume must recover that base identity before re-authorizing.
          */
         val privilegeTarget = if (request.nativeAlbum != null) {
-            request.providerContentKey to request.nativeAlbum.albumId.toString()
+            val baseHash = request.canonicalBaseContentKey
+                ?: request.providerContentKey.takeIf { request.requestedQuality == AudioQuality.Standard }
+                ?: return DownloadSourceResult.Failure(
+                    DownloadSourceFailure.InvalidSource(
+                        "Lite provider-native resume omitted the canonical Standard hash.",
+                    ),
+                )
+            baseHash to request.nativeAlbum.albumId.toString()
         } else {
             val ref = request.songRef ?: return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Lite Download canonical Song identity is missing."),
@@ -179,9 +236,8 @@ internal class KugouLiteDownloadAuthority(
             }
             val identityLookup = KugouAudioIdentityLookup(
                 mixSongId = ref.nativeId,
-                expectedStandardHash = request.providerContentKey.takeIf {
-                    request.requestedQuality == AudioQuality.Standard
-                },
+                expectedStandardHash = request.canonicalBaseContentKey
+                    ?: request.providerContentKey.takeIf { request.requestedQuality == AudioQuality.Standard },
                 knownAlbumId = null,
                 expectedQualityHashes = mapOf(request.requestedQuality to request.providerContentKey),
                 strictQualityHashes = true,
@@ -221,7 +277,13 @@ internal class KugouLiteDownloadAuthority(
                 DownloadSourceFailure.InvalidSource("Lite privilege changed the exact requested rendition hash."),
             )
         }
-        return when (val admission = finishAdmission(context, request, privilege, privilegeTarget.second)) {
+        return when (val admission = finishAdmission(
+            context = context,
+            request = request,
+            privilege = privilege,
+            knownAlbumId = privilegeTarget.second,
+            canonicalBaseHash = privilegeTarget.first,
+        )) {
             is LiteDownloadAdmission.Accepted -> DownloadSourceResult.Success(admission.descriptor)
             is LiteDownloadAdmission.Rejected -> DownloadSourceResult.Failure(admission.failure)
         }
@@ -272,6 +334,7 @@ internal class KugouLiteDownloadAuthority(
         request: DownloadRequestIdentity,
         privilege: PrivilegeSelection,
         knownAlbumId: String?,
+        canonicalBaseHash: String,
     ): LiteDownloadAdmission {
         currentCoroutineContext().ensureActive()
         if (!isCurrentContext(context)) return staleAdmission()
@@ -328,11 +391,12 @@ internal class KugouLiteDownloadAuthority(
             } ?: return reject("Lite Download canonical Song identity is missing.")
             val response = executeCurrent(context, liteVipIdentityRequest(ref.nativeId)) ?: return staleAdmission()
             responseError(response)?.let { return LiteDownloadAdmission.Rejected(it.toDownloadFailure()) }
+            val normalizedBaseHash = canonicalBaseHash.trim().lowercase()
+                .takeIf(HASH::matches)
+                ?: return reject("Lite Download canonical Standard hash is invalid.")
             val lookup = KugouAudioIdentityLookup(
                 mixSongId = ref.nativeId,
-                expectedStandardHash = request.providerContentKey.takeIf {
-                    request.requestedQuality == AudioQuality.Standard
-                },
+                expectedStandardHash = normalizedBaseHash,
                 knownAlbumId = knownAlbumId,
                 expectedQualityHashes = mapOf(request.requestedQuality to request.providerContentKey),
                 strictQualityHashes = true,
@@ -390,6 +454,11 @@ internal class KugouLiteDownloadAuthority(
             ?: return reject("Lite Download source omitted the exact rendition hash.")
         if (!returnedHash.equals(request.providerContentKey, ignoreCase = true)) {
             return reject("Lite Download source returned a different rendition hash.")
+        }
+        source.standardHash?.let { returnedBaseHash ->
+            if (!returnedBaseHash.equals(canonicalBaseHash, ignoreCase = true)) {
+                return reject("Lite Download source Standard hash conflicts with canonical Song identity.")
+            }
         }
         val rawQualityMarker = neutral.qualityMarker?.trim()?.lowercase()
         val declaredQuality = downloadProviderQuality(rawQualityMarker)

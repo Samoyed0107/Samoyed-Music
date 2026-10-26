@@ -24,6 +24,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.download.data.persistence.FileVipPreparationLedger
@@ -339,12 +340,46 @@ internal fun resolveSongDownloadState(
     backendProvenance: KugouBackendProvenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
     mapManagedState: (ProductionDownloadState, String) -> SongDownloadState,
 ): SongDownloadState {
+    if (backendProvenance == KugouBackendProvenance.UnknownLegacy) {
+        return SongDownloadState.Unsupported
+    }
     val structuralRequest = downloadRequestFor(song, requestedQuality, backendProvenance)
         ?: return SongDownloadState.Unsupported
     if (!rootState.initialized) return SongDownloadState.Restoring
-    val managedId = rootState.durableState.activeAttemptsById[structuralRequest.stableId]?.managedDownloadId
-        ?: rootState.durableState.completedById[structuralRequest.stableId]?.managedDownloadId
-    val projected = rootState.projectedStateFor(structuralRequest)
+
+    val exactAttempt = rootState.durableState.activeAttemptsById[structuralRequest.stableId]
+        ?.takeIf { it.requestIdentity == structuralRequest }
+    val exactCompleted = rootState.durableState.completedById[structuralRequest.stableId]
+        ?.takeIf { it.requestIdentity == structuralRequest }
+    val selectedIdentity: DownloadRequestIdentity?
+    val managedId: String?
+    if (exactAttempt != null || exactCompleted != null) {
+        selectedIdentity = structuralRequest
+        managedId = exactAttempt?.managedDownloadId ?: exactCompleted?.managedDownloadId
+    } else {
+        val candidates = buildList {
+            rootState.durableState.activeAttemptsById.values.forEach { attempt ->
+                if (attempt.requestIdentity.sourceKey == structuralRequest.sourceKey &&
+                    attempt.requestIdentity.backendProvenance == backendProvenance
+                ) add(attempt.requestIdentity to attempt.managedDownloadId)
+            }
+            rootState.durableState.completedById.values.forEach { completed ->
+                if (completed.requestIdentity.sourceKey == structuralRequest.sourceKey &&
+                    completed.requestIdentity.backendProvenance == backendProvenance
+                ) add(completed.requestIdentity to completed.managedDownloadId)
+            }
+        }.distinctBy { it.first.stableId }
+        if (candidates.size != 1) {
+            // With no exact selection, one managed rendition may safely project its state.
+            // Multiple renditions are intentionally ambiguous: destructive controls stay hidden
+            // and Download re-enters the quality chooser/manager truth.
+            return SongDownloadState.Available
+        }
+        selectedIdentity = candidates.single().first
+        managedId = candidates.single().second
+    }
+
+    val projected = selectedIdentity?.let(rootState::projectedStateFor)
     return when {
         projected == null -> SongDownloadState.Available
         projected is ProductionDownloadState.Missing -> SongDownloadState.Available
@@ -385,6 +420,29 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
     suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality? = null): ManagedDownloadBatchResult
     suspend fun admitLiteDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult
     suspend fun admitLiteAlbumDownloads(candidates: Collection<LiteAlbumDownloadCandidate>): LiteAlbumDownloadBatchResult
+    suspend fun admitLiteAlbumDownloads(
+        candidates: Collection<LiteAlbumDownloadCandidate>,
+        quality: AudioQuality,
+    ): LiteAlbumDownloadBatchResult {
+        if (quality == AudioQuality.Standard) return admitLiteAlbumDownloads(candidates)
+        val requestedCount = candidates.distinctBy { it.identity.stableKey }.size
+        return LiteAlbumDownloadBatchResult(
+            managed = ManagedDownloadBatchResult(
+                requestedCount = requestedCount,
+                newlyAdmittedCount = 0,
+                alreadyDownloadedCount = 0,
+                alreadyManagedCount = 0,
+                notRequestableCount = requestedCount,
+                admissionFailedCount = 0,
+                notReadyCount = 0,
+            ),
+            vipRequiredCount = 0,
+            authRequiredCount = 0,
+            unavailableCount = requestedCount,
+        )
+    }
+    fun resolveProviderNativeDownloadState(sourceKey: String): SongDownloadState =
+        SongDownloadState.Unsupported
     fun reconcileDownloads() = Unit
     fun admit(song: Song): Boolean
     fun performActiveDownloadAction(managedDownloadId: String, action: ManagedDownloadActiveAction): Boolean
@@ -404,8 +462,9 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
     private val repository = AtomicFileManagedDownloadRepository(application)
     private val mediaStorePublisher = MediaStoreDownloadPublisher(application)
     private val productionAuthRuntime = ProductionAuthRuntime.production(application)
+    private val liteAuthRuntime = ProductionAuthRuntimes.production(application).lite
     private val standardPrivilegeAuthority = KugouStandardDownloadPrivilegeAuthority(productionAuthRuntime)
-    private val liteDownloadAuthority = KugouLiteDownloadAuthority(productionAuthRuntime)
+    private val liteDownloadAuthority = KugouLiteDownloadAuthority(liteAuthRuntime)
     private val sourceRepository = KugouDownloadSourceRepository(
         standardPrivilegeAuthority = standardPrivilegeAuthority,
         liteDownloadAuthority = liteDownloadAuthority,
@@ -603,6 +662,34 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         )
     }
 
+    override fun resolveProviderNativeDownloadState(sourceKey: String): SongDownloadState {
+        if (!rootState.initialized) return SongDownloadState.Restoring
+        val candidates = buildList {
+            rootState.durableState.activeAttemptsById.values.forEach { attempt ->
+                if (attempt.requestIdentity.sourceKey == sourceKey &&
+                    attempt.requestIdentity.backendProvenance ==
+                    KugouBackendProvenance.Known(KugouBackend.LITE)
+                ) {
+                    add(attempt.requestIdentity to attempt.managedDownloadId)
+                }
+            }
+            rootState.durableState.completedById.values.forEach { completed ->
+                if (completed.requestIdentity.sourceKey == sourceKey &&
+                    completed.requestIdentity.backendProvenance ==
+                    KugouBackendProvenance.Known(KugouBackend.LITE)
+                ) {
+                    add(completed.requestIdentity to completed.managedDownloadId)
+                }
+            }
+        }.distinctBy { it.first.stableId }
+        if (candidates.isEmpty()) return SongDownloadState.Available
+        if (candidates.size != 1) return SongDownloadState.Available
+        val (identity, managedId) = candidates.single()
+        val state = rootState.projectedStateFor(identity) ?: return SongDownloadState.Available
+        if (state is ProductionDownloadState.Missing) return SongDownloadState.Available
+        return state.toSongDownloadState(managedId)
+    }
+
     override fun planDownloads(songs: Collection<Song>): ManagedDownloadPlan =
         planManagedDownloads(songs, rootState)
 
@@ -721,14 +808,89 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
 
     override suspend fun admitLiteAlbumDownloads(
         candidates: Collection<LiteAlbumDownloadCandidate>,
+    ): LiteAlbumDownloadBatchResult = admitLiteAlbumDownloads(candidates, AudioQuality.Standard)
+
+    override suspend fun admitLiteAlbumDownloads(
+        candidates: Collection<LiteAlbumDownloadCandidate>,
+        quality: AudioQuality,
     ): LiteAlbumDownloadBatchResult {
-        if (!isRootReady) return LiteAlbumDownloadBatchResult(
-            ManagedDownloadBatchResult(candidates.distinctBy { it.identity.stableKey }.size, 0, 0, 0, 0, 0,
-                candidates.distinctBy { it.identity.stableKey }.size), 0, 0, 0,
-        )
-        return admitLiteAlbumStandardDownloads(candidates, liteDownloadCapabilities) { request, presentation ->
-            controller.admitNativeAndAwait(request, presentation)
+        val selected = candidates.distinctBy { it.identity.stableKey }
+        if (selected.isEmpty()) {
+            return LiteAlbumDownloadBatchResult(ManagedDownloadBatchResult(0, 0, 0, 0, 0, 0), 0, 0, 0)
         }
+        if (!isRootReady) return LiteAlbumDownloadBatchResult(
+            ManagedDownloadBatchResult(selected.size, 0, 0, 0, 0, 0, selected.size), 0, 0, 0,
+        )
+        if (!quality.isProviderRequestable) return LiteAlbumDownloadBatchResult(
+            ManagedDownloadBatchResult(selected.size, 0, 0, 0, selected.size, 0), 0, 0, selected.size,
+        )
+
+        var newlyAdmitted = 0
+        var alreadyDownloaded = 0
+        var alreadyManaged = 0
+        var notRequestable = 0
+        var admissionFailed = 0
+        var notReady = 0
+        var vipRequired = 0
+        var authRequired = 0
+        var unavailable = 0
+        for (candidate in selected) {
+            when (val admission = liteDownloadAuthority.prepareNativeAlbum(candidate, quality)) {
+                is LiteDownloadAdmission.Rejected -> {
+                    when (val failure = admission.failure) {
+                        is DownloadSourceFailure.AccessRestricted -> {
+                            when (failure.access) {
+                                DownloadAccess.VipRequired -> vipRequired += 1
+                                DownloadAccess.AuthRequired -> authRequired += 1
+                                else -> unavailable += 1
+                            }
+                            notRequestable += 1
+                        }
+                        else -> admissionFailed += 1
+                    }
+                }
+                is LiteDownloadAdmission.Accepted -> {
+                    val request = admission.descriptor.requestIdentity
+                    when (controller.admitNativeAndAwait(request, candidate.presentation)) {
+                        ManagedDownloadAdmissionOutcome.Admitted -> newlyAdmitted += 1
+                        ManagedDownloadAdmissionOutcome.AlreadyDownloaded -> {
+                            liteDownloadAuthority.discard(request)
+                            alreadyDownloaded += 1
+                        }
+                        ManagedDownloadAdmissionOutcome.AlreadyManaged -> {
+                            liteDownloadAuthority.discard(request)
+                            alreadyManaged += 1
+                        }
+                        ManagedDownloadAdmissionOutcome.NotRequestable -> {
+                            liteDownloadAuthority.discard(request)
+                            notRequestable += 1
+                        }
+                        ManagedDownloadAdmissionOutcome.NotReady -> {
+                            liteDownloadAuthority.discard(request)
+                            notReady += 1
+                        }
+                        is ManagedDownloadAdmissionOutcome.Failed -> {
+                            liteDownloadAuthority.discard(request)
+                            admissionFailed += 1
+                        }
+                    }
+                }
+            }
+        }
+        return LiteAlbumDownloadBatchResult(
+            managed = ManagedDownloadBatchResult(
+                requestedCount = selected.size,
+                newlyAdmittedCount = newlyAdmitted,
+                alreadyDownloadedCount = alreadyDownloaded,
+                alreadyManagedCount = alreadyManaged,
+                notRequestableCount = notRequestable,
+                admissionFailedCount = admissionFailed,
+                notReadyCount = notReady,
+            ),
+            vipRequiredCount = vipRequired,
+            authRequiredCount = authRequired,
+            unavailableCount = unavailable,
+        )
     }
 
     override fun performActiveDownloadAction(

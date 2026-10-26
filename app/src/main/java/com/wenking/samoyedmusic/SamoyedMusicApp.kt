@@ -291,19 +291,6 @@ internal fun resolvePlayerMoreRequest(
     onOccurrenceRejected: () -> Unit = {},
 ): PlayerMoreActionRequest? {
     val current = playerState.currentOccurrence
-    if (current?.remoteBinding?.provenance == com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
-            com.wenking.samoyedmusic.core.remote.KugouBackend.LITE)) {
-        return PlayerMoreActionRequest(
-            song = current.song, title = current.presentation.title,
-            context = SongActionContext.RemoteCatalog,
-            capabilities = SongActionCapabilities(canPlayNext = true, canShare = false),
-            information = playbackPresentationInformation(current.presentation),
-            anchor = anchor, playbackEntry = current,
-            nativeRemoteQualitySwitchAvailable = current.song == null &&
-                current.source == PlaybackQueueSource.ProviderNativeRemote &&
-                playerState.qualityInfo?.manualSwitchSupported == true,
-        )
-    }
     if (playerState.currentQueueSource == PlaybackQueueSource.ProviderNativeRemote) {
         val current = playerState.currentOccurrence ?: return null
         return providerNativePlayerMoreActionRequest(
@@ -407,8 +394,6 @@ internal fun resolvePlayerMoreDownload(
         -> return request
         else -> Unit
     }
-    if (request.playbackEntry?.remoteBinding?.provenance == com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
-            com.wenking.samoyedmusic.core.remote.KugouBackend.LITE)) return request
     return request.toSongActionRequestOrNull()?.let(resolve)?.toPlayerMoreActionRequest() ?: request
 }
 
@@ -1171,6 +1156,9 @@ fun SamoyedMusicApp(
                         onPlayerMoreRequested()
                     },
                     onSongActionRequest = { request -> activeSongActionRequest = productionSongActionRequest(request) },
+                    onProviderNativeSongInformation = { information ->
+                        activeSongInformation = information
+                    },
                     onAddToPlaylist = ::openAccountPlaylistAdd,
                     onCreatePlaylist = {
                         newPlaylistName = ""
@@ -1227,7 +1215,17 @@ fun SamoyedMusicApp(
                         onPlayNext = { enqueueSongActionNext(playerController, it) },
                         onToggleFavorite = ::toggleAccountFavorite,
                         onAddToPlaylist = ::openAccountPlaylistAdd,
-                        onDownload = downloadLibrary::admit,
+                        onDownload = { song ->
+                            if (request.playbackEntry?.remoteBinding?.provenance ==
+                                com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
+                                    com.wenking.samoyedmusic.core.remote.KugouBackend.LITE,
+                                )
+                            ) {
+                                pendingLiteDownloadSong = song
+                            } else {
+                                pendingStandardDownloadSong = song
+                            }
+                        },
                         onShare = { song ->
                             context.launchSystemShare(
                                 textSharePayload(

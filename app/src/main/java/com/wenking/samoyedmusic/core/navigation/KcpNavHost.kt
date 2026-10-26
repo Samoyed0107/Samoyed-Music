@@ -163,6 +163,7 @@ import com.wenking.samoyedmusic.feature.search.SearchScreen
 import com.wenking.samoyedmusic.feature.settings.*
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
+import com.wenking.samoyedmusic.feature.songaction.SongInformation
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
@@ -291,6 +292,7 @@ fun KcpNavHost(
     onPlayerQueue: () -> Unit,
     onPlayerMore: (SongOverflowAnchor, (MediaStoreAssetKey) -> Boolean, () -> Boolean) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    onProviderNativeSongInformation: (SongInformation) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     onCreatePlaylist: () -> Unit,
     onCollectionSearchActiveChange: (Boolean) -> Unit,
@@ -552,7 +554,7 @@ fun KcpNavHost(
                 context = SongActionContext.Recent,
                 anchor = anchor,
                 sourceRemoval = removal,
-            )
+            ).copy(playbackEntry = resolveRecentPlaybackEntry(recent))
         }
         request?.let { onSongActionRequest(downloadLibrary.resolve(it)) }
     }
@@ -1678,7 +1680,23 @@ fun KcpNavHost(
             when (val source = resolveAlbumDetailRouteSource(albumId)) {
                 is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
                     albumId = source.albumId,
-                    onDownloadsAdmitted = downloadLibrary::admitLiteAlbumDownloads,
+                    onDownloadsAdmitted = { candidates -> downloadLibrary.admitLiteAlbumDownloads(candidates) },
+                    downloadCapabilities = downloadLibrary.liteDownloadCapabilities,
+                    onDownloadsAdmittedAtQuality = { candidates, quality ->
+                        downloadLibrary.admitLiteAlbumDownloads(candidates, quality)
+                    },
+                    resolveProviderNativeDownloadState = downloadLibrary::resolveProviderNativeDownloadState,
+                    onQueueNextEntry = { entry -> onPlayerQueueNextEntries(listOf(entry)) },
+                    onShareEntry = { entry ->
+                        context.launchSystemShare(
+                            textSharePayload(
+                                title = entry.presentation.title,
+                                creator = entry.presentation.artist,
+                                chooserTitle = "分享歌曲",
+                            ),
+                        )
+                    },
+                    onShowInformation = onProviderNativeSongInformation,
                     activeDownloads = downloadLibrary.activeDownloads,
                     completedDownloads = downloadLibrary.downloadedTracks,
                     onActiveDownloadAction = downloadLibrary::performActiveDownloadAction,

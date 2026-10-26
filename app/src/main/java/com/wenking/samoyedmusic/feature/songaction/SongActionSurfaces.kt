@@ -63,6 +63,24 @@ fun PlayerMoreActionSurface(
     )
 }
 
+@Composable
+fun ProviderNativeSongOverflowSurface(
+    request: ProviderNativeSongActionRequest,
+    handlers: ProviderNativeSongActionHandlers,
+    onDismiss: () -> Unit,
+) {
+    SongOverflowSurface(
+        title = request.title,
+        anchor = request.anchor,
+        actions = providerNativeSongActionsFor(request),
+        onAction = { action ->
+            onDismiss()
+            dispatchProviderNativeSongAction(action, request, handlers)
+        },
+        onDismiss = onDismiss,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongOverflowSurface(

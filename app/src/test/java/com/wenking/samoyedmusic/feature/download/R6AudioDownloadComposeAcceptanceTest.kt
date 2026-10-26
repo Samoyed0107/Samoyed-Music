@@ -215,8 +215,12 @@ class R6AudioDownloadComposeAcceptanceTest {
         compose.setContent { KugouConceptTheme { LiteAlbumDetailDestination(id, {}, emptyPlaybackControllerState(), { _, _ -> }, {},
             onDownloadsAdmitted = { candidates -> admitted = candidates.toList(); LiteAlbumDownloadBatchResult(
                 ManagedDownloadBatchResult(candidates.size, candidates.size, 0, 0, 0, 0), 0, 0, 0) }, stateOwner = owner) } }
-        if (row) compose.onAllNodes(hasContentDescription("的更多操作", substring = true)).onFirst().performClick()
-        else compose.onNodeWithText("下载").performClick()
+        if (row) {
+            compose.onAllNodes(hasContentDescription("的更多操作", substring = true)).onFirst().performClick()
+            compose.onAllNodesWithText("下载").onLast().performClick()
+        } else {
+            compose.onNodeWithText("下载").performClick()
+        }
         compose.onNodeWithText("选择下载音质").assertExists()
         compose.onNodeWithText("标准音质").assertIsEnabled()
         listOf("HQ 高品音质", "SQ 无损音质", "Hi-Res 音质").forEach { label ->

@@ -224,6 +224,19 @@ data class PlayerMoreActionRequest(
     val nativeRemoteQualitySwitchAvailable: Boolean = false,
 )
 
+/**
+ * Shared action contract for qualified provider-native rows which intentionally do not fabricate
+ * a canonical Song/MixSongID. PlaybackQueueEntry is the authoritative identity/provenance carrier.
+ */
+data class ProviderNativeSongActionRequest(
+    val title: String,
+    val context: SongActionContext,
+    val capabilities: SongActionCapabilities,
+    val information: SongInformation,
+    val playbackEntry: PlaybackQueueEntry,
+    val anchor: SongOverflowAnchor? = null,
+)
+
 fun SongActionRequest.toPlayerMoreActionRequest(): PlayerMoreActionRequest = PlayerMoreActionRequest(
     song = song,
     title = song.title,
@@ -360,6 +373,48 @@ fun songActionsFor(
 
 fun playerMoreActionsFor(request: SongActionRequest): List<SongAction> =
     playerMoreActionsFor(request.toPlayerMoreActionRequest())
+
+fun providerNativeSongActionsFor(request: ProviderNativeSongActionRequest): List<SongAction> = buildList {
+    if (request.capabilities.canPlayNext) {
+        add(SongAction(SongActionId.PlayNext, "下一首播放", group = SongActionGroup.Playback))
+    }
+    when (request.capabilities.downloadState) {
+        SongDownloadState.Available ->
+            add(SongAction(SongActionId.Download, "下载", group = SongActionGroup.PersonalLibrary))
+        is SongDownloadState.Transferring ->
+            add(SongAction(SongActionId.PauseDownload, "暂停下载", group = SongActionGroup.PersonalLibrary))
+        is SongDownloadState.Paused ->
+            add(SongAction(SongActionId.ResumeDownload, "继续下载", group = SongActionGroup.PersonalLibrary))
+        is SongDownloadState.FailedTransfer,
+        is SongDownloadState.FailedPublication,
+        -> add(SongAction(SongActionId.RetryDownload, "重试下载", group = SongActionGroup.PersonalLibrary))
+        is SongDownloadState.CompletedManaged,
+        is SongDownloadState.Unverified,
+        is SongDownloadState.DeleteFailed,
+        -> add(
+            SongAction(
+                SongActionId.DeleteDownload,
+                "删除下载",
+                destructive = true,
+                group = SongActionGroup.PersonalLibrary,
+            ),
+        )
+        SongDownloadState.Starting,
+        SongDownloadState.Restoring,
+        is SongDownloadState.Resuming,
+        SongDownloadState.Publishing,
+        SongDownloadState.Deleting,
+        is SongDownloadState.Missing,
+        SongDownloadState.Unsupported,
+        -> Unit
+    }
+    if (request.capabilities.canShare) {
+        add(SongAction(SongActionId.Share, "分享", group = SongActionGroup.ExternalInformation))
+    }
+    if (request.capabilities.canShowInformation) {
+        add(SongAction(SongActionId.SongInfo, "歌曲信息", group = SongActionGroup.ExternalInformation))
+    }
+}
 
 fun playerMoreActionsFor(request: PlayerMoreActionRequest): List<SongAction> = buildList {
     when (request.capabilities.downloadState) {
@@ -584,6 +639,14 @@ data class SongActionHandlers(
     val onActionUnavailable: () -> Unit = {},
 )
 
+data class ProviderNativeSongActionHandlers(
+    val onPlayNext: (PlaybackQueueEntry) -> Unit,
+    val onDownload: (PlaybackQueueEntry) -> Unit,
+    val onShare: (PlaybackQueueEntry) -> Unit,
+    val onShowInformation: (SongInformation) -> Unit,
+    val onConfirmationRequired: (SongAction, () -> Unit) -> Unit,
+)
+
 fun songActionConfirmationMessage(action: SongAction, songTitle: String): String = when (action.id) {
     SongActionId.Download -> "确认下载“$songTitle”吗？"
     SongActionId.PauseDownload -> "暂停下载“$songTitle”吗？"
@@ -676,5 +739,46 @@ fun dispatchSongAction(
     }
     request.toSongActionRequestOrNull()?.let { canonicalRequest ->
         dispatchSongAction(action, canonicalRequest, handlers)
+    }
+}
+
+fun dispatchProviderNativeSongAction(
+    action: SongAction,
+    request: ProviderNativeSongActionRequest,
+    handlers: ProviderNativeSongActionHandlers,
+) {
+    if (!action.enabled) return
+    when (action.id) {
+        SongActionId.PlayNext -> handlers.onPlayNext(request.playbackEntry)
+        SongActionId.Download -> handlers.onDownload(request.playbackEntry)
+        SongActionId.PauseDownload ->
+            (request.capabilities.downloadState as? SongDownloadState.Transferring)?.onPause?.invoke()
+        SongActionId.ResumeDownload ->
+            (request.capabilities.downloadState as? SongDownloadState.Paused)?.onResume?.invoke()
+        SongActionId.RetryDownload -> when (val state = request.capabilities.downloadState) {
+            is SongDownloadState.FailedTransfer -> state.onRetry()
+            is SongDownloadState.FailedPublication -> state.onRetry()
+            else -> Unit
+        }
+        SongActionId.DeleteDownload -> {
+            val onDelete = when (val state = request.capabilities.downloadState) {
+                is SongDownloadState.CompletedManaged -> state.onDeleteConfirmed
+                is SongDownloadState.Unverified -> state.onDeleteConfirmed
+                is SongDownloadState.Missing -> state.onDeleteConfirmed
+                is SongDownloadState.DeleteFailed -> state.onDeleteConfirmed
+                else -> null
+            }
+            if (onDelete != null) handlers.onConfirmationRequired(action, onDelete)
+        }
+        SongActionId.Share -> handlers.onShare(request.playbackEntry)
+        SongActionId.SongInfo -> handlers.onShowInformation(request.information)
+        SongActionId.Favorite,
+        SongActionId.AddToPlaylist,
+        SongActionId.DownloadToLocal,
+        SongActionId.Quality,
+        SongActionId.RemoveFromPlaylist,
+        SongActionId.RemoveRecent,
+        SongActionId.RemoveLocal,
+        -> Unit
     }
 }

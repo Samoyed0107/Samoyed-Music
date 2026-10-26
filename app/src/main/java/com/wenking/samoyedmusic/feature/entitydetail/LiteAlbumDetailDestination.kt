@@ -35,16 +35,31 @@ import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumDetail
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumId
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumSongMember
+import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate
 import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadBatchResult
+import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.ActiveManagedDownload
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadActiveAction
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadActivePhase
 import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
 import com.wenking.samoyedmusic.feature.localmusic.asPlaybackQueueEntry
+import com.wenking.samoyedmusic.feature.songaction.*
 import kotlinx.coroutines.launch
+
+private data class PendingLiteAlbumProviderNativeAction(
+    val request: ProviderNativeSongActionRequest,
+    val candidate: LiteAlbumDownloadCandidate?,
+)
+
+private data class PendingLiteAlbumActionConfirmation(
+    val action: SongAction,
+    val songTitle: String,
+    val onConfirmed: () -> Unit,
+)
 
 @Composable
 internal fun LiteAlbumDetailDestination(
@@ -54,6 +69,13 @@ internal fun LiteAlbumDetailDestination(
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onDownloadsAdmitted: suspend (Collection<LiteAlbumDownloadCandidate>) -> LiteAlbumDownloadBatchResult,
+    downloadCapabilities: DownloadQualityCapabilityRepository = KugouDownloadQualityCapabilityRepository(),
+    onDownloadsAdmittedAtQuality:
+        (suspend (Collection<LiteAlbumDownloadCandidate>, AudioQuality) -> LiteAlbumDownloadBatchResult)? = null,
+    resolveProviderNativeDownloadState: (String) -> SongDownloadState = { SongDownloadState.Unsupported },
+    onQueueNextEntry: (PlaybackQueueEntry) -> Unit = {},
+    onShareEntry: (PlaybackQueueEntry) -> Unit = {},
+    onShowInformation: (SongInformation) -> Unit = {},
     activeDownloads: List<ActiveManagedDownload> = emptyList(),
     completedDownloads: List<DownloadedKugouTrack> = emptyList(),
     onActiveDownloadAction: (String, ManagedDownloadActiveAction) -> Boolean = { _, _ -> false },
@@ -80,6 +102,12 @@ internal fun LiteAlbumDetailDestination(
             onPlayQueueEntries = onPlayQueueEntries,
             onPlayPause = onPlayPause,
             onDownloadsAdmitted = onDownloadsAdmitted,
+            downloadCapabilities = downloadCapabilities,
+            onDownloadsAdmittedAtQuality = onDownloadsAdmittedAtQuality,
+            resolveProviderNativeDownloadState = resolveProviderNativeDownloadState,
+            onQueueNextEntry = onQueueNextEntry,
+            onShareEntry = onShareEntry,
+            onShowInformation = onShowInformation,
             activeDownloads = activeDownloads,
             completedDownloads = completedDownloads,
             onActiveDownloadAction = onActiveDownloadAction,
@@ -95,6 +123,12 @@ internal fun LiteAlbumDetailDestination(
             onPlayQueueEntries = onPlayQueueEntries,
             onPlayPause = onPlayPause,
             onDownloadsAdmitted = onDownloadsAdmitted,
+            downloadCapabilities = downloadCapabilities,
+            onDownloadsAdmittedAtQuality = onDownloadsAdmittedAtQuality,
+            resolveProviderNativeDownloadState = resolveProviderNativeDownloadState,
+            onQueueNextEntry = onQueueNextEntry,
+            onShareEntry = onShareEntry,
+            onShowInformation = onShowInformation,
             activeDownloads = activeDownloads,
             completedDownloads = completedDownloads,
             onActiveDownloadAction = onActiveDownloadAction,
@@ -129,6 +163,13 @@ private fun LiteAlbumReadOnlyPresentation(
     onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onDownloadsAdmitted: suspend (Collection<LiteAlbumDownloadCandidate>) -> LiteAlbumDownloadBatchResult,
+    downloadCapabilities: DownloadQualityCapabilityRepository,
+    onDownloadsAdmittedAtQuality:
+        (suspend (Collection<LiteAlbumDownloadCandidate>, AudioQuality) -> LiteAlbumDownloadBatchResult)?,
+    resolveProviderNativeDownloadState: (String) -> SongDownloadState,
+    onQueueNextEntry: (PlaybackQueueEntry) -> Unit,
+    onShareEntry: (PlaybackQueueEntry) -> Unit,
+    onShowInformation: (SongInformation) -> Unit,
     activeDownloads: List<ActiveManagedDownload>,
     completedDownloads: List<DownloadedKugouTrack>,
     onActiveDownloadAction: (String, ManagedDownloadActiveAction) -> Boolean,
@@ -159,16 +200,67 @@ private fun LiteAlbumReadOnlyPresentation(
     var downloadSelection by remember(detail.albumId) { mutableStateOf<List<LiteAlbumDownloadCandidate>?>(null) }
     val scope = rememberCoroutineScope()
     downloadSelection?.let { selected ->
-        LiteAlbumDownloadConfirmation(selected, onConfirm = { confirmed ->
+        LiteAlbumDownloadConfirmation(
+            candidates = selected,
+            repository = downloadCapabilities,
+            onConfirm = { confirmed, quality ->
             downloadSelection = null
             scope.launch {
-                val result = onDownloadsAdmitted(confirmed)
+                val result = when {
+                    onDownloadsAdmittedAtQuality != null ->
+                        onDownloadsAdmittedAtQuality(confirmed, quality)
+                    quality == AudioQuality.Standard -> onDownloadsAdmitted(confirmed)
+                    else -> {
+                        notice = "当前入口无法确认该 Lite 音质下载"
+                        return@launch
+                    }
+                }
                 notice = "已加入下载 ${result.managed.newlyAdmittedCount} 首；已有 ${result.managed.alreadyDownloadedCount + result.managed.alreadyManagedCount} 首" +
                     "；需 VIP ${result.vipRequiredCount} 首；需登录 ${result.authRequiredCount} 首" +
                     "；不可用 ${result.unavailableCount} 首；失败 ${result.managed.admissionFailedCount} 首" +
                     "；未就绪 ${result.managed.notReadyCount} 首"
             }
-        }, onDismiss = { downloadSelection = null })
+            },
+            onDismiss = { downloadSelection = null },
+        )
+    }
+    var activeProviderNativeAction by remember(detail.albumId) {
+        mutableStateOf<PendingLiteAlbumProviderNativeAction?>(null)
+    }
+    var pendingActionConfirmation by remember(detail.albumId) {
+        mutableStateOf<PendingLiteAlbumActionConfirmation?>(null)
+    }
+    activeProviderNativeAction?.let { pending ->
+        ProviderNativeSongOverflowSurface(
+            request = pending.request,
+            handlers = ProviderNativeSongActionHandlers(
+                onPlayNext = onQueueNextEntry,
+                onDownload = {
+                    pending.candidate?.let { candidate -> downloadSelection = listOf(candidate) }
+                },
+                onShare = onShareEntry,
+                onShowInformation = onShowInformation,
+                onConfirmationRequired = { action, onConfirmed ->
+                    pendingActionConfirmation = PendingLiteAlbumActionConfirmation(
+                        action = action,
+                        songTitle = pending.request.title,
+                        onConfirmed = onConfirmed,
+                    )
+                },
+            ),
+            onDismiss = { activeProviderNativeAction = null },
+        )
+    }
+    pendingActionConfirmation?.let { pending ->
+        SongActionConfirmationSurface(
+            action = pending.action,
+            songTitle = pending.songTitle,
+            onConfirm = {
+                pendingActionConfirmation = null
+                pending.onConfirmed()
+            },
+            onDismiss = { pendingActionConfirmation = null },
+        )
     }
     val title = detail.name?.takeIf(String::isNotBlank) ?: "专辑"
     val artist = buildList {
@@ -214,6 +306,16 @@ private fun LiteAlbumReadOnlyPresentation(
                         val completed = nativeKey?.let(completedBySource::get)
                         val localEntry = completed?.takeIf(DownloadedKugouTrack::isPlayable)?.asPlaybackQueueEntry()
                         val rowSourceContext = localEntry?.sourceContext ?: queue.getOrNull(index)?.sourceContext
+                        val providerEntry = queue.getOrNull(index)
+                        val resolvedDownloadState = candidate?.let {
+                            resolveProviderNativeDownloadState(it.identity.stableKey)
+                        }
+                        val providerDownloadState = when {
+                            resolvedDownloadState != null && resolvedDownloadState !is SongDownloadState.Unsupported ->
+                                resolvedDownloadState
+                            candidate != null && active == null && completed == null -> SongDownloadState.Available
+                            else -> SongDownloadState.Unsupported
+                        }
                         com.wenking.samoyedmusic.feature.library.components.LibrarySongRow(
                             rowNumber = index + 1,
                             title = member.title,
@@ -223,10 +325,38 @@ private fun LiteAlbumReadOnlyPresentation(
                                 if (localEntry != null) onPlayQueueEntries(listOf(localEntry), 0)
                                 else playAt(index)
                             },
-                            onOverflow = candidate?.takeIf {
-                                active == null && completed == null
-                            }?.let { availableCandidate ->
-                                { _ -> downloadSelection = listOf(availableCandidate) }
+                            onOverflow = providerEntry?.let { entry ->
+                                { anchor ->
+                                    val fields = buildList {
+                                        add(SongInformationField(SongInformationFieldId.Title, "歌曲", member.title))
+                                        member.artist?.takeIf(String::isNotBlank)?.let {
+                                            add(SongInformationField(SongInformationFieldId.Artist, "歌手", it))
+                                        }
+                                        detail.name?.takeIf(String::isNotBlank)?.let {
+                                            add(SongInformationField(SongInformationFieldId.Album, "专辑", it))
+                                        }
+                                        member.durationMs?.let {
+                                            add(SongInformationField(SongInformationFieldId.Duration, "时长", formatSongDuration(it)))
+                                        }
+                                    }
+                                    activeProviderNativeAction = PendingLiteAlbumProviderNativeAction(
+                                        request = ProviderNativeSongActionRequest(
+                                            title = member.title,
+                                            context = SongActionContext.RemoteAlbum,
+                                            capabilities = SongActionCapabilities(
+                                                canPlayNext = true,
+                                                canDownload = candidate != null,
+                                                downloadState = providerDownloadState,
+                                                canShare = true,
+                                                canShowInformation = true,
+                                            ),
+                                            information = SongInformation(SongMediaOrigin.Remote, fields),
+                                            playbackEntry = entry,
+                                            anchor = anchor,
+                                        ),
+                                        candidate = candidate,
+                                    )
+                                }
                             },
                             playbackEnabled = localEntry != null || index in queue.indices,
                             dimTitleWhenPlaybackUnavailable = false,

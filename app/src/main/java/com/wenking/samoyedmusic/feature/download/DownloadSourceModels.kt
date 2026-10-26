@@ -49,8 +49,14 @@ class DownloadRequestIdentity(
     val nativeAlbum: ProviderNativeAlbumDownloadIdentity? = null,
     val backendProvenance: KugouBackendProvenance =
         nativeAlbum?.provenance ?: KugouBackendProvenance.Known(KugouBackend.STANDARD),
+    canonicalBaseContentKey: String? = null,
 ) {
     val providerContentKey: String = providerContentKey.trim().lowercase()
+    val canonicalBaseContentKey: String? =
+        canonicalBaseContentKey?.trim()?.lowercase()
+            ?: providerContentKey.trim().lowercase().takeIf {
+                nativeAlbum != null && requestedQuality == AudioQuality.Standard
+            }
 
     init {
         require((songRef != null) xor (nativeAlbum != null)) {
@@ -60,8 +66,15 @@ class DownloadRequestIdentity(
         require(nativeAlbum == null || backendProvenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
             "Provider-native Album downloads require Known(LITE) authority."
         }
-        require(nativeAlbum == null || (requestedQuality == AudioQuality.Standard &&
-            this.providerContentKey.matches(Regex("[0-9a-f]{32}"))))
+        require(nativeAlbum == null || this.providerContentKey.matches(Regex("[0-9a-f]{32}")))
+        require(this.canonicalBaseContentKey == null ||
+            this.canonicalBaseContentKey.matches(Regex("[0-9a-f]{32}"))) {
+            "Canonical base content key must be a 32-hex provider hash when present."
+        }
+        require(nativeAlbum == null || requestedQuality == AudioQuality.Standard ||
+            this.canonicalBaseContentKey != null) {
+            "Provider-native high-tier Download requires a canonical Standard/base hash anchor."
+        }
         require(requestedQuality.isProviderRequestable) {
             "A Download request requires a provider-requestable quality."
         }
@@ -99,18 +112,20 @@ class DownloadRequestIdentity(
             nativeAlbum == other.nativeAlbum &&
             backendProvenance == other.backendProvenance &&
             requestedQuality == other.requestedQuality &&
-            providerContentKey == other.providerContentKey
+            providerContentKey == other.providerContentKey &&
+            canonicalBaseContentKey == other.canonicalBaseContentKey
 
     override fun hashCode(): Int {
         var result = songRef?.hashCode() ?: requireNotNull(nativeAlbum).hashCode()
         result = 31 * result + backendProvenance.hashCode()
         result = 31 * result + requestedQuality.hashCode()
         result = 31 * result + providerContentKey.hashCode()
+        result = 31 * result + (canonicalBaseContentKey?.hashCode() ?: 0)
         return result
     }
 
     override fun toString(): String =
-        "DownloadRequestIdentity(songRef=$songRef, nativeAlbum=$nativeAlbum, backendProvenance=$backendProvenance, requestedQuality=$requestedQuality, providerContentKey=$providerContentKey)"
+        "DownloadRequestIdentity(songRef=$songRef, nativeAlbum=$nativeAlbum, backendProvenance=$backendProvenance, requestedQuality=$requestedQuality, providerContentKey=$providerContentKey, canonicalBaseContentKey=$canonicalBaseContentKey)"
 
     private fun backendStableKey(): String = when (val provenance = backendProvenance) {
         KugouBackendProvenance.UnknownLegacy -> "LEGACY"

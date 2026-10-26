@@ -12,7 +12,9 @@ class LiteAlbumDownloadProductionContractTest {
     }
 
     @Test fun albumDefaultRouteConnectsToSharedNativeDownloadAdmission() {
-        assertTrue(source("core/navigation/KcpNavHost.kt").contains("downloadLibrary::admitLiteAlbumDownloads"))
+        val nav = source("core/navigation/KcpNavHost.kt")
+        assertTrue(nav.contains("downloadLibrary.admitLiteAlbumDownloads(candidates)"))
+        assertTrue(nav.contains("downloadLibrary.admitLiteAlbumDownloads(candidates, quality)"))
         assertTrue(source("feature/entitydetail/LiteAlbumDetailDestination.kt").contains("onDownloadsAdmitted"))
         assertTrue(source("feature/download/ProductionDownloadRootViewModel.kt").contains("controller.admitNativeAndAwait"))
     }

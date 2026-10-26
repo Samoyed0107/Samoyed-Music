@@ -1,6 +1,9 @@
 package com.wenking.samoyedmusic.feature.download
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 
 /** Album hash is a candidate until download privilege explicitly advertises the same Standard hash. */
 data class LiteAlbumDownloadCandidate(
@@ -9,6 +12,30 @@ data class LiteAlbumDownloadCandidate(
     val presentation: ManagedDownloadPresentationMetadata,
 ) {
     init { require(candidateHash.trim().matches(Regex("[0-9a-fA-F]{32}"))) }
+}
+
+/**
+ * Typed provider-native Download handoff shared by native Album and Public Rank. No canonical
+ * Song/MixSongID is fabricated; all IDs/hash come from the qualified queue occurrence.
+ */
+fun providerNativeDownloadCandidate(entry: PlaybackQueueEntry): LiteAlbumDownloadCandidate? {
+    if (entry.source != PlaybackQueueSource.ProviderNativeRemote || entry.song != null) return null
+    val context = entry.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return null
+    val albumAudioId = context.providerAlbumAudioId.toLongOrNull()?.takeIf { it > 0L } ?: return null
+    val audioId = context.providerAudioId?.toLongOrNull()?.takeIf { it > 0L } ?: return null
+    val albumId = context.providerAlbumId?.toLongOrNull()?.takeIf { it > 0L } ?: return null
+    val baseHash = context.providerHash.trim().takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) } ?: return null
+    return LiteAlbumDownloadCandidate(
+        identity = ProviderNativeAlbumDownloadIdentity(albumId, albumAudioId, audioId),
+        candidateHash = baseHash,
+        presentation = ManagedDownloadPresentationMetadata(
+            title = entry.presentation.title,
+            artist = entry.presentation.artist,
+            album = entry.presentation.album,
+            artworkUrl = null,
+            durationMs = entry.presentation.durationMs,
+        ),
+    )
 }
 
 sealed interface LiteAlbumDownloadCheck {

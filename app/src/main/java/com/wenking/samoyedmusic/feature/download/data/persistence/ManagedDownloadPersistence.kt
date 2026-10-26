@@ -312,6 +312,7 @@ private data class RequestDisk(
     val nativeId: String? = null,
     val requestedQuality: String? = null,
     val providerContentKey: String? = null,
+    val canonicalBaseContentKey: String? = null,
 )
 
 private data class PresentationDisk(
@@ -381,6 +382,7 @@ private fun requestToDisk(request: DownloadRequestIdentity) = RequestDisk(
     nativeId = request.songRef?.nativeId,
     requestedQuality = request.requestedQuality.name,
     providerContentKey = request.providerContentKey,
+    canonicalBaseContentKey = request.canonicalBaseContentKey,
 )
 
 private fun requestFromDisk(disk: RequestDisk): DownloadRequestIdentity {
@@ -396,6 +398,7 @@ private fun requestFromDisk(disk: RequestDisk): DownloadRequestIdentity {
                 requireField(disk.audioId, "request.audioId"),
             ),
             backendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE),
+            canonicalBaseContentKey = disk.canonicalBaseContentKey,
         )
     }
     require(disk.identityKind == null || disk.identityKind == "CanonicalSong")
@@ -416,6 +419,7 @@ private fun requestFromDisk(disk: RequestDisk): DownloadRequestIdentity {
         requestedQuality = enumValue<AudioQuality>(requireField(disk.requestedQuality, "request.requestedQuality"), "request.requestedQuality"),
         providerContentKey = requireField(disk.providerContentKey, "request.providerContentKey"),
         backendProvenance = backendProvenance,
+        canonicalBaseContentKey = disk.canonicalBaseContentKey,
     )
 }
 
