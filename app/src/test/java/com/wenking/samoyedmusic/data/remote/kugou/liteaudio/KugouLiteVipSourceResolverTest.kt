@@ -12,6 +12,76 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteVipSourceResolverTest {
+    @Test fun freeHqAndSqDoNotNeedVipEntitlement() = runBlocking {
+        val cases = listOf(
+            Triple(AudioQuality.HighQuality, "320", HQ),
+            Triple(AudioQuality.SuperQuality, "flac", SQ),
+        )
+        for ((quality, wireQuality, hash) in cases) {
+            val calls = mutableListOf<AuthenticatedRequestPurpose>()
+            val body = """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"$wireQuality","hash":"$hash","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222}]}]}"""
+            val session = SessionFixture { wire ->
+                calls += wire.purpose
+                when (wire.purpose) {
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, body)
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(
+                        200, source(hash, if (quality == AudioQuality.HighQuality) "mp3" else "flac"),
+                    )
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(599, "Network")
+                    else -> error("Unexpected dispatch")
+                }
+            }
+            val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(quality)),
+            )
+            assertTrue("$quality: $result", result is LiteVipSourceResult.Success)
+            assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE), calls)
+        }
+    }
+    @Test fun auditProviderFreeHiResMustNotBeBlockedByEntitlementTransportFailure() = runBlocking {
+        val purposes = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { wire ->
+            purposes += wire.purpose
+            when (wire.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(599, "Network")
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilege(HI, false, null))
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source(HI, "flac"))
+                else -> error("Unexpected request")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
+        assertTrue(result is LiteVipSourceResult.Success)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE), purposes)
+    }
+
+    @Test fun vipRequiredStillRequiresEntitlementAndNetworkRemainsTerminal() = runBlocking {
+        val purposes = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { wire ->
+            purposes += wire.purpose
+            when (wire.purpose) {
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilege(HI, true, "auth"))
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(599, "Network")
+                else -> error("No source after failed entitlement")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.Network), result)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE), purposes)
+    }
+
+    @Test fun privilegeNetworkNeverAssumesFreeOrVip() = runBlocking {
+        val purposes = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { wire ->
+            purposes += wire.purpose
+            AuthenticatedResponse(599, "Network")
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.Network), result)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE), purposes)
+    }
     @Test fun denialWithPresentUnsafeUriOrMalformedExtNeverAdvancesTier() = runBlocking {
         val unsafeUrls = listOf(
             "https://evil.example/a.flac",
@@ -84,7 +154,7 @@ class KugouLiteVipSourceResolverTest {
         assertEquals(HI, result.source.effectiveRenditionHash)
         assertEquals(AudioQuality.HiRes, result.source.resolvedQuality)
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             calls.map { it.purpose },
         )
         val guard = requireNotNull(result.source.playable.guard)
@@ -516,7 +586,7 @@ class KugouLiteVipSourceResolverTest {
         val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
             .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
         assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.MissingContentAuthorization), result)
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE), calls)
     }
 
     @Test fun canonicalMixSongHydratesAlbumAudioIdWithoutInventingIt() = runBlocking {
@@ -541,7 +611,7 @@ class KugouLiteVipSourceResolverTest {
             .resolve(LiteVipSourceRequest(canonicalRequest()))
         assertTrue(result is LiteVipSourceResult.Success)
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             calls.map { it.purpose },
         )
     }
@@ -678,9 +748,9 @@ class KugouLiteVipSourceResolverTest {
         lateinit var session: SessionFixture
         session = SessionFixture { request ->
             when (request.purpose) {
-                LITE_VIP_ENTITLEMENT_PURPOSE -> {
+                LITE_VIP_PRIVILEGE_PURPOSE -> {
                     session.current = false
-                    AuthenticatedResponse(200, entitlement(true))
+                    AuthenticatedResponse(200, privilege(HI, true, "auth"))
                 }
                 else -> error("No later dispatch after stale authority")
             }
@@ -808,17 +878,17 @@ class KugouLiteVipSourceResolverTest {
         assertNotEquals(wrongNamespace.second, notCurrent.second)
 
         assertTrue(http503.second.any {
-            it.contains("stage=VIP_ENTITLEMENT_RESULT category=HTTP_ERROR http_status=503")
+            it.contains("stage=VIP_PRIVILEGE_RESULT category=HTTP_ERROR http_status=503")
         })
         assertTrue(timeout599.second.any {
-            it.contains("stage=VIP_ENTITLEMENT_RESULT category=TIMEOUT http_status=599")
+            it.contains("stage=VIP_PRIVILEGE_RESULT category=TIMEOUT http_status=599")
         })
         assertTrue(network599.second.any {
-            it.contains("stage=VIP_ENTITLEMENT_RESULT category=NETWORK http_status=599")
+            it.contains("stage=VIP_PRIVILEGE_RESULT category=NETWORK http_status=599")
         })
         assertNotEquals(timeout599.second, network599.second)
         assertTrue(malformed.second.any {
-            it.contains("stage=VIP_ENTITLEMENT_RESULT category=PARSE_ERROR http_status=200")
+            it.contains("stage=VIP_PRIVILEGE_RESULT category=PARSE_ERROR http_status=200")
         })
         assertNotEquals(http503.second, malformed.second)
 
@@ -918,7 +988,7 @@ class KugouLiteVipSourceResolverTest {
             .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
         assertTrue(result is LiteVipSourceResult.Success)
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             calls,
         )
     }
@@ -959,16 +1029,14 @@ class KugouLiteVipSourceResolverTest {
         val (providerNative, nativeCalls) = resolve(providerNativeRequest(AudioQuality.HiRes), false)
         assertTrue(providerNative is LiteVipSourceResult.Success)
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             nativeCalls,
         )
 
         val (canonical, canonicalCalls) = resolve(canonicalRequest(), true)
         assertTrue(canonical is LiteVipSourceResult.Success)
         assertEquals(
-            listOf(
-                LITE_VIP_ENTITLEMENT_PURPOSE,
-                LITE_VIP_PRIVILEGE_PURPOSE,
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE,
                 LITE_VIP_IDENTITY_PURPOSE,
                 LITE_VIP_CHARGED_SOURCE_PURPOSE,
             ),
@@ -994,7 +1062,7 @@ class KugouLiteVipSourceResolverTest {
             KugouLiteVipSourceResolver(session.runtime, { 1L })
                 .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
         )
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE), calls)
     }
 
     @Test fun stringBusinessErrorCannotBeErasedIntoSourceSuccess() = runBlocking {
@@ -1034,7 +1102,7 @@ class KugouLiteVipSourceResolverTest {
             KugouLiteVipSourceResolver(session.runtime, { 1L })
                 .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
         )
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE), calls)
     }
 
     @Test fun impossibleCalendarEntitlementCannotAuthorizeChargedSource() = runBlocking {
@@ -1060,7 +1128,7 @@ class KugouLiteVipSourceResolverTest {
                     ),
                 ),
         )
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE), calls)
     }
 
     @Test fun canonicalHydrationUsesSelectedExactRowInsteadOfFirstSameTierRow() = runBlocking {
@@ -1090,7 +1158,7 @@ class KugouLiteVipSourceResolverTest {
                 .resolve(LiteVipSourceRequest(canonicalRequest())) is LiteVipSourceResult.Success,
         )
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             successCalls,
         )
 
@@ -1113,7 +1181,7 @@ class KugouLiteVipSourceResolverTest {
                 .resolve(LiteVipSourceRequest(canonicalRequest())),
         )
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_IDENTITY_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_IDENTITY_PURPOSE),
             conflictCalls,
         )
     }
@@ -1357,9 +1425,7 @@ class KugouLiteVipSourceResolverTest {
                 .resolve(LiteVipSourceRequest(canonicalRequest())) is LiteVipSourceResult.Success,
         )
         assertEquals(
-            listOf(
-                LITE_VIP_ENTITLEMENT_PURPOSE,
-                LITE_VIP_PRIVILEGE_PURPOSE,
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE,
                 LITE_VIP_IDENTITY_PURPOSE,
                 LITE_VIP_CHARGED_SOURCE_PURPOSE,
             ),

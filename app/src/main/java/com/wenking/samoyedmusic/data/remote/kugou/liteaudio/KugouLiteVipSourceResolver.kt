@@ -231,61 +231,9 @@ internal class KugouLiteVipSourceResolver(
         }
         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_NAMESPACE_CURRENTNESS, "CURRENT")
 
-        val entitlementResponse = executeCurrent(context, liteVipEntitlementRequest())
-            ?: run {
-                trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT, "STALE_RESPONSE")
-                return failure(LiteVipSourceFailure.StaleSession)
-            }
-        responseFailure(entitlementResponse)?.let { sourceFailure ->
-            trace(
-                LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                diagnosticTransportCategory(sourceFailure),
-                entitlementResponse.statusCode,
-            )
-            return failure(sourceFailure)
-        }
-        val entitlement = when (
-            val parsed = entitlementParser.parse(
-                entitlementResponse.body,
-                context.accountIdentity,
-                context.sessionGeneration,
-            )
-        ) {
-            is LiteVipEntitlementParseResult.Success -> parsed.entitlement
-            is LiteVipEntitlementParseResult.ProviderFailure -> {
-                trace(
-                    LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                    "PROVIDER_ERROR",
-                    entitlementResponse.statusCode,
-                )
-                return failure(LiteVipSourceFailure.ProviderFailure(parsed.errorCode, parsed.message))
-            }
-            LiteVipEntitlementParseResult.InvalidResponse -> {
-                trace(
-                    LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                    "PARSE_ERROR",
-                    entitlementResponse.statusCode,
-                )
-                return failure(LiteVipSourceFailure.InvalidProviderResponse)
-            }
-        }
-        if (!authRuntime.isCurrent(context) || entitlement.sessionGeneration != context.sessionGeneration) {
-            trace(
-                LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                "STALE_RESPONSE",
-                entitlementResponse.statusCode,
-            )
-            return failure(LiteVipSourceFailure.StaleSession)
-        }
-        trace(
-            LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-            "SUCCESS",
-            entitlementResponse.statusCode,
-        )
-
         val privilegeResponse = executeCurrent(
             context,
-            liteVipPrivilegeRequest(baseHash, playback.albumId, entitlement.providerVipType),
+            liteVipPrivilegeRequest(baseHash, playback.albumId, 0),
         ) ?: run {
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT, "STALE_RESPONSE")
             return failure(LiteVipSourceFailure.StaleSession)
@@ -364,6 +312,72 @@ internal class KugouLiteVipSourceResolver(
             requestedQuality == AudioQuality.Standard -> listOf(AudioQuality.Standard)
             else -> emptyList()
         }
+        // Privilege describes the candidate's own access before VIP membership is queried.
+        val privilegeTopHash = normalizedRenditionHash(privilege.top.hash)
+        if (privilegeTopHash != null && privilegeTopHash != baseHash) {
+            return failure(LiteVipSourceFailure.InvalidIdentity)
+        }
+        val firstProvenCandidate = candidateQualities.firstNotNullOfOrNull { quality ->
+            privilege.selectLiteVipRenditionEvidence(quality, LiteVipQualityIntent.EXACT_MANUAL) { candidate ->
+                candidate.access == PlaybackAccess.Free || candidate.access == PlaybackAccess.VipRequired
+            }
+        }
+        val requiresVipEntitlement = firstProvenCandidate?.rendition?.access == PlaybackAccess.VipRequired
+        val entitlement: LiteAccountEntitlement? = if (requiresVipEntitlement) {
+            val entitlementResponse = executeCurrent(context, liteVipEntitlementRequest())
+                ?: run {
+                    trace(LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT, "STALE_RESPONSE")
+                    return failure(LiteVipSourceFailure.StaleSession)
+                }
+            responseFailure(entitlementResponse)?.let { sourceFailure ->
+                trace(
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                    diagnosticTransportCategory(sourceFailure),
+                    entitlementResponse.statusCode,
+                )
+                return failure(sourceFailure)
+            }
+            val entitlement = when (
+                val parsed = entitlementParser.parse(
+                    entitlementResponse.body,
+                    context.accountIdentity,
+                    context.sessionGeneration,
+                )
+            ) {
+                is LiteVipEntitlementParseResult.Success -> parsed.entitlement
+                is LiteVipEntitlementParseResult.ProviderFailure -> {
+                    trace(
+                        LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                        "PROVIDER_ERROR",
+                        entitlementResponse.statusCode,
+                    )
+                    return failure(LiteVipSourceFailure.ProviderFailure(parsed.errorCode, parsed.message))
+                }
+                LiteVipEntitlementParseResult.InvalidResponse -> {
+                    trace(
+                        LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                        "PARSE_ERROR",
+                        entitlementResponse.statusCode,
+                    )
+                    return failure(LiteVipSourceFailure.InvalidProviderResponse)
+                }
+            }
+            if (!authRuntime.isCurrent(context) || entitlement.sessionGeneration != context.sessionGeneration) {
+                trace(
+                    LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                    "STALE_RESPONSE",
+                    entitlementResponse.statusCode,
+                )
+                return failure(LiteVipSourceFailure.StaleSession)
+            }
+            trace(
+                LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
+                "SUCCESS",
+                entitlementResponse.statusCode,
+            )
+            entitlement
+        } else null
+
         val selections = candidateQualities.mapNotNull { quality ->
             privilege.selectLiteVipRenditionEvidence(
                 requested = quality,
@@ -371,17 +385,11 @@ internal class KugouLiteVipSourceResolver(
             ) { candidate ->
                 when (candidate.access) {
                     PlaybackAccess.Free -> true
-                    PlaybackAccess.VipRequired -> entitlement.permitsVipRequired(candidate.quality)
+                    PlaybackAccess.VipRequired -> entitlement?.permitsVipRequired(candidate.quality) == true
                     is PlaybackAccess.Unavailable -> false
                     PlaybackAccess.Unresolved -> false
                 }
             }
-        }
-        val privilegeTopHash = normalizedRenditionHash(privilege.top.hash)
-        // Canonical Standard/base correlation is global song identity evidence. It must be
-        // checked before any fallback-eligible "no high-tier candidate" exit.
-        if (privilegeTopHash != null && privilegeTopHash != baseHash) {
-            return failure(LiteVipSourceFailure.InvalidIdentity)
         }
         val primarySelection = selections.firstOrNull()
             ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
@@ -522,7 +530,7 @@ internal class KugouLiteVipSourceResolver(
                     albumId = playback.albumId,
                     fileHash = playbackHash,
                     quality = candidate.quality,
-                    vipType = entitlement.providerVipType,
+                    vipType = entitlement?.providerVipType ?: 0,
                     // Concept CommonSettingPrefs.B1(userid) stores mediastore_paid_record and
                     // defaults to 0. Stage A owns no Provider paid-record mutation/cache authority.
                     ptype = 0,

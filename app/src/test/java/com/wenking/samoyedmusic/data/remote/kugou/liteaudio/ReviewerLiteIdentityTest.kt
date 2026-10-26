@@ -84,7 +84,7 @@ class ReviewerLiteIdentityTest {
         assertEquals(HI, result.source.effectiveRenditionHash)
         assertEquals(AudioQuality.HiRes, result.source.resolvedQuality)
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             calls.map { it.purpose },
         )
         val guard = requireNotNull(result.source.playable.guard)
@@ -516,7 +516,7 @@ class ReviewerLiteIdentityTest {
         val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
             .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
         assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.MissingContentAuthorization), result)
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE), calls)
     }
 
     @Test fun canonicalMixSongHydratesAlbumAudioIdWithoutInventingIt() = runBlocking {
@@ -541,7 +541,7 @@ class ReviewerLiteIdentityTest {
             .resolve(LiteVipSourceRequest(canonicalRequest()))
         assertTrue(result is LiteVipSourceResult.Success)
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             calls.map { it.purpose },
         )
     }
@@ -678,9 +678,9 @@ class ReviewerLiteIdentityTest {
         lateinit var session: SessionFixture
         session = SessionFixture { request ->
             when (request.purpose) {
-                LITE_VIP_ENTITLEMENT_PURPOSE -> {
+                LITE_VIP_PRIVILEGE_PURPOSE -> {
                     session.current = false
-                    AuthenticatedResponse(200, entitlement(true))
+                    AuthenticatedResponse(200, privilege(HI, true, "auth"))
                 }
                 else -> error("No later dispatch after stale authority")
             }
@@ -808,17 +808,17 @@ class ReviewerLiteIdentityTest {
         assertNotEquals(wrongNamespace.second, notCurrent.second)
 
         assertTrue(http503.second.any {
-            it.contains("stage=VIP_ENTITLEMENT_RESULT category=HTTP_ERROR http_status=503")
+            it.contains("stage=VIP_PRIVILEGE_RESULT category=HTTP_ERROR http_status=503")
         })
         assertTrue(timeout599.second.any {
-            it.contains("stage=VIP_ENTITLEMENT_RESULT category=TIMEOUT http_status=599")
+            it.contains("stage=VIP_PRIVILEGE_RESULT category=TIMEOUT http_status=599")
         })
         assertTrue(network599.second.any {
-            it.contains("stage=VIP_ENTITLEMENT_RESULT category=NETWORK http_status=599")
+            it.contains("stage=VIP_PRIVILEGE_RESULT category=NETWORK http_status=599")
         })
         assertNotEquals(timeout599.second, network599.second)
         assertTrue(malformed.second.any {
-            it.contains("stage=VIP_ENTITLEMENT_RESULT category=PARSE_ERROR http_status=200")
+            it.contains("stage=VIP_PRIVILEGE_RESULT category=PARSE_ERROR http_status=200")
         })
         assertNotEquals(http503.second, malformed.second)
 
@@ -918,7 +918,7 @@ class ReviewerLiteIdentityTest {
             .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
         assertTrue(result is LiteVipSourceResult.Success)
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             calls,
         )
     }
@@ -959,16 +959,14 @@ class ReviewerLiteIdentityTest {
         val (providerNative, nativeCalls) = resolve(providerNativeRequest(AudioQuality.HiRes), false)
         assertTrue(providerNative is LiteVipSourceResult.Success)
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             nativeCalls,
         )
 
         val (canonical, canonicalCalls) = resolve(canonicalRequest(), true)
         assertTrue(canonical is LiteVipSourceResult.Success)
         assertEquals(
-            listOf(
-                LITE_VIP_ENTITLEMENT_PURPOSE,
-                LITE_VIP_PRIVILEGE_PURPOSE,
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE,
                 LITE_VIP_IDENTITY_PURPOSE,
                 LITE_VIP_CHARGED_SOURCE_PURPOSE,
             ),
@@ -994,7 +992,7 @@ class ReviewerLiteIdentityTest {
             KugouLiteVipSourceResolver(session.runtime, { 1L })
                 .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
         )
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE), calls)
     }
 
     @Test fun stringBusinessErrorCannotBeErasedIntoSourceSuccess() = runBlocking {
@@ -1034,7 +1032,7 @@ class ReviewerLiteIdentityTest {
             KugouLiteVipSourceResolver(session.runtime, { 1L })
                 .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
         )
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE), calls)
     }
 
     @Test fun impossibleCalendarEntitlementCannotAuthorizeChargedSource() = runBlocking {
@@ -1060,7 +1058,7 @@ class ReviewerLiteIdentityTest {
                     ),
                 ),
         )
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE), calls)
+        assertEquals(listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE), calls)
     }
 
     @Test fun canonicalHydrationUsesSelectedExactRowInsteadOfFirstSameTierRow() = runBlocking {
@@ -1090,7 +1088,7 @@ class ReviewerLiteIdentityTest {
                 .resolve(LiteVipSourceRequest(canonicalRequest())) is LiteVipSourceResult.Success,
         )
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_IDENTITY_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE),
             successCalls,
         )
 
@@ -1113,7 +1111,7 @@ class ReviewerLiteIdentityTest {
                 .resolve(LiteVipSourceRequest(canonicalRequest())),
         )
         assertEquals(
-            listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_IDENTITY_PURPOSE),
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_IDENTITY_PURPOSE),
             conflictCalls,
         )
     }
@@ -1357,9 +1355,7 @@ class ReviewerLiteIdentityTest {
                 .resolve(LiteVipSourceRequest(canonicalRequest())) is LiteVipSourceResult.Success,
         )
         assertEquals(
-            listOf(
-                LITE_VIP_ENTITLEMENT_PURPOSE,
-                LITE_VIP_PRIVILEGE_PURPOSE,
+            listOf(LITE_VIP_PRIVILEGE_PURPOSE,
                 LITE_VIP_IDENTITY_PURPOSE,
                 LITE_VIP_CHARGED_SOURCE_PURPOSE,
             ),
