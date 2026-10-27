@@ -17,6 +17,12 @@ internal data class AuthSessionDiagnosticMetadata(
     val tokenPresent: Boolean,
 )
 
+internal data class AuthRevalidationReservation(
+    val namespace: KugouSessionNamespace,
+    val generation: SessionGeneration,
+    val credential: AccountCredentialEnvelope,
+)
+
 class ProductionAuthController internal constructor(
     private val installIdentityOwner: InstallDeviceIdentityOwner,
     credentialStore: AccountCredentialStore,
@@ -96,11 +102,40 @@ class ProductionAuthController internal constructor(
         executeDurableValidation(start)
     }
 
-    suspend fun revalidate(onTransition: () -> Unit = {}): Boolean {
-        val start = withTransition { beginValidationLocked(requireTransientState = true) } ?: return false
+    internal fun revalidationReservationOrNull(): AuthRevalidationReservation? = withTransition {
+        val unavailable = state as? ProductionAuthState.ValidationUnavailable ?: return@withTransition null
+        if (!unavailable.error.isRetryableSessionValidationFailure()) return@withTransition null
+        val credential = credentialStore.load() ?: return@withTransition null
+        if (credential.accountIdentity != unavailable.accountIdentity) return@withTransition null
+        AuthRevalidationReservation(
+            namespace = sessionNamespace,
+            generation = generationAuthority.current(),
+            credential = credential,
+        )
+    }
+
+    internal suspend fun revalidate(
+        reservation: AuthRevalidationReservation,
+        onTransition: () -> Unit = {},
+    ): Boolean {
+        val start = withTransition {
+            if (!isRevalidationReservationCurrentLocked(reservation)) return@withTransition null
+            beginValidationLocked(requireTransientState = true)
+        } ?: return false
         onTransition()
         executeDurableValidation(start)
         return true
+    }
+
+    private fun isRevalidationReservationCurrentLocked(
+        reservation: AuthRevalidationReservation,
+    ): Boolean {
+        check(Thread.holdsLock(transitionLock))
+        val unavailable = state as? ProductionAuthState.ValidationUnavailable ?: return false
+        return reservation.namespace == sessionNamespace &&
+            generationAuthority.isCurrent(reservation.generation) &&
+            credentialStore.load() == reservation.credential &&
+            unavailable.accountIdentity == reservation.credential.accountIdentity
     }
 
     private fun beginValidationLocked(requireTransientState: Boolean): RestoreStart? {

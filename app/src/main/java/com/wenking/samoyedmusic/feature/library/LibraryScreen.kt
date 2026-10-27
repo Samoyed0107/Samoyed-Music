@@ -319,15 +319,13 @@ fun LibraryScreen(
                         musicEntries = musicSummary.entries,
                         capabilityAccess = capabilityAccess,
                         onMusicEntryClick = { entry ->
-                            when (val access = capabilityAccess(entry.capability())) {
-                                MyCapabilityAccess.Available -> onMusicEntryClick(entry.destination())
-                                is MyCapabilityAccess.LoginRequired -> onLoginRequested(access.request)
-                                is MyCapabilityAccess.ReAuthRequired -> onLoginRequested(access.request)
-                                MyCapabilityAccess.ValidationPending,
-                                is MyCapabilityAccess.TemporarilyUnavailable,
-                                MyCapabilityAccess.NotSupported,
-                                MyCapabilityAccess.Unavailable,
-                                -> Unit
+                            val access = capabilityAccess(entry.capability())
+                            val request = access.loginRequestOrNull()
+                            when {
+                                request != null -> onLoginRequested(request)
+                                access == MyCapabilityAccess.Available ->
+                                    onMusicEntryClick(entry.destination())
+                                else -> Unit
                             }
                         },
                         onListeningRankClick = {

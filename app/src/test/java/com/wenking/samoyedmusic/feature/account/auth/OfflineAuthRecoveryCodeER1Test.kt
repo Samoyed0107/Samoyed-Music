@@ -5,8 +5,14 @@ import com.wenking.samoyedmusic.feature.library.MyCapability
 import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
 import com.wenking.samoyedmusic.feature.library.resolveMyCapability
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -81,13 +87,104 @@ class OfflineAuthRecoveryCodeER1Test {
         runCurrent()
         validator.secondStarted.await()
         assertEquals(2, validator.calls)
-        assertFalse(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
 
         release.complete(AuthGatewayResult.Success(credential))
         advanceUntilIdle()
 
         assertTrue(fixture.runtime.state.value is ProductionAuthState.LoggedIn)
         assertEquals(2, validator.calls)
+    }
+
+    @Test
+    fun E03_concurrentTriggerCannotEnterLazyJobReservationWindow() = runTest {
+        val reservationReached = CountDownLatch(1)
+        val releaseReservation = CountDownLatch(1)
+        val firstReservation = AtomicBoolean(true)
+        val fixture = runtimeFixture(
+            results = arrayOf(
+                AuthGatewayResult.Failure(AuthFailure.Network),
+                AuthGatewayResult.Success(credential),
+            ),
+            reservationProbe = AuthValidationJobReservationProbe {
+                if (firstReservation.compareAndSet(true, false)) {
+                    reservationReached.countDown()
+                    check(releaseReservation.await(5, TimeUnit.SECONDS))
+                }
+            },
+        )
+        advanceUntilIdle()
+        val firstResult = AtomicReference<Boolean>()
+        val first = thread(name = "code-e-first-revalidation") {
+            firstResult.set(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
+        }
+        assertTrue(reservationReached.await(5, TimeUnit.SECONDS))
+
+        assertFalse(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.AppForeground))
+        releaseReservation.countDown()
+        first.join(5_000)
+        assertFalse(first.isAlive)
+        assertTrue(firstResult.get())
+
+        advanceTimeBy(1_000)
+        advanceUntilIdle()
+        assertEquals(2, fixture.validator.calls)
+    }
+
+    @Test
+    fun E03_validatedRegainDuringBootstrapIsCoalescedAfterTransientFailure() = runTest {
+        val releaseFirst = CompletableDeferred<AuthGatewayResult<AccountCredentialEnvelope>>()
+        val validator = BlockingFirstThenSuccessValidator(credential, releaseFirst)
+        val fixture = runtimeFixture(validator = validator)
+        runCurrent()
+        validator.firstStarted.await()
+
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
+        releaseFirst.complete(AuthGatewayResult.Failure(AuthFailure.Network))
+        runCurrent()
+        advanceTimeBy(999)
+        runCurrent()
+        assertEquals(1, validator.calls)
+        advanceTimeBy(1)
+        advanceUntilIdle()
+
+        assertEquals(2, validator.calls)
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.LoggedIn)
+    }
+
+    @Test
+    fun E03_regainAfterTransientPublicationBeforeJobReleaseIsNotLost() = runTest {
+        val outcomePublished = CompletableDeferred<Unit>()
+        val releaseCompletion = CompletableDeferred<Unit>()
+        val fixture = runtimeFixture(
+            results = arrayOf(
+                AuthGatewayResult.Failure(AuthFailure.Network),
+                AuthGatewayResult.Failure(AuthFailure.Network),
+                AuthGatewayResult.Success(credential),
+            ),
+            completionProbe = AuthValidationJobCompletionProbe {
+                outcomePublished.complete(Unit)
+                releaseCompletion.await()
+            },
+        )
+        advanceUntilIdle()
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
+        advanceTimeBy(1_000)
+        runCurrent()
+        outcomePublished.await()
+
+        assertEquals(
+            ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
+            fixture.runtime.state.value,
+        )
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
+        releaseCompletion.complete(Unit)
+        runCurrent()
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
+
+        assertEquals(3, fixture.validator.calls)
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.LoggedIn)
     }
 
     @Test
@@ -249,7 +346,7 @@ class OfflineAuthRecoveryCodeER1Test {
     }
 
     @Test
-    fun E09_activityRecreation_retainsOneRootNetworkOwnerAndDoesNotDuplicateCallbackRegistration() = runTest {
+    fun E09_triggerOwnerStartStop_isIdempotentForRetainedViewModelOwnership() = runTest {
         val standard = runtimeFixture(
             results = arrayOf(
                 AuthGatewayResult.Failure(AuthFailure.Network),
@@ -273,12 +370,65 @@ class OfflineAuthRecoveryCodeER1Test {
         assertEquals(0, monitor.activeCallbacks)
     }
 
+    @Test
+    fun delayedRetry_isBoundToExactCredentialAndDoesNotConsumeSameUidNewToken() = runTest {
+        val replacement = credential.copy(token = "replacement-token", credentialVersion = 8)
+        val validator = CredentialAwareValidator(
+            results = linkedMapOf(
+                credential to ArrayDeque(listOf(AuthGatewayResult.Failure(AuthFailure.Network))),
+                replacement to ArrayDeque(listOf(AuthGatewayResult.Success(replacement))),
+            ),
+        )
+        val fixture = runtimeFixture(validator = validator)
+        advanceUntilIdle()
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
+
+        fixture.store.replace(KugouSessionNamespace.STANDARD, replacement)
+        advanceTimeBy(1_000)
+        advanceUntilIdle()
+        assertEquals(1, validator.calls)
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.ExplicitMyRetry))
+        advanceUntilIdle()
+
+        assertEquals(2, validator.calls)
+        assertEquals(replacement, fixture.store.load(KugouSessionNamespace.STANDARD))
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.LoggedIn)
+    }
+
+    @Test
+    fun delayedRetry_isBoundToAccountAndCannotValidateReplacementAccount() = runTest {
+        val replacementIdentity = AccountIdentity(AccountProvider.KUGOU, "84")
+        val replacement = credential.copy(accountIdentity = replacementIdentity, token = "other-account-token")
+        val validator = CredentialAwareValidator(
+            results = linkedMapOf(
+                credential to ArrayDeque(listOf(AuthGatewayResult.Failure(AuthFailure.Network))),
+                replacement to ArrayDeque(listOf(AuthGatewayResult.Success(replacement))),
+            ),
+        )
+        val fixture = runtimeFixture(validator = validator)
+        advanceUntilIdle()
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
+
+        fixture.store.replace(KugouSessionNamespace.STANDARD, replacement)
+        advanceTimeBy(1_000)
+        advanceUntilIdle()
+
+        assertEquals(1, validator.calls)
+        assertEquals(replacement, fixture.store.load(KugouSessionNamespace.STANDARD))
+        assertEquals(
+            ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
+            fixture.runtime.state.value,
+        )
+    }
+
     private fun TestScope.runtimeFixture(
         namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
         store: CodeEMemoryCredentialStore = CodeEMemoryCredentialStore().apply { replace(namespace, credential) },
         expectedCredential: AccountCredentialEnvelope = credential,
         results: Array<AuthGatewayResult<AccountCredentialEnvelope>>? = null,
         validator: SecureSessionValidator = QueueValidator(requireNotNull(results), expectedCredential),
+        reservationProbe: AuthValidationJobReservationProbe = AuthValidationJobReservationProbe.None,
+        completionProbe: AuthValidationJobCompletionProbe = AuthValidationJobCompletionProbe.None,
     ): RuntimeFixture {
         val controller = ProductionAuthController(
             installIdentityOwner = InstallDeviceIdentityOwner(
@@ -299,6 +449,8 @@ class OfflineAuthRecoveryCodeER1Test {
                 rateLimitedDelayMillis = 60_000,
             ),
             monotonicTimeMillis = { testScheduler.currentTime },
+            validationJobReservationProbe = reservationProbe,
+            validationJobCompletionProbe = completionProbe,
         )
         return RuntimeFixture(runtime, store, validator as CountingValidator)
     }
@@ -384,7 +536,47 @@ private class BlockingSecondValidator(
         calls += 1
         if (calls == 1) return AuthGatewayResult.Failure(AuthFailure.Network)
         secondStarted.complete(Unit)
-        return release.await()
+        return withContext(NonCancellable) { release.await() }
+    }
+}
+
+private class BlockingFirstThenSuccessValidator(
+    private val expectedCredential: AccountCredentialEnvelope,
+    private val releaseFirst: CompletableDeferred<AuthGatewayResult<AccountCredentialEnvelope>>,
+) : CountingValidator {
+    override val isConfiguredByEvidence: Boolean = true
+    override var calls: Int = 0
+        private set
+    val firstStarted = CompletableDeferred<Unit>()
+
+    override suspend fun validate(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> {
+        assertEquals(expectedCredential, credential)
+        calls += 1
+        return if (calls == 1) {
+            firstStarted.complete(Unit)
+            withContext(NonCancellable) { releaseFirst.await() }
+        } else {
+            AuthGatewayResult.Success(expectedCredential)
+        }
+    }
+}
+
+private class CredentialAwareValidator(
+    private val results: Map<AccountCredentialEnvelope, ArrayDeque<AuthGatewayResult<AccountCredentialEnvelope>>>,
+) : CountingValidator {
+    override val isConfiguredByEvidence: Boolean = true
+    override var calls: Int = 0
+        private set
+
+    override suspend fun validate(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): AuthGatewayResult<AccountCredentialEnvelope> {
+        calls += 1
+        return requireNotNull(results[credential]) { "Unexpected credential: $credential" }.removeFirst()
     }
 }
 

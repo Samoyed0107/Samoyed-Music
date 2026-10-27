@@ -286,7 +286,11 @@ private fun accountGatePresentation(access: MyCapabilityAccess): AccountGatePres
     )
     is MyCapabilityAccess.TemporarilyUnavailable -> AccountGatePresentation(
         title = "账号暂时无法验证",
-        detail = "网络恢复后会自动重试，也可以立即重试",
+        detail = if (access.retryRequest != null) {
+            "网络恢复后会自动重试，也可以立即重试"
+        } else {
+            "当前操作暂时不可用，请稍后再试"
+        },
         actionLabel = if (access.retryRequest != null) "重试" else null,
     )
     is MyCapabilityAccess.ReAuthRequired -> AccountGatePresentation(

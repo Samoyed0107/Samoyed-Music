@@ -42,6 +42,22 @@ internal fun interface AuthRuntimePublicationProbe {
     }
 }
 
+internal fun interface AuthValidationJobReservationProbe {
+    fun afterReservation()
+
+    companion object {
+        val None = AuthValidationJobReservationProbe { }
+    }
+}
+
+internal fun interface AuthValidationJobCompletionProbe {
+    suspend fun afterOutcomePublished()
+
+    companion object {
+        val None = AuthValidationJobCompletionProbe { }
+    }
+}
+
 /**
  * Process/application-scoped projection of the canonical production Auth controller.
  *
@@ -58,6 +74,10 @@ class ProductionAuthRuntime internal constructor(
     private val restoreOnConstruction: Boolean = true,
     private val revalidationPolicy: AuthRevalidationPolicy = AuthRevalidationPolicy(),
     private val monotonicTimeMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val validationJobReservationProbe: AuthValidationJobReservationProbe =
+        AuthValidationJobReservationProbe.None,
+    private val validationJobCompletionProbe: AuthValidationJobCompletionProbe =
+        AuthValidationJobCompletionProbe.None,
 ) {
     val sessionNamespace: KugouSessionNamespace
         get() = controller.sessionNamespace
@@ -81,28 +101,32 @@ class ProductionAuthRuntime internal constructor(
 
     val loginOperations: ProductionLoginOperations = object : ProductionLoginOperations {
         override suspend fun createQrChallenge(): AuthGatewayResult<QrLoginChallenge> =
-            controller.createQrChallenge().also { publishControllerState() }
+            controller.createQrChallenge().also { publishAndReconcileInteractiveAuth() }
 
         override suspend fun pollQrChallenge(
             challenge: QrLoginChallenge,
         ): AuthGatewayResult<QrPollResult> =
-            controller.pollQrChallenge(challenge).also { publishControllerState() }
+            controller.pollQrChallenge(challenge).also { publishAndReconcileInteractiveAuth() }
 
         override suspend fun sendSmsCode(
             phone: MainlandChinaPhone,
         ): AuthGatewayResult<SmsSendReceipt> =
-            controller.sendSmsCode(phone).also { publishControllerState() }
+            controller.sendSmsCode(phone).also { publishAndReconcileInteractiveAuth() }
 
         override suspend fun loginBySms(
             phone: MainlandChinaPhone,
             verificationCode: String,
         ): AuthGatewayResult<AccountCredentialEnvelope> =
-            controller.loginBySms(phone, verificationCode).also { publishControllerState() }
+            controller.loginBySms(phone, verificationCode).also { publishAndReconcileInteractiveAuth() }
     }
 
     private val restoreStarted = AtomicBoolean(false)
     private val validationJobLock = Any()
     private var validationJob: Job? = null
+    private var validationJobReservation: AuthRevalidationReservation? = null
+    private var validationAttemptStarted = false
+    private var pendingRevalidation = false
+    private var retryReservation: AuthRevalidationReservation? = null
     private var consecutiveTransientFailures = 0
     private var nextRevalidationAtMillis = 0L
 
@@ -112,39 +136,92 @@ class ProductionAuthRuntime internal constructor(
 
     internal fun startRestore() {
         if (!restoreStarted.compareAndSet(false, true)) return
-        launchValidation(delayMillis = 0L, bootstrap = true)
+        launchValidation(delayMillis = 0L, bootstrap = true, reservation = null)
     }
 
     fun requestRevalidation(@Suppress("UNUSED_PARAMETER") trigger: AuthRevalidationTrigger): Boolean {
-        val current = mutableState.value as? ProductionAuthState.ValidationUnavailable ?: return false
-        if (!current.error.isRetryableSessionValidationFailure()) return false
+        synchronized(validationJobLock) {
+            activeValidationAdmissionLocked()?.let { return it }
+            val current = mutableState.value as? ProductionAuthState.ValidationUnavailable ?: return false
+            if (!current.error.isRetryableSessionValidationFailure()) return false
+        }
+        val reservation = controller.revalidationReservationOrNull() ?: return false
         val waitMillis = synchronized(validationJobLock) {
-            if (validationJob?.isActive == true) return false
+            activeValidationAdmissionLocked()?.let { return it }
+            bindRetryReservationLocked(reservation)
             (nextRevalidationAtMillis - monotonicTimeMillis()).coerceAtLeast(0L)
         }
-        return launchValidation(waitMillis, bootstrap = false)
+        return launchValidation(waitMillis, bootstrap = false, reservation = reservation)
     }
 
-    private fun launchValidation(delayMillis: Long, bootstrap: Boolean): Boolean {
+    /**
+     * Returns null when no validation Job is reserved. Otherwise returns whether the current
+     * trigger was coalesced for the active attempt. State and Job phase are inspected under the
+     * same lock so publication/finally cannot create a lost-regain window.
+     */
+    private fun activeValidationAdmissionLocked(): Boolean? {
+        check(Thread.holdsLock(validationJobLock))
+        if (validationJob == null) return null
+        val current = mutableState.value
+        val mayNeedFollowUp = current is ProductionAuthState.Restoring ||
+            current is ProductionAuthState.Validating ||
+            (
+                validationAttemptStarted &&
+                    current is ProductionAuthState.ValidationUnavailable &&
+                    current.error.isRetryableSessionValidationFailure()
+                )
+        if (mayNeedFollowUp) pendingRevalidation = true
+        return mayNeedFollowUp
+    }
+
+    private fun launchValidation(
+        delayMillis: Long,
+        bootstrap: Boolean,
+        reservation: AuthRevalidationReservation?,
+    ): Boolean {
         val job = synchronized(validationJobLock) {
-            if (validationJob?.isActive == true) return false
+            if (validationJob != null) return false
             scope.launch(start = CoroutineStart.LAZY) {
+                var completedByThisJob = false
                 try {
                     if (delayMillis > 0L) delay(delayMillis)
-                    if (bootstrap) {
+                    val runningJob = coroutineContext[Job]
+                    synchronized(validationJobLock) {
+                        if (validationJob === runningJob) validationAttemptStarted = true
+                    }
+                    val executed = if (bootstrap) {
                         controller.restore()
+                        true
                     } else {
-                        controller.revalidate(::publishControllerState)
+                        controller.revalidate(requireNotNull(reservation), ::publishControllerState)
                     }
                     publishControllerState()
-                    recordValidationOutcome()
+                    if (executed) recordValidationOutcome()
+                    if (!bootstrap) validationJobCompletionProbe.afterOutcomePublished()
                 } finally {
-                    synchronized(validationJobLock) {
-                        if (validationJob === coroutineContext[Job]) validationJob = null
+                    val completedJob = coroutineContext[Job]
+                    val followUp = synchronized(validationJobLock) {
+                        if (validationJob === completedJob) {
+                            validationJob = null
+                            validationJobReservation = null
+                            validationAttemptStarted = false
+                            completedByThisJob = true
+                            pendingRevalidation.also { pendingRevalidation = false }
+                        } else {
+                            false
+                        }
+                    }
+                    if (completedByThisJob && followUp) {
+                        requestRevalidation(AuthRevalidationTrigger.NetworkRegained)
                     }
                 }
-            }.also { validationJob = it }
+            }.also {
+                validationJob = it
+                validationJobReservation = reservation
+                validationAttemptStarted = false
+            }
         }
+        if (!bootstrap) validationJobReservationProbe.afterReservation()
         job.start()
         return true
     }
@@ -152,17 +229,36 @@ class ProductionAuthRuntime internal constructor(
     private fun recordValidationOutcome() {
         synchronized(validationJobLock) {
             val unavailable = mutableState.value as? ProductionAuthState.ValidationUnavailable
-            if (unavailable != null && unavailable.error.isRetryableSessionValidationFailure()) {
+            val reservation = controller.revalidationReservationOrNull()
+            if (
+                unavailable != null &&
+                unavailable.error.isRetryableSessionValidationFailure() &&
+                reservation != null
+            ) {
+                bindRetryReservationLocked(reservation)
                 consecutiveTransientFailures += 1
                 nextRevalidationAtMillis = monotonicTimeMillis() + revalidationPolicy.delayAfterFailure(
                     consecutiveFailures = consecutiveTransientFailures,
                     failure = unavailable.error,
                 )
             } else {
-                consecutiveTransientFailures = 0
-                nextRevalidationAtMillis = 0L
+                resetRetryStateLocked(reservation = null)
             }
         }
+    }
+
+    private fun bindRetryReservationLocked(reservation: AuthRevalidationReservation) {
+        check(Thread.holdsLock(validationJobLock))
+        if (retryReservation != reservation) {
+            resetRetryStateLocked(reservation)
+        }
+    }
+
+    private fun resetRetryStateLocked(reservation: AuthRevalidationReservation?) {
+        check(Thread.holdsLock(validationJobLock))
+        retryReservation = reservation
+        consecutiveTransientFailures = 0
+        nextRevalidationAtMillis = 0L
     }
 
     fun mediaAuthAvailability(): ProductionMediaAuthAvailability = when (val current = mutableState.value) {
@@ -207,13 +303,13 @@ class ProductionAuthRuntime internal constructor(
     ): AuthSessionDiagnosticMetadata? = controller.diagnosticMetadataIfCurrent(context)
 
     fun logout() {
-        cancelValidationJob()
+        cancelValidationJob(resetRetryState = true)
         controller.logout()
         publishControllerState()
     }
 
     fun invalidateProviderSession(reason: ProviderSessionInvalidation) {
-        cancelValidationJob()
+        cancelValidationJob(resetRetryState = true)
         controller.invalidateProviderSession(reason)
         publishControllerState()
     }
@@ -223,15 +319,47 @@ class ProductionAuthRuntime internal constructor(
         reason: ProviderSessionInvalidation,
     ): ProviderSessionInvalidationResult {
         val result = controller.invalidateProviderSessionIfCurrent(expected, reason)
-        if (result == ProviderSessionInvalidationResult.Invalidated) publishControllerState()
+        if (result == ProviderSessionInvalidationResult.Invalidated) {
+            cancelValidationJob(resetRetryState = true)
+            publishControllerState()
+        }
         return result
     }
 
-    private fun cancelValidationJob() {
-        synchronized(validationJobLock) {
-            validationJob?.cancel()
-            validationJob = null
+    private fun publishAndReconcileInteractiveAuth() {
+        publishControllerState()
+        val currentReservation = controller.revalidationReservationOrNull()
+        val jobToCancel = synchronized(validationJobLock) {
+            val scheduledForDifferentAuthority = validationJobReservation != null &&
+                validationJobReservation != currentReservation
+            if (retryReservation != currentReservation) {
+                resetRetryStateLocked(currentReservation)
+            }
+            if (scheduledForDifferentAuthority) {
+                validationJob.also {
+                    validationJob = null
+                    validationJobReservation = null
+                    validationAttemptStarted = false
+                    pendingRevalidation = false
+                }
+            } else {
+                null
+            }
         }
+        jobToCancel?.cancel()
+    }
+
+    private fun cancelValidationJob(resetRetryState: Boolean) {
+        val job = synchronized(validationJobLock) {
+            validationJob.also {
+                validationJob = null
+                validationJobReservation = null
+                validationAttemptStarted = false
+                pendingRevalidation = false
+                if (resetRetryState) resetRetryStateLocked(reservation = null)
+            }
+        }
+        job?.cancel()
     }
 
     private fun dispatchState(state: ProductionAuthState): ProductionAuthState = when (state) {
