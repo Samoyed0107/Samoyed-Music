@@ -17,6 +17,7 @@ import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -222,11 +223,21 @@ class PlaylistDownloadQualityStateOwner(
     suspend fun load(request: PlaylistDownloadRequest, tracks: List<Song>) {
         val currentGeneration = ++generation
         state = PlaylistDownloadQualityState.Loading
+        val diagnosticBackend = when (policy) {
+            PlaylistDownloadQualityPolicy.ProviderCapabilities,
+            PlaylistDownloadQualityPolicy.LiteStandardOnly,
+            -> "LITE"
+            PlaylistDownloadQualityPolicy.StandardAuthorizedSingle -> "STANDARD"
+        }
+        FourIssuePadDiagnostics.downloadPickerState(diagnosticBackend, "LOADING", request.trackIds.distinct().size, 0)
         val ids = request.trackIds.distinct()
         val byId = tracks.associateBy(Song::id)
         val selected = ids.mapNotNull(byId::get)
         if (ids.isEmpty()) {
-            if (currentGeneration == generation) state = PlaylistDownloadQualityState.Empty
+            if (currentGeneration == generation) {
+                state = PlaylistDownloadQualityState.Empty
+                FourIssuePadDiagnostics.downloadPickerState(diagnosticBackend, "EMPTY", 0, 0)
+            }
             return
         }
         val queries = selected.map { song -> song.id to DownloadCapabilityQuery.fromSong(song) }
@@ -255,6 +266,18 @@ class PlaylistDownloadQualityStateOwner(
                 else PlaylistDownloadQualityState.Content(request, selected, options)
             }
         }
+        FourIssuePadDiagnostics.downloadPickerState(
+            diagnosticBackend,
+            when (state) {
+                PlaylistDownloadQualityState.Idle -> "IDLE"
+                PlaylistDownloadQualityState.Loading -> "LOADING"
+                is PlaylistDownloadQualityState.Content -> "CONTENT"
+                PlaylistDownloadQualityState.Empty -> "EMPTY"
+                PlaylistDownloadQualityState.Error -> "ERROR"
+            },
+            selected.size,
+            (state as? PlaylistDownloadQualityState.Content)?.options?.size ?: 0,
+        )
     }
 }
 

@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
+import com.wenking.samoyedmusic.diagnostics.RankPadDiagnosticAttempt
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
@@ -13,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface ListeningRankState {
     data object LoginRequired : ListeningRankState
@@ -70,19 +73,38 @@ class ListeningRankStateOwner(
             return
         }
         val generation = ++requestGeneration
+        val diagnosticAttemptId = FourIssuePadDiagnostics.nextRankAttemptId()
         boundIdentity = context.accountIdentity
         boundSession = context.sessionGeneration
         requestedPeriod = period
         state = ListeningRankState.Loading(period)
+        FourIssuePadDiagnostics.rankStateResult(
+            diagnosticAttemptId,
+            context.sessionNamespace.backend,
+            period.listType,
+            "LOADING",
+            "CURRENT",
+        )
         scope.launch {
-            val result = repository.load(context, period)
+            val result = withContext(RankPadDiagnosticAttempt(diagnosticAttemptId)) {
+                repository.load(context, period)
+            }
             val latest = currentContext()
             if (generation != requestGeneration || requestedPeriod != period ||
                 latest?.accountIdentity != context.accountIdentity ||
                 latest.sessionGeneration != context.sessionGeneration ||
                 boundIdentity != context.accountIdentity || boundSession != context.sessionGeneration
-            ) return@launch
-            state = when (result) {
+            ) {
+                FourIssuePadDiagnostics.rankStateResult(
+                    diagnosticAttemptId,
+                    context.sessionNamespace.backend,
+                    period.listType,
+                    "STALE_DROPPED",
+                    "STALE",
+                )
+                return@launch
+            }
+            val nextState = when (result) {
                 ListeningRankLoadResult.Stale -> ListeningRankState.Idle
                 is ListeningRankLoadResult.Failure -> ListeningRankState.Error(period, result.error)
                 is ListeningRankLoadResult.Success -> {
@@ -94,6 +116,21 @@ class ListeningRankStateOwner(
                     else ListeningRankState.Content(snapshot)
                 }
             }
+            state = nextState
+            FourIssuePadDiagnostics.rankStateResult(
+                diagnosticAttemptId,
+                context.sessionNamespace.backend,
+                period.listType,
+                when (nextState) {
+                    ListeningRankState.LoginRequired -> "LOGIN_REQUIRED"
+                    ListeningRankState.Idle -> "IDLE"
+                    is ListeningRankState.Loading -> "LOADING"
+                    is ListeningRankState.Content -> "CONTENT"
+                    is ListeningRankState.Empty -> "EMPTY"
+                    is ListeningRankState.Error -> "ERROR"
+                },
+                if (result == ListeningRankLoadResult.Stale) "STALE" else "CURRENT",
+            )
         }
     }
 

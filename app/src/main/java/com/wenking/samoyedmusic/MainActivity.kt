@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import com.wenking.samoyedmusic.core.design.KugouConceptTheme
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadRootViewModel
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
@@ -21,6 +22,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FourIssuePadDiagnostics.activityCreate(savedInstanceState != null)
         enableEdgeToEdge()
         setContent {
             KugouConceptTheme {
@@ -37,6 +39,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         productionDownloadRootViewModel.onAppForeground()
+    }
+
+    override fun onDestroy() {
+        FourIssuePadDiagnostics.activityDestroy(isChangingConfigurations)
+        super.onDestroy()
     }
 
 }

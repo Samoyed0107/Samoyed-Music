@@ -8,6 +8,8 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.diagnostics.DownloadPadParseOutcome
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
@@ -109,20 +111,70 @@ internal class KugouLiteDownloadAuthority(
         data class Failure(val error: RemoteDataError) : PrivilegeResult
     }
 
+    private data class DownloadTierDiagnostic(
+        val queryId: Long,
+        val tierIndex: Int,
+    )
+
     private val staged = ConcurrentHashMap<String, LiteDownloadAdmission.Accepted>()
 
     override suspend fun queryCapabilities(request: DownloadCapabilityQuery): DownloadCapabilityResult {
-        val context = currentContext() ?: return DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+        val queryId = FourIssuePadDiagnostics.nextDownloadQueryId()
+        FourIssuePadDiagnostics.downloadQueryStart(queryId)
+        val context = currentContext()
+        if (context == null) {
+            FourIssuePadDiagnostics.downloadQueryEnd(
+                queryId,
+                result = "FAILURE",
+                firstFailingTier = 0,
+                capabilityCount = 0,
+                failure = RemoteDataError.AuthRequired,
+                currentness = "STALE",
+            )
+            return DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+        }
         val albumId = request.providerAlbumId ?: request.nativeAlbum?.albumId?.toString()
         val capabilities = mutableListOf<DownloadQualityCapability>()
-        for (quality in PROVIDER_QUALITIES) {
+        for ((tierIndex, quality) in PROVIDER_QUALITIES.withIndex()) {
             currentCoroutineContext().ensureActive()
-            when (val result = fetchPrivilege(context, request.providerContentHash, albumId, quality)) {
-                is PrivilegeResult.Failure -> return DownloadCapabilityResult.Failure(result.error)
+            FourIssuePadDiagnostics.downloadTierStart(queryId, tierIndex, quality)
+            when (val result = fetchPrivilege(
+                context,
+                request.providerContentHash,
+                albumId,
+                quality,
+                DownloadTierDiagnostic(queryId, tierIndex),
+            )) {
+                is PrivilegeResult.Failure -> {
+                    FourIssuePadDiagnostics.downloadQueryEnd(
+                        queryId,
+                        result = "FAILURE",
+                        firstFailingTier = tierIndex,
+                        capabilityCount = capabilities.size,
+                        failure = result.error,
+                    )
+                    return DownloadCapabilityResult.Failure(result.error)
+                }
                 is PrivilegeResult.Success -> capabilities += result.selection.capability
             }
         }
-        if (!isCurrentContext(context)) return DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+        if (!isCurrentContext(context)) {
+            FourIssuePadDiagnostics.downloadQueryEnd(
+                queryId,
+                result = "FAILURE",
+                firstFailingTier = null,
+                capabilityCount = capabilities.size,
+                failure = RemoteDataError.AuthRequired,
+                currentness = "STALE",
+            )
+            return DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+        }
+        FourIssuePadDiagnostics.downloadQueryEnd(
+            queryId,
+            result = "SUCCESS",
+            firstFailingTier = null,
+            capabilityCount = capabilities.size,
+        )
         return DownloadCapabilityResult.Success(capabilities)
     }
 
@@ -298,35 +350,115 @@ internal class KugouLiteDownloadAuthority(
         targetHash: String,
         albumId: String?,
         quality: AudioQuality,
+        diagnostic: DownloadTierDiagnostic? = null,
     ): PrivilegeResult {
+        var httpStatus: Int? = null
+        fun finish(
+            result: PrivilegeResult,
+            parseOutcome: DownloadPadParseOutcome,
+            providerStatus: Int? = null,
+            providerErrorCode: Int? = null,
+            access: DownloadAccess? = null,
+            currentness: String = "CURRENT",
+        ): PrivilegeResult {
+            diagnostic?.let {
+                FourIssuePadDiagnostics.downloadTierResult(
+                    queryId = it.queryId,
+                    tierIndex = it.tierIndex,
+                    quality = quality,
+                    httpStatus = httpStatus,
+                    providerStatus = providerStatus,
+                    providerErrorCode = providerErrorCode,
+                    parseOutcome = parseOutcome,
+                    access = access,
+                    failure = (result as? PrivilegeResult.Failure)?.error,
+                    currentness = currentness,
+                )
+            }
+            return result
+        }
         val normalizedTarget = targetHash.trim().lowercase()
         if (!HASH.matches(normalizedTarget) || !quality.isProviderRequestable) {
-            return PrivilegeResult.Failure(RemoteDataError.InvalidResponse)
+            return finish(
+                PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
+                DownloadPadParseOutcome.INVALID_RESPONSE,
+            )
         }
         val response = executeCurrent(context, liteDownloadPrivilegeRequest(normalizedTarget, albumId, quality))
-            ?: return PrivilegeResult.Failure(RemoteDataError.AuthRequired)
-        responseError(response)?.let { return PrivilegeResult.Failure(it) }
+            ?: return finish(
+                PrivilegeResult.Failure(RemoteDataError.AuthRequired),
+                DownloadPadParseOutcome.NO_CURRENT_CONTEXT,
+                currentness = "STALE",
+            )
+        httpStatus = response.statusCode
+        responseError(response)?.let {
+            return finish(
+                PrivilegeResult.Failure(it),
+                DownloadPadParseOutcome.RESPONSE_REJECTED,
+                currentness = if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) "STALE" else "CURRENT",
+            )
+        }
         val parsed = when (val parseResult = privilegeParser.parse(response.body)) {
             is LiteVipPrivilegeParseResult.Success -> parseResult.evidence
-            is LiteVipPrivilegeParseResult.ProviderFailure -> return PrivilegeResult.Failure(
-                RemoteDataError.ProviderFailure(parseResult.errorCode ?: parseResult.status, parseResult.message),
+            is LiteVipPrivilegeParseResult.ProviderFailure -> return finish(
+                PrivilegeResult.Failure(
+                    RemoteDataError.ProviderFailure(parseResult.errorCode ?: parseResult.status, parseResult.message),
+                ),
+                DownloadPadParseOutcome.PROVIDER_FAILURE,
+                providerStatus = parseResult.status,
+                providerErrorCode = parseResult.errorCode,
             )
-            LiteVipPrivilegeParseResult.InvalidResponse -> return PrivilegeResult.Failure(RemoteDataError.InvalidResponse)
+            LiteVipPrivilegeParseResult.InvalidResponse -> return finish(
+                PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
+                DownloadPadParseOutcome.INVALID_RESPONSE,
+            )
         }
         if (parsed.orderedRelateGoods.isNotEmpty()) {
-            return PrivilegeResult.Failure(RemoteDataError.InvalidResponse)
+            return finish(
+                PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
+                DownloadPadParseOutcome.RELATE_GOODS_UNEXPECTED,
+                providerStatus = parsed.providerStatus,
+                providerErrorCode = parsed.providerErrorCode,
+            )
         }
         val row = parsed.top
         val renditionHash = row.hash?.trim()?.lowercase()?.takeIf(HASH::matches)
-            ?: return PrivilegeResult.Failure(RemoteDataError.InvalidResponse)
-        if (row.quality != quality) return PrivilegeResult.Failure(RemoteDataError.InvalidResponse)
+            ?: return finish(
+                PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
+                DownloadPadParseOutcome.RENDITION_HASH_INVALID,
+                providerStatus = parsed.providerStatus,
+                providerErrorCode = parsed.providerErrorCode,
+            )
+        if (row.quality != quality) {
+            return finish(
+                PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
+                DownloadPadParseOutcome.QUALITY_MISMATCH,
+                providerStatus = parsed.providerStatus,
+                providerErrorCode = parsed.providerErrorCode,
+            )
+        }
         val capability = DownloadQualityCapability(
             quality = quality,
             providerRenditionHash = renditionHash,
             access = row.downloadAccess(),
         )
-        if (!isCurrentContext(context)) return PrivilegeResult.Failure(RemoteDataError.AuthRequired)
-        return PrivilegeResult.Success(PrivilegeSelection(capability, row))
+        if (!isCurrentContext(context)) {
+            return finish(
+                PrivilegeResult.Failure(RemoteDataError.AuthRequired),
+                DownloadPadParseOutcome.NO_CURRENT_CONTEXT,
+                providerStatus = parsed.providerStatus,
+                providerErrorCode = parsed.providerErrorCode,
+                access = capability.access,
+                currentness = "STALE",
+            )
+        }
+        return finish(
+            PrivilegeResult.Success(PrivilegeSelection(capability, row)),
+            DownloadPadParseOutcome.SUCCESS,
+            providerStatus = parsed.providerStatus,
+            providerErrorCode = parsed.providerErrorCode,
+            access = capability.access,
+        )
     }
 
     private suspend fun finishAdmission(

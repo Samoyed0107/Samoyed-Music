@@ -32,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
@@ -46,6 +47,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
@@ -303,6 +305,18 @@ fun KcpNavHost(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    DisposableEffect(navController) {
+        val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+            FourIssuePadDiagnostics.navDestinationObserved(destination.route)
+        }
+        navController.addOnDestinationChangedListener(listener)
+        navController.currentDestination?.let { destination ->
+            FourIssuePadDiagnostics.navDestinationObserved(destination.route)
+        }
+        onDispose {
+            navController.removeOnDestinationChangedListener(listener)
+        }
+    }
     remember(context.applicationContext) {
         com.wenking.samoyedmusic.data.remote.kugou.LiteVideoProductionAuthorityRegistry.bindRegisteredStore(context.applicationContext)
         Unit

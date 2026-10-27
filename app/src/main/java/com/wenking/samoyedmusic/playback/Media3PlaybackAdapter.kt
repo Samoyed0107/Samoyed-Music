@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.diagnostics.PlaybackMedia3ErrorClass
 import com.wenking.samoyedmusic.diagnostics.PlaybackMedia3ErrorCode
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.diagnostics.RankPlaybackDiagnosticRegistry
@@ -294,6 +295,7 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
     }
 
     override fun prepare(playWhenReady: Boolean) {
+        FourIssuePadDiagnostics.media3Prepare(playWhenReady)
         player.prepare()
         player.playWhenReady = playWhenReady
     }
@@ -330,6 +332,7 @@ internal class ServicePlaybackCoordinator(
     private val cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null,
     private val publishDestructiveAuthority: (PlaybackEngineSnapshot?) -> Unit = {},
 ) {
+    private val diagnosticPlayerInstanceId = FourIssuePadDiagnostics.nextPlayerInstanceId()
     private sealed interface DescriptorPreparation {
         data class Ready(val items: List<MediaItemDescriptor>) : DescriptorPreparation
         data class Failed(val error: PlaybackError) : DescriptorPreparation
@@ -420,6 +423,17 @@ internal class ServicePlaybackCoordinator(
         }
         if (startIndex !in entries.indices) return false
 
+        FourIssuePadDiagnostics.queueReplacementRequest(
+            playerInstance = diagnosticPlayerInstanceId,
+            oldQueueSize = queueEntries.size,
+            oldIndex = currentQueueIndex(),
+            oldOccurrenceId = currentOccurrenceId?.value,
+            newQueueSize = entries.size,
+            newIndex = startIndex,
+            playWhenReady = playWhenReady,
+            positionMs = engine.positionMs,
+        )
+
         val prepared = prepareReplacement(entries, startIndex) ?: return false
         val restorePoint = prepareRestorePoint() ?: return false
         val rankOccurrenceIds = if (diagnosticSource == PlaybackQueueDiagnosticSource.RANK) {
@@ -445,6 +459,15 @@ internal class ServicePlaybackCoordinator(
             reconcileRemoteSources()
         }
         if (!replaced) rankOccurrenceIds.forEach(RankPlaybackDiagnosticRegistry::removeOccurrence)
+        FourIssuePadDiagnostics.queueReplacementResult(
+            playerInstance = diagnosticPlayerInstanceId,
+            success = replaced,
+            queueSize = queueEntries.size,
+            currentIndex = currentQueueIndex(),
+            occurrenceId = currentOccurrenceId?.value,
+            playWhenReady = engine.playWhenReady,
+            positionMs = engine.positionMs,
+        )
         return replaced
     }
 
@@ -1177,6 +1200,15 @@ internal class ServicePlaybackCoordinator(
             error = effectiveError,
             hasPrevious = hasTraversalTarget(PlaybackTraversalCommand.ExplicitPrevious, currentId),
             hasNext = hasTraversalTarget(PlaybackTraversalCommand.ExplicitNext, currentId),
+        )
+        FourIssuePadDiagnostics.updateQueueSnapshot(
+            playerInstance = diagnosticPlayerInstanceId,
+            queueSize = queueEntries.size,
+            currentIndex = index,
+            occurrenceId = currentId?.value,
+            playWhenReady = engine.playWhenReady,
+            positionMs = engine.positionMs,
+            phase = phase.name,
         )
         publishDestructiveAuthority(snapshot)
         emitMedia3Diagnostic(currentId, remoteSourceState, phase)
