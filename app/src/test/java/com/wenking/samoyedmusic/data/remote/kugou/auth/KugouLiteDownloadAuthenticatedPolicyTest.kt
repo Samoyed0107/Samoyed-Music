@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.data.remote.kugou.auth
 
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -9,6 +10,8 @@ import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,10 +45,30 @@ class KugouLiteDownloadAuthenticatedPolicyTest {
         assertEquals(0, body["relate"].asInt)
         assertEquals(listOf("320"), body.getAsJsonArray("qualities").map { it.asString })
         assertEquals(1, body.getAsJsonArray("resource").size())
-        assertEquals(HQ, body.getAsJsonArray("resource")[0].asJsonObject["hash"].asString)
+        val resource = body.getAsJsonArray("resource")[0].asJsonObject
+        assertEquals(HQ, resource["hash"].asString)
+        assertEquals(444L, resource["album_id"].asLong)
         assertFalse(body.has("need_hash_offset"))
         assertFalse(body.has("support_verify"))
         assertFalse(body.has("need_ogg"))
+    }
+
+    @Test
+    fun minimalNativeMissingOptionalAlbumIdMustNotBecomeZeroSentinel() {
+        val prepared = factory.prepare(
+            liteDownloadPrivilegeRequest(HQ, null, AudioQuality.HighQuality),
+            credential,
+            device,
+        )
+        val resource = JsonParser.parseString(prepared.bodyText())
+            .asJsonObject
+            .getAsJsonArray("resource")[0]
+            .asJsonObject
+
+        assertFalse(
+            "R6 section 36 requires absent optional AlbumID to remain absent; actual resource=$resource",
+            resource.has("album_id"),
+        )
     }
 
     @Test
@@ -80,6 +103,55 @@ class KugouLiteDownloadAuthenticatedPolicyTest {
         assertFalse(query.containsKey("ticket"))
         assertFalse(query.containsKey("module_id"))
         assertTrue(query.containsKey("signature"))
+    }
+
+    @Test
+    fun minimalNativeSourceWireMustNotReinsertZeroAlbumId() {
+        val logical = liteDownloadSourceRequest(
+            LiteDownloadSourceLogical(
+                albumAudioId = "222",
+                albumId = null,
+                fileHash = HI,
+                quality = AudioQuality.HiRes,
+                vipType = 7,
+            ),
+        )
+        assertFalse(logical.query.containsKey("album_id"))
+
+        val prepared = factory.prepare(logical, credential, device)
+        val query = prepared.url.queryParameterNames.associateWith { name ->
+            requireNotNull(prepared.url.queryParameter(name))
+        }
+        assertFalse(
+            "R6 section 36 requires absent optional AlbumID to remain absent from source wire",
+            query.containsKey("album_id"),
+        )
+
+        val signedParameters = query.filterKeys { it != "signature" }
+        assertEquals(KugouSigningProfile.LITE_ANDROID.sign(signedParameters), query["signature"])
+        assertNotEquals(
+            "Signature must use the actual parameter set without an album_id=0 sentinel",
+            KugouSigningProfile.LITE_ANDROID.sign(signedParameters + ("album_id" to "0")),
+            query["signature"],
+        )
+    }
+
+    @Test
+    fun zeroNegativeAndMalformedAlbumIdsRemainRejected() {
+        listOf("0", "-1", "bad").forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                liteDownloadPrivilegeRequest(HQ, invalid, AudioQuality.HighQuality)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                LiteDownloadSourceLogical(
+                    albumAudioId = "222",
+                    albumId = invalid,
+                    fileHash = HI,
+                    quality = AudioQuality.HiRes,
+                    vipType = 7,
+                )
+            }
+        }
     }
 
     private fun okhttp3.Request.bodyText(): String {

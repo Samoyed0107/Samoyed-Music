@@ -132,7 +132,7 @@ internal fun liteDownloadPrivilegeRequest(
         addProperty("type", "audio")
         addProperty("page_id", 0)
         addProperty("hash", hash)
-        addProperty("album_id", normalizedAlbumId?.toLong() ?: 0L)
+        normalizedAlbumId?.let { addProperty("album_id", it.toLong()) }
     }
     val body = JsonObject().apply {
         addProperty("behavior", "download")
@@ -592,10 +592,13 @@ internal class KugouLiteVipWireFactory(
         val resources = semantic.getAsJsonArray("resource")
         require(resources.size() == 1)
         val resource = resources[0].asJsonObject
-        require(resource.keySet() == setOf("type", "page_id", "hash", "album_id"))
+        val baseResourceKeys = setOf("type", "page_id", "hash")
+        require(resource.keySet() == baseResourceKeys || resource.keySet() == baseResourceKeys + "album_id")
         require(resource.get("type")?.asString == "audio" && resource.get("page_id")?.asInt == 0)
         require(FILE_HASH.matches(resource.get("hash")?.asString.orEmpty()))
-        require(resource.get("album_id")?.asLong?.let { it >= 0L } == true)
+        resource.get("album_id")?.let {
+            require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber && it.asLong > 0L)
+        }
         val body = JsonObject().apply {
             addProperty("appid", LITE_VIP_APP_ID.toLong())
             addProperty("clientver", LITE_VIP_PRIVILEGE_CLIENT_VERSION.toLong())
@@ -832,7 +835,6 @@ internal class KugouLiteVipWireFactory(
             "appid" to LITE_VIP_APP_ID,
             "clientver" to LITE_VIP_CLIENT_VERSION,
             "clienttime" to now,
-            "album_id" to (albumId ?: "0"),
             "area_code" to "1",
             "hash" to hash,
             "ssa_flag" to "is_fromtrack",
@@ -848,6 +850,7 @@ internal class KugouLiteVipWireFactory(
             "pidversion" to LITE_VIP_PID_VERSION,
             "cdnBackup" to "1",
         )
+        albumId?.let { params["album_id"] = it }
         request.query["ptype"]?.let {
             it.toInt().also { value -> require(value >= 0) }
             params["ptype"] = it
