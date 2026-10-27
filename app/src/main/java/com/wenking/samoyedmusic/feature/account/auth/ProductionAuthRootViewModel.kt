@@ -15,11 +15,27 @@ import kotlinx.coroutines.launch
 /**
  * Activity/Compose projection of the process-scoped production authentication authority.
  */
-class ProductionAuthRootViewModel(application: Application) : AndroidViewModel(application) {
-    private val runtimes = ProductionAuthRuntimes.production(application)
+class ProductionAuthRootViewModel private constructor(
+    application: Application,
+    private val dependencies: Dependencies,
+) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, Dependencies.production(application))
+
+    internal constructor(
+        application: Application,
+        standardRuntime: ProductionAuthRuntime,
+        liteRuntime: ProductionAuthRuntime,
+        networkMonitor: ValidatedNetworkMonitor,
+    ) : this(application, Dependencies(standardRuntime, liteRuntime, networkMonitor))
+
     // Keep the established Standard process-runtime entry point as the compatibility projection.
-    private val standardRuntime = ProductionAuthRuntime.production(application)
-    private val liteRuntime = runtimes.lite
+    private val standardRuntime = dependencies.standardRuntime
+    private val liteRuntime = dependencies.liteRuntime
+    private val recoveryTriggerOwner = AuthRecoveryTriggerOwner(
+        networkMonitor = dependencies.networkMonitor,
+        standardRuntime = standardRuntime,
+        liteRuntime = liteRuntime,
+    )
 
     var standardAuthState: ProductionAuthState by mutableStateOf(standardRuntime.state.value)
         private set
@@ -62,6 +78,7 @@ class ProductionAuthRootViewModel(application: Application) : AndroidViewModel(a
     }
 
     init {
+        recoveryTriggerOwner.start()
         viewModelScope.launch {
             standardRuntime.state.collect { standardAuthState = it }
         }
@@ -89,6 +106,19 @@ class ProductionAuthRootViewModel(application: Application) : AndroidViewModel(a
         }
     }
 
+    fun onAppForeground() {
+        recoveryTriggerOwner.onAppForeground()
+    }
+
+    fun retryValidation(backend: KugouBackend) {
+        recoveryTriggerOwner.retry(backend)
+    }
+
+    override fun onCleared() {
+        recoveryTriggerOwner.stop()
+        super.onCleared()
+    }
+
     private fun newLoginStateOwner(backend: KugouBackend): ProductionLoginStateOwner =
         ProductionLoginStateOwner(
             when (backend) {
@@ -96,4 +126,21 @@ class ProductionAuthRootViewModel(application: Application) : AndroidViewModel(a
                 KugouBackend.LITE -> liteLoginOperations
             },
         )
+
+    private data class Dependencies(
+        val standardRuntime: ProductionAuthRuntime,
+        val liteRuntime: ProductionAuthRuntime,
+        val networkMonitor: ValidatedNetworkMonitor,
+    ) {
+        companion object {
+            fun production(application: Application): Dependencies {
+                val runtimes = ProductionAuthRuntimes.production(application)
+                return Dependencies(
+                    standardRuntime = ProductionAuthRuntime.production(application),
+                    liteRuntime = runtimes.lite,
+                    networkMonitor = AndroidValidatedNetworkMonitor(application),
+                )
+            }
+        }
+    }
 }

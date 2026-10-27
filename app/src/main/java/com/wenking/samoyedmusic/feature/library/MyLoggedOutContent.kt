@@ -42,18 +42,19 @@ import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 
 internal fun LazyListScope.loggedOutLibraryItems(
     musicEntries: List<MyMusicEntry>,
+    capabilityAccess: (MyCapability) -> MyCapabilityAccess,
     onMusicEntryClick: (MyMusicEntry) -> Unit,
     onListeningRankClick: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
 ) {
     item(key = "my-logged-out-identity") {
-        LoggedOutIdentityHeader(
-            onLoginClick = { onLoginRequested(accountOverviewLoginRequest()) },
+        AccountRecoveryIdentityHeader(
+            access = capabilityAccess(MyCapability.Profile),
+            onAction = onLoginRequested,
         )
     }
     item(key = "my-logged-out-music-heading") {
@@ -65,17 +66,30 @@ internal fun LazyListScope.loggedOutLibraryItems(
         MyMusicEntries(
             entries = musicEntries,
             onEntryClick = onMusicEntryClick,
-            loggedOut = true,
+            loggedOut = capabilityAccess(MyCapability.Profile) is MyCapabilityAccess.LoginRequired ||
+                capabilityAccess(MyCapability.Profile) is MyCapabilityAccess.ReAuthRequired,
+            recovering = capabilityAccess(MyCapability.Profile) == MyCapabilityAccess.ValidationPending ||
+                capabilityAccess(MyCapability.Profile) is MyCapabilityAccess.TemporarilyUnavailable,
+            isEntryEnabled = { entry ->
+                val access = capabilityAccess(entry.capability())
+                access == MyCapabilityAccess.Available || access.loginRequestOrNull() != null
+            },
+            detailLabel = { entry -> capabilityAccess(entry.capability()).presentationLabel() },
         )
     }
     item(key = "my-logged-out-listening-rank") {
+        val access = capabilityAccess(MyCapability.ListeningRank)
         Spacer(modifier = Modifier.height(MyDensity.SectionGap))
         ListeningRankEntry(
             summary = ListeningRankSummary(
                 title = "我的听歌排行",
-                summary = "登录后查看你的听歌记录",
+                summary = access.presentationLabel() ?: "查看你的听歌记录",
             ),
-            onClick = onListeningRankClick,
+            onClick = {
+                access.loginRequestOrNull()?.let(onLoginRequested)
+                    ?: if (access == MyCapabilityAccess.Available) onListeningRankClick() else Unit
+            },
+            enabled = access == MyCapabilityAccess.Available || access.loginRequestOrNull() != null,
         )
     }
     item(key = "my-logged-out-playlists-heading") {
@@ -84,22 +98,19 @@ internal fun LazyListScope.loggedOutLibraryItems(
         Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
     }
     item(key = "my-logged-out-playlists") {
-        LoggedOutPlaylistsGate(
-            onLoginClick = {
-                val access = resolveMyCapability(
-                    sessionState = AccountSessionState.LoggedOut,
-                    capability = MyCapability.SyncedPlaylists,
-                )
-                if (access is MyCapabilityAccess.LoginRequired) {
-                    onLoginRequested(access.request)
-                }
-            },
+        AccountPlaylistsGate(
+            access = capabilityAccess(MyCapability.SyncedPlaylists),
+            onAction = onLoginRequested,
         )
     }
 }
 
 @Composable
-private fun LoggedOutIdentityHeader(onLoginClick: () -> Unit) {
+private fun AccountRecoveryIdentityHeader(
+    access: MyCapabilityAccess,
+    onAction: (LoginRequest) -> Unit,
+) {
+    val presentation = accountGatePresentation(access)
     KcpGlassSurface(
         level = GlassLevel.Level1,
         shape = RoundedCornerShape(KcpRadii.xl),
@@ -120,26 +131,29 @@ private fun LoggedOutIdentityHeader(onLoginClick: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
             ) {
                 Text(
-                    text = "登录酷狗账号",
+                    text = presentation.title,
                     style = MaterialTheme.typography.titleLarge,
                     color = KcpTheme.colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "同步收藏、云盘和你的音乐数据",
+                    text = presentation.detail,
                     style = MaterialTheme.typography.bodyMedium,
                     color = KcpTheme.colors.textSecondary,
                 )
             }
-            LoginOutlineButton(
-                label = "立即登录",
-                onClick = onLoginClick,
-            )
-            KcpIcon(
-                graphic = KcpIconGraphic.ChevronRight,
-                tint = KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(18.dp),
-            )
+            val request = access.loginRequestOrNull()
+            if (presentation.actionLabel != null && request != null) {
+                LoginOutlineButton(
+                    label = presentation.actionLabel,
+                    onClick = { onAction(request) },
+                )
+                KcpIcon(
+                    graphic = KcpIconGraphic.ChevronRight,
+                    tint = KcpTheme.colors.textSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
     }
 }
@@ -198,7 +212,11 @@ private fun LoginOutlineButton(
 }
 
 @Composable
-private fun LoggedOutPlaylistsGate(onLoginClick: () -> Unit) {
+private fun AccountPlaylistsGate(
+    access: MyCapabilityAccess,
+    onAction: (LoginRequest) -> Unit,
+) {
+    val presentation = accountGatePresentation(access)
     KcpGlassSurface(
         level = GlassLevel.Level1,
         shape = RoundedCornerShape(KcpRadii.xl),
@@ -227,23 +245,70 @@ private fun LoggedOutPlaylistsGate(onLoginClick: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "登录后查看和同步你的歌单",
+                    text = presentation.title,
                     style = MaterialTheme.typography.titleMedium,
                     color = KcpTheme.colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "登录后可查看、管理并同步你的歌单",
+                    text = presentation.detail,
                     style = MaterialTheme.typography.bodyMedium,
                     color = KcpTheme.colors.textSecondary,
                 )
-                LoginOutlineButton(
-                    label = "去登录",
-                    onClick = onLoginClick,
-                )
+                val request = access.loginRequestOrNull()
+                if (presentation.actionLabel != null && request != null) {
+                    LoginOutlineButton(
+                        label = presentation.actionLabel,
+                        onClick = { onAction(request) },
+                    )
+                }
             }
         }
     }
+}
+
+private data class AccountGatePresentation(
+    val title: String,
+    val detail: String,
+    val actionLabel: String?,
+)
+
+private fun accountGatePresentation(access: MyCapabilityAccess): AccountGatePresentation = when (access) {
+    is MyCapabilityAccess.LoginRequired -> AccountGatePresentation(
+        title = "登录酷狗账号",
+        detail = "同步收藏、云盘和你的音乐数据",
+        actionLabel = "立即登录",
+    )
+    MyCapabilityAccess.ValidationPending -> AccountGatePresentation(
+        title = "正在验证账号",
+        detail = "验证完成前不会使用本地凭据访问账号数据",
+        actionLabel = null,
+    )
+    is MyCapabilityAccess.TemporarilyUnavailable -> AccountGatePresentation(
+        title = "账号暂时无法验证",
+        detail = "网络恢复后会自动重试，也可以立即重试",
+        actionLabel = if (access.retryRequest != null) "重试" else null,
+    )
+    is MyCapabilityAccess.ReAuthRequired -> AccountGatePresentation(
+        title = "需要重新登录",
+        detail = "当前登录状态已失效，请重新验证账号",
+        actionLabel = "重新登录",
+    )
+    MyCapabilityAccess.Available -> AccountGatePresentation(
+        title = "账号已验证",
+        detail = "账号功能可用",
+        actionLabel = null,
+    )
+    MyCapabilityAccess.NotSupported -> AccountGatePresentation(
+        title = "当前服务暂不支持",
+        detail = "请切换到支持此账号功能的服务",
+        actionLabel = null,
+    )
+    MyCapabilityAccess.Unavailable -> AccountGatePresentation(
+        title = "账号功能暂不可用",
+        detail = "请稍后重试",
+        actionLabel = null,
+    )
 }
 
 @Composable

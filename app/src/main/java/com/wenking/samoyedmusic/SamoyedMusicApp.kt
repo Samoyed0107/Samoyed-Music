@@ -144,6 +144,7 @@ import com.wenking.samoyedmusic.feature.localmusic.localTrackSongActionRequest
 import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.feature.library.MyCapability
 import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
+import com.wenking.samoyedmusic.feature.library.canRetryMyValidation
 import com.wenking.samoyedmusic.feature.library.resolveMyCapability
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
@@ -761,7 +762,7 @@ fun SamoyedMusicApp(
         is MyCapabilityAccess.ReAuthRequired -> reauthReason
         MyCapabilityAccess.NotSupported -> unsupportedReason
         MyCapabilityAccess.ValidationPending -> "账号验证中，相关账号操作暂不可用"
-        MyCapabilityAccess.TemporarilyUnavailable -> "账号状态暂时无法验证，相关账号操作暂不可用"
+        is MyCapabilityAccess.TemporarilyUnavailable -> "账号状态暂时无法验证，相关账号操作暂不可用"
         MyCapabilityAccess.Available,
         MyCapabilityAccess.Unavailable,
         -> pendingReason
@@ -1225,9 +1226,13 @@ fun SamoyedMusicApp(
                     },
                     onDiscoverHeroTarget = onDiscoverHeroTargetRequested,
                     onLoginRequested = { request ->
-                        accountSessionController.requestLogin(request)
-                        onLoginRequested(request)
-                        navController.navigateToLogin()
+                        if (authState.canRetryMyValidation()) {
+                            authRootViewModel.retryValidation(selectedBackend)
+                        } else {
+                            accountSessionController.requestLogin(request)
+                            onLoginRequested(request)
+                            navController.navigateToLogin()
+                        }
                     },
                     onLoginCancelled = accountSessionController::cancelLogin,
                     onLogout = {

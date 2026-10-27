@@ -317,13 +317,14 @@ fun LibraryScreen(
                     }
                     loggedOutLibraryItems(
                         musicEntries = musicSummary.entries,
+                        capabilityAccess = capabilityAccess,
                         onMusicEntryClick = { entry ->
                             when (val access = capabilityAccess(entry.capability())) {
                                 MyCapabilityAccess.Available -> onMusicEntryClick(entry.destination())
                                 is MyCapabilityAccess.LoginRequired -> onLoginRequested(access.request)
                                 is MyCapabilityAccess.ReAuthRequired -> onLoginRequested(access.request)
                                 MyCapabilityAccess.ValidationPending,
-                                MyCapabilityAccess.TemporarilyUnavailable,
+                                is MyCapabilityAccess.TemporarilyUnavailable,
                                 MyCapabilityAccess.NotSupported,
                                 MyCapabilityAccess.Unavailable,
                                 -> Unit

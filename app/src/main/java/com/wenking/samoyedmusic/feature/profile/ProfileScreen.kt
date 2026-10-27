@@ -149,7 +149,7 @@ fun ProfileScreen(
                 }
 
                 MyCapabilityAccess.ValidationPending,
-                MyCapabilityAccess.TemporarilyUnavailable,
+                is MyCapabilityAccess.TemporarilyUnavailable,
                 MyCapabilityAccess.Unavailable,
                 -> Box(
                     modifier = Modifier
@@ -160,7 +160,7 @@ fun ProfileScreen(
                     Text(
                         text = when (access) {
                             MyCapabilityAccess.ValidationPending -> "正在恢复或验证账号状态；暂时不会要求重新登录"
-                            MyCapabilityAccess.TemporarilyUnavailable -> "账号状态或个人资料暂时无法验证"
+                            is MyCapabilityAccess.TemporarilyUnavailable -> "账号状态或个人资料暂时无法验证"
                             else -> "个人资料暂不可用"
                         },
                         style = MaterialTheme.typography.bodyLarge,

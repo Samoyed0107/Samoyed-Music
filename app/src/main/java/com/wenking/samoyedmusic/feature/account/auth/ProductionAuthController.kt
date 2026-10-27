@@ -31,6 +31,8 @@ class ProductionAuthController internal constructor(
     private val transitionLock = Any()
     private val dispatchCoordinator = AuthenticatedDispatchCoordinator(transitionLock, generationAuthority)
     private var transitionRevision: Long = 0L
+    private var nextValidationOperationId: Long = 0L
+    private var activeValidationOperationId: Long? = null
     private var nextQrEpoch: Long = 0L
     private var activeQrChallenge: ActiveQrChallenge? = null
 
@@ -42,6 +44,7 @@ class ProductionAuthController internal constructor(
 
     private fun advanceGenerationLocked(): SessionGeneration {
         check(Thread.holdsLock(transitionLock))
+        activeValidationOperationId = null
         val generation = generationAuthority.advance()
         dispatchCoordinator.detachSupersededLocked()
         return generation
@@ -87,22 +90,56 @@ class ProductionAuthController internal constructor(
         state = state,
     )
 
-    suspend fun restore() {
-        val start = withTransition {
-            val credential = credentialStore.load()
-            if (credential == null) {
-                state = ProductionAuthState.LoggedOut
-                return
-            }
-            val generation = generationAuthority.current()
-            state = ProductionAuthState.Restoring(credential.accountIdentity)
-            RestoreStart(credential, generation)
+    suspend fun restore(onTransition: () -> Unit = {}) {
+        val start = withTransition { beginValidationLocked(requireTransientState = false) } ?: return
+        onTransition()
+        executeDurableValidation(start)
+    }
+
+    suspend fun revalidate(onTransition: () -> Unit = {}): Boolean {
+        val start = withTransition { beginValidationLocked(requireTransientState = true) } ?: return false
+        onTransition()
+        executeDurableValidation(start)
+        return true
+    }
+
+    private fun beginValidationLocked(requireTransientState: Boolean): RestoreStart? {
+        check(Thread.holdsLock(transitionLock))
+        if (requireTransientState) {
+            val unavailable = state as? ProductionAuthState.ValidationUnavailable ?: return null
+            if (!unavailable.error.isRetryableSessionValidationFailure()) return null
         }
+        val credential = credentialStore.load()
+        if (credential == null) {
+            activeValidationOperationId = null
+            state = ProductionAuthState.LoggedOut
+            return null
+        }
+        if (requireTransientState) {
+            val unavailable = state as ProductionAuthState.ValidationUnavailable
+            if (unavailable.accountIdentity != credential.accountIdentity) return null
+        }
+        if (state is ProductionAuthState.LoggedIn) {
+            // Re-entering validation revokes the previously issued executor immediately. A durable
+            // credential remains retained, but it is not authenticated authority while validation runs.
+            advanceGenerationLocked()
+        }
+        val operationId = ++nextValidationOperationId
+        activeValidationOperationId = operationId
+        state = ProductionAuthState.Restoring(credential.accountIdentity)
+        return RestoreStart(
+            credential = credential,
+            generation = generationAuthority.current(),
+            namespace = sessionNamespace,
+            operationId = operationId,
+        )
+    }
+
+    private suspend fun executeDurableValidation(start: RestoreStart) {
         if (!secureSessionValidator.isConfiguredByEvidence) {
             withTransition {
-                if (!generationAuthority.isCurrent(start.generation)) return
-                advanceGenerationLocked()
-                invalidateQrChallengeLocked()
+                if (!isValidationCurrentLocked(start)) return
+                activeValidationOperationId = null
                 state = ProductionAuthState.ValidationUnavailable(
                     start.credential.accountIdentity,
                     AuthFailure.SecureValidationUnavailable,
@@ -112,20 +149,21 @@ class ProductionAuthController internal constructor(
         }
 
         val initialDevice = installIdentityOwner.getOrCreate()
-        val mayRegister = withTransition { generationAuthority.isCurrent(start.generation) }
+        val mayRegister = withTransition { isValidationCurrentLocked(start) }
         if (!mayRegister) return
         val device = when (val registration = registerDeviceIfNeeded(initialDevice, start.credential)) {
             is AuthGatewayResult.Success -> registration.value
             is AuthGatewayResult.Failure -> {
                 withTransition {
-                    if (!generationAuthority.isCurrent(start.generation)) return
+                    if (!isValidationCurrentLocked(start)) return
+                    activeValidationOperationId = null
                     handleRegistrationFailureLocked(start.credential.accountIdentity, registration.error)
                 }
                 return
             }
         }
         val mayValidate = withTransition {
-            if (!generationAuthority.isCurrent(start.generation)) {
+            if (!isValidationCurrentLocked(start)) {
                 false
             } else {
                 state = ProductionAuthState.Validating(start.credential.accountIdentity)
@@ -139,7 +177,8 @@ class ProductionAuthController internal constructor(
                 commitProbe.beforeCommit(AuthCommitKind.RestoreValidation, result.value.accountIdentity)
                 val providerExecutor = gateway.authenticatedExecutor(result.value, device)
                 withTransition {
-                    if (!generationAuthority.isCurrent(start.generation)) return
+                    if (!isValidationCurrentLocked(start)) return
+                    activeValidationOperationId = null
                     acceptValidatedCredentialLocked(
                         expectedIdentity = start.credential.accountIdentity,
                         candidate = result.value,
@@ -150,10 +189,24 @@ class ProductionAuthController internal constructor(
             }
 
             is AuthGatewayResult.Failure -> withTransition {
-                if (!generationAuthority.isCurrent(start.generation)) return
+                if (!isValidationCurrentLocked(start)) return
+                activeValidationOperationId = null
                 handleValidationFailureLocked(start.credential.accountIdentity, result.error)
             }
         }
+    }
+
+    private fun isValidationCurrentLocked(start: RestoreStart): Boolean {
+        check(Thread.holdsLock(transitionLock))
+        return activeValidationOperationId == start.operationId &&
+            start.namespace == sessionNamespace &&
+            generationAuthority.isCurrent(start.generation) &&
+            credentialStore.load() == start.credential &&
+            start.credential.accountIdentity == when (val current = state) {
+                is ProductionAuthState.Restoring -> current.accountIdentity
+                is ProductionAuthState.Validating -> current.accountIdentity
+                else -> return false
+            }
     }
 
     suspend fun registerDeviceIfNeeded(): AuthGatewayResult<InstallDeviceIdentity> {
@@ -549,6 +602,8 @@ class ProductionAuthController internal constructor(
     private data class RestoreStart(
         val credential: AccountCredentialEnvelope,
         val generation: SessionGeneration,
+        val namespace: KugouSessionNamespace,
+        val operationId: Long,
     )
 
     private data class QrReservation(

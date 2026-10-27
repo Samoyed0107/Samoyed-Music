@@ -233,9 +233,9 @@ class MyCapabilityGateTest {
             ),
         )
         val mismatched = loggedInState(KugouSessionNamespace.STANDARD, "same-user")
-        assertSame(
-            MyCapabilityAccess.TemporarilyUnavailable,
-            resolveMyCapability(KugouBackend.LITE, mismatched, MyCapability.ListeningRank),
+        assertTrue(
+            resolveMyCapability(KugouBackend.LITE, mismatched, MyCapability.ListeningRank)
+                is MyCapabilityAccess.TemporarilyUnavailable,
         )
     }
 
@@ -279,21 +279,56 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun nonValidatedAuthStates_useLoggedOutPresentationAndSafeLoginEntry() {
+    fun E08_nonValidatedAuthStates_haveDistinctPendingTransientAndReAuthPresentation() {
         val identity = AccountIdentity(AccountProvider.KUGOU, "standard-user")
-        listOf<ProductionAuthState>(
+        listOf(
             ProductionAuthState.Restoring(identity),
             ProductionAuthState.Validating(identity),
-            ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
-            ProductionAuthState.ReAuthRequired(identity, AuthFailure.SessionExpired),
         ).forEach { state ->
-            assertTrue(resolveMyCapability(
-                KugouBackend.STANDARD,
-                state,
-                MyCapability.Profile,
-            ) is MyCapabilityAccess.LoginRequired)
-            assertEquals(null, accountProjectionStatusMessage(state))
+            assertSame(
+                MyCapabilityAccess.ValidationPending,
+                resolveMyCapability(
+                    KugouBackend.STANDARD,
+                    state,
+                    MyCapability.Profile,
+                ),
+            )
         }
+        val transient = resolveMyCapability(
+            KugouBackend.STANDARD,
+            ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network),
+            MyCapability.Profile,
+        )
+        assertTrue(transient is MyCapabilityAccess.TemporarilyUnavailable)
+        assertEquals(
+            AccountCapability.Profile,
+            requireNotNull((transient as MyCapabilityAccess.TemporarilyUnavailable).retryRequest).intendedCapability,
+        )
+        assertTrue(
+            resolveMyCapability(
+                KugouBackend.STANDARD,
+                ProductionAuthState.ReAuthRequired(identity, AuthFailure.SessionExpired),
+                MyCapability.Profile,
+            ) is MyCapabilityAccess.ReAuthRequired,
+        )
+        assertTrue(
+            resolveMyCapability(
+                KugouBackend.STANDARD,
+                ProductionAuthState.LoggedOut,
+                MyCapability.Profile,
+            ) is MyCapabilityAccess.LoginRequired,
+        )
+        assertEquals("账号验证中", accountProjectionStatusMessage(ProductionAuthState.Restoring(identity)))
+        assertEquals(
+            "账号状态暂时无法验证，请重试",
+            accountProjectionStatusMessage(ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network)),
+        )
+        assertEquals(
+            "登录状态已失效，请重新登录",
+            accountProjectionStatusMessage(ProductionAuthState.ReAuthRequired(identity, AuthFailure.SessionExpired)),
+        )
+        assertTrue(ProductionAuthState.ValidationUnavailable(identity, AuthFailure.Network).canRetryMyValidation())
+        assertFalse(ProductionAuthState.ValidationUnavailable(identity, AuthFailure.SessionExpired).canRetryMyValidation())
     }
 
     @Test
@@ -302,17 +337,27 @@ class MyCapabilityGateTest {
         listOf<ProductionAuthState>(
             ProductionAuthState.RiskVerificationRequired(identity, AuthFailure.RiskVerificationRequired()),
             ProductionAuthState.DeviceValidationRequired(identity, AuthFailure.DeviceValidationRequired()),
-            ProductionAuthState.Error(AuthFailure.Timeout),
         ).forEach { state ->
             assertTrue(
                 resolveMyCapability(
                     KugouBackend.STANDARD,
                     state,
                     MyCapability.Profile,
-                ) is MyCapabilityAccess.LoginRequired,
+                ) is MyCapabilityAccess.ReAuthRequired,
             )
-            assertEquals(null, accountProjectionStatusMessage(state))
+            assertEquals("登录状态已失效，请重新登录", accountProjectionStatusMessage(state))
         }
+        assertTrue(
+            resolveMyCapability(
+                KugouBackend.STANDARD,
+                ProductionAuthState.Error(AuthFailure.Timeout),
+                MyCapability.Profile,
+            ) is MyCapabilityAccess.TemporarilyUnavailable,
+        )
+        assertEquals(
+            "账号服务暂时不可用",
+            accountProjectionStatusMessage(ProductionAuthState.Error(AuthFailure.Timeout)),
+        )
     }
 
     @Test

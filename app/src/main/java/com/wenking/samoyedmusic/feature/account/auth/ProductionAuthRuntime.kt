@@ -15,8 +15,11 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouStandardSecureSessio
 import com.wenking.samoyedmusic.data.remote.kugou.auth.productionAuthenticatedRequestPolicies
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +56,8 @@ class ProductionAuthRuntime internal constructor(
     private val dispatchRegistryFactory: (ProductionAuthRuntime) -> KugouRuntimeSessionRegistry =
         KugouRuntimeSessionRegistry::production,
     private val restoreOnConstruction: Boolean = true,
+    private val revalidationPolicy: AuthRevalidationPolicy = AuthRevalidationPolicy(),
+    private val monotonicTimeMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     val sessionNamespace: KugouSessionNamespace
         get() = controller.sessionNamespace
@@ -96,6 +101,10 @@ class ProductionAuthRuntime internal constructor(
     }
 
     private val restoreStarted = AtomicBoolean(false)
+    private val validationJobLock = Any()
+    private var validationJob: Job? = null
+    private var consecutiveTransientFailures = 0
+    private var nextRevalidationAtMillis = 0L
 
     init {
         if (restoreOnConstruction) startRestore()
@@ -103,9 +112,56 @@ class ProductionAuthRuntime internal constructor(
 
     internal fun startRestore() {
         if (!restoreStarted.compareAndSet(false, true)) return
-        scope.launch {
-            controller.restore()
-            publishControllerState()
+        launchValidation(delayMillis = 0L, bootstrap = true)
+    }
+
+    fun requestRevalidation(@Suppress("UNUSED_PARAMETER") trigger: AuthRevalidationTrigger): Boolean {
+        val current = mutableState.value as? ProductionAuthState.ValidationUnavailable ?: return false
+        if (!current.error.isRetryableSessionValidationFailure()) return false
+        val waitMillis = synchronized(validationJobLock) {
+            if (validationJob?.isActive == true) return false
+            (nextRevalidationAtMillis - monotonicTimeMillis()).coerceAtLeast(0L)
+        }
+        return launchValidation(waitMillis, bootstrap = false)
+    }
+
+    private fun launchValidation(delayMillis: Long, bootstrap: Boolean): Boolean {
+        val job = synchronized(validationJobLock) {
+            if (validationJob?.isActive == true) return false
+            scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    if (delayMillis > 0L) delay(delayMillis)
+                    if (bootstrap) {
+                        controller.restore()
+                    } else {
+                        controller.revalidate(::publishControllerState)
+                    }
+                    publishControllerState()
+                    recordValidationOutcome()
+                } finally {
+                    synchronized(validationJobLock) {
+                        if (validationJob === coroutineContext[Job]) validationJob = null
+                    }
+                }
+            }.also { validationJob = it }
+        }
+        job.start()
+        return true
+    }
+
+    private fun recordValidationOutcome() {
+        synchronized(validationJobLock) {
+            val unavailable = mutableState.value as? ProductionAuthState.ValidationUnavailable
+            if (unavailable != null && unavailable.error.isRetryableSessionValidationFailure()) {
+                consecutiveTransientFailures += 1
+                nextRevalidationAtMillis = monotonicTimeMillis() + revalidationPolicy.delayAfterFailure(
+                    consecutiveFailures = consecutiveTransientFailures,
+                    failure = unavailable.error,
+                )
+            } else {
+                consecutiveTransientFailures = 0
+                nextRevalidationAtMillis = 0L
+            }
         }
     }
 
@@ -151,11 +207,13 @@ class ProductionAuthRuntime internal constructor(
     ): AuthSessionDiagnosticMetadata? = controller.diagnosticMetadataIfCurrent(context)
 
     fun logout() {
+        cancelValidationJob()
         controller.logout()
         publishControllerState()
     }
 
     fun invalidateProviderSession(reason: ProviderSessionInvalidation) {
+        cancelValidationJob()
         controller.invalidateProviderSession(reason)
         publishControllerState()
     }
@@ -167,6 +225,13 @@ class ProductionAuthRuntime internal constructor(
         val result = controller.invalidateProviderSessionIfCurrent(expected, reason)
         if (result == ProviderSessionInvalidationResult.Invalidated) publishControllerState()
         return result
+    }
+
+    private fun cancelValidationJob() {
+        synchronized(validationJobLock) {
+            validationJob?.cancel()
+            validationJob = null
+        }
     }
 
     private fun dispatchState(state: ProductionAuthState): ProductionAuthState = when (state) {

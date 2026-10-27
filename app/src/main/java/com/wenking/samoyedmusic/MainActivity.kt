@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        productionAuthRootViewModel.onAppForeground()
         productionDownloadRootViewModel.onAppForeground()
     }
 

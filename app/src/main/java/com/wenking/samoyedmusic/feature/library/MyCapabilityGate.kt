@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.library
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
+import com.wenking.samoyedmusic.feature.account.auth.isRetryableSessionValidationFailure
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
@@ -62,7 +63,9 @@ sealed interface MyCapabilityAccess {
         val request: LoginRequest,
     ) : MyCapabilityAccess
 
-    data object TemporarilyUnavailable : MyCapabilityAccess
+    data class TemporarilyUnavailable(
+        val retryRequest: LoginRequest?,
+    ) : MyCapabilityAccess
 
     data object NotSupported : MyCapabilityAccess
 
@@ -126,7 +129,7 @@ fun resolveMyCapability(
                     if (
                         authState.context.sessionNamespace == expectedNamespace &&
                         authState.context.sessionGeneration.namespace == expectedNamespace
-                    ) MyCapabilityAccess.Available else MyCapabilityAccess.TemporarilyUnavailable
+                    ) MyCapabilityAccess.Available else MyCapabilityAccess.TemporarilyUnavailable(retryRequest = null)
                 }
                 ProductionAuthState.LoggedOut -> MyCapabilityAccess.LoginRequired(request)
                 is ProductionAuthState.Restoring,
@@ -136,9 +139,18 @@ fun resolveMyCapability(
                 is ProductionAuthState.RiskVerificationRequired,
                 is ProductionAuthState.DeviceValidationRequired,
                 -> MyCapabilityAccess.ReAuthRequired(request)
-                is ProductionAuthState.ValidationUnavailable,
-                is ProductionAuthState.Error,
-                -> MyCapabilityAccess.TemporarilyUnavailable
+                is ProductionAuthState.ValidationUnavailable ->
+                    if (authState.error.isRetryableSessionValidationFailure()) {
+                        MyCapabilityAccess.TemporarilyUnavailable(retryRequest = request)
+                    } else {
+                        MyCapabilityAccess.ReAuthRequired(request)
+                    }
+                is ProductionAuthState.Error ->
+                    if (authState.error.isRetryableSessionValidationFailure()) {
+                        MyCapabilityAccess.TemporarilyUnavailable(retryRequest = null)
+                    } else {
+                        MyCapabilityAccess.ReAuthRequired(request)
+                    }
             }
         } else when (authState) {
             is ProductionAuthState.LoggedIn -> {
@@ -158,15 +170,26 @@ fun resolveMyCapability(
                     MyCapabilityAccess.NotSupported
                 }
             }
-            ProductionAuthState.LoggedOut,
             is ProductionAuthState.Restoring,
             is ProductionAuthState.Validating,
-            is ProductionAuthState.ValidationUnavailable,
+            -> MyCapabilityAccess.ValidationPending
+            is ProductionAuthState.ValidationUnavailable ->
+                if (authState.error.isRetryableSessionValidationFailure()) {
+                    MyCapabilityAccess.TemporarilyUnavailable(retryRequest = request)
+                } else {
+                    MyCapabilityAccess.ReAuthRequired(request)
+                }
+            ProductionAuthState.LoggedOut -> MyCapabilityAccess.LoginRequired(request)
             is ProductionAuthState.ReAuthRequired,
             is ProductionAuthState.RiskVerificationRequired,
             is ProductionAuthState.DeviceValidationRequired,
-            is ProductionAuthState.Error,
-            -> MyCapabilityAccess.LoginRequired(request)
+            -> MyCapabilityAccess.ReAuthRequired(request)
+            is ProductionAuthState.Error ->
+                if (authState.error.isRetryableSessionValidationFailure()) {
+                    MyCapabilityAccess.TemporarilyUnavailable(retryRequest = null)
+                } else {
+                    MyCapabilityAccess.ReAuthRequired(request)
+                }
         }
     }
 }
@@ -176,7 +199,7 @@ internal fun MyCapabilityAccess.presentationLabel(): String? = when (this) {
     is MyCapabilityAccess.LoginRequired -> "登录后可用"
     MyCapabilityAccess.ValidationPending -> "账号验证中"
     is MyCapabilityAccess.ReAuthRequired -> "需要重新验证"
-    MyCapabilityAccess.TemporarilyUnavailable -> "暂时不可用"
+    is MyCapabilityAccess.TemporarilyUnavailable -> "暂时不可用"
     MyCapabilityAccess.NotSupported -> "当前服务暂不支持"
     MyCapabilityAccess.Unavailable -> "暂不可用"
 }
@@ -184,12 +207,35 @@ internal fun MyCapabilityAccess.presentationLabel(): String? = when (this) {
 internal fun MyCapabilityAccess.loginRequestOrNull(): LoginRequest? = when (this) {
     is MyCapabilityAccess.LoginRequired -> request
     is MyCapabilityAccess.ReAuthRequired -> request
+    is MyCapabilityAccess.TemporarilyUnavailable -> retryRequest
     else -> null
 }
 
 internal fun accountProjectionStatusMessage(
-    @Suppress("UNUSED_PARAMETER") authState: ProductionAuthState,
-): String? = null
+    authState: ProductionAuthState,
+): String? = when (authState) {
+    ProductionAuthState.LoggedOut,
+    is ProductionAuthState.LoggedIn,
+    -> null
+    is ProductionAuthState.Restoring,
+    is ProductionAuthState.Validating,
+    -> "账号验证中"
+    is ProductionAuthState.ValidationUnavailable ->
+        if (authState.error.isRetryableSessionValidationFailure()) {
+            "账号状态暂时无法验证，请重试"
+        } else {
+            "登录状态已失效，请重新登录"
+        }
+    is ProductionAuthState.ReAuthRequired,
+    is ProductionAuthState.RiskVerificationRequired,
+    is ProductionAuthState.DeviceValidationRequired,
+    -> "登录状态已失效，请重新登录"
+    is ProductionAuthState.Error ->
+        if (authState.error.isRetryableSessionValidationFailure()) "账号服务暂时不可用" else "登录状态需要重新验证"
+}
+
+internal fun ProductionAuthState.canRetryMyValidation(): Boolean =
+    this is ProductionAuthState.ValidationUnavailable && error.isRetryableSessionValidationFailure()
 
 internal fun MyCapability.accountCapability(): AccountCapability = when (this) {
     MyCapability.Favorites -> AccountCapability.Favorites
