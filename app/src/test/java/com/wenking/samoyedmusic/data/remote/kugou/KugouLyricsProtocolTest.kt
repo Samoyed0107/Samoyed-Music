@@ -4,6 +4,7 @@ import com.wenking.samoyedmusic.core.model.LyricsLookupEvidence
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -85,6 +86,40 @@ class KugouLyricsProtocolTest {
         assertSignatureIsValid(request.url.queryParameterNames.associateWith { name ->
             requireNotNull(request.url.queryParameter(name))
         })
+    }
+
+    @Test
+    fun liteSearchAndDownloadUseLiteRequestProfile() {
+        val evidence = LyricsLookupEvidence(
+            canonicalSongRef = songRef,
+            providerAlbumAudioId = "222",
+            hash = FIXED_HASH,
+            durationMs = 252_000L,
+            keyword = "Artist - Track",
+            backend = KugouBackend.LITE,
+        )
+        val search = KugouLyricsSearchRequestFactory(context) { FIXED_TIME }.create(evidence)
+        assertEquals("3116", search.url.queryParameter("appid"))
+        assertEquals("11520", search.url.queryParameter("clientver"))
+        val searchParameters = search.url.queryParameterNames.associateWith { name ->
+            requireNotNull(search.url.queryParameter(name))
+        }
+        assertEquals(
+            KugouSigningProfile.LITE_ANDROID.sign(searchParameters.filterKeys { it != "signature" }),
+            searchParameters["signature"],
+        )
+
+        val download = KugouLyricsDownloadRequestFactory(context) { FIXED_TIME }
+            .create("123456", "candidate-access-key", backend = KugouBackend.LITE)
+        assertEquals("3116", download.url.queryParameter("appid"))
+        assertEquals("11520", download.url.queryParameter("clientver"))
+        val downloadParameters = download.url.queryParameterNames.associateWith { name ->
+            requireNotNull(download.url.queryParameter(name))
+        }
+        assertEquals(
+            KugouSigningProfile.LITE_ANDROID.sign(downloadParameters.filterKeys { it != "signature" }),
+            downloadParameters["signature"],
+        )
     }
 
     private fun assertSignatureIsValid(parameters: Map<String, String>) {

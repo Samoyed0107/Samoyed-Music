@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import com.wenking.samoyedmusic.core.model.LyricsLookupEvidence
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 
@@ -9,11 +10,28 @@ internal enum class KugouLyricFormat(val queryValue: String) {
     Lrc("lrc"),
 }
 
+internal data class KugouLyricsRequestProfile(
+    val backend: KugouBackend,
+    val appId: String,
+    val clientVersion: String,
+    val signingProfile: KugouSigningProfile,
+)
+
+internal fun kugouLyricsRequestProfile(backend: KugouBackend): KugouLyricsRequestProfile = when (backend) {
+    KugouBackend.STANDARD -> KugouRequestProfiles.STANDARD_MAIN_1005_20489.let {
+        KugouLyricsRequestProfile(backend, it.appId, it.clientVersion, it.signingProfile)
+    }
+    KugouBackend.LITE -> KugouRequestProfiles.ACCEPTED_LITE_SEARCH_3116_11520.let {
+        KugouLyricsRequestProfile(backend, it.appId, it.clientVersion, it.signingProfile)
+    }
+}
+
 internal class KugouLyricsSearchRequestFactory(
     private val context: KugouAnonymousContext = KugouAnonymousContext(),
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
 ) {
     fun create(evidence: LyricsLookupEvidence): Request {
+        val profile = kugouLyricsRequestProfile(evidence.backend)
         val normalizedHash = evidence.hash?.trim()?.takeIf(String::isNotEmpty)
         val normalizedKeyword = evidence.keyword?.trim()?.takeIf(String::isNotEmpty)
         require(normalizedHash != null || normalizedKeyword != null) {
@@ -26,16 +44,16 @@ internal class KugouLyricsSearchRequestFactory(
         val clientTime = clockSeconds().toString()
         val parameters = linkedMapOf(
             "album_audio_id" to albumAudioId,
-            "appid" to KUGOU_APP_ID,
+            "appid" to profile.appId,
             "clienttime" to clientTime,
-            "clientver" to KUGOU_CLIENT_VERSION,
+            "clientver" to profile.clientVersion,
             "duration" to durationMs.toString(),
             "hash" to normalizedHash.orEmpty(),
             "keyword" to normalizedKeyword.orEmpty(),
             "mid" to context.mid,
             "userid" to context.userId,
         )
-        parameters["signature"] = KugouRequestSigner.sign(parameters)
+        parameters["signature"] = profile.signingProfile.sign(parameters)
 
         val url = "https://lyrics.kugou.com/v1/search"
             .toHttpUrl()
@@ -61,7 +79,9 @@ internal class KugouLyricsDownloadRequestFactory(
         lyricId: String,
         accessKey: String,
         format: KugouLyricFormat = KugouLyricFormat.Krc,
+        backend: KugouBackend = KugouBackend.STANDARD,
     ): Request {
+        val profile = kugouLyricsRequestProfile(backend)
         val normalizedId = lyricId.trim().takeIf(String::isNotEmpty)
             ?: throw IllegalArgumentException("Kugou lyrics download requires a lyric ID.")
         val normalizedAccessKey = accessKey.trim().takeIf(String::isNotEmpty)
@@ -69,18 +89,18 @@ internal class KugouLyricsDownloadRequestFactory(
         val clientTime = clockSeconds().toString()
         val parameters = linkedMapOf(
             "accesskey" to normalizedAccessKey,
-            "appid" to KUGOU_APP_ID,
+            "appid" to profile.appId,
             "charset" to "utf8",
             "client" to "mobi",
             "clienttime" to clientTime,
-            "clientver" to KUGOU_CLIENT_VERSION,
+            "clientver" to profile.clientVersion,
             "fmt" to format.queryValue,
             "id" to normalizedId,
             "mid" to context.mid,
             "userid" to context.userId,
             "ver" to "1",
         )
-        parameters["signature"] = KugouRequestSigner.sign(parameters)
+        parameters["signature"] = profile.signingProfile.sign(parameters)
 
         val url = "https://lyrics.kugou.com/download"
             .toHttpUrl()

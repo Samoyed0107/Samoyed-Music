@@ -7,6 +7,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
@@ -226,6 +231,13 @@ class PlayerLyricsRemoteTest {
                 durationMs = 245_000L,
                 playbackAccess = PlaybackAccess.Unresolved,
             ),
+            remoteBinding = KugouRemoteBinding(
+                provenance = KugouBackendProvenance.Known(KugouBackend.LITE),
+                nativeIdentity = KugouNativeIdentity(
+                    KugouNativeIdentityRole.ALBUM_AUDIO_ID,
+                    "222",
+                ),
+            ),
         )
 
         owner.acceptCurrentPlayback(entry)
@@ -385,6 +397,13 @@ class PlayerLyricsRemoteTest {
             song = remoteSong("canonical-switch"),
             source = PlaybackQueueSource.RemoteCatalog,
             sourceContext = PlaybackSourceContext.RemoteResolution,
+            remoteBinding = KugouRemoteBinding(
+                provenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+                nativeIdentity = KugouNativeIdentity(
+                    KugouNativeIdentityRole.MIX_SONG_ID,
+                    "canonical-switch",
+                ),
+            ),
         )
         val provider = providerNativeEntry("provider-switch")
 
@@ -466,6 +485,13 @@ class PlayerLyricsRemoteTest {
             artist = "Artist",
             durationMs = 245_000L,
             playbackAccess = PlaybackAccess.Unresolved,
+        ),
+        remoteBinding = KugouRemoteBinding(
+            provenance = KugouBackendProvenance.Known(KugouBackend.LITE),
+            nativeIdentity = KugouNativeIdentity(
+                KugouNativeIdentityRole.ALBUM_AUDIO_ID,
+                providerAlbumAudioId,
+            ),
         ),
         rankIdentityKey = "rank:1:kugou-album-audio:$providerAlbumAudioId",
     )

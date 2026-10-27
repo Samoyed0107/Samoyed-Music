@@ -218,7 +218,16 @@ internal fun Song.lyricsLookupEvidence(): LyricsLookupEvidence? {
 }
 
 internal fun PlaybackQueueEntry.lyricsLookupEvidence(): LyricsLookupEvidence? {
-    song?.let { return it.lyricsLookupEvidence() }
+    val providerBound =
+        (source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution) ||
+            (source == PlaybackQueueSource.ProviderNativeRemote &&
+                sourceContext is PlaybackSourceContext.KugouProviderNativeResolution)
+    val backend = if (providerBound) {
+        (remoteBinding?.provenance as? KugouBackendProvenance.Known)?.backend ?: return null
+    } else {
+        KugouBackend.STANDARD
+    }
+    song?.let { return it.lyricsLookupEvidence()?.copy(backend = backend) }
     val context = sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return null
     val normalizedTitle = presentation.title.trim().takeIf(String::isNotEmpty)
     val normalizedArtist = presentation.artist.trim().takeIf(String::isNotEmpty)
@@ -231,6 +240,7 @@ internal fun PlaybackQueueEntry.lyricsLookupEvidence(): LyricsLookupEvidence? {
         hash = context.providerHash,
         durationMs = presentation.durationMs?.takeIf { it >= 0L },
         keyword = keyword,
+        backend = backend,
     )
 }
 
@@ -249,7 +259,7 @@ internal fun PlaybackQueueEntry.qualifiedLyricsNotificationIdentity(): Qualified
         source = source,
         remoteBinding = remoteBinding,
         lookupEvidence = lyricsLookupEvidence(),
-        unavailable = isKnownLiteLyricsUnavailable(),
+        unavailable = isProviderLyricsUnavailable(),
     )
 
 @Immutable
@@ -422,13 +432,13 @@ private fun PlaybackQueueEntry.lyricsPlaybackKey(): String = buildString {
     }
 }
 
-private fun PlaybackQueueEntry.isKnownLiteLyricsUnavailable(): Boolean {
+private fun PlaybackQueueEntry.isProviderLyricsUnavailable(): Boolean {
     val providerBound =
         (source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution) ||
             (source == PlaybackQueueSource.ProviderNativeRemote &&
                 sourceContext is PlaybackSourceContext.KugouProviderNativeResolution)
     if (!providerBound) return false
-    return (remoteBinding?.provenance as? KugouBackendProvenance.Known)?.backend == KugouBackend.LITE
+    return remoteBinding?.provenance !is KugouBackendProvenance.Known
 }
 
 object PlayerLyricsCatalog {

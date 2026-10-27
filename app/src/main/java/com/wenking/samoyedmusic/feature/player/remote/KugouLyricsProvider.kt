@@ -399,7 +399,7 @@ internal class KugouRemoteLyricsRepository(
             ?: return RemoteDataResult.Success(LyricsContent.None)
 
         val downloadRequest = try {
-            downloadRequestFactory.create(candidate.id, candidate.accessKey)
+            downloadRequestFactory.create(candidate.id, candidate.accessKey, backend = evidence.backend)
         } catch (_: IllegalArgumentException) {
             return invalid()
         }

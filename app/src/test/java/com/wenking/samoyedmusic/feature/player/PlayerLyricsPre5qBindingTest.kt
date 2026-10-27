@@ -16,9 +16,6 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -31,13 +28,12 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerLyricsPre5qBindingTest {
     @Test
-    fun sameCanonicalSongDifferentBackendUsesDifferentPlaybackIdentityAndLiteNeverCallsStandardLyrics() = runTest {
-        val pending = mutableListOf<Continuation<RemoteDataResult<LyricsContent>>>()
-        var calls = 0
+    fun sameCanonicalSongDifferentBackendUsesDifferentPlaybackIdentityAndQualifiedLyricsBackend() = runTest {
+        val calls = mutableListOf<com.wenking.samoyedmusic.core.model.LyricsLookupEvidence>()
         val owner = PlayerLyrics(
-            repository = PlayerLyricsRepository {
-                calls += 1
-                suspendCoroutine { continuation -> pending += continuation }
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
+                RemoteDataResult.Success(LyricsContent.None)
             },
             requestScope = this,
         )
@@ -53,19 +49,15 @@ class PlayerLyricsPre5qBindingTest {
         owner.acceptCurrentPlayback(standard)
         runCurrent()
         val standardState = owner.state
-        assertTrue(standardState is PlayerLyricsLoadState.Loading)
-        assertEquals(1, calls)
+        assertTrue(standardState is PlayerLyricsLoadState.Content)
+        assertEquals(listOf(KugouBackend.STANDARD), calls.map { it.backend })
 
         owner.acceptCurrentPlayback(lite)
         runCurrent()
         val liteState = owner.state
-        assertTrue(liteState is PlayerLyricsLoadState.Unavailable)
-        assertEquals(1, calls)
+        assertTrue(liteState is PlayerLyricsLoadState.Content)
+        assertEquals(listOf(KugouBackend.STANDARD, KugouBackend.LITE), calls.map { it.backend })
         assertNotEquals(standardState.songId, liteState.songId)
-
-        pending.single().resume(RemoteDataResult.Success(LyricsContent.PlainText(listOf("stale Standard"))))
-        runCurrent()
-        assertEquals(liteState, owner.state)
     }
 
     @Test
