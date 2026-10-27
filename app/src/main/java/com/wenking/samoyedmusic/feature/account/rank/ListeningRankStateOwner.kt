@@ -39,6 +39,19 @@ class ListeningRankStateOwner(
     var state: ListeningRankState by mutableStateOf(ListeningRankState.Idle)
         private set
 
+    /**
+     * Synchronous presentation fence used during backend/account switches. Compose can recompose
+     * before the LaunchedEffect that calls [refreshAuthBinding], so never expose a snapshot or
+     * loading/error state bound to an old account/session even for a single frame.
+     */
+    fun stateFor(context: AuthenticatedRequestContext?): ListeningRankState {
+        if (context == null) return ListeningRankState.LoginRequired
+        return if (
+            boundIdentity == context.accountIdentity &&
+            boundSession == context.sessionGeneration
+        ) state else ListeningRankState.Idle
+    }
+
     fun refreshAuthBinding() {
         val context = currentContext()
         if (context?.accountIdentity == boundIdentity && context?.sessionGeneration == boundSession) return

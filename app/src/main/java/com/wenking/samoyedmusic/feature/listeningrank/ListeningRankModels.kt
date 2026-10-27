@@ -13,6 +13,10 @@ import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry as ProviderListeningRankEntry
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as ProviderListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState as ProviderListeningRankState
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
@@ -128,10 +132,15 @@ internal fun providerListeningRankQueue(entries: List<ProviderListeningRankEntry
         val stableKey = entry.providerListeningRankStableKey()
         val canonical = entry.canonicalSong
         if (canonical != null) {
+            val mixSongId = requireNotNull(entry.canonicalMixSongId)
             PlaybackQueueEntry(
                 song = canonical,
                 source = PlaybackQueueSource.RemoteCatalog,
                 sourceContext = PlaybackSourceContext.RemoteResolution,
+                remoteBinding = KugouRemoteBinding(
+                    provenance = KugouBackendProvenance.Known(entry.backend),
+                    nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, mixSongId),
+                ),
                 rankIdentityKey = stableKey,
             )
         } else {
@@ -146,6 +155,10 @@ internal fun providerListeningRankQueue(entries: List<ProviderListeningRankEntry
                     providerAlbumId = entry.providerAlbumId,
                     providerHash = hash,
                     rankIdentityKey = stableKey,
+                ),
+                remoteBinding = KugouRemoteBinding(
+                    provenance = KugouBackendProvenance.Known(entry.backend),
+                    nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, albumAudioId),
                 ),
                 presentation = PlaybackPresentation(
                     title = entry.title,

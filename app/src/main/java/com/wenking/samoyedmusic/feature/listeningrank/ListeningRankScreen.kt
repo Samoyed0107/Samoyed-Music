@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +54,11 @@ import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
+import com.wenking.samoyedmusic.feature.entitydetail.LiteAlbumDownloadConfirmation
+import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
+import com.wenking.samoyedmusic.feature.download.providerNativeDownloadCandidate
+import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.library.components.CanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
@@ -66,12 +72,33 @@ import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSon
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongAction
+import com.wenking.samoyedmusic.feature.songaction.SongActionCapabilities
+import com.wenking.samoyedmusic.feature.songaction.SongActionConfirmationSurface
+import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
+import com.wenking.samoyedmusic.feature.songaction.SongInformation
+import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongActionHandlers
+import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongOverflowSurface
+import com.wenking.samoyedmusic.feature.songaction.playbackPresentationInformation
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlinx.coroutines.launch
+
+private data class PendingListeningRankNativeAction(
+    val request: ProviderNativeSongActionRequest,
+    val candidate: LiteAlbumDownloadCandidate?,
+)
+
+private data class PendingListeningRankConfirmation(
+    val action: SongAction,
+    val title: String,
+    val onConfirmed: () -> Unit,
+)
 
 @Composable
 fun ListeningRankScreen(
@@ -84,6 +111,10 @@ fun ListeningRankScreen(
     onPlayQueue: (List<PlaybackQueueEntry>, Int, PlaybackQueueDiagnosticSource) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    downloadLibrary: ProductionDownloadLibrary,
+    onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit,
+    onProviderNativeShare: (PlaybackQueueEntry) -> Unit,
+    onProviderNativeSongInformation: (SongInformation) -> Unit,
     onVideoClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -114,6 +145,10 @@ fun ListeningRankScreen(
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
+                    downloadLibrary = downloadLibrary,
+                    onQueueNextEntries = onQueueNextEntries,
+                    onProviderNativeShare = onProviderNativeShare,
+                    onProviderNativeSongInformation = onProviderNativeSongInformation,
                     onVideoClick = onVideoClick,
                     modifier = Modifier.weight(1f),
                 )
@@ -168,6 +203,10 @@ private fun ListeningRankContent(
     onPlayQueue: (List<PlaybackQueueEntry>, Int, PlaybackQueueDiagnosticSource) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    downloadLibrary: ProductionDownloadLibrary,
+    onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit,
+    onProviderNativeShare: (PlaybackQueueEntry) -> Unit,
+    onProviderNativeSongInformation: (SongInformation) -> Unit,
     onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -176,6 +215,52 @@ private fun ListeningRankContent(
     val queue = providerListeningRankQueue(entries)
     val accountPlayTotal = state.accountPlayTotalFor(providerPeriod)
     val dataDate = state.dataDateFor(providerPeriod)
+    var pendingNativeAction by remember { mutableStateOf<PendingListeningRankNativeAction?>(null) }
+    var pendingConfirmation by remember { mutableStateOf<PendingListeningRankConfirmation?>(null) }
+    var downloadSelection by remember { mutableStateOf<List<LiteAlbumDownloadCandidate>?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    pendingNativeAction?.let { pending ->
+        ProviderNativeSongOverflowSurface(
+            request = pending.request,
+            handlers = ProviderNativeSongActionHandlers(
+                onPlayNext = { onQueueNextEntries(listOf(it)) },
+                onDownload = { pending.candidate?.let { candidate -> downloadSelection = listOf(candidate) } },
+                onShare = onProviderNativeShare,
+                onShowInformation = onProviderNativeSongInformation,
+                onConfirmationRequired = { action, confirmed ->
+                    pendingConfirmation = PendingListeningRankConfirmation(action, pending.request.title, confirmed)
+                },
+            ),
+            onDismiss = { pendingNativeAction = null },
+        )
+    }
+    pendingConfirmation?.let { pending ->
+        SongActionConfirmationSurface(
+            action = pending.action,
+            songTitle = pending.title,
+            onConfirm = { pendingConfirmation = null; pending.onConfirmed() },
+            onDismiss = { pendingConfirmation = null },
+        )
+    }
+    downloadSelection?.let { candidates ->
+        LiteAlbumDownloadConfirmation(
+            candidates = candidates,
+            repository = downloadLibrary.liteDownloadCapabilities,
+            onConfirm = { confirmed, quality ->
+                downloadSelection = null
+                scope.launch {
+                    val result = downloadLibrary.admitLiteAlbumDownloads(confirmed, quality)
+                    notice = "已加入下载 ${result.managed.newlyAdmittedCount} 首；已有 " +
+                        "${result.managed.alreadyDownloadedCount + result.managed.alreadyManagedCount} 首；" +
+                        "需 VIP ${result.vipRequiredCount} 首；不可用 ${result.unavailableCount} 首"
+                }
+            },
+            onDismiss = { downloadSelection = null },
+        )
+    }
+    notice?.let { LocalNoticeSurface(it, onDismiss = { notice = null }) }
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(bottom = KcpSpacing.xs),
@@ -222,6 +307,7 @@ private fun ListeningRankContent(
         itemsIndexed(entries, key = { _, entry -> entry.providerListeningRankStableKey() }) { index, entry ->
                         val current = entry.isCurrentListeningRankEntry(playerState)
                         val canonicalSong = entry.canonicalSong
+                        val playbackEntry = queue[index]
                         LibrarySongRow(
                             rowNumber = entry.ordinal,
                             title = entry.title,
@@ -237,8 +323,32 @@ private fun ListeningRankContent(
                                     onPlayPause = onPlayPause,
                                 )
                             },
-                            onOverflow = canonicalSong?.let { song ->
-                                { anchor -> onSongActionRequest(listeningRankSongActionRequest(song, anchor)) }
+                            onOverflow = if (canonicalSong != null) {
+                                { anchor -> onSongActionRequest(listeningRankSongActionRequest(canonicalSong, anchor)) }
+                            } else {
+                                { anchor ->
+                                    val candidate = providerNativeDownloadCandidate(playbackEntry)
+                                    val downloadState = candidate?.let {
+                                        downloadLibrary.resolveProviderNativeDownloadState(it.identity.stableKey)
+                                    } ?: SongDownloadState.Unsupported
+                                    pendingNativeAction = PendingListeningRankNativeAction(
+                                        request = ProviderNativeSongActionRequest(
+                                            title = entry.title,
+                                            context = SongActionContext.RemoteCatalog,
+                                            capabilities = SongActionCapabilities(
+                                                canPlayNext = true,
+                                                canDownload = candidate != null,
+                                                downloadState = downloadState,
+                                                canShare = true,
+                                                canShowInformation = true,
+                                            ),
+                                            information = playbackPresentationInformation(playbackEntry.presentation),
+                                            playbackEntry = playbackEntry,
+                                            anchor = anchor,
+                                        ),
+                                        candidate = candidate,
+                                    )
+                                }
                             },
                             artwork = { ListeningRankArtwork(entry.providerListeningRankStableKey(), entry.artworkUrl) },
                             onMv = canonicalSong?.let { FakeEntityDetailCatalog.videoForSong(it.id) }

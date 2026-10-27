@@ -15,7 +15,7 @@ internal class KugouListeningRankRepository(
 ) : ListeningRankRepository {
     override suspend fun load(context: AuthenticatedRequestContext, period: ListeningRankPeriod): ListeningRankLoadResult {
         val response = try {
-            context.executor.execute(KugouListeningRankProtocol.request(period))
+            context.executor.execute(KugouListeningRankProtocol.request(period, context.sessionNamespace.backend))
         } catch (error: CancellationException) {
             throw error
         } catch (_: RuntimeException) {

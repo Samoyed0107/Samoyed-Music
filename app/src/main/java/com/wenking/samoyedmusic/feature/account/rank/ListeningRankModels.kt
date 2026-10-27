@@ -5,6 +5,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
@@ -29,6 +30,7 @@ data class ListeningRankEntry(
     val providerAudioId: String?,
     val providerAlbumId: String?,
     val canonicalSong: Song?,
+    val backend: KugouBackend = KugouBackend.STANDARD,
 ) {
     constructor(ordinal: Int, song: Song) : this(
         ordinal = ordinal,
@@ -43,6 +45,7 @@ data class ListeningRankEntry(
         providerAudioId = song.providerAudioId,
         providerAlbumId = song.providerAlbumId,
         canonicalSong = song,
+        backend = KugouBackend.STANDARD,
     )
 
     init {

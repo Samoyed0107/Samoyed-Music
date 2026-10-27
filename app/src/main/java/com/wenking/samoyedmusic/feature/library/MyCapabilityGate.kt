@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.library
 
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
@@ -118,7 +119,28 @@ fun resolveMyCapability(
     MyCapability.SyncedPlaylists,
     -> {
         val request = LoginRequest(LoginOrigin.My, capability.accountCapability())
-        when (authState) {
+        if (selectedBackend == KugouBackend.LITE && capability == MyCapability.ListeningRank) {
+            when (authState) {
+                is ProductionAuthState.LoggedIn -> {
+                    val expectedNamespace = KugouSessionNamespace.fromBackend(selectedBackend)
+                    if (
+                        authState.context.sessionNamespace == expectedNamespace &&
+                        authState.context.sessionGeneration.namespace == expectedNamespace
+                    ) MyCapabilityAccess.Available else MyCapabilityAccess.TemporarilyUnavailable
+                }
+                ProductionAuthState.LoggedOut -> MyCapabilityAccess.LoginRequired(request)
+                is ProductionAuthState.Restoring,
+                is ProductionAuthState.Validating,
+                -> MyCapabilityAccess.ValidationPending
+                is ProductionAuthState.ReAuthRequired,
+                is ProductionAuthState.RiskVerificationRequired,
+                is ProductionAuthState.DeviceValidationRequired,
+                -> MyCapabilityAccess.ReAuthRequired(request)
+                is ProductionAuthState.ValidationUnavailable,
+                is ProductionAuthState.Error,
+                -> MyCapabilityAccess.TemporarilyUnavailable
+            }
+        } else when (authState) {
             is ProductionAuthState.LoggedIn -> {
                 if (
                     selectedBackend == KugouBackend.STANDARD ||

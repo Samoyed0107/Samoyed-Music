@@ -5,6 +5,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -295,6 +296,66 @@ internal class KugouLiteAuthRequestFactory(
         }
     }
 
+    /** Official Concept 5.2.9 current-account Listening Rank read. */
+    fun listeningRankRead(
+        logicalRequest: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): Request {
+        require(logicalRequest.backend == KugouBackend.LITE)
+        require(logicalRequest.purpose == LISTENING_RANK_READ_AUTHENTICATED_PURPOSE)
+        require(logicalRequest.method == "POST")
+        require(logicalRequest.endpoint == LITE_LISTENING_RANK_URL)
+        require(logicalRequest.body == null && logicalRequest.binaryBody == null)
+        require(logicalRequest.query.keys == setOf("list_type"))
+        val listType = logicalRequest.query.getValue("list_type").toIntOrNull()
+            ?.takeIf { it == 0 || it == 1 }
+            ?: error("Invalid Lite Listening Rank list_type.")
+        require(credential.protocolProfile == LITE_CREDENTIAL_PROFILE)
+        require(credential.accountIdentity.provider == AccountProvider.KUGOU)
+        val uid = credential.accountIdentity.nativeUserId
+        val numericUid = uid.toLongOrNull()?.takeIf { it > 0L }
+            ?: error("Invalid Lite native user id.")
+        val token = credential.token.requireExactP3Token()
+        val now = clockMillis().also { require(it >= 0L) } / 1_000L
+        // Match official JSONObject insertion bytes exactly; do not let a JSON serializer
+        // introduce alternate escaping into the raw-RSA proof payload.
+        val proofPlain = "{\"clienttime\":$now,\"token\":\"$token\"}"
+        val proof = rawRsaNoPadding(proofPlain.toByteArray(StandardCharsets.UTF_8))
+            .toByteString().hex().uppercase()
+        val body = gson.toJson(
+            linkedMapOf<String, Any>(
+                "userid" to numericUid,
+                "t_userid" to numericUid,
+                "p" to proof,
+                "area_code" to 1,
+                "list_type" to listType,
+                "cover" to 2,
+                "concept" to "1",
+            ),
+        )
+        val query = linkedMapOf(
+            "dfid" to (device.dfid ?: "-"),
+            "appid" to LITE_APP_ID,
+            "mid" to liteMid(device),
+            "uuid" to device.uuid,
+            "clientver" to LITE_PAIR_CLIENT_VERSION,
+            "clienttime" to now.toString(),
+            "plat" to LITE_LISTENING_RANK_PLATFORM,
+        )
+        query["signature"] = KugouSigningProfile.LITE_ANDROID.sign(query, body)
+        val url = LITE_LISTENING_RANK_URL.toHttpUrl().newBuilder().apply {
+            query.forEach { (name, value) -> addQueryParameter(name, value) }
+        }.build()
+        return Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON))
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .boundedLiteAuthResponse()
+            .build()
+    }
+
     /**
      * Concept 5.2.9 NativeParams.getMachineIdCode/getTimeStamp denied-identity branch.
      *
@@ -574,6 +635,7 @@ internal class KugouLiteAuthProviderGateway(
         if (
             request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE &&
             request.purpose != ACCOUNT_READ_PURPOSE &&
+            request.purpose != LISTENING_RANK_READ_AUTHENTICATED_PURPOSE &&
             request.purpose != LITE_VIP_ENTITLEMENT_PURPOSE &&
             request.purpose != LITE_VIP_PRIVILEGE_PURPOSE &&
             request.purpose != LITE_VIP_IDENTITY_PURPOSE &&
@@ -593,6 +655,7 @@ internal class KugouLiteAuthProviderGateway(
             when (request.purpose) {
                 PROFILE_READ_AUTHENTICATED_PURPOSE -> requestFactory.profileRead(request, credential, device)
                 ACCOUNT_READ_PURPOSE -> requestFactory.accountCollectionRead(request, credential, device)
+                LISTENING_RANK_READ_AUTHENTICATED_PURPOSE -> requestFactory.listeningRankRead(request, credential, device)
                 LITE_VIP_ENTITLEMENT_PURPOSE,
                 LITE_VIP_PRIVILEGE_PURPOSE,
                 LITE_VIP_IDENTITY_PURPOSE,
@@ -783,6 +846,8 @@ private const val LITE_QR_OUTER_APP_ID = "1001"
 private const val LITE_SOURCE_APP_ID = "2919"
 private const val LITE_QR_CLIENT_VERSION = "11440"
 private const val LITE_PAIR_CLIENT_VERSION = "11590"
+private const val LITE_LISTENING_RANK_URL = "https://listenservice.kugou.com/v3/get_list"
+private const val LITE_LISTENING_RANK_PLATFORM = "1070"
 private const val LITE_COLLECTION_ROOT_PATH = "/cloudlist.service/v8/get_all_list"
 private const val LITE_COLLECTION_MEMBERS_PATH = "/cloudlist.service/v3/get_list_all_file"
 private const val LITE_COLLECTION_MAX_RESPONSE_BYTES = 1_048_576L

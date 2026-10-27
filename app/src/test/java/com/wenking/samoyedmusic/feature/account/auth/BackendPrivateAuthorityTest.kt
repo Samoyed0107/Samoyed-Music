@@ -34,4 +34,25 @@ class BackendPrivateAuthorityTest {
         assertFalse(accountPrivateAuthorityAvailable(KugouBackend.LITE))
         assertEquals(null, accountPrivateAuthorityOrNull(KugouBackend.LITE, marker))
     }
+
+    @Test
+    fun listeningRankReadAuthority_admitsOnlyMatchingSelectedNamespace_withoutWideningBroadPrivateAuthority() {
+        val standard = context(KugouSessionNamespace.STANDARD, "same-user")
+        val lite = context(KugouSessionNamespace.LITE, "same-user")
+
+        assertTrue(accountListeningRankReadAuthorityOrNull(KugouBackend.STANDARD, standard) === standard)
+        assertTrue(accountListeningRankReadAuthorityOrNull(KugouBackend.LITE, lite) === lite)
+        assertEquals(null, accountListeningRankReadAuthorityOrNull(KugouBackend.LITE, standard))
+        assertEquals(null, accountListeningRankReadAuthorityOrNull(KugouBackend.STANDARD, lite))
+        assertFalse(accountPrivateAuthorityAvailable(KugouBackend.LITE))
+    }
+
+    private fun context(namespace: KugouSessionNamespace, userId: String) = AuthenticatedRequestContext(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, userId),
+        sessionGeneration = SessionGeneration(1, namespace),
+        provider = AccountProvider.KUGOU,
+        deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "device"),
+        executor = AuthenticatedRequestExecutor { AuthenticatedResponse(200, "") },
+        sessionNamespace = namespace,
+    )
 }

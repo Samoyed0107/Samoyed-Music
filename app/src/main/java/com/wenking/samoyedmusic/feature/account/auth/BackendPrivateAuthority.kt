@@ -36,3 +36,19 @@ internal fun <T> accountCollectionReadAuthorityOrNull(
     KugouBackend.LITE,
     -> selectedAuthority
 }
+
+/**
+ * Listening-Rank-only read admission. This deliberately does not widen
+ * [accountPrivateAuthorityAvailable]; Cloud and broad private writes remain Standard-only.
+ */
+internal fun accountListeningRankReadAuthorityOrNull(
+    selectedBackend: KugouBackend,
+    selectedAuthority: AuthenticatedRequestContext?,
+): AuthenticatedRequestContext? {
+    val authority = selectedAuthority ?: return null
+    val expectedNamespace = KugouSessionNamespace.fromBackend(selectedBackend)
+    return authority.takeIf {
+        it.sessionNamespace == expectedNamespace &&
+            it.sessionGeneration.namespace == expectedNamespace
+    }
+}

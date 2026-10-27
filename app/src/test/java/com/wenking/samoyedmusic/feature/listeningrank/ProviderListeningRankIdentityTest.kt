@@ -6,6 +6,9 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry as ProviderRankEntry
 import com.wenking.samoyedmusic.feature.localmusic.Stage1DownloadLibraryState
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
@@ -61,10 +64,13 @@ class ProviderListeningRankIdentityTest {
         assertNull(more.capabilities.favoriteSong)
         assertNull(more.capabilities.playlistSong)
         assertFalse(more.capabilities.canAddToPlaylist)
-        assertFalse(more.capabilities.canDownload)
-        assertFalse(more.capabilities.canShare)
+        assertTrue(more.capabilities.canDownload)
+        assertTrue(more.capabilities.canShare)
         assertTrue(more.capabilities.canShowInformation)
-        assertEquals(listOf(SongActionId.SongInfo), actions.map { it.id })
+        assertEquals(
+            listOf(SongActionId.Download, SongActionId.Share, SongActionId.SongInfo),
+            actions.map { it.id },
+        )
         assertEquals("Provider Only", more.information.fields.first().value)
         assertNull(player.state.currentFavoriteWriteMetadata)
     }
@@ -78,6 +84,21 @@ class ProviderListeningRankIdentityTest {
         assertNull(first.canonicalMixSongId)
         assertFalse(first.providerListeningRankStableKey().contains("remote_kugou_song_"))
         assertFalse(first.providerListeningRankStableKey() == second.providerListeningRankStableKey())
+    }
+
+    @Test
+    fun liteProviderOnlyRankEntryCarriesKnownLiteAlbumAudioAuthorityIntoQueueAndSharedActions() {
+        val entry = providerEntry(ordinal = 1, backend = KugouBackend.LITE)
+        val queued = providerListeningRankQueue(listOf(entry)).single()
+        val binding = requireNotNull(queued.remoteBinding)
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/listeningrank/ListeningRankScreen.kt").readText()
+
+        assertEquals(KugouBackendProvenance.Known(KugouBackend.LITE), binding.provenance)
+        assertEquals(KugouNativeIdentityRole.ALBUM_AUDIO_ID, binding.nativeIdentity.role)
+        assertEquals("222", binding.nativeIdentity.value)
+        assertTrue(source.contains("ProviderNativeSongActionRequest("))
+        assertTrue(source.contains("providerNativeDownloadCandidate(playbackEntry)"))
+        assertTrue(source.contains("onQueueNextEntries(listOf(it))"))
     }
 
     @Test
@@ -221,7 +242,11 @@ class ProviderListeningRankIdentityTest {
         providerAlbumAudioId = "222",
     )
 
-    private fun providerEntry(ordinal: Int, artworkUrl: String? = null) = ProviderRankEntry(
+    private fun providerEntry(
+        ordinal: Int,
+        artworkUrl: String? = null,
+        backend: KugouBackend = KugouBackend.STANDARD,
+    ) = ProviderRankEntry(
         ordinal = ordinal,
         title = "Provider Only",
         artist = "Artist",
@@ -234,6 +259,7 @@ class ProviderListeningRankIdentityTest {
         providerAudioId = "333",
         providerAlbumId = "444",
         canonicalSong = null,
+        backend = backend,
     )
 
     private companion object {

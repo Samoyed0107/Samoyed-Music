@@ -174,23 +174,21 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun liteLoggedIn_admitsProfileAndCollectionReads_only() {
+    fun liteLoggedIn_admitsProfileCollectionAndListeningRankReads_only() {
         val state = loggedInState(KugouSessionNamespace.LITE, "lite-user")
 
         listOf(
             MyCapability.Profile,
             MyCapability.Favorites,
             MyCapability.SyncedPlaylists,
+            MyCapability.ListeningRank,
         ).forEach { capability ->
             assertSame(
                 MyCapabilityAccess.Available,
                 resolveMyCapability(KugouBackend.LITE, state, capability),
             )
         }
-        listOf(
-            MyCapability.ListeningRank,
-            MyCapability.PrivateMusicCloud,
-        ).forEach { capability ->
+        listOf(MyCapability.PrivateMusicCloud).forEach { capability ->
             assertSame(
                 MyCapabilityAccess.NotSupported,
                 resolveMyCapability(KugouBackend.LITE, state, capability),
@@ -207,6 +205,37 @@ class MyCapabilityGateTest {
         assertEquals(
             "lite-user",
             (state as ProductionAuthState.LoggedIn).context.accountIdentity.nativeUserId,
+        )
+    }
+
+    @Test
+    fun liteListeningRank_exposesTruthfulLoginAndValidationStates_withoutOpeningCloud() {
+        val request = resolveMyCapability(KugouBackend.LITE, ProductionAuthState.LoggedOut, MyCapability.ListeningRank)
+        assertTrue(request is MyCapabilityAccess.LoginRequired)
+        assertEquals(
+            AccountCapability.ListeningRank,
+            (request as MyCapabilityAccess.LoginRequired).request.intendedCapability,
+        )
+        assertSame(
+            MyCapabilityAccess.ValidationPending,
+            resolveMyCapability(
+                KugouBackend.LITE,
+                ProductionAuthState.Restoring(AccountIdentity(AccountProvider.KUGOU, "lite-user")),
+                MyCapability.ListeningRank,
+            ),
+        )
+        assertSame(
+            MyCapabilityAccess.NotSupported,
+            resolveMyCapability(
+                KugouBackend.LITE,
+                loggedInState(KugouSessionNamespace.LITE, "lite-user"),
+                MyCapability.PrivateMusicCloud,
+            ),
+        )
+        val mismatched = loggedInState(KugouSessionNamespace.STANDARD, "same-user")
+        assertSame(
+            MyCapabilityAccess.TemporarilyUnavailable,
+            resolveMyCapability(KugouBackend.LITE, mismatched, MyCapability.ListeningRank),
         )
     }
 

@@ -113,7 +113,17 @@ class ProfileRankRootConvergenceTest {
         assertFalse(app.contains("profileState = if (selectedBackend == KugouBackend.STANDARD)"))
         assertTrue(
             app.contains(
-                "listeningRankState = if (selectedBackend == KugouBackend.STANDARD) listeningRankStateOwner.state",
+                "val listeningRankAuthenticatedRequestContext = accountListeningRankReadAuthorityOrNull(",
+            ),
+        )
+        assertTrue(
+            app.contains(
+                "listeningRankState = listeningRankStateOwner.stateFor(listeningRankAuthenticatedRequestContext)",
+            ),
+        )
+        assertTrue(
+            app.contains(
+                "if (listeningRankAuthenticatedRequestContext != null) listeningRankStateOwner.load(period)",
             ),
         )
         assertTrue(

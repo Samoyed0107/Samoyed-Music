@@ -61,6 +61,7 @@ import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.accountCollectionReadAuthorityOrNull
+import com.wenking.samoyedmusic.feature.account.auth.accountListeningRankReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountProfileReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
@@ -501,6 +502,10 @@ fun SamoyedMusicApp(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
+    val listeningRankAuthenticatedRequestContext = accountListeningRankReadAuthorityOrNull(
+        selectedBackend,
+        authRootViewModel.authenticatedRequestContext(selectedBackend),
+    )
     val cloudDeleteAuthBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
@@ -564,7 +569,7 @@ fun SamoyedMusicApp(
         ListeningRankStateOwner(
             currentContext = {
                 val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
+                accountListeningRankReadAuthorityOrNull(
                     backend,
                     authRootViewModel.authenticatedRequestContext(backend),
                 )
@@ -584,9 +589,18 @@ fun SamoyedMusicApp(
         cloudReadStateOwner.refreshAuthBinding()
         cloudWriteStateOwner.refreshAuthBinding()
         accountWriteStateOwner.refreshAuthBinding()
-        listeningRankStateOwner.refreshAuthBinding()
         if (authenticatedRequestContext != null) {
             cloudReadStateOwner.refresh()
+        }
+    }
+    LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
+        listeningRankAuthenticatedRequestContext?.accountIdentity,
+        listeningRankAuthenticatedRequestContext?.sessionGeneration,
+    ) {
+        listeningRankStateOwner.refreshAuthBinding()
+        if (listeningRankAuthenticatedRequestContext != null) {
             listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)
         }
     }
@@ -1070,9 +1084,9 @@ fun SamoyedMusicApp(
                         }
                     },
                     profileState = profileStateOwner.state,
-                    listeningRankState = if (selectedBackend == KugouBackend.STANDARD) listeningRankStateOwner.state else com.wenking.samoyedmusic.feature.account.rank.ListeningRankState.LoginRequired,
+                    listeningRankState = listeningRankStateOwner.stateFor(listeningRankAuthenticatedRequestContext),
                     onListeningRankLoad = { period ->
-                        if (selectedBackend == KugouBackend.STANDARD) listeningRankStateOwner.load(period)
+                        if (listeningRankAuthenticatedRequestContext != null) listeningRankStateOwner.load(period)
                     },
                     cloudReadState = if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.state else com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState.LoginRequired,
                     cloudWriteState = cloudWriteStateOwner.state,

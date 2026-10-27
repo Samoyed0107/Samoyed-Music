@@ -24,8 +24,11 @@ import com.wenking.samoyedmusic.feature.account.rank.ListeningRankSnapshot
 /** Feature semantics only. The later Auth policy owns all identity, credentials and signing. */
 internal class KugouListeningRankProtocol {
     companion object {
-        fun request(period: ListeningRankPeriod): AuthenticatedRequest = AuthenticatedRequest(
-            backend = KugouBackend.STANDARD,
+        fun request(
+            period: ListeningRankPeriod,
+            backend: KugouBackend = KugouBackend.STANDARD,
+        ): AuthenticatedRequest = AuthenticatedRequest(
+            backend = backend,
             purpose = AuthenticatedRequestPurpose("listening-rank-read"),
             endpoint = "https://listenservice.kugou.com/v3/get_list",
             method = "POST",
@@ -51,13 +54,16 @@ internal class KugouListeningRankProtocol {
         val echo = data.long("list_type")
         if (data.has("list_type") && echo != period.listType.toLong()) return invalid()
         val totalField = if (period == ListeningRankPeriod.RecentWeek) "total_week" else "total_history"
-        val total = data.long(totalField)
-        if (data.has(totalField) && (total == null || total < 0)) return invalid()
+        val periodTotal = data.long(totalField)
+        if (data.has(totalField) && (periodTotal == null || periodTotal < 0)) return invalid()
+        val liteTotal = data.long("listen_total")
+        if (data.has("listen_total") && (liteTotal == null || liteTotal < 0)) return invalid()
+        val total = periodTotal ?: liteTotal
         val entries = ArrayList<ListeningRankEntry>(rows.size())
         for (index in 0 until rows.size()) {
             val row = rows[index].takeIf { it.isJsonObject }?.asJsonObject ?: return invalid()
             if (index == 0) PlaybackVipRankDiagnostics.emit(rankRowStructuralFingerprint(row))
-            val entry = entry(row, index + 1) ?: return invalid()
+            val entry = entry(row, index + 1, context.sessionNamespace.backend) ?: return invalid()
             entries += entry
         }
         RemoteDataResult.Success(ListeningRankSnapshot(
@@ -73,7 +79,7 @@ internal class KugouListeningRankProtocol {
         }
     }
 
-    private fun entry(row: JsonObject, ordinal: Int): ListeningRankEntry? {
+    private fun entry(row: JsonObject, ordinal: Int, backend: KugouBackend): ListeningRankEntry? {
         val info = if (row.has("info")) row.get("info").takeIf { it.isJsonObject }?.asJsonObject ?: return null else row
         val identity = identityEvidence(row, info) ?: return null
         val albumId = when (val parsed = agreedPositiveId(row, info, listOf("AlbumID", "album_id"))) {
@@ -85,6 +91,7 @@ internal class KugouListeningRankProtocol {
         val title = rawTitle.removePrefix("$artist - ").trim().takeIf(String::isNotEmpty) ?: return null
         val album = firstTextAcross(row, info, "AlbumName", "album_name", "albumname")
         val hash = firstTextAcross(row, info, "FileHash", "Hash", "hash")
+            ?: firstTextAcross(row, info, "hash_128")
         if (identity.mixSongId == null && hash.isNullOrBlank()) return null
         val durationMs = durationMsAcross(row, info)
         val artworkUrl = firstTextAcross(row, info, "Image", "image", "img", "album_sizable_cover", "sizable_cover")
@@ -119,6 +126,7 @@ internal class KugouListeningRankProtocol {
             providerAudioId = identity.audioId,
             providerAlbumId = albumId,
             canonicalSong = canonicalSong,
+            backend = backend,
         )
     }
 

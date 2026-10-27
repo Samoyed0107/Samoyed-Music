@@ -348,7 +348,7 @@ fun KcpNavHost(
         accountIdentity = selectedAuthContext?.accountIdentity,
         sessionGeneration = selectedAuthContext?.sessionGeneration,
     )
-    val privateListeningRankState = if (standardPrivateAuthoritySelected) listeningRankState else ListeningRankState.LoginRequired
+    val privateListeningRankState = listeningRankState
     val privateCloudReadState = if (standardPrivateAuthoritySelected) cloudReadState else CloudReadState.LoginRequired
     val privateCloudWriteState = if (standardPrivateAuthoritySelected) cloudWriteState else CloudWriteState.Idle
     val pageLyricsPresentationPreferenceStore = remember(context.applicationContext) {
@@ -1268,15 +1268,27 @@ fun KcpNavHost(
                 )
             } else {
                 ListeningRankScreen(
-                    sessionState = privateAccountSessionState,
+                    sessionState = selectedAccountSessionState,
                     state = privateListeningRankState,
-                    onLoadPeriod = { period -> if (standardPrivateAuthoritySelected) onListeningRankLoad(period) },
+                    onLoadPeriod = onListeningRankLoad,
                     playerState = playerState,
                     onBack = navController::navigateUp,
                     onLoginRequested = onLoginRequested,
                     onPlayQueue = onPlayerPlayQueueEntriesWithDiagnosticSource,
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
+                    downloadLibrary = downloadLibrary,
+                    onQueueNextEntries = onPlayerQueueNextEntries,
+                    onProviderNativeShare = { entry ->
+                        context.launchSystemShare(
+                            textSharePayload(
+                                title = entry.presentation.title,
+                                creator = entry.presentation.artist,
+                                chooserTitle = "分享歌曲",
+                            ),
+                        )
+                    },
+                    onProviderNativeSongInformation = onProviderNativeSongInformation,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                 )
             }

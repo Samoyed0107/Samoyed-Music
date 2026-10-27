@@ -34,8 +34,10 @@ import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankSnapshot
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.playback.FakePlayerController
+import java.lang.reflect.Proxy
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
@@ -257,12 +259,30 @@ class ListeningRankComposeBehaviorTest {
                     onPlayQueue = { _, _, _ -> },
                     onPlayPause = {},
                     onSongActionRequest = {},
+                    downloadLibrary = emptyDownloadLibrary(),
+                    onQueueNextEntries = {},
+                    onProviderNativeShare = {},
+                    onProviderNativeSongInformation = {},
                 )
             }
         }
         composeRule.waitForIdle()
         return entry
     }
+
+    private fun emptyDownloadLibrary(): ProductionDownloadLibrary = Proxy.newProxyInstance(
+        ProductionDownloadLibrary::class.java.classLoader,
+        arrayOf(ProductionDownloadLibrary::class.java),
+    ) { proxy, method, args ->
+        when (method.name) {
+            "getDownloadedTracks", "getDownloadedVideos", "getActiveDownloads" -> emptyList<Any>()
+            "isRootReady" -> true
+            "hashCode" -> 0
+            "equals" -> proxy === args?.firstOrNull()
+            "toString" -> "EmptyListeningRankDownloadLibrary"
+            else -> error("Unexpected download library access: ${method.name}")
+        }
+    } as ProductionDownloadLibrary
 
     private companion object {
         const val TITLE = "Provider Only"

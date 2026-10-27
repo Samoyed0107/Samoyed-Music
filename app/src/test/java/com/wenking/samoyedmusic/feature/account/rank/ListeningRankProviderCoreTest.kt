@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
@@ -13,6 +14,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.rank.remote.KugouListeningRankProtocol
 import com.wenking.samoyedmusic.feature.account.rank.remote.KugouListeningRankRepository
@@ -42,6 +44,28 @@ class ListeningRankProviderCoreTest {
         assertEquals(245_000L, entry.durationMs)
         assertNull(entry.canonicalSong)
         assertNull(entry.canonicalMixSongId)
+    }
+
+    @Test fun liteOfficialShape_acceptsListenTotalNumericDateAndHash128_withoutInventingMixSongId() {
+        val liteContext = AuthenticatedRequestContext(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
+            sessionGeneration = SessionGeneration(3, KugouSessionNamespace.LITE),
+            provider = AccountProvider.KUGOU,
+            deviceContext = AuthenticatedDeviceContext("lite-mid", "lite-uuid", "lite-dfid", "lite"),
+            executor = AuthenticatedRequestExecutor { AuthenticatedResponse(200, "") },
+            sessionNamespace = KugouSessionNamespace.LITE,
+        )
+        val body = success("""{"listen_total":77,"data_date":20261027,"lists":[{"album_audio_id":222,"hash_128":"0123456789abcdef0123456789abcdef","name":"Lite Provider","singername":"Artist"}]}""")
+
+        val snapshot = (KugouListeningRankProtocol().parse(body, liteContext, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success).value
+        val entry = snapshot.entries.single()
+
+        assertEquals(77L, snapshot.accountPlayTotal)
+        assertEquals("20261027", snapshot.dataDate)
+        assertEquals("0123456789abcdef0123456789abcdef", entry.hash)
+        assertEquals("222", entry.providerAlbumAudioId)
+        assertNull(entry.canonicalMixSongId)
+        assertEquals(KugouBackend.LITE, entry.backend)
     }
 
     @Test fun mixedCanonicalProviderOnlyCanonicalRowsRetainProviderOrderAndIdentityDomains() {
@@ -271,8 +295,40 @@ class ListeningRankProviderCoreTest {
         assertEquals(ListeningRankState.Idle, owner.state)
     }
 
+    @Test fun synchronousProjectionNeverExposesOldBackendSnapshotBeforeBindingRefresh() = runBlocking {
+        val standard = context("8", 2, KugouSessionNamespace.STANDARD)
+        val lite = context("8", 2, KugouSessionNamespace.LITE)
+        var current: AuthenticatedRequestContext? = standard
+        val owner = ListeningRankStateOwner(
+            ListeningRankRepository { ctx, period -> ListeningRankLoadResult.Success(snapshot(ctx, period)) },
+            { current },
+            this,
+        )
+        owner.load(ListeningRankPeriod.RecentWeek)
+        yield()
+        assertTrue(owner.state is ListeningRankState.Empty)
+        assertTrue(owner.stateFor(standard) is ListeningRankState.Empty)
+
+        current = lite
+        // Recomposition may happen here before refreshAuthBinding/LaunchedEffect executes.
+        assertEquals(ListeningRankState.Idle, owner.stateFor(lite))
+        owner.refreshAuthBinding()
+        assertEquals(ListeningRankState.Idle, owner.stateFor(lite))
+    }
+
     private fun success(data: String) = """{"status":1,"error_code":0,"data":$data}"""
     private fun contextWithResponse(status: Int, body: String) = context.copy(executor = AuthenticatedRequestExecutor { AuthenticatedResponse(status, body) })
-    private fun context(user: String, generation: Long) = AuthenticatedRequestContext(AccountIdentity(AccountProvider.KUGOU, user), SessionGeneration(generation), AccountProvider.KUGOU, AuthenticatedDeviceContext("mid", "uuid", null, "android"), AuthenticatedRequestExecutor { AuthenticatedResponse(200, "") })
+    private fun context(
+        user: String,
+        generation: Long,
+        namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
+    ) = AuthenticatedRequestContext(
+        AccountIdentity(AccountProvider.KUGOU, user),
+        SessionGeneration(generation, namespace),
+        AccountProvider.KUGOU,
+        AuthenticatedDeviceContext("mid", "uuid", null, "android"),
+        AuthenticatedRequestExecutor { AuthenticatedResponse(200, "") },
+        namespace,
+    )
     private fun snapshot(context: AuthenticatedRequestContext, period: ListeningRankPeriod) = ListeningRankSnapshot(context.accountIdentity, context.sessionGeneration, period, emptyList(), null, null)
 }
