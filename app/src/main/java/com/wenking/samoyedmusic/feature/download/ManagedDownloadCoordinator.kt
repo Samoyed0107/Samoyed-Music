@@ -180,6 +180,26 @@ class ManagedDownloadCoordinator(
         }
     }
 
+    suspend fun prepareExplicitTransferIfCurrent(
+        expected: ManagedDownloadAttempt,
+        now: Long,
+        isAuthorized: () -> Boolean,
+    ): ManagedDownloadAttempt? = lane(expected.requestIdentity.ownershipKey).withLock {
+        val current = repository.getAttempt(expected.managedDownloadId) ?: return@withLock null
+        if (current != expected || !isAuthorized() ||
+            current.phase !in setOf(
+                ManagedDownloadAttemptPhase.Paused,
+                ManagedDownloadAttemptPhase.FailedTransfer,
+                ManagedDownloadAttemptPhase.TransferInProgress,
+            )
+        ) return@withLock null
+        current.copy(
+            phase = ManagedDownloadAttemptPhase.TransferInProgress,
+            updatedAtEpochMillis = now,
+            failureDetail = null,
+        ).also(repository::putAttempt)
+    }
+
     internal suspend fun rejectExplicitResume(
         attempt: ManagedDownloadAttempt,
         reason: DownloadResumeRejection,
@@ -373,6 +393,20 @@ class ManagedDownloadCoordinator(
             }
         }
         reconcileCompleted()
+    }
+
+    /** Explicit Retry for one previously selected failed publication, not global startup recovery. */
+    suspend fun recoverFailedPublicationIfCurrent(
+        expected: ManagedDownloadAttempt,
+        now: Long,
+        isAuthorized: () -> Boolean,
+    ): Boolean = lane(expected.requestIdentity.ownershipKey).withLock {
+        val current = repository.getAttempt(expected.managedDownloadId) ?: return@withLock false
+        if (current != expected || current.phase != ManagedDownloadAttemptPhase.FailedPublish ||
+            !isAuthorized()
+        ) return@withLock false
+        recoverPublication(current, now)
+        true
     }
 
     suspend fun reconcileCompleted() {

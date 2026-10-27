@@ -329,7 +329,7 @@ private fun PublicRankContent(
                         { anchor ->
                             val candidate = providerNativeDownloadCandidate(selected)
                             val downloadState = candidate?.let {
-                                downloadLibrary.resolveProviderNativeDownloadState(it.identity.stableKey)
+                                downloadLibrary.resolveProviderNativeDownloadState(it)
                             } ?: SongDownloadState.Unsupported
                             pendingAction = PendingPublicRankAction(
                                 ProviderNativeSongActionRequest(

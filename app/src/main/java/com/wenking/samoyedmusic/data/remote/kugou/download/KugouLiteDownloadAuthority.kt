@@ -169,7 +169,7 @@ internal class KugouLiteDownloadAuthority(
         val privilege = when (val result = fetchPrivilege(
             context,
             baseHash,
-            candidate.identity.albumId.toString(),
+            candidate.identity.albumId?.toString(),
             quality,
         )) {
             is PrivilegeResult.Failure -> return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
@@ -187,7 +187,7 @@ internal class KugouLiteDownloadAuthority(
             context = context,
             request = request,
             privilege = privilege,
-            knownAlbumId = candidate.identity.albumId.toString(),
+            knownAlbumId = candidate.identity.albumId?.toString(),
             canonicalBaseHash = baseHash,
         )
         if (admission is LiteDownloadAdmission.Accepted) staged[request.stableId] = admission
@@ -225,7 +225,7 @@ internal class KugouLiteDownloadAuthority(
                         "Lite provider-native resume omitted the canonical Standard hash.",
                     ),
                 )
-            baseHash to request.nativeAlbum.albumId.toString()
+            baseHash to request.nativeAlbum.albumId?.toString()
         } else {
             val ref = request.songRef ?: return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Lite Download canonical Song identity is missing."),
@@ -384,7 +384,7 @@ internal class KugouLiteDownloadAuthority(
         val albumId: String?
         if (request.nativeAlbum != null) {
             albumAudioId = request.nativeAlbum.albumAudioId.toString()
-            albumId = request.nativeAlbum.albumId.toString()
+            albumId = request.nativeAlbum.albumId?.toString()
         } else {
             val ref = request.songRef?.takeIf {
                 it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song

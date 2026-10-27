@@ -324,12 +324,12 @@ private fun ListeningRankContent(
                                 )
                             },
                             onOverflow = if (canonicalSong != null) {
-                                { anchor -> onSongActionRequest(listeningRankSongActionRequest(canonicalSong, anchor)) }
+                                { anchor -> onSongActionRequest(listeningRankSongActionRequest(canonicalSong, anchor, playbackEntry)) }
                             } else {
                                 { anchor ->
                                     val candidate = providerNativeDownloadCandidate(playbackEntry)
                                     val downloadState = candidate?.let {
-                                        downloadLibrary.resolveProviderNativeDownloadState(it.identity.stableKey)
+                                        downloadLibrary.resolveProviderNativeDownloadState(it)
                                     } ?: SongDownloadState.Unsupported
                                     pendingNativeAction = PendingListeningRankNativeAction(
                                         request = ProviderNativeSongActionRequest(
@@ -389,11 +389,12 @@ internal fun dispatchListeningRankRowPlayback(
 internal fun listeningRankSongActionRequest(
     song: Song,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor? = null,
+    playbackEntry: PlaybackQueueEntry? = null,
 ): SongActionRequest = remoteSongActionRequest(
     song = song,
     context = SongActionContext.RemoteCatalog,
     anchor = anchor,
-)
+).copy(playbackEntry = playbackEntry)
 
 @Composable
 private fun ListeningRankSummaryCard(

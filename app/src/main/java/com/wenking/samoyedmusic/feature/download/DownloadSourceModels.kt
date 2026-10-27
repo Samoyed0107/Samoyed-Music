@@ -9,13 +9,15 @@ import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 
 /** Album membership/source locator, deliberately independent of canonical MixSongID. */
 data class ProviderNativeAlbumDownloadIdentity(
-    val albumId: Long,
+    val albumId: Long?,
     val albumAudioId: Long,
-    val audioId: Long,
+    val audioId: Long?,
 ) {
     val provenance: KugouBackendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE)
-    init { require(albumId > 0 && albumAudioId > 0 && audioId > 0) }
-    val stableKey: String get() = "lite-album:$albumId:$albumAudioId:$audioId"
+    init { require((albumId == null || albumId > 0) && albumAudioId > 0 && (audioId == null || audioId > 0)) }
+    // Existing fully populated durable keys remain backward compatible. Absent optional IDs
+    // have an explicit distinct representation; they must never be inferred or fabricated.
+    val stableKey: String get() = "lite-album:${albumId ?: "-"}:$albumAudioId:${audioId ?: "-"}"
 }
 
 /** Download capability is intentionally independent from PlaybackAccess. */
@@ -159,6 +161,20 @@ internal fun DownloadRequestIdentity.matchesManagedSourceProjection(other: Downl
         (canonicalBaseContentKey == null ||
             other.canonicalBaseContentKey == null ||
             canonicalBaseContentKey == other.canonicalBaseContentKey)
+
+/** Optional native IDs are evidence, not prerequisites or wildcard guesses for known conflicts.
+ * A sparse Lite row may match one fuller persisted operation on AAI + compatible base hash;
+ * multiple compatible operations must still be rejected by the caller as ambiguous. */
+internal fun DownloadRequestIdentity.matchesProviderNativeTarget(target: LiteAlbumDownloadCandidate): Boolean {
+    val persisted = nativeAlbum ?: return false
+    val current = target.identity
+    return backendProvenance == KugouBackendProvenance.Known(KugouBackend.LITE) &&
+        persisted.albumAudioId == current.albumAudioId &&
+        (persisted.albumId == null || current.albumId == null || persisted.albumId == current.albumId) &&
+        (persisted.audioId == null || current.audioId == null || persisted.audioId == current.audioId) &&
+        (canonicalBaseContentKey == null ||
+            canonicalBaseContentKey == target.candidateHash.trim().lowercase())
+}
 
 enum class DownloadContainerFamily {
     Mp3,

@@ -1,6 +1,8 @@
 package com.wenking.samoyedmusic.feature.download
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
@@ -20,10 +22,12 @@ data class LiteAlbumDownloadCandidate(
  */
 fun providerNativeDownloadCandidate(entry: PlaybackQueueEntry): LiteAlbumDownloadCandidate? {
     if (entry.source != PlaybackQueueSource.ProviderNativeRemote || entry.song != null) return null
+    // Never turn a Standard (or unknown legacy) playback occurrence into Lite asset authority.
+    if (entry.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE)) return null
     val context = entry.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return null
     val albumAudioId = context.providerAlbumAudioId.toLongOrNull()?.takeIf { it > 0L } ?: return null
-    val audioId = context.providerAudioId?.toLongOrNull()?.takeIf { it > 0L } ?: return null
-    val albumId = context.providerAlbumId?.toLongOrNull()?.takeIf { it > 0L } ?: return null
+    val audioId = context.providerAudioId?.toLongOrNull()?.takeIf { it > 0L }
+    val albumId = context.providerAlbumId?.toLongOrNull()?.takeIf { it > 0L }
     val baseHash = context.providerHash.trim().takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) } ?: return null
     return LiteAlbumDownloadCandidate(
         identity = ProviderNativeAlbumDownloadIdentity(albumId, albumAudioId, audioId),

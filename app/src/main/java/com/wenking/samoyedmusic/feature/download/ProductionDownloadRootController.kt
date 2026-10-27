@@ -267,6 +267,26 @@ internal class ProductionDownloadRootController(
         return executor.pause(attempt.requestIdentity, File(attempt.partialPath))
     }
 
+    fun pauseIfCurrent(expected: ManagedDownloadAttempt, isAuthorized: () -> Boolean): Boolean {
+        if (!isAuthorized()) return false
+        val current = repository.getAttempt(expected.managedDownloadId) ?: return false
+        if (current != expected || current.phase != ManagedDownloadAttemptPhase.TransferInProgress || !isAuthorized()) return false
+        authorizingJobs[expected.managedDownloadId]?.let { it.cancel(); return true }
+        return executor.pause(expected.requestIdentity, File(expected.partialPath))
+    }
+
+    fun resumeIfCurrent(expected: ManagedDownloadAttempt, isAuthorized: () -> Boolean): Boolean {
+        if (!isAuthorized()) return false
+        val current = repository.getAttempt(expected.managedDownloadId) ?: return false
+        if (current != expected || current.phase !in setOf(ManagedDownloadAttemptPhase.Paused, ManagedDownloadAttemptPhase.FailedTransfer)) return false
+        return launchAttempt(
+            managedDownloadId = expected.managedDownloadId,
+            explicit = true,
+            expectedAttempt = expected,
+            explicitAuthorization = isAuthorized,
+        )
+    }
+
     fun cancel(managedDownloadId: String): Boolean {
         val attempt = repository.getAttempt(managedDownloadId) ?: return false
         // Cancelling the read-only authorization itself must retain the task and its partial.
@@ -328,6 +348,18 @@ internal class ProductionDownloadRootController(
 
     fun retryRecovery() {
         scope.launch { recoverStartup() }
+    }
+
+    fun retryFailedPublicationIfCurrent(
+        expected: ManagedDownloadAttempt,
+        isAuthorized: () -> Boolean,
+    ) {
+        if (expected.phase != ManagedDownloadAttemptPhase.FailedPublish || !isAuthorized()) return
+        scope.launch {
+            if (coordinator.recoverFailedPublicationIfCurrent(expected, now(), isAuthorized)) {
+                refresh(initialized = true)
+            }
+        }
     }
 
     suspend fun admitExactAndAwait(
@@ -462,6 +494,8 @@ internal class ProductionDownloadRootController(
         managedDownloadId: String,
         explicit: Boolean,
         initialAuthority: VipPreparationAuthority? = null,
+        expectedAttempt: ManagedDownloadAttempt? = null,
+        explicitAuthorization: (() -> Boolean)? = null,
     ): Boolean {
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
@@ -469,7 +503,15 @@ internal class ProductionDownloadRootController(
             var executionAuthority = initialAuthority
             try {
                 val prepared = if (explicit) {
-                    coordinator.prepareExplicitTransfer(managedDownloadId, now())
+                    if (expectedAttempt != null) {
+                        coordinator.prepareExplicitTransferIfCurrent(
+                            expectedAttempt,
+                            now(),
+                            explicitAuthorization ?: { true },
+                        )
+                    } else {
+                        coordinator.prepareExplicitTransfer(managedDownloadId, now())
+                    }
                 } else {
                     repository.getAttempt(managedDownloadId)
                 } ?: return@launch

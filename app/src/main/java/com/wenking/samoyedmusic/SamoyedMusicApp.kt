@@ -308,7 +308,7 @@ internal fun resolvePlayerMoreRequest(
         val candidate = providerNativeDownloadCandidate(current)
         val nativeDownloadState = candidate?.let {
             downloadLibrary.resolveProviderNativeDownloadState(
-                it.identity.stableKey,
+                it,
                 occurrenceAuthority::authorize,
             )
         } ?: com.wenking.samoyedmusic.feature.songaction.SongDownloadState.Unsupported

@@ -64,11 +64,12 @@ class ProviderListeningRankIdentityTest {
         assertNull(more.capabilities.favoriteSong)
         assertNull(more.capabilities.playlistSong)
         assertFalse(more.capabilities.canAddToPlaylist)
-        assertTrue(more.capabilities.canDownload)
+        // This row defaults to Known(STANDARD): it cannot borrow Lite D1 Download authority.
+        assertFalse(more.capabilities.canDownload)
         assertTrue(more.capabilities.canShare)
         assertTrue(more.capabilities.canShowInformation)
         assertEquals(
-            listOf(SongActionId.Download, SongActionId.Share, SongActionId.SongInfo),
+            listOf(SongActionId.Share, SongActionId.SongInfo),
             actions.map { it.id },
         )
         assertEquals("Provider Only", more.information.fields.first().value)

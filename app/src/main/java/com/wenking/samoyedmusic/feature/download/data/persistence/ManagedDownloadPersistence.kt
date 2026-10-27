@@ -393,9 +393,9 @@ private fun requestFromDisk(disk: RequestDisk): DownloadRequestIdentity {
             requestedQuality = enumValue<AudioQuality>(requireField(disk.requestedQuality, "request.requestedQuality"), "request.requestedQuality"),
             providerContentKey = requireField(disk.providerContentKey, "request.providerContentKey"),
             nativeAlbum = com.wenking.samoyedmusic.feature.download.ProviderNativeAlbumDownloadIdentity(
-                requireField(disk.albumId, "request.albumId"),
+                disk.albumId,
                 requireField(disk.albumAudioId, "request.albumAudioId"),
-                requireField(disk.audioId, "request.audioId"),
+                disk.audioId,
             ),
             backendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE),
             canonicalBaseContentKey = disk.canonicalBaseContentKey,

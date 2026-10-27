@@ -72,7 +72,7 @@ internal fun LiteAlbumDetailDestination(
     downloadCapabilities: DownloadQualityCapabilityRepository = KugouDownloadQualityCapabilityRepository(),
     onDownloadsAdmittedAtQuality:
         (suspend (Collection<LiteAlbumDownloadCandidate>, AudioQuality) -> LiteAlbumDownloadBatchResult)? = null,
-    resolveProviderNativeDownloadState: (String) -> SongDownloadState = { SongDownloadState.Unsupported },
+    resolveProviderNativeDownloadState: (LiteAlbumDownloadCandidate) -> SongDownloadState = { SongDownloadState.Unsupported },
     onQueueNextEntry: (PlaybackQueueEntry) -> Unit = {},
     onShareEntry: (PlaybackQueueEntry) -> Unit = {},
     onShowInformation: (SongInformation) -> Unit = {},
@@ -166,7 +166,7 @@ private fun LiteAlbumReadOnlyPresentation(
     downloadCapabilities: DownloadQualityCapabilityRepository,
     onDownloadsAdmittedAtQuality:
         (suspend (Collection<LiteAlbumDownloadCandidate>, AudioQuality) -> LiteAlbumDownloadBatchResult)?,
-    resolveProviderNativeDownloadState: (String) -> SongDownloadState,
+    resolveProviderNativeDownloadState: (LiteAlbumDownloadCandidate) -> SongDownloadState,
     onQueueNextEntry: (PlaybackQueueEntry) -> Unit,
     onShareEntry: (PlaybackQueueEntry) -> Unit,
     onShowInformation: (SongInformation) -> Unit,
@@ -308,7 +308,7 @@ private fun LiteAlbumReadOnlyPresentation(
                         val rowSourceContext = localEntry?.sourceContext ?: queue.getOrNull(index)?.sourceContext
                         val providerEntry = queue.getOrNull(index)
                         val resolvedDownloadState = candidate?.let {
-                            resolveProviderNativeDownloadState(it.identity.stableKey)
+                            resolveProviderNativeDownloadState(it)
                         }
                         val providerDownloadState = when {
                             resolvedDownloadState != null && resolvedDownloadState !is SongDownloadState.Unsupported ->

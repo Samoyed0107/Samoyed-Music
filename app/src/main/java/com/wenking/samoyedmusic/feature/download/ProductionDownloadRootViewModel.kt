@@ -391,7 +391,7 @@ interface DownloadLibraryProjection {
     val downloadedTracks: List<DownloadedKugouTrack>
     fun resolve(request: SongActionRequest): SongActionRequest
     fun resolveProviderNativeDownloadState(
-        sourceKey: String,
+        target: LiteAlbumDownloadCandidate,
         isAuthorized: (() -> Boolean)? = null,
     ): SongDownloadState = SongDownloadState.Available
 }
@@ -663,23 +663,21 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
     }
 
     override fun resolveProviderNativeDownloadState(
-        sourceKey: String,
+        target: LiteAlbumDownloadCandidate,
         isAuthorized: (() -> Boolean)?,
     ): SongDownloadState {
         if (!rootState.initialized) return SongDownloadState.Restoring
+        // AAI and compatible optional IDs identify a native source; a conflicting known base
+        // rejects it even when exactly one managed rendition exists. Standard cannot match Lite.
         val candidates = buildList {
             rootState.durableState.activeAttemptsById.values.forEach { attempt ->
-                if (attempt.requestIdentity.sourceKey == sourceKey &&
-                    attempt.requestIdentity.backendProvenance ==
-                    KugouBackendProvenance.Known(KugouBackend.LITE)
+                if (attempt.requestIdentity.matchesProviderNativeTarget(target)
                 ) {
                     add(attempt.requestIdentity to attempt.managedDownloadId)
                 }
             }
             rootState.durableState.completedById.values.forEach { completed ->
-                if (completed.requestIdentity.sourceKey == sourceKey &&
-                    completed.requestIdentity.backendProvenance ==
-                    KugouBackendProvenance.Known(KugouBackend.LITE)
+                if (completed.requestIdentity.matchesProviderNativeTarget(target)
                 ) {
                     add(completed.requestIdentity to completed.managedDownloadId)
                 }
@@ -690,7 +688,36 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         val (identity, managedId) = candidates.single()
         val state = rootState.projectedStateFor(identity) ?: return SongDownloadState.Available
         if (state is ProductionDownloadState.Missing) return SongDownloadState.Available
-        return state.toSongDownloadState(managedId, isAuthorized)
+        val capturedAttempt = rootState.durableState.activeAttemptsById[managedId]
+        val capturedCompletion = rootState.durableState.completedById[managedId]
+        val verifyLiveTarget = {
+            (isAuthorized?.invoke() != false) &&
+                ((capturedAttempt != null && rootState.durableState.activeAttemptsById[managedId] == capturedAttempt) ||
+                    (capturedCompletion != null && rootState.durableState.completedById[managedId] == capturedCompletion)) &&
+                identity.matchesProviderNativeTarget(target)
+        }
+        if (state is ProductionDownloadState.FailedPublication) {
+            // Native Retry must never invoke retryRecovery(), which scans unrelated attempts.
+            return SongDownloadState.FailedPublication(state.detail) {
+                capturedAttempt?.let { controller.retryFailedPublicationIfCurrent(it, verifyLiveTarget) }
+            }
+        }
+        if (state is ProductionDownloadState.Transferring) {
+            return SongDownloadState.Transferring(state.progressFraction) {
+                capturedAttempt?.let { controller.pauseIfCurrent(it, verifyLiveTarget) }
+            }
+        }
+        if (state is ProductionDownloadState.Paused) {
+            return SongDownloadState.Paused(state.progressFraction) {
+                capturedAttempt?.let { controller.resumeIfCurrent(it, verifyLiveTarget) }
+            }
+        }
+        if (state is ProductionDownloadState.FailedTransfer) {
+            return SongDownloadState.FailedTransfer(state.detail) {
+                capturedAttempt?.let { controller.resumeIfCurrent(it, verifyLiveTarget) }
+            }
+        }
+        return state.toSongDownloadState(managedId, verifyLiveTarget)
     }
 
     override fun planDownloads(songs: Collection<Song>): ManagedDownloadPlan =
@@ -951,7 +978,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             if (isAuthorized?.invoke() != false) controller.resume(managedDownloadId)
         }
         is ProductionDownloadState.FailedPublication -> SongDownloadState.FailedPublication(detail) {
-            controller.retryRecovery()
+            if (isAuthorized?.invoke() != false) controller.retryRecovery()
         }
         is ProductionDownloadState.Unverified -> SongDownloadState.Unverified {
             if (rootState.durableState.completedById[managedDownloadId] == download) {
