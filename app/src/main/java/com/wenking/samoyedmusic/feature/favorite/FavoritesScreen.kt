@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -99,7 +101,9 @@ fun FavoritesScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     val state = rememberFavoritesUiState()
-    var songsState by remember { mutableStateOf(FavoriteSongsCollectionState()) }
+    var songsState by rememberSaveable(stateSaver = FavoriteSongsCollectionState.Saver) {
+        mutableStateOf(FavoriteSongsCollectionState())
+    }
     var sortExpanded by remember { mutableStateOf(false) }
     val songsVisible = state.selectedCollection == FavoriteCollectionSegment.Favorites &&
         state.selectedCategory == FavoriteContentCategory.Songs
@@ -236,6 +240,7 @@ private fun FavoriteSongsContent(
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
     var pendingDownloadPlan by remember { mutableStateOf<ManagedDownloadPlan?>(null) }
     var downloadNotice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -267,7 +272,7 @@ private fun FavoriteSongsContent(
 
         val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
         Column(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), state = listState) {
                 item("favorites-header") { header() }
                 stickyHeader("favorites-song-controls") {
                     Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {

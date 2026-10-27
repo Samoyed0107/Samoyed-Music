@@ -15,6 +15,23 @@ import org.junit.Test
 
 class FavoritesClosureTest {
     @Test
+    fun recreationRestoresPresentationOnlyAndDiscardsOldDeletionTargets() {
+        val restored = FavoriteSongsCollectionState.Saver.restore(
+            listOf("true", "dream", "song_name"),
+        )!!
+        assertTrue(restored.search.isActive)
+        assertEquals("dream", restored.search.query)
+        assertEquals("song_name", restored.selectedSortOptionId)
+        assertFalse(restored.selection.isActive)
+        assertTrue(restored.selection.selectedIds.isEmpty())
+        assertTrue(restored.pendingRemovalIds.isEmpty())
+        assertEquals(
+            favoriteSongSortOptions.first().id,
+            FavoriteSongsCollectionState.Saver.restore(listOf("false", "", "invalid_sort"))!!.selectedSortOptionId,
+        )
+    }
+
+    @Test
     fun categoryOrderAndManagementBoundaryMatchFrozenContract() {
         assertEquals(
             listOf("歌曲", "歌手", "专辑", "视频"),

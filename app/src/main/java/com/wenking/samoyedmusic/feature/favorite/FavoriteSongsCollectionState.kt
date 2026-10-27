@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.favorite
 
+import androidx.compose.runtime.saveable.Saver
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchItem
 import com.wenking.samoyedmusic.feature.library.components.CollectionSearchResults
@@ -30,6 +31,20 @@ data class FavoriteSongsCollectionState(
     val selection: CollectionSelectionState<String> = CollectionSelectionState(),
     val pendingRemovalIds: List<String> = emptyList(),
 ) {
+    companion object {
+        // Neither selection nor a pending destructive confirmation survives recreation.
+        val Saver: Saver<FavoriteSongsCollectionState, List<String>> = Saver(
+            save = { listOf(it.search.isActive.toString(), it.search.query, it.selectedSortOptionId) },
+            restore = { saved ->
+                FavoriteSongsCollectionState(
+                    search = CollectionSearchState(saved.getOrNull(0) == "true", saved.getOrNull(1).orEmpty()),
+                    selectedSortOptionId = saved.getOrNull(2)
+                        ?.takeIf { id -> favoriteSongSortOptions.any { it.id == id } }
+                        ?: favoriteSongSortOptions.first().id,
+                )
+            },
+        )
+    }
     val sortState: CollectionSortState
         get() = CollectionSortState.create(favoriteSongSortOptions, selectedSortOptionId)
 
