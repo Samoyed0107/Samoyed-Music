@@ -77,7 +77,9 @@ import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongInformation
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
 
@@ -113,29 +115,22 @@ fun RankingScreen(
     playerState: PlayerUiState,
     downloadLibrary: ProductionDownloadLibrary,
     onBack: () -> Unit,
-    onPlayQueue: (List<Song>, Int) -> Unit,
-    onQueueNext: (List<Song>) -> Unit,
+    onPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onQueueNextEntries: (List<PlaybackQueueEntry>) -> Unit,
     onPlayPause: () -> Unit,
-    onSongActionRequest: (SongActionRequest) -> Unit,
-    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
-    onVideoClick: (String) -> Unit,
+    onShareEntry: (PlaybackQueueEntry) -> Unit,
+    onShowInformation: (SongInformation) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var sourceSelection by remember { mutableStateOf(RankingSourceSelection()) }
-    val collection = rankingCollection(sourceSelection.selected)
-    DiscoverReadOnlyCollectionScreen(
-        collection = collection,
+    LitePublicRankingScreen(
         playerState = playerState,
         downloadLibrary = downloadLibrary,
         onBack = onBack,
-        onPlayQueue = onPlayQueue,
-        onQueueNext = onQueueNext,
+        onPlayQueueEntries = onPlayQueueEntries,
+        onQueueNextEntries = onQueueNextEntries,
         onPlayPause = onPlayPause,
-        onSongActionRequest = onSongActionRequest,
-        onAddToPlaylist = onAddToPlaylist,
-        onVideoClick = onVideoClick,
-        rankingSourceSelection = sourceSelection,
-        onRankingSourceSelected = { source -> sourceSelection = sourceSelection.select(source) },
+        onShareEntry = onShareEntry,
+        onShowInformation = onShowInformation,
         modifier = modifier,
     )
 }

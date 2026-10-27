@@ -648,12 +648,19 @@ fun KcpNavHost(
                 playerState = playerState,
                 downloadLibrary = downloadLibrary,
                 onBack = navController::navigateUp,
-                onPlayQueue = onPlayerPlayQueue,
-                onQueueNext = onPlayerQueueNext,
+                onPlayQueueEntries = onPlayerPlayQueueEntries,
+                onQueueNextEntries = onPlayerQueueNextEntries,
                 onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
-                onAddToPlaylist = onAddToPlaylist,
-                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                onShareEntry = { entry ->
+                    context.launchSystemShare(
+                        textSharePayload(
+                            title = entry.presentation.title,
+                            creator = entry.presentation.artist,
+                            chooserTitle = "分享歌曲",
+                        ),
+                    )
+                },
+                onShowInformation = onProviderNativeSongInformation,
             )
         }
         composable(AppDestination.DiscoverPlaylistRecommendations.route) {
