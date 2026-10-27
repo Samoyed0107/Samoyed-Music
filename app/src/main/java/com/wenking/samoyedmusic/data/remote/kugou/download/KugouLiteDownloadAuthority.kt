@@ -413,15 +413,28 @@ internal class KugouLiteDownloadAuthority(
                 DownloadPadParseOutcome.INVALID_RESPONSE,
             )
         }
-        if (parsed.orderedRelateGoods.isNotEmpty()) {
+        // The download endpoint can return a parent plus ordered related renditions. The
+        // requested quality must be authorized by its own tuple, not by a sibling or parent.
+        val exactChildren = parsed.orderedRelateGoods.filter { it.quality == quality }
+        val candidates = if (exactChildren.isNotEmpty()) exactChildren else
+            listOfNotNull(parsed.top.takeIf { it.quality == quality })
+        val row = candidates.firstOrNull()
+        // Duplicate same-quality entries must agree on identity AND access, even if the first
+        // one looks valid. A top-level tuple for that quality cannot contradict its children.
+        val conflicting = candidates.size != 1 && candidates.any { candidate ->
+            candidate.hash != candidates.first().hash ||
+                candidate.downloadAccess() != candidates.first().downloadAccess()
+        }
+        val topConflict = exactChildren.isNotEmpty() && parsed.top.quality == quality &&
+            (parsed.top.hash != row?.hash || parsed.top.downloadAccess() != row?.downloadAccess())
+        if (row == null || conflicting || topConflict) {
             return finish(
                 PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
-                DownloadPadParseOutcome.RELATE_GOODS_UNEXPECTED,
+                DownloadPadParseOutcome.QUALITY_MISMATCH,
                 providerStatus = parsed.providerStatus,
                 providerErrorCode = parsed.providerErrorCode,
             )
         }
-        val row = parsed.top
         val renditionHash = row.hash?.trim()?.lowercase()?.takeIf(HASH::matches)
             ?: return finish(
                 PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
@@ -429,6 +442,14 @@ internal class KugouLiteDownloadAuthority(
                 providerStatus = parsed.providerStatus,
                 providerErrorCode = parsed.providerErrorCode,
             )
+        if (quality == AudioQuality.Standard && renditionHash != normalizedTarget) {
+            return finish(
+                PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
+                DownloadPadParseOutcome.RENDITION_HASH_INVALID,
+                providerStatus = parsed.providerStatus,
+                providerErrorCode = parsed.providerErrorCode,
+            )
+        }
         if (row.quality != quality) {
             return finish(
                 PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
