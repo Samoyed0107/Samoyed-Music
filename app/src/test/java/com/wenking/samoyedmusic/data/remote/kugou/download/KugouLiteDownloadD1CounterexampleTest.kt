@@ -296,6 +296,57 @@ class KugouLiteDownloadD1CounterexampleTest {
         assertEquals(listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE), fixture.purposes)
     }
 
+    @Test
+    fun d18_duplicateAlbumIdentityConflictIsOrderIndependent() = runBlocking {
+        listOf(
+            PrivilegeShape.ConflictingAlbumForward,
+            PrivilegeShape.ConflictingAlbumReverse,
+        ).forEach { shape ->
+            val fixture = Fixture(access = Access.Free, privilegeShape = shape)
+            val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+            assertTrue("shape=$shape admission=$admission", admission is LiteDownloadAdmission.Rejected)
+            assertEquals(listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE), fixture.purposes)
+        }
+    }
+
+    @Test
+    fun d19_duplicateGrantConflictIsOrderIndependent() = runBlocking {
+        listOf(
+            PrivilegeShape.IncompleteGrantForward,
+            PrivilegeShape.IncompleteGrantReverse,
+            PrivilegeShape.DifferentGrantForward,
+            PrivilegeShape.DifferentGrantReverse,
+        ).forEach { shape ->
+            val fixture = Fixture(access = Access.Free, privilegeShape = shape)
+            val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+            assertTrue("shape=$shape admission=$admission", admission is LiteDownloadAdmission.Rejected)
+            assertEquals(listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE), fixture.purposes)
+        }
+    }
+
+    @Test
+    fun d20_sameQualityTopChildAdmissionEvidenceMustAgree() = runBlocking {
+        listOf(
+            PrivilegeShape.TopChildAlbumConflict,
+            PrivilegeShape.TopChildIncompleteGrant,
+        ).forEach { shape ->
+            val fixture = Fixture(access = Access.Free, privilegeShape = shape)
+            val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+            assertTrue("shape=$shape admission=$admission", admission is LiteDownloadAdmission.Rejected)
+            assertEquals(listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE), fixture.purposes)
+        }
+    }
+
+    @Test
+    fun d21_caseEquivalentSameTierHashesRemainAccepted() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.CaseEquivalentDuplicate)
+
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Accepted)
+        assertEquals(HQ, (admission as LiteDownloadAdmission.Accepted).descriptor.providerRenditionHash)
+    }
+
     private enum class Access { Free, Vip, Unknown }
     private enum class PrivilegeShape {
         ExactTop,
@@ -303,6 +354,15 @@ class KugouLiteDownloadD1CounterexampleTest {
         ConflictingHighQuality,
         MixedAccessRelateGoods,
         WrongStandardHash,
+        ConflictingAlbumForward,
+        ConflictingAlbumReverse,
+        IncompleteGrantForward,
+        IncompleteGrantReverse,
+        DifferentGrantForward,
+        DifferentGrantReverse,
+        TopChildAlbumConflict,
+        TopChildIncompleteGrant,
+        CaseEquivalentDuplicate,
     }
 
     private class Fixture(
@@ -437,14 +497,20 @@ class KugouLiteDownloadD1CounterexampleTest {
                 Access.Vip -> "\"status\":0,\"privilege\":10,\"fail_process\":4,\"pay_type\":3"
                 Access.Unknown -> "\"status\":0,\"privilege\":8,\"fail_process\":4,\"pay_type\":3"
             }
-            val selectedTuple = tuple(access)
             fun row(
                 rowQuality: AudioQuality,
                 rowHash: String = hash(rowQuality),
                 rowAccess: Access = access,
+                albumAudioId: Int = 222,
+                trackerJson: String? = null,
             ): String =
                 "{\"quality\":\"" + wire(rowQuality) + "\",\"level\":" + level(rowQuality) +
-                    ",\"hash\":\"" + rowHash + "\"," + tuple(rowAccess) + ",\"album_audio_id\":222}"
+                    ",\"hash\":\"" + rowHash + "\"," + tuple(rowAccess) +
+                    ",\"album_audio_id\":" + albumAudioId +
+                    (trackerJson?.let { ",\"tracker_info\":" + it } ?: "") + "}"
+            fun related(top: String, children: List<String>): String =
+                "{\"status\":1,\"error_code\":0,\"data\":[" +
+                    top.dropLast(1) + ",\"relate_goods\":[" + children.joinToString(",") + "]}]}"
             return when (shape) {
                 PrivilegeShape.ExactTop ->
                     "{\"status\":1,\"error_code\":0,\"data\":[" + row(quality) + "]}"
@@ -453,26 +519,92 @@ class KugouLiteDownloadD1CounterexampleTest {
                         AudioQuality.HighQuality,
                         AudioQuality.SuperQuality,
                         AudioQuality.HiRes,
-                    ).joinToString(",") { row(it) }
-                    "{\"status\":1,\"error_code\":0,\"data\":[{" +
-                        "\"quality\":\"128\",\"level\":2,\"hash\":\"" + STD + "\"," + selectedTuple +
-                        ",\"album_audio_id\":222,\"relate_goods\":[" + children + "]}]}"
+                    ).map { row(it) }
+                    related(row(AudioQuality.Standard), children)
                 }
                 PrivilegeShape.ConflictingHighQuality ->
-                    "{\"status\":1,\"error_code\":0,\"data\":[{" +
-                        "\"quality\":\"128\",\"level\":2,\"hash\":\"" + STD + "\"," + selectedTuple +
-                        ",\"album_audio_id\":222,\"relate_goods\":[" +
-                        row(AudioQuality.HighQuality) + "," + row(AudioQuality.HighQuality, OTHER) + "]}]}"
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(row(AudioQuality.HighQuality), row(AudioQuality.HighQuality, OTHER)),
+                    )
                 PrivilegeShape.MixedAccessRelateGoods ->
-                    "{\"status\":1,\"error_code\":0,\"data\":[{" +
-                        "\"quality\":\"128\",\"level\":2,\"hash\":\"" + STD + "\"," + tuple(Access.Free) +
-                        ",\"album_audio_id\":222,\"relate_goods\":[" +
-                        row(AudioQuality.HighQuality, rowAccess = Access.Unknown) + "," +
-                        row(AudioQuality.SuperQuality, rowAccess = Access.Vip) + "," +
-                        row(AudioQuality.HiRes, rowAccess = Access.Free) + "]}]}"
+                    related(
+                        row(AudioQuality.Standard, rowAccess = Access.Free),
+                        listOf(
+                            row(AudioQuality.HighQuality, rowAccess = Access.Unknown),
+                            row(AudioQuality.SuperQuality, rowAccess = Access.Vip),
+                            row(AudioQuality.HiRes, rowAccess = Access.Free),
+                        ),
+                    )
                 PrivilegeShape.WrongStandardHash ->
                     "{\"status\":1,\"error_code\":0,\"data\":[" +
                         row(AudioQuality.Standard, rowHash = OTHER) + "]}"
+                PrivilegeShape.ConflictingAlbumForward ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality),
+                            row(AudioQuality.HighQuality, albumAudioId = 999),
+                        ),
+                    )
+                PrivilegeShape.ConflictingAlbumReverse ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality, albumAudioId = 999),
+                            row(AudioQuality.HighQuality),
+                        ),
+                    )
+                PrivilegeShape.IncompleteGrantForward ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality),
+                            row(AudioQuality.HighQuality, trackerJson = "{\"auth\":\"only-incomplete\"}"),
+                        ),
+                    )
+                PrivilegeShape.IncompleteGrantReverse ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality, trackerJson = "{\"auth\":\"only-incomplete\"}"),
+                            row(AudioQuality.HighQuality),
+                        ),
+                    )
+                PrivilegeShape.DifferentGrantForward ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality, trackerJson = "{\"ticket\":\"grant-A\",\"open_time\":\"1\"}"),
+                            row(AudioQuality.HighQuality, trackerJson = "{\"ticket\":\"grant-B\",\"open_time\":\"1\"}"),
+                        ),
+                    )
+                PrivilegeShape.DifferentGrantReverse ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality, trackerJson = "{\"ticket\":\"grant-B\",\"open_time\":\"1\"}"),
+                            row(AudioQuality.HighQuality, trackerJson = "{\"ticket\":\"grant-A\",\"open_time\":\"1\"}"),
+                        ),
+                    )
+                PrivilegeShape.TopChildAlbumConflict ->
+                    related(
+                        row(AudioQuality.HighQuality, albumAudioId = 999),
+                        listOf(row(AudioQuality.HighQuality)),
+                    )
+                PrivilegeShape.TopChildIncompleteGrant ->
+                    related(
+                        row(AudioQuality.HighQuality, trackerJson = "{\"auth\":\"only-incomplete\"}"),
+                        listOf(row(AudioQuality.HighQuality)),
+                    )
+                PrivilegeShape.CaseEquivalentDuplicate ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality, rowHash = HQ.uppercase()),
+                            row(AudioQuality.HighQuality),
+                        ),
+                    )
             }
         }
 

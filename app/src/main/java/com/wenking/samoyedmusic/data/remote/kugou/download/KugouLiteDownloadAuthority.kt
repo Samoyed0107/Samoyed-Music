@@ -416,18 +416,22 @@ internal class KugouLiteDownloadAuthority(
         // The download endpoint can return a parent plus ordered related renditions. The
         // requested quality must be authorized by its own tuple, not by a sibling or parent.
         val exactChildren = parsed.orderedRelateGoods.filter { it.quality == quality }
-        val candidates = if (exactChildren.isNotEmpty()) exactChildren else
-            listOfNotNull(parsed.top.takeIf { it.quality == quality })
+        val matchingTop = parsed.top.takeIf { it.quality == quality }
+        val candidates = if (exactChildren.isNotEmpty()) exactChildren else listOfNotNull(matchingTop)
         val row = candidates.firstOrNull()
-        // Duplicate same-quality entries must agree on identity AND access, even if the first
-        // one looks valid. A top-level tuple for that quality cannot contradict its children.
-        val conflicting = candidates.size != 1 && candidates.any { candidate ->
-            candidate.hash != candidates.first().hash ||
-                candidate.downloadAccess() != candidates.first().downloadAccess()
+        // Same-quality rows are alternative evidence for one exact download rendition. Validate
+        // every admission-relevant identity/authority field before selecting any row so provider
+        // order cannot turn contradictory evidence into an authorization. Different-quality
+        // parent/child rows intentionally remain independent.
+        val sameTierEvidence = buildList {
+            matchingTop?.let(::add)
+            addAll(exactChildren)
         }
-        val topConflict = exactChildren.isNotEmpty() && parsed.top.quality == quality &&
-            (parsed.top.hash != row?.hash || parsed.top.downloadAccess() != row?.downloadAccess())
-        if (row == null || conflicting || topConflict) {
+        val conflicting = sameTierEvidence
+            .map { it.downloadAdmissionSignature() }
+            .distinct()
+            .size > 1
+        if (row == null || conflicting) {
             return finish(
                 PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
                 DownloadPadParseOutcome.QUALITY_MISMATCH,
@@ -704,6 +708,27 @@ internal class KugouLiteDownloadAuthority(
         status == 0 && privilege == 10 && failProcess == 4 && payType == 3 -> DownloadAccess.VipRequired
         else -> DownloadAccess.Unresolved
     }
+
+    private fun LitePrivilegeRenditionEvidence.downloadAdmissionSignature(): DownloadAdmissionSignature =
+        DownloadAdmissionSignature(
+            normalizedHash = hash?.trim()?.lowercase(),
+            albumAudioId = albumAudioId,
+            grant = grant,
+            status = status,
+            privilege = privilege,
+            failProcess = failProcess,
+            payType = payType,
+        )
+
+    private data class DownloadAdmissionSignature(
+        val normalizedHash: String?,
+        val albumAudioId: String?,
+        val grant: LiteVipContentGrantEvidence?,
+        val status: Int?,
+        val privilege: Int?,
+        val failProcess: Int?,
+        val payType: Int?,
+    )
 
     private fun RemoteDataError.toDownloadFailure(): DownloadSourceFailure = when (this) {
         RemoteDataError.AuthRequired -> DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired)
