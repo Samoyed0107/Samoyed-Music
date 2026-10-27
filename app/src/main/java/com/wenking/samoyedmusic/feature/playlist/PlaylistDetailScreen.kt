@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -116,6 +117,9 @@ fun PlaylistDetailScreen(
         ManagedDownloadBatchResult(songs.size, 0, 0, 0, songs.size, 0)
     },
     qualifiedPlaybackEntries: ((List<Song>) -> List<PlaybackQueueEntry>)? = null,
+    presentationState: PlaylistDetailPresentationState =
+        rememberPlaylistDetailPresentationState("screen:${detail.id}"),
+    listState: LazyListState = rememberPlaylistDetailListState("screen:${detail.id}"),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -139,8 +143,8 @@ fun PlaylistDetailScreen(
     val playlistIndexWidth = remember(detail.sourceTrackCount, displayedTracks.size) {
         songIndexColumnWidthForTotal(maxOf(detail.sourceTrackCount, displayedTracks.size))
     }
-    var searchState by remember(detail.id) { mutableStateOf(CollectionSearchState()) }
-    var sortState by remember(detail.id) { mutableStateOf(CollectionSortState.create(sortOptions)) }
+    var searchState by presentationState.searchState
+    val sortState = CollectionSortState.create(sortOptions, presentationState.selectedSortOptionId.value)
     var sortPickerOpen by remember(detail.id) { mutableStateOf(false) }
     var selectionState by remember(detail.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var interactionState by remember(detail.id) { mutableStateOf(PlaylistInteractionState()) }
@@ -167,6 +171,11 @@ fun PlaylistDetailScreen(
 
     LaunchedEffect(detail.tracks) {
         selectionState = selectionState.reconcile(detail.tracks.map(Song::id))
+    }
+    LaunchedEffect(detail.id, sortState.selectedOptionId) {
+        if (presentationState.selectedSortOptionId.value != sortState.selectedOptionId) {
+            presentationState.selectedSortOptionId.value = sortState.selectedOptionId
+        }
     }
 
     val displayedTrackIds = remember(displayedTracks) { displayedTracks.map(Song::id) }
@@ -214,6 +223,7 @@ fun PlaylistDetailScreen(
             Column(Modifier.fillMaxSize()) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = listState,
                     contentPadding = PaddingValues(bottom = KcpSpacing.xs),
                 ) {
                 item("playlist-hero") {
@@ -297,7 +307,8 @@ fun PlaylistDetailScreen(
                                             state = sortState,
                                             options = sortOptions,
                                             onOptionSelected = { option ->
-                                                sortState = sortState.select(option.id, sortOptions)
+                                                presentationState.selectedSortOptionId.value =
+                                                    sortState.select(option.id, sortOptions).selectedOptionId
                                                 sortPickerOpen = false
                                             },
                                             onDismissRequest = { sortPickerOpen = false },

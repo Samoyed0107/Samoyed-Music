@@ -150,6 +150,8 @@ import com.wenking.samoyedmusic.feature.playlist.PlaylistRouteAuthority
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.playlist.RemotePlaylistDetailDestination
 import com.wenking.samoyedmusic.feature.playlist.Stage1PlaylistLibraryState
+import com.wenking.samoyedmusic.feature.playlist.rememberPlaylistDetailListState
+import com.wenking.samoyedmusic.feature.playlist.rememberPlaylistDetailPresentationState
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistRouteAuthority
 import com.wenking.samoyedmusic.feature.profile.ProfileScreen
@@ -898,6 +900,11 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Favorites.route) {
+            val favoritesPresentationScope =
+                "favorites:${selectedAccountBackend.name}:${authenticatedAccountIdentity}"
+            val favoritesPresentationState =
+                rememberPlaylistDetailPresentationState(favoritesPresentationScope)
+            val favoritesListState = rememberPlaylistDetailListState(favoritesPresentationScope)
             val access = myCapabilityAccess(MyCapability.Favorites)
             val loginRequest = access.loginRequestOrNull()
             if (access != MyCapabilityAccess.Available) {
@@ -978,6 +985,8 @@ fun KcpNavHost(
                                 } else {
                                     downloadLibrary::admitDownloads
                                 },
+                                presentationState = favoritesPresentationState,
+                                listState = favoritesListState,
                             )
                         }
                         AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
@@ -1409,6 +1418,10 @@ fun KcpNavHost(
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
+            val playlistPresentationScope = "playlist:${playlistId.orEmpty()}"
+            val playlistPresentationState =
+                rememberPlaylistDetailPresentationState(playlistPresentationScope)
+            val playlistListState = rememberPlaylistDetailListState(playlistPresentationScope)
             val authority = resolvePlaylistRouteAuthority(
                 playlistId = playlistId,
                 playlistLibrary = playlistLibrary,
@@ -1441,6 +1454,8 @@ fun KcpNavHost(
                     onDownloadsAdmitted = downloadLibrary::admitDownloads,
                     isSaved = favoriteState.isPlaylistSaved(detail.id),
                     onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
+                    presentationState = playlistPresentationState,
+                    listState = playlistListState,
                 )
             }
             when (authority) {
@@ -1552,6 +1567,8 @@ fun KcpNavHost(
                             } else {
                                 downloadLibrary::admitDownloads
                             },
+                            presentationState = playlistPresentationState,
+                            listState = playlistListState,
                         )
                     } else {
                         when (membershipState) {
@@ -1601,6 +1618,8 @@ fun KcpNavHost(
                             downloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
                             onDownloadsAdmitted = downloadLibrary::admitLiteDownloads,
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                            presentationState = playlistPresentationState,
+                            listState = playlistListState,
                         )
                     },
                 )
@@ -1651,6 +1670,8 @@ fun KcpNavHost(
                                 isDownloadRootReady = downloadLibrary.isRootReady,
                                 downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                                 onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                                presentationState = playlistPresentationState,
+                                listState = playlistListState,
                             )
                         },
                     )
