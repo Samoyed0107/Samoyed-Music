@@ -348,9 +348,9 @@ internal fun resolveSongDownloadState(
     if (!rootState.initialized) return SongDownloadState.Restoring
 
     val exactAttempt = rootState.durableState.activeAttemptsById[structuralRequest.stableId]
-        ?.takeIf { it.requestIdentity == structuralRequest }
+        ?.takeIf { it.requestIdentity.matchesManagedProjection(structuralRequest) }
     val exactCompleted = rootState.durableState.completedById[structuralRequest.stableId]
-        ?.takeIf { it.requestIdentity == structuralRequest }
+        ?.takeIf { it.requestIdentity.matchesManagedProjection(structuralRequest) }
     val selectedIdentity: DownloadRequestIdentity?
     val managedId: String?
     if (exactAttempt != null || exactCompleted != null) {
@@ -359,13 +359,11 @@ internal fun resolveSongDownloadState(
     } else {
         val candidates = buildList {
             rootState.durableState.activeAttemptsById.values.forEach { attempt ->
-                if (attempt.requestIdentity.sourceKey == structuralRequest.sourceKey &&
-                    attempt.requestIdentity.backendProvenance == backendProvenance
+                if (attempt.requestIdentity.matchesManagedSourceProjection(structuralRequest)
                 ) add(attempt.requestIdentity to attempt.managedDownloadId)
             }
             rootState.durableState.completedById.values.forEach { completed ->
-                if (completed.requestIdentity.sourceKey == structuralRequest.sourceKey &&
-                    completed.requestIdentity.backendProvenance == backendProvenance
+                if (completed.requestIdentity.matchesManagedSourceProjection(structuralRequest)
                 ) add(completed.requestIdentity to completed.managedDownloadId)
             }
         }.distinctBy { it.first.stableId }
@@ -392,6 +390,10 @@ internal fun resolveSongDownloadState(
 interface DownloadLibraryProjection {
     val downloadedTracks: List<DownloadedKugouTrack>
     fun resolve(request: SongActionRequest): SongActionRequest
+    fun resolveProviderNativeDownloadState(
+        sourceKey: String,
+        isAuthorized: (() -> Boolean)? = null,
+    ): SongDownloadState = SongDownloadState.Available
 }
 
 @Stable
@@ -441,8 +443,6 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
             unavailableCount = requestedCount,
         )
     }
-    fun resolveProviderNativeDownloadState(sourceKey: String): SongDownloadState =
-        SongDownloadState.Unsupported
     fun reconcileDownloads() = Unit
     fun admit(song: Song): Boolean
     fun performActiveDownloadAction(managedDownloadId: String, action: ManagedDownloadActiveAction): Boolean
@@ -662,7 +662,10 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         )
     }
 
-    override fun resolveProviderNativeDownloadState(sourceKey: String): SongDownloadState {
+    override fun resolveProviderNativeDownloadState(
+        sourceKey: String,
+        isAuthorized: (() -> Boolean)?,
+    ): SongDownloadState {
         if (!rootState.initialized) return SongDownloadState.Restoring
         val candidates = buildList {
             rootState.durableState.activeAttemptsById.values.forEach { attempt ->
@@ -687,7 +690,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         val (identity, managedId) = candidates.single()
         val state = rootState.projectedStateFor(identity) ?: return SongDownloadState.Available
         if (state is ProductionDownloadState.Missing) return SongDownloadState.Available
-        return state.toSongDownloadState(managedId)
+        return state.toSongDownloadState(managedId, isAuthorized)
     }
 
     override fun planDownloads(songs: Collection<Song>): ManagedDownloadPlan =
@@ -932,10 +935,10 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
     ): SongDownloadState = when (this) {
         ProductionDownloadState.Starting -> SongDownloadState.Starting
         is ProductionDownloadState.Transferring -> SongDownloadState.Transferring(progressFraction) {
-            controller.pause(managedDownloadId)
+            if (isAuthorized?.invoke() != false) controller.pause(managedDownloadId)
         }
         is ProductionDownloadState.Paused -> SongDownloadState.Paused(progressFraction) {
-            controller.resume(managedDownloadId)
+            if (isAuthorized?.invoke() != false) controller.resume(managedDownloadId)
         }
         is ProductionDownloadState.Resuming -> SongDownloadState.Resuming(progressFraction)
         ProductionDownloadState.Publishing -> SongDownloadState.Publishing
@@ -945,7 +948,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             }
         }
         is ProductionDownloadState.FailedTransfer -> SongDownloadState.FailedTransfer(detail) {
-            controller.resume(managedDownloadId)
+            if (isAuthorized?.invoke() != false) controller.resume(managedDownloadId)
         }
         is ProductionDownloadState.FailedPublication -> SongDownloadState.FailedPublication(detail) {
             controller.retryRecovery()

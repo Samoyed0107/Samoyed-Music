@@ -72,6 +72,15 @@ data class LiteAlbumDownloadBatchResult(
     val unavailableCount: Int,
 )
 
+/**
+ * Shared provider-native action admission boundary used by Album, Public Rank, Listening Rank and
+ * Player More after the shared quality picker has produced an explicit quality.
+ */
+suspend fun ProductionDownloadLibrary.admitProviderNativeDownloads(
+    candidates: Collection<LiteAlbumDownloadCandidate>,
+    quality: AudioQuality,
+): LiteAlbumDownloadBatchResult = admitLiteAlbumDownloads(candidates, quality)
+
 /** Shared controller admission; unsupported native authentication never reaches Standard authority. */
 internal suspend fun admitLiteAlbumStandardDownloads(
     candidates: Collection<LiteAlbumDownloadCandidate>,

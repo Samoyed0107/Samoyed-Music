@@ -311,7 +311,7 @@ internal class KugouLitePublicRankParser {
                 author.asObjectOrNull()?.stringMember("author_name", "name")?.takeIf(String::isNotBlank)
             }?.joinToString(" / ").orEmpty()
         return KugouLitePublicRankSong(
-            providerAlbumAudioId = row.positiveId("album_audio_id", "mixsongid"),
+            providerAlbumAudioId = row.positiveId("album_audio_id"),
             providerAudioId = row.positiveId("audio_id"),
             providerAlbumId = row.positiveId("album_id"),
             providerHash = providerHash,

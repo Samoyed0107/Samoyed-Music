@@ -285,6 +285,11 @@ sealed interface PlayerLyricsLoadState {
 /**
  * The one shared PlayerLyrics materialization authority retained by the existing player ViewModel.
  * Playback position remains owned by PlayerUiState and seek requests remain PlayerController calls.
+ *
+ * Currentness contract: the Kugou lyrics transport is anonymous (userid=0, no account token), so
+ * account/session changes alone intentionally do not invalidate an otherwise identical qualified
+ * playback occurrence. Occurrence, backend provenance, or provider identity/evidence changes do
+ * change [QualifiedLyricsNotificationIdentity] and therefore cancel/restart the request.
  */
 @Stable
 class PlayerLyrics internal constructor(

@@ -2170,14 +2170,10 @@ internal fun List<Song>.asLitePlaylistPlaybackEntries(): List<PlaybackQueueEntry
 
 private fun List<Song>.asRemotePlaybackEntries(
     collection: AudioPlaybackCollectionContext,
-): List<PlaybackQueueEntry> = map { song ->
-    PlaybackQueueEntry(
-        song = song,
-        source = PlaybackQueueSource.RemoteCatalog,
-        sourceContext = PlaybackSourceContext.RemoteResolution,
-        recentContext = PlaybackRecentContext(collection = collection),
-    )
-}
+): List<PlaybackQueueEntry> =
+    asAccountPlaylistPlaybackEntries(KugouBackend.STANDARD).map { entry ->
+        entry.copy(recentContext = PlaybackRecentContext(collection = collection))
+    }
 
 internal fun remoteVideoActivityLifecycleObserver(
     onStop: () -> Unit,

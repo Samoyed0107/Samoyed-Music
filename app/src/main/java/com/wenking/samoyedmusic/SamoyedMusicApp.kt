@@ -129,6 +129,10 @@ import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibrarySta
 import com.wenking.samoyedmusic.feature.download.ManagedLocalPlaybackPreparation
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.download.DownloadLibraryProjection
+import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate
+import com.wenking.samoyedmusic.feature.download.admitProviderNativeDownloads
+import com.wenking.samoyedmusic.feature.download.providerNativeDownloadCandidate
+import com.wenking.samoyedmusic.feature.entitydetail.LiteAlbumDownloadConfirmation
 import com.wenking.samoyedmusic.feature.download.isLiteDownloadRequest
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadRootViewModel
 import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
@@ -293,8 +297,27 @@ internal fun resolvePlayerMoreRequest(
     val current = playerState.currentOccurrence
     if (playerState.currentQueueSource == PlaybackQueueSource.ProviderNativeRemote) {
         val current = playerState.currentOccurrence ?: return null
+        val occurrenceAuthority = com.wenking.samoyedmusic.feature.songaction.PlayerMoreOccurrenceAuthorization(
+            original = current.takeIf { entry ->
+                playerState.queueEntries.count { it.occurrenceId == entry.occurrenceId } == 1
+            },
+            currentPlayerState = currentPlayerState,
+            onRejected = onOccurrenceRejected,
+        )
+        val candidate = providerNativeDownloadCandidate(current)
+        val nativeDownloadState = candidate?.let {
+            downloadLibrary.resolveProviderNativeDownloadState(
+                it.identity.stableKey,
+                occurrenceAuthority::authorize,
+            )
+        } ?: com.wenking.samoyedmusic.feature.songaction.SongDownloadState.Unsupported
         return providerNativePlayerMoreActionRequest(
-            current, anchor, playerState.qualityInfo?.manualSwitchSupported == true,
+            current,
+            anchor,
+            playerState.qualityInfo?.manualSwitchSupported == true,
+            canDownload = candidate != null,
+            downloadState = nativeDownloadState,
+            playerMoreOccurrence = occurrenceAuthority,
         )
     }
     if (playerState.currentQueueSource == PlaybackQueueSource.PrivateMusicCloud) {
@@ -355,12 +378,15 @@ internal fun providerNativePlayerMoreActionRequest(
     playbackEntry: com.wenking.samoyedmusic.playback.PlaybackQueueEntry,
     anchor: com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor? = null,
     qualitySwitchAvailable: Boolean = false,
+    canDownload: Boolean = false,
+    downloadState: com.wenking.samoyedmusic.feature.songaction.SongDownloadState =
+        com.wenking.samoyedmusic.feature.songaction.SongDownloadState.Unsupported,
+    playerMoreOccurrence: com.wenking.samoyedmusic.feature.songaction.PlayerMoreOccurrenceAuthorization? = null,
 ): PlayerMoreActionRequest? {
     if (playbackEntry.source != PlaybackQueueSource.ProviderNativeRemote) return null
     if (playbackEntry.sourceContext !is com.wenking.samoyedmusic.playback.PlaybackSourceContext.KugouProviderNativeResolution) return null
     if (playbackEntry.song != null) return null
-    return PlayerMoreActionRequest(
-        song = null,
+    val nativeRequest = com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongActionRequest(
         title = playbackEntry.presentation.title,
         context = SongActionContext.RemoteCatalog,
         capabilities = SongActionCapabilities(
@@ -368,16 +394,29 @@ internal fun providerNativePlayerMoreActionRequest(
             favoriteSong = null,
             playlistSong = null,
             canAddToPlaylist = false,
-            canDownload = false,
-            canShare = false,
+            canDownload = canDownload,
+            downloadState = downloadState,
+            canShare = true,
             canShowInformation = true,
         ),
         information = playbackPresentationInformation(playbackEntry.presentation),
+        playbackEntry = playbackEntry,
+        anchor = anchor,
+        playerMoreOccurrence = playerMoreOccurrence,
+    )
+    return PlayerMoreActionRequest(
+        song = null,
+        title = playbackEntry.presentation.title,
+        context = SongActionContext.RemoteCatalog,
+        capabilities = nativeRequest.capabilities,
+        information = nativeRequest.information,
         anchor = anchor,
         playbackEntry = playbackEntry,
+        playerMoreOccurrence = playerMoreOccurrence,
         nativeRemoteQualitySwitchAvailable = qualitySwitchAvailable &&
             playbackEntry.remoteBinding?.provenance == com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(
                 com.wenking.samoyedmusic.core.remote.KugouBackend.LITE),
+        providerNativeRequest = nativeRequest,
     )
 }
 
@@ -609,6 +648,9 @@ fun SamoyedMusicApp(
     var pendingSongConfirmation by remember { mutableStateOf<PendingSongConfirmation?>(null) }
     var pendingLiteDownloadSong by remember { mutableStateOf<Song?>(null) }
     var pendingStandardDownloadSong by remember { mutableStateOf<Song?>(null) }
+    var pendingProviderNativeDownloads by remember {
+        mutableStateOf<List<LiteAlbumDownloadCandidate>?>(null)
+    }
     val playlistLibrary = remember { defaultStage1PlaylistLibraryState() }
     val localLibraryProjectionOwner: LocalLibraryProjectionOwner = viewModel(
         factory = remember(context.applicationContext) {
@@ -1246,7 +1288,38 @@ fun SamoyedMusicApp(
                                 onConfirmed = onConfirmed,
                             )
                         },
+                        onProviderNativePlayNext = { entry ->
+                            playerController.enqueueNextEntries(listOf(entry))
+                        },
+                        onProviderNativeDownload = { entry ->
+                            providerNativeDownloadCandidate(entry)?.let { candidate ->
+                                pendingProviderNativeDownloads = listOf(candidate)
+                            }
+                        },
+                        onProviderNativeShare = { entry ->
+                            context.launchSystemShare(
+                                textSharePayload(
+                                    title = entry.presentation.title,
+                                    creator = entry.presentation.artist,
+                                    chooserTitle = "分享歌曲",
+                                ),
+                            )
+                        },
                     ),
+                )
+            }
+
+            pendingProviderNativeDownloads?.let { candidates ->
+                LiteAlbumDownloadConfirmation(
+                    candidates = candidates,
+                    repository = downloadLibrary.liteDownloadCapabilities,
+                    onConfirm = { confirmed, quality ->
+                        pendingProviderNativeDownloads = null
+                        uiScope.launch {
+                            downloadLibrary.admitProviderNativeDownloads(confirmed, quality)
+                        }
+                    },
+                    onDismiss = { pendingProviderNativeDownloads = null },
                 )
             }
 

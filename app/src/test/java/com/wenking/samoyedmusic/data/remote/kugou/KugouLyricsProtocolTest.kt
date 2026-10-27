@@ -83,9 +83,34 @@ class KugouLyricsProtocolTest {
         assertEquals("mobi", request.url.queryParameter("client"))
         assertEquals("1", request.url.queryParameter("ver"))
         assertEquals("utf8", request.url.queryParameter("charset"))
+        assertEquals("0", request.url.queryParameter("userid"))
+        assertFalse("token" in request.url.queryParameterNames)
+        assertEquals(null, request.header("token"))
         assertSignatureIsValid(request.url.queryParameterNames.associateWith { name ->
             requireNotNull(request.url.queryParameter(name))
         })
+    }
+
+    @Test
+    fun lyricsTransportIsAnonymousSoAccountSessionIsNotPartOfRequestCurrentness() {
+        val search = KugouLyricsSearchRequestFactory(context) { FIXED_TIME }.create(
+            LyricsLookupEvidence(
+                canonicalSongRef = songRef,
+                providerAlbumAudioId = "222",
+                hash = FIXED_HASH,
+                durationMs = 252_000L,
+                keyword = "Artist - Track",
+                backend = KugouBackend.LITE,
+            ),
+        )
+        val download = KugouLyricsDownloadRequestFactory(context) { FIXED_TIME }
+            .create("123456", "candidate-access-key", backend = KugouBackend.LITE)
+
+        listOf(search, download).forEach { request ->
+            assertEquals("0", request.url.queryParameter("userid"))
+            assertFalse("token" in request.url.queryParameterNames)
+            assertEquals(null, request.header("token"))
+        }
     }
 
     @Test

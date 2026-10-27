@@ -133,6 +133,33 @@ class DownloadRequestIdentity(
     }
 }
 
+/**
+ * Structural UI requests may not yet know the persisted canonical base anchor. That absence must
+ * not hide an otherwise exact managed rendition, while two known conflicting anchors remain a
+ * hard mismatch.
+ */
+internal fun DownloadRequestIdentity.matchesManagedProjection(other: DownloadRequestIdentity): Boolean =
+    songRef == other.songRef &&
+        nativeAlbum == other.nativeAlbum &&
+        backendProvenance == other.backendProvenance &&
+        requestedQuality == other.requestedQuality &&
+        providerContentKey == other.providerContentKey &&
+        (canonicalBaseContentKey == null ||
+            other.canonicalBaseContentKey == null ||
+            canonicalBaseContentKey == other.canonicalBaseContentKey)
+
+/**
+ * Fallback after exact stable-id lookup: a structural row may not know which already-managed
+ * quality/rendition is active. A single same-source operation may project its state; the caller
+ * fails closed when more than one rendition remains. Known base anchors must still agree.
+ */
+internal fun DownloadRequestIdentity.matchesManagedSourceProjection(other: DownloadRequestIdentity): Boolean =
+    sourceKey == other.sourceKey &&
+        backendProvenance == other.backendProvenance &&
+        (canonicalBaseContentKey == null ||
+            other.canonicalBaseContentKey == null ||
+            canonicalBaseContentKey == other.canonicalBaseContentKey)
+
 enum class DownloadContainerFamily {
     Mp3,
     Flac,

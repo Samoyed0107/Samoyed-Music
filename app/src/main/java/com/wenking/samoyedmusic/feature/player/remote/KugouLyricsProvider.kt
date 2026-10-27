@@ -395,6 +395,13 @@ internal class KugouRemoteLyricsRepository(
             is RemoteDataResult.Failure -> return search
             is RemoteDataResult.Success -> search.value
         }
+        // Keyword/title matching is discovery only. Final materialization requires authoritative
+        // provider occurrence evidence; a canonical MixSongID is not an AlbumAudioID.
+        val hasAuthoritativeOccurrenceIdentity =
+            !evidence.providerAlbumAudioId.isNullOrBlank() || !evidence.hash.isNullOrBlank()
+        if (!hasAuthoritativeOccurrenceIdentity) {
+            return RemoteDataResult.Success(LyricsContent.None)
+        }
         val candidate = selectKugouLyricCandidate(candidates)
             ?: return RemoteDataResult.Success(LyricsContent.None)
 

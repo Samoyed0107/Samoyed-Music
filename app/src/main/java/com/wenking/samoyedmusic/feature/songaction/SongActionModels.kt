@@ -222,6 +222,7 @@ data class PlayerMoreActionRequest(
     val selectedLocalLocation: String? = null,
     val playerMoreOccurrence: PlayerMoreOccurrenceAuthorization? = null,
     val nativeRemoteQualitySwitchAvailable: Boolean = false,
+    val providerNativeRequest: ProviderNativeSongActionRequest? = null,
 )
 
 /**
@@ -235,6 +236,7 @@ data class ProviderNativeSongActionRequest(
     val information: SongInformation,
     val playbackEntry: PlaybackQueueEntry,
     val anchor: SongOverflowAnchor? = null,
+    val playerMoreOccurrence: PlayerMoreOccurrenceAuthorization? = null,
 )
 
 fun SongActionRequest.toPlayerMoreActionRequest(): PlayerMoreActionRequest = PlayerMoreActionRequest(
@@ -637,6 +639,9 @@ data class SongActionHandlers(
     val onShowInformation: (SongInformation) -> Unit,
     val onConfirmationRequired: (SongAction, () -> Unit) -> Unit,
     val onActionUnavailable: () -> Unit = {},
+    val onProviderNativePlayNext: (PlaybackQueueEntry) -> Unit = {},
+    val onProviderNativeDownload: (PlaybackQueueEntry) -> Unit = {},
+    val onProviderNativeShare: (PlaybackQueueEntry) -> Unit = {},
 )
 
 data class ProviderNativeSongActionHandlers(
@@ -737,6 +742,24 @@ fun dispatchSongAction(
         handlers.onShowInformation(request.information)
         return
     }
+    request.providerNativeRequest?.let { providerNative ->
+        val rebound = providerNative.copy(
+            capabilities = request.capabilities,
+            playerMoreOccurrence = request.playerMoreOccurrence,
+        )
+        dispatchProviderNativeSongAction(
+            action,
+            rebound,
+            ProviderNativeSongActionHandlers(
+                onPlayNext = handlers.onProviderNativePlayNext,
+                onDownload = handlers.onProviderNativeDownload,
+                onShare = handlers.onProviderNativeShare,
+                onShowInformation = handlers.onShowInformation,
+                onConfirmationRequired = handlers.onConfirmationRequired,
+            ),
+        )
+        return
+    }
     request.toSongActionRequestOrNull()?.let { canonicalRequest ->
         dispatchSongAction(action, canonicalRequest, handlers)
     }
@@ -748,19 +771,25 @@ fun dispatchProviderNativeSongAction(
     handlers: ProviderNativeSongActionHandlers,
 ) {
     if (!action.enabled) return
+    fun occurrenceIsCurrent(): Boolean = request.playerMoreOccurrence?.authorize() != false
     when (action.id) {
-        SongActionId.PlayNext -> handlers.onPlayNext(request.playbackEntry)
-        SongActionId.Download -> handlers.onDownload(request.playbackEntry)
+        SongActionId.PlayNext -> if (occurrenceIsCurrent()) handlers.onPlayNext(request.playbackEntry)
+        SongActionId.Download -> if (occurrenceIsCurrent()) handlers.onDownload(request.playbackEntry)
         SongActionId.PauseDownload ->
-            (request.capabilities.downloadState as? SongDownloadState.Transferring)?.onPause?.invoke()
+            if (occurrenceIsCurrent()) {
+                (request.capabilities.downloadState as? SongDownloadState.Transferring)?.onPause?.invoke()
+            }
         SongActionId.ResumeDownload ->
-            (request.capabilities.downloadState as? SongDownloadState.Paused)?.onResume?.invoke()
+            if (occurrenceIsCurrent()) {
+                (request.capabilities.downloadState as? SongDownloadState.Paused)?.onResume?.invoke()
+            }
         SongActionId.RetryDownload -> when (val state = request.capabilities.downloadState) {
-            is SongDownloadState.FailedTransfer -> state.onRetry()
-            is SongDownloadState.FailedPublication -> state.onRetry()
+            is SongDownloadState.FailedTransfer -> if (occurrenceIsCurrent()) state.onRetry()
+            is SongDownloadState.FailedPublication -> if (occurrenceIsCurrent()) state.onRetry()
             else -> Unit
         }
         SongActionId.DeleteDownload -> {
+            if (!occurrenceIsCurrent()) return
             val onDelete = when (val state = request.capabilities.downloadState) {
                 is SongDownloadState.CompletedManaged -> state.onDeleteConfirmed
                 is SongDownloadState.Unverified -> state.onDeleteConfirmed
@@ -768,9 +797,11 @@ fun dispatchProviderNativeSongAction(
                 is SongDownloadState.DeleteFailed -> state.onDeleteConfirmed
                 else -> null
             }
-            if (onDelete != null) handlers.onConfirmationRequired(action, onDelete)
+            if (onDelete != null) handlers.onConfirmationRequired(action) {
+                if (occurrenceIsCurrent()) onDelete()
+            }
         }
-        SongActionId.Share -> handlers.onShare(request.playbackEntry)
+        SongActionId.Share -> if (occurrenceIsCurrent()) handlers.onShare(request.playbackEntry)
         SongActionId.SongInfo -> handlers.onShowInformation(request.information)
         SongActionId.Favorite,
         SongActionId.AddToPlaylist,
