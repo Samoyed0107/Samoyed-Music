@@ -1,6 +1,8 @@
 package com.wenking.samoyedmusic.feature.download
 
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.io.File
@@ -80,6 +82,7 @@ class ManagedDownloadCoordinator(
         transferResult: DownloadTransferResult,
         privatePartial: File,
         now: Long,
+        sessionCurrent: (() -> Boolean)? = null,
     ): ManagedDownloadOperationResult {
         val authority = repository.getAttempt(managedDownloadId)
         if (authority == null) {
@@ -92,6 +95,11 @@ class ManagedDownloadCoordinator(
                 ?: return@withLock repository.getCompleted(managedDownloadId)
                     ?.let(ManagedDownloadOperationResult::Existing)
                     ?: ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
+            if (sessionCurrent?.invoke() == false) {
+                repository.putAttempt(current.copy(phase = ManagedDownloadAttemptPhase.Paused,
+                    updatedAtEpochMillis = now, failureDetail = null))
+                return@withLock ManagedDownloadOperationResult.Deferred
+            }
             when (val validation = DownloadCompletionValidator.validate(transferResult, privatePartial)) {
                 is DownloadCompletionValidation.Rejected -> {
                     repository.putAttempt(
@@ -109,7 +117,7 @@ class ManagedDownloadCoordinator(
                 is DownloadCompletionValidation.Valid -> {
                     val ready = current.withValidatedArtifact(validation.artifact, privatePartial, now)
                     repository.putAttempt(ready)
-                    publishValidatedLocked(ready, validation.artifact, privatePartial, now)
+                    publishValidatedLocked(ready, validation.artifact, privatePartial, now, sessionCurrent)
                 }
             }
         }
@@ -129,10 +137,15 @@ class ManagedDownloadCoordinator(
             detail = "SourceFailure:${attemptResult.failure.durableCategory()}",
         )
 
-        is DownloadTransferAttemptResult.Transfer -> when (val result = attemptResult.result) {
+        is DownloadTransferAttemptResult.Transfer -> if (attemptResult.sessionCurrent?.invoke() == false) {
+            settlePaused(
+                managedDownloadId, attemptResult.result.state.copy(phase = DownloadTransferPhase.Paused),
+                privatePartial, now,
+            )
+        } else when (val result = attemptResult.result) {
             is DownloadTransferResult.BytesComplete,
             is DownloadTransferResult.AwaitingValidation,
-            -> publishTransferredBytes(managedDownloadId, result, privatePartial, now)
+            -> publishTransferredBytes(managedDownloadId, result, privatePartial, now, attemptResult.sessionCurrent)
 
             is DownloadTransferResult.Paused -> settlePaused(
                 managedDownloadId = managedDownloadId,
@@ -377,6 +390,28 @@ class ManagedDownloadCoordinator(
         snapshot.activeAttemptsById.values.forEach { observed ->
             lane(observed.requestIdentity.ownershipKey).withLock {
                 val attempt = repository.getAttempt(observed.managedDownloadId) ?: return@withLock
+                // No persisted Lite generation can independently authorize publication on restart.
+                if (attempt.requestIdentity.backendProvenance ==
+                    KugouBackendProvenance.Known(KugouBackend.LITE) &&
+                    attempt.phase in setOf(
+                        ManagedDownloadAttemptPhase.TransferBytesComplete,
+                        ManagedDownloadAttemptPhase.Publishing,
+                        ManagedDownloadAttemptPhase.FailedPublish,
+                        ManagedDownloadAttemptPhase.PublishedAwaitingDurableCommit,
+                    )
+                ) {
+                    val removed = attempt.mediaStoreAssetKey?.let { ticket ->
+                        mediaStore.delete(ticket) !is MediaStoreDeleteResult.Failure
+                    } ?: true
+                    if (removed) {
+                        repository.putAttempt(attempt.copy(
+                            phase = ManagedDownloadAttemptPhase.Paused,
+                            mediaStoreAssetKey = null,
+                            updatedAtEpochMillis = now,
+                        ))
+                    }
+                    return@withLock
+                }
                 when (attempt.phase) {
                     ManagedDownloadAttemptPhase.TransferInProgress,
                     ManagedDownloadAttemptPhase.Paused,
@@ -506,7 +541,13 @@ class ManagedDownloadCoordinator(
         artifact: ValidatedDownloadArtifact,
         privatePartial: File,
         now: Long,
+        sessionCurrent: (() -> Boolean)? = null,
     ): ManagedDownloadOperationResult {
+        if (sessionCurrent?.invoke() == false) {
+            repository.putAttempt(attempt.copy(phase = ManagedDownloadAttemptPhase.Paused,
+                mediaStoreAssetKey = null, updatedAtEpochMillis = now))
+            return ManagedDownloadOperationResult.Deferred
+        }
         var publishing = attempt.copy(
             phase = ManagedDownloadAttemptPhase.Publishing,
             mediaStoreAssetKey = null,
@@ -558,6 +599,10 @@ class ManagedDownloadCoordinator(
             )
         }
 
+        if (sessionCurrent?.invoke() == false) {
+            return settlePublishFailure(publishing, ticket.assetKey, "Lite session revoked during publication.", now)
+        }
+
         val finalized = try {
             mediaStore.finalize(ticket)
         } catch (error: Exception) {
@@ -570,6 +615,10 @@ class ManagedDownloadCoordinator(
                 "MediaStore finalization affected $finalized rows.",
                 now,
             )
+        }
+
+        if (sessionCurrent?.invoke() == false) {
+            return settlePublishFailure(publishing, ticket.assetKey, "Lite session revoked before completion.", now)
         }
 
         val finalizedAttempt = publishing.copy(

@@ -311,6 +311,20 @@ internal object KugouLiteAudioSourceAdmission {
             }
         }
         if (status == 3 && errorCodes.none { it != 0 }) {
+            if (urlShape == KugouLiteFreeAdmissionClass.URL_INVALID_TYPE) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_SHAPE_INVALID)
+            }
+            if ((root.fields.containsKey("hash") && root.string("hash") == null) ||
+                (root.fields.containsKey("std_hash") && root.string("std_hash") == null)
+            ) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
+            }
+            if (root.fields.containsKey("fail_process") &&
+                (failShape != KugouLiteFreeAdmissionClass.FAIL_PROCESS_ARRAY ||
+                    failCategory == KugouLiteFreeAdmissionClass.FAIL_PROCESS_INVALID_MEMBERS)
+            ) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_FAIL_PROCESS_INVALID)
+            }
             LiteCdCampaignDiagnostics.freeUnavailableStatus(status, errorCodes)
             return finish(
                 KugouLiteAudioSourceOutcome.AuthenticatedFreeListenRequired,

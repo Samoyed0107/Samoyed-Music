@@ -206,6 +206,8 @@ data class DownloadSourceDescriptor(
     val providerFallback: Boolean,
     val authorityScope: DownloadSourceAuthorityScope = DownloadSourceAuthorityScope.PublicSource,
     val providerHashIsVerifiedChecksum: Boolean = false,
+    /** Transient generation fence for the resolved source; never persisted. */
+    val transferSessionCurrent: (() -> Boolean)? = null,
 ) {
     init {
         require(requestedQuality == requestIdentity.requestedQuality) {

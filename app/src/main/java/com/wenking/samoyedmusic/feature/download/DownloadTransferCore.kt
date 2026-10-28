@@ -148,6 +148,10 @@ class DownloadTransferEngine(
         onProgress: (DownloadTransferState) -> Unit = {},
         control: DownloadTransferControl = DownloadTransferControl(),
     ): DownloadTransferResult {
+        val guardedCommand: () -> DownloadTransferCommand = {
+            if (source.transferSessionCurrent?.invoke() == false) DownloadTransferCommand.Pause
+            else command()
+        }
         try {
             fileAccess.ensureParent(partialFile)
         } catch (failure: IOException) {
@@ -161,14 +165,14 @@ class DownloadTransferEngine(
         }
 
         val preflightControlCommand = control.requestedCommand()
-        val preflightCommand = preflightControlCommand ?: command()
+        val preflightCommand = preflightControlCommand ?: guardedCommand()
         var preflightCommandPending = preflightControlCommand == null
         val forwardedCommand = {
             if (preflightCommandPending) {
                 preflightCommandPending = false
                 preflightCommand
             } else {
-                command()
+                guardedCommand()
             }
         }
         val neutral = ByteRangeTransferEngine(

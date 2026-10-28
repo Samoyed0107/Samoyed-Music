@@ -136,6 +136,9 @@ internal class KugouLiteVipShortPathResolver(
             ) {
                 return fail(LiteVipSourceFailure.StaleSession)
             }
+            if (!parsedEntitlement.hasStructurallyValidVipTimeEvidence) {
+                return fail(LiteVipSourceFailure.InvalidProviderResponse)
+            }
             val providerGeneralVip = parsedEntitlement.hasProviderReportedGeneralVip
             val providerConceptVip = parsedEntitlement.hasProviderReportedConceptVip
             trace(

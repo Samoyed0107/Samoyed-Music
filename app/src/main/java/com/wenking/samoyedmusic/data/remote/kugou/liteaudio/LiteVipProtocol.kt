@@ -67,6 +67,11 @@ internal data class LiteAccountEntitlement(
     val hasProviderReportedGeneralVip: Boolean
         get() = providerVipType != 0 && providerVipType != 5
 
+    /** Gate-level structural sanity is separate from raw provider-current flags. */
+    val hasStructurallyValidVipTimeEvidence: Boolean
+        get() = products.filter { it.isVip == 1 }
+            .all(LiteVipProductEvidence::hasStructurallyValidVipTimes)
+
     /**
      * Standard Concept VIP products authorize the ordinary 128/320/FLAC/Hi-Res family.
      * Provider-specific Super-VIP-only qualities are outside AudioQuality and remain closed.
@@ -808,11 +813,24 @@ private fun LiteVipProductEvidence.isActiveConceptProductAt(nowEpochSeconds: Lon
 
 private fun LiteVipProductEvidence.isProviderCurrentConceptVipForAuthorization(): Boolean {
     if (busiType != "concept" || productType !in ACTIVE_CONCEPT_PRODUCT_TYPES || isVip != 1) return false
-    fun sane(raw: String?, endExclusive: Boolean): Boolean =
-        raw == null || raw.isBlank() || parseProviderTime(raw, endExclusive) is ProviderTimeField.Value
-    return sane(vipBeginTime, false) &&
-        sane(vipEndTime, true) &&
-        sane(paidVipExpireTime, true)
+    return hasStructurallyValidVipTimes()
+}
+
+/** Current Provider VIP state wins over locally expired *valid* dates, never malformed dates. */
+private fun LiteVipProductEvidence.hasStructurallyValidVipTimes(): Boolean {
+    fun parse(raw: String?, endExclusive: Boolean): ProviderTimeField =
+        if (raw == null || raw.isBlank()) ProviderTimeField.Absent
+        else parseProviderTime(raw, endExclusive)
+    val begin = parse(vipBeginTime, false)
+    val end = parse(vipEndTime, true)
+    val paidEnd = parse(paidVipExpireTime, true)
+    if (listOf(begin, end, paidEnd).any { it == ProviderTimeField.Invalid }) return false
+    val startEpoch = (begin as? ProviderTimeField.Value)?.epochSeconds
+    val endEpochs = listOfNotNull(
+        (end as? ProviderTimeField.Value)?.epochSeconds,
+        (paidEnd as? ProviderTimeField.Value)?.epochSeconds,
+    )
+    return startEpoch == null || endEpochs.all { startEpoch < it }
 }
 
 private sealed interface ProviderTimeField {

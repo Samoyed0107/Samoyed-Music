@@ -11,7 +11,11 @@ import kotlinx.coroutines.CompletableDeferred
 
 sealed interface DownloadTransferAttemptResult {
     data class SourceFailure(val failure: DownloadSourceFailure) : DownloadTransferAttemptResult
-    data class Transfer(val result: DownloadTransferResult) : DownloadTransferAttemptResult
+    data class Transfer(
+        val result: DownloadTransferResult,
+        /** Transient Lite generation fence used again at the publication boundary. */
+        val sessionCurrent: (() -> Boolean)? = null,
+    ) : DownloadTransferAttemptResult
     data object Superseded : DownloadTransferAttemptResult
     data object ReentrantAttemptRejected : DownloadTransferAttemptResult
 }
@@ -111,15 +115,23 @@ class DownloadTransferRuntime(
 
             val result = when (resolution) {
                 is DownloadSourceResult.Failure -> publishSourceFailure(key, attempt, resolution.failure)
-                is DownloadSourceResult.Success -> executeResolvedTransfer(
-                    key = key,
-                    attempt = attempt,
-                    source = resolution.descriptor,
-                    partialFile = partialFile,
-                    recordedPartial = recordedPartial,
-                    command = command,
-                    onProgress = onProgress,
-                )
+                is DownloadSourceResult.Success -> {
+                    if (resolution.descriptor.requestIdentity != request) {
+                        publishSourceFailure(key, attempt,
+                            DownloadSourceFailure.InvalidSource("Resolved descriptor identity differs from managed request."))
+                    } else if (resolution.descriptor.transferSessionCurrent?.invoke() == false) {
+                        publishSourceFailure(key, attempt,
+                            DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired))
+                    } else executeResolvedTransfer(
+                        key = key,
+                        attempt = attempt,
+                        source = resolution.descriptor,
+                        partialFile = partialFile,
+                        recordedPartial = recordedPartial,
+                        command = command,
+                        onProgress = onProgress,
+                    )
+                }
             }
             return if (
                 attempt.replacementRequested.get() &&
@@ -284,8 +296,19 @@ class DownloadTransferRuntime(
         )
 
         while (true) {
+            if (source.transferSessionCurrent?.invoke() == false &&
+                result !is DownloadTransferResult.Paused && result !is DownloadTransferResult.Cancelled
+            ) {
+                result = transferEngine.settleExternalCommand(
+                    source = source, partialFile = partialFile,
+                    command = DownloadTransferCommand.Pause,
+                    bytesHint = result.state.bytesTransferred,
+                )
+            }
             when (val publication = terminalPublication(key, attempt, result)) {
-                TerminalPublication.Accepted -> return DownloadTransferAttemptResult.Transfer(result)
+                TerminalPublication.Accepted -> return DownloadTransferAttemptResult.Transfer(
+                    result, source.transferSessionCurrent,
+                )
                 TerminalPublication.Superseded -> return DownloadTransferAttemptResult.Superseded
                 is TerminalPublication.Settle -> {
                     result = transferEngine.settleExternalCommand(

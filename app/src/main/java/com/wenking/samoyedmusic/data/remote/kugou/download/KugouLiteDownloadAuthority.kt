@@ -232,7 +232,7 @@ internal class KugouLiteDownloadAuthority(
             knownAlbumId = query.providerAlbumId,
             canonicalBaseHash = query.providerContentHash.trim().lowercase(),
         )
-        if (admission is LiteDownloadAdmission.Accepted) staged[request.stableId] = admission
+        if (admission is LiteDownloadAdmission.Accepted) staged[admission.descriptor.requestIdentity.stableId] = admission
         return admission
     }
 
@@ -272,7 +272,7 @@ internal class KugouLiteDownloadAuthority(
             knownAlbumId = candidate.identity.albumId?.toString(),
             canonicalBaseHash = baseHash,
         )
-        if (admission is LiteDownloadAdmission.Accepted) staged[request.stableId] = admission
+        if (admission is LiteDownloadAdmission.Accepted) staged[admission.descriptor.requestIdentity.stableId] = admission
         return admission
     }
 
@@ -281,6 +281,11 @@ internal class KugouLiteDownloadAuthority(
             return DownloadSourceResult.Failure(DownloadSourceFailure.InvalidSource("Lite Download authority backend mismatch."))
         }
         staged.remove(request.stableId)?.let { accepted ->
+            if (accepted.descriptor.requestIdentity != request) {
+                return DownloadSourceResult.Failure(
+                    DownloadSourceFailure.InvalidSource("Lite staged source identity mismatch."),
+                )
+            }
             val current = currentContext()
             if (current != null &&
                 current.accountIdentity == accepted.accountIdentity &&
@@ -565,6 +570,7 @@ internal class KugouLiteDownloadAuthority(
         knownAlbumId: String?,
         canonicalBaseHash: String,
         permitStandardCanonicalRebind: Boolean = true,
+        provenRebindAlbumAudioId: String? = null,
     ): LiteDownloadAdmission {
         currentCoroutineContext().ensureActive()
         if (!isCurrentContext(context)) return staleAdmission()
@@ -715,6 +721,7 @@ internal class KugouLiteDownloadAuthority(
                                     knownAlbumId = verified?.albumId ?: knownAlbumId,
                                     canonicalBaseHash = freshBase,
                                     permitStandardCanonicalRebind = false,
+                                    provenRebindAlbumAudioId = verified?.albumAudioId,
                                 )
                             }
                         }
@@ -724,6 +731,9 @@ internal class KugouLiteDownloadAuthority(
                 }
             }
             if (!isCurrentContext(context)) return staleAdmission()
+            if (provenRebindAlbumAudioId != null && parsed.albumAudioId != provenRebindAlbumAudioId) {
+                return reject("Lite Download second hydration changed proven AlbumAudioID.")
+            }
             albumAudioId = parsed.albumAudioId
             albumId = parsed.albumId ?: knownAlbumId
         }
@@ -843,6 +853,7 @@ internal class KugouLiteDownloadAuthority(
             sourceCandidates = urls,
             providerFallback = false,
             authorityScope = DownloadSourceAuthorityScope.CurrentAccountSession,
+            transferSessionCurrent = { isCurrentContext(context) },
         )
         return LiteDownloadAdmission.Accepted(
             descriptor = descriptor,

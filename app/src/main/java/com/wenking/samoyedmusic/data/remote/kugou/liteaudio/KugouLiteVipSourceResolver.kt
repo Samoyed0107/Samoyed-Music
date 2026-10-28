@@ -113,6 +113,14 @@ internal sealed interface LiteVipSourceResult {
     data class Failure(val failure: LiteVipSourceFailure) : LiteVipSourceResult
 }
 
+private data class LiteCanonicalRebindProof(
+    val albumAudioId: String,
+    val context: AuthenticatedRequestContext,
+    val albumId: String?,
+    val renditionHash: String,
+    val quality: AudioQuality,
+)
+
 internal interface LiteVipAuthRuntime {
     fun availability(): ProductionMediaAuthAvailability
     fun isCurrent(context: AuthenticatedRequestContext): Boolean
@@ -162,6 +170,7 @@ internal class KugouLiteVipSourceResolver(
     private suspend fun resolveInternal(
         request: LiteVipSourceRequest,
         permitCanonicalRebind: Boolean = true,
+        rebindProof: LiteCanonicalRebindProof? = null,
     ): LiteVipSourceResult {
         val diagnosticAttempt = coroutineContext[PlaybackDiagnosticAttempt]
         fun trace(
@@ -237,6 +246,13 @@ internal class KugouLiteVipSourceResolver(
             trace(LiteAudioPlaybackDiagnostics.Stage.VIP_NAMESPACE_CURRENTNESS, "NOT_CURRENT")
             return failure(LiteVipSourceFailure.StaleSession)
         }
+        if (rebindProof != null &&
+            (context.accountIdentity != rebindProof.context.accountIdentity ||
+                context.sessionGeneration != rebindProof.context.sessionGeneration ||
+                playback.albumId != rebindProof.albumId ||
+                requestedQuality != rebindProof.quality ||
+                !authRuntime.isCurrent(rebindProof.context))
+        ) return failure(LiteVipSourceFailure.StaleSession)
         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_NAMESPACE_CURRENTNESS, "CURRENT")
 
         val privilegeResponse = executeCurrent(
@@ -396,6 +412,9 @@ internal class KugouLiteVipSourceResolver(
         } ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_RENDITION_SELECTION)
         val selectedEvidence = primarySelection.evidence
+        if (rebindProof != null &&
+            !primarySelection.rendition.hash.equals(rebindProof.renditionHash, ignoreCase = true)
+        ) return failure(LiteVipSourceFailure.IdentityHydrationFailed)
         if (selectedEvidence.grant == LiteVipContentGrantEvidence.Incomplete) {
             return failure(LiteVipSourceFailure.MissingContentAuthorization)
         }
@@ -551,6 +570,13 @@ internal class KugouLiteVipSourceResolver(
                                         return resolveInternal(
                                             request.copy(playback = playback.copy(fileHash = freshBase)),
                                             permitCanonicalRebind = false,
+                                            rebindProof = LiteCanonicalRebindProof(
+                                                albumAudioId = verified!!.albumAudioId,
+                                                context = context,
+                                                albumId = playback.albumId,
+                                                renditionHash = selectedHash,
+                                                quality = requestedQuality,
+                                            ),
                                         )
                                     }
                                 }
@@ -578,6 +604,9 @@ internal class KugouLiteVipSourceResolver(
                         )
                     }
                     hydratedIdentity = hydrated
+                    if (rebindProof != null && hydrated.albumAudioId != rebindProof.albumAudioId) {
+                        return failure(LiteVipSourceFailure.IdentityHydrationFailed)
+                    }
                     hydrated.albumAudioId
                 }
             }
