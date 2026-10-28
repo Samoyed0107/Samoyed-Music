@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
+import kotlinx.coroutines.CancellationException
+
 enum class ProviderSessionInvalidationResult { Stale, Invalidated }
 
 internal enum class AuthInvalidationStage { CURRENT_MATCHED }
@@ -17,11 +19,20 @@ internal data class AuthSessionDiagnosticMetadata(
     val tokenPresent: Boolean,
 )
 
-internal data class AuthRevalidationReservation(
+internal data class AuthCredentialAuthority(
     val namespace: KugouSessionNamespace,
     val generation: SessionGeneration,
     val credential: AccountCredentialEnvelope,
 )
+
+internal data class AuthRevalidationReservation(
+    val credentialAuthority: AuthCredentialAuthority,
+    val admissionRevision: AuthTransitionRevision,
+) {
+    val namespace: KugouSessionNamespace get() = credentialAuthority.namespace
+    val generation: SessionGeneration get() = credentialAuthority.generation
+    val credential: AccountCredentialEnvelope get() = credentialAuthority.credential
+}
 
 class ProductionAuthController internal constructor(
     private val installIdentityOwner: InstallDeviceIdentityOwner,
@@ -39,6 +50,7 @@ class ProductionAuthController internal constructor(
     private var transitionRevision: Long = 0L
     private var nextValidationOperationId: Long = 0L
     private var activeValidationOperationId: Long? = null
+    private var activeValidationAdmissionRevision: AuthTransitionRevision? = null
     private var nextQrEpoch: Long = 0L
     private var activeQrChallenge: ActiveQrChallenge? = null
 
@@ -51,6 +63,7 @@ class ProductionAuthController internal constructor(
     private fun advanceGenerationLocked(): SessionGeneration {
         check(Thread.holdsLock(transitionLock))
         activeValidationOperationId = null
+        activeValidationAdmissionRevision = null
         val generation = generationAuthority.advance()
         dispatchCoordinator.detachSupersededLocked()
         return generation
@@ -108,11 +121,45 @@ class ProductionAuthController internal constructor(
         val credential = credentialStore.load() ?: return@withTransition null
         if (credential.accountIdentity != unavailable.accountIdentity) return@withTransition null
         AuthRevalidationReservation(
-            namespace = sessionNamespace,
-            generation = generationAuthority.current(),
-            credential = credential,
+            credentialAuthority = AuthCredentialAuthority(
+                namespace = sessionNamespace,
+                generation = generationAuthority.current(),
+                credential = credential,
+            ),
+            admissionRevision = AuthTransitionRevision(transitionRevision),
         )
     }
+
+    /**
+     * Read-only currentness check for a captured revalidation authority. Unlike retry admission,
+     * this remains true while the reservation's own operation is Restoring or Validating.
+     */
+    internal fun isRevalidationAuthorityCurrent(reservation: AuthRevalidationReservation): Boolean =
+        withTransition {
+            if (reservation.namespace != sessionNamespace ||
+                !generationAuthority.isCurrent(reservation.generation) ||
+                credentialStore.load() != reservation.credential
+            ) return@withTransition false
+            val identity = reservation.credential.accountIdentity
+            when (val current = state) {
+                is ProductionAuthState.ValidationUnavailable ->
+                    current.accountIdentity == identity &&
+                        current.error.isRetryableSessionValidationFailure() &&
+                        AuthTransitionRevision(transitionRevision) == reservation.admissionRevision
+
+                is ProductionAuthState.Restoring ->
+                    current.accountIdentity == identity &&
+                        activeValidationOperationId != null &&
+                        activeValidationAdmissionRevision == reservation.admissionRevision
+
+                is ProductionAuthState.Validating ->
+                    current.accountIdentity == identity &&
+                        activeValidationOperationId != null &&
+                        activeValidationAdmissionRevision == reservation.admissionRevision
+
+                else -> false
+            }
+        }
 
     internal suspend fun revalidate(
         reservation: AuthRevalidationReservation,
@@ -135,7 +182,8 @@ class ProductionAuthController internal constructor(
         return reservation.namespace == sessionNamespace &&
             generationAuthority.isCurrent(reservation.generation) &&
             credentialStore.load() == reservation.credential &&
-            unavailable.accountIdentity == reservation.credential.accountIdentity
+            unavailable.accountIdentity == reservation.credential.accountIdentity &&
+            AuthTransitionRevision(transitionRevision) == reservation.admissionRevision
     }
 
     private fun beginValidationLocked(requireTransientState: Boolean): RestoreStart? {
@@ -147,6 +195,7 @@ class ProductionAuthController internal constructor(
         val credential = credentialStore.load()
         if (credential == null) {
             activeValidationOperationId = null
+            activeValidationAdmissionRevision = null
             state = ProductionAuthState.LoggedOut
             return null
         }
@@ -161,20 +210,46 @@ class ProductionAuthController internal constructor(
         }
         val operationId = ++nextValidationOperationId
         activeValidationOperationId = operationId
+        val admissionRevision = if (requireTransientState) {
+            AuthTransitionRevision(transitionRevision)
+        } else {
+            null
+        }
+        activeValidationAdmissionRevision = admissionRevision
         state = ProductionAuthState.Restoring(credential.accountIdentity)
         return RestoreStart(
             credential = credential,
             generation = generationAuthority.current(),
             namespace = sessionNamespace,
             operationId = operationId,
+            admissionRevision = admissionRevision,
         )
     }
 
     private suspend fun executeDurableValidation(start: RestoreStart) {
+        try {
+            executeDurableValidationCurrent(start)
+        } catch (cancelled: CancellationException) {
+            withTransition {
+                if (isValidationCurrentLocked(start)) {
+                    activeValidationOperationId = null
+                    activeValidationAdmissionRevision = null
+                    state = ProductionAuthState.ValidationUnavailable(
+                        start.credential.accountIdentity,
+                        AuthFailure.SecureValidationUnavailable,
+                    )
+                }
+            }
+            throw cancelled
+        }
+    }
+
+    private suspend fun executeDurableValidationCurrent(start: RestoreStart) {
         if (!secureSessionValidator.isConfiguredByEvidence) {
             withTransition {
                 if (!isValidationCurrentLocked(start)) return
                 activeValidationOperationId = null
+                activeValidationAdmissionRevision = null
                 state = ProductionAuthState.ValidationUnavailable(
                     start.credential.accountIdentity,
                     AuthFailure.SecureValidationUnavailable,
@@ -192,6 +267,7 @@ class ProductionAuthController internal constructor(
                 withTransition {
                     if (!isValidationCurrentLocked(start)) return
                     activeValidationOperationId = null
+                    activeValidationAdmissionRevision = null
                     handleRegistrationFailureLocked(start.credential.accountIdentity, registration.error)
                 }
                 return
@@ -214,6 +290,7 @@ class ProductionAuthController internal constructor(
                 withTransition {
                     if (!isValidationCurrentLocked(start)) return
                     activeValidationOperationId = null
+                    activeValidationAdmissionRevision = null
                     acceptValidatedCredentialLocked(
                         expectedIdentity = start.credential.accountIdentity,
                         candidate = result.value,
@@ -226,6 +303,7 @@ class ProductionAuthController internal constructor(
             is AuthGatewayResult.Failure -> withTransition {
                 if (!isValidationCurrentLocked(start)) return
                 activeValidationOperationId = null
+                activeValidationAdmissionRevision = null
                 handleValidationFailureLocked(start.credential.accountIdentity, result.error)
             }
         }
@@ -234,6 +312,7 @@ class ProductionAuthController internal constructor(
     private fun isValidationCurrentLocked(start: RestoreStart): Boolean {
         check(Thread.holdsLock(transitionLock))
         return activeValidationOperationId == start.operationId &&
+            activeValidationAdmissionRevision == start.admissionRevision &&
             start.namespace == sessionNamespace &&
             generationAuthority.isCurrent(start.generation) &&
             credentialStore.load() == start.credential &&
@@ -607,6 +686,14 @@ class ProductionAuthController internal constructor(
     }
 
     private fun publishInteractiveFailureLocked(error: AuthFailure, identity: AccountIdentity?) {
+        if (
+            identity == null &&
+            (state is ProductionAuthState.Restoring || state is ProductionAuthState.Validating)
+        ) {
+            // QR polling/SMS transport failures are returned to their caller, but they do not own
+            // credential authority and must not supersede a current durable-validation operation.
+            return
+        }
         state = when (error) {
             is AuthFailure.RiskVerificationRequired -> ProductionAuthState.RiskVerificationRequired(identity, error)
             is AuthFailure.DeviceValidationRequired -> ProductionAuthState.DeviceValidationRequired(identity, error)
@@ -639,6 +726,7 @@ class ProductionAuthController internal constructor(
         val generation: SessionGeneration,
         val namespace: KugouSessionNamespace,
         val operationId: Long,
+        val admissionRevision: AuthTransitionRevision?,
     )
 
     private data class QrReservation(

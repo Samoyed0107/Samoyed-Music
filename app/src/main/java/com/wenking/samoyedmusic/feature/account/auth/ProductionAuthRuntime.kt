@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,7 +127,7 @@ class ProductionAuthRuntime internal constructor(
     private var validationJobReservation: AuthRevalidationReservation? = null
     private var validationAttemptStarted = false
     private var pendingRevalidation = false
-    private var retryReservation: AuthRevalidationReservation? = null
+    private var retryAuthority: AuthCredentialAuthority? = null
     private var consecutiveTransientFailures = 0
     private var nextRevalidationAtMillis = 0L
 
@@ -198,21 +199,31 @@ class ProductionAuthRuntime internal constructor(
                     publishControllerState()
                     if (executed) recordValidationOutcome()
                     if (!bootstrap) validationJobCompletionProbe.afterOutcomePublished()
+                } catch (cancelled: CancellationException) {
+                    publishControllerState()
+                    recordValidationOutcome()
+                    throw cancelled
                 } finally {
-                    val completedJob = coroutineContext[Job]
-                    val followUp = synchronized(validationJobLock) {
-                        if (validationJob === completedJob) {
-                            validationJob = null
-                            validationJobReservation = null
-                            validationAttemptStarted = false
-                            completedByThisJob = true
-                            pendingRevalidation.also { pendingRevalidation = false }
-                        } else {
-                            false
+                    try {
+                        // Revision-fenced publication of canonical state only; this cannot replace a
+                        // newer success, logout, or credential replacement with a cancellation result.
+                        publishControllerState()
+                    } finally {
+                        val completedJob = coroutineContext[Job]
+                        val followUp = synchronized(validationJobLock) {
+                            if (validationJob === completedJob) {
+                                validationJob = null
+                                validationJobReservation = null
+                                validationAttemptStarted = false
+                                completedByThisJob = true
+                                pendingRevalidation.also { pendingRevalidation = false }
+                            } else {
+                                false
+                            }
                         }
-                    }
-                    if (completedByThisJob && followUp) {
-                        requestRevalidation(AuthRevalidationTrigger.NetworkRegained)
+                        if (completedByThisJob && followUp) {
+                            requestRevalidation(AuthRevalidationTrigger.NetworkRegained)
+                        }
                     }
                 }
             }.also {
@@ -242,21 +253,21 @@ class ProductionAuthRuntime internal constructor(
                     failure = unavailable.error,
                 )
             } else {
-                resetRetryStateLocked(reservation = null)
+                resetRetryStateLocked(authority = null)
             }
         }
     }
 
     private fun bindRetryReservationLocked(reservation: AuthRevalidationReservation) {
         check(Thread.holdsLock(validationJobLock))
-        if (retryReservation != reservation) {
-            resetRetryStateLocked(reservation)
+        if (retryAuthority != reservation.credentialAuthority) {
+            resetRetryStateLocked(reservation.credentialAuthority)
         }
     }
 
-    private fun resetRetryStateLocked(reservation: AuthRevalidationReservation?) {
+    private fun resetRetryStateLocked(authority: AuthCredentialAuthority?) {
         check(Thread.holdsLock(validationJobLock))
-        retryReservation = reservation
+        retryAuthority = authority
         consecutiveTransientFailures = 0
         nextRevalidationAtMillis = 0L
     }
@@ -328,12 +339,17 @@ class ProductionAuthRuntime internal constructor(
 
     private fun publishAndReconcileInteractiveAuth() {
         publishControllerState()
-        val currentReservation = controller.revalidationReservationOrNull()
+        val currentAuthority = controller.revalidationReservationOrNull()?.credentialAuthority
+        val scheduledReservation = synchronized(validationJobLock) { validationJobReservation }
+        val scheduledAuthorityIsCurrent = scheduledReservation
+            ?.let(controller::isRevalidationAuthorityCurrent)
+            ?: true
         val jobToCancel = synchronized(validationJobLock) {
-            val scheduledForDifferentAuthority = validationJobReservation != null &&
-                validationJobReservation != currentReservation
-            if (retryReservation != currentReservation) {
-                resetRetryStateLocked(currentReservation)
+            val scheduledForDifferentAuthority = validationJobReservation === scheduledReservation &&
+                scheduledReservation != null &&
+                !scheduledAuthorityIsCurrent
+            if (scheduledForDifferentAuthority && retryAuthority != currentAuthority) {
+                resetRetryStateLocked(currentAuthority)
             }
             if (scheduledForDifferentAuthority) {
                 validationJob.also {
@@ -356,7 +372,7 @@ class ProductionAuthRuntime internal constructor(
                 validationJobReservation = null
                 validationAttemptStarted = false
                 pendingRevalidation = false
-                if (resetRetryState) resetRetryStateLocked(reservation = null)
+                if (resetRetryState) resetRetryStateLocked(authority = null)
             }
         }
         job?.cancel()
