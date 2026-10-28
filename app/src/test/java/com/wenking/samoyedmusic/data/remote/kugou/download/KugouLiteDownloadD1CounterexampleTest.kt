@@ -14,6 +14,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_PRIVILEGE_P
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_IDENTITY_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_SHORT_SONG_AUTH_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_SHORT_USER_VERIFY_PURPOSE
 import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -178,7 +180,44 @@ class KugouLiteDownloadD1CounterexampleTest {
             (admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.ProviderFailure,
         )
         assertEquals(LITE_DOWNLOAD_SOURCE_PURPOSE, fixture.purposes.last())
-        assertEquals(listOf(SQ), fixture.sourceRequestedHashes)
+        assertEquals(listOf(SQ, SQ), fixture.sourceRequestedHashes)
+        assertEquals(listOf(SQ), fixture.songAuthRequestedHashes)
+    }
+
+    @Test
+    fun d08c_missingPrivilegeGrantHydratesExactSongAuthorizationBeforeDownloadSource() = runBlocking {
+        val fixture = Fixture(access = Access.Vip, sourceRequiresGrant = true)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.SuperQuality)
+
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertEquals(
+            listOf(
+                LITE_DOWNLOAD_PRIVILEGE_PURPOSE,
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_IDENTITY_PURPOSE,
+                LITE_DOWNLOAD_SOURCE_PURPOSE,
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                LITE_DOWNLOAD_SOURCE_PURPOSE,
+            ),
+            fixture.purposes,
+        )
+        assertEquals(listOf(SQ), fixture.songAuthRequestedHashes)
+        assertEquals(listOf(SQ, SQ), fixture.sourceRequestedHashes)
+    }
+
+    @Test
+    fun d08d_songAuthorizationIdentityMismatchRejectsBeforeDownloadSource() = runBlocking {
+        val fixture = Fixture(
+            access = Access.Vip,
+            sourceRequiresGrant = true,
+            songAuthHashOverride = OTHER,
+        )
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertEquals(listOf(HQ), fixture.sourceRequestedHashes)
+        assertEquals(listOf(HQ), fixture.songAuthRequestedHashes)
     }
 
     @Test
@@ -187,11 +226,14 @@ class KugouLiteDownloadD1CounterexampleTest {
             LITE_DOWNLOAD_PRIVILEGE_PURPOSE,
             LITE_VIP_ENTITLEMENT_PURPOSE,
             LITE_VIP_IDENTITY_PURPOSE,
+            LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+            LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
             LITE_DOWNLOAD_SOURCE_PURPOSE,
         )
         for (boundary in boundaries) {
             val fixture = Fixture(
                 access = Access.Vip,
+                sourceRequiresGrant = true,
                 staleAfterPurpose = boundary,
             )
             val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
@@ -549,12 +591,15 @@ class KugouLiteDownloadD1CounterexampleTest {
         private val sourceHashOverride: String? = null,
         private val sourceQualityOverride: AudioQuality? = null,
         private val sourceStatusOverride: Int = 1,
+        private val sourceRequiresGrant: Boolean = false,
+        private val songAuthHashOverride: String? = null,
         private val staleAfterPurpose: AuthenticatedRequestPurpose? = null,
         private val privilegeShape: PrivilegeShape = PrivilegeShape.ExactTop,
     ) {
         var current = true
         val calls = mutableListOf<AuthenticatedRequest>()
         val sourceRequestedHashes = mutableListOf<String>()
+        val songAuthRequestedHashes = mutableListOf<String>()
         val privilegeRequestedHashes = mutableListOf<String>()
         private val account = AccountIdentity(AccountProvider.KUGOU, "42")
         private val generation = SessionGeneration(7, KugouSessionNamespace.LITE)
@@ -602,6 +647,17 @@ class KugouLiteDownloadD1CounterexampleTest {
             }
             LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive, entitlementEndTime, entitlementBeginTime))
             LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200, identity())
+            LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":42,"module_id":51,"auth":"user-auth"}}""")
+            LITE_VIP_SHORT_SONG_AUTH_PURPOSE -> {
+                val requestedHash = requireNotNull(request.query["hash"])
+                songAuthRequestedHashes += requestedHash
+                val returnedHash = songAuthHashOverride ?: requestedHash
+                AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":{"userid":42,"module_id":51,"album_audio_id":222,"hash":"$returnedHash","auth":"song-auth","open_time":1787673734}}""",
+                )
+            }
             LITE_DOWNLOAD_SOURCE_PURPOSE -> {
                 assertEquals("download", request.query["behavior"] ?: "download")
                 val requestedHash = requireNotNull(request.query["hash"])
@@ -609,11 +665,30 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val requestedQuality = fromWire(requireNotNull(request.query["quality"]))
                 val returnedQuality = sourceQualityOverride ?: requestedQuality
                 val returnedHash = sourceHashOverride ?: requestedHash
-                AuthenticatedResponse(
-                    200,
-                    source(returnedHash, returnedQuality)
-                        .replace("\"status\":1", "\"status\":$sourceStatusOverride"),
-                )
+                if (sourceRequiresGrant) {
+                    val hasGrant = request.query["grant_kind"] == "auth" &&
+                        request.query["grant_auth"] == "song-auth" &&
+                        request.query["grant_module_id"] == "51" &&
+                        request.query["grant_open_time"] == "1787673734"
+                    if (!hasGrant) {
+                        AuthenticatedResponse(
+                            200,
+                            source(returnedHash, returnedQuality).replace("\"status\":1", "\"status\":3"),
+                        )
+                    } else {
+                        AuthenticatedResponse(
+                            200,
+                            source(returnedHash, returnedQuality)
+                                .replace("\"status\":1", "\"status\":$sourceStatusOverride"),
+                        )
+                    }
+                } else {
+                    AuthenticatedResponse(
+                        200,
+                        source(returnedHash, returnedQuality)
+                            .replace("\"status\":1", "\"status\":$sourceStatusOverride"),
+                    )
+                }
             }
             else -> error("Unexpected D1 request purpose " + request.purpose.value)
         }

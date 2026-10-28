@@ -132,7 +132,8 @@ internal object LiteCdCampaignDiagnostics {
     fun downloadProof(stage: String, result: String) {
         val safeStage = stage.takeIf {
             it in setOf("CONTEXT", "PRIVILEGE", "ENTITLEMENT_HTTP", "ENTITLEMENT_PARSE",
-                "ENTITLEMENT_PERMIT", "CONTENT_GRANT", "IDENTITY_HYDRATION", "CANONICAL_REBIND",
+                "ENTITLEMENT_PERMIT", "CONTENT_GRANT", "CONTENT_GRANT_HYDRATION",
+                "IDENTITY_HYDRATION", "CANONICAL_REBIND",
                 "SOURCE_HTTP", "SOURCE_PARSE", "SOURCE_BUSINESS", "SOURCE_IDENTITY",
                 "SOURCE_QUALITY", "SOURCE_CONTAINER", "SOURCE_URI")
         } ?: "UNKNOWN"
