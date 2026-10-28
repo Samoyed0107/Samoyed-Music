@@ -50,6 +50,7 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.feature.download.standardDownloadConfirmationFeedback
+import com.wenking.samoyedmusic.feature.download.liteDownloadConfirmationFeedback
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudPlayerMoreActionRequest
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
@@ -1394,7 +1395,14 @@ fun SamoyedMusicApp(
                     repository = downloadLibrary.liteDownloadCapabilities,
                     onConfirm = { confirmedSong, quality ->
                         uiScope.launch {
-                            downloadLibrary.admitLiteDownloads(listOf(confirmedSong), quality)
+                            val result = try {
+                                downloadLibrary.admitLiteDownloads(listOf(confirmedSong), quality)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            snackbarHostState.showSnackbar(liteDownloadConfirmationFeedback(result))
                         }
                     },
                     onDismiss = { pendingLiteDownloadSong = null },

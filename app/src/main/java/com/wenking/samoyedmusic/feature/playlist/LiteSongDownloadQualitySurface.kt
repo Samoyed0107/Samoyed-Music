@@ -28,7 +28,7 @@ internal fun LiteSongDownloadQualitySurface(
         PlaylistDownloadRequest(PlaylistDownloadScope.Selection, listOf(song.id))
     }
     val owner = remember(song.id, repository) {
-        PlaylistDownloadQualityStateOwner(repository, PlaylistDownloadQualityPolicy.ProviderCapabilities)
+        PlaylistDownloadQualityStateOwner(repository, PlaylistDownloadQualityPolicy.LiteSingleTruthful)
     }
     var retryGeneration by remember(song.id) { mutableIntStateOf(0) }
     var selectedQuality by remember(song.id) { mutableStateOf<AudioQuality?>(null) }
