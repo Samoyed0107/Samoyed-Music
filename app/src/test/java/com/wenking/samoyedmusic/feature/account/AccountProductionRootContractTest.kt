@@ -38,8 +38,10 @@ class AccountProductionRootContractTest {
         assertTrue(accountPlaylistRoute.contains("accountPlaylistDetailProjection"))
         assertTrue(accountPlaylistRoute.contains("AccountMembershipAutoLoadEffect("))
         assertTrue(accountPlaylistRoute.contains("membershipState = membershipState"))
+        assertTrue(accountPlaylistRoute.contains("invalidationRevision = membershipInvalidationRevision"))
         assertTrue(accountPlaylistRoute.contains("onLoad = onAccountMembershipLoad"))
-        assertTrue(navigation.contains("LaunchedEffect(routeSegment, sessionGeneration, membershipState)"))
+        assertTrue(navigation.contains("LaunchedEffect(routeSegment, sessionGeneration, membershipState, invalidationRevision)"))
+        assertTrue(navigation.contains("accountMembershipInvalidationRevision(providerListId)"))
         assertFalse(accountPlaylistRoute.contains("FakePlaylistDetailData"))
     }
 

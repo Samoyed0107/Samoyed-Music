@@ -31,6 +31,7 @@ class AccountMembershipRouteLivenessR3Test {
                 sessionGeneration = SessionGeneration(60),
                 providerListId = "list-1",
                 membershipState = state.value,
+                invalidationRevision = 0L,
                 onLoad = { id ->
                     calls += id
                     state.value = AccountPlaylistMembershipPresentationState.Loading
@@ -66,6 +67,7 @@ class AccountMembershipRouteLivenessR3Test {
                 sessionGeneration = SessionGeneration(61),
                 providerListId = "list-1",
                 membershipState = state.value,
+                invalidationRevision = 0L,
                 onLoad = {
                     calls += 1
                     state.value = AccountPlaylistMembershipPresentationState.Loading
@@ -104,6 +106,7 @@ class AccountMembershipRouteLivenessR3Test {
                 sessionGeneration = generation.value,
                 providerListId = "list-1",
                 membershipState = state.value,
+                invalidationRevision = 0L,
                 onLoad = { calls += 1 },
             )
         }

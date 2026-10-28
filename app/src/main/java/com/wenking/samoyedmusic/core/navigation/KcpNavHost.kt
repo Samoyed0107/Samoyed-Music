@@ -246,9 +246,10 @@ internal fun AccountMembershipAutoLoadEffect(
     sessionGeneration: SessionGeneration?,
     providerListId: String,
     membershipState: AccountPlaylistMembershipPresentationState?,
+    invalidationRevision: Long,
     onLoad: (String) -> Unit,
 ) {
-    LaunchedEffect(routeSegment, sessionGeneration, membershipState) {
+    LaunchedEffect(routeSegment, sessionGeneration, membershipState, invalidationRevision) {
         if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
             onLoad(providerListId)
         }
@@ -263,6 +264,7 @@ fun KcpNavHost(
     authState: ProductionAuthState,
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
     accountWritePending: Boolean = false,
+    accountMembershipInvalidationRevision: (String) -> Long = { 0L },
     onAccountMembershipLoad: (String) -> Unit = {},
     onAccountMembershipRetry: (String) -> Unit = {},
     onAccountSavePlaylist: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
@@ -1477,11 +1479,13 @@ fun KcpNavHost(
                     val presentation = authority.presentation
                     val providerListId = presentation.routeRef.providerListId
                     val membershipState = accountLibraryContent?.membership(providerListId)
+                    val membershipInvalidationRevision = accountMembershipInvalidationRevision(providerListId)
                     AccountMembershipAutoLoadEffect(
                         routeSegment = presentation.routeRef.segment,
                         sessionGeneration = accountLibraryContent?.sessionGeneration,
                         providerListId = providerListId,
                         membershipState = membershipState,
+                        invalidationRevision = membershipInvalidationRevision,
                         onLoad = onAccountMembershipLoad,
                     )
                     val routeWriteAction = accountRoutePlaylistWriteAction(

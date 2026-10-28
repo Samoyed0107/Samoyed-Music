@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.account.library
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -50,6 +51,7 @@ class AccountLibraryStateOwner(
     private val committedSnapshotGeneration = AtomicLong(0L)
     private val membershipRequestGenerations = ConcurrentHashMap<String, AtomicLong>()
     private val membershipInFlightSnapshotGenerations = ConcurrentHashMap<String, Long>()
+    private val membershipInvalidationRevisions = mutableStateMapOf<String, Long>()
     private data class LibraryRequest(
         val authority: PrivateDataAuthority,
         val generation: Long,
@@ -70,8 +72,12 @@ class AccountLibraryStateOwner(
         boundAuthority = authority
         inFlightRequest = null
         terminalAuthorizationReportedAuthority = null
+        membershipInvalidationRevisions.clear()
         state = AccountLibraryState.Idle
     }
+
+    fun membershipInvalidationRevision(providerListId: String): Long =
+        membershipInvalidationRevisions[providerListId] ?: 0L
 
     /** Successful writes invalidate cached membership even when list IDs remain unchanged. */
     fun refreshAfterMutation(result: AccountWritePublishedResult? = null) {
@@ -134,7 +140,7 @@ class AccountLibraryStateOwner(
                 })
             }
         val requestGeneration = libraryRequestGeneration.incrementAndGet()
-        committedSnapshotGeneration.incrementAndGet()
+        advanceSnapshotGenerationAndSignalInvalidatedMemberships()
         boundAuthority = authority
         val request = LibraryRequest(authority, requestGeneration)
         inFlightRequest = request
@@ -156,7 +162,7 @@ class AccountLibraryStateOwner(
                     state = AccountLibraryState.Error(AccountReadFailure.StaleSession)
                     return@launch
                 }
-                committedSnapshotGeneration.incrementAndGet()
+                advanceSnapshotGenerationAndSignalInvalidatedMemberships()
                 state = when (result) {
                     is AccountReadResult.Failure -> previousContent?.copy(
                         isRefreshing = false,
@@ -282,6 +288,17 @@ class AccountLibraryStateOwner(
             if (existing == snapshotGeneration) return false
             if (membershipInFlightSnapshotGenerations.replace(providerListId, existing, snapshotGeneration)) return true
         }
+    }
+
+    private fun advanceSnapshotGenerationAndSignalInvalidatedMemberships(): Long {
+        val nextGeneration = committedSnapshotGeneration.incrementAndGet()
+        membershipInFlightSnapshotGenerations.forEach { (providerListId, requestSnapshotGeneration) ->
+            if (requestSnapshotGeneration != nextGeneration) {
+                membershipInvalidationRevisions[providerListId] =
+                    (membershipInvalidationRevisions[providerListId] ?: 0L) + 1L
+            }
+        }
+        return nextGeneration
     }
 
     private fun isCurrent(captured: AuthenticatedRequestContext): Boolean {

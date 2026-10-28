@@ -1011,6 +1011,7 @@ fun SamoyedMusicApp(
                     authState = authState,
                     accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
+                    accountMembershipInvalidationRevision = accountLibraryStateOwner::membershipInvalidationRevision,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,
                     onAccountSavePlaylist = { canonicalPlaylist, name ->
