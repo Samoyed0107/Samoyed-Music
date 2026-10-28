@@ -179,11 +179,18 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             ) && (freeResult as? RemotePlaybackSourceResult.Failure)?.failure in setOf(
                 RemotePlaybackSourceFailure.SourceMissing,
                 RemotePlaybackSourceFailure.VipRequired,
+                RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
                 RemotePlaybackSourceFailure.ResourceRedirect,
             )
         ) {
+            val freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
             val shortResult = shortVip?.invoke(
-                LiteVipSourceRequest(standardRequest, LiteVipQualityIntent.EXACT_MANUAL),
+                LiteVipSourceRequest(
+                    standardRequest,
+                    LiteVipQualityIntent.EXACT_MANUAL,
+                    allowProviderFreeListenAuthorization =
+                        freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
+                ),
             )
             if (!attemptCurrent()) return stale()
             if (shortResult is LiteVipSourceResult.Success) {
@@ -214,7 +221,8 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         return RemotePlaybackSourceResult.Failure(
             terminalFreeFailure?.takeUnless {
                 it == RemotePlaybackSourceFailure.SourceMissing ||
-                    it == RemotePlaybackSourceFailure.VipRequired
+                    it == RemotePlaybackSourceFailure.VipRequired ||
+                    it == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired
             } ?: failure.toRemoteFailure(),
         )
     }

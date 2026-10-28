@@ -1,11 +1,9 @@
 package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 
-import android.content.Context
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
-import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
@@ -43,25 +41,13 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
-import java.io.File
 import java.io.StringReader
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 
 /**
- * Debug-only R1 experiment gate. Default production and debug behavior stays on Privilege v2
- * unless the app-private marker is explicitly created after installation.
- */
-internal object LiteVipShortPathExperiment {
-    private const val MARKER = "debug-lite-vip-short-path-r1.enabled"
-
-    fun isEnabled(context: Context): Boolean =
-        BuildConfig.DEBUG && File(context.filesDir, MARKER).isFile
-}
-
-/**
- * Narrow Standard-only authenticated spike backed by Concept 5.2.9/5.26:
+ * Standard-only authenticated route backed by Concept 5.2.9/5.26:
  * user_verify -> per-song authorization -> charged v5 URL. It deliberately keeps the account
  * entitlement check, but never invokes or parses Privilege v2.
  */

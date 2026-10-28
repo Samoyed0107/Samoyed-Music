@@ -489,13 +489,17 @@ internal class KugouLiteVipSourceResolver(
                         }
                         is KugouAudioIdentityParseResult.Failure -> {
                             // An account Favorites item can carry a stale Standard/base hash.
-                            // Never treat a KMR hash conflict as an authorization. For the
-                            // exact HQ rendition, independently prove current KMR identity,
-                            // repeat the privilege request against the new canonical base,
-                            // then rerun every normal admission fence once (no recursion).
+                            // Never treat a KMR hash conflict as authorization. For an exact
+                            // ordinary high-tier rendition, independently prove current KMR
+                            // identity, repeat Privilege against the fresh canonical base, then
+                            // rerun every normal admission fence once (no recursion).
                             if (permitCanonicalRebind &&
-                                requestedQuality == AudioQuality.HighQuality &&
-                                primarySelection.rendition.quality == AudioQuality.HighQuality &&
+                                requestedQuality in setOf(
+                                    AudioQuality.HighQuality,
+                                    AudioQuality.SuperQuality,
+                                    AudioQuality.HiRes,
+                                ) &&
+                                primarySelection.rendition.quality == requestedQuality &&
                                 parsedIdentity.reason == KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT
                             ) {
                                 LiteCdCampaignDiagnostics.canonicalRebind("CANDIDATE")
@@ -504,23 +508,23 @@ internal class KugouLiteVipSourceResolver(
                                     hydrationResponse.body,
                                     lookup.copy(
                                         expectedStandardHash = null,
-                                        expectedQualityHashes = mapOf(AudioQuality.HighQuality to selectedHash),
+                                        expectedQualityHashes = mapOf(requestedQuality to selectedHash),
                                         strictQualityHashes = true,
-                                        requiredQuality = AudioQuality.HighQuality,
+                                        requiredQuality = requestedQuality,
                                     ),
                                 ) as? KugouAudioIdentityParseResult.Success
                                 val verified = independent?.value
                                 val freshBase = verified?.observedQualityHashes?.get(AudioQuality.Standard)
                                     ?.takeIf { it.matches(Regex("[a-f0-9]{32}")) }
                                     ?.takeIf { it != baseHash }
-                                val exactHq = verified?.observedQualityHashes?.get(AudioQuality.HighQuality)
+                                val exactRendition = verified?.observedQualityHashes?.get(requestedQuality)
                                     ?.equals(selectedHash, ignoreCase = true) == true
                                 val exactAai = selectedEvidence.albumAudioId != null &&
                                     selectedEvidence.albumAudioId == verified?.albumAudioId &&
                                     privilege.top.albumAudioId == verified?.albumAudioId
                                 val exactAlbum = playback.albumId != null &&
                                     playback.albumId == verified?.albumId
-                                if (freshBase != null && exactHq && exactAai && exactAlbum &&
+                                if (freshBase != null && exactRendition && exactAai && exactAlbum &&
                                     authRuntime.isCurrent(context)
                                 ) {
                                     val freshResponse = executeCurrent(
@@ -531,16 +535,16 @@ internal class KugouLiteVipSourceResolver(
                                         ?.let {
                                             (privilegeParser.parse(it.body) as? LiteVipPrivilegeParseResult.Success)?.evidence
                                         }
-                                    val refreshedHq = freshPrivilege?.selectLiteVipRenditionEvidence(
-                                        AudioQuality.HighQuality, LiteVipQualityIntent.EXACT_MANUAL,
+                                    val refreshed = freshPrivilege?.selectLiteVipRenditionEvidence(
+                                        requestedQuality, LiteVipQualityIntent.EXACT_MANUAL,
                                     ) { it.access == PlaybackAccess.Free || it.access == PlaybackAccess.VipRequired }
                                     if (freshPrivilege != null &&
                                         normalizedRenditionHash(freshPrivilege.top.hash) == freshBase &&
-                                        refreshedHq != null &&
-                                        refreshedHq.rendition.hash == selectedHash &&
-                                        refreshedHq.evidence.albumAudioId == verified?.albumAudioId &&
+                                        refreshed != null &&
+                                        refreshed.rendition.hash == selectedHash &&
+                                        refreshed.evidence.albumAudioId == verified?.albumAudioId &&
                                         freshPrivilege.top.albumAudioId == verified?.albumAudioId &&
-                                        refreshedHq.evidence.grant != LiteVipContentGrantEvidence.Incomplete &&
+                                        refreshed.evidence.grant != LiteVipContentGrantEvidence.Incomplete &&
                                         authRuntime.isCurrent(context)
                                     ) {
                                         LiteCdCampaignDiagnostics.canonicalRebind("REQUERY_PROVEN")

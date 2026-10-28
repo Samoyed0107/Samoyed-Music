@@ -19,6 +19,7 @@ import com.wenking.samoyedmusic.diagnostics.DownloadTopQualityCategory
 import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityInvalidReason
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LiteDownloadSourceLogical
@@ -563,6 +564,7 @@ internal class KugouLiteDownloadAuthority(
         privilege: PrivilegeSelection,
         knownAlbumId: String?,
         canonicalBaseHash: String,
+        permitStandardCanonicalRebind: Boolean = true,
     ): LiteDownloadAdmission {
         currentCoroutineContext().ensureActive()
         if (!isCurrentContext(context)) return staleAdmission()
@@ -612,6 +614,14 @@ internal class KugouLiteDownloadAuthority(
             else -> return LiteDownloadAdmission.Rejected(DownloadSourceFailure.AccessRestricted(access))
         }
 
+        LiteCdCampaignDiagnostics.downloadProof(
+            "CONTENT_GRANT",
+            when (privilege.evidence.grant) {
+                LiteVipContentGrantEvidence.Incomplete -> "INVALID"
+                null -> "MISSING"
+                else -> "SUCCESS"
+            },
+        )
         if (privilege.evidence.grant == LiteVipContentGrantEvidence.Incomplete) {
             return reject("Lite Download privilege exposed an incomplete content grant.")
         }
@@ -639,10 +649,79 @@ internal class KugouLiteDownloadAuthority(
                 requiredQuality = request.requestedQuality,
             )
             val parsed = when (val identityResult = identityParser.parseDetailed(response.body, lookup)) {
-                is KugouAudioIdentityParseResult.Success -> identityResult.value
-                is KugouAudioIdentityParseResult.Failure -> return reject(
-                    "Lite Download AlbumAudioID hydration failed: " + identityResult.reason + ".",
-                )
+                is KugouAudioIdentityParseResult.Success -> {
+                    LiteCdCampaignDiagnostics.downloadProof("IDENTITY_HYDRATION", "SUCCESS")
+                    identityResult.value
+                }
+                is KugouAudioIdentityParseResult.Failure -> {
+                    LiteCdCampaignDiagnostics.downloadProof("IDENTITY_HYDRATION", "FAILURE")
+                    if (permitStandardCanonicalRebind &&
+                        request.requestedQuality == AudioQuality.Standard &&
+                        identityResult.reason == KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT
+                    ) {
+                        LiteCdCampaignDiagnostics.downloadProof("CANONICAL_REBIND", "PERMITTED")
+                        val independent = identityParser.parseDetailed(
+                            response.body,
+                            lookup.copy(
+                                expectedStandardHash = null,
+                                expectedQualityHashes = emptyMap(),
+                                strictQualityHashes = false,
+                                requiredQuality = AudioQuality.Standard,
+                            ),
+                        ) as? KugouAudioIdentityParseResult.Success
+                        val verified = independent?.value
+                        val freshBase = verified?.observedQualityHashes?.get(AudioQuality.Standard)
+                            ?.trim()?.lowercase()?.takeIf(HASH::matches)
+                            ?.takeIf { it != normalizedBaseHash }
+                        val albumContinuous = knownAlbumId == null ||
+                            (verified?.albumId != null && verified.albumId == knownAlbumId)
+                        val oldAaiContinuous = privilege.evidence.albumAudioId == null ||
+                            privilege.evidence.albumAudioId == verified?.albumAudioId
+                        if (freshBase != null && albumContinuous && oldAaiContinuous &&
+                            isCurrentContext(context)
+                        ) {
+                            val freshPrivilege = when (val refreshed = fetchPrivilege(
+                                context = context,
+                                targetHash = freshBase,
+                                albumId = verified?.albumId ?: knownAlbumId,
+                                quality = AudioQuality.Standard,
+                            )) {
+                                is PrivilegeResult.Success -> refreshed.selection
+                                else -> null
+                            }
+                            val freshAaiContinuous = freshPrivilege?.evidence?.albumAudioId == null ||
+                                freshPrivilege?.evidence?.albumAudioId == verified?.albumAudioId
+                            if (freshPrivilege != null &&
+                                freshPrivilege.capability.providerRenditionHash == freshBase &&
+                                freshPrivilege.capability.access in setOf(
+                                    DownloadAccess.Free,
+                                    DownloadAccess.VipRequired,
+                                ) &&
+                                freshPrivilege.evidence.grant != LiteVipContentGrantEvidence.Incomplete &&
+                                freshAaiContinuous &&
+                                isCurrentContext(context)
+                            ) {
+                                return finishAdmission(
+                                    context = context,
+                                    request = DownloadRequestIdentity(
+                                        songRef = request.songRef,
+                                        requestedQuality = request.requestedQuality,
+                                        providerContentKey = freshBase,
+                                        nativeAlbum = request.nativeAlbum,
+                                        backendProvenance = request.backendProvenance,
+                                        canonicalBaseContentKey = freshBase,
+                                    ),
+                                    privilege = freshPrivilege,
+                                    knownAlbumId = verified?.albumId ?: knownAlbumId,
+                                    canonicalBaseHash = freshBase,
+                                    permitStandardCanonicalRebind = false,
+                                )
+                            }
+                        }
+                        LiteCdCampaignDiagnostics.downloadProof("CANONICAL_REBIND", "FAILURE")
+                    }
+                    return reject("Lite Download AlbumAudioID hydration failed: " + identityResult.reason + ".")
+                }
             }
             if (!isCurrentContext(context)) return staleAdmission()
             albumAudioId = parsed.albumAudioId
@@ -665,11 +744,20 @@ internal class KugouLiteDownloadAuthority(
                 ),
             ),
         ) ?: return staleAdmission()
+        LiteCdCampaignDiagnostics.downloadProof(
+            "SOURCE_HTTP", if (sourceResponse.statusCode in 200..299) "SUCCESS" else "FAILURE",
+        )
         responseError(sourceResponse)?.let { return LiteDownloadAdmission.Rejected(it.toDownloadFailure()) }
 
         val source = when (val sourceResult = sourceParser.parse(sourceResponse.body)) {
-            is LiteChargedSourceParseResult.Success -> sourceResult.evidence
-            LiteChargedSourceParseResult.InvalidResponse -> return reject("Invalid Lite Download source response.")
+            is LiteChargedSourceParseResult.Success -> {
+                LiteCdCampaignDiagnostics.downloadProof("SOURCE_PARSE", "SUCCESS")
+                sourceResult.evidence
+            }
+            LiteChargedSourceParseResult.InvalidResponse -> {
+                LiteCdCampaignDiagnostics.downloadProof("SOURCE_PARSE", "FAILURE")
+                return reject("Invalid Lite Download source response.")
+            }
         }
         val neutral = when (val sourceResult = downloadSourceParser.parse(sourceResponse.body)) {
             is RemoteDataResult.Success -> sourceResult.value
@@ -677,10 +765,12 @@ internal class KugouLiteDownloadAuthority(
         }
         if (!isCurrentContext(context)) return staleAdmission()
         if (source.status != 1 || listOfNotNull(source.errcode, source.errorCode).any { it != 0 }) {
+            LiteCdCampaignDiagnostics.downloadProof("SOURCE_BUSINESS", "FAILURE")
             return LiteDownloadAdmission.Rejected(
                 DownloadSourceFailure.ProviderFailure(source.error ?: "Lite Download source rejected by Provider."),
             )
         }
+        LiteCdCampaignDiagnostics.downloadProof("SOURCE_BUSINESS", "SUCCESS")
         if (source.failProcess.isNotEmpty() || source.hasHashOffset) {
             return LiteDownloadAdmission.Rejected(
                 DownloadSourceFailure.AccessRestricted(DownloadAccess.Unresolved),
@@ -689,21 +779,29 @@ internal class KugouLiteDownloadAuthority(
         val returnedHash = source.returnedHash?.trim()?.lowercase()?.takeIf(HASH::matches)
             ?: return reject("Lite Download source omitted the exact rendition hash.")
         if (!returnedHash.equals(request.providerContentKey, ignoreCase = true)) {
+            LiteCdCampaignDiagnostics.downloadProof("SOURCE_IDENTITY", "FAILURE")
             return reject("Lite Download source returned a different rendition hash.")
         }
         source.standardHash?.let { returnedBaseHash ->
             if (!returnedBaseHash.equals(canonicalBaseHash, ignoreCase = true)) {
+                LiteCdCampaignDiagnostics.downloadProof("SOURCE_IDENTITY", "FAILURE")
                 return reject("Lite Download source Standard hash conflicts with canonical Song identity.")
             }
         }
+        LiteCdCampaignDiagnostics.downloadProof("SOURCE_IDENTITY", "SUCCESS")
         val rawQualityMarker = neutral.qualityMarker?.trim()?.lowercase()
         val declaredQuality = downloadProviderQuality(rawQualityMarker)
         if (rawQualityMarker?.takeIf { it.isNotEmpty() && it != "0" } != null &&
             declaredQuality != request.requestedQuality
-        ) return reject("Lite Download source returned a different quality marker.")
+        ) {
+            LiteCdCampaignDiagnostics.downloadProof("SOURCE_QUALITY", "FAILURE")
+            return reject("Lite Download source returned a different quality marker.")
+        }
         if (neutral.isHashBackup !in listOf(null, 0)) {
+            LiteCdCampaignDiagnostics.downloadProof("SOURCE_QUALITY", "FAILURE")
             return reject("Lite Download source attempted a fallback/hash-backup rendition.")
         }
+        LiteCdCampaignDiagnostics.downloadProof("SOURCE_QUALITY", "SUCCESS")
 
         val extension = source.extName?.trim()?.lowercase()?.removePrefix(".")
             ?.takeIf(String::isNotEmpty) ?: return reject("Lite Download source extension is missing.")
@@ -717,11 +815,17 @@ internal class KugouLiteDownloadAuthority(
             AudioQuality.SuperQuality, AudioQuality.HiRes -> DownloadContainerFamily.Flac
             AudioQuality.Unknown -> DownloadContainerFamily.Unknown
         }
-        if (container != expectedContainer) return reject("Lite Download source container conflicts with requested quality.")
+        if (container != expectedContainer) {
+            LiteCdCampaignDiagnostics.downloadProof("SOURCE_CONTAINER", "FAILURE")
+            return reject("Lite Download source container conflicts with requested quality.")
+        }
+        LiteCdCampaignDiagnostics.downloadProof("SOURCE_CONTAINER", "SUCCESS")
         val urls = (source.urls + source.backupUrls).distinct()
         if (urls.isEmpty() || urls.any { !it.isSafeLiteVipChargedMediaUri() }) {
+            LiteCdCampaignDiagnostics.downloadProof("SOURCE_URI", "FAILURE")
             return reject("Lite Download source URI is missing or rejected.")
         }
+        LiteCdCampaignDiagnostics.downloadProof("SOURCE_URI", "SUCCESS")
         if (!isCurrentContext(context)) return staleAdmission()
 
         val descriptor = DownloadSourceDescriptor(

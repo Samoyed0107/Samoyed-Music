@@ -420,6 +420,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         for (freeFailure in listOf(
             RemotePlaybackSourceFailure.SourceMissing,
             RemotePlaybackSourceFailure.VipRequired,
+            RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
             RemotePlaybackSourceFailure.ResourceRedirect,
         )) {
             var shortCalls = 0
@@ -432,6 +433,10 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
                     shortCalls++
                     assertEquals(AudioQuality.Standard, it.playback.requestedQuality)
                     assertEquals(LiteVipQualityIntent.EXACT_MANUAL, it.qualityIntent)
+                    assertEquals(
+                        freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
+                        it.allowProviderFreeListenAuthorization,
+                    )
                     vipSuccess(AudioQuality.Standard)
                 },
             )

@@ -267,13 +267,9 @@ class PlaybackService : MediaSessionService() {
                         vip = KugouLiteVipSourceResolver.production(
                             requireNotNull(playbackAuthRuntimes).lite,
                         )::resolve,
-                        shortVip = if (LiteVipShortPathExperiment.isEnabled(this)) {
-                            KugouLiteVipShortPathResolver.production(
-                                requireNotNull(playbackAuthRuntimes).lite,
-                            )::resolve
-                        } else {
-                            null
-                        },
+                        shortVip = KugouLiteVipShortPathResolver.production(
+                            requireNotNull(playbackAuthRuntimes).lite,
+                        )::resolve,
                         // The canonical generation clock survives transient UI/Auth availability
                         // changes. Never use the nullable availability projection as a fence.
                         sessionGeneration = {

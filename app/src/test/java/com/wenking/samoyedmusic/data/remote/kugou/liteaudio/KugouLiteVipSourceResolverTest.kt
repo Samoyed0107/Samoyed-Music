@@ -730,46 +730,65 @@ class KugouLiteVipSourceResolverTest {
         assertFalse(lines.joinToString(" ").contains("album_audio_id=", ignoreCase = true))
     }
 
-    @Test fun canonicalHqRebindReauthorizesFreshBaseAndPreservesExactHq() = runBlocking {
-        var privilegeCalls = 0
-        var identityCalls = 0
-        var chargedCalls = 0
-        fun privilegeBody(base: String) =
-            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$base","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"320","level":4,"hash":"$HQ","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222}]}]}"""
-        val session = SessionFixture { wire ->
-            when (wire.purpose) {
-                LITE_VIP_PRIVILEGE_PURPOSE -> {
-                    privilegeCalls++
-                    AuthenticatedResponse(200, privilegeBody(if (privilegeCalls == 1) STD else OTHER))
+    @Test fun canonicalHighTierRebindReauthorizesFreshBaseAndPreservesExactTier() = runBlocking {
+        data class Case(
+            val quality: AudioQuality,
+            val hash: String,
+            val wireQuality: String,
+            val level: Int,
+            val ext: String,
+        )
+        val cases = listOf(
+            Case(AudioQuality.HighQuality, HQ, "320", 4, "mp3"),
+            Case(AudioQuality.SuperQuality, SQ, "flac", 5, "flac"),
+            Case(AudioQuality.HiRes, HI, "high", 6, "flac"),
+        )
+        for (item in cases) {
+            var privilegeCalls = 0
+            var identityCalls = 0
+            var chargedCalls = 0
+            fun privilegeBody(base: String) =
+                """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$base","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"${item.wireQuality}","level":${item.level},"hash":"${item.hash}","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222}]}]}"""
+            val session = SessionFixture { wire ->
+                when (wire.purpose) {
+                    LITE_VIP_PRIVILEGE_PURPOSE -> {
+                        privilegeCalls++
+                        AuthenticatedResponse(200, privilegeBody(if (privilegeCalls == 1) STD else OTHER))
+                    }
+                    LITE_VIP_IDENTITY_PURPOSE -> {
+                        identityCalls++
+                        AuthenticatedResponse(
+                            200,
+                            """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$OTHER","hash_320":"$HQ","hash_flac":"$SQ","hash_high":"$HI"}}]}""",
+                        )
+                    }
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                        chargedCalls++
+                        assertEquals(item.hash, wire.query["hash"])
+                        AuthenticatedResponse(
+                            200,
+                            """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/rebound.${item.ext}"],"hash":"${item.hash}","std_hash":"$OTHER","extName":"${item.ext}"}""",
+                        )
+                    }
+                    else -> error("Unexpected operation")
                 }
-                LITE_VIP_IDENTITY_PURPOSE -> {
-                    identityCalls++
-                    AuthenticatedResponse(200,
-                        """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$OTHER","hash_320":"$HQ"}}]}""")
-                }
-                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
-                    chargedCalls++
-                    assertEquals(HQ, wire.query["hash"])
-                    AuthenticatedResponse(200,
-                        """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/hq.mp3"],"hash":"$HQ","std_hash":"$OTHER","extName":"mp3"}""")
-                }
-                else -> error("Unexpected operation")
             }
+            val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+                .resolve(
+                    LiteVipSourceRequest(
+                        canonicalRequest().copy(requestedQuality = item.quality),
+                        LiteVipQualityIntent.EXACT_MANUAL,
+                    ),
+                )
+            assertTrue("${item.quality}: $result", result is LiteVipSourceResult.Success)
+            assertEquals(item.quality.toString(), 3, privilegeCalls)
+            assertEquals(item.quality.toString(), 2, identityCalls)
+            assertEquals(item.quality.toString(), 1, chargedCalls)
+            val success = result as LiteVipSourceResult.Success
+            assertEquals(item.hash, success.source.effectiveRenditionHash)
+            assertEquals(item.quality, success.source.resolvedQuality)
         }
-        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
-            .resolve(LiteVipSourceRequest(
-                canonicalRequest().copy(requestedQuality = AudioQuality.HighQuality),
-                LiteVipQualityIntent.EXACT_MANUAL,
-            ))
-        assertTrue("$result", result is LiteVipSourceResult.Success)
-        assertEquals(3, privilegeCalls)
-        assertEquals(2, identityCalls)
-        assertEquals(1, chargedCalls)
-        val success = result as LiteVipSourceResult.Success
-        assertEquals(HQ, success.source.effectiveRenditionHash)
-        assertEquals(AudioQuality.HighQuality, success.source.resolvedQuality)
     }
-
     @Test fun canonicalHqRebindRejectsWhenFreshPrivilegeDoesNotBindCanonicalBase() = runBlocking {
         var chargedCalls = 0
         fun stalePrivilege() =
