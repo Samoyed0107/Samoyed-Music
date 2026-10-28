@@ -11,6 +11,8 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.PrivateDataAuthority
 import com.wenking.samoyedmusic.feature.account.auth.privateDataAuthority
 import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
+import com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResult
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +44,7 @@ class AccountLibraryStateOwner(
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
     private val diagnosticSink: AccountMembershipDiagnosticSink = ::logAccountMembershipDiagnostic,
+    private val onTerminalAuthorizationFailure: (AuthenticatedRequestContext, AccountReadFailure) -> Unit = { _, _ -> },
 ) : ViewModel() {
     private val libraryRequestGeneration = AtomicLong(0L)
     private val committedSnapshotGeneration = AtomicLong(0L)
@@ -68,6 +71,36 @@ class AccountLibraryStateOwner(
         state = AccountLibraryState.Idle
     }
 
+    /** Successful writes invalidate cached membership even when list IDs remain unchanged. */
+    fun refreshAfterMutation(result: AccountWritePublishedResult? = null) {
+        val content = state as? AccountLibraryState.Content
+        if (boundAuthority != null && currentContext()?.privateDataAuthority() == boundAuthority) {
+            // A mutation also invalidates an in-flight root read when no Content is visible.
+            // Otherwise refresh() would single-flight against a stale root and never reload.
+            libraryRequestGeneration.incrementAndGet()
+            committedSnapshotGeneration.incrementAndGet()
+            inFlightRequest = null
+            if (content != null) {
+                val affectedIds: Set<String>? = when (result) {
+                    null -> null
+                    is AccountWritePublishedResult.Single -> when (val outcome = result.outcome) {
+                        is AccountWriteOutcome.Succeeded -> outcome.providerListId?.let { setOf(it) }
+                            ?: content.snapshot.favorites?.let { setOf(it.providerListId) }
+                        else -> null
+                    }
+                    is AccountWritePublishedResult.Multi -> result.result.targets
+                        .filter { it.outcome is AccountWriteOutcome.Succeeded || it.outcome is AccountWriteOutcome.Partial }
+                        .map { it.providerListId }.toSet()
+                }
+                state = content.copy(
+                    memberships = if (affectedIds == null) emptyMap()
+                    else content.memberships.filterKeys { it !in affectedIds },
+                )
+            }
+        }
+        refresh()
+    }
+
     fun refresh() {
         val context = currentContext()
         if (context == null) {
@@ -87,6 +120,13 @@ class AccountLibraryStateOwner(
         if (inFlightRequest?.authority == authority) return
         val previousContent = (state as? AccountLibraryState.Content)
             ?.takeIf { matchesSnapshot(context, it.snapshot) && boundAuthority == authority }
+            ?.let { content ->
+                // A root refresh invalidates prior membership requests. Never retain a Loading
+                // without a corresponding in-flight request in the new snapshot generation.
+                content.copy(memberships = content.memberships.filterValues {
+                    it != AccountPlaylistMembershipState.Loading
+                })
+            }
         val requestGeneration = libraryRequestGeneration.incrementAndGet()
         committedSnapshotGeneration.incrementAndGet()
         boundAuthority = authority
@@ -103,14 +143,18 @@ class AccountLibraryStateOwner(
                     // A local stale-session/409 result is not presentation data. Keep an initial
                     // load pending until the Auth gate publishes the real authority transition;
                     // if private content was already visible, hide it immediately.
-                    if (previousContent != null) state = AccountLibraryState.Idle
+                    state = AccountLibraryState.Error(AccountReadFailure.StaleSession)
                     return@launch
                 }
                 committedSnapshotGeneration.incrementAndGet()
                 state = when (result) {
-                    is AccountReadResult.Failure -> previousContent
-                        ?.copy(isRefreshing = false, refreshFailure = result.failure)
-                        ?: AccountLibraryState.Error(result.failure)
+                    is AccountReadResult.Failure -> if (result.failure.isTerminalAuthorizationFailure()) {
+                        onTerminalAuthorizationFailure(context, result.failure)
+                        AccountLibraryState.Error(result.failure)
+                    } else {
+                        previousContent?.copy(isRefreshing = false, refreshFailure = result.failure)
+                            ?: AccountLibraryState.Error(result.failure)
+                    }
                     is AccountReadResult.Success -> {
                         if (result.value.accountIdentity != context.accountIdentity ||
                             result.value.sessionGeneration != context.sessionGeneration
@@ -126,7 +170,14 @@ class AccountLibraryStateOwner(
                                 snapshot = result.value,
                                 memberships = previousContent?.memberships
                                     .orEmpty()
-                                    .filterKeys(result.value::containsProviderListId)
+                                    .filterKeys { listId ->
+                                        val before = previousContent?.snapshot?.membershipDefinition(listId)
+                                        val after = result.value.membershipDefinition(listId)
+                                        before != null && after != null &&
+                                            before.providerListVersion == after.providerListVersion &&
+                                            before.trackCount == after.trackCount &&
+                                            before.providerType == after.providerType
+                                    }
                                     .filterValues { it != AccountPlaylistMembershipState.Loading },
                             )
                         }
@@ -191,10 +242,19 @@ class AccountLibraryStateOwner(
                 if (latestGeneration != generation ||
                     committedSnapshotGeneration.get() != snapshotGeneration || !isCurrent(context)
                 ) return@launch
-                if (result is AccountReadResult.Failure && result.failure == AccountReadFailure.StaleSession) return@launch
+                // A finished StaleSession read cannot leave Loading without an active request.
+                // Preserve this as a recoverable error; the auth gate still owns authority changes.
                 val currentContent = state as? AccountLibraryState.Content ?: return@launch
                 if (!matchesSnapshot(context, currentContent.snapshot)) return@launch
                 if (!currentContent.snapshot.containsProviderListId(providerListId)) return@launch
+                if (result is AccountReadResult.Failure && result.failure.isTerminalAuthorizationFailure()) {
+                    // Terminal auth/risk errors must never leave private Favorites visible.
+                    libraryRequestGeneration.incrementAndGet()
+                    committedSnapshotGeneration.incrementAndGet()
+                    state = AccountLibraryState.Error(result.failure)
+                    onTerminalAuthorizationFailure(context, result.failure)
+                    return@launch
+                }
                 val membershipState = when (result) {
                     is AccountReadResult.Failure -> AccountPlaylistMembershipState.Error(result.failure)
                     is AccountReadResult.Success -> if (result.value.items.isEmpty()) {
@@ -233,15 +293,26 @@ class AccountLibraryStateOwner(
     companion object {
         fun productionFactory(
             currentContext: () -> AuthenticatedRequestContext?,
+            onTerminalAuthorizationFailure: (AuthenticatedRequestContext, AccountReadFailure) -> Unit = { _, _ -> },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass.isAssignableFrom(AccountLibraryStateOwner::class.java))
-                return AccountLibraryStateOwner(currentContext = currentContext) as T
+                return AccountLibraryStateOwner(
+                    currentContext = currentContext,
+                    onTerminalAuthorizationFailure = onTerminalAuthorizationFailure,
+                ) as T
             }
         }
     }
 }
+
+private fun AccountReadFailure.isTerminalAuthorizationFailure(): Boolean =
+    this is AccountReadFailure.SessionExpired || this is AccountReadFailure.RiskVerificationRequired
+
+private fun AccountLibrarySnapshot.membershipDefinition(providerListId: String): AccountPlaylistMembership? =
+    playlists.firstOrNull { it.providerListId == providerListId }
+        ?: favorites?.takeIf { it.providerListId == providerListId }
 
 private fun AccountLibrarySnapshot.containsProviderListId(providerListId: String): Boolean =
     playlists.any { it.providerListId == providerListId } || favorites?.providerListId == providerListId

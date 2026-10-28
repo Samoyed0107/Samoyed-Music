@@ -559,6 +559,31 @@ class ProductionAuthController internal constructor(
         ProviderSessionInvalidationResult.Invalidated
     }
 
+    /** A typed private-read denial may invalidate only the exact currently logged-in authority. */
+    fun reportAccountReadAuthorizationFailureIfCurrent(
+        expected: AuthenticatedRequestContext,
+        error: AuthFailure,
+    ): Boolean = withTransition {
+        if (error != AuthFailure.SessionExpired && error !is AuthFailure.RiskVerificationRequired) return@withTransition false
+        val current = (state as? ProductionAuthState.LoggedIn)?.context ?: return@withTransition false
+        if (expected.sessionNamespace != sessionNamespace ||
+            current.sessionNamespace != sessionNamespace ||
+            current.accountIdentity != expected.accountIdentity ||
+            current.sessionGeneration != expected.sessionGeneration ||
+            !generationAuthority.isCurrent(expected.sessionGeneration) ||
+            credentialStore.load()?.accountIdentity != expected.accountIdentity
+        ) return@withTransition false
+        advanceGenerationLocked()
+        invalidateQrChallengeLocked()
+        state = if (error is AuthFailure.RiskVerificationRequired) {
+            ProductionAuthState.RiskVerificationRequired(expected.accountIdentity, error)
+        } else {
+            credentialStore.clear()
+            ProductionAuthState.ReAuthRequired(expected.accountIdentity, error)
+        }
+        true
+    }
+
     internal fun credentialSnapshotForTesting(): AccountCredentialEnvelope? =
         withTransition { credentialStore.load() }
 
@@ -688,7 +713,14 @@ class ProductionAuthController internal constructor(
     private fun publishInteractiveFailureLocked(error: AuthFailure, identity: AccountIdentity?) {
         if (
             identity == null &&
-            (state is ProductionAuthState.Restoring || state is ProductionAuthState.Validating)
+            (state is ProductionAuthState.Restoring || state is ProductionAuthState.Validating ||
+                (state is ProductionAuthState.LoggedIn &&
+                    credentialStore.load()?.accountIdentity ==
+                        (state as ProductionAuthState.LoggedIn).context.accountIdentity) ||
+                (state is ProductionAuthState.ValidationUnavailable &&
+                    (state as ProductionAuthState.ValidationUnavailable).error.isRetryableSessionValidationFailure() &&
+                    credentialStore.load()?.accountIdentity ==
+                        (state as ProductionAuthState.ValidationUnavailable).accountIdentity))
         ) {
             // QR polling/SMS transport failures are returned to their caller, but they do not own
             // credential authority and must not supersede a current durable-validation operation.

@@ -286,6 +286,62 @@ class ListeningRankProviderCoreTest {
         assertEquals(ListeningRankState.LoginRequired, owner.state)
     }
 
+    @Test fun bF04_rankAuthRequiredOrAccessDeniedCannotRetainCachedPrivateRows() = runBlocking {
+        for (denied in listOf(RemoteDataError.AuthRequired, RemoteDataError.AccessDenied)) {
+            var calls = 0
+            val owner = ListeningRankStateOwner(
+                ListeningRankRepository { ctx, period ->
+                    if (++calls == 1) ListeningRankLoadResult.Success(nonEmptySnapshot(ctx, period, "private"))
+                    else ListeningRankLoadResult.Failure(denied)
+                },
+                { context },
+                this,
+            )
+            owner.load(ListeningRankPeriod.Cumulative)
+            yield()
+            assertTrue(owner.state is ListeningRankState.Content)
+            owner.load(ListeningRankPeriod.Cumulative)
+            yield()
+            assertEquals(ListeningRankState.Error(ListeningRankPeriod.Cumulative, denied), owner.state)
+        }
+    }
+
+    @Test fun bF03_cumulativeContentSurvivesRecreationAndLateRecentWeekResult() = runBlocking {
+        val pendingRecent = CompletableDeferred<ListeningRankLoadResult>()
+        var calls = 0
+        val owner = ListeningRankStateOwner(
+            ListeningRankRepository { ctx, period ->
+                calls++
+                if (period == ListeningRankPeriod.RecentWeek) pendingRecent.await()
+                else ListeningRankLoadResult.Success(nonEmptySnapshot(ctx, period, "cumulative"))
+            },
+            { context },
+            this,
+        )
+        owner.load(ListeningRankPeriod.RecentWeek)
+        yield()
+        owner.load(ListeningRankPeriod.Cumulative)
+        yield()
+        val retained = owner.state as ListeningRankState.Content
+        assertEquals(ListeningRankPeriod.Cumulative, retained.snapshot.period)
+        owner.refreshAuthBinding()
+        owner.refreshAuthBinding()
+        assertEquals(retained, owner.state)
+        assertEquals(2, calls)
+
+        pendingRecent.complete(ListeningRankLoadResult.Success(snapshot(context, ListeningRankPeriod.RecentWeek)))
+        yield()
+        assertEquals(retained, owner.state)
+    }
+
+    @Test fun bF03_recreatedScreenOwnsPeriodSelectionRatherThanRootRecentWeekLoad() {
+        val root = java.io.File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
+        val screen = java.io.File("src/main/java/com/wenking/samoyedmusic/feature/listeningrank/ListeningRankScreen.kt").readText()
+        assertFalse(root.contains("listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)"))
+        assertTrue(screen.contains("LaunchedEffect(sessionState, state is ListeningRankState.Idle)"))
+        assertTrue(screen.contains("onLoadPeriod(selectedPeriod.toProviderPeriod())"))
+    }
+
     @Test fun b09_configurationRecreationRetainsRankContentAndSuppressesDuplicateRefresh() = runBlocking {
         val refresh = CompletableDeferred<ListeningRankLoadResult>()
         var calls = 0

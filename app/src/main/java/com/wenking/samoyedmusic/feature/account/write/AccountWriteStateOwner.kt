@@ -37,7 +37,7 @@ class AccountWriteStateOwner(
     private val repository: AccountWriteRepository = KugouAccountWriteRepository(),
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
-    private val onReconciledSuccess: () -> Unit = {},
+    private val onReconciledSuccess: (AccountWritePublishedResult) -> Unit = {},
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
     private var boundIdentity: AccountIdentity? = null
@@ -189,14 +189,14 @@ class AccountWriteStateOwner(
             ResultClassification.Ambiguous -> AccountWriteState.Ambiguous(result)
         }
         if (classification == ResultClassification.Succeeded || classification == ResultClassification.Partial) {
-            onReconciledSuccess()
+            onReconciledSuccess(result)
         }
     }
 
     companion object {
         fun productionFactory(
             currentContext: () -> AuthenticatedRequestContext?,
-            onReconciledSuccess: () -> Unit = {},
+            onReconciledSuccess: (AccountWritePublishedResult) -> Unit = {},
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {

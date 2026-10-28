@@ -25,6 +25,217 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountLibraryStateOwnerTest {
     @Test
+    fun bF02_staleMembershipFailureCannotLeaveOrphanLoading() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 33)
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
+                readMembership = { _, _, _ -> AccountReadResult.Failure(AccountReadFailure.StaleSession) },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertEquals(
+            AccountPlaylistMembershipState.Error(AccountReadFailure.StaleSession),
+            (owner.state as AccountLibraryState.Content).memberships["list-1"],
+        )
+    }
+
+    @Test
+    fun bF02_staleRootFailureDoesNotLeaveOrphanRootLoading() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 34)
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = { AccountReadResult.Failure(AccountReadFailure.StaleSession) }),
+            currentContext = { context },
+            requestScope = scope,
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        assertEquals(AccountLibraryState.Error(AccountReadFailure.StaleSession), owner.state)
+    }
+
+    @Test
+    fun bF01_mutationWhileRootLoadingSupersedesOldSnapshotAndStartsFreshRead() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 32)
+        val pendingOld = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        var rootCalls = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = {
+                if (++rootCalls == 1) pendingOld.await()
+                else AccountReadResult.Success(snapshot(context, "post-mutation"))
+            }),
+            currentContext = { context },
+            requestScope = scope,
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        assertEquals(AccountLibraryState.Loading, owner.state)
+        owner.refreshAfterMutation()
+        scope.advanceUntilIdle()
+        assertEquals("post-mutation", (owner.state as AccountLibraryState.Content).snapshot.playlists.single().providerListId)
+        assertEquals(2, rootCalls)
+        pendingOld.complete(AccountReadResult.Success(snapshot(context, "old")))
+        scope.advanceUntilIdle()
+        assertEquals("post-mutation", (owner.state as AccountLibraryState.Content).snapshot.playlists.single().providerListId)
+    }
+
+    @Test
+    fun bF04_terminalMembershipFailureHidesRootSnapshotAndNotifiesCanonicalAuth() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 31)
+        val failure = AccountReadFailure.SessionExpired
+        val observed = mutableListOf<Pair<AuthenticatedRequestContext, AccountReadFailure>>()
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
+                readMembership = { _, _, _ -> AccountReadResult.Failure(failure) },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+            onTerminalAuthorizationFailure = { captured, error -> observed += captured to error },
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertEquals(AccountLibraryState.Error(failure), owner.state)
+        assertEquals(listOf(context to failure), observed)
+    }
+
+    @Test
+    fun bF04_terminalSessionExpiryHidesPreviouslyCachedFavoritesAndMembership() {
+        for (failure in listOf(AccountReadFailure.SessionExpired, AccountReadFailure.RiskVerificationRequired("risk-1"))) {
+            val scope = TestScope(StandardTestDispatcher())
+            val context = context("user-a", generation = 27)
+            var calls = 0
+            val favorite = playlist("favorites", AccountPlaylistSystemKind.Favorites, AccountPlaylistRelationship.Owned)
+            val owner = AccountLibraryStateOwner(
+                FakeRepository(
+                    readPlaylists = {
+                        if (++calls == 1) AccountReadResult.Success(
+                            AccountLibrarySnapshot(context.accountIdentity, context.sessionGeneration, 7, emptyList(), favorite),
+                        ) else AccountReadResult.Failure(failure)
+                    },
+                    readMembership = { _, id, _ -> AccountReadResult.Success(nonEmptyMembership(id)) },
+                ),
+                currentContext = { context },
+                requestScope = scope,
+            )
+            owner.refresh()
+            scope.advanceUntilIdle()
+            owner.loadMembership("favorites")
+            scope.advanceUntilIdle()
+            assertTrue((owner.state as AccountLibraryState.Content).memberships["favorites"] is AccountPlaylistMembershipState.Content)
+            owner.refresh()
+            scope.advanceUntilIdle()
+            assertEquals(AccountLibraryState.Error(failure), owner.state)
+        }
+    }
+
+    @Test
+    fun bF02_rootFailureWhileMembershipPendingNeverLeavesOrphanLoading() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 28)
+        val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        var rootCalls = 0
+        var membershipCalls = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = {
+                    if (++rootCalls == 1) AccountReadResult.Success(snapshot(context, "list-1"))
+                    else AccountReadResult.Failure(AccountReadFailure.Transport)
+                },
+                readMembership = { _, id, _ ->
+                    membershipCalls++
+                    if (membershipCalls == 1) pending.await()
+                    else AccountReadResult.Success(nonEmptyMembership(id))
+                },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertEquals(AccountPlaylistMembershipState.Loading, (owner.state as AccountLibraryState.Content).memberships["list-1"])
+        owner.refresh()
+        scope.advanceUntilIdle()
+        val recovered = owner.state as AccountLibraryState.Content
+        assertEquals(AccountReadFailure.Transport, recovered.refreshFailure)
+        assertFalse(recovered.memberships["list-1"] is AccountPlaylistMembershipState.Loading)
+        pending.complete(AccountReadResult.Success(nonEmptyMembership("list-1")))
+        scope.advanceUntilIdle()
+        assertFalse((owner.state as AccountLibraryState.Content).memberships["list-1"] is AccountPlaylistMembershipState.Loading)
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertEquals(2, membershipCalls)
+        assertTrue((owner.state as AccountLibraryState.Content).memberships["list-1"] is AccountPlaylistMembershipState.Content)
+    }
+
+    @Test
+    fun bF01_successfulMutationInvalidatesSameListIdMembership() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 29)
+        var memberCount = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
+                readMembership = { _, id, _ ->
+                    memberCount++
+                    if (memberCount == 1) AccountReadResult.Success(nonEmptyMembership(id))
+                    else AccountReadResult.Success(AccountPlaylistTrackSnapshot(id, 0, 0, 0, emptyList()))
+                },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertTrue((owner.state as AccountLibraryState.Content).memberships["list-1"] is AccountPlaylistMembershipState.Content)
+        owner.refreshAfterMutation()
+        assertFalse((owner.state as AccountLibraryState.Content).memberships.containsKey("list-1"))
+        scope.advanceUntilIdle()
+        assertFalse((owner.state as AccountLibraryState.Content).memberships.containsKey("list-1"))
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertEquals(AccountPlaylistMembershipState.Empty, (owner.state as AccountLibraryState.Content).memberships["list-1"])
+    }
+
+    @Test
+    fun bF01_sameListIdNewVersionDropsOldMembershipWithoutMutationCallback() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 30)
+        val initial = snapshot(context, "list-1")
+        var currentSnapshot = initial
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = { AccountReadResult.Success(currentSnapshot) },
+                readMembership = { _, id, _ -> AccountReadResult.Success(nonEmptyMembership(id)) },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        currentSnapshot = initial.copy(playlists = initial.playlists.map { it.copy(providerListVersion = 2) })
+        owner.refresh()
+        scope.advanceUntilIdle()
+        assertFalse((owner.state as AccountLibraryState.Content).memberships.containsKey("list-1"))
+    }
+
+    @Test
     fun b01_recreationRefreshRetainsCurrentAuthorityContent() {
         val scope = TestScope(StandardTestDispatcher())
         val context = context("user-a", generation = 7)
@@ -473,7 +684,8 @@ class AccountLibraryStateOwnerTest {
 
         libraryOwner.load(context)
         scope.advanceUntilIdle()
-        assertEquals(AccountLibraryState.Loading, libraryOwner.state)
+        // Stale-session transport must not publish data nor strand a completed Loading.
+        assertEquals(AccountLibraryState.Error(AccountReadFailure.StaleSession), libraryOwner.state)
 
         val staleMembership = FakeRepository(
             readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
@@ -486,7 +698,10 @@ class AccountLibraryStateOwnerTest {
         scope.advanceUntilIdle()
 
         val content = membershipOwner.state as AccountLibraryState.Content
-        assertEquals(AccountPlaylistMembershipState.Loading, content.memberships["list-1"])
+        assertEquals(
+            AccountPlaylistMembershipState.Error(AccountReadFailure.StaleSession),
+            content.memberships["list-1"],
+        )
     }
 
     @Test

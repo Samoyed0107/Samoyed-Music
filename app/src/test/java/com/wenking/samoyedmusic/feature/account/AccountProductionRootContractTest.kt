@@ -18,7 +18,7 @@ class AccountProductionRootContractTest {
         assertTrue(app.contains("accountLibraryStateOwner.refreshAuthBinding()"))
         assertTrue(app.contains("accountWriteStateOwner.refreshAuthBinding()"))
         assertTrue(app.contains("accountLibraryStateOwner.refresh()"))
-        assertTrue(app.contains("onReconciledSuccess = accountLibraryStateOwner::refresh"))
+        assertTrue(app.contains("onReconciledSuccess = accountLibraryStateOwner::refreshAfterMutation"))
         assertFalse(app.contains("AccountRootViewModel"))
     }
 

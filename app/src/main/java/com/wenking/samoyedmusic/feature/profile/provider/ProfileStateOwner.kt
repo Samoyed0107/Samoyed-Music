@@ -95,7 +95,9 @@ class ProfileStateOwner(
                         )
                     }
                     is ProfileResult.Failure -> when (result.error) {
-                        ProfileFailure.SessionExpired -> ProfileState.LoggedOut
+                        ProfileFailure.SessionExpired,
+                        is ProfileFailure.RiskVerificationRequired,
+                        -> ProfileState.LoggedOut
                         else -> previousContent?.copy(
                             isRefreshing = false,
                             refreshFailure = result.error,

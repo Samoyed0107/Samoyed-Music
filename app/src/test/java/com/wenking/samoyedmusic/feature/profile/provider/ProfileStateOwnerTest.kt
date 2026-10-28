@@ -74,6 +74,26 @@ class ProfileStateOwnerTest {
         assertTrue(!updated.isRefreshing)
     }
 
+    @Test fun bF04_riskFailureHidesCachedPrivateProfileWhileTransportRetainsIt() = runBlocking {
+        val current = KugouProfileRepositoryTest.context { error("unused") }
+        for (terminal in listOf(ProfileFailure.SessionExpired, ProfileFailure.RiskVerificationRequired("risk"))) {
+            var calls = 0
+            val owner = owner(
+                { current },
+                ProfileRepository {
+                    if (++calls == 1) ProfileResult.Success(snapshot("private"))
+                    else ProfileResult.Failure(terminal)
+                },
+            )
+            owner.refresh()
+            yield()
+            assertTrue(owner.state is ProfileState.Content)
+            owner.refresh()
+            yield()
+            assertEquals(ProfileState.LoggedOut, owner.state)
+        }
+    }
+
     @Test fun sameAuthorityRefreshFailureRetainsContentAndReportsNonblockingError() = runBlocking {
         val current = KugouProfileRepositoryTest.context { error("unused") }
         var calls = 0

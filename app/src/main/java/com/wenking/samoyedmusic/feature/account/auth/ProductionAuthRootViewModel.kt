@@ -106,6 +106,15 @@ class ProductionAuthRootViewModel private constructor(
         }
     }
 
+    fun reportAccountReadAuthorizationFailureIfCurrent(
+        expected: AuthenticatedRequestContext,
+        error: AuthFailure,
+    ): Boolean = when (expected.sessionNamespace) {
+        KugouSessionNamespace.STANDARD -> standardRuntime.reportAccountReadAuthorizationFailureIfCurrent(expected, error)
+        KugouSessionNamespace.LITE -> liteRuntime.reportAccountReadAuthorizationFailureIfCurrent(expected, error)
+        else -> false
+    }
+
     fun onAppForeground() {
         recoveryTriggerOwner.onAppForeground()
     }

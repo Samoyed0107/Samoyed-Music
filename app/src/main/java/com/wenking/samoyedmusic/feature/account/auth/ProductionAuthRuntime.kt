@@ -337,6 +337,18 @@ class ProductionAuthRuntime internal constructor(
         return result
     }
 
+    fun reportAccountReadAuthorizationFailureIfCurrent(
+        expected: AuthenticatedRequestContext,
+        error: AuthFailure,
+    ): Boolean {
+        val invalidated = controller.reportAccountReadAuthorizationFailureIfCurrent(expected, error)
+        if (invalidated) {
+            cancelValidationJob(resetRetryState = true)
+            publishControllerState()
+        }
+        return invalidated
+    }
+
     private fun publishAndReconcileInteractiveAuth() {
         publishControllerState()
         val currentAuthority = controller.revalidationReservationOrNull()?.credentialAuthority

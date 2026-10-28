@@ -189,6 +189,88 @@ class OfflineAuthRecoveryCodeER1Test {
     }
 
     @Test
+    fun E_B_terminalAccountReadDenialInvalidatesOnlyCurrentRuntimeAuthority() = runTest {
+        val fixture = runtimeFixture(
+            results = arrayOf(AuthGatewayResult.Success(credential)),
+        )
+        advanceUntilIdle()
+        val current = requireNotNull(fixture.runtime.authenticatedRequestContext)
+        assertTrue(fixture.runtime.reportAccountReadAuthorizationFailureIfCurrent(current, AuthFailure.SessionExpired))
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.ReAuthRequired)
+        assertNull(fixture.store.load(KugouSessionNamespace.STANDARD))
+        assertFalse(fixture.runtime.reportAccountReadAuthorizationFailureIfCurrent(current, AuthFailure.SessionExpired))
+    }
+
+    @Test
+    fun E_B_riskAccountReadDenialPreservesCredentialButBlocksPrivatePresentation() = runTest {
+        val fixture = runtimeFixture(
+            results = arrayOf(AuthGatewayResult.Success(credential)),
+        )
+        advanceUntilIdle()
+        val current = requireNotNull(fixture.runtime.authenticatedRequestContext)
+        assertTrue(
+            fixture.runtime.reportAccountReadAuthorizationFailureIfCurrent(
+                current,
+                AuthFailure.RiskVerificationRequired("risk-1"),
+            ),
+        )
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.RiskVerificationRequired)
+        assertNull(fixture.runtime.authenticatedRequestContext)
+        assertEquals(credential, fixture.store.load(KugouSessionNamespace.STANDARD))
+    }
+
+    @Test
+    fun E_F02_qrTimeoutDuringReservedBackoffPreservesDurableValidation() = runTest {
+        val fixture = runtimeFixture(
+            results = arrayOf(
+                AuthGatewayResult.Failure(AuthFailure.Network),
+                AuthGatewayResult.Success(credential),
+            ),
+            gateway = InteractiveCodeETestGateway(
+                qrPollResult = AuthGatewayResult.Failure(AuthFailure.Timeout),
+            ),
+        )
+        advanceUntilIdle()
+        val challenge = (fixture.runtime.loginOperations.createQrChallenge() as AuthGatewayResult.Success).value
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.NetworkRegained))
+        runCurrent()
+
+        assertEquals(
+            AuthGatewayResult.Failure(AuthFailure.Timeout),
+            fixture.runtime.loginOperations.pollQrChallenge(challenge),
+        )
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.ValidationUnavailable)
+        advanceTimeBy(1_000)
+        advanceUntilIdle()
+        assertEquals(2, fixture.validator.calls)
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.LoggedIn)
+    }
+
+    @Test
+    fun E_F02_qrNetworkFailureWithoutJobPreservesFutureRevalidationAdmission() = runTest {
+        val fixture = runtimeFixture(
+            results = arrayOf(
+                AuthGatewayResult.Failure(AuthFailure.Network),
+                AuthGatewayResult.Success(credential),
+            ),
+            gateway = InteractiveCodeETestGateway(
+                qrPollResult = AuthGatewayResult.Failure(AuthFailure.Network),
+            ),
+        )
+        advanceUntilIdle()
+        val challenge = (fixture.runtime.loginOperations.createQrChallenge() as AuthGatewayResult.Success).value
+        assertEquals(
+            AuthGatewayResult.Failure(AuthFailure.Network),
+            fixture.runtime.loginOperations.pollQrChallenge(challenge),
+        )
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.ValidationUnavailable)
+        assertTrue(fixture.runtime.requestRevalidation(AuthRevalidationTrigger.ExplicitMyRetry))
+        advanceTimeBy(1_000)
+        advanceUntilIdle()
+        assertTrue(fixture.runtime.state.value is ProductionAuthState.LoggedIn)
+    }
+
+    @Test
     fun E_F01_A_qrCreateSuccessDoesNotCancelSameAuthorityValidation() = runTest {
         val release = CompletableDeferred<AuthGatewayResult<AccountCredentialEnvelope>>()
         val validator = CancellableBlockingSecondValidator(credential, release)
@@ -826,6 +908,7 @@ private class CodeETestGateway : AuthProviderGateway {
 
 private class InteractiveCodeETestGateway(
     private val smsLoginCredential: AccountCredentialEnvelope? = null,
+    private val qrPollResult: AuthGatewayResult<QrPollResult> = AuthGatewayResult.Success(QrPollResult.Waiting),
     private val smsSendResult: AuthGatewayResult<SmsSendReceipt> =
         AuthGatewayResult.Success(SmsSendReceipt(resendAfterSeconds = 60)),
 ) : AuthProviderGateway {
@@ -840,7 +923,7 @@ private class InteractiveCodeETestGateway(
     override suspend fun pollQrChallenge(
         challenge: QrLoginChallenge,
         device: InstallDeviceIdentity,
-    ): AuthGatewayResult<QrPollResult> = AuthGatewayResult.Success(QrPollResult.Waiting)
+    ): AuthGatewayResult<QrPollResult> = qrPollResult
 
     override suspend fun sendSmsCode(
         phone: MainlandChinaPhone,

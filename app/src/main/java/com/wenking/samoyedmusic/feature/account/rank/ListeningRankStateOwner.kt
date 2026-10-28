@@ -124,10 +124,18 @@ class ListeningRankStateOwner(
                 }
                 val nextState = when (result) {
                     ListeningRankLoadResult.Stale -> ListeningRankState.Idle
-                    is ListeningRankLoadResult.Failure -> previousContent?.copy(
-                        isRefreshing = false,
-                        refreshFailure = result.error,
-                    ) ?: ListeningRankState.Error(period, result.error)
+                    is ListeningRankLoadResult.Failure -> if (
+                        result.error == RemoteDataError.AuthRequired ||
+                        result.error == RemoteDataError.AccessDenied
+                    ) {
+                        // Auth-denied private Rank data cannot be retained as a visual cache.
+                        ListeningRankState.Error(period, result.error)
+                    } else {
+                        previousContent?.copy(
+                            isRefreshing = false,
+                            refreshFailure = result.error,
+                        ) ?: ListeningRankState.Error(period, result.error)
+                    }
                     is ListeningRankLoadResult.Success -> {
                         val snapshot = result.snapshot
                         if (snapshot.accountIdentity != context.accountIdentity ||

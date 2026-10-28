@@ -532,13 +532,27 @@ fun SamoyedMusicApp(
     )
     val accountLibraryStateOwner: AccountLibraryStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
-            AccountLibraryStateOwner.productionFactory {
-                val backend = backendPreferenceOwner.state.value.backend
-                accountCollectionReadAuthorityOrNull(
-                    backend,
-                    authRootViewModel.authenticatedRequestContext(backend),
-                )
-            }
+            AccountLibraryStateOwner.productionFactory(
+                currentContext = {
+                    val backend = backendPreferenceOwner.state.value.backend
+                    accountCollectionReadAuthorityOrNull(
+                        backend,
+                        authRootViewModel.authenticatedRequestContext(backend),
+                    )
+                },
+                onTerminalAuthorizationFailure = { context, failure ->
+                    val authFailure = when (failure) {
+                        com.wenking.samoyedmusic.feature.account.library.AccountReadFailure.SessionExpired ->
+                            com.wenking.samoyedmusic.feature.account.auth.AuthFailure.SessionExpired
+                        is com.wenking.samoyedmusic.feature.account.library.AccountReadFailure.RiskVerificationRequired ->
+                            com.wenking.samoyedmusic.feature.account.auth.AuthFailure.RiskVerificationRequired(failure.eventId)
+                        else -> null
+                    }
+                    if (authFailure != null) {
+                        authRootViewModel.reportAccountReadAuthorizationFailureIfCurrent(context, authFailure)
+                    }
+                },
+            )
         },
     )
     val accountWriteStateOwner: AccountWriteStateOwner = viewModel(
@@ -551,7 +565,7 @@ fun SamoyedMusicApp(
                         authRootViewModel.authenticatedRequestContext(backend),
                     )
                 },
-                onReconciledSuccess = accountLibraryStateOwner::refresh,
+                onReconciledSuccess = accountLibraryStateOwner::refreshAfterMutation,
             )
         },
     )
@@ -597,9 +611,6 @@ fun SamoyedMusicApp(
         listeningRankAuthenticatedRequestContext?.sessionGeneration,
     ) {
         listeningRankStateOwner.refreshAuthBinding()
-        if (listeningRankAuthenticatedRequestContext != null) {
-            listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)
-        }
     }
     LaunchedEffect(
         selectedBackend,

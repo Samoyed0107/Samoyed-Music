@@ -119,7 +119,7 @@ fun ListeningRankScreen(
     modifier: Modifier = Modifier,
 ) {
     var selectedPeriod by rememberSaveable { mutableStateOf(ListeningRankPeriod.Recent7Days) }
-    LaunchedEffect(sessionState) {
+    LaunchedEffect(sessionState, state is ListeningRankState.Idle) {
         if (sessionState == AccountSessionState.LoggedIn && state is ListeningRankState.Idle) {
             onLoadPeriod(selectedPeriod.toProviderPeriod())
         }
