@@ -131,6 +131,21 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
+    fun d06c_providerCurrentVipAllowsIndependentlyScopedValidTimes() = runBlocking {
+        val fixture = Fixture(
+            access = Access.Vip,
+            entitlementActive = true,
+            entitlementBeginTime = "2035-01-01",
+            entitlementEndTime = "2030-01-01",
+        )
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+    }
+
+    @Test
     fun d07_requestedHashMismatchIsTerminal() = runBlocking {
         val fixture = Fixture(access = Access.Free, sourceHashOverride = OTHER)
         val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)

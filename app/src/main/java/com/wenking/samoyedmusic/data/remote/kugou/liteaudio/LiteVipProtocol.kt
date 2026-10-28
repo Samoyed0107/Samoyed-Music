@@ -816,7 +816,13 @@ private fun LiteVipProductEvidence.isProviderCurrentConceptVipForAuthorization()
     return hasStructurallyValidVipTimes()
 }
 
-/** Current Provider VIP state wins over locally expired *valid* dates, never malformed dates. */
+/**
+ * Current Provider VIP state wins over locally expired *valid* dates, never malformed dates.
+ *
+ * Provider time members are independently scoped evidence. Do not invent a single interval
+ * relation between begin/end/paid-expire fields: real Concept responses can carry individually
+ * valid members whose ordering is not monotonic across product/payment scopes.
+ */
 private fun LiteVipProductEvidence.hasStructurallyValidVipTimes(): Boolean {
     fun parse(raw: String?, endExclusive: Boolean): ProviderTimeField =
         if (raw == null || raw.isBlank()) ProviderTimeField.Absent
@@ -824,13 +830,7 @@ private fun LiteVipProductEvidence.hasStructurallyValidVipTimes(): Boolean {
     val begin = parse(vipBeginTime, false)
     val end = parse(vipEndTime, true)
     val paidEnd = parse(paidVipExpireTime, true)
-    if (listOf(begin, end, paidEnd).any { it == ProviderTimeField.Invalid }) return false
-    val startEpoch = (begin as? ProviderTimeField.Value)?.epochSeconds
-    val endEpochs = listOfNotNull(
-        (end as? ProviderTimeField.Value)?.epochSeconds,
-        (paidEnd as? ProviderTimeField.Value)?.epochSeconds,
-    )
-    return startEpoch == null || endEpochs.all { startEpoch < it }
+    return listOf(begin, end, paidEnd).none { it == ProviderTimeField.Invalid }
 }
 
 private sealed interface ProviderTimeField {

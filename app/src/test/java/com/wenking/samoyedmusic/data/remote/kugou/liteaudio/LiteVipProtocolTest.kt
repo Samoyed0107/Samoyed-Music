@@ -73,6 +73,14 @@ class LiteVipProtocolTest {
         ) as LiteVipEntitlementParseResult.Success
         assertTrue(officialDateTime.entitlement.permitsVipRequired(AudioQuality.HiRes))
 
+        val independentlyScopedTimes = parser.parse(
+            body("svip", "2035-01-01", "2030-01-01"),
+            account,
+            generation,
+        ) as LiteVipEntitlementParseResult.Success
+        assertTrue(independentlyScopedTimes.entitlement.hasProviderReportedConceptVip)
+        assertTrue(independentlyScopedTimes.entitlement.permitsVipRequired(AudioQuality.HiRes))
+
         assertEquals(
             LiteVipEntitlementParseResult.InvalidResponse,
             parser.parse(body("dvip", "2020-01-01", "2035-01-01", "1.5"), account, generation),

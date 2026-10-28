@@ -199,6 +199,36 @@ class KugouLiteVipShortPathResolverTest {
         assertTrue(calls.contains(LITE_VIP_SHORT_SONG_AUTH_PURPOSE))
     }
 
+    @Test fun providerCurrentVipAllowsIndependentlyScopedValidTimesInShortPath() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    entitlement(
+                        active = true,
+                        vipType = 7,
+                        beginTime = "2035-01-01",
+                        endTime = "2030-01-01",
+                    ),
+                )
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                else -> error("Unexpected")
+            }
+        }
+
+        assertTrue(
+            KugouLiteVipShortPathResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest())) is LiteVipSourceResult.Success,
+        )
+        assertTrue(calls.contains(LITE_VIP_SHORT_SONG_AUTH_PURPOSE))
+    }
+
     @Test fun canonicalSongHydratesAlbumAudioIdThroughOfficialShortIdentityRoute() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequest>()
         val session = SessionFixture { request ->
@@ -469,11 +499,12 @@ class KugouLiteVipShortPathResolverTest {
     private fun entitlement(
         active: Boolean,
         vipType: Int = 7,
+        beginTime: String = "2026-01-01",
         endTime: String = "2030-01-01",
     ): String {
         val flag = if (active) "1" else "0"
         // qvip is in Concept 5.2.9 GetYoungVipInfoProtocol's official union-VIP product set.
-        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":$vipType,"busi_vip":[{"busi_type":"concept","product_type":"qvip","is_vip":$flag,"is_paid_vip":$flag,"userid":42,"vip_begin_time":"2026-01-01","vip_end_time":"$endTime"}]}}"""
+        return """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":$vipType,"busi_vip":[{"busi_type":"concept","product_type":"qvip","is_vip":$flag,"is_paid_vip":$flag,"userid":42,"vip_begin_time":"$beginTime","vip_end_time":"$endTime"}]}}"""
     }
 
     private fun source(hash: String = STD) =
