@@ -718,7 +718,7 @@ class KugouAccountReadRepositoryTest {
         assertEquals("9001", first.membership.canonicalSong.nativeId)
         assertEquals(0, first.membership.providerPosition)
         assertEquals("9001", RemoteCatalogRef.parseCanonicalId(requireNotNull(first.song).id)?.nativeId)
-        assertEquals(hash128.lowercase(), first.song.hash)
+        assertEquals(hashTop, first.song.hash)
         assertEquals("Track", first.song.title)
         assertEquals("Artist", first.song.artist)
         assertEquals("Album", first.song.album)
@@ -730,7 +730,7 @@ class KugouAccountReadRepositoryTest {
         )
         assertEquals(hashTop, hashEvidence.favoriteTopLevelHash)
         assertEquals(hash128.lowercase(), hashEvidence.favoriteLevel2Hash)
-        assertEquals(hash128.lowercase(), hashEvidence.favoriteSelectedHash)
+        assertEquals(hashTop, hashEvidence.favoriteSelectedHash)
         assertNull(first.providerWriteMetadata)
         assertEquals(listOf("9001", "9002"), result.value.items.map { it.canonicalSong.nativeId })
         val body = JsonParser.parseString(requireNotNull(requests.single().body)).asJsonObject
@@ -739,6 +739,33 @@ class KugouAccountReadRepositoryTest {
         assertEquals("1", body["area_code"].asString)
         assertFalse(body.has("snap"))
         assertFalse(body.has("list_ver"))
+    }
+
+    @Test
+    fun liteV3Members_level2HashRemainsEvidenceButNeverPromotesWhenTopLevelMissing() = runBlocking {
+        com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics.clearForTesting()
+        val level2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        val response = liteMembershipEnvelope(
+            count = 1,
+            listVersion = 78,
+            rows = listOf(
+                """{"fileid":13,"mixsongid":9003,"songname":"Track","singername":"Artist","timelen":180000,"relate_goods":[{"level":2,"hash":"$level2"}]}""",
+            ),
+        )
+        val result = KugouAccountReadRepository().readPlaylistMembership(
+            liteContext(ArrayDeque(listOf(response))),
+            "3003",
+            0,
+        ) as AccountReadResult.Success
+
+        val song = requireNotNull(result.value.presentations.single().song)
+        assertNull(song.hash)
+        val evidence = requireNotNull(
+            com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics.snapshotForTesting("9003"),
+        )
+        assertNull(evidence.favoriteTopLevelHash)
+        assertEquals(level2, evidence.favoriteLevel2Hash)
+        assertNull(evidence.favoriteSelectedHash)
     }
 
     @Test

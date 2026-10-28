@@ -9,6 +9,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_PRIVILEGE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
@@ -352,15 +353,21 @@ class KugouLiteDownloadD1CounterexampleTest {
     fun d22_noExactTierEmitsOnlyClosedRedactedMismatchEvidence() = runBlocking {
         val lines = mutableListOf<String>()
         FourIssuePadDiagnostics.setObserverForTesting(lines::add)
+        lateinit var result: DownloadCapabilityResult
         try {
             val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.NoExactRequestedTier)
-            val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
-            assertTrue(result is DownloadCapabilityResult.Failure)
+            result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+            assertTrue(result is DownloadCapabilityResult.Success)
         } finally {
             FourIssuePadDiagnostics.setObserverForTesting(null)
         }
 
-        val mismatch = lines.single { it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") }
+        val capabilities = (result as DownloadCapabilityResult.Success).capabilities
+        assertEquals(listOf(AudioQuality.HighQuality), capabilities.map { it.quality })
+        val mismatch = lines.single {
+            it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") &&
+                it.contains("tier_index=0 requested_quality=STANDARD")
+        }
         assertTrue(mismatch.matches(Regex(".*query_id=[1-9][0-9]* tier_index=0 requested_quality=STANDARD.*")))
         assertTrue(mismatch.contains("mismatch_subtype=NO_EXACT_TIER"))
         assertTrue(mismatch.contains("top_quality_category=HQ"))
@@ -407,29 +414,62 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
-    fun d24_sameTierConflictReportsExactlyOneCanonicalTargetWithoutChangingRejection() = runBlocking {
-        val lines = mutableListOf<String>()
-        FourIssuePadDiagnostics.setObserverForTesting(lines::add)
-        try {
-            val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.ConflictingStandardWithTargetMatch)
-            val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
-            assertTrue(result is DownloadCapabilityResult.Failure)
-        } finally {
-            FourIssuePadDiagnostics.setObserverForTesting(null)
+    fun d24_canonicalStandardDuplicatesIgnoreNonCanonicalAliasIndependentOfOrder() = runBlocking {
+        listOf(
+            PrivilegeShape.CanonicalStandardWithAliasForward,
+            PrivilegeShape.CanonicalStandardWithAliasReverse,
+        ).forEach { shape ->
+            val fixture = Fixture(access = Access.Free, privilegeShape = shape)
+            val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+            assertTrue("shape=$shape admission=$admission", admission is LiteDownloadAdmission.Accepted)
+            assertEquals(STD, (admission as LiteDownloadAdmission.Accepted).descriptor.providerRenditionHash)
         }
+    }
 
-        val mismatch = lines.single { it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") }
-        assertTrue(mismatch.contains("tier_index=0 requested_quality=STANDARD"))
-        assertTrue(mismatch.contains("mismatch_subtype=SAME_TIER_SIGNATURE_CONFLICT"))
-        assertTrue(mismatch.contains("same_tier_row_count=3"))
-        assertTrue(mismatch.contains("same_tier_target_hash_match_count=1"))
-        assertTrue(mismatch.contains("top_hash_vs_target=SAME"))
-        assertTrue(mismatch.contains("target_rows_album_audio_id_relation=SAME"))
-        assertTrue(mismatch.contains("target_rows_content_grant_relation=MISSING"))
-        assertTrue(mismatch.contains("target_rows_raw_privilege_tuple_relation=SAME"))
-        assertFalse(mismatch.contains(STD, ignoreCase = true))
-        assertFalse(mismatch.contains(OTHER, ignoreCase = true))
-        assertFalse(mismatch.contains(OTHER_2, ignoreCase = true))
+    @Test
+    fun d25_capabilityDiscoveryOmitsMissingHiResButKeepsEarlierValidTiers() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.MissingHiRes)
+        val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue(result is DownloadCapabilityResult.Success)
+        assertEquals(
+            listOf(AudioQuality.Standard, AudioQuality.HighQuality, AudioQuality.SuperQuality),
+            (result as DownloadCapabilityResult.Success).capabilities.map { it.quality },
+        )
+    }
+
+    @Test
+    fun d26_capabilityDiscoveryContinuesAfterMissingMiddleTier() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.MissingHighQuality)
+        val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue(result is DownloadCapabilityResult.Success)
+        assertEquals(
+            listOf(AudioQuality.Standard, AudioQuality.SuperQuality, AudioQuality.HiRes),
+            (result as DownloadCapabilityResult.Success).capabilities.map { it.quality },
+        )
+    }
+
+    @Test
+    fun d27_explicitPrepareStillRejectsAbsentTier() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.MissingHiRes)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HiRes)
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertTrue((admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.InvalidResponse)
+    }
+
+    @Test
+    fun d28_conflictingCanonicalStandardRowsRemainFailClosed() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.CanonicalStandardConflict)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertTrue((admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.InvalidResponse)
+    }
+
+    @Test
+    fun d29_realProviderFailureStillFailsWholeCapabilityQuery() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.ProviderFailure)
+        val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue(result is DownloadCapabilityResult.Failure)
+        assertTrue((result as DownloadCapabilityResult.Failure).error is RemoteDataError.ProviderFailure)
     }
 
     private enum class Access { Free, Vip, Unknown }
@@ -450,6 +490,12 @@ class KugouLiteDownloadD1CounterexampleTest {
         CaseEquivalentDuplicate,
         NoExactRequestedTier,
         ConflictingStandardWithTargetMatch,
+        MissingHiRes,
+        MissingHighQuality,
+        CanonicalStandardWithAliasForward,
+        CanonicalStandardWithAliasReverse,
+        CanonicalStandardConflict,
+        ProviderFailure,
     }
 
     private class Fixture(
@@ -704,6 +750,48 @@ class KugouLiteDownloadD1CounterexampleTest {
                             row(AudioQuality.Standard, rowHash = OTHER_2),
                         ),
                     )
+                PrivilegeShape.MissingHiRes ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality),
+                            row(AudioQuality.SuperQuality),
+                        ),
+                    )
+                PrivilegeShape.MissingHighQuality ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.SuperQuality),
+                            row(AudioQuality.HiRes),
+                        ),
+                    )
+                PrivilegeShape.CanonicalStandardWithAliasForward ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.Standard),
+                            row(AudioQuality.Standard, rowHash = OTHER),
+                        ),
+                    )
+                PrivilegeShape.CanonicalStandardWithAliasReverse ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.Standard, rowHash = OTHER),
+                            row(AudioQuality.Standard),
+                        ),
+                    )
+                PrivilegeShape.CanonicalStandardConflict ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.Standard, albumAudioId = 999),
+                            row(AudioQuality.Standard, rowHash = OTHER),
+                        ),
+                    )
+                PrivilegeShape.ProviderFailure ->
+                    """{"status":1,"error_code":45123,"error_msg":"provider denied","data":[]}"""
             }
         }
 

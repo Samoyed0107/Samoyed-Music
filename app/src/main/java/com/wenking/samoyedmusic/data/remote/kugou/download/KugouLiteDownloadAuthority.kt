@@ -115,6 +115,7 @@ internal class KugouLiteDownloadAuthority(
 
     private sealed interface PrivilegeResult {
         data class Success(val selection: PrivilegeSelection) : PrivilegeResult
+        data object Absent : PrivilegeResult
         data class Failure(val error: RemoteDataError) : PrivilegeResult
     }
 
@@ -162,6 +163,7 @@ internal class KugouLiteDownloadAuthority(
                     )
                     return DownloadCapabilityResult.Failure(result.error)
                 }
+                PrivilegeResult.Absent -> Unit
                 is PrivilegeResult.Success -> capabilities += result.selection.capability
             }
         }
@@ -193,6 +195,7 @@ internal class KugouLiteDownloadAuthority(
             DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired),
         )
         val privilege = when (val result = fetchPrivilege(context, query.providerContentHash, query.providerAlbumId, quality)) {
+            PrivilegeResult.Absent -> return LiteDownloadAdmission.Rejected(RemoteDataError.InvalidResponse.toDownloadFailure())
             is PrivilegeResult.Failure -> return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
             is PrivilegeResult.Success -> result.selection
         }
@@ -231,6 +234,7 @@ internal class KugouLiteDownloadAuthority(
             candidate.identity.albumId?.toString(),
             quality,
         )) {
+            PrivilegeResult.Absent -> return LiteDownloadAdmission.Rejected(RemoteDataError.InvalidResponse.toDownloadFailure())
             is PrivilegeResult.Failure -> return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
             is PrivilegeResult.Success -> result.selection
         }
@@ -328,6 +332,7 @@ internal class KugouLiteDownloadAuthority(
             privilegeTarget.second,
             request.requestedQuality,
         )) {
+            PrivilegeResult.Absent -> return DownloadSourceResult.Failure(RemoteDataError.InvalidResponse.toDownloadFailure())
             is PrivilegeResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
             is PrivilegeResult.Success -> result.selection
         }
@@ -424,8 +429,8 @@ internal class KugouLiteDownloadAuthority(
         // requested quality must be authorized by its own tuple, not by a sibling or parent.
         val exactChildren = parsed.orderedRelateGoods.filter { it.quality == quality }
         val matchingTop = parsed.top.takeIf { it.quality == quality }
-        val candidates = if (exactChildren.isNotEmpty()) exactChildren else listOfNotNull(matchingTop)
-        val row = candidates.firstOrNull()
+
+        var row: LitePrivilegeRenditionEvidence? = null
         // Same-quality rows are alternative evidence for one exact download rendition. Validate
         // every admission-relevant identity/authority field before selecting any row so provider
         // order cannot turn contradictory evidence into an authorization. Different-quality
@@ -434,7 +439,15 @@ internal class KugouLiteDownloadAuthority(
             matchingTop?.let(::add)
             addAll(exactChildren)
         }
-        val conflicting = sameTierEvidence
+        val admissionEvidence = if (quality == AudioQuality.Standard) {
+            sameTierEvidence.filter {
+                it.hash?.trim()?.lowercase()?.takeIf(HASH::matches) == normalizedTarget
+            }
+        } else {
+            sameTierEvidence
+        }
+        row = admissionEvidence.firstOrNull()
+        val conflicting = admissionEvidence
             .map { it.downloadAdmissionSignature() }
             .distinct()
             .size > 1
@@ -450,14 +463,14 @@ internal class KugouLiteDownloadAuthority(
                             exactChildren = exactChildren,
                             sameTierEvidence = sameTierEvidence,
                             targetHash = normalizedTarget,
-                            rowMissing = row == null,
+                            rowMissing = sameTierEvidence.isEmpty(),
                             conflicting = conflicting,
                         ),
                     )
                 }
             }
             return finish(
-                PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
+                if (sameTierEvidence.isEmpty()) PrivilegeResult.Absent else PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
                 DownloadPadParseOutcome.QUALITY_MISMATCH,
                 providerStatus = parsed.providerStatus,
                 providerErrorCode = parsed.providerErrorCode,

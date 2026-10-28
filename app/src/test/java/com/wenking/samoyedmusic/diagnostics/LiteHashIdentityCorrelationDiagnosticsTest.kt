@@ -18,20 +18,22 @@ class LiteHashIdentityCorrelationDiagnosticsTest {
             mixSongId = "9001",
             topLevelHash = top,
             level2Hash = level2,
-            selectedHash = level2,
+            selectedHash = top,
         )
         LiteHashIdentityCorrelationDiagnostics.registerSearch("9001", search)
 
         val relations = LiteHashIdentityCorrelationDiagnostics.relations(
             mixSongId = "9001",
-            requestHash = level2,
+            requestHash = top,
             returnedHash = redirected,
             returnedStandardHash = top,
         )
 
-        assertTrue(LiteHashIdentityRelation.FAVORITE_SELECTED_EQ_LEVEL2 in relations)
+        assertTrue(LiteHashIdentityRelation.FAVORITE_SELECTED_EQ_TOP in relations)
         assertTrue(LiteHashIdentityRelation.SEARCH_EQ_FAVORITE_TOP in relations)
-        assertTrue(LiteHashIdentityRelation.REQUEST_EQ_FAVORITE_LEVEL2 in relations)
+        assertTrue(LiteHashIdentityRelation.REQUEST_EQ_FAVORITE_TOP in relations)
+        assertTrue(LiteHashIdentityRelation.REQUEST_EQ_SEARCH in relations)
+        assertTrue(LiteHashIdentityRelation.REQUEST_EQ_FAVORITE_LEVEL2 !in relations)
         assertTrue(LiteHashIdentityRelation.RETURNED_STD_HASH_EQ_FAVORITE_TOP in relations)
         assertTrue(LiteHashIdentityRelation.RETURNED_STD_HASH_EQ_SEARCH in relations)
         assertTrue(LiteHashIdentityRelation.RETURNED_HASH_EQ_REQUEST !in relations)
