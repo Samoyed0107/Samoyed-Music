@@ -169,6 +169,19 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
+    fun d08b_downloadBusinessDenialCannotBorrowSuccessfulVipPlaybackAuthorization() = runBlocking {
+        val fixture = Fixture(access = Access.Vip, sourceStatusOverride = 3)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.SuperQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertTrue(
+            (admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.ProviderFailure,
+        )
+        assertEquals(LITE_DOWNLOAD_SOURCE_PURPOSE, fixture.purposes.last())
+        assertEquals(listOf(SQ), fixture.sourceRequestedHashes)
+    }
+
+    @Test
     fun d09_staleSessionAtEveryAsyncBoundaryCannotEnterAdmission() = runBlocking {
         val boundaries = listOf(
             LITE_DOWNLOAD_PRIVILEGE_PURPOSE,
@@ -535,6 +548,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         private val entitlementEndTime: String = "2030-01-01",
         private val sourceHashOverride: String? = null,
         private val sourceQualityOverride: AudioQuality? = null,
+        private val sourceStatusOverride: Int = 1,
         private val staleAfterPurpose: AuthenticatedRequestPurpose? = null,
         private val privilegeShape: PrivilegeShape = PrivilegeShape.ExactTop,
     ) {
@@ -595,7 +609,11 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val requestedQuality = fromWire(requireNotNull(request.query["quality"]))
                 val returnedQuality = sourceQualityOverride ?: requestedQuality
                 val returnedHash = sourceHashOverride ?: requestedHash
-                AuthenticatedResponse(200, source(returnedHash, returnedQuality))
+                AuthenticatedResponse(
+                    200,
+                    source(returnedHash, returnedQuality)
+                        .replace("\"status\":1", "\"status\":$sourceStatusOverride"),
+                )
             }
             else -> error("Unexpected D1 request purpose " + request.purpose.value)
         }

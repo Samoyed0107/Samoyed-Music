@@ -138,6 +138,16 @@ internal suspend fun evaluateLiteStandardDownloadEligibility(
 internal fun SongActionRequest.isLiteDownloadRequest(): Boolean =
     playbackEntry?.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)
 
+/**
+ * Both backends own quality-scoped Download records. A completed Lite Standard file must not
+ * suppress its explicit HQ/SQ/HiRes chooser; identical-tier de-duplication stays in the
+ * shared ManagedDownloadCoordinator.
+ */
+internal fun canOfferSongQualityUpgrade(
+    request: SongActionRequest,
+    standardResolvedQualities: Set<AudioQuality>,
+): Boolean = request.isLiteDownloadRequest() || standardResolvedQualities.isNotEmpty()
+
 internal fun requestedDownloadQualityFor(request: SongActionRequest): AudioQuality =
     if (request.isLiteDownloadRequest()) AudioQuality.Standard else request.song.quality
 

@@ -136,6 +136,7 @@ import com.wenking.samoyedmusic.feature.download.admitProviderNativeDownloads
 import com.wenking.samoyedmusic.feature.download.providerNativeDownloadCandidate
 import com.wenking.samoyedmusic.feature.entitydetail.LiteAlbumDownloadConfirmation
 import com.wenking.samoyedmusic.feature.download.isLiteDownloadRequest
+import com.wenking.samoyedmusic.feature.download.canOfferSongQualityUpgrade
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadRootViewModel
 import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
 import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
@@ -1345,8 +1346,11 @@ fun SamoyedMusicApp(
                     actions = songActionsFor(
                         request = request,
                         favoriteMembership = accountFavoriteMembershipForSong(request.song),
-                        allowQualityUpgrade = !request.isLiteDownloadRequest() &&
-                            downloadLibrary.standardResolvedQualities(request.song).isNotEmpty(),
+                        allowQualityUpgrade = canOfferSongQualityUpgrade(
+                            request,
+                            if (request.isLiteDownloadRequest()) emptySet()
+                            else downloadLibrary.standardResolvedQualities(request.song),
+                        ),
                     ),
                     onAction = { action ->
                         activeSongActionRequest = null

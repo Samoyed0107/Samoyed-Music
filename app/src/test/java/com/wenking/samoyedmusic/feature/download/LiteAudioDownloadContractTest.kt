@@ -15,6 +15,10 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumSongMember
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
+import com.wenking.samoyedmusic.feature.songaction.SongActionId
+import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
+import com.wenking.samoyedmusic.feature.songaction.songActionsFor
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
@@ -25,6 +29,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiteAudioDownloadContractTest {
+    @Test
+    fun liteCompletedStandardRemainsEligibleForExplicitQualityUpgrade() {
+        val song = song("upgrade", AudioQuality.Standard)
+        val lite = remoteSongActionRequest(song, SongActionContext.Favorites).copy(
+            playbackEntry = entry(song, KugouBackend.LITE),
+        )
+        val standard = remoteSongActionRequest(song, SongActionContext.Favorites).copy(
+            playbackEntry = entry(song, KugouBackend.STANDARD),
+        )
+        val downloadedLite = lite.copy(
+            capabilities = lite.capabilities.copy(
+                downloadState = SongDownloadState.CompletedManaged(onDeleteConfirmed = {}),
+            ),
+        )
+        assertTrue(canOfferSongQualityUpgrade(lite, emptySet()))
+        assertFalse(canOfferSongQualityUpgrade(standard, emptySet()))
+        assertTrue(canOfferSongQualityUpgrade(standard, setOf(AudioQuality.Standard)))
+        val upgrade = songActionsFor(
+            downloadedLite,
+            AccountFavoriteMembership.NotFavorite,
+            allowQualityUpgrade = canOfferSongQualityUpgrade(downloadedLite, emptySet()),
+        ).single { it.id == SongActionId.Download }
+        assertEquals("升级音质", upgrade.label)
+    }
+
     @Test
     fun liteProvenanceForcesDownloadQualityToStandardWithoutChangingStandardBackend() {
         val song = song("quality", AudioQuality.HiRes)

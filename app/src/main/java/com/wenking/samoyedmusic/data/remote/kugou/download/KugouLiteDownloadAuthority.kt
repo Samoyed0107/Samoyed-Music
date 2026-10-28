@@ -791,6 +791,9 @@ internal class KugouLiteDownloadAuthority(
         }
         if (!isCurrentContext(context)) return staleAdmission()
         if (source.status != 1 || listOfNotNull(source.errcode, source.errorCode).any { it != 0 }) {
+            LiteCdCampaignDiagnostics.downloadSourceBusiness(
+                source.status, listOfNotNull(source.errcode, source.errorCode),
+            )
             LiteCdCampaignDiagnostics.downloadProof("SOURCE_BUSINESS", "FAILURE")
             return LiteDownloadAdmission.Rejected(
                 DownloadSourceFailure.ProviderFailure(source.error ?: "Lite Download source rejected by Provider."),

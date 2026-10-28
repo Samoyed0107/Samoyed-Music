@@ -144,6 +144,24 @@ internal object LiteCdCampaignDiagnostics {
         emit("DOWNLOAD_RIGHTS_PROOF", "stage" to safeStage, "result" to safeResult)
     }
 
+    /** Closed Provider Download business signal; never print response bodies or account data. */
+    fun downloadSourceBusiness(status: Int, errorCodes: List<Int>) {
+        val statusBucket = when (status) {
+            1 -> "STATUS_1"
+            2 -> "STATUS_2"
+            3 -> "STATUS_3"
+            else -> "STATUS_OTHER"
+        }
+        val errorBucket = when {
+            errorCodes.isEmpty() -> "NONE"
+            errorCodes.all { it == 0 } -> "ZERO"
+            errorCodes.any { it == 35002 } -> "QUALITY_DENIAL_35002"
+            errorCodes.any { it == 20018 } -> "PROVIDER_20018"
+            else -> "NONZERO_OTHER"
+        }
+        emit("DOWNLOAD_SOURCE_BUSINESS", "status" to statusBucket, "error" to errorBucket)
+    }
+
     /** A bounded Provider status bucket, not a license to route into VIP source resolution. */
     fun freeUnavailableStatus(status: Int, errorCodes: List<Int>) {
         val code = when (status) {
