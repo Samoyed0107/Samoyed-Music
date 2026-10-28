@@ -256,32 +256,93 @@ class ListeningRankProviderCoreTest {
         yield()
         owner.load(ListeningRankPeriod.RecentWeek)
         yield()
-        pending[0].complete(ListeningRankLoadResult.Success(snapshot(context, ListeningRankPeriod.RecentWeek)))
-        yield()
-        assertEquals(ListeningRankState.Loading(ListeningRankPeriod.RecentWeek), owner.state)
+        assertEquals(1, pending.size)
         owner.load(ListeningRankPeriod.Cumulative)
         yield()
-        pending[1].complete(ListeningRankLoadResult.Success(snapshot(context, ListeningRankPeriod.RecentWeek)))
+        assertEquals(2, pending.size)
+        pending[0].complete(ListeningRankLoadResult.Success(snapshot(context, ListeningRankPeriod.RecentWeek)))
         yield()
         assertEquals(ListeningRankState.Loading(ListeningRankPeriod.Cumulative), owner.state)
         current = context("8", 1)
-        pending[2].complete(ListeningRankLoadResult.Success(snapshot(context, ListeningRankPeriod.Cumulative)))
+        owner.refreshAuthBinding()
+        assertEquals(ListeningRankState.Idle, owner.state)
+        pending[1].complete(ListeningRankLoadResult.Success(snapshot(context, ListeningRankPeriod.Cumulative)))
         yield()
-        assertEquals(ListeningRankState.Loading(ListeningRankPeriod.Cumulative), owner.state)
+        assertEquals(ListeningRankState.Idle, owner.state)
         owner.load(ListeningRankPeriod.Cumulative)
         yield()
         current = context("8", 2)
-        pending[3].complete(ListeningRankLoadResult.Success(snapshot(context("8", 1), ListeningRankPeriod.Cumulative)))
+        owner.refreshAuthBinding()
+        pending[2].complete(ListeningRankLoadResult.Success(snapshot(context("8", 1), ListeningRankPeriod.Cumulative)))
         yield()
-        assertEquals(ListeningRankState.Loading(ListeningRankPeriod.Cumulative), owner.state)
+        assertEquals(ListeningRankState.Idle, owner.state)
         owner.load(ListeningRankPeriod.RecentWeek)
         yield()
-        pending[4].complete(ListeningRankLoadResult.Success(snapshot(context("8", 2), ListeningRankPeriod.RecentWeek)))
+        pending[3].complete(ListeningRankLoadResult.Success(snapshot(context("8", 2), ListeningRankPeriod.RecentWeek)))
         yield()
         assertTrue(owner.state is ListeningRankState.Empty)
         current = null
         owner.refreshAuthBinding()
         assertEquals(ListeningRankState.LoginRequired, owner.state)
+    }
+
+    @Test fun b09_configurationRecreationRetainsRankContentAndSuppressesDuplicateRefresh() = runBlocking {
+        val refresh = CompletableDeferred<ListeningRankLoadResult>()
+        var calls = 0
+        val owner = ListeningRankStateOwner(
+            ListeningRankRepository { ctx, period ->
+                if (++calls == 1) ListeningRankLoadResult.Success(nonEmptySnapshot(ctx, period, "old"))
+                else refresh.await()
+            },
+            { context },
+            this,
+        )
+
+        owner.load(ListeningRankPeriod.RecentWeek)
+        yield()
+        assertTrue(owner.state is ListeningRankState.Content)
+
+        owner.refreshAuthBinding()
+        assertTrue(owner.state is ListeningRankState.Content)
+        owner.load(ListeningRankPeriod.RecentWeek)
+        owner.load(ListeningRankPeriod.RecentWeek)
+        yield()
+        val retained = owner.state as ListeningRankState.Content
+        assertEquals("old", retained.snapshot.entries.single().title)
+        assertTrue(retained.isRefreshing)
+        assertEquals(2, calls)
+
+        refresh.complete(ListeningRankLoadResult.Success(nonEmptySnapshot(context, ListeningRankPeriod.RecentWeek, "new")))
+        yield()
+        val updated = owner.state as ListeningRankState.Content
+        assertEquals("new", updated.snapshot.entries.single().title)
+        assertFalse(updated.isRefreshing)
+    }
+
+    @Test fun rankRefreshFailureRetainsSameAuthorityContentButBackendSwitchHidesIt() = runBlocking {
+        val standard = context("8", 2, KugouSessionNamespace.STANDARD)
+        val lite = context("8", 2, KugouSessionNamespace.LITE)
+        var current = standard
+        var calls = 0
+        val owner = ListeningRankStateOwner(
+            ListeningRankRepository { ctx, period ->
+                if (++calls == 1) ListeningRankLoadResult.Success(nonEmptySnapshot(ctx, period, "old"))
+                else ListeningRankLoadResult.Failure(RemoteDataError.Network)
+            },
+            { current },
+            this,
+        )
+        owner.load(ListeningRankPeriod.RecentWeek)
+        yield()
+        owner.load(ListeningRankPeriod.RecentWeek)
+        yield()
+        val retained = owner.state as ListeningRankState.Content
+        assertEquals(RemoteDataError.Network, retained.refreshFailure)
+
+        current = lite
+        assertEquals(ListeningRankState.Idle, owner.stateFor(lite))
+        owner.refreshAuthBinding()
+        assertEquals(ListeningRankState.Idle, owner.state)
     }
 
     @Test fun executorStaleResponseIsDiscardedWithoutErrorOrEndlessLoading() = runBlocking {
@@ -331,4 +392,32 @@ class ListeningRankProviderCoreTest {
         namespace,
     )
     private fun snapshot(context: AuthenticatedRequestContext, period: ListeningRankPeriod) = ListeningRankSnapshot(context.accountIdentity, context.sessionGeneration, period, emptyList(), null, null)
+    private fun nonEmptySnapshot(
+        context: AuthenticatedRequestContext,
+        period: ListeningRankPeriod,
+        title: String,
+    ) = ListeningRankSnapshot(
+        context.accountIdentity,
+        context.sessionGeneration,
+        period,
+        listOf(
+            ListeningRankEntry(
+                ordinal = 1,
+                title = title,
+                artist = "artist",
+                album = null,
+                durationMs = null,
+                hash = "hash",
+                quality = AudioQuality.Unknown,
+                artworkUrl = null,
+                providerAlbumAudioId = "1",
+                providerAudioId = null,
+                providerAlbumId = null,
+                canonicalSong = null,
+                backend = context.sessionNamespace.backend,
+            ),
+        ),
+        null,
+        null,
+    )
 }

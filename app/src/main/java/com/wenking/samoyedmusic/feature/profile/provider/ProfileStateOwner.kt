@@ -10,7 +10,9 @@ import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileRepository
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.PrivateDataAuthority
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.auth.privateDataAuthority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -23,6 +25,8 @@ sealed interface ProfileState {
     data class Content(
         val snapshot: ProfileProviderSnapshot,
         val sessionGeneration: SessionGeneration,
+        val isRefreshing: Boolean = false,
+        val refreshFailure: ProfileFailure? = null,
     ) : ProfileState
     data class Error(
         val accountIdentity: AccountIdentity,
@@ -37,40 +41,81 @@ class ProfileStateOwner(
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
 ) : ViewModel() {
+    private data class ProfileRequest(
+        val authority: PrivateDataAuthority,
+        val generation: Long,
+    )
+
     private var requestGeneration = 0L
+    private var boundAuthority: PrivateDataAuthority? = null
+    private var inFlightRequest: ProfileRequest? = null
 
     var state: ProfileState by mutableStateOf(ProfileState.LoggedOut)
         private set
 
     fun refresh() {
         val context = currentContext()
-        val localGeneration = ++requestGeneration
         if (context == null) {
+            requestGeneration++
+            boundAuthority = null
+            inFlightRequest = null
             state = ProfileState.LoggedOut
             return
         }
+        val authority = context.privateDataAuthority()
+        if (inFlightRequest?.authority == authority) return
+        val previousContent = (state as? ProfileState.Content)?.takeIf {
+            boundAuthority == authority &&
+                it.snapshot.accountIdentity == context.accountIdentity &&
+                it.sessionGeneration == context.sessionGeneration
+        }
+        val localGeneration = ++requestGeneration
         val accountIdentity = context.accountIdentity
         val sessionGeneration = context.sessionGeneration
-        state = ProfileState.Loading(accountIdentity, sessionGeneration)
+        boundAuthority = authority
+        val request = ProfileRequest(authority, localGeneration)
+        inFlightRequest = request
+        state = previousContent?.copy(isRefreshing = true, refreshFailure = null)
+            ?: ProfileState.Loading(accountIdentity, sessionGeneration)
         (requestScope ?: viewModelScope).launch {
-            val result = repository.load(context)
-            if (!isCurrent(localGeneration, accountIdentity, sessionGeneration)) return@launch
-            state = when (result) {
-                is ProfileResult.Success -> ProfileState.Content(result.snapshot, sessionGeneration)
-                is ProfileResult.Failure -> ProfileState.Error(accountIdentity, result.error, sessionGeneration)
+            try {
+                val result = repository.load(context)
+                if (!isCurrent(localGeneration, authority)) return@launch
+                state = when (result) {
+                    is ProfileResult.Success -> if (result.snapshot.accountIdentity == accountIdentity) {
+                        ProfileState.Content(result.snapshot, sessionGeneration)
+                    } else {
+                        previousContent?.copy(
+                            isRefreshing = false,
+                            refreshFailure = ProfileFailure.AccountIdentityMismatch,
+                        ) ?: ProfileState.Error(
+                            accountIdentity,
+                            ProfileFailure.AccountIdentityMismatch,
+                            sessionGeneration,
+                        )
+                    }
+                    is ProfileResult.Failure -> when (result.error) {
+                        ProfileFailure.SessionExpired -> ProfileState.LoggedOut
+                        else -> previousContent?.copy(
+                            isRefreshing = false,
+                            refreshFailure = result.error,
+                        ) ?: ProfileState.Error(accountIdentity, result.error, sessionGeneration)
+                    }
+                }
+            } finally {
+                if (inFlightRequest == request) inFlightRequest = null
             }
         }
     }
 
     private fun isCurrent(
         localGeneration: Long,
-        accountIdentity: AccountIdentity,
-        sessionGeneration: SessionGeneration,
+        authority: PrivateDataAuthority,
     ): Boolean {
         val current = currentContext() ?: return false
         return requestGeneration == localGeneration &&
-            current.accountIdentity == accountIdentity &&
-            current.sessionGeneration == sessionGeneration
+            current.privateDataAuthority() == authority &&
+            boundAuthority == authority
     }
 
     companion object {

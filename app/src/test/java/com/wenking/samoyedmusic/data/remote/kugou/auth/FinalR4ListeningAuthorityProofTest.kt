@@ -85,7 +85,6 @@ class FinalR4ListeningAuthorityProofTest {
         assertEquals(ListeningRankState.Idle, owner.stateFor(standard))
         current = null
         assertEquals(ListeningRankState.LoginRequired, owner.stateFor(null))
-        owner.close()
     }
 
     private fun context(namespace: KugouSessionNamespace) = AuthenticatedRequestContext(

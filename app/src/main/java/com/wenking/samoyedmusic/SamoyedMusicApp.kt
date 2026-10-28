@@ -566,21 +566,17 @@ fun SamoyedMusicApp(
             }
         },
     )
-    val listeningRankStateOwner = remember(authRootViewModel, backendPreferenceOwner, uiScope) {
-        ListeningRankStateOwner(
-            currentContext = {
+    val listeningRankStateOwner: ListeningRankStateOwner = viewModel(
+        factory = remember(authRootViewModel, backendPreferenceOwner) {
+            ListeningRankStateOwner.productionFactory {
                 val backend = backendPreferenceOwner.state.value.backend
                 accountListeningRankReadAuthorityOrNull(
                     backend,
                     authRootViewModel.authenticatedRequestContext(backend),
                 )
-            },
-            requestScope = uiScope,
-        )
-    }
-    DisposableEffect(listeningRankStateOwner) {
-        onDispose { listeningRankStateOwner.close() }
-    }
+            }
+        },
+    )
     LaunchedEffect(
         selectedBackend,
         backendPreference.preferenceRevision,

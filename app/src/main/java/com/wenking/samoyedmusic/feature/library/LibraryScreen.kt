@@ -151,8 +151,12 @@ fun LibraryScreen(
     val accountPlaylistStatusMessage = when (accountLibraryPresentation) {
         null,
         AccountLibraryPresentationState.Empty,
-        is AccountLibraryPresentationState.Content,
         -> null
+        is AccountLibraryPresentationState.Content -> when {
+            accountLibraryPresentation.refreshFailure != null -> "账号歌单刷新失败，正在显示上次内容"
+            accountLibraryPresentation.isRefreshing -> "正在刷新账号歌单"
+            else -> null
+        }
         AccountLibraryPresentationState.Idle,
         AccountLibraryPresentationState.Loading,
         -> "正在加载账号歌单"

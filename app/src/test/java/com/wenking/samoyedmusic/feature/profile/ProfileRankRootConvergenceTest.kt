@@ -101,7 +101,9 @@ class ProfileRankRootConvergenceTest {
         assertFalse(screen.contains("entry.listenCount"))
         assertFalse(profile.contains("entry.listenCount"))
         assertTrue(app.contains("ProfileStateOwner.productionFactory"))
-        assertTrue(app.contains("ListeningRankStateOwner("))
+        assertTrue(app.contains("ListeningRankStateOwner.productionFactory"))
+        assertTrue(app.contains("val listeningRankStateOwner: ListeningRankStateOwner = viewModel("))
+        assertFalse(app.contains("onDispose { listeningRankStateOwner.close() }"))
     }
 
     @Test

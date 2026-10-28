@@ -25,6 +25,8 @@ sealed interface AccountLibraryPresentationState {
         val owned: List<AccountPlaylistPresentation>,
         val saved: List<AccountPlaylistPresentation>,
         val unknown: List<AccountPlaylistPresentation>,
+        val isRefreshing: Boolean,
+        val refreshFailure: AccountReadFailure?,
         private val playlistsByProviderListId: Map<String, AccountPlaylistPresentation>,
         private val membershipsByProviderListId: Map<String, AccountPlaylistMembershipPresentationState>,
     ) : AccountLibraryPresentationState {
@@ -89,7 +91,17 @@ sealed interface AccountLibraryPresentationState {
             }
             if (favorites != null) byId[favorites.routeRef.providerListId] = favorites
             val memberships = state.memberships.mapValues { (_, value) -> AccountPlaylistMembershipPresentationState.from(value) }
-            return Content(snapshot, favorites, owned, saved, unknown, byId, memberships)
+            return Content(
+                snapshot,
+                favorites,
+                owned,
+                saved,
+                unknown,
+                state.isRefreshing,
+                state.refreshFailure,
+                byId,
+                memberships,
+            )
         }
     }
 }

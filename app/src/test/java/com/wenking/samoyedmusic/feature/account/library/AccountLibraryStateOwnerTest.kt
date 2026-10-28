@@ -25,6 +25,120 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountLibraryStateOwnerTest {
     @Test
+    fun b01_recreationRefreshRetainsCurrentAuthorityContent() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 7)
+        val refresh = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        var calls = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = {
+                if (++calls == 1) AccountReadResult.Success(snapshot(context, "old")) else refresh.await()
+            }),
+            currentContext = { context },
+            requestScope = scope,
+        )
+
+        owner.refreshAuthBinding()
+        owner.refresh()
+        scope.advanceUntilIdle()
+        val retained = owner.state as AccountLibraryState.Content
+
+        owner.refreshAuthBinding()
+        assertEquals(retained, owner.state)
+        owner.refresh()
+        assertEquals("old", (owner.state as AccountLibraryState.Content).snapshot.playlists.single().providerListId)
+        assertTrue((owner.state as AccountLibraryState.Content).isRefreshing)
+    }
+
+    @Test
+    fun b02_sameAuthorityRefreshRetainsMembershipThenUpdatesSnapshot() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 7)
+        val refresh = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        var calls = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = {
+                    if (++calls == 1) AccountReadResult.Success(snapshot(context, "list-1")) else refresh.await()
+                },
+                readMembership = { _, providerListId, _ ->
+                    AccountReadResult.Success(nonEmptyMembership(providerListId))
+                },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+        )
+
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertTrue((owner.state as AccountLibraryState.Content).memberships["list-1"] is AccountPlaylistMembershipState.Content)
+
+        owner.refresh()
+        assertTrue((owner.state as AccountLibraryState.Content).isRefreshing)
+        assertTrue((owner.state as AccountLibraryState.Content).memberships["list-1"] is AccountPlaylistMembershipState.Content)
+        refresh.complete(AccountReadResult.Success(snapshot(context, "list-1").copy(totalVersion = 6)))
+        scope.advanceUntilIdle()
+
+        val updated = owner.state as AccountLibraryState.Content
+        assertEquals(6L, updated.snapshot.totalVersion)
+        assertFalse(updated.isRefreshing)
+        assertTrue(updated.memberships["list-1"] is AccountPlaylistMembershipState.Content)
+    }
+
+    @Test
+    fun b03_refreshFailureKeepsContentAndReportsNonblockingFailure() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 7)
+        var calls = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = {
+                if (++calls == 1) AccountReadResult.Success(snapshot(context, "list-1"))
+                else AccountReadResult.Failure(AccountReadFailure.Transport)
+            }),
+            currentContext = { context },
+            requestScope = scope,
+        )
+
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.refresh()
+        assertTrue((owner.state as AccountLibraryState.Content).isRefreshing)
+        scope.advanceUntilIdle()
+
+        val retained = owner.state as AccountLibraryState.Content
+        assertEquals("list-1", retained.snapshot.playlists.single().providerListId)
+        assertFalse(retained.isRefreshing)
+        assertEquals(AccountReadFailure.Transport, retained.refreshFailure)
+    }
+
+    @Test
+    fun b12_repeatedRecreationRefreshDoesNotDuplicateConcurrentProviderRead() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 7)
+        val pending = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        var calls = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = { calls++; pending.await() }),
+            currentContext = { context },
+            requestScope = scope,
+        )
+
+        repeat(4) {
+            owner.refreshAuthBinding()
+            owner.refresh()
+            scope.advanceUntilIdle()
+        }
+
+        assertEquals(1, calls)
+        assertEquals(AccountLibraryState.Loading, owner.state)
+        pending.complete(AccountReadResult.Success(snapshot(context, "list-1")))
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountLibraryState.Content)
+    }
+
+    @Test
     fun authBindingChangeClearsOldAccountContentBeforeNewAccountLoads() {
         val scope = TestScope(StandardTestDispatcher())
         val accountA = context("user-a", generation = 1)

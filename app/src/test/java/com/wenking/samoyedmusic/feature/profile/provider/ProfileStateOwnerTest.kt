@@ -34,21 +34,84 @@ class ProfileStateOwnerTest {
         assertEquals("N", (owner.state as ProfileState.Content).snapshot.nickname)
     }
 
-    @Test fun staleLocalRequestCannotReplaceNewerContentOrError() = runBlocking {
+    @Test fun duplicateSameAuthorityRefreshIsSuppressedWhileRequestIsInFlight() = runBlocking {
         val current = KugouProfileRepositoryTest.context { error("unused") }
         val first = CompletableDeferred<ProfileResult>()
-        val second = CompletableDeferred<ProfileResult>()
         var calls = 0
-        val owner = owner({ current }, ProfileRepository { if (++calls == 1) first.await() else second.await() })
+        val owner = owner({ current }, ProfileRepository { calls++; first.await() })
         owner.refresh()
         yield()
         owner.refresh()
         yield()
-        second.complete(ProfileResult.Success(snapshot("new")))
-        yield()
-        first.complete(ProfileResult.Failure(ProfileFailure.InvalidResponse))
+        assertEquals(1, calls)
+        first.complete(ProfileResult.Success(snapshot("new")))
         yield()
         assertEquals("new", (owner.state as ProfileState.Content).snapshot.nickname)
+    }
+
+    @Test fun b08_recreationRefreshRetainsContentThenUpdatesForSameAuthority() = runBlocking {
+        val current = KugouProfileRepositoryTest.context { error("unused") }
+        val refresh = CompletableDeferred<ProfileResult>()
+        var calls = 0
+        val owner = owner(
+            { current },
+            ProfileRepository {
+                if (++calls == 1) ProfileResult.Success(snapshot("old")) else refresh.await()
+            },
+        )
+
+        owner.refresh()
+        yield()
+        owner.refresh()
+        val refreshing = owner.state as ProfileState.Content
+        assertEquals("old", refreshing.snapshot.nickname)
+        assertTrue(refreshing.isRefreshing)
+
+        refresh.complete(ProfileResult.Success(snapshot("new")))
+        yield()
+        val updated = owner.state as ProfileState.Content
+        assertEquals("new", updated.snapshot.nickname)
+        assertTrue(!updated.isRefreshing)
+    }
+
+    @Test fun sameAuthorityRefreshFailureRetainsContentAndReportsNonblockingError() = runBlocking {
+        val current = KugouProfileRepositoryTest.context { error("unused") }
+        var calls = 0
+        val owner = owner(
+            { current },
+            ProfileRepository {
+                if (++calls == 1) ProfileResult.Success(snapshot("old"))
+                else ProfileResult.Failure(ProfileFailure.Network)
+            },
+        )
+
+        owner.refresh()
+        yield()
+        owner.refresh()
+        yield()
+
+        val retained = owner.state as ProfileState.Content
+        assertEquals("old", retained.snapshot.nickname)
+        assertEquals(ProfileFailure.Network, retained.refreshFailure)
+    }
+
+    @Test fun b11_newAuthorityOrUnavailableAuthHidesRetainedPrivateProfileImmediately() = runBlocking {
+        var current: AuthenticatedRequestContext? = KugouProfileRepositoryTest.context { error("unused") }
+        val owner = owner({ current }, ProfileRepository { ProfileResult.Success(snapshot("old")) })
+        owner.refresh()
+        yield()
+        assertTrue(owner.state is ProfileState.Content)
+
+        current = requireNotNull(current).copy(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "20000"),
+            sessionGeneration = SessionGeneration(8),
+        )
+        owner.refresh()
+        assertTrue(owner.state is ProfileState.Loading)
+
+        current = null
+        owner.refresh()
+        assertEquals(ProfileState.LoggedOut, owner.state)
     }
 
     @Test fun changedAccountIdentityDiscardsOldContentAndError() = runBlocking {

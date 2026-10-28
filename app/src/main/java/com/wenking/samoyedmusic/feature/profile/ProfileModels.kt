@@ -62,9 +62,14 @@ fun profileIdentityProjection(
     accountIdentity: AccountIdentity,
     state: ProfileState,
 ): ProfileIdentityProjection {
-    val snapshot = (state as? ProfileState.Content)?.snapshot
+    val content = state as? ProfileState.Content
+    val snapshot = content?.snapshot
         ?.takeIf { it.accountIdentity == accountIdentity }
     val status = when {
+        snapshot != null && content.refreshFailure != null ->
+            "个人资料刷新失败，正在显示上次内容；会员状态尚未接入"
+        snapshot != null && content.isRefreshing ->
+            "正在刷新个人资料；会员状态尚未接入"
         snapshot != null -> "个人资料已同步；会员状态尚未接入"
         state is ProfileState.Loading && state.accountIdentity == accountIdentity -> "正在加载个人资料"
         else -> "个人资料暂时不可用；账号身份仍已验证"

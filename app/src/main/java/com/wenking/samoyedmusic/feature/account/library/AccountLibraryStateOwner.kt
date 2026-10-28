@@ -7,9 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
-import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.auth.PrivateDataAuthority
+import com.wenking.samoyedmusic.feature.account.auth.privateDataAuthority
 import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
@@ -22,6 +22,8 @@ sealed interface AccountLibraryState {
     data class Content(
         val snapshot: AccountLibrarySnapshot,
         val memberships: Map<String, AccountPlaylistMembershipState> = emptyMap(),
+        val isRefreshing: Boolean = false,
+        val refreshFailure: AccountReadFailure? = null,
     ) : AccountLibraryState
     data object Empty : AccountLibraryState
     data class Error(val failure: AccountReadFailure) : AccountLibraryState
@@ -45,19 +47,24 @@ class AccountLibraryStateOwner(
     private val committedSnapshotGeneration = AtomicLong(0L)
     private val membershipRequestGenerations = ConcurrentHashMap<String, AtomicLong>()
     private val membershipInFlightSnapshotGenerations = ConcurrentHashMap<String, Long>()
-    private var boundIdentity: AccountIdentity? = null
-    private var boundSession: SessionGeneration? = null
+    private data class LibraryRequest(
+        val authority: PrivateDataAuthority,
+        val generation: Long,
+    )
+
+    private var boundAuthority: PrivateDataAuthority? = null
+    private var inFlightRequest: LibraryRequest? = null
 
     var state: AccountLibraryState by mutableStateOf(AccountLibraryState.Idle)
         private set
 
     fun refreshAuthBinding() {
-        val context = currentContext()
-        if (context?.accountIdentity == boundIdentity && context?.sessionGeneration == boundSession) return
+        val authority = currentContext()?.privateDataAuthority()
+        if (authority == boundAuthority) return
         libraryRequestGeneration.incrementAndGet()
         committedSnapshotGeneration.incrementAndGet()
-        boundIdentity = context?.accountIdentity
-        boundSession = context?.sessionGeneration
+        boundAuthority = authority
+        inFlightRequest = null
         state = AccountLibraryState.Idle
     }
 
@@ -72,29 +79,61 @@ class AccountLibraryStateOwner(
     }
 
     fun load(context: AuthenticatedRequestContext) {
+        val authority = context.privateDataAuthority()
+        if (currentContext()?.privateDataAuthority() != authority) {
+            refreshAuthBinding()
+            return
+        }
+        if (inFlightRequest?.authority == authority) return
+        val previousContent = (state as? AccountLibraryState.Content)
+            ?.takeIf { matchesSnapshot(context, it.snapshot) && boundAuthority == authority }
         val requestGeneration = libraryRequestGeneration.incrementAndGet()
         committedSnapshotGeneration.incrementAndGet()
-        boundIdentity = context.accountIdentity
-        boundSession = context.sessionGeneration
-        state = AccountLibraryState.Loading
+        boundAuthority = authority
+        val request = LibraryRequest(authority, requestGeneration)
+        inFlightRequest = request
+        state = previousContent?.copy(isRefreshing = true, refreshFailure = null)
+            ?: AccountLibraryState.Loading
         (requestScope ?: viewModelScope).launch {
-            val result = repository.readPlaylists(context)
-            if (libraryRequestGeneration.get() != requestGeneration || !isCurrent(context)) return@launch
-            if (result is AccountReadResult.Failure && result.failure == AccountReadFailure.StaleSession) return@launch
-            committedSnapshotGeneration.incrementAndGet()
-            state = when (result) {
-                is AccountReadResult.Failure -> AccountLibraryState.Error(result.failure)
-                is AccountReadResult.Success -> {
-                    if (result.value.accountIdentity != context.accountIdentity ||
-                        result.value.sessionGeneration != context.sessionGeneration
-                    ) {
-                        AccountLibraryState.Error(AccountReadFailure.InvalidResponse)
-                    } else if (result.value.playlists.isEmpty() && result.value.favorites == null) {
-                        AccountLibraryState.Empty
-                    } else {
-                        AccountLibraryState.Content(result.value)
+            try {
+                val result = repository.readPlaylists(context)
+                if (libraryRequestGeneration.get() != requestGeneration || !isCurrent(context)) return@launch
+                if (result is AccountReadResult.Failure && result.failure == AccountReadFailure.StaleSession) {
+                    committedSnapshotGeneration.incrementAndGet()
+                    // A local stale-session/409 result is not presentation data. Keep an initial
+                    // load pending until the Auth gate publishes the real authority transition;
+                    // if private content was already visible, hide it immediately.
+                    if (previousContent != null) state = AccountLibraryState.Idle
+                    return@launch
+                }
+                committedSnapshotGeneration.incrementAndGet()
+                state = when (result) {
+                    is AccountReadResult.Failure -> previousContent
+                        ?.copy(isRefreshing = false, refreshFailure = result.failure)
+                        ?: AccountLibraryState.Error(result.failure)
+                    is AccountReadResult.Success -> {
+                        if (result.value.accountIdentity != context.accountIdentity ||
+                            result.value.sessionGeneration != context.sessionGeneration
+                        ) {
+                            previousContent?.copy(
+                                isRefreshing = false,
+                                refreshFailure = AccountReadFailure.InvalidResponse,
+                            ) ?: AccountLibraryState.Error(AccountReadFailure.InvalidResponse)
+                        } else if (result.value.playlists.isEmpty() && result.value.favorites == null) {
+                            AccountLibraryState.Empty
+                        } else {
+                            AccountLibraryState.Content(
+                                snapshot = result.value,
+                                memberships = previousContent?.memberships
+                                    .orEmpty()
+                                    .filterKeys(result.value::containsProviderListId)
+                                    .filterValues { it != AccountPlaylistMembershipState.Loading },
+                            )
+                        }
                     }
                 }
+            } finally {
+                if (inFlightRequest == request) inFlightRequest = null
             }
         }
     }
@@ -184,8 +223,8 @@ class AccountLibraryStateOwner(
 
     private fun isCurrent(captured: AuthenticatedRequestContext): Boolean {
         val current = currentContext() ?: return false
-        return current.accountIdentity == captured.accountIdentity &&
-            current.sessionGeneration == captured.sessionGeneration
+        return current.privateDataAuthority() == captured.privateDataAuthority() &&
+            boundAuthority == captured.privateDataAuthority()
     }
 
     private fun matchesSnapshot(context: AuthenticatedRequestContext, snapshot: AccountLibrarySnapshot): Boolean =
