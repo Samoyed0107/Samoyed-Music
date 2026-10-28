@@ -82,6 +82,7 @@ class AccountLibraryStateOwner(
     /** Successful writes invalidate cached membership even when list IDs remain unchanged. */
     fun refreshAfterMutation(result: AccountWritePublishedResult? = null) {
         val content = state as? AccountLibraryState.Content
+        var mutationSignaledProviderListIds: Set<String> = emptySet()
         if (boundAuthority != null && currentContext()?.privateDataAuthority() == boundAuthority) {
             // A mutation also invalidates an in-flight root read when no Content is visible.
             // Otherwise refresh() would single-flight against a stale root and never reload.
@@ -89,41 +90,37 @@ class AccountLibraryStateOwner(
             committedSnapshotGeneration.incrementAndGet()
             inFlightRequest = null
             if (content != null) {
-                val affectedIds: Set<String>? = when (result) {
-                    null -> null
-                    is AccountWritePublishedResult.Single -> when (val outcome = result.outcome) {
-                        is AccountWriteOutcome.Succeeded -> outcome.providerListId?.let { setOf(it) }
-                            ?: content.snapshot.favorites?.let { setOf(it.providerListId) }
-                        else -> null
-                    }
-                    is AccountWritePublishedResult.Multi -> result.result.targets
-                        .filter {
-                            it.outcome == AccountWriteOutcome.NoOpAlreadySatisfied ||
-                                it.outcome is AccountWriteOutcome.Succeeded ||
-                                it.outcome is AccountWriteOutcome.Partial
-                        }
-                        .map { it.providerListId }.toSet()
-                }
-                state = content.copy(
-                    memberships = if (affectedIds == null) emptyMap()
-                    else content.memberships.filterKeys { it !in affectedIds },
-                )
+                val affectedIds = mutationAffectedProviderListIds(content, result)
+                val transition = invalidateMembershipsForMutation(content, affectedIds)
+                mutationSignaledProviderListIds = transition.signaledProviderListIds
+                state = transition.content
             }
         }
-        refresh()
+        refresh(mutationSignaledProviderListIds)
     }
 
     fun refresh() {
+        refresh(emptySet())
+    }
+
+    private fun refresh(rootStartAlreadySignaledProviderListIds: Set<String>) {
         val context = currentContext()
         if (context == null) {
             refreshAuthBinding()
             state = AccountLibraryState.Idle
             return
         }
-        load(context)
+        loadInternal(context, rootStartAlreadySignaledProviderListIds)
     }
 
     fun load(context: AuthenticatedRequestContext) {
+        loadInternal(context, emptySet())
+    }
+
+    private fun loadInternal(
+        context: AuthenticatedRequestContext,
+        rootStartAlreadySignaledProviderListIds: Set<String>,
+    ) {
         val authority = context.privateDataAuthority()
         if (currentContext()?.privateDataAuthority() != authority) {
             refreshAuthBinding()
@@ -142,7 +139,11 @@ class AccountLibraryStateOwner(
         val loadingState = previousContent?.copy(isRefreshing = true, refreshFailure = null)
             ?: AccountLibraryState.Loading
         val requestGeneration = libraryRequestGeneration.incrementAndGet()
-        advanceSnapshotGenerationAndSignalInvalidatedMemberships(loadingState, authority)
+        advanceSnapshotGenerationAndSignalInvalidatedMemberships(
+            publicationState = loadingState,
+            authority = authority,
+            alreadySignaledProviderListIds = rootStartAlreadySignaledProviderListIds,
+        )
         boundAuthority = authority
         val request = LibraryRequest(authority, requestGeneration)
         inFlightRequest = request
@@ -295,6 +296,7 @@ class AccountLibraryStateOwner(
     private fun advanceSnapshotGenerationAndSignalInvalidatedMemberships(
         publicationState: AccountLibraryState? = null,
         authority: PrivateDataAuthority? = boundAuthority,
+        alreadySignaledProviderListIds: Set<String> = emptySet(),
     ): Long {
         val nextGeneration = committedSnapshotGeneration.incrementAndGet()
         val invalidatedProviderListIds = linkedSetOf<String>()
@@ -322,11 +324,68 @@ class AccountLibraryStateOwner(
                 }
             }
         }
-        invalidatedProviderListIds.forEach { providerListId ->
+        invalidatedProviderListIds.removeAll(alreadySignaledProviderListIds)
+        signalMembershipInvalidations(invalidatedProviderListIds)
+        return nextGeneration
+    }
+
+    private data class MembershipInvalidationTransition(
+        val content: AccountLibraryState.Content,
+        val signaledProviderListIds: Set<String>,
+    )
+
+    private fun mutationAffectedProviderListIds(
+        content: AccountLibraryState.Content,
+        result: AccountWritePublishedResult?,
+    ): Set<String>? = when (result) {
+        null -> null
+        is AccountWritePublishedResult.Single -> when (val outcome = result.outcome) {
+            is AccountWriteOutcome.Succeeded -> outcome.providerListId?.let { setOf(it) }
+                ?: content.snapshot.favorites?.let { setOf(it.providerListId) }
+            else -> null
+        }
+        is AccountWritePublishedResult.Multi -> result.result.targets
+            .filter {
+                it.outcome == AccountWriteOutcome.NoOpAlreadySatisfied ||
+                    it.outcome is AccountWriteOutcome.Succeeded ||
+                    it.outcome is AccountWriteOutcome.Partial
+            }
+            .mapTo(linkedSetOf()) { it.providerListId }
+    }
+
+    private fun invalidateMembershipsForMutation(
+        content: AccountLibraryState.Content,
+        affectedProviderListIds: Set<String>?,
+    ): MembershipInvalidationTransition {
+        val signaledProviderListIds = if (affectedProviderListIds == null) {
+            // A legacy unscoped invalidation can only prove that currently cached memberships
+            // are being discarded. Do not invent invalidations for every known playlist.
+            content.memberships.keys.toCollection(linkedSetOf())
+        } else {
+            // Confirmed write reconciliation provides resource identity. Signal every current,
+            // known affected resource even when its membership is already NotLoaded, because a
+            // second genuine invalidation must remain observable to a mounted Compose route.
+            affectedProviderListIds.filterTo(linkedSetOf()) { providerListId ->
+                content.snapshot.containsProviderListId(providerListId)
+            }
+        }
+        signalMembershipInvalidations(signaledProviderListIds)
+        val nextMemberships = if (affectedProviderListIds == null) {
+            emptyMap()
+        } else {
+            content.memberships.filterKeys { it !in affectedProviderListIds }
+        }
+        return MembershipInvalidationTransition(
+            content = content.copy(memberships = nextMemberships),
+            signaledProviderListIds = signaledProviderListIds,
+        )
+    }
+
+    private fun signalMembershipInvalidations(providerListIds: Iterable<String>) {
+        providerListIds.forEach { providerListId ->
             membershipInvalidationRevisions[providerListId] =
                 (membershipInvalidationRevisions[providerListId] ?: 0L) + 1L
         }
-        return nextGeneration
     }
 
     private fun matchesSnapshotAuthority(

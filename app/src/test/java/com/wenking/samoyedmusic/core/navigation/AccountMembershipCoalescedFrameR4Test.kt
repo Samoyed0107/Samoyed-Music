@@ -301,6 +301,233 @@ class AccountMembershipCoalescedFrameR4Test {
     }
 
     @Test
+    fun r6T1_completedMembershipThenMutationRootTransportCannotLoseReplacementSignal() {
+        val fixture = fixture()
+        mount(fixture)
+        val initialMembershipCalls = fixture.repository.membershipCalls.size
+
+        // Establish the exact committed scheduling identity that the R6 finding requires:
+        // the mounted route commits NotLoaded and starts M1, while no older Root remains active.
+        val setupRoot = startMutationRoot(fixture)
+        setupRoot.result.complete(
+            AccountReadResult.Success(snapshot(fixture.context.value, totalVersion = 2L)),
+        )
+        fixture.scope.runCurrent()
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(initialMembershipCalls + 1, fixture.repository.membershipCalls.size)
+        val firstMembership = fixture.repository.membershipCalls.last()
+        val committedNotLoadedRevision = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        val observedAfterNotLoadedFrame = fixture.observed.size
+        assertEquals(
+            AccountPlaylistMembershipPresentationState.NotLoaded,
+            fixture.observed.last().first,
+        )
+
+        // M1 completes and releases its claim, but Compose does not get another frame.
+        firstMembership.result.complete(AccountReadResult.Success(membership("r6-t1-first")))
+        fixture.scope.runCurrent()
+        assertMembershipContent(fixture.owner, "r6-t1-first")
+        assertFalse(hasMembershipInFlightClaim(fixture.owner, LIST_ID))
+        assertEquals(observedAfterNotLoadedFrame, fixture.observed.size)
+
+        // The confirmed mutation must record invalidation before deleting M1 Content.
+        val root = startMutationRoot(fixture)
+        root.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+
+        assertEquals(
+            "No Compose frame may commit the completed M1 or mutation/root intermediates.",
+            observedAfterNotLoadedFrame,
+            fixture.observed.size,
+        )
+        val afterRoot = fixture.owner.state as AccountLibraryState.Content
+        assertFalse(afterRoot.memberships.containsKey(LIST_ID))
+        assertEquals(AccountReadFailure.Transport, afterRoot.refreshFailure)
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+
+        assertTrue(
+            "Mutation invalidation must change the mounted route scheduling identity even after M1 released its claim.",
+            fixture.owner.membershipInvalidationRevision(LIST_ID) > committedNotLoadedRevision,
+        )
+        assertEquals(
+            "Mounted NotLoaded route must automatically start M2; the test must not call loadMembership manually.",
+            initialMembershipCalls + 2,
+            fixture.repository.membershipCalls.size,
+        )
+        val replacement = fixture.repository.membershipCalls.last()
+        replacement.result.complete(AccountReadResult.Success(membership("r6-t1-current")))
+        fixture.scope.runCurrent()
+        assertMembershipContent(fixture.owner, "r6-t1-current")
+    }
+
+    @Test
+    fun r6T2_secondMutationSupersedesRootAfterM1CompletionWithoutLosingSignal() {
+        val fixture = fixture()
+        mount(fixture)
+        val initialMembershipCalls = fixture.repository.membershipCalls.size
+
+        val firstRoot = startMutationRoot(fixture)
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(initialMembershipCalls + 1, fixture.repository.membershipCalls.size)
+        val firstMembership = fixture.repository.membershipCalls.last()
+        val observedAfterNotLoadedFrame = fixture.observed.size
+        val revisionBeforeSecondMutation = fixture.owner.membershipInvalidationRevision(LIST_ID)
+
+        firstMembership.result.complete(AccountReadResult.Success(membership("r6-t2-first")))
+        fixture.scope.runCurrent()
+        assertMembershipContent(fixture.owner, "r6-t2-first")
+        assertFalse(hasMembershipInFlightClaim(fixture.owner, LIST_ID))
+        assertEquals(observedAfterNotLoadedFrame, fixture.observed.size)
+
+        // No Compose frame: mutation #2 deletes M1 Content, supersedes R1, and owns R2.
+        val secondRoot = startMutationRoot(fixture)
+        assertFalse(firstRoot === secondRoot)
+
+        // R1 finishes late and must not publish over R2.
+        firstRoot.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+
+        secondRoot.result.complete(
+            AccountReadResult.Success(snapshot(fixture.context.value, totalVersion = 3L)),
+        )
+        fixture.scope.runCurrent()
+
+        assertEquals(
+            "The coalesced window must not commit M1 Content or either Root intermediate.",
+            observedAfterNotLoadedFrame,
+            fixture.observed.size,
+        )
+        val afterSecondRoot = fixture.owner.state as AccountLibraryState.Content
+        assertFalse(afterSecondRoot.memberships.containsKey(LIST_ID))
+        assertEquals(null, afterSecondRoot.refreshFailure)
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+
+        assertTrue(
+            "The second genuine invalidation must have its own observable revision.",
+            fixture.owner.membershipInvalidationRevision(LIST_ID) > revisionBeforeSecondMutation,
+        )
+        assertEquals(
+            "R2 publication must leave a mounted current route able to start M2 exactly once.",
+            initialMembershipCalls + 2,
+            fixture.repository.membershipCalls.size,
+        )
+        val replacement = fixture.repository.membershipCalls.last()
+        replacement.result.complete(AccountReadResult.Success(membership("r6-t2-current")))
+        fixture.scope.runCurrent()
+        assertMembershipContent(fixture.owner, "r6-t2-current")
+    }
+
+    @Test
+    fun r6G02_completedMembershipThenMutationRootInvalidResponseSchedulesReplacement() {
+        val fixture = fixture()
+        mount(fixture)
+        runR6PostCompletionMutationCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Success(membership("r6-g02-first")),
+            rootResult = AccountReadResult.Failure(AccountReadFailure.InvalidResponse),
+            expectedRootFailure = AccountReadFailure.InvalidResponse,
+            replacementResult = AccountReadResult.Success(membership("r6-g02-current")),
+        )
+        assertMembershipContent(fixture.owner, "r6-g02-current")
+    }
+
+    @Test
+    fun r6G03_completedMembershipThenMutationCompatibleRootSuccessSchedulesReplacement() {
+        val fixture = fixture()
+        mount(fixture)
+        runR6PostCompletionMutationCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Success(membership("r6-g03-first")),
+            rootResult = AccountReadResult.Success(snapshot(fixture.context.value, totalVersion = 13L)),
+            expectedRootFailure = null,
+            replacementResult = AccountReadResult.Success(membership("r6-g03-current")),
+        )
+        assertMembershipContent(fixture.owner, "r6-g03-current")
+    }
+
+    @Test
+    fun r6G05_completedEmptyThenConfirmedMutationSchedulesFreshMembership() {
+        val fixture = fixture()
+        mount(fixture)
+        runR6PostCompletionMutationCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Success(emptyMembership()),
+            rootResult = AccountReadResult.Failure(AccountReadFailure.Transport),
+            expectedRootFailure = AccountReadFailure.Transport,
+            replacementResult = AccountReadResult.Success(membership("r6-g05-current")),
+        )
+        assertMembershipContent(fixture.owner, "r6-g05-current")
+    }
+
+    @Test
+    fun r6G06_completedErrorThenConfirmedMutationGetsOneFreshReadAndDoesNotLoopOnNewError() {
+        val fixture = fixture()
+        mount(fixture)
+        runR6PostCompletionMutationCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Failure(AccountReadFailure.Transport),
+            rootResult = AccountReadResult.Failure(AccountReadFailure.Transport),
+            expectedRootFailure = AccountReadFailure.Transport,
+            replacementResult = AccountReadResult.Failure(AccountReadFailure.Transport),
+            verifyReplacementErrorStops = true,
+        )
+        assertTrue(
+            (fixture.owner.state as AccountLibraryState.Content)
+                .memberships[LIST_ID] is AccountPlaylistMembershipState.Error,
+        )
+    }
+
+    @Test
+    fun r6G09_twoConfirmedMutationsWhileAlreadyNotLoadedEachAdvanceRevision() {
+        val fixture = fixture()
+        mount(fixture)
+        val initialMembershipCalls = fixture.repository.membershipCalls.size
+        val revisionBefore = fixture.owner.membershipInvalidationRevision(LIST_ID)
+
+        val firstRoot = startMutationRoot(fixture)
+        val revisionAfterFirst = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        assertEquals(
+            "A confirmed mutation must signal exactly once before the immediately-started Root transition.",
+            revisionBefore + 1L,
+            revisionAfterFirst,
+        )
+        assertFalse((fixture.owner.state as AccountLibraryState.Content).memberships.containsKey(LIST_ID))
+
+        // The same resource is still known but already NotLoaded. A second genuine mutation
+        // must remain observable instead of depending on a map entry that no longer exists.
+        val secondRoot = startMutationRoot(fixture)
+        val revisionAfterSecond = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        assertEquals(revisionAfterFirst + 1L, revisionAfterSecond)
+
+        firstRoot.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+        secondRoot.result.complete(
+            AccountReadResult.Success(snapshot(fixture.context.value, totalVersion = 14L)),
+        )
+        fixture.scope.runCurrent()
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(initialMembershipCalls + 1, fixture.repository.membershipCalls.size)
+        val current = fixture.repository.membershipCalls.last()
+        current.result.complete(AccountReadResult.Success(membership("r6-g09-current")))
+        fixture.scope.runCurrent()
+        advanceFrame()
+
+        val callsAfterRecovery = fixture.repository.membershipCalls.size
+        repeat(2) { advanceFrame() }
+        assertEquals(callsAfterRecovery, fixture.repository.membershipCalls.size)
+        assertMembershipContent(fixture.owner, "r6-g09-current")
+    }
+
+    @Test
     fun t1_transportFailure_coalescedLoadingStillSchedulesReplacementRead() {
         val fixture = fixture()
         mount(fixture)
@@ -464,6 +691,73 @@ class AccountMembershipCoalescedFrameR4Test {
         assertEquals(replacementContext.accountIdentity, content.snapshot.accountIdentity)
         assertEquals(replacementContext.sessionGeneration, content.snapshot.sessionGeneration)
         assertMembershipContent(fixture.owner, "new-account")
+    }
+
+    private fun runR6PostCompletionMutationCycle(
+        fixture: Fixture,
+        firstMembershipResult: AccountReadResult<AccountPlaylistTrackSnapshot>,
+        rootResult: AccountReadResult<AccountLibrarySnapshot>,
+        expectedRootFailure: AccountReadFailure?,
+        replacementResult: AccountReadResult<AccountPlaylistTrackSnapshot>,
+        verifyReplacementErrorStops: Boolean = false,
+    ) {
+        val initialMembershipCalls = fixture.repository.membershipCalls.size
+
+        // First transition establishes the committed NotLoaded scheduling identity and M1.
+        // Its Root completes before M1, so the mutation under test has no older Root owner.
+        val setupRoot = startMutationRoot(fixture)
+        setupRoot.result.complete(
+            AccountReadResult.Success(snapshot(fixture.context.value, totalVersion = 12L)),
+        )
+        fixture.scope.runCurrent()
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(initialMembershipCalls + 1, fixture.repository.membershipCalls.size)
+        val firstMembership = fixture.repository.membershipCalls.last()
+        val committedNotLoadedRevision = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        val observedAfterNotLoadedFrame = fixture.observed.size
+        assertEquals(AccountPlaylistMembershipPresentationState.NotLoaded, fixture.observed.last().first)
+
+        firstMembership.result.complete(firstMembershipResult)
+        fixture.scope.runCurrent()
+        assertFalse(hasMembershipInFlightClaim(fixture.owner, LIST_ID))
+        assertTrue((fixture.owner.state as AccountLibraryState.Content).memberships.containsKey(LIST_ID))
+        assertEquals(observedAfterNotLoadedFrame, fixture.observed.size)
+
+        val revisionBeforeMutation = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        val root = startMutationRoot(fixture)
+        assertEquals(
+            "Mutation and its immediate Root-start transition must not double-signal the same resource.",
+            revisionBeforeMutation + 1L,
+            fixture.owner.membershipInvalidationRevision(LIST_ID),
+        )
+        root.result.complete(rootResult)
+        fixture.scope.runCurrent()
+
+        assertEquals(observedAfterNotLoadedFrame, fixture.observed.size)
+        val afterRoot = fixture.owner.state as AccountLibraryState.Content
+        assertFalse(afterRoot.memberships.containsKey(LIST_ID))
+        assertEquals(expectedRootFailure, afterRoot.refreshFailure)
+        assertTrue(fixture.owner.membershipInvalidationRevision(LIST_ID) > committedNotLoadedRevision)
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(initialMembershipCalls + 2, fixture.repository.membershipCalls.size)
+        val replacement = fixture.repository.membershipCalls.last()
+        replacement.result.complete(replacementResult)
+        fixture.scope.runCurrent()
+        advanceFrame()
+
+        if (verifyReplacementErrorStops) {
+            assertTrue(
+                (fixture.owner.state as AccountLibraryState.Content)
+                    .memberships[LIST_ID] is AccountPlaylistMembershipState.Error,
+            )
+            val callsAtError = fixture.repository.membershipCalls.size
+            repeat(3) { advanceFrame() }
+            assertEquals(callsAtError, fixture.repository.membershipCalls.size)
+        }
     }
 
     private fun runCoalescedCycle(
