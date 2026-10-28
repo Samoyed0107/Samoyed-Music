@@ -15,6 +15,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentity
+import com.wenking.samoyedmusic.data.remote.kugou.KugouIdentityPresenceCategory
+import com.wenking.samoyedmusic.data.remote.kugou.KugouIdentityRelationCategory
 import com.wenking.samoyedmusic.data.remote.kugou.emitAudioIdentityDiagnostics
 import com.wenking.samoyedmusic.data.remote.kugou.toKugouQuality
 import com.wenking.samoyedmusic.data.remote.kugou.normalizedRenditionHash
@@ -422,6 +424,44 @@ internal class KugouLiteVipSourceResolver(
                     val parsedIdentity = identityParser.parseDetailed(hydrationResponse.body, lookup)
                     coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
                         emitAudioIdentityDiagnostics(attempt, parsedIdentity)
+                        if (BuildConfig.DEBUG) {
+                            val inspection = identityParser.inspectRelations(
+                                body = hydrationResponse.body,
+                                expectedStandardHash = baseHash,
+                                selectedPrivilegeAlbumAudioId = selectedEvidence.albumAudioId,
+                                requestedAlbumId = playback.albumId,
+                            )
+                            PlaybackVipRankDiagnostics.emit(
+                                PlaybackDiagnosticRecords.identityHydrationRelation(
+                                    attempt = attempt,
+                                    requestedQuality = privilegeProviderQualityCategory(requestedQuality.toKugouQuality()),
+                                    baseHashPresent = baseHash.closedPresence(HASH_32),
+                                    privilegeTopHashVsBase = closedRelation(
+                                        normalizedRenditionHash(privilege.top.hash),
+                                        baseHash,
+                                        HASH_32,
+                                    ),
+                                    selectedPrivilegeAlbumAudioIdPresent =
+                                        selectedEvidence.albumAudioId.closedPresence(POSITIVE_PROVIDER_ID),
+                                    privilegeTopAlbumAudioIdPresent =
+                                        privilege.top.albumAudioId.closedPresence(POSITIVE_PROVIDER_ID),
+                                    hydratedKmrAlbumAudioIdPresent = inspection.hydratedAlbumAudioIdPresent,
+                                    selectedPrivilegeAlbumAudioIdVsKmr =
+                                        inspection.selectedPrivilegeAlbumAudioIdVsHydrated,
+                                    privilegeTopAlbumAudioIdVsSelected = closedRelation(
+                                        privilege.top.albumAudioId,
+                                        selectedEvidence.albumAudioId,
+                                        POSITIVE_PROVIDER_ID,
+                                    ),
+                                    kmrStandardHashVsBase = inspection.standardHashVsBase,
+                                    requestedAlbumVsHydratedAlbum = inspection.requestedAlbumVsHydrated,
+                                    selectedRenditionHashPresent =
+                                        selectedEvidence.hash.closedPresence(HASH_32),
+                                    hydrationFailure =
+                                        (parsedIdentity as? KugouAudioIdentityParseResult.Failure)?.reason,
+                                ),
+                            )
+                        }
                     }
                     val hydrated = when (parsedIdentity) {
                         is KugouAudioIdentityParseResult.Success -> {
@@ -921,6 +961,26 @@ internal class KugouLiteVipSourceResolver(
         ): KugouLiteVipSourceResolver =
             KugouLiteVipSourceResolver(ProductionLiteVipAuthRuntime(runtime), elapsedMs)
     }
+}
+
+private val HASH_32 = Regex("[0-9a-fA-F]{32}")
+private val POSITIVE_PROVIDER_ID = Regex("[1-9][0-9]*")
+
+private fun String?.closedPresence(pattern: Regex): KugouIdentityPresenceCategory = when {
+    this == null -> KugouIdentityPresenceCategory.FALSE
+    pattern.matches(this) -> KugouIdentityPresenceCategory.TRUE
+    else -> KugouIdentityPresenceCategory.UNKNOWN
+}
+
+private fun closedRelation(
+    first: String?,
+    second: String?,
+    validPattern: Regex,
+): KugouIdentityRelationCategory = when {
+    first == null || second == null -> KugouIdentityRelationCategory.MISSING
+    !validPattern.matches(first) || !validPattern.matches(second) -> KugouIdentityRelationCategory.UNKNOWN
+    first.equals(second, ignoreCase = true) -> KugouIdentityRelationCategory.SAME
+    else -> KugouIdentityRelationCategory.DIFFERENT
 }
 
 private fun LiteChargedSourceEvidence.toFavoriteWriteMetadataOrNull(

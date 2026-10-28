@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou.download
 
+import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
@@ -9,6 +10,12 @@ import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.diagnostics.DownloadPadParseOutcome
+import com.wenking.samoyedmusic.diagnostics.DownloadMismatchRelation
+import com.wenking.samoyedmusic.diagnostics.DownloadMismatchSignatureMatch
+import com.wenking.samoyedmusic.diagnostics.DownloadMismatchSubtype
+import com.wenking.samoyedmusic.diagnostics.DownloadProviderLevelCategory
+import com.wenking.samoyedmusic.diagnostics.DownloadQualityMismatchDiagnostic
+import com.wenking.samoyedmusic.diagnostics.DownloadTopQualityCategory
 import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
@@ -432,6 +439,22 @@ internal class KugouLiteDownloadAuthority(
             .distinct()
             .size > 1
         if (row == null || conflicting) {
+            if (BuildConfig.DEBUG) {
+                diagnostic?.let {
+                    FourIssuePadDiagnostics.downloadQualityMismatch(
+                        queryId = it.queryId,
+                        tierIndex = it.tierIndex,
+                        quality = quality,
+                        diagnostic = downloadQualityMismatchDiagnostic(
+                            parsed = parsed,
+                            exactChildren = exactChildren,
+                            sameTierEvidence = sameTierEvidence,
+                            rowMissing = row == null,
+                            conflicting = conflicting,
+                        ),
+                    )
+                }
+            }
             return finish(
                 PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
                 DownloadPadParseOutcome.QUALITY_MISMATCH,
@@ -720,6 +743,71 @@ internal class KugouLiteDownloadAuthority(
             payType = payType,
         )
 
+    private fun downloadQualityMismatchDiagnostic(
+        parsed: com.wenking.samoyedmusic.data.remote.kugou.liteaudio.LitePrivilegeEvidence,
+        exactChildren: List<LitePrivilegeRenditionEvidence>,
+        sameTierEvidence: List<LitePrivilegeRenditionEvidence>,
+        rowMissing: Boolean,
+        conflicting: Boolean,
+    ): DownloadQualityMismatchDiagnostic = DownloadQualityMismatchDiagnostic(
+        subtype = if (rowMissing) {
+            DownloadMismatchSubtype.NO_EXACT_TIER
+        } else {
+            DownloadMismatchSubtype.SAME_TIER_SIGNATURE_CONFLICT
+        },
+        topQualityCategory = parsed.top.quality.toDownloadTopQualityCategory(),
+        topProviderLevelCategory = parsed.top.level.toDownloadProviderLevelCategory(),
+        exactChildCount = exactChildren.size,
+        sameTierRowCount = sameTierEvidence.size,
+        distinctProviderLevelCount = sameTierEvidence.mapNotNull { it.level }.distinct().size,
+        sameTierSignatureMatch = when {
+            sameTierEvidence.size < 2 -> DownloadMismatchSignatureMatch.NOT_COMPARABLE
+            conflicting -> DownloadMismatchSignatureMatch.FALSE
+            else -> DownloadMismatchSignatureMatch.TRUE
+        },
+        hashRelation = sameTierEvidence.closedRelation { it.hash?.trim()?.lowercase() },
+        albumAudioIdRelation = sameTierEvidence.closedRelation { it.albumAudioId },
+        contentGrantRelation = sameTierEvidence.closedRelation { it.grant },
+        rawPrivilegeTupleRelation = sameTierEvidence.closedRelation {
+            val status = it.status ?: return@closedRelation null
+            val privilege = it.privilege ?: return@closedRelation null
+            val failProcess = it.failProcess ?: return@closedRelation null
+            val payType = it.payType ?: return@closedRelation null
+            RawPrivilegeTuple(status, privilege, failProcess, payType)
+        },
+    )
+
+    private fun AudioQuality?.toDownloadTopQualityCategory(): DownloadTopQualityCategory = when (this) {
+        AudioQuality.Standard -> DownloadTopQualityCategory.STANDARD
+        AudioQuality.HighQuality -> DownloadTopQualityCategory.HQ
+        AudioQuality.SuperQuality -> DownloadTopQualityCategory.SQ
+        AudioQuality.HiRes -> DownloadTopQualityCategory.HIRES
+        AudioQuality.Unknown, null -> DownloadTopQualityCategory.MISSING
+    }
+
+    private fun Int?.toDownloadProviderLevelCategory(): DownloadProviderLevelCategory = when (this) {
+        1 -> DownloadProviderLevelCategory.STANDARD_LEVEL_1
+        2 -> DownloadProviderLevelCategory.STANDARD_LEVEL_2
+        4 -> DownloadProviderLevelCategory.HQ_LEVEL_4
+        5 -> DownloadProviderLevelCategory.SQ_LEVEL_5
+        6 -> DownloadProviderLevelCategory.HIRES_LEVEL_6
+        null -> DownloadProviderLevelCategory.MISSING
+        else -> DownloadProviderLevelCategory.OTHER
+    }
+
+    private inline fun <T> List<LitePrivilegeRenditionEvidence>.closedRelation(
+        value: (LitePrivilegeRenditionEvidence) -> T?,
+    ): DownloadMismatchRelation {
+        if (size < 2) return DownloadMismatchRelation.MISSING
+        val values = map(value)
+        if (values.any { it == null }) return DownloadMismatchRelation.MISSING
+        return if (values.distinct().size == 1) {
+            DownloadMismatchRelation.SAME
+        } else {
+            DownloadMismatchRelation.DIFFERENT
+        }
+    }
+
     private data class DownloadAdmissionSignature(
         val normalizedHash: String?,
         val albumAudioId: String?,
@@ -728,6 +816,13 @@ internal class KugouLiteDownloadAuthority(
         val privilege: Int?,
         val failProcess: Int?,
         val payType: Int?,
+    )
+
+    private data class RawPrivilegeTuple(
+        val status: Int,
+        val privilege: Int,
+        val failProcess: Int,
+        val payType: Int,
     )
 
     private fun RemoteDataError.toDownloadFailure(): DownloadSourceFailure = when (this) {

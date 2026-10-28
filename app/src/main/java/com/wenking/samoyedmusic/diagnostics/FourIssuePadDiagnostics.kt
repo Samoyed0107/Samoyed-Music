@@ -42,6 +42,34 @@ internal enum class DownloadPadParseOutcome {
     QUALITY_MISMATCH,
 }
 
+internal enum class DownloadMismatchSubtype { NO_EXACT_TIER, SAME_TIER_SIGNATURE_CONFLICT }
+internal enum class DownloadMismatchSignatureMatch { TRUE, FALSE, NOT_COMPARABLE }
+internal enum class DownloadMismatchRelation { SAME, DIFFERENT, MISSING }
+internal enum class DownloadTopQualityCategory { STANDARD, HQ, SQ, HIRES, MISSING }
+internal enum class DownloadProviderLevelCategory {
+    STANDARD_LEVEL_1,
+    STANDARD_LEVEL_2,
+    HQ_LEVEL_4,
+    SQ_LEVEL_5,
+    HIRES_LEVEL_6,
+    MISSING,
+    OTHER,
+}
+
+internal data class DownloadQualityMismatchDiagnostic(
+    val subtype: DownloadMismatchSubtype,
+    val topQualityCategory: DownloadTopQualityCategory,
+    val topProviderLevelCategory: DownloadProviderLevelCategory,
+    val exactChildCount: Int,
+    val sameTierRowCount: Int,
+    val distinctProviderLevelCount: Int,
+    val sameTierSignatureMatch: DownloadMismatchSignatureMatch,
+    val hashRelation: DownloadMismatchRelation,
+    val albumAudioIdRelation: DownloadMismatchRelation,
+    val contentGrantRelation: DownloadMismatchRelation,
+    val rawPrivilegeTupleRelation: DownloadMismatchRelation,
+)
+
 /**
  * Debug-only, closed-field diagnostics for the four-issue Pad capture.
  *
@@ -56,6 +84,11 @@ internal object FourIssuePadDiagnostics {
     private val occurrenceSequence = AtomicLong(0L)
     private val occurrenceTokens = ConcurrentHashMap<String, Long>()
     private val expectingNavRestore = AtomicBoolean(false)
+    @Volatile private var testObserver: ((String) -> Unit)? = null
+
+    internal fun setObserverForTesting(observer: ((String) -> Unit)?) {
+        testObserver = observer
+    }
 
     private data class QueueSnapshot(
         val playerInstance: Long,
@@ -218,6 +251,31 @@ internal object FourIssuePadDiagnostics {
             "access" to downloadAccessCategory(access),
             "failure_category" to remoteFailureCategory(failure),
             "currentness" to safeCurrentness(currentness),
+        )
+    }
+
+    fun downloadQualityMismatch(
+        queryId: Long,
+        tierIndex: Int,
+        quality: AudioQuality,
+        diagnostic: DownloadQualityMismatchDiagnostic,
+    ) {
+        emit(
+            "DOWNLOAD_QUALITY_MISMATCH",
+            "query_id" to queryId,
+            "tier_index" to tierIndex.coerceAtLeast(0),
+            "requested_quality" to qualityName(quality),
+            "mismatch_subtype" to diagnostic.subtype.name,
+            "top_quality_category" to diagnostic.topQualityCategory.name,
+            "top_provider_level_category" to diagnostic.topProviderLevelCategory.name,
+            "exact_child_count" to diagnostic.exactChildCount.coerceAtLeast(0),
+            "same_tier_row_count" to diagnostic.sameTierRowCount.coerceAtLeast(0),
+            "distinct_provider_level_count" to diagnostic.distinctProviderLevelCount.coerceAtLeast(0),
+            "same_tier_signature_match" to diagnostic.sameTierSignatureMatch.name,
+            "hash_relation" to diagnostic.hashRelation.name,
+            "album_audio_id_relation" to diagnostic.albumAudioIdRelation.name,
+            "content_grant_relation" to diagnostic.contentGrantRelation.name,
+            "raw_privilege_tuple_relation" to diagnostic.rawPrivilegeTupleRelation.name,
         )
     }
 
@@ -413,6 +471,7 @@ internal object FourIssuePadDiagnostics {
                 append(' ').append(key).append('=').append(value ?: "NONE")
             }
         }
+        runCatching { testObserver?.invoke(line) }
         runCatching { Log.d(TAG, line) }
     }
 

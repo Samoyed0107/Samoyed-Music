@@ -730,6 +730,50 @@ class KugouLiteVipSourceResolverTest {
         assertFalse(lines.joinToString(" ").contains("album_audio_id=", ignoreCase = true))
     }
 
+    @Test fun standardHashConflictStillRejectsAfterEmittingClosedAaiAndHashRelations() = runBlocking {
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilege(HI, true, null))
+                LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$OTHER","hash_high":"$HI"}}]}""",
+                )
+                else -> error("Charged source must not run after the unchanged Standard hash guard")
+            }
+        }
+        val lines = mutableListOf<String>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        try {
+            val result = withContext(PlaybackDiagnosticAttempt(8202L)) {
+                KugouLiteVipSourceResolver(session.runtime, { 1L })
+                    .resolve(LiteVipSourceRequest(canonicalRequest()))
+            }
+            assertEquals(
+                LiteVipSourceResult.Failure(LiteVipSourceFailure.IdentityHydrationFailed),
+                result,
+            )
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+        }
+
+        val relation = lines.single { it.startsWith("event=LITE_IDENTITY_HYDRATION_RELATION ") }
+        assertTrue(relation.contains("attempt_id=8202"))
+        assertTrue(relation.contains("playback_attempt_id=8202 requested_quality=HIRES"))
+        assertTrue(relation.contains("identity_route=CANONICAL_KMR_HYDRATION"))
+        assertTrue(relation.contains("base_hash_present=TRUE privilege_top_hash_vs_base=SAME"))
+        assertTrue(relation.contains("selected_privilege_aai_present=TRUE privilege_top_aai_present=TRUE"))
+        assertTrue(relation.contains("hydrated_kmr_aai_present=TRUE selected_privilege_aai_vs_kmr=SAME"))
+        assertTrue(relation.contains("privilege_top_aai_vs_selected=SAME"))
+        assertTrue(relation.contains("kmr_standard_hash_vs_base=DIFFERENT"))
+        assertTrue(relation.contains("requested_album_vs_hydrated_album=SAME"))
+        assertTrue(relation.contains("selected_rendition_hash_present=TRUE"))
+        assertTrue(relation.contains("hydration_final_reason=STANDARD_HASH_CONFLICT"))
+        assertFalse(relation.contains(STD, ignoreCase = true))
+        assertFalse(relation.contains(OTHER, ignoreCase = true))
+        assertFalse(relation.contains("album_audio_id=", ignoreCase = true))
+    }
+
     @Test fun canonicalLocatorBaseHashAndAlbumConflictsStayTerminalWithLowerTiersAvailable() = runBlocking {
         val conflicts = listOf(
             """{"status":1,"data":[{"entity_id":999,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$STD","hash_high":"$HI","hash_flac":"$SQ","hash_320":"$HQ"}}]}""",

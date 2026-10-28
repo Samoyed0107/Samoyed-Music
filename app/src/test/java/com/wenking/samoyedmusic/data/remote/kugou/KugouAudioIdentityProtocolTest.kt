@@ -261,6 +261,33 @@ class KugouAudioIdentityProtocolTest {
         assertTrue(parser.parse(body().replace(HASH, OTHER_HASH), lookup) is RemoteDataResult.Failure)
     }
 
+    @Test
+    fun readOnlyRelationInspectionClassifiesSameDifferentAndMissingWithoutAffectingParserAdmission() {
+        val same = parser.inspectRelations(body(), HASH, "222", "444")
+        assertEquals(KugouIdentityPresenceCategory.TRUE, same.hydratedAlbumAudioIdPresent)
+        assertEquals(KugouIdentityRelationCategory.SAME, same.selectedPrivilegeAlbumAudioIdVsHydrated)
+        assertEquals(KugouIdentityRelationCategory.SAME, same.standardHashVsBase)
+        assertEquals(KugouIdentityRelationCategory.SAME, same.requestedAlbumVsHydrated)
+
+        val conflictingBody = body().replace(HASH, OTHER_HASH)
+        val different = parser.inspectRelations(conflictingBody, HASH, "999", "999")
+        assertEquals(KugouIdentityPresenceCategory.TRUE, different.hydratedAlbumAudioIdPresent)
+        assertEquals(KugouIdentityRelationCategory.DIFFERENT, different.selectedPrivilegeAlbumAudioIdVsHydrated)
+        assertEquals(KugouIdentityRelationCategory.DIFFERENT, different.standardHashVsBase)
+        assertEquals(KugouIdentityRelationCategory.DIFFERENT, different.requestedAlbumVsHydrated)
+        assertEquals(
+            KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT,
+            (parser.parseDetailed(conflictingBody, lookup) as KugouAudioIdentityParseResult.Failure).reason,
+        )
+
+        val missingBody = """{"status":1,"error_code":0,"data":[{"base":{},"audio_info":{}}]}"""
+        val missing = parser.inspectRelations(missingBody, HASH, null, "444")
+        assertEquals(KugouIdentityPresenceCategory.FALSE, missing.hydratedAlbumAudioIdPresent)
+        assertEquals(KugouIdentityRelationCategory.MISSING, missing.selectedPrivilegeAlbumAudioIdVsHydrated)
+        assertEquals(KugouIdentityRelationCategory.MISSING, missing.standardHashVsBase)
+        assertEquals(KugouIdentityRelationCategory.MISSING, missing.requestedAlbumVsHydrated)
+    }
+
     private fun body() = """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"audio_id":333,"album_id":444},"audio_info":{"hash":"$HASH"}}]}"""
 
     companion object {

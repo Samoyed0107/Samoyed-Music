@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_PRIVILEGE_P
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_IDENTITY_PURPOSE
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
@@ -347,6 +348,57 @@ class KugouLiteDownloadD1CounterexampleTest {
         assertEquals(HQ, (admission as LiteDownloadAdmission.Accepted).descriptor.providerRenditionHash)
     }
 
+    @Test
+    fun d22_noExactTierEmitsOnlyClosedRedactedMismatchEvidence() = runBlocking {
+        val lines = mutableListOf<String>()
+        FourIssuePadDiagnostics.setObserverForTesting(lines::add)
+        try {
+            val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.NoExactRequestedTier)
+            val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+            assertTrue(result is DownloadCapabilityResult.Failure)
+        } finally {
+            FourIssuePadDiagnostics.setObserverForTesting(null)
+        }
+
+        val mismatch = lines.single { it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") }
+        assertTrue(mismatch.matches(Regex(".*query_id=[1-9][0-9]* tier_index=0 requested_quality=STANDARD.*")))
+        assertTrue(mismatch.contains("mismatch_subtype=NO_EXACT_TIER"))
+        assertTrue(mismatch.contains("top_quality_category=HQ"))
+        assertTrue(mismatch.contains("top_provider_level_category=HQ_LEVEL_4"))
+        assertTrue(mismatch.contains("exact_child_count=0 same_tier_row_count=0"))
+        assertTrue(mismatch.contains("same_tier_signature_match=NOT_COMPARABLE"))
+        assertTrue(mismatch.contains("hash_relation=MISSING"))
+        assertTrue(mismatch.contains("raw_privilege_tuple_relation=MISSING"))
+        assertFalse(mismatch.contains(STD, ignoreCase = true))
+        assertFalse(mismatch.contains(HQ, ignoreCase = true))
+    }
+
+    @Test
+    fun d23_sameTierSignatureConflictClassifiesIndependentRelationsWithoutChangingRejection() = runBlocking {
+        val lines = mutableListOf<String>()
+        FourIssuePadDiagnostics.setObserverForTesting(lines::add)
+        try {
+            val fixture = Fixture(access = Access.Vip, privilegeShape = PrivilegeShape.ConflictingHighQuality)
+            val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+            assertTrue(result is DownloadCapabilityResult.Failure)
+        } finally {
+            FourIssuePadDiagnostics.setObserverForTesting(null)
+        }
+
+        val mismatch = lines.single { it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") }
+        assertTrue(mismatch.contains("tier_index=1 requested_quality=HQ"))
+        assertTrue(mismatch.contains("mismatch_subtype=SAME_TIER_SIGNATURE_CONFLICT"))
+        assertTrue(mismatch.contains("exact_child_count=2 same_tier_row_count=2"))
+        assertTrue(mismatch.contains("distinct_provider_level_count=1"))
+        assertTrue(mismatch.contains("same_tier_signature_match=FALSE"))
+        assertTrue(mismatch.contains("hash_relation=DIFFERENT"))
+        assertTrue(mismatch.contains("album_audio_id_relation=SAME"))
+        assertTrue(mismatch.contains("content_grant_relation=MISSING"))
+        assertTrue(mismatch.contains("raw_privilege_tuple_relation=SAME"))
+        assertFalse(mismatch.contains(STD, ignoreCase = true))
+        assertFalse(mismatch.contains(OTHER, ignoreCase = true))
+    }
+
     private enum class Access { Free, Vip, Unknown }
     private enum class PrivilegeShape {
         ExactTop,
@@ -363,6 +415,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         TopChildAlbumConflict,
         TopChildIncompleteGrant,
         CaseEquivalentDuplicate,
+        NoExactRequestedTier,
     }
 
     private class Fixture(
@@ -605,6 +658,9 @@ class KugouLiteDownloadD1CounterexampleTest {
                             row(AudioQuality.HighQuality),
                         ),
                     )
+                PrivilegeShape.NoExactRequestedTier ->
+                    "{\"status\":1,\"error_code\":0,\"data\":[" +
+                        row(AudioQuality.HighQuality) + "]}"
             }
         }
 
