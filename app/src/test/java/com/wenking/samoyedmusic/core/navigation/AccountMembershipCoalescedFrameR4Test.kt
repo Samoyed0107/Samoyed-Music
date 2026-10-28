@@ -36,6 +36,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
+import java.util.concurrent.ConcurrentHashMap
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,6 +51,254 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class AccountMembershipCoalescedFrameR4Test {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun r5T1_membershipCompletesAndReleasesClaimBeforeRootTransportStillSchedulesReplacementRead() {
+        val fixture = fixture()
+        mount(fixture)
+        val observedStart = fixture.observed.size
+        val initialMembershipCalls = fixture.repository.membershipCalls.size
+        val revisionBefore = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        val root = startMutationRoot(fixture)
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(initialMembershipCalls + 1, fixture.repository.membershipCalls.size)
+        val firstMembership = fixture.repository.membershipCalls.last()
+        assertTrue(
+            (fixture.owner.state as AccountLibraryState.Content)
+                .memberships[LIST_ID] is AccountPlaylistMembershipState.Loading,
+        )
+
+        firstMembership.result.complete(AccountReadResult.Success(membership("r5-first")))
+        fixture.scope.runCurrent()
+        assertMembershipContent(fixture.owner, "r5-first")
+        assertFalse(hasMembershipInFlightClaim(fixture.owner, LIST_ID))
+
+        root.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+        val afterRoot = fixture.owner.state as AccountLibraryState.Content
+        assertFalse(afterRoot.memberships.containsKey(LIST_ID))
+        assertEquals(AccountReadFailure.Transport, afterRoot.refreshFailure)
+        assertTrue(fixture.owner.membershipInvalidationRevision(LIST_ID) > revisionBefore)
+
+        val committedBeforeNextFrame = fixture.observed.drop(observedStart).map { it.first }
+        assertFalse(
+            "The reverse-completion schedule must not commit Loading before Root publication.",
+            committedBeforeNextFrame.any { it == AccountPlaylistMembershipPresentationState.Loading },
+        )
+        assertFalse(
+            "The reverse-completion schedule must not commit the intermediate Membership Content before Root publication.",
+            committedBeforeNextFrame.any { it is AccountPlaylistMembershipPresentationState.Content },
+        )
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+
+        assertEquals(
+            "Root discarded a newer completed Membership, so the mounted route needs a replacement read.",
+            initialMembershipCalls + 2,
+            fixture.repository.membershipCalls.size,
+        )
+        assertTrue(
+            (fixture.owner.state as AccountLibraryState.Content)
+                .memberships[LIST_ID] is AccountPlaylistMembershipState.Loading,
+        )
+    }
+
+    @Test
+    fun r5T2_completedMembershipBeforeRootInvalidResponseStillSchedulesReplacementRead() {
+        val fixture = fixture()
+        mount(fixture)
+        runReverseCompletionCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Success(membership("r5-t2-first")),
+            rootResult = AccountReadResult.Failure(AccountReadFailure.InvalidResponse),
+            expectedRootFailure = AccountReadFailure.InvalidResponse,
+            replacementResult = AccountReadResult.Success(membership("r5-t2-current")),
+        )
+        assertMembershipContent(fixture.owner, "r5-t2-current")
+    }
+
+    @Test
+    fun r5T3_completedMembershipBeforeCompatibleRootSuccessStillSchedulesReplacementRead() {
+        val fixture = fixture()
+        mount(fixture)
+        runReverseCompletionCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Success(membership("r5-t3-first")),
+            rootResult = AccountReadResult.Success(snapshot(fixture.context.value, totalVersion = 2L)),
+            expectedRootFailure = null,
+            replacementResult = AccountReadResult.Success(membership("r5-t3-current")),
+        )
+        assertMembershipContent(fixture.owner, "r5-t3-current")
+    }
+
+    @Test
+    fun r5T4_completedEmptyBeforeRootPublicationStillRetainsReplacementLiveness() {
+        val fixture = fixture()
+        mount(fixture)
+        runReverseCompletionCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Success(emptyMembership()),
+            rootResult = AccountReadResult.Failure(AccountReadFailure.Transport),
+            expectedRootFailure = AccountReadFailure.Transport,
+            replacementResult = AccountReadResult.Success(membership("r5-t4-current")),
+        )
+        assertMembershipContent(fixture.owner, "r5-t4-current")
+    }
+
+    @Test
+    fun r5T5_completedNonTerminalErrorOverwrittenByRootGetsOneReplacementThenStopsOnError() {
+        val fixture = fixture()
+        mount(fixture)
+        val callsBefore = fixture.repository.membershipCalls.size
+        val root = startMutationRoot(fixture)
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(callsBefore + 1, fixture.repository.membershipCalls.size)
+        val firstMembership = fixture.repository.membershipCalls.last()
+
+        firstMembership.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+        assertFalse(hasMembershipInFlightClaim(fixture.owner, LIST_ID))
+        assertTrue(
+            (fixture.owner.state as AccountLibraryState.Content)
+                .memberships[LIST_ID] is AccountPlaylistMembershipState.Error,
+        )
+
+        val revisionBeforeRoot = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        root.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+        assertFalse((fixture.owner.state as AccountLibraryState.Content).memberships.containsKey(LIST_ID))
+        assertTrue(fixture.owner.membershipInvalidationRevision(LIST_ID) > revisionBeforeRoot)
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(callsBefore + 2, fixture.repository.membershipCalls.size)
+        val replacement = fixture.repository.membershipCalls.last()
+        replacement.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+        advanceFrame()
+
+        val callsAtError = fixture.repository.membershipCalls.size
+        repeat(3) { advanceFrame() }
+        assertEquals(callsAtError, fixture.repository.membershipCalls.size)
+        assertTrue(
+            (fixture.owner.state as AccountLibraryState.Content)
+                .memberships[LIST_ID] is AccountPlaylistMembershipState.Error,
+        )
+    }
+
+    @Test
+    fun r5T7_twoReverseCompletionInvalidationsEachScheduleTheirOwnReplacement() {
+        val fixture = fixture()
+        mount(fixture)
+        runReverseCompletionCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Success(membership("r5-t7-first-a")),
+            rootResult = AccountReadResult.Failure(AccountReadFailure.Transport),
+            expectedRootFailure = AccountReadFailure.Transport,
+            replacementResult = AccountReadResult.Success(membership("r5-t7-current-a")),
+        )
+        val callsAfterFirst = fixture.repository.membershipCalls.size
+        val revisionAfterFirst = fixture.owner.membershipInvalidationRevision(LIST_ID)
+
+        runReverseCompletionCycle(
+            fixture = fixture,
+            firstMembershipResult = AccountReadResult.Success(membership("r5-t7-first-b")),
+            rootResult = AccountReadResult.Success(snapshot(fixture.context.value, totalVersion = 7L)),
+            expectedRootFailure = null,
+            replacementResult = AccountReadResult.Success(membership("r5-t7-current-b")),
+        )
+
+        assertEquals(callsAfterFirst + 2, fixture.repository.membershipCalls.size)
+        assertTrue(fixture.owner.membershipInvalidationRevision(LIST_ID) > revisionAfterFirst)
+        assertMembershipContent(fixture.owner, "r5-t7-current-b")
+    }
+
+    @Test
+    fun r5T8_completedOldMembershipBeforeAuthoritySwitchCannotAuthorizeReplacementAccount() {
+        val fixture = fixture()
+        mount(fixture)
+        val oldRoot = startMutationRoot(fixture)
+        advanceFrame()
+        fixture.scope.runCurrent()
+        val oldMembership = fixture.repository.membershipCalls.last()
+        oldMembership.result.complete(AccountReadResult.Success(membership("r5-old-authority")))
+        fixture.scope.runCurrent()
+        assertFalse(hasMembershipInFlightClaim(fixture.owner, LIST_ID))
+        assertMembershipContent(fixture.owner, "r5-old-authority")
+
+        val replacementContext = context(
+            user = "r5-user-b",
+            generation = 101L,
+            namespace = KugouSessionNamespace.LITE,
+        )
+        fixture.context.value = replacementContext
+        compose.runOnIdle {
+            fixture.owner.refreshAuthBinding()
+            fixture.owner.refresh()
+        }
+        fixture.scope.runCurrent()
+        val newRoot = fixture.repository.rootCalls.last()
+        assertEquals(replacementContext, newRoot.context)
+
+        oldRoot.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+        newRoot.result.complete(AccountReadResult.Success(snapshot(replacementContext, totalVersion = 11L)))
+        fixture.scope.runCurrent()
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        val newMembership = fixture.repository.membershipCalls.last()
+        assertEquals(replacementContext, newMembership.context)
+        assertFalse(newMembership === oldMembership)
+        newMembership.result.complete(AccountReadResult.Success(membership("r5-new-authority")))
+        fixture.scope.runCurrent()
+
+        val content = fixture.owner.state as AccountLibraryState.Content
+        assertEquals(replacementContext.accountIdentity, content.snapshot.accountIdentity)
+        assertEquals(replacementContext.sessionGeneration, content.snapshot.sessionGeneration)
+        assertMembershipContent(fixture.owner, "r5-new-authority")
+    }
+
+    @Test
+    fun r5T9_unrelatedListDiscardRevisionDoesNotScheduleMountedList() {
+        val fixture = fixture(listOf(LIST_ID, OTHER_LIST_ID))
+        fixture.owner.loadMembership(OTHER_LIST_ID)
+        fixture.scope.runCurrent()
+        fixture.repository.membershipCalls.last().result.complete(
+            AccountReadResult.Success(membership("other-seed", OTHER_LIST_ID)),
+        )
+        fixture.scope.runCurrent()
+        mount(fixture)
+
+        val gCallsBefore = fixture.repository.membershipCalls.count { it.providerListId == LIST_ID }
+        val gRevisionBefore = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        val hRevisionBefore = fixture.owner.membershipInvalidationRevision(OTHER_LIST_ID)
+        val root = startMutationRoot(fixture, OTHER_LIST_ID)
+
+        fixture.owner.loadMembership(OTHER_LIST_ID)
+        fixture.scope.runCurrent()
+        val hReload = fixture.repository.membershipCalls.last()
+        hReload.result.complete(AccountReadResult.Success(membership("other-newer", OTHER_LIST_ID)))
+        fixture.scope.runCurrent()
+        assertFalse(hasMembershipInFlightClaim(fixture.owner, OTHER_LIST_ID))
+
+        root.result.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        fixture.scope.runCurrent()
+        assertTrue(fixture.owner.membershipInvalidationRevision(OTHER_LIST_ID) > hRevisionBefore)
+        assertEquals(gRevisionBefore, fixture.owner.membershipInvalidationRevision(LIST_ID))
+
+        repeat(2) { advanceFrame() }
+        fixture.scope.runCurrent()
+        assertEquals(
+            gCallsBefore,
+            fixture.repository.membershipCalls.count { it.providerListId == LIST_ID },
+        )
+    }
 
     @Test
     fun t1_transportFailure_coalescedLoadingStillSchedulesReplacementRead() {
@@ -260,6 +509,7 @@ class AccountMembershipCoalescedFrameR4Test {
 
         staleMembership.result.complete(AccountReadResult.Success(membership("stale-result")))
         fixture.scope.runCurrent()
+        assertTrue(hasMembershipInFlightClaim(fixture.owner, LIST_ID))
         assertTrue(
             (fixture.owner.state as AccountLibraryState.Content)
                 .memberships[LIST_ID] is AccountPlaylistMembershipState.Loading,
@@ -281,7 +531,59 @@ class AccountMembershipCoalescedFrameR4Test {
         })
     }
 
-    private fun startMutationRoot(fixture: Fixture): ControlledRepository.RootCall {
+    private fun runReverseCompletionCycle(
+        fixture: Fixture,
+        firstMembershipResult: AccountReadResult<AccountPlaylistTrackSnapshot>,
+        rootResult: AccountReadResult<AccountLibrarySnapshot>,
+        expectedRootFailure: AccountReadFailure?,
+        replacementResult: AccountReadResult<AccountPlaylistTrackSnapshot>,
+    ) {
+        val observedStart = fixture.observed.size
+        val initialMembershipCalls = fixture.repository.membershipCalls.size
+        val revisionBefore = fixture.owner.membershipInvalidationRevision(LIST_ID)
+        val root = startMutationRoot(fixture)
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(initialMembershipCalls + 1, fixture.repository.membershipCalls.size)
+        val firstMembership = fixture.repository.membershipCalls.last()
+        val observedAfterNotLoadedFrame = fixture.observed.size
+
+        firstMembership.result.complete(firstMembershipResult)
+        fixture.scope.runCurrent()
+        assertFalse(hasMembershipInFlightClaim(fixture.owner, LIST_ID))
+        root.result.complete(rootResult)
+        fixture.scope.runCurrent()
+
+        assertEquals(
+            "No Compose frame may commit the intermediate Membership completion before Root publication.",
+            observedAfterNotLoadedFrame,
+            fixture.observed.size,
+        )
+        val afterRoot = fixture.owner.state as AccountLibraryState.Content
+        assertFalse(afterRoot.memberships.containsKey(LIST_ID))
+        assertEquals(expectedRootFailure, afterRoot.refreshFailure)
+        assertTrue(fixture.owner.membershipInvalidationRevision(LIST_ID) > revisionBefore)
+        assertTrue(fixture.observed.drop(observedStart).none {
+            it.first == AccountPlaylistMembershipPresentationState.Loading ||
+                it.first is AccountPlaylistMembershipPresentationState.Content ||
+                it.first == AccountPlaylistMembershipPresentationState.Empty ||
+                it.first is AccountPlaylistMembershipPresentationState.Error
+        })
+
+        advanceFrame()
+        fixture.scope.runCurrent()
+        assertEquals(initialMembershipCalls + 2, fixture.repository.membershipCalls.size)
+        val replacement = fixture.repository.membershipCalls.last()
+        replacement.result.complete(replacementResult)
+        fixture.scope.runCurrent()
+        advanceFrame()
+    }
+
+    private fun startMutationRoot(
+        fixture: Fixture,
+        providerListId: String = LIST_ID,
+    ): ControlledRepository.RootCall {
         val before = fixture.repository.rootCalls.size
         compose.runOnIdle {
             fixture.owner.refreshAfterMutation(
@@ -289,8 +591,8 @@ class AccountMembershipCoalescedFrameR4Test {
                     AccountWriteMultiTargetResult(
                         listOf(
                             AccountWriteTargetResult(
-                                providerListId = LIST_ID,
-                                outcome = AccountWriteOutcome.Succeeded(LIST_ID),
+                                providerListId = providerListId,
+                                outcome = AccountWriteOutcome.Succeeded(providerListId),
                             ),
                         ),
                     ),
@@ -302,7 +604,7 @@ class AccountMembershipCoalescedFrameR4Test {
         return fixture.repository.rootCalls.last()
     }
 
-    private fun fixture(): Fixture {
+    private fun fixture(listIds: List<String> = listOf(LIST_ID)): Fixture {
         val scope = TestScope(StandardTestDispatcher())
         val initialContext = context("user-a", 90L)
         val holder = ContextHolder(initialContext)
@@ -316,7 +618,7 @@ class AccountMembershipCoalescedFrameR4Test {
         owner.refresh()
         scope.runCurrent()
         repository.rootCalls.single().result.complete(
-            AccountReadResult.Success(snapshot(initialContext, totalVersion = 1L)),
+            AccountReadResult.Success(snapshotForIds(initialContext, totalVersion = 1L, listIds = listIds)),
         )
         scope.runCurrent()
 
@@ -365,16 +667,31 @@ class AccountMembershipCoalescedFrameR4Test {
         assertEquals(expectedSongId, membershipState.snapshot.items.single().canonicalSong.nativeId)
     }
 
+    @Suppress("UNCHECKED_CAST")
+    private fun hasMembershipInFlightClaim(owner: AccountLibraryStateOwner, providerListId: String): Boolean {
+        val field = AccountLibraryStateOwner::class.java
+            .getDeclaredField("membershipInFlightSnapshotGenerations")
+            .apply { isAccessible = true }
+        val claims = field.get(owner) as ConcurrentHashMap<String, Long>
+        return claims.containsKey(providerListId)
+    }
+
     private fun snapshot(
         context: AuthenticatedRequestContext,
         totalVersion: Long,
+    ) = snapshotForIds(context, totalVersion, listOf(LIST_ID))
+
+    private fun snapshotForIds(
+        context: AuthenticatedRequestContext,
+        totalVersion: Long,
+        listIds: List<String>,
     ) = AccountLibrarySnapshot(
         accountIdentity = context.accountIdentity,
         sessionGeneration = context.sessionGeneration,
         totalVersion = totalVersion,
-        playlists = listOf(
+        playlists = listIds.map { providerListId ->
             AccountPlaylistMembership(
-                providerListId = LIST_ID,
+                providerListId = providerListId,
                 canonicalPlaylist = null,
                 relationship = AccountPlaylistRelationship.Owned,
                 providerType = 0,
@@ -392,13 +709,16 @@ class AccountMembershipCoalescedFrameR4Test {
                 systemKind = AccountPlaylistSystemKind.Regular,
                 providerDefaultFlag = null,
                 tags = emptyList(),
-            ),
-        ),
+            )
+        },
         favorites = null,
     )
 
-    private fun membership(songId: String) = AccountPlaylistTrackSnapshot(
-        providerListId = LIST_ID,
+    private fun membership(
+        songId: String,
+        providerListId: String = LIST_ID,
+    ) = AccountPlaylistTrackSnapshot(
+        providerListId = providerListId,
         providerTotalCount = 1,
         rawRowCount = 1,
         unresolvedRowCount = 0,
@@ -415,6 +735,14 @@ class AccountMembershipCoalescedFrameR4Test {
                 providerPosition = 0,
             ),
         ),
+    )
+
+    private fun emptyMembership() = AccountPlaylistTrackSnapshot(
+        providerListId = LIST_ID,
+        providerTotalCount = 0,
+        rawRowCount = 0,
+        unresolvedRowCount = 0,
+        items = emptyList(),
     )
 
     private fun context(
@@ -475,5 +803,6 @@ class AccountMembershipCoalescedFrameR4Test {
 
     private companion object {
         const val LIST_ID = "list-1"
+        const val OTHER_LIST_ID = "list-2"
     }
 }

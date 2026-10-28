@@ -139,13 +139,14 @@ class AccountLibraryStateOwner(
                     it != AccountPlaylistMembershipState.Loading
                 })
             }
+        val loadingState = previousContent?.copy(isRefreshing = true, refreshFailure = null)
+            ?: AccountLibraryState.Loading
         val requestGeneration = libraryRequestGeneration.incrementAndGet()
-        advanceSnapshotGenerationAndSignalInvalidatedMemberships()
+        advanceSnapshotGenerationAndSignalInvalidatedMemberships(loadingState, authority)
         boundAuthority = authority
         val request = LibraryRequest(authority, requestGeneration)
         inFlightRequest = request
-        state = previousContent?.copy(isRefreshing = true, refreshFailure = null)
-            ?: AccountLibraryState.Loading
+        state = loadingState
         (requestScope ?: viewModelScope).launch {
             try {
                 val result = repository.readPlaylists(context)
@@ -162,8 +163,7 @@ class AccountLibraryStateOwner(
                     state = AccountLibraryState.Error(AccountReadFailure.StaleSession)
                     return@launch
                 }
-                advanceSnapshotGenerationAndSignalInvalidatedMemberships()
-                state = when (result) {
+                val publicationState = when (result) {
                     is AccountReadResult.Failure -> previousContent?.copy(
                         isRefreshing = false,
                         refreshFailure = result.failure,
@@ -196,6 +196,8 @@ class AccountLibraryStateOwner(
                         }
                     }
                 }
+                advanceSnapshotGenerationAndSignalInvalidatedMemberships(publicationState, authority)
+                state = publicationState
             } finally {
                 if (inFlightRequest == request) inFlightRequest = null
             }
@@ -290,16 +292,49 @@ class AccountLibraryStateOwner(
         }
     }
 
-    private fun advanceSnapshotGenerationAndSignalInvalidatedMemberships(): Long {
+    private fun advanceSnapshotGenerationAndSignalInvalidatedMemberships(
+        publicationState: AccountLibraryState? = null,
+        authority: PrivateDataAuthority? = boundAuthority,
+    ): Long {
         val nextGeneration = committedSnapshotGeneration.incrementAndGet()
+        val invalidatedProviderListIds = linkedSetOf<String>()
         membershipInFlightSnapshotGenerations.forEach { (providerListId, requestSnapshotGeneration) ->
             if (requestSnapshotGeneration != nextGeneration) {
-                membershipInvalidationRevisions[providerListId] =
-                    (membershipInvalidationRevisions[providerListId] ?: 0L) + 1L
+                invalidatedProviderListIds += providerListId
             }
+        }
+        val liveContent = state as? AccountLibraryState.Content
+        val publishedContent = publicationState as? AccountLibraryState.Content
+        if (
+            authority != null &&
+            currentContext()?.privateDataAuthority() == authority &&
+            boundAuthority == authority &&
+            liveContent != null &&
+            publishedContent != null &&
+            matchesSnapshotAuthority(liveContent.snapshot, publishedContent.snapshot)
+        ) {
+            liveContent.memberships.keys.forEach { providerListId ->
+                if (
+                    publishedContent.snapshot.containsProviderListId(providerListId) &&
+                    !publishedContent.memberships.containsKey(providerListId)
+                ) {
+                    invalidatedProviderListIds += providerListId
+                }
+            }
+        }
+        invalidatedProviderListIds.forEach { providerListId ->
+            membershipInvalidationRevisions[providerListId] =
+                (membershipInvalidationRevisions[providerListId] ?: 0L) + 1L
         }
         return nextGeneration
     }
+
+    private fun matchesSnapshotAuthority(
+        left: AccountLibrarySnapshot,
+        right: AccountLibrarySnapshot,
+    ): Boolean =
+        left.accountIdentity == right.accountIdentity &&
+            left.sessionGeneration == right.sessionGeneration
 
     private fun isCurrent(captured: AuthenticatedRequestContext): Boolean {
         val current = currentContext() ?: return false
