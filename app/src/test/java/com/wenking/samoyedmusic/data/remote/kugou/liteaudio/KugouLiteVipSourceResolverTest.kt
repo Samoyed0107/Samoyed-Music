@@ -730,6 +730,67 @@ class KugouLiteVipSourceResolverTest {
         assertFalse(lines.joinToString(" ").contains("album_audio_id=", ignoreCase = true))
     }
 
+    @Test fun canonicalHqRebindReauthorizesFreshBaseAndPreservesExactHq() = runBlocking {
+        var privilegeCalls = 0
+        var identityCalls = 0
+        var chargedCalls = 0
+        fun privilegeBody(base: String) =
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$base","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"320","level":4,"hash":"$HQ","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222}]}]}"""
+        val session = SessionFixture { wire ->
+            when (wire.purpose) {
+                LITE_VIP_PRIVILEGE_PURPOSE -> {
+                    privilegeCalls++
+                    AuthenticatedResponse(200, privilegeBody(if (privilegeCalls == 1) STD else OTHER))
+                }
+                LITE_VIP_IDENTITY_PURPOSE -> {
+                    identityCalls++
+                    AuthenticatedResponse(200,
+                        """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$OTHER","hash_320":"$HQ"}}]}""")
+                }
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    chargedCalls++
+                    assertEquals(HQ, wire.query["hash"])
+                    AuthenticatedResponse(200,
+                        """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/hq.mp3"],"hash":"$HQ","std_hash":"$OTHER","extName":"mp3"}""")
+                }
+                else -> error("Unexpected operation")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(
+                canonicalRequest().copy(requestedQuality = AudioQuality.HighQuality),
+                LiteVipQualityIntent.EXACT_MANUAL,
+            ))
+        assertTrue("$result", result is LiteVipSourceResult.Success)
+        assertEquals(3, privilegeCalls)
+        assertEquals(2, identityCalls)
+        assertEquals(1, chargedCalls)
+        val success = result as LiteVipSourceResult.Success
+        assertEquals(HQ, success.source.effectiveRenditionHash)
+        assertEquals(AudioQuality.HighQuality, success.source.resolvedQuality)
+    }
+
+    @Test fun canonicalHqRebindRejectsWhenFreshPrivilegeDoesNotBindCanonicalBase() = runBlocking {
+        var chargedCalls = 0
+        fun stalePrivilege() =
+            """{"status":1,"error_code":0,"data":[{"quality":"128","level":2,"hash":"$STD","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222,"relate_goods":[{"quality":"320","level":4,"hash":"$HQ","status":1,"privilege":0,"fail_process":0,"pay_type":0,"album_audio_id":222}]}]}"""
+        val session = SessionFixture { wire ->
+            when (wire.purpose) {
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, stalePrivilege())
+                LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200,
+                    """{"status":1,"data":[{"entity_id":9001,"base":{"album_audio_id":222,"album_id":444},"audio_info":{"hash":"$OTHER","hash_320":"$HQ"}}]}""")
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    chargedCalls++
+                    error("Conflicting fresh canonical base must fail before charged source")
+                }
+                else -> error("Unexpected operation")
+            }
+        }
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(canonicalRequest().copy(requestedQuality = AudioQuality.HighQuality)))
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.IdentityHydrationFailed), result)
+        assertEquals(0, chargedCalls)
+    }
     @Test fun standardHashConflictStillRejectsAfterEmittingClosedAaiAndHashRelations() = runBlocking {
         val session = SessionFixture { request ->
             when (request.purpose) {

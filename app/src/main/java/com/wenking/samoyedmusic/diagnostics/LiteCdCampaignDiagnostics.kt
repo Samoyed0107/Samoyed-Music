@@ -120,6 +120,45 @@ internal object LiteCdCampaignDiagnostics {
             "next" to if (eligible) "SHORT_OR_VIP" else "FREE_TERMINAL")
     }
 
+    fun canonicalRebind(result: String) {
+        val safeResult = result.takeIf {
+            it in setOf("CANDIDATE", "REQUERY_PROVEN", "REQUERY_REJECTED")
+        } ?: "REQUERY_REJECTED"
+        emit("HQ_CANONICAL_REBIND", "result" to safeResult)
+    }
+
+    /** Emit only closed permission stages, never account or provider identity. */
+    fun downloadProof(stage: String, result: String) {
+        val safeStage = stage.takeIf {
+            it in setOf("CONTEXT", "PRIVILEGE", "ENTITLEMENT_HTTP", "ENTITLEMENT_PARSE",
+                "ENTITLEMENT_PERMIT", "CONTENT_GRANT")
+        } ?: "UNKNOWN"
+        val safeResult = result.takeIf {
+            it in setOf("AVAILABLE", "UNAVAILABLE", "SUCCESS", "FAILURE", "FREE",
+                "VIP_REQUIRED", "AUTH_REQUIRED", "UNRESOLVED", "OTHER", "PERMITTED",
+                "DENIED", "STALE", "NETWORK", "INVALID", "MISSING")
+        } ?: "OTHER"
+        emit("DOWNLOAD_RIGHTS_PROOF", "stage" to safeStage, "result" to safeResult)
+    }
+
+    /** A bounded Provider status bucket, not a license to route into VIP source resolution. */
+    fun freeUnavailableStatus(status: Int, errorCodes: List<Int>) {
+        val code = when (status) {
+            0 -> "STATUS_0"
+            3 -> "STATUS_3"
+            4 -> "STATUS_4"
+            else -> "STATUS_OTHER"
+        }
+        val error = when {
+            errorCodes.isEmpty() -> "NONE"
+            errorCodes.all { it == 0 } -> "ZERO"
+            errorCodes.any { it == 20018 } -> "CODE_20018"
+            errorCodes.any { it == 20028 } -> "CODE_20028"
+            else -> "NONZERO_OTHER"
+        }
+        emit("FREE_UNAVAILABLE_STATUS", "status" to code, "error" to error)
+    }
+
     fun playbackSelection(origin: String, entry: PlaybackQueueEntry) {
         if (!BuildConfig.DEBUG || origin !in setOf("FAVORITES", "SEARCH")) return
         val song = entry.song ?: return

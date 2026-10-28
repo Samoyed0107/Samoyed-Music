@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
+import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -309,6 +310,7 @@ internal object KugouLiteAudioSourceAdmission {
             }
         }
         if (status != 1) {
+            LiteCdCampaignDiagnostics.freeUnavailableStatus(status, errorCodes)
             return finish(KugouLiteAudioSourceOutcome.Unavailable, KugouLiteFreeAdmissionClass.FINAL_STATUS_UNAVAILABLE)
         }
         if (errorCodes.any { it != 0 }) {

@@ -45,6 +45,24 @@ class LiteCdCampaignDiagnosticsTest {
         } finally { LiteCdCampaignDiagnostics.clearForTesting() }
     }
 
+    @Test fun closedDownloadAndFreeDetailsNeverExposeUnboundedProviderData() {
+        val lines = mutableListOf<String>()
+        LiteCdCampaignDiagnostics.clearForTesting()
+        LiteCdCampaignDiagnostics.setObserverForTesting { lines += it }
+        try {
+            LiteCdCampaignDiagnostics.downloadProof("ENTITLEMENT_PERMIT", "DENIED")
+            LiteCdCampaignDiagnostics.downloadProof("unexpected ${sensitive}", "unknown ${alternate}")
+            LiteCdCampaignDiagnostics.freeUnavailableStatus(3, listOf(0))
+            LiteCdCampaignDiagnostics.freeUnavailableStatus(500000, listOf(20018))
+            assertTrue(lines.any { it.contains("stage=ENTITLEMENT_PERMIT result=DENIED") })
+            assertTrue(lines.any { it.contains("stage=UNKNOWN result=OTHER") })
+            assertTrue(lines.any { it.contains("event=FREE_UNAVAILABLE_STATUS status=STATUS_3 error=ZERO") })
+            assertTrue(lines.any { it.contains("status=STATUS_OTHER error=CODE_20018") })
+            assertFalse(lines.joinToString().contains(sensitive))
+            assertFalse(lines.joinToString().contains(alternate))
+        } finally { LiteCdCampaignDiagnostics.clearForTesting() }
+    }
+
     @Test fun freeFailureClassificationDoesNotPromoteUnavailableToShortPath() {
         val lines = mutableListOf<String>()
         LiteCdCampaignDiagnostics.clearForTesting()

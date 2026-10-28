@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityInvalidReason
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentity
 import com.wenking.samoyedmusic.data.remote.kugou.KugouIdentityPresenceCategory
@@ -39,6 +40,7 @@ import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticRecords
 import com.wenking.samoyedmusic.diagnostics.PlaybackPrivilegeBackend
@@ -156,7 +158,10 @@ internal class KugouLiteVipSourceResolver(
         throw unexpected
     }
 
-    private suspend fun resolveInternal(request: LiteVipSourceRequest): LiteVipSourceResult {
+    private suspend fun resolveInternal(
+        request: LiteVipSourceRequest,
+        permitCanonicalRebind: Boolean = true,
+    ): LiteVipSourceResult {
         val diagnosticAttempt = coroutineContext[PlaybackDiagnosticAttempt]
         fun trace(
             stage: LiteAudioPlaybackDiagnostics.Stage,
@@ -482,6 +487,70 @@ internal class KugouLiteVipSourceResolver(
                             parsedIdentity.value
                         }
                         is KugouAudioIdentityParseResult.Failure -> {
+                            // An account Favorites item can carry a stale Standard/base hash.
+                            // Never treat a KMR hash conflict as an authorization. For the
+                            // exact HQ rendition, independently prove current KMR identity,
+                            // repeat the privilege request against the new canonical base,
+                            // then rerun every normal admission fence once (no recursion).
+                            if (permitCanonicalRebind &&
+                                requestedQuality == AudioQuality.HighQuality &&
+                                primarySelection.rendition.quality == AudioQuality.HighQuality &&
+                                parsedIdentity.reason == KugouAudioIdentityInvalidReason.STANDARD_HASH_CONFLICT
+                            ) {
+                                LiteCdCampaignDiagnostics.canonicalRebind("CANDIDATE")
+                                val selectedHash = primarySelection.rendition.hash
+                                val independent = identityParser.parseDetailed(
+                                    hydrationResponse.body,
+                                    lookup.copy(
+                                        expectedStandardHash = null,
+                                        expectedQualityHashes = mapOf(AudioQuality.HighQuality to selectedHash),
+                                        strictQualityHashes = true,
+                                        requiredQuality = AudioQuality.HighQuality,
+                                    ),
+                                ) as? KugouAudioIdentityParseResult.Success
+                                val verified = independent?.value
+                                val freshBase = verified?.observedQualityHashes?.get(AudioQuality.Standard)
+                                    ?.takeIf { it.matches(Regex("[a-f0-9]{32}")) }
+                                    ?.takeIf { it != baseHash }
+                                val exactHq = verified?.observedQualityHashes?.get(AudioQuality.HighQuality)
+                                    ?.equals(selectedHash, ignoreCase = true) == true
+                                val exactAai = selectedEvidence.albumAudioId != null &&
+                                    selectedEvidence.albumAudioId == verified?.albumAudioId &&
+                                    privilege.top.albumAudioId == verified?.albumAudioId
+                                val exactAlbum = playback.albumId != null &&
+                                    playback.albumId == verified?.albumId
+                                if (freshBase != null && exactHq && exactAai && exactAlbum &&
+                                    authRuntime.isCurrent(context)
+                                ) {
+                                    val freshResponse = executeCurrent(
+                                        context, liteVipPrivilegeRequest(freshBase, playback.albumId, 0),
+                                    )
+                                    val freshPrivilege = freshResponse
+                                        ?.takeIf { responseFailure(it) == null && authRuntime.isCurrent(context) }
+                                        ?.let {
+                                            (privilegeParser.parse(it.body) as? LiteVipPrivilegeParseResult.Success)?.evidence
+                                        }
+                                    val refreshedHq = freshPrivilege?.selectLiteVipRenditionEvidence(
+                                        AudioQuality.HighQuality, LiteVipQualityIntent.EXACT_MANUAL,
+                                    ) { it.access == PlaybackAccess.Free || it.access == PlaybackAccess.VipRequired }
+                                    if (freshPrivilege != null &&
+                                        normalizedRenditionHash(freshPrivilege.top.hash) == freshBase &&
+                                        refreshedHq != null &&
+                                        refreshedHq.rendition.hash == selectedHash &&
+                                        refreshedHq.evidence.albumAudioId == verified?.albumAudioId &&
+                                        freshPrivilege.top.albumAudioId == verified?.albumAudioId &&
+                                        refreshedHq.evidence.grant != LiteVipContentGrantEvidence.Incomplete &&
+                                        authRuntime.isCurrent(context)
+                                    ) {
+                                        LiteCdCampaignDiagnostics.canonicalRebind("REQUERY_PROVEN")
+                                        return resolveInternal(
+                                            request.copy(playback = playback.copy(fileHash = freshBase)),
+                                            permitCanonicalRebind = false,
+                                        )
+                                    }
+                                }
+                                LiteCdCampaignDiagnostics.canonicalRebind("REQUERY_REJECTED")
+                            }
                             coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
                                 PlaybackVipRankDiagnostics.emit(
                                     PlaybackDiagnosticRecords.preFinalInvalid(

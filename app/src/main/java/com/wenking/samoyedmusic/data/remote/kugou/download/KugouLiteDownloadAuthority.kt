@@ -17,6 +17,7 @@ import com.wenking.samoyedmusic.diagnostics.DownloadProviderLevelCategory
 import com.wenking.samoyedmusic.diagnostics.DownloadQualityMismatchDiagnostic
 import com.wenking.samoyedmusic.diagnostics.DownloadTopQualityCategory
 import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
+import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityParseResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityResponseParser
@@ -191,13 +192,30 @@ internal class KugouLiteDownloadAuthority(
         if (!quality.isProviderRequestable) return reject("Lite Download quality is not provider-requestable.")
         val query = DownloadCapabilityQuery.fromSong(song)
             ?: return reject("Lite Download requires canonical Kugou Song identity and provider hash.")
-        val context = currentContext() ?: return LiteDownloadAdmission.Rejected(
+        val context = currentContext().also {
+            LiteCdCampaignDiagnostics.downloadProof("CONTEXT", if (it == null) "UNAVAILABLE" else "AVAILABLE")
+        } ?: return LiteDownloadAdmission.Rejected(
             DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired),
         )
         val privilege = when (val result = fetchPrivilege(context, query.providerContentHash, query.providerAlbumId, quality)) {
-            PrivilegeResult.Absent -> return LiteDownloadAdmission.Rejected(RemoteDataError.InvalidResponse.toDownloadFailure())
-            is PrivilegeResult.Failure -> return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
-            is PrivilegeResult.Success -> result.selection
+            PrivilegeResult.Absent -> {
+                LiteCdCampaignDiagnostics.downloadProof("PRIVILEGE", "MISSING")
+                return LiteDownloadAdmission.Rejected(RemoteDataError.InvalidResponse.toDownloadFailure())
+            }
+            is PrivilegeResult.Failure -> {
+                LiteCdCampaignDiagnostics.downloadProof("PRIVILEGE", "FAILURE")
+                return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
+            }
+            is PrivilegeResult.Success -> {
+                LiteCdCampaignDiagnostics.downloadProof("PRIVILEGE", when (result.selection.capability.access) {
+                    DownloadAccess.Free -> "FREE"
+                    DownloadAccess.VipRequired -> "VIP_REQUIRED"
+                    DownloadAccess.AuthRequired -> "AUTH_REQUIRED"
+                    DownloadAccess.Unresolved -> "UNRESOLVED"
+                    else -> "OTHER"
+                })
+                result.selection
+            }
         }
         val request = DownloadRequestIdentity(
             songRef = query.songRef,
@@ -558,6 +576,9 @@ internal class KugouLiteDownloadAuthority(
             DownloadAccess.Free -> null
             DownloadAccess.VipRequired -> {
                 val response = executeCurrent(context, liteVipEntitlementRequest()) ?: return staleAdmission()
+                LiteCdCampaignDiagnostics.downloadProof(
+                    "ENTITLEMENT_HTTP", if (response.statusCode in 200..299) "SUCCESS" else "FAILURE",
+                )
                 responseError(response)?.let { return LiteDownloadAdmission.Rejected(it.toDownloadFailure()) }
                 val parsed = when (val entitlementResult = entitlementParser.parse(
                     response.body,
@@ -572,7 +593,12 @@ internal class KugouLiteDownloadAuthority(
                     )
                     LiteVipEntitlementParseResult.InvalidResponse -> return reject("Invalid Lite entitlement response.")
                 }
+                LiteCdCampaignDiagnostics.downloadProof("ENTITLEMENT_PARSE", "SUCCESS")
                 if (!isCurrentContext(context)) return staleAdmission()
+                LiteCdCampaignDiagnostics.downloadProof(
+                    "ENTITLEMENT_PERMIT",
+                    if (parsed.permitsVipRequired(request.requestedQuality)) "PERMITTED" else "DENIED",
+                )
                 if (parsed.accountIdentity != context.accountIdentity ||
                     parsed.sessionGeneration != context.sessionGeneration ||
                     !parsed.permitsVipRequired(request.requestedQuality)
