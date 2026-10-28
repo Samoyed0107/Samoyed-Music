@@ -768,6 +768,8 @@ class KugouLiteVipSourceResolverTest {
         assertTrue(relation.contains("kmr_standard_hash_vs_base=DIFFERENT"))
         assertTrue(relation.contains("requested_album_vs_hydrated_album=SAME"))
         assertTrue(relation.contains("selected_rendition_hash_present=TRUE"))
+        assertTrue(relation.contains("kmr_requested_quality_hash_present=TRUE"))
+        assertTrue(relation.contains("kmr_requested_quality_hash_vs_selected_privilege_hash=SAME"))
         assertTrue(relation.contains("hydration_final_reason=STANDARD_HASH_CONFLICT"))
         assertFalse(relation.contains(STD, ignoreCase = true))
         assertFalse(relation.contains(OTHER, ignoreCase = true))

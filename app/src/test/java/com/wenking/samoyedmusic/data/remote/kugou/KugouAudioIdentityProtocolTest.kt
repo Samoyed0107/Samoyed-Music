@@ -288,6 +288,31 @@ class KugouAudioIdentityProtocolTest {
         assertEquals(KugouIdentityRelationCategory.MISSING, missing.requestedAlbumVsHydrated)
     }
 
+    @Test
+    fun requestedTierRelationInspectionComparesOnlyClosedHqHashEvidence() {
+        val hqBody = body().replace(
+            "\"hash\":\"$HASH\"",
+            "\"hash\":\"$HASH\",\"hash_320\":\"$OTHER_HASH\"",
+        )
+        val same = parser.inspectRelations(
+            hqBody, HASH, "222", "444", AudioQuality.HighQuality, OTHER_HASH,
+        )
+        assertEquals(KugouIdentityPresenceCategory.TRUE, same.requestedQualityHashPresent)
+        assertEquals(KugouIdentityRelationCategory.SAME, same.requestedQualityHashVsSelectedPrivilege)
+
+        val different = parser.inspectRelations(
+            hqBody, HASH, "222", "444", AudioQuality.HighQuality, HASH,
+        )
+        assertEquals(KugouIdentityPresenceCategory.TRUE, different.requestedQualityHashPresent)
+        assertEquals(KugouIdentityRelationCategory.DIFFERENT, different.requestedQualityHashVsSelectedPrivilege)
+
+        val missing = parser.inspectRelations(
+            body(), HASH, "222", "444", AudioQuality.HighQuality, OTHER_HASH,
+        )
+        assertEquals(KugouIdentityPresenceCategory.FALSE, missing.requestedQualityHashPresent)
+        assertEquals(KugouIdentityRelationCategory.MISSING, missing.requestedQualityHashVsSelectedPrivilege)
+    }
+
     private fun body() = """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"audio_id":333,"album_id":444},"audio_info":{"hash":"$HASH"}}]}"""
 
     companion object {

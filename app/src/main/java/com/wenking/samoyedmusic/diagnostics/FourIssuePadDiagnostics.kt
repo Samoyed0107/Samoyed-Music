@@ -68,6 +68,11 @@ internal data class DownloadQualityMismatchDiagnostic(
     val albumAudioIdRelation: DownloadMismatchRelation,
     val contentGrantRelation: DownloadMismatchRelation,
     val rawPrivilegeTupleRelation: DownloadMismatchRelation,
+    val sameTierTargetHashMatchCount: Int,
+    val topHashVsTarget: DownloadMismatchRelation,
+    val targetRowsAlbumAudioIdRelation: DownloadMismatchRelation,
+    val targetRowsContentGrantRelation: DownloadMismatchRelation,
+    val targetRowsRawPrivilegeTupleRelation: DownloadMismatchRelation,
 )
 
 /**
@@ -276,6 +281,11 @@ internal object FourIssuePadDiagnostics {
             "album_audio_id_relation" to diagnostic.albumAudioIdRelation.name,
             "content_grant_relation" to diagnostic.contentGrantRelation.name,
             "raw_privilege_tuple_relation" to diagnostic.rawPrivilegeTupleRelation.name,
+            "same_tier_target_hash_match_count" to diagnostic.sameTierTargetHashMatchCount.coerceAtLeast(0),
+            "top_hash_vs_target" to diagnostic.topHashVsTarget.name,
+            "target_rows_album_audio_id_relation" to diagnostic.targetRowsAlbumAudioIdRelation.name,
+            "target_rows_content_grant_relation" to diagnostic.targetRowsContentGrantRelation.name,
+            "target_rows_raw_privilege_tuple_relation" to diagnostic.targetRowsRawPrivilegeTupleRelation.name,
         )
     }
 

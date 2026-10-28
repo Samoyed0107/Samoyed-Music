@@ -369,6 +369,11 @@ class KugouLiteDownloadD1CounterexampleTest {
         assertTrue(mismatch.contains("same_tier_signature_match=NOT_COMPARABLE"))
         assertTrue(mismatch.contains("hash_relation=MISSING"))
         assertTrue(mismatch.contains("raw_privilege_tuple_relation=MISSING"))
+        assertTrue(mismatch.contains("same_tier_target_hash_match_count=0"))
+        assertTrue(mismatch.contains("top_hash_vs_target=DIFFERENT"))
+        assertTrue(mismatch.contains("target_rows_album_audio_id_relation=MISSING"))
+        assertTrue(mismatch.contains("target_rows_content_grant_relation=MISSING"))
+        assertTrue(mismatch.contains("target_rows_raw_privilege_tuple_relation=MISSING"))
         assertFalse(mismatch.contains(STD, ignoreCase = true))
         assertFalse(mismatch.contains(HQ, ignoreCase = true))
     }
@@ -395,8 +400,36 @@ class KugouLiteDownloadD1CounterexampleTest {
         assertTrue(mismatch.contains("album_audio_id_relation=SAME"))
         assertTrue(mismatch.contains("content_grant_relation=MISSING"))
         assertTrue(mismatch.contains("raw_privilege_tuple_relation=SAME"))
+        assertTrue(mismatch.contains("same_tier_target_hash_match_count=0"))
+        assertTrue(mismatch.contains("top_hash_vs_target=SAME"))
         assertFalse(mismatch.contains(STD, ignoreCase = true))
         assertFalse(mismatch.contains(OTHER, ignoreCase = true))
+    }
+
+    @Test
+    fun d24_sameTierConflictReportsExactlyOneCanonicalTargetWithoutChangingRejection() = runBlocking {
+        val lines = mutableListOf<String>()
+        FourIssuePadDiagnostics.setObserverForTesting(lines::add)
+        try {
+            val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.ConflictingStandardWithTargetMatch)
+            val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+            assertTrue(result is DownloadCapabilityResult.Failure)
+        } finally {
+            FourIssuePadDiagnostics.setObserverForTesting(null)
+        }
+
+        val mismatch = lines.single { it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") }
+        assertTrue(mismatch.contains("tier_index=0 requested_quality=STANDARD"))
+        assertTrue(mismatch.contains("mismatch_subtype=SAME_TIER_SIGNATURE_CONFLICT"))
+        assertTrue(mismatch.contains("same_tier_row_count=3"))
+        assertTrue(mismatch.contains("same_tier_target_hash_match_count=1"))
+        assertTrue(mismatch.contains("top_hash_vs_target=SAME"))
+        assertTrue(mismatch.contains("target_rows_album_audio_id_relation=SAME"))
+        assertTrue(mismatch.contains("target_rows_content_grant_relation=MISSING"))
+        assertTrue(mismatch.contains("target_rows_raw_privilege_tuple_relation=SAME"))
+        assertFalse(mismatch.contains(STD, ignoreCase = true))
+        assertFalse(mismatch.contains(OTHER, ignoreCase = true))
+        assertFalse(mismatch.contains(OTHER_2, ignoreCase = true))
     }
 
     private enum class Access { Free, Vip, Unknown }
@@ -416,6 +449,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         TopChildIncompleteGrant,
         CaseEquivalentDuplicate,
         NoExactRequestedTier,
+        ConflictingStandardWithTargetMatch,
     }
 
     private class Fixture(
@@ -496,6 +530,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         const val SQ = "cccccccccccccccccccccccccccccccc"
         const val HI = "dddddddddddddddddddddddddddddddd"
         const val OTHER = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        const val OTHER_2 = "ffffffffffffffffffffffffffffffff"
 
         fun song() = Song(
             id = REF.canonicalId(),
@@ -661,6 +696,14 @@ class KugouLiteDownloadD1CounterexampleTest {
                 PrivilegeShape.NoExactRequestedTier ->
                     "{\"status\":1,\"error_code\":0,\"data\":[" +
                         row(AudioQuality.HighQuality) + "]}"
+                PrivilegeShape.ConflictingStandardWithTargetMatch ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.Standard, rowHash = OTHER),
+                            row(AudioQuality.Standard, rowHash = OTHER_2),
+                        ),
+                    )
             }
         }
 

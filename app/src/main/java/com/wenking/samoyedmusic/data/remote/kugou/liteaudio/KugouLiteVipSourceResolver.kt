@@ -430,6 +430,12 @@ internal class KugouLiteVipSourceResolver(
                                 expectedStandardHash = baseHash,
                                 selectedPrivilegeAlbumAudioId = selectedEvidence.albumAudioId,
                                 requestedAlbumId = playback.albumId,
+                                requestedQuality = requestedQuality,
+                                selectedPrivilegeRenditionHash = if (primarySelection.rendition.quality == requestedQuality) {
+                                    selectedEvidence.hash
+                                } else {
+                                    null
+                                },
                             )
                             PlaybackVipRankDiagnostics.emit(
                                 PlaybackDiagnosticRecords.identityHydrationRelation(
@@ -457,6 +463,9 @@ internal class KugouLiteVipSourceResolver(
                                     requestedAlbumVsHydratedAlbum = inspection.requestedAlbumVsHydrated,
                                     selectedRenditionHashPresent =
                                         selectedEvidence.hash.closedPresence(HASH_32),
+                                    kmrRequestedQualityHashPresent = inspection.requestedQualityHashPresent,
+                                    kmrRequestedQualityHashVsSelectedPrivilege =
+                                        inspection.requestedQualityHashVsSelectedPrivilege,
                                     hydrationFailure =
                                         (parsedIdentity as? KugouAudioIdentityParseResult.Failure)?.reason,
                                 ),

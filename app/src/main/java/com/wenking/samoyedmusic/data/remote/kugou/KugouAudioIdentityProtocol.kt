@@ -132,6 +132,8 @@ internal data class KugouAudioIdentityRelationInspection(
     val selectedPrivilegeAlbumAudioIdVsHydrated: KugouIdentityRelationCategory,
     val standardHashVsBase: KugouIdentityRelationCategory,
     val requestedAlbumVsHydrated: KugouIdentityRelationCategory,
+    val requestedQualityHashPresent: KugouIdentityPresenceCategory,
+    val requestedQualityHashVsSelectedPrivilege: KugouIdentityRelationCategory,
 )
 
 internal fun kugouAudioIdentityRequest(lookup: KugouAudioIdentityLookup): AuthenticatedRequest {
@@ -366,12 +368,16 @@ internal class KugouAudioIdentityResponseParser {
         expectedStandardHash: String?,
         selectedPrivilegeAlbumAudioId: String?,
         requestedAlbumId: String?,
+        requestedQuality: AudioQuality? = null,
+        selectedPrivilegeRenditionHash: String? = null,
     ): KugouAudioIdentityRelationInspection {
         val unknown = KugouAudioIdentityRelationInspection(
             hydratedAlbumAudioIdPresent = KugouIdentityPresenceCategory.UNKNOWN,
             selectedPrivilegeAlbumAudioIdVsHydrated = KugouIdentityRelationCategory.UNKNOWN,
             standardHashVsBase = KugouIdentityRelationCategory.UNKNOWN,
             requestedAlbumVsHydrated = KugouIdentityRelationCategory.UNKNOWN,
+            requestedQualityHashPresent = KugouIdentityPresenceCategory.UNKNOWN,
+            requestedQualityHashVsSelectedPrivilege = KugouIdentityRelationCategory.UNKNOWN,
         )
         if (body.isEmpty() || body.length > MAX_RELATION_INSPECTION_CHARS) return unknown
         return runCatching {
@@ -401,16 +407,25 @@ internal class KugouAudioIdentityResponseParser {
                 else -> return@runCatching unknown
             }
             val standardHash = audioInfo?.closedHash("hash", "hash_128") ?: ClosedStructuralValue.Missing
+            val requestedQualityHash = when (requestedQuality) {
+                AudioQuality.Standard -> standardHash
+                AudioQuality.HighQuality -> audioInfo?.closedHash("hash_320") ?: ClosedStructuralValue.Missing
+                AudioQuality.SuperQuality -> audioInfo?.closedHash("hash_flac") ?: ClosedStructuralValue.Missing
+                AudioQuality.HiRes -> audioInfo?.closedHash("hash_high") ?: ClosedStructuralValue.Missing
+                AudioQuality.Unknown, null -> ClosedStructuralValue.Missing
+            }
             KugouAudioIdentityRelationInspection(
                 hydratedAlbumAudioIdPresent = hydratedAlbumAudioId.toPresence(),
                 selectedPrivilegeAlbumAudioIdVsHydrated = compareClosed(
-                    selectedPrivilegeAlbumAudioId.asExpectedPositiveId(),
-                    hydratedAlbumAudioId,
+                    selectedPrivilegeAlbumAudioId.asExpectedPositiveId(), hydratedAlbumAudioId,
                 ),
                 standardHashVsBase = compareClosed(expectedStandardHash.asExpectedHash(), standardHash),
                 requestedAlbumVsHydrated = compareClosed(
-                    requestedAlbumId.asExpectedPositiveId(),
-                    hydratedAlbumId,
+                    requestedAlbumId.asExpectedPositiveId(), hydratedAlbumId,
+                ),
+                requestedQualityHashPresent = requestedQualityHash.toPresence(),
+                requestedQualityHashVsSelectedPrivilege = compareClosed(
+                    selectedPrivilegeRenditionHash.asExpectedHash(), requestedQualityHash,
                 ),
             )
         }.getOrElse { unknown }

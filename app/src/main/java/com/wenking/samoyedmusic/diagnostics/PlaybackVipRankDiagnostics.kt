@@ -332,6 +332,8 @@ internal object PlaybackDiagnosticRecords {
         kmrStandardHashVsBase: Enum<*>,
         requestedAlbumVsHydratedAlbum: Enum<*>,
         selectedRenditionHashPresent: Enum<*>,
+        kmrRequestedQualityHashPresent: Enum<*>,
+        kmrRequestedQualityHashVsSelectedPrivilege: Enum<*>,
         hydrationFailure: Enum<*>?,
     ) = record(
         "LITE_IDENTITY_HYDRATION_RELATION",
@@ -349,6 +351,8 @@ internal object PlaybackDiagnosticRecords {
         "kmr_standard_hash_vs_base" to kmrStandardHashVsBase,
         "requested_album_vs_hydrated_album" to requestedAlbumVsHydratedAlbum,
         "selected_rendition_hash_present" to selectedRenditionHashPresent,
+        "kmr_requested_quality_hash_present" to kmrRequestedQualityHashPresent,
+        "kmr_requested_quality_hash_vs_selected_privilege_hash" to kmrRequestedQualityHashVsSelectedPrivilege,
         "hydration_final_reason" to (hydrationFailure?.name ?: "SUCCESS"),
     )
 
