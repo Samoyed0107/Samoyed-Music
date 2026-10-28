@@ -839,56 +839,38 @@ class ManagedDownloadCoordinator(
             return
         }
 
-        fun inspectAndRecover() {
-            when (val inspection = mediaStore.inspect(assetKey)) {
-                is MediaStoreAssetInspection.Present -> {
-                    if (!inspection.isPending && inspection.sizeBytes == attempt.expectedFileSize) {
-                        if (sessionLease == null && sessionCurrent?.invoke() == false) {
-                            settlePublishFailure(
-                                attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
-                                assetKey,
-                                "Lite session revoked before recovered completion.",
-                                now,
-                            )
-                            return
-                        }
-                        val artifact = persistedArtifact(attempt) ?: return
-                        commitCompleted(attempt, artifact, File(attempt.partialPath), now)
-                    } else if (inspection.isPending) {
-                        recoverPublication(
-                            attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
-                            now,
-                            sessionCurrent,
-                            sessionLease,
-                        )
-                    } else {
-                        settlePublishFailure(
-                            attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
-                            assetKey,
-                            "Finalized publication size mismatch.",
-                            now,
-                        )
-                    }
-                }
-                MediaStoreAssetInspection.Missing -> {
-                    val reset = attempt.copy(
-                        phase = ManagedDownloadAttemptPhase.TransferBytesComplete,
-                        mediaStoreAssetKey = null,
-                        updatedAtEpochMillis = now,
-                        failureDetail = null,
+        /**
+         * Keep the Auth transition lease narrow: inspect and, only for an already-finalized exact
+         * artifact, durable commit are one linearized side effect. Recovery work for Pending or
+         * Missing rows is deliberately decided here but executed after the lease is released.
+         */
+        fun inspectAndCommitIfFinal(): Pair<MediaStoreAssetInspection, Boolean> {
+            val inspection = mediaStore.inspect(assetKey)
+            if (inspection is MediaStoreAssetInspection.Present &&
+                !inspection.isPending &&
+                inspection.sizeBytes == attempt.expectedFileSize
+            ) {
+                if (sessionLease == null && sessionCurrent?.invoke() == false) {
+                    settlePublishFailure(
+                        attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
+                        assetKey,
+                        "Lite session revoked before recovered completion.",
+                        now,
                     )
-                    repository.putAttempt(reset)
-                    recoverValidatedAttempt(reset, now, sessionCurrent, sessionLease)
+                    return inspection to true
                 }
-                is MediaStoreAssetInspection.Unverified -> Unit
+                val artifact = persistedArtifact(attempt) ?: return inspection to true
+                commitCompleted(attempt, artifact, File(attempt.partialPath), now)
+                return inspection to true
             }
+            return inspection to false
         }
 
-        if (sessionLease == null) {
-            inspectAndRecover()
+        val (inspection, handledInsideLease) = if (sessionLease == null) {
+            inspectAndCommitIfFinal()
         } else {
-            when (sessionLease.runIfCurrent(::inspectAndRecover)) {
-                is DownloadSessionSideEffectResult.Current -> Unit
+            when (val guarded = sessionLease.runIfCurrent(::inspectAndCommitIfFinal)) {
+                is DownloadSessionSideEffectResult.Current -> guarded.value
                 DownloadSessionSideEffectResult.Stale -> {
                     settlePublishFailure(
                         attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
@@ -896,8 +878,41 @@ class ManagedDownloadCoordinator(
                         "Lite session revoked before recovered durable commit.",
                         now,
                     )
+                    return
                 }
             }
+        }
+        if (handledInsideLease) return
+
+        when (inspection) {
+            is MediaStoreAssetInspection.Present -> {
+                if (inspection.isPending) {
+                    recoverPublication(
+                        attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
+                        now,
+                        sessionCurrent,
+                        sessionLease,
+                    )
+                } else {
+                    settlePublishFailure(
+                        attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
+                        assetKey,
+                        "Finalized publication size mismatch.",
+                        now,
+                    )
+                }
+            }
+            MediaStoreAssetInspection.Missing -> {
+                val reset = attempt.copy(
+                    phase = ManagedDownloadAttemptPhase.TransferBytesComplete,
+                    mediaStoreAssetKey = null,
+                    updatedAtEpochMillis = now,
+                    failureDetail = null,
+                )
+                repository.putAttempt(reset)
+                recoverValidatedAttempt(reset, now, sessionCurrent, sessionLease)
+            }
+            is MediaStoreAssetInspection.Unverified -> Unit
         }
     }
 
