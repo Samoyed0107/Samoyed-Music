@@ -37,6 +37,25 @@ class KugouLiteAudioSourceAdmissionTest {
         )
     }
 
+    @Test fun statusThreeWithoutBusinessErrorRequiresAuthenticatedFreeListen() {
+        assertEquals(
+            KugouLiteAudioSourceOutcome.AuthenticatedFreeListenRequired,
+            KugouLiteAudioSourceAdmission.admit(
+                200,
+                bytes("""{"status":3,"errcode":0,"error_code":0,"url":[]}"""),
+                hash,
+            ),
+        )
+        assertEquals(
+            KugouLiteAudioSourceOutcome.InvalidResponse,
+            KugouLiteAudioSourceAdmission.admit(
+                200,
+                bytes("""{"status":3,"errcode":0,"error_code":9,"url":[]}"""),
+                hash,
+            ),
+        )
+    }
+
     @Test fun closedDiagnosticSnapshotDistinguishesPaywallMalformedAndPlayableFamilies() {
         val paywall = KugouLiteAudioSourceAdmission.inspect(
             200,

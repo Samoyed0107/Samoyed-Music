@@ -139,6 +139,41 @@ class KugouLiteVipShortPathResolverTest {
         assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE), calls)
     }
 
+    @Test fun providerRequestedFreeListenUsesPerSongAuthorizationWithoutVipPromotion() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                    AuthenticatedResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"userid":42,"album_audio_id":222,"hash":"$STD","auth":"song-auth","open_time":1787673734,"module_id":51}}""",
+                    )
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                LITE_VIP_ENTITLEMENT_PURPOSE -> error("FreeListen must not require VIP entitlement")
+                else -> error("Unexpected FreeListen purpose")
+            }
+        }
+        val result = KugouLiteVipShortPathResolver(session.runtime, { 1L })
+            .resolve(
+                LiteVipSourceRequest(
+                    providerNativeRequest(),
+                    allowProviderFreeListenAuthorization = true,
+                ),
+            )
+        assertTrue(result is LiteVipSourceResult.Success)
+        assertEquals(
+            listOf(
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                LITE_VIP_CHARGED_SOURCE_PURPOSE,
+            ),
+            calls,
+        )
+    }
+
     @Test fun providerReportedConceptVipDoesNotRequireLocalExpiryInterpretationForSongAuthAdmission() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         val session = SessionFixture { request ->

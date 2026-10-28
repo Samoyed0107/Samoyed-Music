@@ -116,6 +116,20 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
+    fun d06b_providerCurrentVipFlagOutranksStaleLocalExpiryForExactSongAdmission() = runBlocking {
+        val fixture = Fixture(
+            access = Access.Vip,
+            entitlementActive = true,
+            entitlementEndTime = "2000-01-01",
+        )
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+    }
+
+    @Test
     fun d07_requestedHashMismatchIsTerminal() = runBlocking {
         val fixture = Fixture(access = Access.Free, sourceHashOverride = OTHER)
         val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
@@ -501,6 +515,7 @@ class KugouLiteDownloadD1CounterexampleTest {
     private class Fixture(
         private val access: Access,
         private val entitlementActive: Boolean = true,
+        private val entitlementEndTime: String = "2030-01-01",
         private val sourceHashOverride: String? = null,
         private val sourceQualityOverride: AudioQuality? = null,
         private val staleAfterPurpose: AuthenticatedRequestPurpose? = null,
@@ -554,7 +569,7 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val quality = fromWire(qualities[0].asString)
                 AuthenticatedResponse(200, privilege(quality, access, privilegeShape))
             }
-            LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive))
+            LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive, entitlementEndTime))
             LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200, identity())
             LITE_DOWNLOAD_SOURCE_PURPOSE -> {
                 assertEquals("download", request.query["behavior"] ?: "download")
@@ -795,12 +810,12 @@ class KugouLiteDownloadD1CounterexampleTest {
             }
         }
 
-        fun entitlement(active: Boolean): String {
+        fun entitlement(active: Boolean, endTime: String = "2030-01-01"): String {
             val flag = if (active) 1 else 0
             val vipType = if (active) 7 else 0
             return "{\"status\":1,\"error_code\":0,\"data\":{\"userid\":42,\"vip_type\":" + vipType +
                 ",\"busi_vip\":[{\"busi_type\":\"concept\",\"product_type\":\"svip\",\"is_vip\":" + flag +
-                ",\"is_paid_vip\":" + flag + ",\"purchased_type\":1,\"userid\":42,\"vip_begin_time\":\"2026-01-01\",\"vip_end_time\":\"2030-01-01\",\"y_type\":7}]}}"
+                ",\"is_paid_vip\":" + flag + ",\"purchased_type\":1,\"userid\":42,\"vip_begin_time\":\"2026-01-01\",\"vip_end_time\":\"" + endTime + "\",\"y_type\":7}]}}"
         }
 
         fun identity(): String =

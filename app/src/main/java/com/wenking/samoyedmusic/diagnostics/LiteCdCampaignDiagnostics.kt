@@ -108,6 +108,7 @@ internal object LiteCdCampaignDiagnostics {
         val code = when (failure) {
             RemotePlaybackSourceFailure.SourceMissing -> "SOURCE_MISSING"
             RemotePlaybackSourceFailure.VipRequired -> "VIP_REQUIRED"
+            RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired -> "FREE_LISTEN_AUTH_REQUIRED"
             RemotePlaybackSourceFailure.ResourceRedirect -> "RESOURCE_REDIRECT"
             RemotePlaybackSourceFailure.InvalidResponse -> "INVALID_RESPONSE"
             is RemotePlaybackSourceFailure.Unavailable -> "UNAVAILABLE"

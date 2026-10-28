@@ -141,6 +141,14 @@ internal class KugouLiteProductionAudioSourceProvider(
                     { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_RIGHTS); failure(RemotePlaybackSourceFailure.AccessDenied) }
                 KugouLiteAudioSourceOutcome.SourceMissing ->
                     { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_MISSING); failure(RemotePlaybackSourceFailure.SourceMissing) }
+                KugouLiteAudioSourceOutcome.AuthenticatedFreeListenRequired -> {
+                    mark(LiteAudioPlaybackDiagnostics.Stage.SOURCE_REJECTED)
+                    if (request.hasExactLiteCanonicalMixSongIdBinding()) {
+                        failure(RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired)
+                    } else {
+                        failure(RemotePlaybackSourceFailure.InvalidResponse)
+                    }
+                }
                 KugouLiteAudioSourceOutcome.InvalidResponse ->
                     { mark(LiteAudioPlaybackDiagnostics.Stage.RESPONSE_INVALID); failure(RemotePlaybackSourceFailure.InvalidResponse) }
                 KugouLiteAudioSourceOutcome.Unavailable ->

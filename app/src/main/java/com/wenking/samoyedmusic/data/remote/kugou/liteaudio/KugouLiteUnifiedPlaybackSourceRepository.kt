@@ -84,6 +84,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             val shortEligible = freeFailure in setOf(
                     RemotePlaybackSourceFailure.SourceMissing,
                     RemotePlaybackSourceFailure.VipRequired,
+                    RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
                     RemotePlaybackSourceFailure.ResourceRedirect,
                 ) || knownVipFreeRejection
             LiteCdCampaignDiagnostics.freePathDecision(
@@ -107,6 +108,9 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                     RemotePlaybackQualityIntent.EXACT_MANUAL -> LiteVipQualityIntent.EXACT_MANUAL
                     RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK -> LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
                 },
+                allowProviderFreeListenAuthorization =
+                    freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired &&
+                        request.playbackAccess != PlaybackAccess.VipRequired,
             )
             val shortResolver = shortVip
             val vipResult = if (shortResolver != null) shortResolver(sourceRequest) else vip(sourceRequest)

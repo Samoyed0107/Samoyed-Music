@@ -673,6 +673,8 @@ internal fun RemotePlaybackSourceFailure.toPlaybackError(): PlaybackError = when
     RemotePlaybackSourceFailure.AccessDenied -> PlaybackError.SourceUnavailable("Remote playback access was denied.")
     is RemotePlaybackSourceFailure.Unavailable -> PlaybackError.SourceUnavailable("Remote playback source is unavailable.")
     RemotePlaybackSourceFailure.SourceMissing -> PlaybackError.SourceUnavailable("Remote playback source is unavailable.")
+    RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired ->
+        PlaybackError.SourceUnavailable("Remote playback source requires authenticated per-song authorization.")
     RemotePlaybackSourceFailure.ResourceRedirect -> PlaybackError.SourceUnavailable("Remote playback source requires resource re-resolution.")
     RemotePlaybackSourceFailure.InvalidResponse -> PlaybackError.SourceUnavailable("Remote playback source returned an invalid response.")
     is RemotePlaybackSourceFailure.ProtocolFailure -> PlaybackError.SourceUnavailable("Remote playback source protocol failed.")

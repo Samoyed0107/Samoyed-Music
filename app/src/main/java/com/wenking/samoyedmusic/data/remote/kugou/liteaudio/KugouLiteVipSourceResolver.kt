@@ -59,6 +59,7 @@ internal data class LiteVipSourceRequest(
     val qualityIntent: LiteVipQualityIntent = LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK,
     val pageContext: LiteVipPageContext? = null,
     val module: String = "",
+    val allowProviderFreeListenAuthorization: Boolean = false,
 ) {
     init {
         require(module.none(Char::isISOControl))

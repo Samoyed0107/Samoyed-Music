@@ -72,7 +72,8 @@ internal data class LiteAccountEntitlement(
      * Provider-specific Super-VIP-only qualities are outside AudioQuality and remain closed.
      */
     fun permitsVipRequired(quality: AudioQuality): Boolean =
-        quality.isProviderRequestable && hasActiveConceptVip
+        quality.isProviderRequestable &&
+            products.any(LiteVipProductEvidence::isProviderCurrentConceptVipForAuthorization)
 }
 
 internal sealed interface LiteVipEntitlementParseResult {
@@ -803,6 +804,15 @@ private fun LiteVipProductEvidence.isActiveConceptProductAt(nowEpochSeconds: Lon
         }
     }
     return true
+}
+
+private fun LiteVipProductEvidence.isProviderCurrentConceptVipForAuthorization(): Boolean {
+    if (busiType != "concept" || productType !in ACTIVE_CONCEPT_PRODUCT_TYPES || isVip != 1) return false
+    fun sane(raw: String?, endExclusive: Boolean): Boolean =
+        raw == null || raw.isBlank() || parseProviderTime(raw, endExclusive) is ProviderTimeField.Value
+    return sane(vipBeginTime, false) &&
+        sane(vipEndTime, true) &&
+        sane(paidVipExpireTime, true)
 }
 
 private sealed interface ProviderTimeField {

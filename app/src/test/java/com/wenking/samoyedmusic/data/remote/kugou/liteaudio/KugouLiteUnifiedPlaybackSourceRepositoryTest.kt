@@ -154,6 +154,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             },
             vip = { error("Resource redirect should use authenticated short path when available") },
             shortVip = {
+                assertFalse(it.allowProviderFreeListenAuthorization)
                 shortCalls++
                 vipSuccess(AudioQuality.Standard)
             },
@@ -162,6 +163,48 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertTrue(
             repository.resolve(
                 request(AudioQuality.Standard, access = PlaybackAccess.Unresolved),
+            ) is RemotePlaybackSourceResult.Success,
+        )
+        assertEquals(1, shortCalls)
+    }
+
+    @Test fun providerFreeListenSignalAloneEnablesPerSongFreeAuthorizationMode() = runBlocking {
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired)
+            },
+            vip = { error("FreeListen signal should use the authenticated per-song short path") },
+            shortVip = {
+                shortCalls++
+                assertTrue(it.allowProviderFreeListenAuthorization)
+                vipSuccess(AudioQuality.Standard)
+            },
+        )
+        assertTrue(
+            repository.resolve(
+                request(AudioQuality.Standard, access = PlaybackAccess.Unresolved),
+            ) is RemotePlaybackSourceResult.Success,
+        )
+        assertEquals(1, shortCalls)
+    }
+
+    @Test fun vipLabelledStandardRedirectNeverUsesFreeListenAuthorizationMode() = runBlocking {
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.ResourceRedirect)
+            },
+            vip = { error("Standard redirect should remain on the exact short resolver") },
+            shortVip = {
+                shortCalls++
+                assertFalse(it.allowProviderFreeListenAuthorization)
+                vipSuccess(AudioQuality.Standard)
+            },
+        )
+        assertTrue(
+            repository.resolve(
+                request(AudioQuality.Standard, access = PlaybackAccess.VipRequired),
             ) is RemotePlaybackSourceResult.Success,
         )
         assertEquals(1, shortCalls)

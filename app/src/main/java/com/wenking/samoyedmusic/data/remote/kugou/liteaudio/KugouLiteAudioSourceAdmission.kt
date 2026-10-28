@@ -21,6 +21,7 @@ internal sealed interface KugouLiteAudioSourceOutcome {
     data object VerificationRequired : KugouLiteAudioSourceOutcome
     data object Unauthorized : KugouLiteAudioSourceOutcome
     data object SourceMissing : KugouLiteAudioSourceOutcome
+    data object AuthenticatedFreeListenRequired : KugouLiteAudioSourceOutcome
     data object InvalidResponse : KugouLiteAudioSourceOutcome
     data object Unavailable : KugouLiteAudioSourceOutcome
 }
@@ -308,6 +309,13 @@ internal object KugouLiteAudioSourceAdmission {
             } else {
                 finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_FAIL_PROCESS_INVALID)
             }
+        }
+        if (status == 3 && errorCodes.none { it != 0 }) {
+            LiteCdCampaignDiagnostics.freeUnavailableStatus(status, errorCodes)
+            return finish(
+                KugouLiteAudioSourceOutcome.AuthenticatedFreeListenRequired,
+                KugouLiteFreeAdmissionClass.FINAL_STATUS_UNAVAILABLE,
+            )
         }
         if (status != 1) {
             LiteCdCampaignDiagnostics.freeUnavailableStatus(status, errorCodes)
