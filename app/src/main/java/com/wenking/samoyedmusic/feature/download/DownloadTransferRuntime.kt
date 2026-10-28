@@ -15,6 +15,7 @@ sealed interface DownloadTransferAttemptResult {
         val result: DownloadTransferResult,
         /** Transient Lite generation fence used again at the publication boundary. */
         val sessionCurrent: (() -> Boolean)? = null,
+        val sessionLease: DownloadSessionSideEffectLease? = null,
     ) : DownloadTransferAttemptResult
     data object Superseded : DownloadTransferAttemptResult
     data object ReentrantAttemptRejected : DownloadTransferAttemptResult
@@ -119,7 +120,9 @@ class DownloadTransferRuntime(
                     if (resolution.descriptor.requestIdentity != request) {
                         publishSourceFailure(key, attempt,
                             DownloadSourceFailure.InvalidSource("Resolved descriptor identity differs from managed request."))
-                    } else if (resolution.descriptor.transferSessionCurrent?.invoke() == false) {
+                    } else if (resolution.descriptor.transferSessionLease?.isCurrent() == false ||
+                        resolution.descriptor.transferSessionCurrent?.invoke() == false
+                    ) {
                         publishSourceFailure(key, attempt,
                             DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired))
                     } else executeResolvedTransfer(
@@ -296,7 +299,8 @@ class DownloadTransferRuntime(
         )
 
         while (true) {
-            if (source.transferSessionCurrent?.invoke() == false &&
+            if ((source.transferSessionLease?.isCurrent() == false ||
+                    source.transferSessionCurrent?.invoke() == false) &&
                 result !is DownloadTransferResult.Paused && result !is DownloadTransferResult.Cancelled
             ) {
                 result = transferEngine.settleExternalCommand(
@@ -307,7 +311,9 @@ class DownloadTransferRuntime(
             }
             when (val publication = terminalPublication(key, attempt, result)) {
                 TerminalPublication.Accepted -> return DownloadTransferAttemptResult.Transfer(
-                    result, source.transferSessionCurrent,
+                    result = result,
+                    sessionCurrent = source.transferSessionCurrent,
+                    sessionLease = source.transferSessionLease,
                 )
                 TerminalPublication.Superseded -> return DownloadTransferAttemptResult.Superseded
                 is TerminalPublication.Settle -> {

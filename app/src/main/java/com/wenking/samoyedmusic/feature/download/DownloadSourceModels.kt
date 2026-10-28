@@ -187,6 +187,16 @@ enum class DownloadSourceAuthorityScope {
     CurrentAccountSession,
 }
 
+sealed interface DownloadSessionSideEffectResult<out T> {
+    data class Current<T>(val value: T) : DownloadSessionSideEffectResult<T>
+    data object Stale : DownloadSessionSideEffectResult<Nothing>
+}
+
+interface DownloadSessionSideEffectLease {
+    fun isCurrent(): Boolean
+    fun <T> runIfCurrent(action: () -> T): DownloadSessionSideEffectResult<T>
+}
+
 /**
  * One resolved provider rendition. Source candidates are deliberately ephemeral capabilities rather
  * than durable identity. providerRenditionHash is provider rendition identity evidence only; it is
@@ -208,6 +218,8 @@ data class DownloadSourceDescriptor(
     val providerHashIsVerifiedChecksum: Boolean = false,
     /** Transient generation fence for the resolved source; never persisted. */
     val transferSessionCurrent: (() -> Boolean)? = null,
+    /** Production-only linearization lease for writes/publication side effects. Never persisted. */
+    val transferSessionLease: DownloadSessionSideEffectLease? = null,
 ) {
     init {
         require(requestedQuality == requestIdentity.requestedQuality) {

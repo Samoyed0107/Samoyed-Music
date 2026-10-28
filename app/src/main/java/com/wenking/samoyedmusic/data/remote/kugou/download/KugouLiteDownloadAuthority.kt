@@ -38,6 +38,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.LiteVipPrivilegePars
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.isSafeLiteVipChargedMediaUri
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.toWireOrNull
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedSessionSideEffectResult
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
@@ -55,6 +56,8 @@ import com.wenking.samoyedmusic.feature.download.DownloadSourceAuthorityScope
 import com.wenking.samoyedmusic.feature.download.DownloadSourceDescriptor
 import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
 import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
+import com.wenking.samoyedmusic.feature.download.DownloadSessionSideEffectLease
+import com.wenking.samoyedmusic.feature.download.DownloadSessionSideEffectResult
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -99,6 +102,7 @@ internal class KugouLiteDownloadQualityCapabilityRepository(
 internal class KugouLiteDownloadAuthority(
     private val availability: () -> ProductionMediaAuthAvailability,
     private val isCurrent: (AuthenticatedRequestContext) -> Boolean,
+    private val sideEffectLease: ((AuthenticatedRequestContext) -> DownloadSessionSideEffectLease)? = null,
     private val privilegeParser: LiteVipPrivilegeParser = LiteVipPrivilegeParser(),
     private val entitlementParser: LiteVipEntitlementParser = LiteVipEntitlementParser(),
     private val identityParser: KugouAudioIdentityResponseParser = KugouAudioIdentityResponseParser(),
@@ -108,6 +112,18 @@ internal class KugouLiteDownloadAuthority(
     constructor(runtime: ProductionAuthRuntime) : this(
         availability = { runtime.mediaAuthAvailability() },
         isCurrent = { context -> runtime.isCurrent(context) },
+        sideEffectLease = { context ->
+            object : DownloadSessionSideEffectLease {
+                override fun isCurrent(): Boolean = runtime.isCurrent(context)
+                override fun <T> runIfCurrent(action: () -> T): DownloadSessionSideEffectResult<T> =
+                    when (val result = runtime.runSessionSideEffectIfCurrent(context, action)) {
+                        is AuthenticatedSessionSideEffectResult.Current ->
+                            DownloadSessionSideEffectResult.Current(result.value)
+                        AuthenticatedSessionSideEffectResult.Stale ->
+                            DownloadSessionSideEffectResult.Stale
+                    }
+            }
+        },
     )
 
     private data class PrivilegeSelection(
@@ -854,6 +870,7 @@ internal class KugouLiteDownloadAuthority(
             providerFallback = false,
             authorityScope = DownloadSourceAuthorityScope.CurrentAccountSession,
             transferSessionCurrent = { isCurrentContext(context) },
+            transferSessionLease = sideEffectLease?.invoke(context),
         )
         return LiteDownloadAdmission.Accepted(
             descriptor = descriptor,

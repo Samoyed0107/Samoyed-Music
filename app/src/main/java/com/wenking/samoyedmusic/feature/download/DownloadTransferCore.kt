@@ -11,8 +11,10 @@ import com.wenking.samoyedmusic.core.transfer.ByteTransferNetworkStage
 import com.wenking.samoyedmusic.core.transfer.ByteTransferOutcome
 import com.wenking.samoyedmusic.core.transfer.SystemByteTransferFileAccess
 import java.io.File
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 
 typealias DownloadTransferCommand = ByteTransferCommand
 typealias DownloadTransferControl = ByteTransferControl
@@ -20,6 +22,11 @@ typealias DownloadTransferResponse = ByteRangeTransferResponse
 typealias DownloadTransferTransport = ByteRangeTransferTransport
 
 interface DownloadPartialFileAccess : ByteTransferFileAccess
+
+internal fun DownloadPartialFileAccess.truncateTo(file: File, length: Long) {
+    require(length >= 0L)
+    RandomAccessFile(file, "rw").use { it.setLength(length) }
+}
 
 object SystemDownloadPartialFileAccess : DownloadPartialFileAccess {
     override fun ensureParent(file: File) = SystemByteTransferFileAccess.ensureParent(file)
@@ -149,7 +156,9 @@ class DownloadTransferEngine(
         control: DownloadTransferControl = DownloadTransferControl(),
     ): DownloadTransferResult {
         val guardedCommand: () -> DownloadTransferCommand = {
-            if (source.transferSessionCurrent?.invoke() == false) DownloadTransferCommand.Pause
+            if (source.transferSessionLease?.isCurrent() == false ||
+                source.transferSessionCurrent?.invoke() == false
+            ) DownloadTransferCommand.Pause
             else command()
         }
         try {
@@ -178,7 +187,7 @@ class DownloadTransferEngine(
         val neutral = ByteRangeTransferEngine(
             transport = transport,
             bufferSize = bufferSize,
-            fileAccess = fileAccess,
+            fileAccess = sessionGuardedFileAccess(source),
         )
         if (preflightCommand == DownloadTransferCommand.Cancel) {
             return mapOutcome(
@@ -244,6 +253,50 @@ class DownloadTransferEngine(
                 failure = ByteTransferFailure.Network("No source candidate could be opened.", ByteTransferNetworkStage.Open),
             ),
         )
+    }
+
+    /**
+     * Production Lite uses transferSessionLease so the actual physical write shares Auth's
+     * transition lock with logout/invalidation. Callback-only sources are a test/fallback seam:
+     * if revocation happens while their delegated write blocks, restore the exact pre-write length.
+     */
+    private fun sessionGuardedFileAccess(source: DownloadSourceDescriptor): DownloadPartialFileAccess {
+        val lease = source.transferSessionLease
+        val current = source.transferSessionCurrent
+        if (lease == null && current == null) return fileAccess
+        return object : DownloadPartialFileAccess by fileAccess {
+            override fun openOutput(file: File, append: Boolean): OutputStream {
+                val delegate = fileAccess.openOutput(file, append)
+                return object : FilterOutputStream(delegate) {
+                    override fun write(b: Int) {
+                        val one = byteArrayOf(b.toByte())
+                        write(one, 0, 1)
+                    }
+
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        val before = fileAccess.length(file)
+                        if (lease != null) {
+                            when (lease.runIfCurrent { out.write(b, off, len) }) {
+                                is DownloadSessionSideEffectResult.Current -> Unit
+                                DownloadSessionSideEffectResult.Stale ->
+                                    throw IOException("Download session was revoked before file write.")
+                            }
+                            return
+                        }
+                        if (current?.invoke() == false) {
+                            throw IOException("Download session was revoked before file write.")
+                        }
+                        out.write(b, off, len)
+                        if (current?.invoke() == false) {
+                            runCatching { out.flush() }
+                            runCatching { out.close() }
+                            fileAccess.truncateTo(file, before)
+                            throw IOException("Download session was revoked during file write.")
+                        }
+                    }
+                }
+            }
+        }
     }
 
     internal fun settleExternalCommand(

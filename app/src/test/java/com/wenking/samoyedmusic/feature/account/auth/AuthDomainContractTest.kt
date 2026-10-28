@@ -1718,6 +1718,66 @@ class AuthDomainContractTest {
         }
     }
 
+
+    @Test
+    fun sessionSideEffectLease_linearizesWithLogoutAndRejectsPostLogoutEffects() = runTest {
+        val credential = AccountCredentialEnvelope(
+            AccountIdentity(AccountProvider.KUGOU, "user-42"),
+            token = "synthetic-token",
+            credentialVersion = 1,
+        )
+        val validator = object : SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Success(credential)
+        }
+        val controller = productionController(
+            credentials = MemoryCredentialStore(credential),
+            gateway = FakeGatewayBase(),
+            secureSessionValidator = validator,
+        )
+        val runtime = ProductionAuthRuntime(controller, this)
+        advanceUntilIdle()
+        val context = (runtime.state.value as ProductionAuthState.LoggedIn).context
+
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val logoutDone = CountDownLatch(1)
+        val result = AtomicReference<AuthenticatedSessionSideEffectResult<Int>>()
+        val effectThread = Thread {
+            result.set(
+                runtime.runSessionSideEffectIfCurrent(context) {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    41
+                },
+            )
+        }
+        effectThread.start()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+
+        val logoutThread = Thread {
+            runtime.logout()
+            logoutDone.countDown()
+        }
+        logoutThread.start()
+        assertFalse("Logout crossed an in-flight session side effect.", logoutDone.await(100, TimeUnit.MILLISECONDS))
+
+        release.countDown()
+        effectThread.join(5_000)
+        logoutThread.join(5_000)
+        assertEquals(AuthenticatedSessionSideEffectResult.Current(41), result.get())
+        assertTrue(logoutDone.await(1, TimeUnit.SECONDS))
+        assertSame(ProductionAuthState.LoggedOut, runtime.state.value)
+
+        assertSame(
+            AuthenticatedSessionSideEffectResult.Stale,
+            runtime.runSessionSideEffectIfCurrent(context) { error("stale side effect must not run") },
+        )
+    }
+
     private fun preRegisteredTestDevice(): InstallDeviceIdentity = InstallDeviceIdentity(
         installationId = "install-1",
         providerSeed = "seed-1",
