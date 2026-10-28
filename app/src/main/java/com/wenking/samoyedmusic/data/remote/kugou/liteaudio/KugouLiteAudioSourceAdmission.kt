@@ -314,9 +314,16 @@ internal object KugouLiteAudioSourceAdmission {
             if (urlShape == KugouLiteFreeAdmissionClass.URL_INVALID_TYPE) {
                 return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_SHAPE_INVALID)
             }
-            if ((root.fields.containsKey("hash") && root.string("hash") == null) ||
-                (root.fields.containsKey("std_hash") && root.string("std_hash") == null)
-            ) {
+            val statusThreeUrls = root.array("url")?.values
+            if (statusThreeUrls != null && statusThreeUrls.any { it !is LiteJson.StringValue }) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_ITEM_INVALID)
+            }
+            fun malformedProtectedHash(name: String): Boolean = when (val field = root.fields[name]) {
+                null -> false
+                is LiteJson.StringValue -> !field.value.matches(Regex("[0-9a-fA-F]{32}"))
+                else -> true
+            }
+            if (malformedProtectedHash("hash") || malformedProtectedHash("std_hash")) {
                 return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
             }
             if (root.fields.containsKey("fail_process") &&
