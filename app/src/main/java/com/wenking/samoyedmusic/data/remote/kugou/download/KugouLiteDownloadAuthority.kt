@@ -425,6 +425,20 @@ internal class KugouLiteDownloadAuthority(
                 DownloadPadParseOutcome.INVALID_RESPONSE,
             )
         }
+        // The parser intentionally preserves structurally valid but untyped rows as evidence.
+        // Those rows cannot prove that a requested tier is absent, because their resource
+        // ownership is unknown. Safe unknown-extension children are already removed by the
+        // parser, so any untyped evidence that reaches this authority is ambiguous and must
+        // fail closed rather than becoming Empty/Partial Success.
+        if (parsed.top.quality == null || parsed.orderedRelateGoods.any { it.quality == null }) {
+            return finish(
+                PrivilegeResult.Failure(RemoteDataError.InvalidResponse),
+                DownloadPadParseOutcome.INVALID_RESPONSE,
+                providerStatus = parsed.providerStatus,
+                providerErrorCode = parsed.providerErrorCode,
+            )
+        }
+
         // The download endpoint can return a parent plus ordered related renditions. The
         // requested quality must be authorized by its own tuple, not by a sibling or parent.
         val exactChildren = parsed.orderedRelateGoods.filter { it.quality == quality }
@@ -439,6 +453,9 @@ internal class KugouLiteDownloadAuthority(
             matchingTop?.let(::add)
             addAll(exactChildren)
         }
+        val ambiguousSameTierEvidence = quality == AudioQuality.Standard && sameTierEvidence.any {
+            it.hash?.trim()?.lowercase()?.takeIf(HASH::matches) == null
+        }
         val admissionEvidence = if (quality == AudioQuality.Standard) {
             sameTierEvidence.filter {
                 it.hash?.trim()?.lowercase()?.takeIf(HASH::matches) == normalizedTarget
@@ -451,7 +468,7 @@ internal class KugouLiteDownloadAuthority(
             .map { it.downloadAdmissionSignature() }
             .distinct()
             .size > 1
-        if (row == null || conflicting) {
+        if (row == null || conflicting || ambiguousSameTierEvidence) {
             if (BuildConfig.DEBUG) {
                 diagnostic?.let {
                     FourIssuePadDiagnostics.downloadQualityMismatch(
@@ -464,7 +481,6 @@ internal class KugouLiteDownloadAuthority(
                             sameTierEvidence = sameTierEvidence,
                             targetHash = normalizedTarget,
                             rowMissing = sameTierEvidence.isEmpty(),
-                            conflicting = conflicting,
                         ),
                     )
                 }
@@ -763,11 +779,14 @@ internal class KugouLiteDownloadAuthority(
         sameTierEvidence: List<LitePrivilegeRenditionEvidence>,
         targetHash: String,
         rowMissing: Boolean,
-        conflicting: Boolean,
     ): DownloadQualityMismatchDiagnostic {
         val targetRows = sameTierEvidence.filter {
             it.hash?.trim()?.lowercase()?.takeIf(HASH::matches) == targetHash
         }
+        val wholeTierConflicting = sameTierEvidence
+            .map { it.downloadAdmissionSignature() }
+            .distinct()
+            .size > 1
         return DownloadQualityMismatchDiagnostic(
             subtype = if (rowMissing) DownloadMismatchSubtype.NO_EXACT_TIER else DownloadMismatchSubtype.SAME_TIER_SIGNATURE_CONFLICT,
             topQualityCategory = parsed.top.quality.toDownloadTopQualityCategory(),
@@ -777,7 +796,7 @@ internal class KugouLiteDownloadAuthority(
             distinctProviderLevelCount = sameTierEvidence.mapNotNull { it.level }.distinct().size,
             sameTierSignatureMatch = when {
                 sameTierEvidence.size < 2 -> DownloadMismatchSignatureMatch.NOT_COMPARABLE
-                conflicting -> DownloadMismatchSignatureMatch.FALSE
+                wholeTierConflicting -> DownloadMismatchSignatureMatch.FALSE
                 else -> DownloadMismatchSignatureMatch.TRUE
             },
             hashRelation = sameTierEvidence.closedRelation { it.hash?.trim()?.lowercase() },
