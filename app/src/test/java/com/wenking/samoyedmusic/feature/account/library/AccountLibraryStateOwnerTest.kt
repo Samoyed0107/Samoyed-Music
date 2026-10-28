@@ -12,6 +12,10 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.auth.SessionGenerationAuthority
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteMultiTargetResult
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
+import com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResult
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteTargetResult
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -24,6 +28,228 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountLibraryStateOwnerTest {
+    @Test
+    fun r2B04_membershipTerminalSurvivesResourceEpochSupersessionForSessionExpiredAndRisk() {
+        for (failure in listOf(
+            AccountReadFailure.SessionExpired,
+            AccountReadFailure.RiskVerificationRequired("risk-r2"),
+        )) {
+            val scope = TestScope(StandardTestDispatcher())
+            val context = context("user-a", generation = 40)
+            val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+            val terminal = mutableListOf<AccountReadFailure>()
+            val owner = AccountLibraryStateOwner(
+                FakeRepository(
+                    readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
+                    readMembership = { _, _, _ -> pending.await() },
+                ),
+                currentContext = { context },
+                requestScope = scope,
+                onTerminalAuthorizationFailure = { _, error -> terminal += error },
+            )
+
+            owner.refresh()
+            scope.advanceUntilIdle()
+            owner.loadMembership("list-1")
+            scope.advanceUntilIdle()
+            owner.refresh()
+            scope.advanceUntilIdle()
+            assertTrue(owner.state is AccountLibraryState.Content)
+
+            pending.complete(AccountReadResult.Failure(failure))
+            scope.advanceUntilIdle()
+
+            assertEquals(AccountLibraryState.Error(failure), owner.state)
+            assertEquals(listOf(failure), terminal)
+        }
+    }
+
+    @Test
+    fun r2B04_supersededRootTerminalStillInvalidatesCurrentAuthAuthority() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 41)
+        val staleRoot = CompletableDeferred<AccountReadResult<AccountLibrarySnapshot>>()
+        var rootReads = 0
+        val terminal = mutableListOf<AccountReadFailure>()
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = {
+                when (++rootReads) {
+                    1 -> AccountReadResult.Success(snapshot(context, "list-1"))
+                    2 -> staleRoot.await()
+                    else -> AccountReadResult.Success(snapshot(context, "list-1").copy(totalVersion = 6))
+                }
+            }),
+            currentContext = { context },
+            requestScope = scope,
+            onTerminalAuthorizationFailure = { _, error -> terminal += error },
+        )
+
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.refreshAfterMutation()
+        scope.advanceUntilIdle()
+        assertEquals(3, rootReads)
+        assertEquals(6L, (owner.state as AccountLibraryState.Content).snapshot.totalVersion)
+
+        staleRoot.complete(AccountReadResult.Failure(AccountReadFailure.SessionExpired))
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountLibraryState.Error(AccountReadFailure.SessionExpired), owner.state)
+        assertEquals(listOf(AccountReadFailure.SessionExpired), terminal)
+    }
+
+    @Test
+    fun r2B04_oldAccountOrSameUidNewSessionTerminalCannotInvalidateReplacementAuthority() {
+        val replacements = listOf(
+            context("user-b", generation = 43),
+            context("same-user", generation = 43),
+        )
+        replacements.forEach { replacementContext ->
+            val scope = TestScope(StandardTestDispatcher())
+            val first = context("same-user", generation = 42)
+            var current = first
+            val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+            val terminal = mutableListOf<AccountReadFailure>()
+            val owner = AccountLibraryStateOwner(
+                FakeRepository(
+                    readPlaylists = { AccountReadResult.Success(snapshot(current, "list-1")) },
+                    readMembership = { _, _, _ -> pending.await() },
+                ),
+                currentContext = { current },
+                requestScope = scope,
+                onTerminalAuthorizationFailure = { _, error -> terminal += error },
+            )
+
+            owner.refresh()
+            scope.advanceUntilIdle()
+            owner.loadMembership("list-1")
+            scope.advanceUntilIdle()
+            current = replacementContext
+            owner.refreshAuthBinding()
+            owner.refresh()
+            scope.advanceUntilIdle()
+            val replacement = owner.state
+
+            pending.complete(AccountReadResult.Failure(AccountReadFailure.SessionExpired))
+            scope.advanceUntilIdle()
+
+            assertEquals(replacement, owner.state)
+            assertTrue(terminal.isEmpty())
+        }
+    }
+
+    @Test
+    fun r2B04_lateTransportRemainsResourceFencedAndCannotTriggerTerminalCallback() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 44)
+        val pending = CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>()
+        val terminal = mutableListOf<AccountReadFailure>()
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = { AccountReadResult.Success(snapshot(context, "list-1")) },
+                readMembership = { _, _, _ -> pending.await() },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+            onTerminalAuthorizationFailure = { _, error -> terminal += error },
+        )
+
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        owner.refresh()
+        scope.advanceUntilIdle()
+        val replacement = owner.state
+
+        pending.complete(AccountReadResult.Failure(AccountReadFailure.Transport))
+        scope.advanceUntilIdle()
+
+        assertEquals(replacement, owner.state)
+        assertTrue(terminal.isEmpty())
+    }
+
+    @Test
+    fun r2B04_duplicateTerminalResponsesForSameAuthorityNotifyCanonicalAuthOnlyOnce() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 45)
+        val secondPlaylist = playlist("list-2")
+        val root = snapshot(context, "list-1").copy(
+            playlists = snapshot(context, "list-1").playlists + secondPlaylist,
+        )
+        val pending = mapOf(
+            "list-1" to CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>(),
+            "list-2" to CompletableDeferred<AccountReadResult<AccountPlaylistTrackSnapshot>>(),
+        )
+        var terminalCalls = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = { AccountReadResult.Success(root) },
+                readMembership = { _, id, _ -> requireNotNull(pending[id]).await() },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+            onTerminalAuthorizationFailure = { _, _ -> terminalCalls += 1 },
+        )
+
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        owner.loadMembership("list-2")
+        scope.advanceUntilIdle()
+        owner.refresh()
+        scope.advanceUntilIdle()
+        pending.getValue("list-1").complete(AccountReadResult.Failure(AccountReadFailure.SessionExpired))
+        pending.getValue("list-2").complete(AccountReadResult.Failure(AccountReadFailure.SessionExpired))
+        scope.advanceUntilIdle()
+
+        assertEquals(1, terminalCalls)
+        assertEquals(AccountLibraryState.Error(AccountReadFailure.SessionExpired), owner.state)
+    }
+
+    @Test
+    fun r2B02_mutationInvalidationPlusRootRefreshFailureRemainsLoadableNotOrphanLoading() {
+        val scope = TestScope(StandardTestDispatcher())
+        val context = context("user-a", generation = 46)
+        var rootReads = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(
+                readPlaylists = {
+                    if (++rootReads == 1) AccountReadResult.Success(snapshot(context, "list-1"))
+                    else AccountReadResult.Failure(AccountReadFailure.Transport)
+                },
+                readMembership = { _, id, _ -> AccountReadResult.Success(nonEmptyMembership(id)) },
+            ),
+            currentContext = { context },
+            requestScope = scope,
+        )
+
+        owner.refresh()
+        scope.advanceUntilIdle()
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertTrue((owner.state as AccountLibraryState.Content).memberships["list-1"] is AccountPlaylistMembershipState.Content)
+
+        owner.refreshAfterMutation(
+            AccountWritePublishedResult.Multi(
+                AccountWriteMultiTargetResult(
+                    listOf(AccountWriteTargetResult("list-1", AccountWriteOutcome.Succeeded("list-1"))),
+                ),
+            ),
+        )
+        scope.advanceUntilIdle()
+
+        val content = owner.state as AccountLibraryState.Content
+        assertEquals(AccountReadFailure.Transport, content.refreshFailure)
+        assertFalse(content.memberships.containsKey("list-1"))
+
+        owner.loadMembership("list-1")
+        scope.advanceUntilIdle()
+        assertTrue((owner.state as AccountLibraryState.Content).memberships["list-1"] is AccountPlaylistMembershipState.Content)
+    }
+
     @Test
     fun bF02_staleMembershipFailureCannotLeaveOrphanLoading() {
         val scope = TestScope(StandardTestDispatcher())

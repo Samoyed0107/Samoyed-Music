@@ -241,6 +241,20 @@ internal fun currentProfileState(
 }
 
 @Composable
+internal fun AccountMembershipAutoLoadEffect(
+    routeSegment: String,
+    sessionGeneration: SessionGeneration?,
+    providerListId: String,
+    membershipState: AccountPlaylistMembershipPresentationState?,
+    onLoad: (String) -> Unit,
+) {
+    LaunchedEffect(routeSegment, sessionGeneration, membershipState) {
+        if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
+            onLoad(providerListId)
+        }
+    }
+}
+@Composable
 fun KcpNavHost(
     navController: NavHostController,
     searchHistoryStateOwner: SearchHistoryStateOwner,
@@ -1463,11 +1477,13 @@ fun KcpNavHost(
                     val presentation = authority.presentation
                     val providerListId = presentation.routeRef.providerListId
                     val membershipState = accountLibraryContent?.membership(providerListId)
-                    LaunchedEffect(presentation.routeRef.segment, accountLibraryContent?.sessionGeneration) {
-                        if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
-                            onAccountMembershipLoad(providerListId)
-                        }
-                    }
+                    AccountMembershipAutoLoadEffect(
+                        routeSegment = presentation.routeRef.segment,
+                        sessionGeneration = accountLibraryContent?.sessionGeneration,
+                        providerListId = providerListId,
+                        membershipState = membershipState,
+                        onLoad = onAccountMembershipLoad,
+                    )
                     val routeWriteAction = accountRoutePlaylistWriteAction(
                         presentation = presentation,
                         authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,

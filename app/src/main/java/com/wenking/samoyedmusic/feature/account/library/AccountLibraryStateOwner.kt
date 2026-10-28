@@ -57,6 +57,7 @@ class AccountLibraryStateOwner(
 
     private var boundAuthority: PrivateDataAuthority? = null
     private var inFlightRequest: LibraryRequest? = null
+    private var terminalAuthorizationReportedAuthority: PrivateDataAuthority? = null
 
     var state: AccountLibraryState by mutableStateOf(AccountLibraryState.Idle)
         private set
@@ -68,6 +69,7 @@ class AccountLibraryStateOwner(
         committedSnapshotGeneration.incrementAndGet()
         boundAuthority = authority
         inFlightRequest = null
+        terminalAuthorizationReportedAuthority = null
         state = AccountLibraryState.Idle
     }
 
@@ -89,7 +91,11 @@ class AccountLibraryStateOwner(
                         else -> null
                     }
                     is AccountWritePublishedResult.Multi -> result.result.targets
-                        .filter { it.outcome is AccountWriteOutcome.Succeeded || it.outcome is AccountWriteOutcome.Partial }
+                        .filter {
+                            it.outcome == AccountWriteOutcome.NoOpAlreadySatisfied ||
+                                it.outcome is AccountWriteOutcome.Succeeded ||
+                                it.outcome is AccountWriteOutcome.Partial
+                        }
                         .map { it.providerListId }.toSet()
                 }
                 state = content.copy(
@@ -137,6 +143,10 @@ class AccountLibraryStateOwner(
         (requestScope ?: viewModelScope).launch {
             try {
                 val result = repository.readPlaylists(context)
+                if (
+                    result is AccountReadResult.Failure &&
+                    deliverTerminalAuthorizationFailureIfCurrent(context, result.failure)
+                ) return@launch
                 if (libraryRequestGeneration.get() != requestGeneration || !isCurrent(context)) return@launch
                 if (result is AccountReadResult.Failure && result.failure == AccountReadFailure.StaleSession) {
                     committedSnapshotGeneration.incrementAndGet()
@@ -148,13 +158,10 @@ class AccountLibraryStateOwner(
                 }
                 committedSnapshotGeneration.incrementAndGet()
                 state = when (result) {
-                    is AccountReadResult.Failure -> if (result.failure.isTerminalAuthorizationFailure()) {
-                        onTerminalAuthorizationFailure(context, result.failure)
-                        AccountLibraryState.Error(result.failure)
-                    } else {
-                        previousContent?.copy(isRefreshing = false, refreshFailure = result.failure)
-                            ?: AccountLibraryState.Error(result.failure)
-                    }
+                    is AccountReadResult.Failure -> previousContent?.copy(
+                        isRefreshing = false,
+                        refreshFailure = result.failure,
+                    ) ?: AccountLibraryState.Error(result.failure)
                     is AccountReadResult.Success -> {
                         if (result.value.accountIdentity != context.accountIdentity ||
                             result.value.sessionGeneration != context.sessionGeneration
@@ -238,6 +245,10 @@ class AccountLibraryStateOwner(
         (requestScope ?: viewModelScope).launch {
             try {
                 val result = repository.readPlaylistMembership(context, providerListId, providerType, diagnosticContext)
+                if (
+                    result is AccountReadResult.Failure &&
+                    deliverTerminalAuthorizationFailureIfCurrent(context, result.failure)
+                ) return@launch
                 val latestGeneration = membershipRequestGenerations[providerListId]?.get()
                 if (latestGeneration != generation ||
                     committedSnapshotGeneration.get() != snapshotGeneration || !isCurrent(context)
@@ -247,14 +258,6 @@ class AccountLibraryStateOwner(
                 val currentContent = state as? AccountLibraryState.Content ?: return@launch
                 if (!matchesSnapshot(context, currentContent.snapshot)) return@launch
                 if (!currentContent.snapshot.containsProviderListId(providerListId)) return@launch
-                if (result is AccountReadResult.Failure && result.failure.isTerminalAuthorizationFailure()) {
-                    // Terminal auth/risk errors must never leave private Favorites visible.
-                    libraryRequestGeneration.incrementAndGet()
-                    committedSnapshotGeneration.incrementAndGet()
-                    state = AccountLibraryState.Error(result.failure)
-                    onTerminalAuthorizationFailure(context, result.failure)
-                    return@launch
-                }
                 val membershipState = when (result) {
                     is AccountReadResult.Failure -> AccountPlaylistMembershipState.Error(result.failure)
                     is AccountReadResult.Success -> if (result.value.items.isEmpty()) {
@@ -285,6 +288,26 @@ class AccountLibraryStateOwner(
         val current = currentContext() ?: return false
         return current.privateDataAuthority() == captured.privateDataAuthority() &&
             boundAuthority == captured.privateDataAuthority()
+    }
+
+    private fun deliverTerminalAuthorizationFailureIfCurrent(
+        captured: AuthenticatedRequestContext,
+        failure: AccountReadFailure,
+    ): Boolean {
+        if (!failure.isTerminalAuthorizationFailure()) return false
+        val authority = captured.privateDataAuthority()
+        if (currentContext()?.privateDataAuthority() != authority || boundAuthority != authority) return false
+
+        state = AccountLibraryState.Error(failure)
+        if (terminalAuthorizationReportedAuthority == authority) return true
+
+        terminalAuthorizationReportedAuthority = authority
+        libraryRequestGeneration.incrementAndGet()
+        committedSnapshotGeneration.incrementAndGet()
+        inFlightRequest = null
+        membershipInFlightSnapshotGenerations.clear()
+        onTerminalAuthorizationFailure(captured, failure)
+        return true
     }
 
     private fun matchesSnapshot(context: AuthenticatedRequestContext, snapshot: AccountLibrarySnapshot): Boolean =

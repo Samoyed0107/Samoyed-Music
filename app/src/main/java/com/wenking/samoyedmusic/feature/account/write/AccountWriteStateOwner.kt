@@ -188,7 +188,7 @@ class AccountWriteStateOwner(
             ResultClassification.Failed -> AccountWriteState.Failed(result)
             ResultClassification.Ambiguous -> AccountWriteState.Ambiguous(result)
         }
-        if (classification == ResultClassification.Succeeded || classification == ResultClassification.Partial) {
+        if (result.hasConfirmedReconciliationEvidence()) {
             onReconciledSuccess(result)
         }
     }
@@ -211,6 +211,22 @@ class AccountWriteStateOwner(
 }
 
 private enum class ResultClassification { Succeeded, Partial, Failed, Ambiguous }
+
+private fun AccountWriteOutcome.hasConfirmedReconciliationEvidence(): Boolean = when (this) {
+    AccountWriteOutcome.NoOpAlreadySatisfied,
+    is AccountWriteOutcome.Succeeded,
+    is AccountWriteOutcome.Partial,
+    -> true
+    is AccountWriteOutcome.Failed,
+    AccountWriteOutcome.Ambiguous,
+    AccountWriteOutcome.AmbiguousCreateOutcome,
+    -> false
+}
+
+private fun AccountWritePublishedResult.hasConfirmedReconciliationEvidence(): Boolean = when (this) {
+    is AccountWritePublishedResult.Single -> outcome.hasConfirmedReconciliationEvidence()
+    is AccountWritePublishedResult.Multi -> result.targets.any { it.outcome.hasConfirmedReconciliationEvidence() }
+}
 
 private fun AccountWritePublishedResult.classification(): ResultClassification = when (this) {
     is AccountWritePublishedResult.Single -> when (outcome) {

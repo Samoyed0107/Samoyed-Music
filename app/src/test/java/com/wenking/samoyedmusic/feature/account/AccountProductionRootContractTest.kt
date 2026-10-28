@@ -36,7 +36,10 @@ class AccountProductionRootContractTest {
         assertTrue(navigation.contains("resolvePlaylistRouteAuthority("))
         assertTrue(accountPlaylistRoute.contains("is PlaylistRouteAuthority.Account"))
         assertTrue(accountPlaylistRoute.contains("accountPlaylistDetailProjection"))
-        assertTrue(accountPlaylistRoute.contains("onAccountMembershipLoad(providerListId)"))
+        assertTrue(accountPlaylistRoute.contains("AccountMembershipAutoLoadEffect("))
+        assertTrue(accountPlaylistRoute.contains("membershipState = membershipState"))
+        assertTrue(accountPlaylistRoute.contains("onLoad = onAccountMembershipLoad"))
+        assertTrue(navigation.contains("LaunchedEffect(routeSegment, sessionGeneration, membershipState)"))
         assertFalse(accountPlaylistRoute.contains("FakePlaylistDetailData"))
     }
 
