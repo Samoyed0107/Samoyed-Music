@@ -588,6 +588,15 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             standardAssembly.admitTransfer(coordinator, request, presentation, partial, timestamp)
         },
         authorizeExplicitResume = { attempt, partial -> preparedTransferSources?.reauthorizeResume(attempt, partial) },
+        reauthorizeFailedPublication = { attempt ->
+            if (attempt.requestIdentity.backendProvenance ==
+                KugouBackendProvenance.Known(KugouBackend.LITE)
+            ) {
+                liteDownloadAuthority.resolve(attempt.requestIdentity)
+            } else {
+                null
+            }
+        },
         currentStandardAuthority = if (preparationEnabled) ::currentVipPreparationAuthority else null,
     )
 

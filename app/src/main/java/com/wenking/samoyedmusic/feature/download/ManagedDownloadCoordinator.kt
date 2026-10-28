@@ -434,13 +434,29 @@ class ManagedDownloadCoordinator(
     suspend fun recoverFailedPublicationIfCurrent(
         expected: ManagedDownloadAttempt,
         now: Long,
+        freshAuthorization: DownloadSourceDescriptor? = null,
         isAuthorized: () -> Boolean,
     ): Boolean = lane(expected.requestIdentity.ownershipKey).withLock {
         val current = repository.getAttempt(expected.managedDownloadId) ?: return@withLock false
         if (current != expected || current.phase != ManagedDownloadAttemptPhase.FailedPublish ||
             !isAuthorized()
         ) return@withLock false
-        recoverPublication(current, now)
+        val lite = current.requestIdentity.backendProvenance ==
+            KugouBackendProvenance.Known(KugouBackend.LITE)
+        val sessionCurrent = if (lite) {
+            val fresh = freshAuthorization ?: return@withLock false
+            val checkpoint = current.partialDescriptor ?: return@withLock false
+            if (fresh.authorityScope != DownloadSourceAuthorityScope.CurrentAccountSession ||
+                fresh.transferSessionCurrent == null ||
+                fresh.transferSessionCurrent.invoke() == false ||
+                !checkpoint.isCompatibleWith(fresh) ||
+                checkpoint.bytesStored != checkpoint.expectedFileSize
+            ) return@withLock false
+            fresh.transferSessionCurrent
+        } else {
+            null
+        }
+        recoverPublication(current, now, sessionCurrent)
         true
     }
 
@@ -666,11 +682,15 @@ class ManagedDownloadCoordinator(
         return ManagedDownloadOperationResult.Failed(detail)
     }
 
-    private fun recoverValidatedAttempt(attempt: ManagedDownloadAttempt, now: Long) {
+    private fun recoverValidatedAttempt(
+        attempt: ManagedDownloadAttempt,
+        now: Long,
+        sessionCurrent: (() -> Boolean)? = null,
+    ) {
         val privatePartial = File(attempt.partialPath)
         val validation = validatePersistedBytes(attempt, privatePartial)
         if (validation is DownloadCompletionValidation.Valid) {
-            publishValidatedLocked(attempt, validation.artifact, privatePartial, now)
+            publishValidatedLocked(attempt, validation.artifact, privatePartial, now, sessionCurrent)
         } else if (validation is DownloadCompletionValidation.Rejected) {
             repository.putAttempt(
                 attempt.copy(
@@ -682,10 +702,18 @@ class ManagedDownloadCoordinator(
         }
     }
 
-    private fun recoverPublication(attempt: ManagedDownloadAttempt, now: Long) {
+    private fun recoverPublication(
+        attempt: ManagedDownloadAttempt,
+        now: Long,
+        sessionCurrent: (() -> Boolean)? = null,
+    ) {
         val assetKey = attempt.mediaStoreAssetKey
         if (assetKey == null) {
-            recoverValidatedAttempt(attempt.copy(phase = ManagedDownloadAttemptPhase.TransferBytesComplete), now)
+            recoverValidatedAttempt(
+                attempt.copy(phase = ManagedDownloadAttemptPhase.TransferBytesComplete),
+                now,
+                sessionCurrent,
+            )
             return
         }
         when (val inspection = mediaStore.inspect(assetKey)) {
@@ -697,7 +725,7 @@ class ManagedDownloadCoordinator(
                         failureDetail = null,
                     )
                     repository.putAttempt(finalized)
-                    recoverFinalized(finalized, now)
+                    recoverFinalized(finalized, now, sessionCurrent)
                 } else if (inspection.isPending) {
                     when (mediaStore.delete(assetKey)) {
                         MediaStoreDeleteResult.Deleted,
@@ -710,7 +738,7 @@ class ManagedDownloadCoordinator(
                                 failureDetail = null,
                             )
                             repository.putAttempt(reset)
-                            recoverValidatedAttempt(reset, now)
+                            recoverValidatedAttempt(reset, now, sessionCurrent)
                         }
                         is MediaStoreDeleteResult.Failure -> repository.putAttempt(
                             attempt.copy(phase = ManagedDownloadAttemptPhase.FailedPublish, updatedAtEpochMillis = now),
@@ -728,13 +756,17 @@ class ManagedDownloadCoordinator(
                     failureDetail = null,
                 )
                 repository.putAttempt(reset)
-                recoverValidatedAttempt(reset, now)
+                recoverValidatedAttempt(reset, now, sessionCurrent)
             }
             is MediaStoreAssetInspection.Unverified -> Unit
         }
     }
 
-    private fun recoverFinalized(attempt: ManagedDownloadAttempt, now: Long) {
+    private fun recoverFinalized(
+        attempt: ManagedDownloadAttempt,
+        now: Long,
+        sessionCurrent: (() -> Boolean)? = null,
+    ) {
         val assetKey = attempt.mediaStoreAssetKey ?: run {
             repository.putAttempt(
                 attempt.copy(
@@ -748,10 +780,23 @@ class ManagedDownloadCoordinator(
         when (val inspection = mediaStore.inspect(assetKey)) {
             is MediaStoreAssetInspection.Present -> {
                 if (!inspection.isPending && inspection.sizeBytes == attempt.expectedFileSize) {
+                    if (sessionCurrent?.invoke() == false) {
+                        settlePublishFailure(
+                            attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
+                            assetKey,
+                            "Lite session revoked before recovered completion.",
+                            now,
+                        )
+                        return
+                    }
                     val artifact = persistedArtifact(attempt) ?: return
                     commitCompleted(attempt, artifact, File(attempt.partialPath), now)
                 } else if (inspection.isPending) {
-                    recoverPublication(attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing), now)
+                    recoverPublication(
+                        attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
+                        now,
+                        sessionCurrent,
+                    )
                 } else {
                     settlePublishFailure(
                         attempt.copy(phase = ManagedDownloadAttemptPhase.Publishing),
@@ -769,7 +814,7 @@ class ManagedDownloadCoordinator(
                     failureDetail = null,
                 )
                 repository.putAttempt(reset)
-                recoverValidatedAttempt(reset, now)
+                recoverValidatedAttempt(reset, now, sessionCurrent)
             }
             is MediaStoreAssetInspection.Unverified -> Unit
         }

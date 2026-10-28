@@ -138,6 +138,8 @@ internal class ProductionDownloadRootController(
         coordinator::deleteDownloadIfCurrent,
     private val authorizeExplicitResume: suspend (ManagedDownloadAttempt, File) -> DownloadResumeRejection? =
         { _, _ -> null },
+    private val reauthorizeFailedPublication: suspend (ManagedDownloadAttempt) -> DownloadSourceResult? =
+        { null },
     private val currentStandardAuthority: (() -> VipPreparationAuthority?)? = null,
 ) {
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -357,7 +359,23 @@ internal class ProductionDownloadRootController(
     ) {
         if (expected.phase != ManagedDownloadAttemptPhase.FailedPublish || !isAuthorized()) return
         scope.launch {
-            if (coordinator.recoverFailedPublicationIfCurrent(expected, now(), isAuthorized)) {
+            val freshAuthorization = if (
+                expected.requestIdentity.backendProvenance ==
+                KugouBackendProvenance.Known(KugouBackend.LITE)
+            ) {
+                (reauthorizeFailedPublication(expected) as? DownloadSourceResult.Success)?.descriptor
+                    ?: return@launch
+            } else {
+                null
+            }
+            if (!isAuthorized()) return@launch
+            if (coordinator.recoverFailedPublicationIfCurrent(
+                    expected = expected,
+                    now = now(),
+                    freshAuthorization = freshAuthorization,
+                    isAuthorized = isAuthorized,
+                )
+            ) {
                 refresh(initialized = true)
             }
         }
