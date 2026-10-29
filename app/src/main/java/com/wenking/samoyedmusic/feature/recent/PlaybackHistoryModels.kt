@@ -56,6 +56,8 @@ data class PlaybackHistorySong(
     val remoteAuthority: PlaybackHistoryRemoteAuthority? = null,
     val legacyKeyAliases: Set<String> = emptySet(),
     val metadataEvidence: PlaybackHistoryMetadataEvidenceEnvelope? = null,
+    val playlistHistoryKey: String? = null,
+    val albumHistoryKey: String? = null,
     val localVolumeName: String? = null,
     val localMediaStoreId: Long? = null,
     val hash: String? = null,

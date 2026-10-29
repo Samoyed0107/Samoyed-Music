@@ -138,6 +138,8 @@ internal class PlaybackHistoryDiskCodec(
             row.optionalExactLong("durationMs")
             if (isV2) {
                 row.optionalString("canonicalSongId")
+                row.optionalString("playlistHistoryKey")
+                row.optionalString("albumHistoryKey")
                 row.requiredStringArray("legacyKeyAliases")
                 row.optionalObject("remoteAuthority")?.let { authority ->
                     authority.requiredString("provenance")
@@ -197,6 +199,8 @@ internal class PlaybackHistoryDiskCodec(
                 row.add("legacyKeyAliases", com.google.gson.JsonArray())
             }
             row.add("metadataEvidence", JsonNull.INSTANCE)
+            row.add("playlistHistoryKey", JsonNull.INSTANCE)
+            row.add("albumHistoryKey", JsonNull.INSTANCE)
         }
         return migrated
     }

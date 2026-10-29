@@ -57,6 +57,14 @@ internal fun PlaybackQueueEntry.toPlaybackHistoryCommandOrNull(): PlaybackHistor
                 identityKind = PlaybackHistorySongIdentityKind.REMOTE_CATALOG,
                 canonicalSongId = remoteRef.canonicalId(),
                 remoteAuthority = PlaybackHistoryRemoteAuthority.from(binding),
+                metadataEvidence = when {
+                    song.providerAlbumAudioId != null || song.providerAudioId != null ->
+                        PlaybackHistoryMetadataEvidenceEnvelope(
+                            albumAudioId = song.providerAlbumAudioId,
+                            audioId = song.providerAudioId,
+                        )
+                    else -> null
+                },
                 hash = song.hash,
                 title = song.title,
                 artist = song.artist,

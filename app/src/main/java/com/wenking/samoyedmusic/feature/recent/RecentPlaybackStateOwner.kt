@@ -18,6 +18,10 @@ import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
+import com.wenking.samoyedmusic.playback.AudioPlaybackCollectionContext
+import com.wenking.samoyedmusic.playback.AudioPlaybackPlaylistContext
+import com.wenking.samoyedmusic.playback.PlaybackRecentContext
 
 data class ProductionRecentSongEntry(
     val key: String,
@@ -26,6 +30,7 @@ data class ProductionRecentSongEntry(
     val lastPlayedSequence: Long,
     val canonicalSongId: String? = null,
     val remoteBinding: KugouRemoteBinding? = null,
+    val recentContext: PlaybackRecentContext? = null,
 ) {
     val historyEntryId: String get() = key
 }
@@ -95,6 +100,8 @@ fun PlaybackHistorySnapshot.toProductionRecentPlaybackProjection(): ProductionRe
                         PlaybackAccess.Free
                     },
                     artistRef = entry.artistRefId?.let { id -> ArtistRef(id, requireNotNull(entry.artistRefName)) },
+                    providerAlbumAudioId = entry.metadataEvidence?.albumAudioId,
+                    providerAudioId = entry.metadataEvidence?.audioId,
                 ),
                 localAssetKey = if (entry.identityKind == PlaybackHistorySongIdentityKind.LOCAL_MEDIASTORE) {
                     MediaStoreAssetKey(requireNotNull(entry.localVolumeName), requireNotNull(entry.localMediaStoreId))
@@ -108,6 +115,7 @@ fun PlaybackHistorySnapshot.toProductionRecentPlaybackProjection(): ProductionRe
                 } else {
                     null
                 },
+                recentContext = entry.toRecentContext(state),
             )
         },
         playlists = state.playlistsByKey.values
@@ -156,6 +164,39 @@ fun PlaybackHistorySnapshot.toProductionRecentPlaybackProjection(): ProductionRe
             )
         },
     )
+
+private fun PlaybackHistorySong.toRecentContext(
+    state: PlaybackHistoryPersistentState,
+): PlaybackRecentContext? {
+    val playlist = playlistHistoryKey?.let(state.playlistsByKey::get)?.let { row ->
+        val ref = RemoteCatalogRef.parseCanonicalId(row.key)
+            ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Playlist }
+            ?: return null
+        AudioPlaybackPlaylistContext(
+            playlistRef = ref,
+            title = row.title,
+            creator = row.creator,
+            songCount = row.songCount,
+            artworkUrl = row.artworkUrl,
+        )
+    }
+    val album = albumHistoryKey?.let(state.albumsByKey::get)?.let { row ->
+        val ref = RemoteCatalogRef.parseCanonicalId(row.key)
+            ?.takeIf { it.entityKind == RemoteCatalogEntityKind.Album }
+            ?: return null
+        AudioPlaybackAlbumContext(
+            albumRef = ref,
+            title = row.title,
+            artist = row.artist,
+            songCount = row.songCount,
+            artworkUrl = row.artworkUrl,
+        )
+    }
+    if (playlist == null && album == null) return null
+    return PlaybackRecentContext(
+        collection = AudioPlaybackCollectionContext(playlist = playlist, album = album),
+    )
+}
 
 private fun <T> Collection<T>.sortedRecent(
     sequence: (T) -> Long,

@@ -228,9 +228,7 @@ class PlayerCommentsStateOwner(
         job = scope.launch {
             when (val result = repository.load(targetSnapshot, sort, page, pageSize)) {
                 is RemoteDataResult.Failure -> if (current(token, targetSnapshot)) {
-                    state = if (append && prior != null && result.error == RemoteDataError.InvalidResponse) {
-                        PlayerCommentsState.Content(targetSnapshot, sort, prior)
-                    } else if (append && prior != null) {
+                    state = if (append && prior != null) {
                         PlayerCommentsState.AppendError(targetSnapshot, sort, prior, result.error)
                     } else {
                         PlayerCommentsState.Error(targetSnapshot, sort, result.error)
@@ -238,7 +236,12 @@ class PlayerCommentsStateOwner(
                 }
                 is RemoteDataResult.Success -> if (current(token, targetSnapshot)) {
                     if (append && prior != null && result.value.resource != prior.resource) {
-                        state = PlayerCommentsState.Content(targetSnapshot, sort, prior)
+                        state = PlayerCommentsState.AppendError(
+                            targetSnapshot,
+                            sort,
+                            prior,
+                            RemoteDataError.InvalidResponse,
+                        )
                         return@launch
                     }
                     nextPage = page + 1
@@ -291,9 +294,7 @@ class PlayerCommentsStateOwner(
                 )
             ) {
                 is RemoteDataResult.Failure -> if (currentReply(token, targetSnapshot, thread)) {
-                    repliesState = if (append && prior != null && result.error == RemoteDataError.InvalidResponse) {
-                        PlayerRepliesState.Content(thread, parent, prior)
-                    } else if (append && prior != null) {
+                    repliesState = if (append && prior != null) {
                         PlayerRepliesState.AppendError(thread, parent, prior, result.error)
                     } else {
                         PlayerRepliesState.Error(thread, parent, result.error)
@@ -301,7 +302,12 @@ class PlayerCommentsStateOwner(
                 }
                 is RemoteDataResult.Success -> if (currentReply(token, targetSnapshot, thread)) {
                     if (append && prior != null && result.value.resource != prior.resource) {
-                        repliesState = PlayerRepliesState.Content(thread, parent, prior)
+                        repliesState = PlayerRepliesState.AppendError(
+                            thread,
+                            parent,
+                            prior,
+                            RemoteDataError.InvalidResponse,
+                        )
                         return@launch
                     }
                     nextReplyPage = page + 1

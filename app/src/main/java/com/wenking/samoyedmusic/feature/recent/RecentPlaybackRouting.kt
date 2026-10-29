@@ -35,5 +35,6 @@ internal fun ProductionRecentSongEntry.toPlaybackQueueEntryOrNull(
         source = PlaybackQueueSource.RemoteCatalog,
         sourceContext = PlaybackSourceContext.RemoteResolution,
         remoteBinding = binding,
+        recentContext = recentContext,
     )
 }

@@ -74,13 +74,27 @@ class AtomicFilePlaybackHistoryRepository private constructor(
                 command.collections
             }
         }
+        val recordedSong = song.copy(
+            playlistHistoryKey = collections
+                .filterIsInstance<PlaybackHistoryCollectionRecord.Playlist>()
+                .singleOrNull()
+                ?.playlist
+                ?.key,
+            albumHistoryKey = collections
+                .filterIsInstance<PlaybackHistoryCollectionRecord.Album>()
+                .singleOrNull()
+                ?.album
+                ?.takeIf { it.routeKind == PlaybackHistoryAlbumRouteKind.REMOTE_CATALOG }
+                ?.key,
+        )
 
         return mutate { original ->
             val base = ensureSequenceCapacity(original)
             val sequence = base.lastAssignedSequence + 1L
             var updated = base.copy(
                 lastAssignedSequence = sequence,
-                songsByKey = base.songsByKey + (song.key to song.copy(lastPlayedSequence = sequence)),
+                songsByKey = base.songsByKey +
+                    (recordedSong.key to recordedSong.copy(lastPlayedSequence = sequence)),
             )
             collections.forEach { collection ->
                 updated = when (collection) {
@@ -256,6 +270,12 @@ private fun validateIncomingSong(song: PlaybackHistorySong): String? {
     if (song.durationMs != null && song.durationMs < 0L) return "Song duration must not be negative."
     if ((song.artistRefId == null) != (song.artistRefName == null)) return "Artist reference ID and name must be supplied together."
     if (song.legacyKeyAliases.any(String::isBlank)) return "Legacy Song history aliases must be nonblank."
+    if (song.playlistHistoryKey != null && !song.playlistHistoryKey.isCanonicalRemote(RemoteCatalogEntityKind.Playlist)) {
+        return "Song Playlist history membership requires canonical remote Playlist identity."
+    }
+    if (song.albumHistoryKey != null && !song.albumHistoryKey.isCanonicalRemote(RemoteCatalogEntityKind.Album)) {
+        return "Song Album history membership requires canonical remote Album identity."
+    }
     song.metadataEvidence?.let { evidence ->
         if (evidence.revision != PLAYBACK_HISTORY_METADATA_EVIDENCE_REVISION) {
             return "Unsupported playback-history metadata evidence revision."
@@ -294,8 +314,18 @@ private fun validateIncomingSong(song: PlaybackHistorySong): String? {
                     return "Legacy remote history without native evidence must preserve its historical canonical key alias."
                 }
             } else {
-                if (native.role != KugouNativeIdentityRole.MIX_SONG_ID || native.value != canonical.nativeId) {
-                    return "Remote catalog history binding must match canonical Kugou Mix Song identity."
+                val nativeMatchesCanonical = native.value == canonical.nativeId
+                val nativeRoleValid = when (native.role) {
+                    KugouNativeIdentityRole.MIX_SONG_ID -> nativeMatchesCanonical
+                    KugouNativeIdentityRole.ALBUM_AUDIO_ID -> {
+                        nativeMatchesCanonical &&
+                            native.value.toLongOrNull()?.let { it > 0L } == true &&
+                            song.metadataEvidence?.albumAudioId == native.value
+                    }
+                    else -> false
+                }
+                if (!nativeRoleValid) {
+                    return "Remote catalog history binding must preserve a proven canonical MixSong or AlbumAudio identity."
                 }
                 val binding = KugouRemoteBinding(authority.provenance, native)
                 if (song.key != playbackHistoryQualifiedRemoteKey(binding)) {
@@ -370,6 +400,12 @@ internal fun validatePlaybackHistoryPersistentState(state: PlaybackHistoryPersis
         require(key == value.key) { "Song history map key mismatch." }
         require(validateIncomingSong(value) == null) { validateIncomingSong(value).orEmpty() }
         requirePersistedSequence(value.lastPlayedSequence, state.lastAssignedSequence)
+        value.playlistHistoryKey?.let { membership ->
+            require(membership in state.playlistsByKey) { "Song Playlist history membership is missing its collection row." }
+        }
+        value.albumHistoryKey?.let { membership ->
+            require(membership in state.albumsByKey) { "Song Album history membership is missing its collection row." }
+        }
     }
     val primaryKeys = state.songsByKey.keys
     val aliasOwners = mutableMapOf<String, String>()
