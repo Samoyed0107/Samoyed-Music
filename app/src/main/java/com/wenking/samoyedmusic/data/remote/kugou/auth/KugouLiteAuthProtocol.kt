@@ -354,8 +354,7 @@ internal class KugouLiteAuthRequestFactory(
             .url(url)
             .post(body.toRequestBody(JSON))
             .header("Content-Type", "application/json; charset=UTF-8")
-            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
-            .boundedLiteAuthResponse()
+            .boundedLiteListeningRankResponse()
             .build()
     }
 
@@ -464,6 +463,13 @@ internal class KugouLiteAuthRequestFactory(
             .header("kg-rec", "1")
             .header("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
             .header("Accept", "application/json")
+
+    private fun Request.Builder.boundedLiteListeningRankResponse(): Request.Builder =
+        tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(
+                KugouAuthResponseLimit::class.java,
+                KugouAuthResponseLimit(LITE_LISTENING_RANK_MAX_RESPONSE_BYTES),
+            )
 
     private fun Request.Builder.boundedLiteAuthResponse(): Request.Builder =
         tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
@@ -859,6 +865,7 @@ private const val LITE_LISTENING_RANK_PLATFORM = "1070"
 private const val LITE_COLLECTION_ROOT_PATH = "/cloudlist.service/v8/get_all_list"
 private const val LITE_COLLECTION_MEMBERS_PATH = "/cloudlist.service/v3/get_list_all_file"
 private const val LITE_COLLECTION_MAX_RESPONSE_BYTES = 1_048_576L
+private const val LITE_LISTENING_RANK_MAX_RESPONSE_BYTES = 1_048_576L
 private const val LITE_GIT_VERSION = "257ad25"
 private const val LITE_APP_KEY = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA"
 private const val LITE_QR_CREATE_URL = "https://login-user.kugou.com/v2/qrcode"

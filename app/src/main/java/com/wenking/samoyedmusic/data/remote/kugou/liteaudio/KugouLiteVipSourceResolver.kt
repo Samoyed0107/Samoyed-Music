@@ -757,11 +757,13 @@ internal class KugouLiteVipSourceResolver(
             )
             val returnedHashState = sourceIdentityState(sourceEvidence.returnedHash, playbackHash)
             val standardHashState = sourceIdentityState(sourceEvidence.standardHash, baseHash)
-            val containerState = when {
-                sourceEvidence.extName == null -> "MISSING"
-                sourceContainerMatches(candidate.quality, sourceEvidence.extName, oggRendition) -> "MATCH"
-                else -> "CONFLICT"
-            }
+            val sourceCandidates = sourceEvidence.urls + sourceEvidence.backupUrls
+            val containerState = sourceContainerState(
+                candidate.quality,
+                sourceEvidence.extName,
+                oggRendition,
+                sourceCandidates,
+            )
             LiteAudioPlaybackDiagnostics.emitChargedIdentity(
                 diagnosticAttempt,
                 candidate.quality,
@@ -769,7 +771,6 @@ internal class KugouLiteVipSourceResolver(
                 standardHashState,
                 containerState,
             )
-            val sourceCandidates = sourceEvidence.urls + sourceEvidence.backupUrls
             val rejectedUri = sourceCandidates.firstOrNull { !it.isSafeLiteVipChargedMediaUri() }
             when {
                 sourceCandidates.isEmpty() ->
@@ -889,7 +890,7 @@ internal class KugouLiteVipSourceResolver(
                 )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
             }
-            if (!sourceContainerMatches(candidate.quality, sourceEvidence.extName, oggRendition)) {
+            if (containerState == "MISSING") {
                 LiteAudioPlaybackDiagnostics.emitChargedReject(
                     diagnosticAttempt, candidate.quality, "CONTAINER_MISSING", "TERMINAL_FAILURE",
                 )
@@ -1110,17 +1111,36 @@ private fun LiteChargedSourceEvidence.toFavoriteWriteMetadataOrNull(
     )
 }
 
-private fun sourceContainerMatches(
+private fun sourceContainerState(
     quality: AudioQuality,
     extName: String?,
     oggRendition: Boolean = false,
-): Boolean =
-    when (quality) {
-        AudioQuality.Standard, AudioQuality.HighQuality ->
-            extName?.lowercase() == if (oggRendition) "ogg" else "mp3"
-        AudioQuality.SuperQuality, AudioQuality.HiRes -> extName?.lowercase() == "flac"
-        AudioQuality.Unknown -> false
+    sourceCandidates: List<String>,
+): String {
+    val expected = when (quality) {
+        AudioQuality.Standard, AudioQuality.HighQuality -> if (oggRendition) "ogg" else "mp3"
+        AudioQuality.SuperQuality, AudioQuality.HiRes -> "flac"
+        AudioQuality.Unknown -> return "CONFLICT"
     }
+    val provider = extName?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+    if (provider == expected) return "MATCH"
+
+    // A concrete known container is authoritative contradictory evidence. Never let a path
+    // suffix relabel MP3/OGG as lossless or FLAC as a different selected rendition.
+    if (provider in setOf("mp3", "ogg", "flac")) return "CONFLICT"
+
+    // Some charged-source responses use a quality/codec label instead of a literal container
+    // name. The URI remains protected by hash, authority and strict KuGou media admission.
+    val uriConfirmsExpected = sourceCandidates.isNotEmpty() && sourceCandidates.all { candidate ->
+        val path = runCatching { java.net.URI(candidate).path }.getOrNull() ?: return@all false
+        path.substringAfterLast('.', "").lowercase() == expected
+    }
+    return when {
+        uriConfirmsExpected -> "COMPATIBLE"
+        provider == null -> "MISSING"
+        else -> "CONFLICT"
+    }
+}
 
 private class CurrentLiteVipSourceGuard(
     override val exactUri: String,

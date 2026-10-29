@@ -106,7 +106,7 @@ internal class KugouSongCommentsRequestFactory(
             "mid" to context.mid,
             "dfid" to context.dfid,
             "uuid" to context.uuid,
-            "userid" to "0",
+            "ver" to "6",
             "mixsongid" to target.locator.value,
             "need_show_image" to "1",
             "p" to page.toString(),
@@ -132,7 +132,6 @@ internal class KugouSongCommentsRequestFactory(
             .url(url.toHttpUrl())
             .post(body)
             .kugouAndroidHeaders(
-                router = "mcomment.kugou.com",
                 context = context,
                 clientTime = clientTime,
             )

@@ -18,7 +18,7 @@ internal object LiteAudioPlaybackDiagnostics {
         "OTHER_PARSE_INVALID",
     )
     private val CHARGED_HASH_STATE = setOf("MATCH", "MISSING", "CONFLICT")
-    private val CHARGED_CONTAINER_STATE = setOf("MATCH", "MISSING", "CONFLICT")
+    private val CHARGED_CONTAINER_STATE = setOf("MATCH", "COMPATIBLE", "MISSING", "CONFLICT")
     private val CHARGED_URI_STATE = setOf("URI_NONE", "URI_PRESENT_SAFE", "URI_PRESENT_REJECTED")
     private val CHARGED_URI_REJECT = setOf("NONE", "SCHEME", "HOST", "PORT", "PATH", "EXTENSION", "FORMAT")
     private val CHARGED_DECISION = setOf("CANDIDATE_CONTINUE", "TERMINAL_FAILURE")

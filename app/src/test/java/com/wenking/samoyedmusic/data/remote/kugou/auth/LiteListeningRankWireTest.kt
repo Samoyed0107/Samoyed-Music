@@ -66,6 +66,10 @@ class LiteListeningRankWireTest {
             request.url.queryParameter("signature"),
         )
         assertNotNull(request.tag(KugouNoAutomaticReplay::class.java))
+        assertEquals(
+            1_048_576L,
+            request.tag(KugouAuthResponseLimit::class.java)?.maximumBytes,
+        )
         assertFalse(request.url.queryParameterNames.contains("token"))
         assertEquals(null, request.header("X-Router"))
         assertEquals(null, request.header("KG-TID"))

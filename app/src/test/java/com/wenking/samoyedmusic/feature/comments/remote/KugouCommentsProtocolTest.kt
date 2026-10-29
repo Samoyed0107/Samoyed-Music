@@ -33,8 +33,22 @@ class KugouCommentsProtocolTest {
         assertEquals("11590", lite.bodyText()["clientver"])
         assertEquals("101", standard.bodyText()["mixsongid"])
         assertEquals("101", lite.bodyText()["mixsongid"])
+        assertEquals("6", standard.bodyText()["ver"])
+        assertEquals("6", lite.bodyText()["ver"])
+        assertEquals("1", standard.bodyText()["need_show_image"])
+        assertEquals("1", lite.bodyText()["need_show_image"])
+        assertEquals("1", standard.bodyText()["show_classify"])
+        assertEquals("1", lite.bodyText()["show_hotword_list"])
+        assertEquals("0", standard.bodyText()["extdata"])
+        assertEquals("0", lite.bodyText()["extdata"])
+        for (unsupported in listOf("userid", "kugouid", "clienttoken", "key", "show_weightlist", "show_admin_tags")) {
+            assertFalse(standard.bodyText().containsKey(unsupported))
+            assertFalse(lite.bodyText().containsKey(unsupported))
+        }
         assertFalse(standard.headers.names().any { it.equals("Authorization", ignoreCase = true) })
         assertFalse(lite.headers.names().any { it.equals("Authorization", ignoreCase = true) })
+        assertFalse(standard.headers.names().any { it.equals("x-router", ignoreCase = true) })
+        assertFalse(lite.headers.names().any { it.equals("x-router", ignoreCase = true) })
         assertNotEquals(standard.bodyText()["signature"], lite.bodyText()["signature"])
     }
 
