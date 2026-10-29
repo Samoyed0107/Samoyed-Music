@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.diagnostics
 
 import android.util.Log
+import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailureDiagnosticCategory
@@ -19,6 +20,34 @@ internal object RuntimeClosureDiagnostics {
     fun rankSynthetic599(attempt: PlaybackDiagnosticAttempt?, category: AuthFailureDiagnosticCategory) {
         if (attempt?.sourceKind != PlaybackDiagnosticSourceKind.RANK) return
         emit("RANK_SYNTHETIC_599", "category=${category.name}")
+    }
+
+    fun rankSynthetic599ForPadRank(attempt: RankPadDiagnosticAttempt?, category: AuthFailureDiagnosticCategory) {
+        if (attempt == null) return
+        emit("RANK_SYNTHETIC_599", "attempt_id=${attempt.attemptId} category=${category.name}")
+    }
+
+    /** Closed-vocabulary diagnostics; never records response bodies or IDs. */
+    fun commentsWireShape(stage: String, backend: KugouBackend, httpStatus: Int?, body: String) {
+        if (!BuildConfig.DEBUG && observer == null) return
+        val trimmed = body.trim()
+        val parsed = runCatching { JsonParser.parseString(trimmed) }.getOrNull()
+        val root = parsed?.takeIf { it.isJsonObject }?.asJsonObject
+        val data = root?.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+        val rootType = when {
+            trimmed.isEmpty() -> "EMPTY"
+            root != null -> "OBJECT"
+            parsed == null -> "UNPARSEABLE"
+            parsed.isJsonArray -> "ARRAY"
+            else -> "OTHER_JSON"
+        }
+        emit("COMMENTS_WIRE_SHAPE",
+            "stage=${safeToken(stage)} backend=${backend.name} http_status=${safeStatus(httpStatus)} " +
+            "root_type=$rootType root_status=${root?.has("status") == true} " +
+            "root_code=${root?.has("err_code") == true || root?.has("error_code") == true} " +
+            "data_object=${data != null} resource_root=${root?.has("childrenid") == true || root?.has("special_child_id") == true} " +
+            "resource_data=${data?.has("childrenid") == true || data?.has("special_child_id") == true} " +
+            "list_root=${root?.get("list")?.isJsonArray == true} list_data=${data?.get("list")?.isJsonArray == true}")
     }
 
     fun comments(

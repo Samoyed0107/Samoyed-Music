@@ -296,6 +296,7 @@ internal class KugouSongCommentsRemoteSource(
     ) {
         val response = (wire as? RemoteDataResult.Success)?.value
         val error = (parsed as? RemoteDataResult.Failure)?.error
+        response?.let { RuntimeClosureDiagnostics.commentsWireShape(stage, target.backend, it.statusCode, it.body) }
         RuntimeClosureDiagnostics.comments(
             stage = stage,
             backend = target.backend,

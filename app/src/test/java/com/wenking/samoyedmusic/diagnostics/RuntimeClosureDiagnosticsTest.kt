@@ -14,6 +14,11 @@ class RuntimeClosureDiagnosticsTest {
         try {
             val attempt = PlaybackDiagnosticAttempt(9L, PlaybackDiagnosticSourceKind.RANK)
             RuntimeClosureDiagnostics.rankSynthetic599(attempt, AuthFailureDiagnosticCategory.TLS)
+            RuntimeClosureDiagnostics.rankSynthetic599ForPadRank(RankPadDiagnosticAttempt(17L), AuthFailureDiagnosticCategory.CONNECTION)
+            RuntimeClosureDiagnostics.commentsWireShape("discovery", KugouBackend.STANDARD, 200,
+                """{"data":{"list":[]},"childrenid":"999","token":"SECRET_PAYLOAD"}""")
+            RuntimeClosureDiagnostics.commentsWireShape("discovery", KugouBackend.LITE, 200,
+                "<html>SECRET_HTML_PAYLOAD</html>")
             RuntimeClosureDiagnostics.comments(
                 stage = "ranked",
                 backend = KugouBackend.LITE,
@@ -31,6 +36,11 @@ class RuntimeClosureDiagnosticsTest {
         }
 
         assertTrue(lines.any { it.contains("event=RANK_SYNTHETIC_599 category=TLS") })
+        assertTrue(lines.any { it.contains("RANK_SYNTHETIC_599 attempt_id=17 category=CONNECTION") })
+        assertTrue(lines.any { it.contains("COMMENTS_WIRE_SHAPE") && it.contains("root_type=OBJECT") && it.contains("root_status=false") })
+        assertTrue(lines.any { it.contains("COMMENTS_WIRE_SHAPE") && it.contains("root_type=UNPARSEABLE") })
+        assertFalse(lines.joinToString().contains("SECRET_PAYLOAD"))
+        assertFalse(lines.joinToString().contains("SECRET_HTML_PAYLOAD"))
         assertTrue(lines.any { it.contains("backend=LITE") && it.contains("identity_type=ALBUM_AUDIO_ID") })
         assertFalse(lines.joinToString().contains("token", ignoreCase = true))
         assertFalse(lines.joinToString().contains("http://", ignoreCase = true))

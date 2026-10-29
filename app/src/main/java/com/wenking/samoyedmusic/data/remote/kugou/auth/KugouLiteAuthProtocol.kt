@@ -4,6 +4,8 @@ import com.google.gson.Gson
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.diagnostics.RankPadDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
@@ -35,6 +37,7 @@ import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.coroutines.coroutineContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -699,7 +702,12 @@ internal class KugouLiteAuthProviderGateway(
                     }
                     .filterValues(String::isNotBlank),
             )
-            is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
+            is AuthGatewayResult.Failure -> {
+                RuntimeClosureDiagnostics.rankSynthetic599ForPadRank(
+                    coroutineContext[RankPadDiagnosticAttempt], result.diagnosticCategory,
+                )
+                AuthenticatedResponse(599, result.error.toString(), failureCategory = result.diagnosticCategory)
+            }
         }
     }
 
