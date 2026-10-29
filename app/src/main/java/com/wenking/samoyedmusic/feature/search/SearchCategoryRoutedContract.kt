@@ -179,8 +179,16 @@ internal fun qualifySearchPlaylistResults(
 ): RoutedSearchPlaylistResults {
     val rows = results.playlists.map { result ->
         val nativeId = when (binding.actualBackend) {
-            KugouBackend.LITE -> result.playlist.id.removePrefix("lite-public-search-specialid:")
-                .also { require(it != result.playlist.id && it.isNotBlank()) }
+            KugouBackend.LITE -> when {
+                result.playlist.id.startsWith("lite-public-search-specialid:") ->
+                    result.playlist.id.removePrefix("lite-public-search-specialid:")
+                        .also { require(it.isNotBlank() && result.detailActionEnabled) }
+                result.playlist.id.startsWith("lite-public-search-gid:") ->
+                    result.playlist.id.removePrefix("lite-public-search-gid:")
+                        .also { require(it.isNotBlank() && !result.detailActionEnabled) }
+                        .let { "gid:$it" }
+                else -> error("Unsupported Lite Playlist search identity")
+            }
             KugouBackend.STANDARD -> {
                 val ref = RemoteCatalogRef.parseCanonicalId(result.playlist.id)
                 require(

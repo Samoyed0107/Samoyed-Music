@@ -51,7 +51,11 @@ internal data class KugouSearchPlaylistDto(
 internal class KugouSearchPlaylistResponseParser(
     private val gson: Gson = Gson(),
 ) {
-    fun parse(body: String): RemoteDataResult<SearchPlaylistResults> {
+    fun parse(
+        body: String,
+        requestedPage: Int = 1,
+        requestedPageSize: Int = 30,
+    ): RemoteDataResult<SearchPlaylistResults> {
         val envelope = try {
             gson.fromJson(body, KugouSearchPlaylistEnvelopeDto::class.java)
         } catch (_: JsonParseException) {
@@ -79,18 +83,22 @@ internal class KugouSearchPlaylistResponseParser(
         val total = data.total ?: return invalid()
         val rows = data.lists ?: return invalid()
         if (
-            page != 1 ||
-            pageSize != 30 ||
-            from != 0 ||
-            size < 0 ||
-            total < 0 ||
-            total < rows.size
+            !validSearchPageWindow(
+                requestedPage,
+                requestedPageSize,
+                page,
+                pageSize,
+                from,
+                size,
+                total,
+                rows.size,
+            )
         ) return invalid()
 
         val playlists = ArrayList<SearchPlaylistResult>(rows.size)
         val mappedIds = HashSet<String>(rows.size)
         for (row in rows) {
-            val playlist = mapPlaylist(row) ?: continue
+            val playlist = mapPlaylist(row) ?: return invalid()
             if (!mappedIds.add(playlist.playlist.id)) return invalid()
             playlists += playlist
         }
@@ -130,17 +138,19 @@ internal class KugouSearchPlaylistRemoteDataSource(
     private val executeRequest: suspend (Request) -> RemoteDataResult<KugouHttpResponse>,
     private val parser: KugouSearchPlaylistResponseParser = KugouSearchPlaylistResponseParser(),
 ) : SearchPlaylistRepository {
-    override suspend fun searchPlaylists(query: String): RemoteDataResult<SearchPlaylistResults> {
-        val request = requestFactory.create(query = query, page = 1)
+    override suspend fun searchPlaylists(query: String): RemoteDataResult<SearchPlaylistResults> = searchPlaylists(query, 1)
+
+    override suspend fun searchPlaylists(query: String, page: Int): RemoteDataResult<SearchPlaylistResults> {
+        val request = requestFactory.create(query = query, page = page)
         return when (val transport = executeRequest(request)) {
             is RemoteDataResult.Failure -> transport
-            is RemoteDataResult.Success -> mapHttpResponse(transport.value)
+            is RemoteDataResult.Success -> mapHttpResponse(transport.value, page)
         }
     }
 
-    private fun mapHttpResponse(response: KugouHttpResponse): RemoteDataResult<SearchPlaylistResults> =
+    private fun mapHttpResponse(response: KugouHttpResponse, page: Int): RemoteDataResult<SearchPlaylistResults> =
         when (response.statusCode) {
-            in 200..299 -> parser.parse(response.body)
+            in 200..299 -> parser.parse(response.body, page)
             401 -> RemoteDataResult.Failure(RemoteDataError.AuthRequired)
             403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)
             404 -> RemoteDataResult.Failure(RemoteDataError.NotFound)

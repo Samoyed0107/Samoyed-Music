@@ -316,6 +316,10 @@ internal fun SearchScreen(
                                             }
                                         }
                                     },
+                                    pagination = remoteState.pagination,
+                                    onLoadMore = {
+                                        songStateOwner.loadMoreSubmittedOperation(activeOperation)
+                                    },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -376,6 +380,10 @@ internal fun SearchScreen(
                                     qualifiedRowKeys = routed?.albums
                                         ?.associate { row -> row.result.id to row.qualifiedRowKey }
                                         .orEmpty(),
+                                    pagination = remoteState.pagination,
+                                    onLoadMore = {
+                                        albumStateOwner.loadMoreSubmittedOperation(activeOperation)
+                                    },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -444,6 +452,10 @@ internal fun SearchScreen(
                                     qualifiedRowKeys = routed?.playlists
                                         ?.associate { row -> row.result.playlist.id to row.qualifiedRowKey }
                                         .orEmpty(),
+                                    pagination = remoteState.pagination,
+                                    onLoadMore = {
+                                        playlistStateOwner.loadMoreSubmittedOperation(activeOperation)
+                                    },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -512,6 +524,10 @@ internal fun SearchScreen(
                                     qualifiedRowKeys = routed?.videos
                                         ?.associate { row -> row.result.video.id to row.qualifiedRowKey }
                                         .orEmpty(),
+                                    pagination = remoteState.pagination,
+                                    onLoadMore = {
+                                        videoStateOwner.loadMoreSubmittedOperation(activeOperation)
+                                    },
                                     modifier = Modifier.weight(1f),
                                 )
                             }

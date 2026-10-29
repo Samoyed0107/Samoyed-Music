@@ -32,13 +32,17 @@ internal class SearchVideosPort(
 ) {
     private val router = KugouCapabilityRouter(registry)
 
-    suspend fun search(query: String, requestedBackend: KugouBackend): SearchCategoryPortResult<SearchVideoResults> =
+    suspend fun search(
+        query: String,
+        requestedBackend: KugouBackend,
+        page: Int = 1,
+    ): SearchCategoryPortResult<SearchVideoResults> =
         when (val route = router.route(KugouCapability.SEARCH_VIDEOS, requestedBackend)) {
             is KugouRouteOutcome.Unavailable -> SearchCategoryPortResult.Unavailable(route)
             is KugouRouteOutcome.Ready -> SearchCategoryPortResult.Routed(
                 binding = route.binding,
                 result = registry.searchVideosRepository(route.binding.actualBackend)
-                    ?.searchVideos(query)
+                    ?.searchVideos(query, page)
                     ?: missingAdapter(route.binding),
             )
         }
@@ -49,13 +53,17 @@ internal class SearchAlbumsPort(
 ) {
     private val router = KugouCapabilityRouter(registry)
 
-    suspend fun search(query: String, requestedBackend: KugouBackend): SearchCategoryPortResult<SearchAlbumResults> =
+    suspend fun search(
+        query: String,
+        requestedBackend: KugouBackend,
+        page: Int = 1,
+    ): SearchCategoryPortResult<SearchAlbumResults> =
         when (val route = router.route(KugouCapability.SEARCH_ALBUMS, requestedBackend)) {
             is KugouRouteOutcome.Unavailable -> SearchCategoryPortResult.Unavailable(route)
             is KugouRouteOutcome.Ready -> SearchCategoryPortResult.Routed(
                 binding = route.binding,
                 result = registry.searchAlbumsRepository(route.binding.actualBackend)
-                    ?.searchAlbums(query)
+                    ?.searchAlbums(query, page)
                     ?: missingAdapter(route.binding),
             )
         }
@@ -66,13 +74,17 @@ internal class SearchPlaylistsPort(
 ) {
     private val router = KugouCapabilityRouter(registry)
 
-    suspend fun search(query: String, requestedBackend: KugouBackend): SearchCategoryPortResult<SearchPlaylistResults> =
+    suspend fun search(
+        query: String,
+        requestedBackend: KugouBackend,
+        page: Int = 1,
+    ): SearchCategoryPortResult<SearchPlaylistResults> =
         when (val route = router.route(KugouCapability.SEARCH_PUBLIC_PLAYLISTS, requestedBackend)) {
             is KugouRouteOutcome.Unavailable -> SearchCategoryPortResult.Unavailable(route)
             is KugouRouteOutcome.Ready -> SearchCategoryPortResult.Routed(
                 binding = route.binding,
                 result = registry.searchPlaylistsRepository(route.binding.actualBackend)
-                    ?.searchPlaylists(query)
+                    ?.searchPlaylists(query, page)
                     ?: missingAdapter(route.binding),
             )
         }

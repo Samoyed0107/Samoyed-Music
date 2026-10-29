@@ -85,15 +85,35 @@ internal class KugouLiteAlbumSearchResponseParser {
      */
     internal var rejectionSink: ((LiteAlbumRejection) -> Unit)? = null
 
-    fun parse(body: String): RemoteDataResult<KugouLiteAlbumSearchPage> {
-        val result = parseStrict(body)
+    fun parse(body: String): RemoteDataResult<KugouLiteAlbumSearchPage> =
+        parse(body, requestedPage = 1, requestedPageSize = 20, requirePageMetadata = false)
+
+    fun parse(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int = 20,
+    ): RemoteDataResult<KugouLiteAlbumSearchPage> =
+        parse(body, requestedPage, requestedPageSize, requirePageMetadata = true)
+
+    private fun parse(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int,
+        requirePageMetadata: Boolean,
+    ): RemoteDataResult<KugouLiteAlbumSearchPage> {
+        val result = parseStrict(body, requestedPage, requestedPageSize, requirePageMetadata)
         if (result == RemoteDataResult.Failure(RemoteDataError.InvalidResponse)) {
             rejectionSink?.invoke(classifyLiteAlbumRejection(body))
         }
         return result
     }
 
-    private fun parseStrict(body: String): RemoteDataResult<KugouLiteAlbumSearchPage> {
+    private fun parseStrict(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int,
+        requirePageMetadata: Boolean,
+    ): RemoteDataResult<KugouLiteAlbumSearchPage> {
         val root = try {
             JsonReader(StringReader(body)).use { reader ->
                 reader.strictness = Strictness.STRICT
@@ -127,11 +147,29 @@ internal class KugouLiteAlbumSearchResponseParser {
             ?: return invalid()
         val total = dataObject.requiredExactInt("total") ?: return invalid()
         if (total < 0) return invalid()
-        if (!dataObject.optionalExactIntMatches("page", expected = 1)) return invalid()
-        if (!dataObject.optionalExactIntMatches("pagesize", expected = 20)) return invalid()
         val lists = dataObject.get("lists")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
             ?: return invalid()
-        if (lists.size() > 20) return invalid()
+        if (requirePageMetadata) {
+            val page = dataObject.optionalExactInt("page") ?: return invalid()
+            val pageSize = dataObject.optionalExactInt("pagesize") ?: return invalid()
+            val from = dataObject.optionalExactInt("from") ?: return invalid()
+            val size = dataObject.optionalExactInt("size") ?: return invalid()
+            if (!validSearchPageWindow(
+                    requestedPage,
+                    requestedPageSize,
+                    page,
+                    pageSize,
+                    from,
+                    size,
+                    total,
+                    lists.size(),
+                )
+            ) return invalid()
+        } else {
+            if (!dataObject.optionalExactIntMatches("page", expected = 1)) return invalid()
+            if (!dataObject.optionalExactIntMatches("pagesize", expected = 20)) return invalid()
+            if (lists.size() > 20) return invalid()
+        }
 
         val albums = ArrayList<KugouLiteAlbumSearchAlbumDto>(lists.size())
         for (element in lists) {
@@ -184,7 +222,11 @@ internal class KugouLiteAlbumSearchResponseParser {
         }
 
         if (total < albums.size) return invalid()
-        if (albums.isEmpty() && total != 0) return invalid()
+        if (
+            albums.isEmpty() &&
+            total != 0 &&
+            !(requirePageMetadata && (requestedPage - 1) * requestedPageSize >= total)
+        ) return invalid()
         if (albums.distinctBy(KugouLiteAlbumSearchAlbumDto::albumId).size != albums.size) return invalid()
         return RemoteDataResult.Success(KugouLiteAlbumSearchPage(total = total, albums = albums))
     }
@@ -230,17 +272,19 @@ internal class KugouLiteAlbumSearchRemoteDataSource(
     private val executeRequest: suspend (Request) -> RemoteDataResult<KugouHttpResponse> =
         defaultKugouLiteAlbumSearchExecutor(),
 ) : SearchAlbumRepository {
-    override suspend fun searchAlbums(query: String): RemoteDataResult<SearchAlbumResults> {
-        val request = requestFactory.create(query)
+    override suspend fun searchAlbums(query: String): RemoteDataResult<SearchAlbumResults> = searchAlbums(query, 1)
+
+    override suspend fun searchAlbums(query: String, page: Int): RemoteDataResult<SearchAlbumResults> {
+        val request = requestFactory.create(query, page)
         return when (val transport = executeRequest(request)) {
             is RemoteDataResult.Failure -> transport
-            is RemoteDataResult.Success -> handleResponse(transport.value)
+            is RemoteDataResult.Success -> handleResponse(transport.value, page)
         }
     }
 
-    private fun handleResponse(response: KugouHttpResponse): RemoteDataResult<SearchAlbumResults> =
+    private fun handleResponse(response: KugouHttpResponse, page: Int): RemoteDataResult<SearchAlbumResults> =
         when (response.statusCode) {
-            in 200..299 -> when (val parsed = parser.parse(response.body)) {
+            in 200..299 -> when (val parsed = parser.parse(response.body, page)) {
                 is RemoteDataResult.Failure -> parsed
                 is RemoteDataResult.Success -> when (val mapped = adapter.map(parsed.value)) {
                     is RemoteDataResult.Failure -> mapped

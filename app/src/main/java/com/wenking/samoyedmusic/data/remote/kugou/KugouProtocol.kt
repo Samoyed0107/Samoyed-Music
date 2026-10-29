@@ -50,9 +50,14 @@ internal class KugouSearchRequestFactory(
     private val context: KugouAnonymousContext = KugouAnonymousContext(),
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
 ) {
-    fun create(query: String, pageSize: Int = KUGOU_SEARCH_PAGE_SIZE): Request {
+    fun create(
+        query: String,
+        pageSize: Int = KUGOU_SEARCH_PAGE_SIZE,
+        page: Int = 1,
+    ): Request {
         require(query.isNotBlank()) { "Search query must be nonblank." }
         require(pageSize in 1..100) { "Search page size must stay bounded." }
+        require(page in 1..50) { "Search page must stay bounded." }
 
         val clientTime = clockSeconds().toString()
         val parameters = linkedMapOf(
@@ -65,7 +70,7 @@ internal class KugouSearchRequestFactory(
             "keyword" to query,
             "mid" to context.mid,
             "nocollect" to "0",
-            "page" to "1",
+            "page" to page.toString(),
             "pagesize" to pageSize.toString(),
             "platform" to "AndroidFilter",
             "userid" to context.userId,

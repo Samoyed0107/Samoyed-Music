@@ -55,7 +55,11 @@ internal data class KugouSearchAlbumSingerDto(
 internal class KugouSearchAlbumResponseParser(
     private val gson: Gson = Gson(),
 ) {
-    fun parse(body: String): RemoteDataResult<SearchAlbumResults> {
+    fun parse(
+        body: String,
+        requestedPage: Int = 1,
+        requestedPageSize: Int = 30,
+    ): RemoteDataResult<SearchAlbumResults> {
         val envelope = try {
             gson.fromJson(body, KugouSearchAlbumEnvelopeDto::class.java)
         } catch (_: JsonParseException) {
@@ -83,12 +87,16 @@ internal class KugouSearchAlbumResponseParser(
         val total = data.total ?: return invalid()
         val rows = data.lists ?: return invalid()
         if (
-            page != 1 ||
-            pageSize != 30 ||
-            from != 0 ||
-            size < 0 ||
-            total < 0 ||
-            total < rows.size
+            !validSearchPageWindow(
+                requestedPage,
+                requestedPageSize,
+                page,
+                pageSize,
+                from,
+                size,
+                total,
+                rows.size,
+            )
         ) return invalid()
 
         val albums = ArrayList<SearchAlbumResult>(rows.size)
@@ -146,17 +154,19 @@ internal class KugouSearchAlbumRemoteDataSource(
     private val executeRequest: suspend (Request) -> RemoteDataResult<KugouHttpResponse>,
     private val parser: KugouSearchAlbumResponseParser = KugouSearchAlbumResponseParser(),
 ) : SearchAlbumRepository {
-    override suspend fun searchAlbums(query: String): RemoteDataResult<SearchAlbumResults> {
-        val request = requestFactory.create(query = query, page = 1)
+    override suspend fun searchAlbums(query: String): RemoteDataResult<SearchAlbumResults> = searchAlbums(query, 1)
+
+    override suspend fun searchAlbums(query: String, page: Int): RemoteDataResult<SearchAlbumResults> {
+        val request = requestFactory.create(query = query, page = page)
         return when (val transport = executeRequest(request)) {
             is RemoteDataResult.Failure -> transport
-            is RemoteDataResult.Success -> mapHttpResponse(transport.value)
+            is RemoteDataResult.Success -> mapHttpResponse(transport.value, page)
         }
     }
 
-    private fun mapHttpResponse(response: KugouHttpResponse): RemoteDataResult<SearchAlbumResults> =
+    private fun mapHttpResponse(response: KugouHttpResponse, page: Int): RemoteDataResult<SearchAlbumResults> =
         when (response.statusCode) {
-            in 200..299 -> parser.parse(response.body)
+            in 200..299 -> parser.parse(response.body, page)
             401 -> RemoteDataResult.Failure(RemoteDataError.AuthRequired)
             403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)
             404 -> RemoteDataResult.Failure(RemoteDataError.NotFound)

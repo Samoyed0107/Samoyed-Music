@@ -31,7 +31,22 @@ internal data class KugouLiteVideoSearchRowDto(
 
 /** Fail closed on malformed JSON, duplicate keys (even nested), scalar coercions and missing lists. */
 internal class KugouLiteVideoSearchResponseParser {
-    fun parse(body: String): RemoteDataResult<KugouLiteVideoSearchPageDto> = try {
+    fun parse(body: String): RemoteDataResult<KugouLiteVideoSearchPageDto> =
+        parseInternal(body, requestedPage = 1, requestedPageSize = 30, requirePageMetadata = false)
+
+    fun parse(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int = 30,
+    ): RemoteDataResult<KugouLiteVideoSearchPageDto> =
+        parseInternal(body, requestedPage, requestedPageSize, requirePageMetadata = true)
+
+    private fun parseInternal(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int,
+        requirePageMetadata: Boolean,
+    ): RemoteDataResult<KugouLiteVideoSearchPageDto> = try {
         require(body.length <= 2_000_000)
         val root = JsonReader(StringReader(body)).use { reader ->
             reader.strictness = Strictness.STRICT
@@ -51,14 +66,33 @@ internal class KugouLiteVideoSearchResponseParser {
                 ?: throw IllegalArgumentException("Lite Video response missing data")
             val total = data.requireNumberInt("total")
             require(total >= 0)
-            data.optionalNumberInt("page")?.let { require(it == 1) }
-            data.optionalNumberInt("pagesize")?.let { require(it == 30) }
-            data.optionalNumberInt("from")?.let { require(it >= 0) }
-            data.optionalNumberInt("size")?.let { require(it >= 0) }
+            val page = data.optionalNumberInt("page")
+            val pageSize = data.optionalNumberInt("pagesize")
+            val from = data.optionalNumberInt("from")
+            val size = data.optionalNumberInt("size")
             val lists = data.get("lists")?.takeIf { it.isJsonArray }?.asJsonArray
                 ?: throw IllegalArgumentException("Lite Video response missing lists")
-            require(lists.size() <= 30 && total >= lists.size())
-            require(lists.size() > 0 || total == 0)
+            if (requirePageMetadata) {
+                require(
+                    validSearchPageWindow(
+                        requestedPage,
+                        requestedPageSize,
+                        requireNotNull(page),
+                        requireNotNull(pageSize),
+                        requireNotNull(from),
+                        requireNotNull(size),
+                        total,
+                        lists.size(),
+                    ),
+                )
+            } else {
+                page?.let { require(it == 1) }
+                pageSize?.let { require(it == 30) }
+                from?.let { require(it >= 0) }
+                size?.let { require(it >= 0) }
+                require(lists.size() <= 30 && total >= lists.size())
+                require(lists.size() > 0 || total == 0)
+            }
             val rows = lists.map { element ->
                 require(element.isJsonObject)
                 val row = element.asJsonObject

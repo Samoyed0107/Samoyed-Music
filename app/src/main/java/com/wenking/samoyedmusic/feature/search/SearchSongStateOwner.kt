@@ -52,6 +52,11 @@ internal sealed interface SearchSongRemoteState {
         val results: SearchSongResults,
         override val requestIdentity: SearchRequestIdentity? = null,
         val routedResults: RoutedSearchSongResults? = null,
+        val pagination: SearchPaginationState = SearchPaginationState.firstPage(
+            loadedCount = results.songs.size,
+            providerTotal = results.totalCount,
+            pageSize = 30,
+        ),
     ) : SearchSongRemoteState
 
     data class Empty(
@@ -120,6 +125,64 @@ internal class SearchSongStateOwner(
             return
         }
         startRoutedRequest(operation.copy(query = normalized))
+    }
+
+    fun loadMoreSubmittedOperation(operation: SearchSubmittedOperation) {
+        val content = state as? SearchSongRemoteState.Content ?: return
+        val identity = content.requestIdentity ?: return
+        val routed = content.routedResults ?: return
+        if (!identity.matches(operation) || !content.pagination.hasMore || content.pagination.loadingMore) return
+        val page = content.pagination.nextPage
+        state = content.copy(pagination = content.pagination.beginAppend())
+        (requestScope ?: viewModelScope).launch {
+            val execution = searchPort.search(operation.query, operation.requestedBackend, page)
+            if (generation.get() != identity.requestEpoch) return@launch
+            val current = state as? SearchSongRemoteState.Content ?: return@launch
+            if (current.requestIdentity != identity || current.pagination.nextPage != page) return@launch
+            state = when (execution) {
+                is SearchSongsPortResult.Unavailable -> current.copy(
+                    pagination = current.pagination.appendFailed(
+                        RemoteDataError.Unknown(execution.route.reason.toString()),
+                    ),
+                )
+                is SearchSongsPortResult.Routed -> {
+                    if (execution.binding != routed.routeBinding) {
+                        current.copy(pagination = current.pagination.appendFailed(RemoteDataError.InvalidResponse))
+                    } else when (val result = execution.result) {
+                        is RemoteDataResult.Failure -> current.copy(
+                            pagination = if (current.pagination.contextualOutOfRange(result.error)) {
+                                current.pagination.endReached()
+                            } else {
+                                current.pagination.appendFailed(result.error)
+                            },
+                        )
+                        is RemoteDataResult.Success -> {
+                            val next = runCatching { qualifySearchSongResults(result.value, execution.binding) }
+                                .getOrElse {
+                                    return@launch if (generation.get() == identity.requestEpoch) {
+                                        state = current.copy(
+                                            pagination = current.pagination.appendFailed(RemoteDataError.InvalidResponse),
+                                        )
+                                    } else Unit
+                                }
+                            val mergedRows = (routed.songs + next.songs).distinctBy(RoutedSearchSongResult::qualifiedRowKey)
+                            val total = maxOf(result.value.totalCount, mergedRows.size)
+                            val merged = RoutedSearchSongResults(total, mergedRows, routed.routeBinding)
+                            current.copy(
+                                results = merged.unqualifiedResults,
+                                routedResults = merged,
+                                pagination = current.pagination.appendSucceeded(
+                                    loadedCount = mergedRows.size,
+                                    providerTotal = total,
+                                    completedPage = page,
+                                    pageHadRows = next.songs.isNotEmpty(),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -211,6 +274,11 @@ internal class SearchSongStateOwner(
                                 results = routed.unqualifiedResults,
                                 requestIdentity = identity,
                                 routedResults = routed,
+                                pagination = SearchPaginationState.firstPage(
+                                    routed.songs.size,
+                                    routed.totalCount,
+                                    30,
+                                ),
                             )
                         }
                     }

@@ -21,7 +21,22 @@ internal data class LitePublicPlaylistRow(
 internal data class LitePublicPlaylistPage(val total: Int, val rows: List<LitePublicPlaylistRow>)
 
 internal class KugouLitePlaylistSearchResponseParser {
-    fun parse(body: String): RemoteDataResult<LitePublicPlaylistPage> {
+    fun parse(body: String): RemoteDataResult<LitePublicPlaylistPage> =
+        parse(body, requestedPage = 1, requestedPageSize = 30, requirePageMetadata = false)
+
+    fun parse(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int = 30,
+    ): RemoteDataResult<LitePublicPlaylistPage> =
+        parse(body, requestedPage, requestedPageSize, requirePageMetadata = true)
+
+    private fun parse(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int,
+        requirePageMetadata: Boolean,
+    ): RemoteDataResult<LitePublicPlaylistPage> {
         val result = try {
             val root = JsonReader(StringReader(body)).use { reader ->
                 reader.strictness = Strictness.STRICT
@@ -39,20 +54,37 @@ internal class KugouLitePlaylistSearchResponseParser {
                 ?: return invalidLitePlaylist()
             val total = data.intField("total")?.intValueExact() ?: return invalidLitePlaylist()
             require(total >= 0)
-            data.intField("page", false)?.intValueExact()?.let { require(it == 1) }
-            data.intField("pagesize", false)?.intValueExact()?.let { require(it == 30) }
             val items = data.get("lists")?.takeIf { it.isJsonArray }?.asJsonArray
                 ?: return invalidLitePlaylist()
-            require(items.size() <= 30 && total >= items.size())
+            if (requirePageMetadata) {
+                require(
+                    validSearchPageWindow(
+                        requestedPage,
+                        requestedPageSize,
+                        data.intField("page", false)?.intValueExact() ?: error("page"),
+                        data.intField("pagesize", false)?.intValueExact() ?: error("pagesize"),
+                        data.intField("from", false)?.intValueExact() ?: error("from"),
+                        data.intField("size", false)?.intValueExact() ?: error("size"),
+                        total,
+                        items.size(),
+                    ),
+                )
+            } else {
+                data.intField("page", false)?.intValueExact()?.let { require(it == 1) }
+                data.intField("pagesize", false)?.intValueExact()?.let { require(it == 30) }
+                require(items.size() <= 30 && total >= items.size())
+            }
             val rows = items.map { element ->
                 require(element.isJsonObject)
                 val row = element.asJsonObject
                 val specialId = row.intField("specialid")?.toPlainString() ?: error("specialid")
-                require(specialId.matches(Regex("[1-9][0-9]*")))
+                require(specialId.matches(Regex("(0|[1-9][0-9]*)")))
                 val title = row.textField("specialname")?.trim() ?: error("specialname")
                 require(title.isNotBlank())
+                val gid = row.textField("gid")?.takeIf { it.length <= 256 }
+                require(specialId != "0" || gid != null)
                 LitePublicPlaylistRow(
-                    specialId, title, row.scalarId("srid"), row.textField("gid"),
+                    specialId, title, row.scalarId("srid"), gid,
                     row.textField("nickname"), row.scalarId("suid"),
                     row.rawArtworkField("img"), row.textField("intro"),
                     row.intField("song_count")?.intValueExact()?.also { require(it >= 0) },
@@ -60,8 +92,12 @@ internal class KugouLitePlaylistSearchResponseParser {
                     row.intField("play_count")?.longValueExact()?.also { require(it >= 0) },
                 )
             }
-            require(rows.isNotEmpty() || total == 0)
-            require(rows.distinctBy(LitePublicPlaylistRow::specialId).size == rows.size)
+            require(
+                rows.isNotEmpty() ||
+                    total == 0 ||
+                    (requirePageMetadata && (requestedPage - 1) * requestedPageSize >= total),
+            )
+            require(rows.distinctBy { row -> row.displayIdentity() }.size == rows.size)
             LitePublicPlaylistPage(total, rows)
         } catch (_: RuntimeException) {
             return invalidLitePlaylist()
@@ -127,7 +163,12 @@ internal class KugouLitePlaylistSearchAdapter {
     fun map(page: LitePublicPlaylistPage): SearchPlaylistResults = SearchPlaylistResults(
         totalCount = page.total,
         playlists = page.rows.map { row ->
-            val id = "lite-public-search-specialid:" + row.specialId
+            val detailActionEnabled = row.specialId != "0"
+            val id = if (detailActionEnabled) {
+                "lite-public-search-specialid:" + row.specialId
+            } else {
+                "lite-public-search-gid:" + requireNotNull(row.gid)
+            }
             SearchPlaylistResult(
                 playlist = PlaylistSummary(
                     id = id, title = row.specialName, songCount = row.songCount,
@@ -137,6 +178,7 @@ internal class KugouLitePlaylistSearchAdapter {
                 creator = row.nickname, creatorId = row.suid, playCount = row.playCount,
                 artworkUrl = safeLitePlaylistArtwork(row.img),
                 artworkIdentity = id,
+                detailActionEnabled = detailActionEnabled,
             )
         },
     )
@@ -170,11 +212,13 @@ internal class KugouLitePlaylistSearchRemoteDataSource(
     private val parser: KugouLitePlaylistSearchResponseParser = KugouLitePlaylistSearchResponseParser(),
     private val adapter: KugouLitePlaylistSearchAdapter = KugouLitePlaylistSearchAdapter(),
 ) : SearchPlaylistRepository {
-    override suspend fun searchPlaylists(query: String): RemoteDataResult<SearchPlaylistResults> =
-        when (val response = executeRequest(requestFactory.create(query))) {
+    override suspend fun searchPlaylists(query: String): RemoteDataResult<SearchPlaylistResults> = searchPlaylists(query, 1)
+
+    override suspend fun searchPlaylists(query: String, page: Int): RemoteDataResult<SearchPlaylistResults> =
+        when (val response = executeRequest(requestFactory.create(query, page))) {
             is RemoteDataResult.Failure -> response
             is RemoteDataResult.Success -> when (response.value.statusCode) {
-                in 200..299 -> when (val parsed = parser.parse(response.value.body)) {
+                in 200..299 -> when (val parsed = parser.parse(response.value.body, page)) {
                     is RemoteDataResult.Failure -> parsed
                     is RemoteDataResult.Success -> RemoteDataResult.Success(adapter.map(parsed.value))
                 }
@@ -194,3 +238,6 @@ internal fun defaultKugouLitePlaylistSearchRepository(): SearchPlaylistRepositor
 
 private fun <T> invalidLitePlaylist(): RemoteDataResult<T> =
     RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+
+private fun LitePublicPlaylistRow.displayIdentity(): String =
+    if (specialId != "0") "specialid:$specialId" else "gid:${requireNotNull(gid)}"

@@ -57,8 +57,9 @@ internal class KugouLiteAlbumSearchRequestFactory(
         }
     }
 
-    fun create(query: String): Request {
+    fun create(query: String, page: Int = 1): Request {
         require(query.isNotBlank()) { "Lite Album Search query must be nonblank." }
+        require(page in 1..50) { "Lite Album Search page must stay bounded." }
         val clientTime = clockSeconds().toString()
         require(clientTime.matches(LITE_ALBUM_UNIX_SECONDS)) {
             "Lite Album Search clienttime must be current UNIX seconds."
@@ -74,7 +75,7 @@ internal class KugouLiteAlbumSearchRequestFactory(
             "clientver" to KugouLiteAlbumSearchProfile.CLIENT_VERSION,
             "clienttime" to clientTime,
             "keyword" to query,
-            "page" to KugouLiteAlbumSearchProfile.PAGE,
+            "page" to page.toString(),
             "pagesize" to KugouLiteAlbumSearchProfile.PAGE_SIZE,
             "platform" to "AndroidFilter",
             "iscorrection" to "1",

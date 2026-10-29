@@ -261,6 +261,7 @@ internal class SearchSongsPort(
     suspend fun search(
         query: String,
         requestedBackend: KugouBackend,
+        page: Int = 1,
     ): SearchSongsPortResult = when (
         val route = router.route(
             capability = KugouCapability.SEARCH_SONGS,
@@ -280,7 +281,7 @@ internal class SearchSongsPort(
                 )
             SearchSongsPortResult.Routed(
                 binding = route.binding,
-                result = repository.searchSongs(query),
+                result = repository.searchSongs(query, page),
             )
         }
     }
@@ -294,6 +295,9 @@ internal class RoutedSearchRepository(
 ) : SearchRepository {
     override suspend fun searchSongs(query: String): RemoteDataResult<SearchSongResults> =
         searchSongsWithOrigin(query).result
+
+    override suspend fun searchSongs(query: String, page: Int): RemoteDataResult<SearchSongResults> =
+        delegate.searchSongs(query, page)
 
     suspend fun searchSongsWithOrigin(query: String): RoutedSearchExecution =
         RoutedSearchExecution(

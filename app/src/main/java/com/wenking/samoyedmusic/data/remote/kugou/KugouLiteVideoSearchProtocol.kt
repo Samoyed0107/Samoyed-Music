@@ -48,8 +48,9 @@ internal class KugouLiteVideoSearchRequestFactory(
         }
     }
 
-    fun create(query: String): Request {
+    fun create(query: String, page: Int = 1): Request {
         require(query.isNotBlank()) { "Lite Video Search keyword is required" }
+        require(page in 1..50) { "Lite Video Search page must stay bounded" }
         val clientTime = clockSeconds().toString()
         require(clientTime.matches(Regex("[0-9]{10}"))) { "Invalid UNIX seconds" }
         // Frozen request's exact authority key set: no token, userid, topicfull or Song clientver.
@@ -64,7 +65,7 @@ internal class KugouLiteVideoSearchRequestFactory(
             "iscorrection" to "1",
             "keyword" to query,
             "nocollect" to "0",
-            "page" to "1",
+            "page" to page.toString(),
             "pagesize" to KugouLiteVideoSearchProfile.PAGE_SIZE.toString(),
             "platform" to "AndroidFilter",
         )

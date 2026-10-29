@@ -5,6 +5,11 @@ import com.wenking.samoyedmusic.feature.search.remote.defaultKugouSearchAlbumRep
 
 fun interface SearchAlbumRepository {
     suspend fun searchAlbums(query: String): RemoteDataResult<SearchAlbumResults>
+
+    suspend fun searchAlbums(query: String, page: Int): RemoteDataResult<SearchAlbumResults> =
+        if (page == 1) searchAlbums(query) else RemoteDataResult.Failure(
+            com.wenking.samoyedmusic.core.remote.RemoteDataError.InvalidResponse,
+        )
 }
 
 internal fun defaultSearchAlbumRepository(): SearchAlbumRepository = defaultKugouSearchAlbumRepository()

@@ -152,6 +152,8 @@ internal fun SearchResultsSongs(
     onPlayResult: (Int) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
+    pagination: SearchPaginationState? = null,
+    onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (results.songs.isEmpty()) {
@@ -212,6 +214,14 @@ internal fun SearchResultsSongs(
                     onArtistClick = onArtistClick,
                     playbackEnabled = audioPlaybackEnabled,
                 )
+            }
+            if (pagination != null && onLoadMore != null) {
+                item(key = "search-songs-pagination-footer") {
+                    SearchPaginationFooter(
+                        pagination = pagination,
+                        onLoadMore = onLoadMore,
+                    )
+                }
             }
         }
     }
@@ -285,7 +295,7 @@ private fun SearchPlayAllButton(onClick: () -> Unit) {
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
-                contentDescription = "播放全部搜索结果"
+                contentDescription = "播放已加载搜索结果"
             }
             .padding(horizontal = KcpSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
@@ -297,7 +307,7 @@ private fun SearchPlayAllButton(onClick: () -> Unit) {
             modifier = Modifier.size(18.dp),
         )
         Text(
-            text = "播放全部",
+            text = "播放已加载歌曲",
             style = MaterialTheme.typography.bodyMedium,
             color = KcpTheme.colors.textPrimary,
             fontWeight = FontWeight.Medium,

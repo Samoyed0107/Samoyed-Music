@@ -15,7 +15,7 @@ internal class KugouSearchAlbumRequestFactory(
         pageSize: Int = KUGOU_SEARCH_ALBUM_PAGE_SIZE,
     ): Request {
         require(query.isNotBlank()) { "Album search query must be nonblank." }
-        require(page > 0) { "Album search page must be positive." }
+        require(page in 1..50) { "Album search page must stay bounded." }
         require(pageSize in 1..100) { "Album search pagesize must stay bounded." }
 
         val clientTime = clockSeconds().toString()

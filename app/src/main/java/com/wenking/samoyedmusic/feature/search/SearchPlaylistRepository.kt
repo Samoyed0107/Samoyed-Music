@@ -5,6 +5,11 @@ import com.wenking.samoyedmusic.feature.search.remote.defaultKugouSearchPlaylist
 
 fun interface SearchPlaylistRepository {
     suspend fun searchPlaylists(query: String): RemoteDataResult<SearchPlaylistResults>
+
+    suspend fun searchPlaylists(query: String, page: Int): RemoteDataResult<SearchPlaylistResults> =
+        if (page == 1) searchPlaylists(query) else RemoteDataResult.Failure(
+            com.wenking.samoyedmusic.core.remote.RemoteDataError.InvalidResponse,
+        )
 }
 
 internal fun defaultSearchPlaylistRepository(): SearchPlaylistRepository = defaultKugouSearchPlaylistRepository()

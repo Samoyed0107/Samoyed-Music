@@ -29,8 +29,9 @@ internal class KugouLitePlaylistSearchRequestFactory(
         require(this.context.mid.matches(Regex("[0-9]{15,42}")))
     }
 
-    fun create(query: String): Request {
+    fun create(query: String, page: Int = 1): Request {
         require(query.isNotBlank())
+        require(page in 1..50)
         val now = clockSeconds().toString()
         require(now.matches(Regex("[0-9]{10}")))
         val params = linkedMapOf(
@@ -44,7 +45,7 @@ internal class KugouLitePlaylistSearchRequestFactory(
             "iscorrection" to "1",
             "keyword" to query,
             "nocollect" to "0",
-            "page" to "1",
+            "page" to page.toString(),
             "pagesize" to "30",
             "platform" to "AndroidFilter",
         )

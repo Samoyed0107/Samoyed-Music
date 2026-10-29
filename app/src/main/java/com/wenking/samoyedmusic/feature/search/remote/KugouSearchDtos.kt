@@ -27,6 +27,7 @@ internal data class KugouSearchEnvelopeDto(
 internal data class KugouSearchDataDto(
     val page: Int?,
     val pagesize: Int?,
+    val from: Int?,
     val size: Int?,
     val total: Int?,
     val lists: List<KugouSearchSongDto>?,
@@ -64,7 +65,11 @@ internal data class KugouTransParamDto(
 internal class KugouSearchResponseParser(
     private val gson: Gson = Gson(),
 ) {
-    fun parse(body: String): RemoteDataResult<SearchSongResults> {
+    fun parse(
+        body: String,
+        requestedPage: Int = 1,
+        requestedPageSize: Int = com.wenking.samoyedmusic.data.remote.kugou.KUGOU_SEARCH_PAGE_SIZE,
+    ): RemoteDataResult<SearchSongResults> {
         val envelope = try {
             gson.fromJson(body, KugouSearchEnvelopeDto::class.java)
         } catch (_: JsonParseException) {
@@ -88,9 +93,23 @@ internal class KugouSearchResponseParser(
         }
 
         val data = envelope.data ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val page = data.page ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val pageSize = data.pagesize ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val from = data.from ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val size = data.size ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         val total = data.total ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         val songs = data.lists ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
-        if (total < 0 || total < songs.size) {
+        if (!validSearchPageWindow(
+                requestedPage,
+                requestedPageSize,
+                page,
+                pageSize,
+                from,
+                size,
+                total,
+                songs.size,
+            )
+        ) {
             return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         }
 
@@ -99,6 +118,9 @@ internal class KugouSearchResponseParser(
             val mapped = mapSong(songDto)
                 ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
             mappedSongs += mapped
+        }
+        if (mappedSongs.distinctBy(SearchSongResult::id).size != mappedSongs.size) {
+            return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         }
         return RemoteDataResult.Success(
             SearchSongResults(

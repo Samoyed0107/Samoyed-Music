@@ -15,7 +15,7 @@ internal class KugouSearchPlaylistRequestFactory(
         pageSize: Int = KUGOU_SEARCH_PLAYLIST_PAGE_SIZE,
     ): Request {
         require(query.isNotBlank()) { "Playlist search query must be nonblank." }
-        require(page > 0) { "Playlist search page must be positive." }
+        require(page in 1..50) { "Playlist search page must stay bounded." }
         require(pageSize in 1..100) { "Playlist search pagesize must stay bounded." }
 
         val clientTime = clockSeconds().toString()

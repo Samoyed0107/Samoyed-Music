@@ -35,6 +35,10 @@ internal data class KugouLiteSearchEnvelopeDto(
 )
 
 internal data class KugouLiteSearchDataDto(
+    val page: Int?,
+    val pagesize: Int?,
+    val from: Int?,
+    val size: Int?,
     val total: Int?,
     val lists: List<KugouLiteSearchSongDto?>?,
 )
@@ -61,7 +65,22 @@ internal data class KugouLiteSearchPage(
 internal class KugouLiteSearchResponseParser(
     private val gson: Gson = Gson(),
 ) {
-    fun parse(body: String): RemoteDataResult<KugouLiteSearchPage> {
+    fun parse(body: String): RemoteDataResult<KugouLiteSearchPage> =
+        parseInternal(body, requestedPage = 1, requestedPageSize = 30, requirePageMetadata = false)
+
+    fun parse(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int = 30,
+    ): RemoteDataResult<KugouLiteSearchPage> =
+        parseInternal(body, requestedPage, requestedPageSize, requirePageMetadata = true)
+
+    private fun parseInternal(
+        body: String,
+        requestedPage: Int,
+        requestedPageSize: Int,
+        requirePageMetadata: Boolean,
+    ): RemoteDataResult<KugouLiteSearchPage> {
         val envelope = try {
             val root = JsonReader(StringReader(body)).use { reader ->
                 reader.strictness = Strictness.STRICT
@@ -94,7 +113,16 @@ internal class KugouLiteSearchResponseParser(
         val data = envelope.data ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         val total = data.total ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         val rows = data.lists ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
-        if (total < 0 || total < rows.size || rows.any { it == null }) {
+        val pageWindowValid = if (requirePageMetadata) {
+            val page = data.page ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+            val pageSize = data.pagesize ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+            val from = data.from ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+            val size = data.size ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+            validSearchPageWindow(requestedPage, requestedPageSize, page, pageSize, from, size, total, rows.size)
+        } else {
+            total >= rows.size
+        }
+        if (!pageWindowValid || rows.any { it == null }) {
             return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         }
 
@@ -153,6 +181,9 @@ private fun validateLiteEnvelope(root: JsonObject) {
     val total = page.get("total")
     if (isSuccess) require(total != null && !total.isJsonNull)
     total?.takeUnless(JsonElement::isJsonNull)?.liteInteger()?.intValueExact()
+    listOf("page", "pagesize", "from", "size").forEach { name ->
+        page.get(name)?.takeUnless(JsonElement::isJsonNull)?.liteInteger(allowString = false)?.intValueExact()
+    }
     val lists = page.get("lists")
     if (lists == null) {
         require(!isSuccess)
@@ -199,6 +230,9 @@ internal class KugouLiteSearchAdapter {
             val result = mapSong(row)
                 ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
             mapped += result
+        }
+        if (mapped.distinctBy(SearchSongResult::id).size != mapped.size) {
+            return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         }
         return RemoteDataResult.Success(
             SearchSongResults(

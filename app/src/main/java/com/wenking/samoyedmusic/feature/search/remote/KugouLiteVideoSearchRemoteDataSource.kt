@@ -50,14 +50,23 @@ internal class KugouLiteVideoSearchRemoteDataSource(
     private val parser: KugouLiteVideoSearchResponseParser = KugouLiteVideoSearchResponseParser(),
     private val adapter: KugouLiteVideoSearchAdapter = KugouLiteVideoSearchAdapter(),
 ) : SearchVideoRepository {
-    override suspend fun searchVideos(query: String): RemoteDataResult<SearchVideoResults> {
-        val request = requestFactory.create(query)
+    override suspend fun searchVideos(query: String): RemoteDataResult<SearchVideoResults> = searchVideos(query, 1)
+
+    override suspend fun searchVideos(query: String, page: Int): RemoteDataResult<SearchVideoResults> {
+        val request = requestFactory.create(query, page)
         return when (val response = executeRequest(request)) {
             is RemoteDataResult.Failure -> response
             is RemoteDataResult.Success -> when (response.value.statusCode) {
-                in 200..299 -> when (val parsed = parser.parse(response.value.body)) {
-                    is RemoteDataResult.Failure -> parsed
-                    is RemoteDataResult.Success -> adapter.map(parsed.value)
+                in 200..299 -> {
+                    val parsed = if (page == 1) {
+                        parser.parse(response.value.body)
+                    } else {
+                        parser.parse(response.value.body, page)
+                    }
+                    when (parsed) {
+                        is RemoteDataResult.Failure -> parsed
+                        is RemoteDataResult.Success -> adapter.map(parsed.value)
+                    }
                 }
                 401 -> RemoteDataResult.Failure(RemoteDataError.AuthRequired)
                 403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)

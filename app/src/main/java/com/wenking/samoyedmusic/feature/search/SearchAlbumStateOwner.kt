@@ -31,6 +31,11 @@ internal sealed interface SearchAlbumRemoteState {
         val results: SearchAlbumResults,
         val routedResults: RoutedSearchAlbumResults? = null,
         override val requestIdentity: SearchCategoryRequestIdentity? = null,
+        val pagination: SearchPaginationState = SearchPaginationState.firstPage(
+            loadedCount = results.albums.size,
+            providerTotal = results.totalCount,
+            pageSize = if (routedResults?.routeBinding?.actualBackend == KugouBackend.LITE) 20 else 30,
+        ),
     ) : SearchAlbumRemoteState
 
     data class Empty(
@@ -129,6 +134,65 @@ internal class SearchAlbumStateOwner(
         startOperation(operation)
     }
 
+    fun loadMoreSubmittedOperation(operation: SearchSubmittedOperation) {
+        val content = state as? SearchAlbumRemoteState.Content ?: return
+        val identity = content.requestIdentity ?: return
+        val routed = content.routedResults ?: return
+        if (!identity.matches(operation, SearchResultCategory.Albums) ||
+            !content.pagination.hasMore || content.pagination.loadingMore
+        ) return
+        val page = content.pagination.nextPage
+        state = content.copy(pagination = content.pagination.beginAppend())
+        (requestScope ?: viewModelScope).launch {
+            val portResult = routedPort.search(operation.query, operation.requestedBackend, page)
+            if (!isCurrent(operation, identity.requestEpoch)) return@launch
+            val current = state as? SearchAlbumRemoteState.Content ?: return@launch
+            if (current.requestIdentity != identity || current.pagination.nextPage != page) return@launch
+            state = when (portResult) {
+                is SearchCategoryPortResult.Unavailable -> current.copy(
+                    pagination = current.pagination.appendFailed(
+                        RemoteDataError.Unknown(portResult.route.reason.toString()),
+                    ),
+                )
+                is SearchCategoryPortResult.Routed -> {
+                    if (portResult.binding != routed.routeBinding) {
+                        current.copy(pagination = current.pagination.appendFailed(RemoteDataError.InvalidResponse))
+                    } else when (val result = portResult.result) {
+                        is RemoteDataResult.Failure -> current.copy(
+                            pagination = if (current.pagination.contextualOutOfRange(result.error)) {
+                                current.pagination.endReached()
+                            } else current.pagination.appendFailed(result.error),
+                        )
+                        is RemoteDataResult.Success -> {
+                            val next = runCatching { qualifySearchAlbumResults(result.value, portResult.binding) }
+                                .getOrElse {
+                                    return@launch if (isCurrent(operation, identity.requestEpoch)) {
+                                        state = current.copy(
+                                            pagination = current.pagination.appendFailed(RemoteDataError.InvalidResponse),
+                                        )
+                                    } else Unit
+                                }
+                            val mergedRows = (routed.albums + next.albums)
+                                .distinctBy(RoutedSearchAlbumResult::qualifiedRowKey)
+                            val total = maxOf(result.value.totalCount, mergedRows.size)
+                            val merged = RoutedSearchAlbumResults(total, mergedRows, routed.routeBinding)
+                            current.copy(
+                                results = merged.unqualifiedResults,
+                                routedResults = merged,
+                                pagination = current.pagination.appendSucceeded(
+                                    mergedRows.size,
+                                    total,
+                                    page,
+                                    next.albums.isNotEmpty(),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun startLegacyRequest(normalized: String) {
         val requestGeneration = generation.incrementAndGet()
         state = SearchAlbumRemoteState.Loading(normalized)
@@ -179,6 +243,11 @@ internal class SearchAlbumStateOwner(
                                     results = routed.unqualifiedResults,
                                     routedResults = routed,
                                     requestIdentity = identity,
+                                    pagination = SearchPaginationState.firstPage(
+                                        routed.albums.size,
+                                        routed.totalCount,
+                                        if (portResult.binding.actualBackend == KugouBackend.LITE) 20 else 30,
+                                    ),
                                 )
                             }
                         } catch (_: RuntimeException) {

@@ -52,7 +52,11 @@ internal data class KugouSearchVideoSingerDto(
 )
 
 internal class KugouSearchVideoResponseParser(private val gson: Gson = Gson()) {
-    fun parse(body: String): RemoteDataResult<SearchVideoResults> {
+    fun parse(
+        body: String,
+        requestedPage: Int = 1,
+        requestedPageSize: Int = 30,
+    ): RemoteDataResult<SearchVideoResults> {
         val envelope = try {
             gson.fromJson(body, KugouSearchVideoEnvelopeDto::class.java)
         } catch (_: JsonParseException) {
@@ -74,9 +78,15 @@ internal class KugouSearchVideoResponseParser(private val gson: Gson = Gson()) {
         val size = data.size ?: return invalid()
         val total = data.total ?: return invalid()
         val rows = data.lists ?: return invalid()
-        if (page != 1 || pageSize <= 0 || from < 0 || size < 0 || total < 0 || total < rows.size) return invalid()
+        if (!validSearchPageWindow(requestedPage, requestedPageSize, page, pageSize, from, size, total, rows.size)) return invalid()
 
-        val videos = rows.mapNotNull(::mapVideo).distinctBy { it.video.id }
+        val videos = ArrayList<SearchVideoResult>(rows.size)
+        val ids = HashSet<String>(rows.size)
+        for (row in rows) {
+            val video = mapVideo(row) ?: return invalid()
+            if (!ids.add(video.video.id)) return invalid()
+            videos += video
+        }
         return RemoteDataResult.Success(SearchVideoResults(totalCount = maxOf(total, videos.size), videos = videos))
     }
 
@@ -112,12 +122,14 @@ internal class KugouSearchVideoRemoteDataSource(
     private val executeRequest: suspend (Request) -> RemoteDataResult<KugouHttpResponse>,
     private val parser: KugouSearchVideoResponseParser = KugouSearchVideoResponseParser(),
 ) : SearchVideoRepository {
-    override suspend fun searchVideos(query: String): RemoteDataResult<SearchVideoResults> {
-        val request = requestFactory.create(query = query, page = 1)
+    override suspend fun searchVideos(query: String): RemoteDataResult<SearchVideoResults> = searchVideos(query, 1)
+
+    override suspend fun searchVideos(query: String, page: Int): RemoteDataResult<SearchVideoResults> {
+        val request = requestFactory.create(query = query, page = page)
         return when (val transport = executeRequest(request)) {
             is RemoteDataResult.Failure -> transport
             is RemoteDataResult.Success -> when (transport.value.statusCode) {
-                in 200..299 -> parser.parse(transport.value.body)
+                in 200..299 -> parser.parse(transport.value.body, page)
                 401 -> RemoteDataResult.Failure(RemoteDataError.AuthRequired)
                 403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)
                 404 -> RemoteDataResult.Failure(RemoteDataError.NotFound)

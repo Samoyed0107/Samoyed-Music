@@ -44,6 +44,11 @@ internal sealed interface SearchVideoRemoteState {
         val results: SearchVideoResults,
         val routedResults: RoutedSearchVideoResults? = null,
         override val requestIdentity: SearchCategoryRequestIdentity? = null,
+        val pagination: SearchPaginationState = SearchPaginationState.firstPage(
+            loadedCount = results.videos.size,
+            providerTotal = results.totalCount,
+            pageSize = 30,
+        ),
     ) : SearchVideoRemoteState
 
     data class Empty(
@@ -193,6 +198,76 @@ internal class SearchVideoStateOwner(
         startOperation(operation)
     }
 
+    fun loadMoreSubmittedOperation(operation: SearchSubmittedOperation) {
+        val content = state as? SearchVideoRemoteState.Content ?: return
+        val identity = content.requestIdentity ?: return
+        val routed = content.routedResults ?: return
+        if (!identity.matches(operation, SearchResultCategory.Videos) ||
+            !content.pagination.hasMore || content.pagination.loadingMore
+        ) return
+        val page = content.pagination.nextPage
+        state = content.copy(pagination = content.pagination.beginAppend())
+        (requestScope ?: viewModelScope).launch {
+            val portResult = routedPort.search(operation.query, operation.requestedBackend, page)
+            if (!isCurrent(operation, identity.requestEpoch)) return@launch
+            val current = state as? SearchVideoRemoteState.Content ?: return@launch
+            if (current.requestIdentity != identity || current.pagination.nextPage != page) return@launch
+            state = when (portResult) {
+                is SearchCategoryPortResult.Unavailable -> current.copy(
+                    pagination = current.pagination.appendFailed(
+                        RemoteDataError.Unknown(portResult.route.reason.toString()),
+                    ),
+                )
+                is SearchCategoryPortResult.Routed -> {
+                    if (portResult.binding != routed.routeBinding) {
+                        current.copy(pagination = current.pagination.appendFailed(RemoteDataError.InvalidResponse))
+                    } else when (val result = portResult.result) {
+                        is RemoteDataResult.Failure -> current.copy(
+                            pagination = if (current.pagination.contextualOutOfRange(result.error)) {
+                                current.pagination.endReached()
+                            } else current.pagination.appendFailed(result.error),
+                        )
+                        is RemoteDataResult.Success -> {
+                            val next = runCatching { qualifySearchVideoResults(result.value, portResult.binding) }
+                                .getOrElse {
+                                    return@launch if (isCurrent(operation, identity.requestEpoch)) {
+                                        state = current.copy(
+                                            pagination = current.pagination.appendFailed(RemoteDataError.InvalidResponse),
+                                        )
+                                    } else Unit
+                                }
+                            val mergedRows = (routed.videos + next.videos)
+                                .distinctBy(RoutedSearchVideoResult::qualifiedRowKey)
+                            val total = maxOf(result.value.totalCount, mergedRows.size)
+                            val merged = RoutedSearchVideoResults(total, mergedRows, routed.routeBinding)
+                            val updated = current.copy(
+                                results = merged.unqualifiedResults,
+                                routedResults = merged,
+                                pagination = current.pagination.appendSucceeded(
+                                    mergedRows.size,
+                                    total,
+                                    page,
+                                    next.videos.isNotEmpty(),
+                                ),
+                            )
+                            liteVideo1Integration.observeSearch2Candidates(
+                                observedBackend = portResult.binding.actualBackend,
+                                epochContext = liteVideoEpochContext,
+                                candidates = merged.videos.mapNotNull { it.liteVideo1RouteCandidateOrNull() },
+                            )
+                            if (portResult.binding.actualBackend == KugouBackend.STANDARD) {
+                                state = updated
+                                enrichRoutedRelations(operation, identity.requestEpoch, merged, identity)
+                                return@launch
+                            }
+                            updated
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun prepareLiteVideo1ForegroundNavigation(result: SearchVideoResult): Boolean {
         val content = state as? SearchVideoRemoteState.Content ?: return false
         val row = content.routedResults?.videos?.singleOrNull {
@@ -319,6 +394,11 @@ internal class SearchVideoStateOwner(
                                 results = routed.unqualifiedResults,
                                 routedResults = routed,
                                 requestIdentity = identity,
+                                pagination = SearchPaginationState.firstPage(
+                                    routed.videos.size,
+                                    routed.totalCount,
+                                    30,
+                                ),
                             )
                             liteVideo1Integration.observeSearch2Candidates(
                                 observedBackend = portResult.binding.actualBackend,
@@ -347,11 +427,21 @@ internal class SearchVideoStateOwner(
         if (relatedSongRefs.isEmpty()) return
         val relationResult = videoRelationRepository.loadRelations(relatedSongRefs)
         if (!isCurrent(operation, requestEpoch) || relationResult !is RemoteDataResult.Success) return
-        val updatedResults = routed.unqualifiedResults.copy(
-            videos = routed.unqualifiedResults.videos.map { it.withRelationArtwork(relationResult.value) },
+        val current = state as? SearchVideoRemoteState.Content ?: return
+        val currentRouted = current.routedResults ?: return
+        if (current.requestIdentity != identity || currentRouted.routeBinding != routed.routeBinding) return
+        val relatedSet = relatedSongRefs.toSet()
+        val updatedResults = current.results.copy(
+            videos = current.results.videos.map { result ->
+                if (result.relatedSongRef in relatedSet) {
+                    result.withRelationArtwork(relationResult.value)
+                } else {
+                    result
+                }
+            },
         )
         val updatedRouted = try {
-            qualifySearchVideoResults(updatedResults, routed.routeBinding)
+            qualifySearchVideoResults(updatedResults, currentRouted.routeBinding)
         } catch (_: RuntimeException) {
             state = SearchVideoRemoteState.Error(operation.query, RemoteDataError.InvalidResponse, identity)
             return
@@ -361,6 +451,7 @@ internal class SearchVideoStateOwner(
             results = updatedResults,
             routedResults = updatedRouted,
             requestIdentity = identity,
+            pagination = current.pagination,
         )
     }
 

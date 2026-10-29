@@ -17,16 +17,18 @@ internal class KugouLiteSearchRemoteDataSource(
     private val executeRequest: suspend (Request) -> RemoteDataResult<KugouHttpResponse> =
         defaultKugouLiteSearchExecutor(),
 ) : SearchRepository {
-    override suspend fun searchSongs(query: String): RemoteDataResult<SearchSongResults> {
-        val request = requestFactory.create(query)
+    override suspend fun searchSongs(query: String): RemoteDataResult<SearchSongResults> = searchSongs(query, 1)
+
+    override suspend fun searchSongs(query: String, page: Int): RemoteDataResult<SearchSongResults> {
+        val request = requestFactory.create(query, page)
         return when (val transport = executeRequest(request)) {
             is RemoteDataResult.Failure -> transport
-            is RemoteDataResult.Success -> handleResponse(transport.value)
+            is RemoteDataResult.Success -> handleResponse(transport.value, page)
         }
     }
 
-    private fun handleResponse(response: KugouHttpResponse): RemoteDataResult<SearchSongResults> = when (response.statusCode) {
-        in 200..299 -> when (val parsed = parser.parse(response.body)) {
+    private fun handleResponse(response: KugouHttpResponse, page: Int): RemoteDataResult<SearchSongResults> = when (response.statusCode) {
+        in 200..299 -> when (val parsed = parser.parse(response.body, page)) {
             is RemoteDataResult.Failure -> parsed
             is RemoteDataResult.Success -> adapter.map(parsed.value)
         }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,8 @@ internal fun SearchResultsAlbums(
     results: SearchAlbumResults,
     onAlbumClick: ((SearchAlbumResult) -> Unit)?,
     qualifiedRowKeys: Map<String, String> = emptyMap(),
+    pagination: SearchPaginationState? = null,
+    onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (results.albums.isEmpty()) {
@@ -79,6 +82,14 @@ internal fun SearchResultsAlbums(
                     album = album,
                     onClick = onAlbumClick?.let { callback -> { callback(album) } },
                 )
+            }
+            if (pagination != null && onLoadMore != null) {
+                item(
+                    key = "search-albums-pagination-footer",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
+                    SearchPaginationFooter(pagination, onLoadMore)
+                }
             }
         }
     }

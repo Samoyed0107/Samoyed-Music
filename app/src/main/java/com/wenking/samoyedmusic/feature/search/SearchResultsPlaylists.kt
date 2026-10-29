@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
@@ -44,6 +45,8 @@ internal fun SearchResultsPlaylists(
     results: List<SearchPlaylistResult>,
     onPlaylistClick: ((SearchPlaylistResult) -> Unit)?,
     qualifiedRowKeys: Map<String, String> = emptyMap(),
+    pagination: SearchPaginationState? = null,
+    onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (results.isEmpty()) {
@@ -78,8 +81,18 @@ internal fun SearchResultsPlaylists(
             ) { result ->
                 SearchPlaylistCard(
                     result = result,
-                    onClick = onPlaylistClick?.let { callback -> { callback(result) } },
+                    onClick = onPlaylistClick
+                        ?.takeIf { result.detailActionEnabled }
+                        ?.let { callback -> { callback(result) } },
                 )
+            }
+            if (pagination != null && onLoadMore != null) {
+                item(
+                    key = "search-playlists-pagination-footer",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
+                    SearchPaginationFooter(pagination, onLoadMore)
+                }
             }
         }
     }
@@ -169,6 +182,15 @@ private fun SearchPlaylistCard(
                 text = value,
                 style = MaterialTheme.typography.bodySmall,
                 color = KcpTheme.colors.textSecondary.copy(alpha = 0.86f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (!result.detailActionEnabled) {
+            Text(
+                text = "当前条目暂不支持打开",
+                style = MaterialTheme.typography.bodySmall,
+                color = KcpTheme.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

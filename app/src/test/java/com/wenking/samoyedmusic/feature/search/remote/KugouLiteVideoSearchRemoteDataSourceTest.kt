@@ -170,6 +170,15 @@ class KugouLiteVideoSearchRemoteDataSourceTest {
     }
 
     @Test
+    fun explicitPageOneKeepsVerifiedLegacyFirstPageCompatibility() = runBlocking {
+        val result = repo(200, sample).searchVideos("周杰伦", page = 1)
+        assertTrue(result is RemoteDataResult.Success)
+        val success = result as RemoteDataResult.Success
+        assertEquals(500, success.value.totalCount)
+        assertEquals(listOf("117613", "592096"), success.value.videos.map { it.video.providerVideoId })
+    }
+
+    @Test
     fun anonymousContextRejectsRegisteredIdentity() {
         val bad = runCatching {
             KugouLiteVideoSearchRequestFactory(context.copy(dfid = "registered"))

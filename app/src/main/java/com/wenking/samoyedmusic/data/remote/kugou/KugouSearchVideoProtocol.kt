@@ -15,7 +15,7 @@ internal class KugouSearchVideoRequestFactory(
         pageSize: Int = KUGOU_SEARCH_VIDEO_PAGE_SIZE,
     ): Request {
         require(query.isNotBlank()) { "Video search query must be nonblank." }
-        require(page > 0) { "Video search page must be positive." }
+        require(page in 1..50) { "Video search page must stay bounded." }
         require(pageSize in 1..100) { "Video search pagesize must stay bounded." }
 
         val clientTime = clockSeconds().toString()

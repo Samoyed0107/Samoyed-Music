@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +47,8 @@ internal fun SearchResultsVideos(
     results: SearchVideoResults,
     onCanonicalVideoClick: ((SearchVideoResult) -> Unit)?,
     qualifiedRowKeys: Map<String, String> = emptyMap(),
+    pagination: SearchPaginationState? = null,
+    onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (results.videos.isEmpty()) {
@@ -96,6 +99,14 @@ internal fun SearchResultsVideos(
                     result = result,
                     onCanonicalVideoClick = onCanonicalVideoClick,
                 )
+            }
+            if (pagination != null && onLoadMore != null) {
+                item(
+                    key = "search-videos-pagination-footer",
+                    span = { GridItemSpan(maxLineSpan) },
+                ) {
+                    SearchPaginationFooter(pagination, onLoadMore)
+                }
             }
         }
     }

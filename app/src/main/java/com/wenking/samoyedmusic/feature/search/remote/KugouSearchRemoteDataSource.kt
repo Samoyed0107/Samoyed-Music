@@ -13,16 +13,18 @@ internal class KugouSearchRemoteDataSource(
     private val requestFactory: KugouSearchRequestFactory = KugouSearchRequestFactory(),
     private val parser: KugouSearchResponseParser = KugouSearchResponseParser(),
 ) : SearchRepository {
-    override suspend fun searchSongs(query: String): RemoteDataResult<SearchSongResults> {
-        val request = requestFactory.create(query)
+    override suspend fun searchSongs(query: String): RemoteDataResult<SearchSongResults> = searchSongs(query, 1)
+
+    override suspend fun searchSongs(query: String, page: Int): RemoteDataResult<SearchSongResults> {
+        val request = requestFactory.create(query = query, page = page)
         return when (val transport = httpClient.execute(request)) {
             is RemoteDataResult.Failure -> transport
-            is RemoteDataResult.Success -> handleResponse(transport.value)
+            is RemoteDataResult.Success -> handleResponse(transport.value, page)
         }
     }
 
-    private fun handleResponse(response: KugouHttpResponse): RemoteDataResult<SearchSongResults> = when (response.statusCode) {
-        in 200..299 -> parser.parse(response.body)
+    private fun handleResponse(response: KugouHttpResponse, page: Int): RemoteDataResult<SearchSongResults> = when (response.statusCode) {
+        in 200..299 -> parser.parse(response.body, page)
         401 -> RemoteDataResult.Failure(RemoteDataError.AuthRequired)
         403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)
         404 -> RemoteDataResult.Failure(RemoteDataError.NotFound)
