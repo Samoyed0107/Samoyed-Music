@@ -1125,12 +1125,11 @@ private fun sourceContainerState(
     val provider = extName?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
     if (provider == expected) return "MATCH"
 
-    // A concrete known container is authoritative contradictory evidence. Never let a path
-    // suffix relabel MP3/OGG as lossless or FLAC as a different selected rendition.
-    if (provider in setOf("mp3", "ogg", "flac")) return "CONFLICT"
+    // Only an absent label or a small evidence-backed set of non-container quality labels may
+    // defer to the already-bound URI extension. Explicit AAC/WAV/etc. remains contradictory.
+    val weakQualityLabel = provider in setOf("high", "lossless")
+    if (provider != null && !weakQualityLabel) return "CONFLICT"
 
-    // Some charged-source responses use a quality/codec label instead of a literal container
-    // name. The URI remains protected by hash, authority and strict KuGou media admission.
     val uriConfirmsExpected = sourceCandidates.isNotEmpty() && sourceCandidates.all { candidate ->
         val path = runCatching { java.net.URI(candidate).path }.getOrNull() ?: return@all false
         path.substringAfterLast('.', "").lowercase() == expected

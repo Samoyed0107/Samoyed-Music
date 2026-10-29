@@ -309,9 +309,20 @@ class ManagedDownloadCoordinator(
         val authority = repository.getAttempt(managedDownloadId)
             ?: return ManagedDownloadOperationResult.Rejected("Unknown managed download attempt.")
         return lane(authority.requestIdentity.ownershipKey).withLock {
-            if (repository.getAttempt(managedDownloadId) == null) {
-                return@withLock ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
+            val current = repository.getAttempt(managedDownloadId)
+                ?: return@withLock ManagedDownloadOperationResult.Rejected("Managed download attempt is no longer active.")
+
+            current.mediaStoreAssetKey?.let { ticket ->
+                val deletion = mediaStore.delete(ticket)
+                if (deletion is MediaStoreDeleteResult.Failure &&
+                    mediaStore.inspect(ticket) !is MediaStoreAssetInspection.Missing
+                ) {
+                    return@withLock ManagedDownloadOperationResult.Failed(
+                        deletion.detail ?: "Cancelled publication asset could not be removed.",
+                    )
+                }
             }
+
             val removed = runCatching {
                 if (privatePartial.exists() && !privatePartial.delete()) {
                     error("Cancelled transfer partial could not be removed.")

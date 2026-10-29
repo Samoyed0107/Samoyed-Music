@@ -161,11 +161,14 @@ internal fun qualityDurableStateFor(
     durableState: ManagedDownloadPersistentState,
 ): DownloadQualityDurableState {
     val canonical = com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(song.id)
-    val resource = song.hash?.trim()?.takeIf(String::isNotEmpty)
-    fun DownloadRequestIdentity.matches(): Boolean =
-        backendProvenance == KugouBackendProvenance.Known(backend) &&
+    val resource = song.hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+    fun DownloadRequestIdentity.matches(): Boolean {
+        val canonicalResource = canonicalBaseContentKey ?: providerContentKey
+        return backendProvenance == KugouBackendProvenance.Known(backend) &&
             songRef == canonical &&
-            resource != null && providerContentKey.equals(resource, ignoreCase = true)
+            resource != null &&
+            canonicalResource.equals(resource, ignoreCase = true)
+    }
     return DownloadQualityDurableState(
         completedResolvedQualities = durableState.completedById.values.asSequence()
             .filter { it.requestIdentity.matches() && it.availability == ManagedDownloadAvailability.Available }
@@ -228,6 +231,7 @@ data class ActiveManagedDownload(
     val expectedBytes: Long?,
     val progressFraction: Double?,
     val failureDetail: String? = null,
+    val canonicalBaseContentKey: String? = null,
 )
 
 internal fun activeManagedDownloads(rootState: ProductionDownloadRootState): List<ActiveManagedDownload> {
@@ -287,6 +291,7 @@ internal fun activeManagedDownloads(rootState: ProductionDownloadRootState): Lis
                 expectedBytes = expectedBytes,
                 progressFraction = projectedProgress ?: durableProgress,
                 failureDetail = failureDetail,
+                canonicalBaseContentKey = attempt.requestIdentity.canonicalBaseContentKey,
             )
         }
 }

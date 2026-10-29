@@ -1724,6 +1724,49 @@ class KugouLiteVipSourceResolverTest {
         )
     }
 
+    @Test fun explicitContainerLabelsCannotBeUpgradedByFlacUriSuffix() = runBlocking {
+        for (extName in listOf("aac", "wav", "m4a", "ape", "wma", "mystery")) {
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(
+                        200,
+                        """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/not-hires.flac"],"hash":"$HI","std_hash":"$STD","extName":"$extName","timeLength":210,"bitRate":1000000,"fileSize":123456}""",
+                    )
+                    else -> error("Unexpected dispatch")
+                }
+            }
+            assertEquals(
+                "$extName must remain a hard conflict",
+                LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
+                KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                    LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), LiteVipQualityIntent.EXACT_MANUAL),
+                ),
+            )
+        }
+    }
+
+    @Test fun weakLosslessLabelRequiresEveryCandidateUriToConfirmFlac() = runBlocking {
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.flac"],"backup_url":["https://fsandroid.kugou.com/b.mp3"],"hash":"$HI","std_hash":"$STD","extName":"high","timeLength":210,"bitRate":1000000,"fileSize":123456}""",
+                )
+                else -> error("Unexpected dispatch")
+            }
+        }
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
+            KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), LiteVipQualityIntent.EXACT_MANUAL),
+            ),
+        )
+    }
+
     @Test fun freeHiResDeniedThenVipSqQueriesEntitlementWhenReached() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         val charged = mutableListOf<String>()

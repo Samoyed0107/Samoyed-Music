@@ -152,6 +152,12 @@ internal fun LiteAlbumDetailDestination(
     }
 }
 
+internal fun ActiveManagedDownload.matchesCandidateBase(candidateHash: String): Boolean =
+    canonicalBaseContentKey?.equals(candidateHash.trim(), ignoreCase = true) == true
+
+internal fun DownloadedKugouTrack.matchesCandidateBase(candidateHash: String): Boolean =
+    canonicalBaseContentKey?.equals(candidateHash.trim(), ignoreCase = true) == true
+
 @Composable
 private fun LiteAlbumReadOnlyPresentation(
     detail: LiteAlbumDetail,
@@ -188,9 +194,15 @@ private fun LiteAlbumReadOnlyPresentation(
     // A completed quality is not completion of the whole Song. The picker will disable exact
     // completed/active tiers while leaving other legally selectable qualities available.
     val availableDownloadCandidates = downloadCandidates
-    val activeCount = downloadCandidates.count { it.identity.stableKey in activeBySource }
-    val completedCount = downloadCandidates.count {
-        completedBySource[it.identity.stableKey].orEmpty().any(DownloadedKugouTrack::isPlayable)
+    val activeCount = downloadCandidates.count { candidate ->
+        activeBySource[candidate.identity.stableKey].orEmpty().any {
+            it.matchesCandidateBase(candidate.candidateHash)
+        }
+    }
+    val completedCount = downloadCandidates.count { candidate ->
+        completedBySource[candidate.identity.stableKey].orEmpty().any {
+            it.isPlayable && it.matchesCandidateBase(candidate.candidateHash)
+        }
     }
     val persistentNotice = buildList {
         if (activeCount > 0) add("正在下载 $activeCount 首")
@@ -205,7 +217,9 @@ private fun LiteAlbumReadOnlyPresentation(
             durableStateByNativeKey = downloadCandidates.associate { candidate ->
                 val key = candidate.identity.stableKey
                 val completed = completedBySource[key].orEmpty()
+                    .filter { it.matchesCandidateBase(candidate.candidateHash) }
                 val active = activeBySource[key].orEmpty()
+                    .filter { it.matchesCandidateBase(candidate.candidateHash) }
                 key to com.wenking.samoyedmusic.feature.download.DownloadQualityDurableState(
                     completedResolvedQualities = completed.filter(DownloadedKugouTrack::isPlayable)
                         .mapTo(linkedSetOf(), DownloadedKugouTrack::quality),

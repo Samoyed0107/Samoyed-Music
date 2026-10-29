@@ -181,6 +181,7 @@ data class DownloadedKugouTrack(
     val managedDownloadId: String? = null,
     val mediaStoreAssetKey: MediaStoreAssetKey? = null,
     val isPlayable: Boolean = audioAssetCapability.backingFileAvailability == LocalBackingFileAvailability.Available,
+    val canonicalBaseContentKey: String? = null,
 ) : LocalDownloadTrack {
     override val title: String get() = song.title
     override val artist: String get() = song.artist

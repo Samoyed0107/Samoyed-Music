@@ -125,6 +125,98 @@ class ManagedDownloadCoordinatorTest {
     }
 
     @Test
+    fun cancelFailedPublishDeletesRetainedFinalizedTicketBeforeRetiringAttempt() = runBlocking {
+        val repository = FakeRepository()
+        var current = true
+        val gateway = FakeMediaStoreGateway().apply {
+            deleteResult = MediaStoreDeleteResult.Failure("permission denied")
+            onFinalize = { current = false }
+        }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        coordinator.publishTransferredBytes(
+            managedDownloadId = managedId,
+            transferResult = bytesComplete(),
+            privatePartial = partial,
+            now = 2L,
+            sessionCurrent = { current },
+        )
+        assertEquals(ManagedDownloadAttemptPhase.FailedPublish, repository.getAttempt(managedId)?.phase)
+        assertTrue(gateway.inspect(KEY) is MediaStoreAssetInspection.Present)
+
+        gateway.deleteResult = MediaStoreDeleteResult.Deleted
+        val result = coordinator.cancelTransferAttempt(managedId, partial)
+
+        assertTrue(result is ManagedDownloadOperationResult.Rejected)
+        assertTrue(repository.getAttempt(managedId) == null)
+        assertFalse(partial.exists())
+        assertEquals(MediaStoreAssetInspection.Missing, gateway.inspect(KEY))
+        assertEquals(2, gateway.deleteCount)
+
+        coordinator.cancelTransferAttempt(managedId, partial)
+        assertEquals(2, gateway.deleteCount)
+    }
+
+    @Test
+    fun cancelFailedPublishRetainsRecoveryStateWhenExactTicketCannotBeDeleted() = runBlocking {
+        val repository = FakeRepository()
+        var current = true
+        val gateway = FakeMediaStoreGateway().apply {
+            deleteResult = MediaStoreDeleteResult.Failure("permission denied")
+            onFinalize = { current = false }
+        }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        coordinator.publishTransferredBytes(
+            managedDownloadId = managedId,
+            transferResult = bytesComplete(),
+            privatePartial = partial,
+            now = 2L,
+            sessionCurrent = { current },
+        )
+        val before = repository.getAttempt(managedId)
+        val result = coordinator.cancelTransferAttempt(managedId, partial)
+
+        assertTrue(result is ManagedDownloadOperationResult.Failed)
+        assertEquals(before, repository.getAttempt(managedId))
+        assertTrue(partial.exists())
+        assertTrue(gateway.inspect(KEY) is MediaStoreAssetInspection.Present)
+        assertEquals(2, gateway.deleteCount)
+    }
+
+    @Test
+    fun cancelFailedPublishDeletesRetainedPendingTicketBeforeRetiringAttempt() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway().apply {
+            failCopy = true
+            deleteResult = MediaStoreDeleteResult.Failure("busy")
+        }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        coordinator.publishTransferredBytes(managedId, bytesComplete(), partial, 2L)
+        val pending = gateway.inspect(KEY) as MediaStoreAssetInspection.Present
+        assertTrue(pending.isPending)
+
+        gateway.deleteResult = MediaStoreDeleteResult.Deleted
+        val result = coordinator.cancelTransferAttempt(managedId, partial)
+
+        assertTrue(result is ManagedDownloadOperationResult.Rejected)
+        assertTrue(repository.getAttempt(managedId) == null)
+        assertFalse(partial.exists())
+        assertEquals(MediaStoreAssetInspection.Missing, gateway.inspect(KEY))
+        assertEquals(2, gateway.deleteCount)
+    }
+
+    @Test
     fun finalizationFailureNeverCreatesCompletedDownload() = runBlocking {
         val repository = FakeRepository()
         val gateway = FakeMediaStoreGateway().apply { finalizeResult = 0 }

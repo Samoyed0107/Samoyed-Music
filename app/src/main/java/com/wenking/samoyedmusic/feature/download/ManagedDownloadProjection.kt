@@ -71,5 +71,6 @@ fun completedDownloadLocalTrack(
         managedDownloadId = completed.managedDownloadId,
         mediaStoreAssetKey = completed.mediaStoreAssetKey,
         isPlayable = canRead,
+        canonicalBaseContentKey = completed.requestIdentity.canonicalBaseContentKey,
     )
 }
