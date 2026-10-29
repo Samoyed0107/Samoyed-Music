@@ -124,6 +124,18 @@ internal sealed interface KugouAudioIdentityParseResult {
     ) : KugouAudioIdentityParseResult
 }
 
+internal enum class KugouIdentityRelationCategory { SAME, DIFFERENT, MISSING, UNKNOWN }
+internal enum class KugouIdentityPresenceCategory { TRUE, FALSE, UNKNOWN }
+
+internal data class KugouAudioIdentityRelationInspection(
+    val hydratedAlbumAudioIdPresent: KugouIdentityPresenceCategory,
+    val selectedPrivilegeAlbumAudioIdVsHydrated: KugouIdentityRelationCategory,
+    val standardHashVsBase: KugouIdentityRelationCategory,
+    val requestedAlbumVsHydrated: KugouIdentityRelationCategory,
+    val requestedQualityHashPresent: KugouIdentityPresenceCategory,
+    val requestedQualityHashVsSelectedPrivilege: KugouIdentityRelationCategory,
+)
+
 internal fun kugouAudioIdentityRequest(lookup: KugouAudioIdentityLookup): AuthenticatedRequest {
     require(positiveKugouIdentity(lookup.mixSongId) != null)
     return AuthenticatedRequest(
@@ -346,6 +358,79 @@ internal class KugouAudioIdentityResponseParser {
         }
     }
 
+    /**
+     * Debug evidence inspection for the already-received KMR response. It is deliberately
+     * non-admitting: no value from this result is returned as a playable identity and the normal
+     * parser's expectedStandardHash rejection remains authoritative.
+     */
+    internal fun inspectRelations(
+        body: String,
+        expectedStandardHash: String?,
+        selectedPrivilegeAlbumAudioId: String?,
+        requestedAlbumId: String?,
+        requestedQuality: AudioQuality? = null,
+        selectedPrivilegeRenditionHash: String? = null,
+    ): KugouAudioIdentityRelationInspection {
+        val unknown = KugouAudioIdentityRelationInspection(
+            hydratedAlbumAudioIdPresent = KugouIdentityPresenceCategory.UNKNOWN,
+            selectedPrivilegeAlbumAudioIdVsHydrated = KugouIdentityRelationCategory.UNKNOWN,
+            standardHashVsBase = KugouIdentityRelationCategory.UNKNOWN,
+            requestedAlbumVsHydrated = KugouIdentityRelationCategory.UNKNOWN,
+            requestedQualityHashPresent = KugouIdentityPresenceCategory.UNKNOWN,
+            requestedQualityHashVsSelectedPrivilege = KugouIdentityRelationCategory.UNKNOWN,
+        )
+        if (body.isEmpty() || body.length > MAX_RELATION_INSPECTION_CHARS) return unknown
+        return runCatching {
+            validateAudioIdentityJson(body)
+            val root = JsonParser.parseString(body).takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return@runCatching unknown
+            if (root.text("status") != "1") return@runCatching unknown
+            val rows = root.get("data")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
+                ?: return@runCatching unknown
+            if (rows.size() != 1) return@runCatching unknown
+            val row = rows[0].takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return@runCatching unknown
+            val base = row.get("base")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return@runCatching unknown
+            val hydratedAlbumAudioId = base.closedPositiveId("album_audio_id")
+            val baseAlbumId = base.closedPositiveId("album_id")
+            val albumInfo = when {
+                !row.has("album_info") -> null
+                row.get("album_info")?.isJsonObject == true -> row.getAsJsonObject("album_info")
+                else -> return@runCatching unknown
+            }
+            val infoAlbumId = albumInfo?.closedPositiveId("album_id") ?: ClosedStructuralValue.Missing
+            val hydratedAlbumId = mergeConsistent(baseAlbumId, infoAlbumId)
+            val audioInfo = when {
+                !row.has("audio_info") -> null
+                row.get("audio_info")?.isJsonObject == true -> row.getAsJsonObject("audio_info")
+                else -> return@runCatching unknown
+            }
+            val standardHash = audioInfo?.closedHash("hash", "hash_128") ?: ClosedStructuralValue.Missing
+            val requestedQualityHash = when (requestedQuality) {
+                AudioQuality.Standard -> standardHash
+                AudioQuality.HighQuality -> audioInfo?.closedHash("hash_320") ?: ClosedStructuralValue.Missing
+                AudioQuality.SuperQuality -> audioInfo?.closedHash("hash_flac") ?: ClosedStructuralValue.Missing
+                AudioQuality.HiRes -> audioInfo?.closedHash("hash_high") ?: ClosedStructuralValue.Missing
+                AudioQuality.Unknown, null -> ClosedStructuralValue.Missing
+            }
+            KugouAudioIdentityRelationInspection(
+                hydratedAlbumAudioIdPresent = hydratedAlbumAudioId.toPresence(),
+                selectedPrivilegeAlbumAudioIdVsHydrated = compareClosed(
+                    selectedPrivilegeAlbumAudioId.asExpectedPositiveId(), hydratedAlbumAudioId,
+                ),
+                standardHashVsBase = compareClosed(expectedStandardHash.asExpectedHash(), standardHash),
+                requestedAlbumVsHydrated = compareClosed(
+                    requestedAlbumId.asExpectedPositiveId(), hydratedAlbumId,
+                ),
+                requestedQualityHashPresent = requestedQualityHash.toPresence(),
+                requestedQualityHashVsSelectedPrivilege = compareClosed(
+                    selectedPrivilegeRenditionHash.asExpectedHash(), requestedQualityHash,
+                ),
+            )
+        }.getOrElse { unknown }
+    }
+
     private fun hashObservation(
         quality: AudioQuality,
         conflict: Boolean,
@@ -396,6 +481,78 @@ internal class KugouAudioIdentityResponseParser {
         AudioQuality.HiRes -> KugouAudioIdentityInvalidReason.HIRES_HASH_CONFLICT
         AudioQuality.Unknown -> error("Unknown quality is not an identity hash tier.")
     }
+
+    private companion object {
+        const val MAX_RELATION_INSPECTION_CHARS = 262_144
+    }
+}
+
+private sealed interface ClosedStructuralValue {
+    data object Missing : ClosedStructuralValue
+    data object Invalid : ClosedStructuralValue
+    data class Value(val value: String) : ClosedStructuralValue
+}
+
+private fun JsonObject.closedPositiveId(key: String): ClosedStructuralValue = when {
+    !has(key) -> ClosedStructuralValue.Missing
+    else -> text(key)?.takeIf(POSITIVE_ID::matches)
+        ?.let(ClosedStructuralValue::Value)
+        ?: ClosedStructuralValue.Invalid
+}
+
+private fun JsonObject.closedHash(vararg keys: String): ClosedStructuralValue {
+    val present = keys.filter(::has)
+    if (present.isEmpty()) return ClosedStructuralValue.Missing
+    val values = present.map { key ->
+        text(key)?.takeIf(FILE_HASH::matches)?.lowercase() ?: return ClosedStructuralValue.Invalid
+    }
+    return if (values.distinct().size == 1) {
+        ClosedStructuralValue.Value(values.first())
+    } else {
+        ClosedStructuralValue.Invalid
+    }
+}
+
+private fun String?.asExpectedPositiveId(): ClosedStructuralValue = when {
+    this == null -> ClosedStructuralValue.Missing
+    POSITIVE_ID.matches(this) -> ClosedStructuralValue.Value(this)
+    else -> ClosedStructuralValue.Invalid
+}
+
+private fun String?.asExpectedHash(): ClosedStructuralValue = when {
+    this == null -> ClosedStructuralValue.Missing
+    FILE_HASH.matches(this) -> ClosedStructuralValue.Value(lowercase())
+    else -> ClosedStructuralValue.Invalid
+}
+
+private fun compareClosed(
+    expected: ClosedStructuralValue,
+    actual: ClosedStructuralValue,
+): KugouIdentityRelationCategory = when {
+    expected is ClosedStructuralValue.Invalid || actual is ClosedStructuralValue.Invalid ->
+        KugouIdentityRelationCategory.UNKNOWN
+    expected is ClosedStructuralValue.Missing || actual is ClosedStructuralValue.Missing ->
+        KugouIdentityRelationCategory.MISSING
+    (expected as ClosedStructuralValue.Value).value == (actual as ClosedStructuralValue.Value).value ->
+        KugouIdentityRelationCategory.SAME
+    else -> KugouIdentityRelationCategory.DIFFERENT
+}
+
+private fun ClosedStructuralValue.toPresence(): KugouIdentityPresenceCategory = when (this) {
+    is ClosedStructuralValue.Value -> KugouIdentityPresenceCategory.TRUE
+    ClosedStructuralValue.Missing -> KugouIdentityPresenceCategory.FALSE
+    ClosedStructuralValue.Invalid -> KugouIdentityPresenceCategory.UNKNOWN
+}
+
+private fun mergeConsistent(
+    first: ClosedStructuralValue,
+    second: ClosedStructuralValue,
+): ClosedStructuralValue = when {
+    first is ClosedStructuralValue.Invalid || second is ClosedStructuralValue.Invalid -> ClosedStructuralValue.Invalid
+    first is ClosedStructuralValue.Missing -> second
+    second is ClosedStructuralValue.Missing -> first
+    (first as ClosedStructuralValue.Value).value == (second as ClosedStructuralValue.Value).value -> first
+    else -> ClosedStructuralValue.Invalid
 }
 
 /** Reject duplicate keys before the JSON tree can silently discard contradictory identity evidence. */

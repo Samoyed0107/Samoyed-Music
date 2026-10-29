@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
@@ -80,12 +81,20 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             val knownVipFreeRejection =
                 request.playbackAccess == PlaybackAccess.VipRequired &&
                     freeFailure == RemotePlaybackSourceFailure.InvalidResponse
-            if (freeFailure !in setOf(
+            val shortEligible = freeFailure in setOf(
                     RemotePlaybackSourceFailure.SourceMissing,
                     RemotePlaybackSourceFailure.VipRequired,
+                    RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
                     RemotePlaybackSourceFailure.ResourceRedirect,
-                ) && !knownVipFreeRejection
-            ) {
+                ) || knownVipFreeRejection
+            LiteCdCampaignDiagnostics.freePathDecision(
+                freeFailure,
+                request.playbackAccess == PlaybackAccess.VipRequired,
+                shortEligible,
+                shortVip != null,
+                attemptCurrent(),
+            )
+            if (!shortEligible) {
                 LiteAudioPlaybackDiagnostics.emit(
                     coroutineContext[PlaybackDiagnosticAttempt],
                     LiteAudioPlaybackDiagnostics.Stage.SHORT_PATH_NOT_ENTERED,
@@ -99,6 +108,9 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                     RemotePlaybackQualityIntent.EXACT_MANUAL -> LiteVipQualityIntent.EXACT_MANUAL
                     RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK -> LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
                 },
+                allowProviderFreeListenAuthorization =
+                    freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired &&
+                        request.playbackAccess != PlaybackAccess.VipRequired,
             )
             val shortResolver = shortVip
             val vipResult = if (shortResolver != null) shortResolver(sourceRequest) else vip(sourceRequest)
@@ -167,11 +179,18 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             ) && (freeResult as? RemotePlaybackSourceResult.Failure)?.failure in setOf(
                 RemotePlaybackSourceFailure.SourceMissing,
                 RemotePlaybackSourceFailure.VipRequired,
+                RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
                 RemotePlaybackSourceFailure.ResourceRedirect,
             )
         ) {
+            val freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
             val shortResult = shortVip?.invoke(
-                LiteVipSourceRequest(standardRequest, LiteVipQualityIntent.EXACT_MANUAL),
+                LiteVipSourceRequest(
+                    standardRequest,
+                    LiteVipQualityIntent.EXACT_MANUAL,
+                    allowProviderFreeListenAuthorization =
+                        freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
+                ),
             )
             if (!attemptCurrent()) return stale()
             if (shortResult is LiteVipSourceResult.Success) {
@@ -202,7 +221,8 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         return RemotePlaybackSourceResult.Failure(
             terminalFreeFailure?.takeUnless {
                 it == RemotePlaybackSourceFailure.SourceMissing ||
-                    it == RemotePlaybackSourceFailure.VipRequired
+                    it == RemotePlaybackSourceFailure.VipRequired ||
+                    it == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired
             } ?: failure.toRemoteFailure(),
         )
     }

@@ -91,6 +91,39 @@ class ManagedDownloadCoordinatorTest {
         assertEquals(ManagedDownloadAttemptPhase.FailedPublish, repository.getAttempt(managedId)?.phase)
     }
 
+
+    @Test
+    fun revokedAfterFinalizeWithDeleteFailureRetainsTrackedFailedPublishAndNeverCompletes() = runBlocking {
+        val repository = FakeRepository()
+        var current = true
+        val gateway = FakeMediaStoreGateway().apply {
+            deleteResult = MediaStoreDeleteResult.Failure("permission denied")
+            onFinalize = { current = false }
+        }
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempFile(8)
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+
+        val result = coordinator.publishTransferredBytes(
+            managedDownloadId = managedId,
+            transferResult = bytesComplete(),
+            privatePartial = partial,
+            now = 2L,
+            sessionCurrent = { current },
+        )
+
+        assertTrue(result is ManagedDownloadOperationResult.Failed)
+        assertTrue(repository.getCompleted(managedId) == null)
+        val failed = repository.getAttempt(managedId)
+        assertEquals(ManagedDownloadAttemptPhase.FailedPublish, failed?.phase)
+        assertEquals(KEY, failed?.mediaStoreAssetKey)
+        assertTrue(partial.exists())
+        val visible = gateway.inspect(KEY) as MediaStoreAssetInspection.Present
+        assertFalse(visible.isPending)
+        assertEquals(1, gateway.deleteCount)
+    }
+
     @Test
     fun finalizationFailureNeverCreatesCompletedDownload() = runBlocking {
         val repository = FakeRepository()
@@ -727,6 +760,7 @@ class ManagedDownloadCoordinatorTest {
         var finalizeResult = 1
         var deleteResult: MediaStoreDeleteResult = MediaStoreDeleteResult.Deleted
         var onCopy: (() -> Unit)? = null
+        var onFinalize: (() -> Unit)? = null
         var onDelete: ((MediaStoreAssetKey) -> Unit)? = null
         var onOrphanCleanup: ((Set<MediaStoreAssetKey>) -> Unit)? = null
         val inspections = mutableMapOf<MediaStoreAssetKey, MediaStoreAssetInspection>()
@@ -748,6 +782,7 @@ class ManagedDownloadCoordinatorTest {
 
         override fun finalize(ticket: MediaStorePublicationTicket): Int {
             finalizeCount += 1
+            onFinalize?.invoke()
             if (finalizeResult == 1) {
                 val existing = inspections[ticket.assetKey] as? MediaStoreAssetInspection.Present
                 inspections[ticket.assetKey] = MediaStoreAssetInspection.Present(existing?.sizeBytes, false)

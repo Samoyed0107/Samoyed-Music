@@ -53,6 +53,8 @@ data class PlaylistDownloadOption(
 
 enum class PlaylistDownloadQualityPolicy {
     ProviderCapabilities,
+    /** Lite single-Song picker: show all four tiers without promoting unresolved rights. */
+    LiteSingleTruthful,
     LiteStandardOnly,
     StandardAuthorizedSingle,
 }
@@ -225,6 +227,7 @@ class PlaylistDownloadQualityStateOwner(
         state = PlaylistDownloadQualityState.Loading
         val diagnosticBackend = when (policy) {
             PlaylistDownloadQualityPolicy.ProviderCapabilities,
+            PlaylistDownloadQualityPolicy.LiteSingleTruthful,
             PlaylistDownloadQualityPolicy.LiteStandardOnly,
             -> "LITE"
             PlaylistDownloadQualityPolicy.StandardAuthorizedSingle -> "STANDARD"
@@ -317,6 +320,31 @@ fun playlistDownloadOptions(
                 downloadAccess = access.singleOrNull(),
                 enabled = enabled,
                 unavailableReason = reason,
+            )
+        }
+        PlaylistDownloadQualityPolicy.LiteSingleTruthful -> AudioQuality.providerRequestable.map { quality ->
+            val access = tracks.map { song ->
+                capabilitiesByTrackId.getValue(song.id)
+                    .firstOrNull { capability -> capability.quality == quality }
+                    ?.access
+            }
+            val enabled = access.all { it == DownloadAccess.Free || it == DownloadAccess.VipRequired }
+            val reason = when {
+                enabled -> null
+                access.any { it == DownloadAccess.AuthRequired } -> "需要登录或额外下载授权"
+                access.any { it == DownloadAccess.Unresolved || it == DownloadAccess.ExactSourceCandidate } ->
+                    "下载权限尚未确认，暂不可选择"
+                access.any { it is DownloadAccess.Unavailable } -> "该音质暂不可下载"
+                else -> "Provider 未提供该音质的可验证资源"
+            }
+            PlaylistDownloadOption(
+                quality = quality,
+                label = playlistDownloadQualityLabel(quality),
+                estimatedBytes = if (enabled) estimatedBytes(quality) else null,
+                requiresPrivilege = access.any { it == DownloadAccess.VipRequired },
+                enabled = enabled,
+                unavailableReason = reason,
+                downloadAccess = access.singleOrNull(),
             )
         }
         PlaylistDownloadQualityPolicy.ProviderCapabilities -> AudioQuality.providerRequestable.mapNotNull { quality ->

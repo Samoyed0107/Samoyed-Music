@@ -50,6 +50,7 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.feature.download.standardDownloadConfirmationFeedback
+import com.wenking.samoyedmusic.feature.download.liteDownloadConfirmationFeedback
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudPlayerMoreActionRequest
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
@@ -135,6 +136,7 @@ import com.wenking.samoyedmusic.feature.download.admitProviderNativeDownloads
 import com.wenking.samoyedmusic.feature.download.providerNativeDownloadCandidate
 import com.wenking.samoyedmusic.feature.entitydetail.LiteAlbumDownloadConfirmation
 import com.wenking.samoyedmusic.feature.download.isLiteDownloadRequest
+import com.wenking.samoyedmusic.feature.download.canOfferSongQualityUpgrade
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadRootViewModel
 import com.wenking.samoyedmusic.feature.localmusic.LocalLibraryProjectionOwner
 import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
@@ -1396,8 +1398,11 @@ fun SamoyedMusicApp(
                     actions = songActionsFor(
                         request = request,
                         favoriteMembership = accountFavoriteMembershipForSong(request.song),
-                        allowQualityUpgrade = !request.isLiteDownloadRequest() &&
-                            downloadLibrary.standardResolvedQualities(request.song).isNotEmpty(),
+                        allowQualityUpgrade = canOfferSongQualityUpgrade(
+                            request,
+                            if (request.isLiteDownloadRequest()) emptySet()
+                            else downloadLibrary.standardResolvedQualities(request.song),
+                        ),
                     ),
                     onAction = { action ->
                         activeSongActionRequest = null
@@ -1446,7 +1451,14 @@ fun SamoyedMusicApp(
                     repository = downloadLibrary.liteDownloadCapabilities,
                     onConfirm = { confirmedSong, quality ->
                         uiScope.launch {
-                            downloadLibrary.admitLiteDownloads(listOf(confirmedSong), quality)
+                            val result = try {
+                                downloadLibrary.admitLiteDownloads(listOf(confirmedSong), quality)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                            snackbarHostState.showSnackbar(liteDownloadConfirmationFeedback(result))
                         }
                     },
                     onDismiss = { pendingLiteDownloadSong = null },

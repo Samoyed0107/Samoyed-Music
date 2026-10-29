@@ -39,7 +39,7 @@ class LiteVipProtocolTest {
         assertTrue(parser.parse(valid) is LiteVipPrivilegeParseResult.Success)
     }
 
-    @Test fun entitlementRejectsUnknownProductsExpiredWindowsAndMalformedActiveTimes() {
+    @Test fun providerCurrentVipIsAuthoritativeWhileTemporalWindowRemainsDiagnostic() {
         val parser = LiteVipEntitlementParser { NOW }
         fun body(product: String, begin: String, end: String, isVip: String = "1") =
             """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"$product","is_vip":$isVip,"is_paid_vip":1,"userid":42,"vip_begin_time":"$begin","vip_end_time":"$end"}]}}"""
@@ -51,14 +51,20 @@ class LiteVipProtocolTest {
         val expired = parser.parse(body("dvip", "1999-01-01", "2000-01-01"), account, generation)
             as LiteVipEntitlementParseResult.Success
         assertFalse(expired.entitlement.hasActiveConceptVip)
+        assertTrue(expired.entitlement.hasProviderReportedConceptVip)
+        assertTrue(expired.entitlement.permitsVipRequired(AudioQuality.Standard))
 
         val malformed = parser.parse(body("dvip", "2020-01-01", "not-a-provider-time"), account, generation)
             as LiteVipEntitlementParseResult.Success
         assertFalse(malformed.entitlement.hasActiveConceptVip)
+        assertTrue(malformed.entitlement.hasProviderReportedConceptVip)
+        assertFalse(malformed.entitlement.permitsVipRequired(AudioQuality.HighQuality))
 
         val missingExpiry = parser.parse(body("svip", "2020-01-01", ""), account, generation)
             as LiteVipEntitlementParseResult.Success
         assertFalse(missingExpiry.entitlement.hasActiveConceptVip)
+        assertTrue(missingExpiry.entitlement.hasProviderReportedConceptVip)
+        assertTrue(missingExpiry.entitlement.permitsVipRequired(AudioQuality.HiRes))
 
         val officialDateTime = parser.parse(
             body("svip", "2020-01-01 00:00:00", "2035-01-01 00:00:00"),
@@ -66,6 +72,14 @@ class LiteVipProtocolTest {
             generation,
         ) as LiteVipEntitlementParseResult.Success
         assertTrue(officialDateTime.entitlement.permitsVipRequired(AudioQuality.HiRes))
+
+        val independentlyScopedTimes = parser.parse(
+            body("svip", "2035-01-01", "2030-01-01"),
+            account,
+            generation,
+        ) as LiteVipEntitlementParseResult.Success
+        assertTrue(independentlyScopedTimes.entitlement.hasProviderReportedConceptVip)
+        assertTrue(independentlyScopedTimes.entitlement.permitsVipRequired(AudioQuality.HiRes))
 
         assertEquals(
             LiteVipEntitlementParseResult.InvalidResponse,
@@ -84,6 +98,7 @@ class LiteVipProtocolTest {
             account,
             generation,
         ) as LiteVipEntitlementParseResult.Success
+        assertFalse(impossibleEnd.entitlement.hasActiveConceptVip)
         assertFalse(impossibleEnd.entitlement.permitsVipRequired(AudioQuality.HiRes))
 
         val impossibleBegin = parser.parse(
@@ -91,6 +106,7 @@ class LiteVipProtocolTest {
             account,
             generation,
         ) as LiteVipEntitlementParseResult.Success
+        assertFalse(impossibleBegin.entitlement.hasActiveConceptVip)
         assertFalse(impossibleBegin.entitlement.permitsVipRequired(AudioQuality.HiRes))
 
         val wrongTypeBodies = listOf(
@@ -117,7 +133,8 @@ class LiteVipProtocolTest {
         invalidCases.forEach { fields ->
             val parsed = parser.parse(baseline.format(fields), account, generation)
                 as LiteVipEntitlementParseResult.Success
-            assertFalse(parsed.entitlement.permitsVipRequired(AudioQuality.HiRes))
+            assertFalse(parsed.entitlement.hasActiveConceptVip)
+            assertTrue(parsed.entitlement.permitsVipRequired(AudioQuality.HiRes))
         }
         val optionalAbsent = parser.parse(
             baseline.format(""""vip_end_time":"2035-01-01" """), account, generation,

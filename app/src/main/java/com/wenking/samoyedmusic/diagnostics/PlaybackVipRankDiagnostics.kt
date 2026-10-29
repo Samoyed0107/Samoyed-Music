@@ -319,6 +319,43 @@ internal object PlaybackDiagnosticRecords {
         reason: Enum<*>,
     ) = record("IDENTITY_REJECT", attempt, "reason" to reason)
 
+    fun identityHydrationRelation(
+        attempt: PlaybackDiagnosticAttempt,
+        requestedQuality: PlaybackPrivilegeQualityCategory,
+        baseHashPresent: Enum<*>,
+        privilegeTopHashVsBase: Enum<*>,
+        selectedPrivilegeAlbumAudioIdPresent: Enum<*>,
+        privilegeTopAlbumAudioIdPresent: Enum<*>,
+        hydratedKmrAlbumAudioIdPresent: Enum<*>,
+        selectedPrivilegeAlbumAudioIdVsKmr: Enum<*>,
+        privilegeTopAlbumAudioIdVsSelected: Enum<*>,
+        kmrStandardHashVsBase: Enum<*>,
+        requestedAlbumVsHydratedAlbum: Enum<*>,
+        selectedRenditionHashPresent: Enum<*>,
+        kmrRequestedQualityHashPresent: Enum<*>,
+        kmrRequestedQualityHashVsSelectedPrivilege: Enum<*>,
+        hydrationFailure: Enum<*>?,
+    ) = record(
+        "LITE_IDENTITY_HYDRATION_RELATION",
+        attempt,
+        "playback_attempt_id" to attempt.attemptId,
+        "requested_quality" to requestedQuality,
+        "identity_route" to "CANONICAL_KMR_HYDRATION",
+        "base_hash_present" to baseHashPresent,
+        "privilege_top_hash_vs_base" to privilegeTopHashVsBase,
+        "selected_privilege_aai_present" to selectedPrivilegeAlbumAudioIdPresent,
+        "privilege_top_aai_present" to privilegeTopAlbumAudioIdPresent,
+        "hydrated_kmr_aai_present" to hydratedKmrAlbumAudioIdPresent,
+        "selected_privilege_aai_vs_kmr" to selectedPrivilegeAlbumAudioIdVsKmr,
+        "privilege_top_aai_vs_selected" to privilegeTopAlbumAudioIdVsSelected,
+        "kmr_standard_hash_vs_base" to kmrStandardHashVsBase,
+        "requested_album_vs_hydrated_album" to requestedAlbumVsHydratedAlbum,
+        "selected_rendition_hash_present" to selectedRenditionHashPresent,
+        "kmr_requested_quality_hash_present" to kmrRequestedQualityHashPresent,
+        "kmr_requested_quality_hash_vs_selected_privilege_hash" to kmrRequestedQualityHashVsSelectedPrivilege,
+        "hydration_final_reason" to (hydrationFailure?.name ?: "SUCCESS"),
+    )
+
     fun renditionLocalReject(
         attempt: PlaybackDiagnosticAttempt,
         quality: Enum<*>,

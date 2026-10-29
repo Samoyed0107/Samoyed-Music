@@ -50,6 +50,7 @@ import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
+import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -273,6 +274,9 @@ internal fun SearchScreen(
                                                 if (selectsCurrentQualifiedPlayback(currentOccurrence, selected)) {
                                                     onPlayPause()
                                                 } else if (selected != null) {
+                                                    if (routeBinding.actualBackend == KugouBackend.LITE) {
+                                                        LiteCdCampaignDiagnostics.playbackSelection("SEARCH", selected)
+                                                    }
                                                     onPlayQueueEntries(entries, index)
                                                 }
                                             }

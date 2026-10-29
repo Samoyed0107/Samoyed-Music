@@ -139,6 +139,20 @@ class KugouLiteProductionAudioSourceProviderTest {
         )
     }
 
+    @Test fun statusThreeMapsOnlyCanonicalSongToAuthenticatedFreeListenSignal() {
+        val body = """{"status":3,"errcode":0,"error_code":0,"url":[]}"""
+        assertEquals(
+            LiteQualifiedAudioSourceProviderResult.Failure(
+                RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
+            ),
+            runBlocking { provider(body).resolve(canonicalRequest(), credentials()) },
+        )
+        assertEquals(
+            LiteQualifiedAudioSourceProviderResult.Failure(RemotePlaybackSourceFailure.InvalidResponse),
+            runBlocking { provider(body).resolve(request(), credentials()) },
+        )
+    }
+
     private fun provider(body: String) = KugouLiteProductionAudioSourceProvider(
         exchange = LiteAudioSourceExchange {
             LiteAudioSourceExchangeResult.Response(200, body.toByteArray(Charsets.UTF_8))

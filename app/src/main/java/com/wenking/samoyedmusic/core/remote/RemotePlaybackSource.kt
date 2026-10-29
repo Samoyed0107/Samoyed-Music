@@ -133,6 +133,7 @@ sealed interface RemotePlaybackSourceFailure {
     data object AccessDenied : RemotePlaybackSourceFailure
     data class Unavailable(val reason: String? = null) : RemotePlaybackSourceFailure
     data object SourceMissing : RemotePlaybackSourceFailure
+    data object AuthenticatedFreeListenRequired : RemotePlaybackSourceFailure
     data class InvalidSource(val detail: String? = null) : RemotePlaybackSourceFailure
     data object ResourceRedirect : RemotePlaybackSourceFailure
     data object InvalidResponse : RemotePlaybackSourceFailure

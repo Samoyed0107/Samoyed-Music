@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
+import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import java.io.StringReader
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
@@ -20,6 +21,7 @@ internal sealed interface KugouLiteAudioSourceOutcome {
     data object VerificationRequired : KugouLiteAudioSourceOutcome
     data object Unauthorized : KugouLiteAudioSourceOutcome
     data object SourceMissing : KugouLiteAudioSourceOutcome
+    data object AuthenticatedFreeListenRequired : KugouLiteAudioSourceOutcome
     data object InvalidResponse : KugouLiteAudioSourceOutcome
     data object Unavailable : KugouLiteAudioSourceOutcome
 }
@@ -308,7 +310,36 @@ internal object KugouLiteAudioSourceAdmission {
                 finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_FAIL_PROCESS_INVALID)
             }
         }
+        if (status == 3 && errorCodes.none { it != 0 }) {
+            if (urlShape == KugouLiteFreeAdmissionClass.URL_INVALID_TYPE) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_SHAPE_INVALID)
+            }
+            val statusThreeUrls = root.array("url")?.values
+            if (statusThreeUrls != null && statusThreeUrls.any { it !is LiteJson.StringValue }) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_ITEM_INVALID)
+            }
+            fun malformedProtectedHash(name: String): Boolean = when (val field = root.fields[name]) {
+                null -> false
+                is LiteJson.StringValue -> !field.value.matches(Regex("[0-9a-fA-F]{32}"))
+                else -> true
+            }
+            if (malformedProtectedHash("hash") || malformedProtectedHash("std_hash")) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
+            }
+            if (root.fields.containsKey("fail_process") &&
+                (failShape != KugouLiteFreeAdmissionClass.FAIL_PROCESS_ARRAY ||
+                    failCategory == KugouLiteFreeAdmissionClass.FAIL_PROCESS_INVALID_MEMBERS)
+            ) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_FAIL_PROCESS_INVALID)
+            }
+            LiteCdCampaignDiagnostics.freeUnavailableStatus(status, errorCodes)
+            return finish(
+                KugouLiteAudioSourceOutcome.AuthenticatedFreeListenRequired,
+                KugouLiteFreeAdmissionClass.FINAL_STATUS_UNAVAILABLE,
+            )
+        }
         if (status != 1) {
+            LiteCdCampaignDiagnostics.freeUnavailableStatus(status, errorCodes)
             return finish(KugouLiteAudioSourceOutcome.Unavailable, KugouLiteFreeAdmissionClass.FINAL_STATUS_UNAVAILABLE)
         }
         if (errorCodes.any { it != 0 }) {

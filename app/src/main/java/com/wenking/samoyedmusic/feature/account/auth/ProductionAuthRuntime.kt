@@ -306,6 +306,12 @@ class ProductionAuthRuntime internal constructor(
     internal fun isCurrentSessionGeneration(generation: SessionGeneration): Boolean =
         generationAuthority.isCurrent(generation)
 
+    internal inline fun <T> runSessionSideEffectIfCurrent(
+        context: AuthenticatedRequestContext,
+        action: () -> T,
+    ): AuthenticatedSessionSideEffectResult<T> =
+        controller.runSessionSideEffectIfCurrent(context, action)
+
     internal fun dispatchAdmissionIfCurrent(context: AuthenticatedRequestContext): AuthenticatedDispatchAdmission? =
         if (isCurrent(context)) controller.dispatchAdmissionIfCurrent(context) else null
 

@@ -34,6 +34,11 @@ internal data class AuthRevalidationReservation(
     val credential: AccountCredentialEnvelope get() = credentialAuthority.credential
 }
 
+internal sealed interface AuthenticatedSessionSideEffectResult<out T> {
+    data class Current<T>(val value: T) : AuthenticatedSessionSideEffectResult<T>
+    data object Stale : AuthenticatedSessionSideEffectResult<Nothing>
+}
+
 class ProductionAuthController internal constructor(
     private val installIdentityOwner: InstallDeviceIdentityOwner,
     credentialStore: AccountCredentialStore,
@@ -90,6 +95,30 @@ class ProductionAuthController internal constructor(
             ) return@synchronized null
             dispatchCoordinator.binding(expected.sessionGeneration, sessionNamespace.backend)
         }
+
+    /**
+     * Linearizes a narrow side effect with logout/session invalidation.
+     *
+     * Acquiring transitionLock first means the side effect completes before revocation can advance
+     * the generation. If revocation wins the lock first, the captured context is stale and the
+     * side effect is never entered.
+     */
+    internal inline fun <T> runSessionSideEffectIfCurrent(
+        expected: AuthenticatedRequestContext,
+        action: () -> T,
+    ): AuthenticatedSessionSideEffectResult<T> = synchronized(transitionLock) {
+        val current = (state as? ProductionAuthState.LoggedIn)?.context
+            ?: return@synchronized AuthenticatedSessionSideEffectResult.Stale
+        if (expected.sessionNamespace != sessionNamespace ||
+            current.sessionNamespace != sessionNamespace ||
+            current.accountIdentity != expected.accountIdentity ||
+            current.sessionGeneration != expected.sessionGeneration ||
+            !generationAuthority.isCurrent(expected.sessionGeneration)
+        ) {
+            return@synchronized AuthenticatedSessionSideEffectResult.Stale
+        }
+        AuthenticatedSessionSideEffectResult.Current(action())
+    }
 
     internal fun initialRuntimeSnapshot(): CanonicalAuthSnapshot = withTransition {
         if (transitionRevision == 0L && state === ProductionAuthState.LoggedOut) {

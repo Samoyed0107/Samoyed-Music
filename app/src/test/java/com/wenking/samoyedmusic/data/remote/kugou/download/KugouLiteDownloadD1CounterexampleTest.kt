@@ -9,10 +9,14 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_PRIVILEGE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_IDENTITY_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_SHORT_SONG_AUTH_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_SHORT_USER_VERIFY_PURPOSE
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
@@ -114,6 +118,36 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
+    fun d06b_providerCurrentVipFlagOutranksStaleLocalExpiryForExactSongAdmission() = runBlocking {
+        val fixture = Fixture(
+            access = Access.Vip,
+            entitlementActive = true,
+            entitlementBeginTime = "1999-01-01",
+            entitlementEndTime = "2000-01-01",
+        )
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+    }
+
+    @Test
+    fun d06c_providerCurrentVipAllowsIndependentlyScopedValidTimes() = runBlocking {
+        val fixture = Fixture(
+            access = Access.Vip,
+            entitlementActive = true,
+            entitlementBeginTime = "2035-01-01",
+            entitlementEndTime = "2030-01-01",
+        )
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+    }
+
+    @Test
     fun d07_requestedHashMismatchIsTerminal() = runBlocking {
         val fixture = Fixture(access = Access.Free, sourceHashOverride = OTHER)
         val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
@@ -137,16 +171,69 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
+    fun d08b_downloadBusinessDenialCannotBorrowSuccessfulVipPlaybackAuthorization() = runBlocking {
+        val fixture = Fixture(access = Access.Vip, sourceStatusOverride = 3)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.SuperQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertTrue(
+            (admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.ProviderFailure,
+        )
+        assertEquals(LITE_DOWNLOAD_SOURCE_PURPOSE, fixture.purposes.last())
+        assertEquals(listOf(SQ, SQ), fixture.sourceRequestedHashes)
+        assertEquals(listOf(SQ), fixture.songAuthRequestedHashes)
+    }
+
+    @Test
+    fun d08c_missingPrivilegeGrantHydratesExactSongAuthorizationBeforeDownloadSource() = runBlocking {
+        val fixture = Fixture(access = Access.Vip, sourceRequiresGrant = true)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.SuperQuality)
+
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertEquals(
+            listOf(
+                LITE_DOWNLOAD_PRIVILEGE_PURPOSE,
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_IDENTITY_PURPOSE,
+                LITE_DOWNLOAD_SOURCE_PURPOSE,
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                LITE_DOWNLOAD_SOURCE_PURPOSE,
+            ),
+            fixture.purposes,
+        )
+        assertEquals(listOf(SQ), fixture.songAuthRequestedHashes)
+        assertEquals(listOf(SQ, SQ), fixture.sourceRequestedHashes)
+    }
+
+    @Test
+    fun d08d_songAuthorizationIdentityMismatchRejectsBeforeDownloadSource() = runBlocking {
+        val fixture = Fixture(
+            access = Access.Vip,
+            sourceRequiresGrant = true,
+            songAuthHashOverride = OTHER,
+        )
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertEquals(listOf(HQ), fixture.sourceRequestedHashes)
+        assertEquals(listOf(HQ), fixture.songAuthRequestedHashes)
+    }
+
+    @Test
     fun d09_staleSessionAtEveryAsyncBoundaryCannotEnterAdmission() = runBlocking {
         val boundaries = listOf(
             LITE_DOWNLOAD_PRIVILEGE_PURPOSE,
             LITE_VIP_ENTITLEMENT_PURPOSE,
             LITE_VIP_IDENTITY_PURPOSE,
+            LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+            LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
             LITE_DOWNLOAD_SOURCE_PURPOSE,
         )
         for (boundary in boundaries) {
             val fixture = Fixture(
                 access = Access.Vip,
+                sourceRequiresGrant = true,
                 staleAfterPurpose = boundary,
             )
             val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
@@ -347,6 +434,129 @@ class KugouLiteDownloadD1CounterexampleTest {
         assertEquals(HQ, (admission as LiteDownloadAdmission.Accepted).descriptor.providerRenditionHash)
     }
 
+    @Test
+    fun d22_noExactTierEmitsOnlyClosedRedactedMismatchEvidence() = runBlocking {
+        val lines = mutableListOf<String>()
+        FourIssuePadDiagnostics.setObserverForTesting(lines::add)
+        lateinit var result: DownloadCapabilityResult
+        try {
+            val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.NoExactRequestedTier)
+            result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+            assertTrue(result is DownloadCapabilityResult.Success)
+        } finally {
+            FourIssuePadDiagnostics.setObserverForTesting(null)
+        }
+
+        val capabilities = (result as DownloadCapabilityResult.Success).capabilities
+        assertEquals(listOf(AudioQuality.HighQuality), capabilities.map { it.quality })
+        val mismatch = lines.single {
+            it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") &&
+                it.contains("tier_index=0 requested_quality=STANDARD")
+        }
+        assertTrue(mismatch.matches(Regex(".*query_id=[1-9][0-9]* tier_index=0 requested_quality=STANDARD.*")))
+        assertTrue(mismatch.contains("mismatch_subtype=NO_EXACT_TIER"))
+        assertTrue(mismatch.contains("top_quality_category=HQ"))
+        assertTrue(mismatch.contains("top_provider_level_category=HQ_LEVEL_4"))
+        assertTrue(mismatch.contains("exact_child_count=0 same_tier_row_count=0"))
+        assertTrue(mismatch.contains("same_tier_signature_match=NOT_COMPARABLE"))
+        assertTrue(mismatch.contains("hash_relation=MISSING"))
+        assertTrue(mismatch.contains("raw_privilege_tuple_relation=MISSING"))
+        assertTrue(mismatch.contains("same_tier_target_hash_match_count=0"))
+        assertTrue(mismatch.contains("top_hash_vs_target=DIFFERENT"))
+        assertTrue(mismatch.contains("target_rows_album_audio_id_relation=MISSING"))
+        assertTrue(mismatch.contains("target_rows_content_grant_relation=MISSING"))
+        assertTrue(mismatch.contains("target_rows_raw_privilege_tuple_relation=MISSING"))
+        assertFalse(mismatch.contains(STD, ignoreCase = true))
+        assertFalse(mismatch.contains(HQ, ignoreCase = true))
+    }
+
+    @Test
+    fun d23_sameTierSignatureConflictClassifiesIndependentRelationsWithoutChangingRejection() = runBlocking {
+        val lines = mutableListOf<String>()
+        FourIssuePadDiagnostics.setObserverForTesting(lines::add)
+        try {
+            val fixture = Fixture(access = Access.Vip, privilegeShape = PrivilegeShape.ConflictingHighQuality)
+            val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+            assertTrue(result is DownloadCapabilityResult.Failure)
+        } finally {
+            FourIssuePadDiagnostics.setObserverForTesting(null)
+        }
+
+        val mismatch = lines.single { it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") }
+        assertTrue(mismatch.contains("tier_index=1 requested_quality=HQ"))
+        assertTrue(mismatch.contains("mismatch_subtype=SAME_TIER_SIGNATURE_CONFLICT"))
+        assertTrue(mismatch.contains("exact_child_count=2 same_tier_row_count=2"))
+        assertTrue(mismatch.contains("distinct_provider_level_count=1"))
+        assertTrue(mismatch.contains("same_tier_signature_match=FALSE"))
+        assertTrue(mismatch.contains("hash_relation=DIFFERENT"))
+        assertTrue(mismatch.contains("album_audio_id_relation=SAME"))
+        assertTrue(mismatch.contains("content_grant_relation=MISSING"))
+        assertTrue(mismatch.contains("raw_privilege_tuple_relation=SAME"))
+        assertTrue(mismatch.contains("same_tier_target_hash_match_count=0"))
+        assertTrue(mismatch.contains("top_hash_vs_target=SAME"))
+        assertFalse(mismatch.contains(STD, ignoreCase = true))
+        assertFalse(mismatch.contains(OTHER, ignoreCase = true))
+    }
+
+    @Test
+    fun d24_canonicalStandardDuplicatesIgnoreNonCanonicalAliasIndependentOfOrder() = runBlocking {
+        listOf(
+            PrivilegeShape.CanonicalStandardWithAliasForward,
+            PrivilegeShape.CanonicalStandardWithAliasReverse,
+        ).forEach { shape ->
+            val fixture = Fixture(access = Access.Free, privilegeShape = shape)
+            val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+            assertTrue("shape=$shape admission=$admission", admission is LiteDownloadAdmission.Accepted)
+            assertEquals(STD, (admission as LiteDownloadAdmission.Accepted).descriptor.providerRenditionHash)
+        }
+    }
+
+    @Test
+    fun d25_capabilityDiscoveryOmitsMissingHiResButKeepsEarlierValidTiers() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.MissingHiRes)
+        val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue(result is DownloadCapabilityResult.Success)
+        assertEquals(
+            listOf(AudioQuality.Standard, AudioQuality.HighQuality, AudioQuality.SuperQuality),
+            (result as DownloadCapabilityResult.Success).capabilities.map { it.quality },
+        )
+    }
+
+    @Test
+    fun d26_capabilityDiscoveryContinuesAfterMissingMiddleTier() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.MissingHighQuality)
+        val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue(result is DownloadCapabilityResult.Success)
+        assertEquals(
+            listOf(AudioQuality.Standard, AudioQuality.SuperQuality, AudioQuality.HiRes),
+            (result as DownloadCapabilityResult.Success).capabilities.map { it.quality },
+        )
+    }
+
+    @Test
+    fun d27_explicitPrepareStillRejectsAbsentTier() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.MissingHiRes)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HiRes)
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertTrue((admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.InvalidResponse)
+    }
+
+    @Test
+    fun d28_conflictingCanonicalStandardRowsRemainFailClosed() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.CanonicalStandardConflict)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+        assertTrue((admission as LiteDownloadAdmission.Rejected).failure is DownloadSourceFailure.InvalidResponse)
+    }
+
+    @Test
+    fun d29_realProviderFailureStillFailsWholeCapabilityQuery() = runBlocking {
+        val fixture = Fixture(access = Access.Free, privilegeShape = PrivilegeShape.ProviderFailure)
+        val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue(result is DownloadCapabilityResult.Failure)
+        assertTrue((result as DownloadCapabilityResult.Failure).error is RemoteDataError.ProviderFailure)
+    }
+
     private enum class Access { Free, Vip, Unknown }
     private enum class PrivilegeShape {
         ExactTop,
@@ -363,19 +573,33 @@ class KugouLiteDownloadD1CounterexampleTest {
         TopChildAlbumConflict,
         TopChildIncompleteGrant,
         CaseEquivalentDuplicate,
+        NoExactRequestedTier,
+        ConflictingStandardWithTargetMatch,
+        MissingHiRes,
+        MissingHighQuality,
+        CanonicalStandardWithAliasForward,
+        CanonicalStandardWithAliasReverse,
+        CanonicalStandardConflict,
+        ProviderFailure,
     }
 
     private class Fixture(
         private val access: Access,
         private val entitlementActive: Boolean = true,
+        private val entitlementBeginTime: String = "2026-01-01",
+        private val entitlementEndTime: String = "2030-01-01",
         private val sourceHashOverride: String? = null,
         private val sourceQualityOverride: AudioQuality? = null,
+        private val sourceStatusOverride: Int = 1,
+        private val sourceRequiresGrant: Boolean = false,
+        private val songAuthHashOverride: String? = null,
         private val staleAfterPurpose: AuthenticatedRequestPurpose? = null,
         private val privilegeShape: PrivilegeShape = PrivilegeShape.ExactTop,
     ) {
         var current = true
         val calls = mutableListOf<AuthenticatedRequest>()
         val sourceRequestedHashes = mutableListOf<String>()
+        val songAuthRequestedHashes = mutableListOf<String>()
         val privilegeRequestedHashes = mutableListOf<String>()
         private val account = AccountIdentity(AccountProvider.KUGOU, "42")
         private val generation = SessionGeneration(7, KugouSessionNamespace.LITE)
@@ -421,8 +645,19 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val quality = fromWire(qualities[0].asString)
                 AuthenticatedResponse(200, privilege(quality, access, privilegeShape))
             }
-            LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive))
+            LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive, entitlementEndTime, entitlementBeginTime))
             LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200, identity())
+            LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":42,"module_id":51,"auth":"user-auth"}}""")
+            LITE_VIP_SHORT_SONG_AUTH_PURPOSE -> {
+                val requestedHash = requireNotNull(request.query["hash"])
+                songAuthRequestedHashes += requestedHash
+                val returnedHash = songAuthHashOverride ?: requestedHash
+                AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":{"userid":42,"module_id":51,"album_audio_id":222,"hash":"$returnedHash","auth":"song-auth","open_time":1787673734}}""",
+                )
+            }
             LITE_DOWNLOAD_SOURCE_PURPOSE -> {
                 assertEquals("download", request.query["behavior"] ?: "download")
                 val requestedHash = requireNotNull(request.query["hash"])
@@ -430,7 +665,30 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val requestedQuality = fromWire(requireNotNull(request.query["quality"]))
                 val returnedQuality = sourceQualityOverride ?: requestedQuality
                 val returnedHash = sourceHashOverride ?: requestedHash
-                AuthenticatedResponse(200, source(returnedHash, returnedQuality))
+                if (sourceRequiresGrant) {
+                    val hasGrant = request.query["grant_kind"] == "auth" &&
+                        request.query["grant_auth"] == "song-auth" &&
+                        request.query["grant_module_id"] == "51" &&
+                        request.query["grant_open_time"] == "1787673734"
+                    if (!hasGrant) {
+                        AuthenticatedResponse(
+                            200,
+                            source(returnedHash, returnedQuality).replace("\"status\":1", "\"status\":3"),
+                        )
+                    } else {
+                        AuthenticatedResponse(
+                            200,
+                            source(returnedHash, returnedQuality)
+                                .replace("\"status\":1", "\"status\":$sourceStatusOverride"),
+                        )
+                    }
+                } else {
+                    AuthenticatedResponse(
+                        200,
+                        source(returnedHash, returnedQuality)
+                            .replace("\"status\":1", "\"status\":$sourceStatusOverride"),
+                    )
+                }
             }
             else -> error("Unexpected D1 request purpose " + request.purpose.value)
         }
@@ -443,6 +701,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         const val SQ = "cccccccccccccccccccccccccccccccc"
         const val HI = "dddddddddddddddddddddddddddddddd"
         const val OTHER = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        const val OTHER_2 = "ffffffffffffffffffffffffffffffff"
 
         fun song() = Song(
             id = REF.canonicalId(),
@@ -605,15 +864,68 @@ class KugouLiteDownloadD1CounterexampleTest {
                             row(AudioQuality.HighQuality),
                         ),
                     )
+                PrivilegeShape.NoExactRequestedTier ->
+                    "{\"status\":1,\"error_code\":0,\"data\":[" +
+                        row(AudioQuality.HighQuality) + "]}"
+                PrivilegeShape.ConflictingStandardWithTargetMatch ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.Standard, rowHash = OTHER),
+                            row(AudioQuality.Standard, rowHash = OTHER_2),
+                        ),
+                    )
+                PrivilegeShape.MissingHiRes ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.HighQuality),
+                            row(AudioQuality.SuperQuality),
+                        ),
+                    )
+                PrivilegeShape.MissingHighQuality ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.SuperQuality),
+                            row(AudioQuality.HiRes),
+                        ),
+                    )
+                PrivilegeShape.CanonicalStandardWithAliasForward ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.Standard),
+                            row(AudioQuality.Standard, rowHash = OTHER),
+                        ),
+                    )
+                PrivilegeShape.CanonicalStandardWithAliasReverse ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.Standard, rowHash = OTHER),
+                            row(AudioQuality.Standard),
+                        ),
+                    )
+                PrivilegeShape.CanonicalStandardConflict ->
+                    related(
+                        row(AudioQuality.Standard),
+                        listOf(
+                            row(AudioQuality.Standard, albumAudioId = 999),
+                            row(AudioQuality.Standard, rowHash = OTHER),
+                        ),
+                    )
+                PrivilegeShape.ProviderFailure ->
+                    """{"status":1,"error_code":45123,"error_msg":"provider denied","data":[]}"""
             }
         }
 
-        fun entitlement(active: Boolean): String {
+        fun entitlement(active: Boolean, endTime: String = "2030-01-01", beginTime: String = "2026-01-01"): String {
             val flag = if (active) 1 else 0
             val vipType = if (active) 7 else 0
             return "{\"status\":1,\"error_code\":0,\"data\":{\"userid\":42,\"vip_type\":" + vipType +
                 ",\"busi_vip\":[{\"busi_type\":\"concept\",\"product_type\":\"svip\",\"is_vip\":" + flag +
-                ",\"is_paid_vip\":" + flag + ",\"purchased_type\":1,\"userid\":42,\"vip_begin_time\":\"2026-01-01\",\"vip_end_time\":\"2030-01-01\",\"y_type\":7}]}}"
+                ",\"is_paid_vip\":" + flag + ",\"purchased_type\":1,\"userid\":42,\"vip_begin_time\":\"" + beginTime + "\",\"vip_end_time\":\"" + endTime + "\",\"y_type\":7}]}}"
         }
 
         fun identity(): String =

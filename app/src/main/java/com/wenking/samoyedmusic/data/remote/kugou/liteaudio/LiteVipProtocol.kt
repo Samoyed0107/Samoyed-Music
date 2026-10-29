@@ -67,12 +67,18 @@ internal data class LiteAccountEntitlement(
     val hasProviderReportedGeneralVip: Boolean
         get() = providerVipType != 0 && providerVipType != 5
 
+    /** Gate-level structural sanity is separate from raw provider-current flags. */
+    val hasStructurallyValidVipTimeEvidence: Boolean
+        get() = products.filter { it.isVip == 1 }
+            .all(LiteVipProductEvidence::hasStructurallyValidVipTimes)
+
     /**
      * Standard Concept VIP products authorize the ordinary 128/320/FLAC/Hi-Res family.
      * Provider-specific Super-VIP-only qualities are outside AudioQuality and remain closed.
      */
     fun permitsVipRequired(quality: AudioQuality): Boolean =
-        quality.isProviderRequestable && hasActiveConceptVip
+        quality.isProviderRequestable &&
+            products.any(LiteVipProductEvidence::isProviderCurrentConceptVipForAuthorization)
 }
 
 internal sealed interface LiteVipEntitlementParseResult {
@@ -803,6 +809,28 @@ private fun LiteVipProductEvidence.isActiveConceptProductAt(nowEpochSeconds: Lon
         }
     }
     return true
+}
+
+private fun LiteVipProductEvidence.isProviderCurrentConceptVipForAuthorization(): Boolean {
+    if (busiType != "concept" || productType !in ACTIVE_CONCEPT_PRODUCT_TYPES || isVip != 1) return false
+    return hasStructurallyValidVipTimes()
+}
+
+/**
+ * Current Provider VIP state wins over locally expired *valid* dates, never malformed dates.
+ *
+ * Provider time members are independently scoped evidence. Do not invent a single interval
+ * relation between begin/end/paid-expire fields: real Concept responses can carry individually
+ * valid members whose ordering is not monotonic across product/payment scopes.
+ */
+private fun LiteVipProductEvidence.hasStructurallyValidVipTimes(): Boolean {
+    fun parse(raw: String?, endExclusive: Boolean): ProviderTimeField =
+        if (raw == null || raw.isBlank()) ProviderTimeField.Absent
+        else parseProviderTime(raw, endExclusive)
+    val begin = parse(vipBeginTime, false)
+    val end = parse(vipEndTime, true)
+    val paidEnd = parse(paidVipExpireTime, true)
+    return listOf(begin, end, paidEnd).none { it == ProviderTimeField.Invalid }
 }
 
 private sealed interface ProviderTimeField {

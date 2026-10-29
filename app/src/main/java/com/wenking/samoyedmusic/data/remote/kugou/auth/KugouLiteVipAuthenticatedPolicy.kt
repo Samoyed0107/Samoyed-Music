@@ -849,6 +849,9 @@ internal class KugouLiteVipWireFactory(
             "cmd" to "26",
             "pidversion" to LITE_VIP_PID_VERSION,
             "cdnBackup" to "1",
+            // Official Concept 4.1.9/5.2.9 uses vipdl=1 on the modern VIP Download route.
+            // Its legacy pre-Tracker buy_res_vip branch is gated by the opposite feature mode.
+            "vipdl" to "1",
         )
         albumId?.let { params["album_id"] = it }
         request.query["ptype"]?.let {

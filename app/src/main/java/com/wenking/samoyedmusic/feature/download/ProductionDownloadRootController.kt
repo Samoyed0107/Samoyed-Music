@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
@@ -137,6 +138,8 @@ internal class ProductionDownloadRootController(
         coordinator::deleteDownloadIfCurrent,
     private val authorizeExplicitResume: suspend (ManagedDownloadAttempt, File) -> DownloadResumeRejection? =
         { _, _ -> null },
+    private val reauthorizeFailedPublication: suspend (ManagedDownloadAttempt) -> DownloadSourceResult? =
+        { null },
     private val currentStandardAuthority: (() -> VipPreparationAuthority?)? = null,
 ) {
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -356,7 +359,23 @@ internal class ProductionDownloadRootController(
     ) {
         if (expected.phase != ManagedDownloadAttemptPhase.FailedPublish || !isAuthorized()) return
         scope.launch {
-            if (coordinator.recoverFailedPublicationIfCurrent(expected, now(), isAuthorized)) {
+            val freshAuthorization = if (
+                expected.requestIdentity.backendProvenance ==
+                KugouBackendProvenance.Known(KugouBackend.LITE)
+            ) {
+                (reauthorizeFailedPublication(expected) as? DownloadSourceResult.Success)?.descriptor
+                    ?: return@launch
+            } else {
+                null
+            }
+            if (!isAuthorized()) return@launch
+            if (coordinator.recoverFailedPublicationIfCurrent(
+                    expected = expected,
+                    now = now(),
+                    freshAuthorization = freshAuthorization,
+                    isAuthorized = isAuthorized,
+                )
+            ) {
                 refresh(initialized = true)
             }
         }
@@ -552,6 +571,7 @@ internal class ProductionDownloadRootController(
                         refresh(initialized = state.initialized)
                     },
                 ) }
+                LiteCdCampaignDiagnostics.transferStage(prepared.requestIdentity.stableId, "TRANSFER", "TRANSFER_START")
                 val result = if (standardOperation) {
                     val reason = when {
                         prepared.accountNamespace == null -> DownloadResumeRejection.UnprovenTaskAccount
@@ -565,6 +585,13 @@ internal class ProductionDownloadRootController(
                     }
                     withContext(StandardTransferAuthorization(executionAuthority, prepared.partialDescriptor)) { execute() }
                 } else execute()
+                LiteCdCampaignDiagnostics.transferStage(
+                    prepared.requestIdentity.stableId, "TRANSFER",
+                    if (result is DownloadTransferAttemptResult.Transfer &&
+                        (result.result is DownloadTransferResult.BytesComplete ||
+                            result.result is DownloadTransferResult.AwaitingValidation)
+                    ) "TRANSFER_COMPLETE" else "TRANSFER_FAILED",
+                )
                 if (explicit && standardOperation && result is DownloadTransferAttemptResult.SourceFailure) {
                     coordinator.rejectExplicitResume(prepared,
                         if (executionAuthority != currentStandardAuthority?.invoke()) DownloadResumeRejection.SessionChanged
@@ -579,6 +606,16 @@ internal class ProductionDownloadRootController(
                     refresh(initialized = state.initialized)
                 }
                 coordinator.settleTransferAttempt(managedDownloadId, result, partialFile, now())
+                val completed = repository.getCompleted(managedDownloadId)
+                LiteCdCampaignDiagnostics.transferStage(
+                    prepared.requestIdentity.stableId, "PUBLICATION",
+                    when (completed?.availability) {
+                        ManagedDownloadAvailability.Available -> "COMPLETED"
+                        ManagedDownloadAvailability.Unverified -> "UNVERIFIED"
+                        ManagedDownloadAvailability.Missing -> "MISSING"
+                        null -> "NOT_COMPLETED"
+                    }, terminal = true,
+                )
             } catch (cancelled: CancellationException) {
                 authorizingAttempt?.let { prepared ->
                     withContext(NonCancellable) {

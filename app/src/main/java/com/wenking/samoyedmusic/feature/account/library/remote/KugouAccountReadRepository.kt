@@ -997,7 +997,7 @@ private fun JsonObject.litePlaybackHashEvidence(): LitePlaybackHashEvidence {
     return LitePlaybackHashEvidence(
         topLevelHash = topLevel,
         level2Hash = related128,
-        selectedHash = related128 ?: topLevel,
+        selectedHash = topLevel,
     )
 }
 

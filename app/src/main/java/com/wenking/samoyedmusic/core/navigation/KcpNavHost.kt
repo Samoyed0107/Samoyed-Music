@@ -985,6 +985,8 @@ fun KcpNavHost(
                                 onPlayQueue = { songs, index ->
                                     val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                                     if (entries.size == songs.size && index in entries.indices) {
+                                        com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
+                                            .playbackSelection("FAVORITES", entries[index])
                                         onPlayerPlayQueueEntries(entries, index)
                                     }
                                 },

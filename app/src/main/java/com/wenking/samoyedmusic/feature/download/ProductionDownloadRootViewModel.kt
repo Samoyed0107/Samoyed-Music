@@ -23,6 +23,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.download.KugouStandardDownload
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
@@ -136,6 +137,16 @@ internal suspend fun evaluateLiteStandardDownloadEligibility(
 
 internal fun SongActionRequest.isLiteDownloadRequest(): Boolean =
     playbackEntry?.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)
+
+/**
+ * Both backends own quality-scoped Download records. A completed Lite Standard file must not
+ * suppress its explicit HQ/SQ/HiRes chooser; identical-tier de-duplication stays in the
+ * shared ManagedDownloadCoordinator.
+ */
+internal fun canOfferSongQualityUpgrade(
+    request: SongActionRequest,
+    standardResolvedQualities: Set<AudioQuality>,
+): Boolean = request.isLiteDownloadRequest() || standardResolvedQualities.isNotEmpty()
 
 internal fun requestedDownloadQualityFor(request: SongActionRequest): AudioQuality =
     if (request.isLiteDownloadRequest()) AudioQuality.Standard else request.song.quality
@@ -587,6 +598,15 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             standardAssembly.admitTransfer(coordinator, request, presentation, partial, timestamp)
         },
         authorizeExplicitResume = { attempt, partial -> preparedTransferSources?.reauthorizeResume(attempt, partial) },
+        reauthorizeFailedPublication = { attempt ->
+            if (attempt.requestIdentity.backendProvenance ==
+                KugouBackendProvenance.Known(KugouBackend.LITE)
+            ) {
+                liteDownloadAuthority.resolve(attempt.requestIdentity)
+            } else {
+                null
+            }
+        },
         currentStandardAuthority = if (preparationEnabled) ::currentVipPreparationAuthority else null,
     )
 
@@ -757,8 +777,20 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         quality: AudioQuality?,
     ): ManagedDownloadBatchResult {
         val selected = songs.distinctBy(Song::id)
-        if (selected.isEmpty()) return ManagedDownloadBatchResult(0, 0, 0, 0, 0, 0)
-        if (!isRootReady) return ManagedDownloadBatchResult(
+        val traceId = LiteCdCampaignDiagnostics.nextDownloadAttempt()
+        val requestedQuality = quality ?: AudioQuality.Standard
+        LiteCdCampaignDiagnostics.downloadStart(traceId, requestedQuality, selected.size, isRootReady)
+        fun complete(result: ManagedDownloadBatchResult): ManagedDownloadBatchResult {
+            LiteCdCampaignDiagnostics.downloadEnd(traceId, result)
+            return result
+        }
+        if (selected.isEmpty()) return complete(ManagedDownloadBatchResult(0, 0, 0, 0, 0, 0))
+        if (!isRootReady) {
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "ROOT", "NOT_READY")
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "PREPARE", "NOT_ENTERED")
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "CONTROLLER", "NOT_ENTERED")
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "TRANSFER", "NOT_ENTERED")
+            return complete(ManagedDownloadBatchResult(
             requestedCount = selected.size,
             newlyAdmittedCount = 0,
             alreadyDownloadedCount = 0,
@@ -766,16 +798,23 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             notRequestableCount = 0,
             admissionFailedCount = 0,
             notReadyCount = selected.size,
-        )
-        val requestedQuality = quality ?: AudioQuality.Standard
-        if (!requestedQuality.isProviderRequestable) return ManagedDownloadBatchResult(
+        ))
+        }
+        LiteCdCampaignDiagnostics.downloadStage(traceId, "ROOT", "ACCEPTED")
+        if (!requestedQuality.isProviderRequestable) {
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "QUALITY", "NOT_REQUESTABLE")
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "PREPARE", "NOT_ENTERED")
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "CONTROLLER", "NOT_ENTERED")
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "TRANSFER", "NOT_ENTERED")
+            return complete(ManagedDownloadBatchResult(
             requestedCount = selected.size,
             newlyAdmittedCount = 0,
             alreadyDownloadedCount = 0,
             alreadyManagedCount = 0,
             notRequestableCount = selected.size,
             admissionFailedCount = 0,
-        )
+        ))
+        }
 
         var newlyAdmitted = 0
         var alreadyDownloaded = 0
@@ -784,8 +823,14 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         var admissionFailed = 0
         var notReady = 0
         for (song in selected) {
+            LiteCdCampaignDiagnostics.downloadStage(traceId, "PREPARE", "START")
             when (val admission = liteDownloadAuthority.prepareSong(song, requestedQuality)) {
                 is LiteDownloadAdmission.Rejected -> {
+                    LiteCdCampaignDiagnostics.downloadStage(
+                        traceId, "PREPARE", LiteCdCampaignDiagnostics.prepareCode(admission.failure),
+                    )
+                    LiteCdCampaignDiagnostics.downloadStage(traceId, "CONTROLLER", "NOT_ENTERED")
+                    LiteCdCampaignDiagnostics.downloadStage(traceId, "TRANSFER", "NOT_ENTERED")
                     if (admission.failure is DownloadSourceFailure.AccessRestricted) {
                         notRequestable += 1
                     } else {
@@ -793,8 +838,18 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
                     }
                 }
                 is LiteDownloadAdmission.Accepted -> {
+                    LiteCdCampaignDiagnostics.downloadStage(traceId, "PREPARE", "ACCEPTED")
                     val request = admission.descriptor.requestIdentity
-                    when (controller.admitExactAndAwait(song, request)) {
+                    LiteCdCampaignDiagnostics.registerTransfer(request.stableId, traceId)
+                    LiteCdCampaignDiagnostics.downloadStage(traceId, "CONTROLLER", "START")
+                    val outcome = controller.admitExactAndAwait(song, request)
+                    LiteCdCampaignDiagnostics.downloadStage(
+                        traceId, "CONTROLLER", LiteCdCampaignDiagnostics.admissionCode(outcome),
+                    )
+                    if (outcome != ManagedDownloadAdmissionOutcome.Admitted) {
+                        LiteCdCampaignDiagnostics.transferStage(request.stableId, "TRANSFER", "NOT_ENTERED", terminal = true)
+                    }
+                    when (outcome) {
                         ManagedDownloadAdmissionOutcome.Admitted -> newlyAdmitted += 1
                         ManagedDownloadAdmissionOutcome.AlreadyDownloaded -> {
                             liteDownloadAuthority.discard(request)
@@ -820,7 +875,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
                 }
             }
         }
-        return ManagedDownloadBatchResult(
+        return complete(ManagedDownloadBatchResult(
             requestedCount = selected.size,
             newlyAdmittedCount = newlyAdmitted,
             alreadyDownloadedCount = alreadyDownloaded,
@@ -828,7 +883,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             notRequestableCount = notRequestable,
             admissionFailedCount = admissionFailed,
             notReadyCount = notReady,
-        )
+        ))
     }
 
     override fun admit(song: Song): Boolean = controller.admit(
