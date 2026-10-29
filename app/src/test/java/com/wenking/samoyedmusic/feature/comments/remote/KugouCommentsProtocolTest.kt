@@ -15,6 +15,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.Request
 
 class KugouCommentsProtocolTest {
     private val factory = KugouSongCommentsRequestFactory(
@@ -27,29 +28,33 @@ class KugouCommentsProtocolTest {
         val standard = factory.create(target(KugouBackend.STANDARD, CommentSongLocator.MixSongId("101")), 1, 20)
         val lite = factory.create(target(KugouBackend.LITE, CommentSongLocator.MixSongId("101")), 1, 20)
 
-        assertEquals("1005", standard.bodyText()["appid"])
-        assertEquals("20489", standard.bodyText()["clientver"])
-        assertEquals("3116", lite.bodyText()["appid"])
-        assertEquals("11590", lite.bodyText()["clientver"])
-        assertEquals("101", standard.bodyText()["mixsongid"])
-        assertEquals("101", lite.bodyText()["mixsongid"])
-        assertEquals("6", standard.bodyText()["ver"])
-        assertEquals("6", lite.bodyText()["ver"])
-        assertEquals("1", standard.bodyText()["need_show_image"])
-        assertEquals("1", lite.bodyText()["need_show_image"])
-        assertEquals("1", standard.bodyText()["show_classify"])
-        assertEquals("1", lite.bodyText()["show_hotword_list"])
-        assertEquals("0", standard.bodyText()["extdata"])
-        assertEquals("0", lite.bodyText()["extdata"])
+        assertEquals("1005", standard.queryParams()["appid"])
+        assertEquals("20489", standard.queryParams()["clientver"])
+        assertEquals("3116", lite.queryParams()["appid"])
+        assertEquals("11590", lite.queryParams()["clientver"])
+        assertEquals("101", standard.queryParams()["mixsongid"])
+        assertEquals("101", lite.queryParams()["mixsongid"])
+        assertEquals("6", standard.queryParams()["ver"])
+        assertEquals("6", lite.queryParams()["ver"])
+        assertEquals("1", standard.queryParams()["need_show_image"])
+        assertEquals("1", lite.queryParams()["need_show_image"])
+        assertEquals("1", standard.queryParams()["show_classify"])
+        assertEquals("1", lite.queryParams()["show_hotword_list"])
+        assertEquals("0", standard.queryParams()["extdata"])
+        assertEquals("0", lite.queryParams()["extdata"])
         for (unsupported in listOf("userid", "kugouid", "clienttoken", "key", "show_weightlist", "show_admin_tags")) {
-            assertFalse(standard.bodyText().containsKey(unsupported))
-            assertFalse(lite.bodyText().containsKey(unsupported))
+            assertFalse(standard.queryParams().containsKey(unsupported))
+            assertFalse(lite.queryParams().containsKey(unsupported))
         }
         assertFalse(standard.headers.names().any { it.equals("Authorization", ignoreCase = true) })
         assertFalse(lite.headers.names().any { it.equals("Authorization", ignoreCase = true) })
         assertFalse(standard.headers.names().any { it.equals("x-router", ignoreCase = true) })
         assertFalse(lite.headers.names().any { it.equals("x-router", ignoreCase = true) })
-        assertNotEquals(standard.bodyText()["signature"], lite.bodyText()["signature"])
+        assertNotEquals(standard.queryParams()["signature"], lite.queryParams()["signature"])
+        assertEquals("POST", standard.method)
+        assertEquals("POST", lite.method)
+        assertEquals(0L, standard.body?.contentLength())
+        assertEquals(0L, lite.body?.contentLength())
     }
 
     @Test
@@ -57,8 +62,8 @@ class KugouCommentsProtocolTest {
         val target = target(KugouBackend.LITE, CommentSongLocator.AlbumAudioId("202"))
         val request = factory.create(target, 2, 20)
         assertTrue(target.locator is CommentSongLocator.AlbumAudioId)
-        assertEquals("202", request.bodyText()["mixsongid"])
-        assertEquals("2", request.bodyText()["p"])
+        assertEquals("202", request.queryParams()["mixsongid"])
+        assertEquals("2", request.queryParams()["p"])
     }
 
     @Test
@@ -72,12 +77,12 @@ class KugouCommentsProtocolTest {
         assertEquals("/mcomment/r/v1/rank/topliked", hot.url.encodedPath)
         assertEquals("/mcomment/r/v1/rank/newest", latest.url.encodedPath)
         assertEquals("/mcomment/v1/hot_replylist", floor.url.encodedPath)
-        assertEquals("30303", hot.bodyText()["childrenid"])
-        assertEquals(null, hot.bodyText()["mixsongid"])
-        assertEquals("303", floor.bodyText()["mixsongid"])
-        assertEquals("30303", floor.bodyText()["childrenid"])
-        assertEquals("tid-9", floor.bodyText()["tid"])
-        assertEquals(KUGOU_SONG_COMMENT_CODE, floor.bodyText()["code"])
+        assertEquals("30303", hot.queryParams()["childrenid"])
+        assertEquals(null, hot.queryParams()["mixsongid"])
+        assertEquals("303", floor.queryParams()["mixsongid"])
+        assertEquals("30303", floor.queryParams()["childrenid"])
+        assertEquals("tid-9", floor.queryParams()["tid"])
+        assertEquals(KUGOU_SONG_COMMENT_CODE, floor.queryParams()["code"])
     }
 
     @Test
@@ -94,6 +99,12 @@ class KugouCommentsProtocolTest {
         assertEquals("row", result.value.comments.single().key.providerCommentId)
         assertEquals(KugouBackend.LITE, result.value.resource.backend)
         assertEquals("ok", result.value.comments.single().body)
+        val numeric = parser.parse(
+            """{"status":1,"err_code":0,"childrenid":"40404","count":1,"list":[{"id":123456789,"user_id":456,"user_name":"n","content":"ok","reply_num":0,"like":{"count":0}}]}""",
+            KugouBackend.LITE,
+        ) as RemoteDataResult.Success<CommentsPage>
+        assertEquals("123456789", numeric.value.comments.single().key.providerCommentId)
+        assertEquals("456", numeric.value.comments.single().author.providerUserId)
     }
 
     @Test
@@ -115,6 +126,9 @@ class KugouCommentsProtocolTest {
             ),
         )
     }
+
+    private fun Request.queryParams(): Map<String, String> =
+        url.queryParameterNames.associateWith { name -> checkNotNull(url.queryParameter(name)) }
 
     private fun target(backend: KugouBackend, locator: CommentSongLocator) =
         CommentsTarget(backend, locator, PlaybackQueueEntryId("occ-${backend.name}-${locator.value}"))

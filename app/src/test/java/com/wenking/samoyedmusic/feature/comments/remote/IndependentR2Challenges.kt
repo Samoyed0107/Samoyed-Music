@@ -53,7 +53,7 @@ class IndependentR2Challenges {
         var discoveries=0
         val appendChildren=mutableListOf<String>()
         val wire=Wire { request ->
-            val params=request.bodyText()
+            val params=request.url.queryParameterNames.associateWith { name -> checkNotNull(request.url.queryParameter(name)) }
             println("WIRE ${request.url.encodedPath} p=${params["p"]} children=${params["childrenid"]}")
             when(request.url.encodedPath) {
                 "/mcomment/v1/cmtlist" -> {discoveries++;200 to body(if(discoveries==1)"100" else "200")}
@@ -78,7 +78,7 @@ class IndependentR2Challenges {
 
     @Test fun normalRemotePinUsesOneDiscoveryForAppend()=runBlocking {
         var discovery=0
-        val wire=Wire{r->val p=r.bodyText();if(r.url.encodedPath=="/mcomment/v1/cmtlist")discovery++;200 to body("100",if(p["p"]=="2")21 else 1)}
+        val wire=Wire{r->val p=r.url.queryParameterNames.associateWith { name -> checkNotNull(r.url.queryParameter(name)) };if(r.url.encodedPath=="/mcomment/v1/cmtlist")discovery++;200 to body("100",if(p["p"]=="2")21 else 1)}
         val repo=KugouSongCommentsRepository(KugouSongCommentsRemoteSource(KugouHttpClient(wire)))
         repo.load(target,CommentSortMode.Hot,1,20)
         val page=(repo.load(target,CommentSortMode.Hot,2,20) as RemoteDataResult.Success).value

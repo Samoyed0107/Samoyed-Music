@@ -19,11 +19,9 @@ import com.wenking.samoyedmusic.feature.comments.CommentsTarget
 import com.wenking.samoyedmusic.feature.comments.PlayerComment
 import com.wenking.samoyedmusic.feature.comments.RepliesPage
 import com.wenking.samoyedmusic.feature.comments.isPositiveProviderId
-import java.net.URLDecoder
-import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
-import okio.Buffer
+import okhttp3.RequestBody.Companion.toRequestBody
 
 internal const val KUGOU_SONG_COMMENT_CODE = "fc4be23b4e972707f36b8a828a93ba8a"
 private const val COMMENTS_URL = "https://gateway.kugou.com/mcomment/v1/cmtlist"
@@ -125,30 +123,18 @@ internal class KugouSongCommentsRequestFactory(
     ): Request {
         val clientTime = checkNotNull(parameters["clienttime"])
         parameters["signature"] = profile.sign(parameters)
-        val body = FormBody.Builder().apply {
-            parameters.forEach { (key, value) -> add(key, value) }
+        val signedUrl = url.toHttpUrl().newBuilder().apply {
+            parameters.forEach { (key, value) -> addQueryParameter(key, value) }
         }.build()
         return Request.Builder()
-            .url(url.toHttpUrl())
-            .post(body)
+            .url(signedUrl)
+            .post(ByteArray(0).toRequestBody())
             .kugouAndroidHeaders(
                 context = context,
                 clientTime = clientTime,
             )
             .build()
     }
-}
-
-internal fun Request.bodyText(): Map<String, String> {
-    val buffer = Buffer()
-    body?.writeTo(buffer)
-    return buffer.readUtf8()
-        .split('&')
-        .filter(String::isNotBlank)
-        .associate { part ->
-            val (key, value) = part.split('=', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-            URLDecoder.decode(key, "UTF-8") to URLDecoder.decode(value, "UTF-8")
-        }
 }
 
 internal class KugouSongCommentsResponseParser {
@@ -248,7 +234,7 @@ internal class KugouSongCommentsResponseParser {
     }
 
     private fun mapRow(row: JsonObject, resource: CommentResourceRef): PlayerComment? {
-        val id = row.string("id")?.takeIf(String::isNotBlank) ?: return null
+        val id = row.stringOrNumber("id")?.takeIf(String::isNotBlank) ?: return null
         val hidden = row.int("is_hidden_cmt") == 1 ||
             row.int("is_publish") == 0 ||
             row.int("status")?.let { it < 0 } == true
@@ -256,7 +242,7 @@ internal class KugouSongCommentsResponseParser {
         return PlayerComment(
             key = CommentKey(resource, id),
             author = CommentAuthor(
-                row.string("user_id")?.takeIf(String::isNotBlank),
+                row.stringOrNumber("user_id")?.takeIf(String::isNotBlank),
                 row.string("user_name")?.takeIf(String::isNotBlank),
                 row.string("user_pic")?.takeIf(String::isNotBlank),
             ),
@@ -268,7 +254,7 @@ internal class KugouSongCommentsResponseParser {
     }
 
     private fun mapReply(row: JsonObject, resource: CommentResourceRef): CommentReply? {
-        val id = row.string("id")?.takeIf(String::isNotBlank) ?: return null
+        val id = row.stringOrNumber("id")?.takeIf(String::isNotBlank) ?: return null
         val hidden = row.int("is_hidden_cmt") == 1 ||
             row.int("is_publish") == 0 ||
             row.int("status")?.let { it < 0 } == true
@@ -276,14 +262,14 @@ internal class KugouSongCommentsResponseParser {
         return CommentReply(
             key = CommentKey(resource, id),
             author = CommentAuthor(
-                row.string("user_id")?.takeIf(String::isNotBlank),
+                row.stringOrNumber("user_id")?.takeIf(String::isNotBlank),
                 row.string("user_name")?.takeIf(String::isNotBlank),
                 row.string("user_pic")?.takeIf(String::isNotBlank),
             ),
             body = if (hidden) null else row.string("content")?.takeIf(String::isNotBlank),
             providerTimestamp = row.string("addtime")?.takeIf(String::isNotBlank),
             likeCount = like?.int("count")?.coerceAtLeast(0) ?: 0,
-            repliedToUserId = row.string("puser_id")?.takeIf(String::isNotBlank),
+            repliedToUserId = row.stringOrNumber("puser_id")?.takeIf(String::isNotBlank),
             repliedToUserName = row.string("puser")?.takeIf(String::isNotBlank),
             repliedToContent = row.string("pcontent")?.takeIf(String::isNotBlank),
         )
@@ -296,6 +282,14 @@ internal class KugouSongCommentsResponseParser {
         get(name)?.takeIf { it.isJsonArray }?.asJsonArray
     private fun JsonObject.string(name: String): String? =
         get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
+    private fun JsonObject.stringOrNumber(name: String): String? =
+        get(name)?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive?.let { primitive ->
+            when {
+                primitive.isString -> primitive.asString
+                primitive.isNumber -> primitive.asNumber.toString()
+                else -> null
+            }
+        }
     private fun JsonObject.int(name: String): Int? =
         get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
     private fun <T> invalid(): RemoteDataResult<T> =
