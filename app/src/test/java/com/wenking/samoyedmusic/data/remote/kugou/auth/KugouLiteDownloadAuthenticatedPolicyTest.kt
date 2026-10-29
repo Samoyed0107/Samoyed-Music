@@ -96,6 +96,7 @@ class KugouLiteDownloadAuthenticatedPolicyTest {
         assertEquals("222", query["album_audio_id"])
         assertEquals("444", query["album_id"])
         assertEquals("7", query["vipType"])
+        assertEquals("1", query["vipdl"])
         assertFalse(query.containsKey("IsFreePart"))
         assertFalse(query.containsKey("need_ogg"))
         assertFalse(query.containsKey("ptype"))

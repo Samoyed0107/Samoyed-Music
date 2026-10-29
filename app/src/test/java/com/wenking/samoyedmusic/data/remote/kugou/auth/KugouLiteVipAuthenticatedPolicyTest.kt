@@ -105,6 +105,7 @@ class KugouLiteVipAuthenticatedPolicyTest {
             assertEquals("42", query["userid"])
             assertEquals("synthetic-lite-token", query["token"])
             assertEquals("7", query["vipType"])
+            assertFalse(query.containsKey("vipdl"))
             assertEquals("lite-vip-uuid", query["uuid"])
             assertFalse(query.containsKey("page_id"))
             assertFalse(query.containsKey("ppage_id"))
