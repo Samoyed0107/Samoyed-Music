@@ -50,7 +50,7 @@ class KugouCommentsProtocolTest {
     @Test
     fun hotLatestAndFloorUseConfirmedEndpointsAndIdentityTuple() {
         val target = target(KugouBackend.LITE, CommentSongLocator.AlbumAudioId("303"))
-        val resource = CommentResourceRef("child-303", KugouBackend.LITE)
+        val resource = CommentResourceRef("30303", KugouBackend.LITE)
         val hot = factory.createRanked(target, resource, CommentSortMode.Hot, 1, 20)
         val latest = factory.createRanked(target, resource, CommentSortMode.Latest, 2, 20)
         val floor = factory.createReplies(target, resource, "tid-9", 3, 20)
@@ -58,10 +58,10 @@ class KugouCommentsProtocolTest {
         assertEquals("/mcomment/r/v1/rank/topliked", hot.url.encodedPath)
         assertEquals("/mcomment/r/v1/rank/newest", latest.url.encodedPath)
         assertEquals("/mcomment/v1/hot_replylist", floor.url.encodedPath)
-        assertEquals("child-303", hot.bodyText()["childrenid"])
+        assertEquals("30303", hot.bodyText()["childrenid"])
         assertEquals(null, hot.bodyText()["mixsongid"])
         assertEquals("303", floor.bodyText()["mixsongid"])
-        assertEquals("child-303", floor.bodyText()["childrenid"])
+        assertEquals("30303", floor.bodyText()["childrenid"])
         assertEquals("tid-9", floor.bodyText()["tid"])
         assertEquals(KUGOU_SONG_COMMENT_CODE, floor.bodyText()["code"])
     }
@@ -74,7 +74,7 @@ class KugouCommentsProtocolTest {
             parser.parse("""{"status":0,"err_code":10002}""", KugouBackend.STANDARD),
         )
         val result = parser.parse(
-            """{"status":1,"err_code":0,"childrenid":"child","count":1,"list":[{"id":"row","album_audio_id":"999999","hash":"DIFFERENT","user_id":"u","user_name":"n","content":"ok","reply_num":2,"like":{"count":3}}]}""",
+            """{"status":1,"err_code":0,"childrenid":"40404","count":1,"list":[{"id":"row","album_audio_id":"999999","hash":"DIFFERENT","user_id":"u","user_name":"n","content":"ok","reply_num":2,"like":{"count":3}}]}""",
             KugouBackend.LITE,
         ) as RemoteDataResult.Success<CommentsPage>
         assertEquals("row", result.value.comments.single().key.providerCommentId)
@@ -85,8 +85,8 @@ class KugouCommentsProtocolTest {
     @Test
     fun floorParserMapsReplyToMetadataAndRejectsWrongResource() {
         val parser = KugouSongCommentsResponseParser()
-        val resource = CommentResourceRef("child", KugouBackend.STANDARD)
-        val body = """{"status":1,"err_code":0,"childrenid":"child","count":1,"list":[{"id":"r1","user_id":"u","user_name":"reply","content":"body","puser_id":"p","puser":"parent","pcontent":"old","like":{"count":4}}]}"""
+        val resource = CommentResourceRef("50505", KugouBackend.STANDARD)
+        val body = """{"status":1,"err_code":0,"childrenid":"50505","count":1,"list":[{"id":"r1","user_id":"u","user_name":"reply","content":"body","puser_id":"p","puser":"parent","pcontent":"old","like":{"count":4}}]}"""
         val page = (parser.parseReplies(body, KugouBackend.STANDARD, resource, "tid") as RemoteDataResult.Success).value
         assertEquals("parent", page.replies.single().repliedToUserName)
         assertEquals("old", page.replies.single().repliedToContent)
@@ -94,7 +94,7 @@ class KugouCommentsProtocolTest {
         assertEquals(
             RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
             parser.parseReplies(
-                """{"status":1,"err_code":0,"childrenid":"other","count":0,"list":[]}""",
+                """{"status":1,"err_code":0,"childrenid":"60606","count":0,"list":[]}""",
                 KugouBackend.STANDARD,
                 resource,
                 "tid",

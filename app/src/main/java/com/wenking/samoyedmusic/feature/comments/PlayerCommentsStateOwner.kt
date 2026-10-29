@@ -228,16 +228,24 @@ class PlayerCommentsStateOwner(
         job = scope.launch {
             when (val result = repository.load(targetSnapshot, sort, page, pageSize)) {
                 is RemoteDataResult.Failure -> if (current(token, targetSnapshot)) {
-                    state = if (append && prior != null) {
+                    state = if (append && prior != null && result.error == RemoteDataError.InvalidResponse) {
+                        PlayerCommentsState.Content(targetSnapshot, sort, prior)
+                    } else if (append && prior != null) {
                         PlayerCommentsState.AppendError(targetSnapshot, sort, prior, result.error)
                     } else {
                         PlayerCommentsState.Error(targetSnapshot, sort, result.error)
                     }
                 }
                 is RemoteDataResult.Success -> if (current(token, targetSnapshot)) {
+                    if (append && prior != null && result.value.resource != prior.resource) {
+                        state = PlayerCommentsState.Content(targetSnapshot, sort, prior)
+                        return@launch
+                    }
                     nextPage = page + 1
                     val merged = if (append && prior != null) {
-                        result.value.copy(comments = prior.comments + result.value.comments)
+                        result.value.copy(
+                            comments = (prior.comments + result.value.comments).distinctBy(PlayerComment::key),
+                        )
                     } else {
                         result.value
                     }
@@ -283,16 +291,24 @@ class PlayerCommentsStateOwner(
                 )
             ) {
                 is RemoteDataResult.Failure -> if (currentReply(token, targetSnapshot, thread)) {
-                    repliesState = if (append && prior != null) {
+                    repliesState = if (append && prior != null && result.error == RemoteDataError.InvalidResponse) {
+                        PlayerRepliesState.Content(thread, parent, prior)
+                    } else if (append && prior != null) {
                         PlayerRepliesState.AppendError(thread, parent, prior, result.error)
                     } else {
                         PlayerRepliesState.Error(thread, parent, result.error)
                     }
                 }
                 is RemoteDataResult.Success -> if (currentReply(token, targetSnapshot, thread)) {
+                    if (append && prior != null && result.value.resource != prior.resource) {
+                        repliesState = PlayerRepliesState.Content(thread, parent, prior)
+                        return@launch
+                    }
                     nextReplyPage = page + 1
                     val merged = if (append && prior != null) {
-                        result.value.copy(replies = prior.replies + result.value.replies)
+                        result.value.copy(
+                            replies = (prior.replies + result.value.replies).distinctBy(CommentReply::key),
+                        )
                     } else {
                         result.value
                     }

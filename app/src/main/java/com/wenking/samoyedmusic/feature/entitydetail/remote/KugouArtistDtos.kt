@@ -250,6 +250,9 @@ internal class KugouArtistSongsResponseParser(
             quality = AudioQuality.Standard,
             playbackAccess = PlaybackAccess.Unresolved,
             artistRef = fallbackArtistRef.singleOrNull(),
+            providerAlbumAudioId = nativeSongId,
+            providerAudioId = dto.audioId.opaqueId(),
+            providerAlbumId = dto.albumId.opaqueId(),
         )
         return SongMapping.Mapped(KugouArtistSongEvidence(song, albumCanonicalId, fallbackArtistRef))
     }

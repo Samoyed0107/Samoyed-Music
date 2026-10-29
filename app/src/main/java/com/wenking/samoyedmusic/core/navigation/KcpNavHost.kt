@@ -111,6 +111,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
 import com.wenking.samoyedmusic.feature.comments.CommentSortMode
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsOverlay
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsState
+import com.wenking.samoyedmusic.feature.comments.PlayerRepliesState
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsStateOwner
 import com.wenking.samoyedmusic.feature.comments.resolveCommentsTarget
 import com.wenking.samoyedmusic.feature.comments.remote.defaultKugouSongCommentsRepository
@@ -310,6 +311,8 @@ fun KcpNavHost(
     onPlayerSeek: (Long) -> Unit,
     onPlayerQueue: () -> Unit,
     commentsOpen: Boolean = false,
+    commentsBackToTopRequest: Long = 0L,
+    onCommentsFloorOpenChanged: (Boolean) -> Unit = {},
     onOpenComments: () -> Unit = {},
     onDismissComments: () -> Unit = {},
     onPlayerMore: (SongOverflowAnchor, (MediaStoreAssetKey) -> Boolean, () -> Boolean) -> Unit,
@@ -496,6 +499,16 @@ fun KcpNavHost(
     }
     val playerCommentsTarget = resolveCommentsTarget(playerState.currentOccurrence)
     val playerCommentsEnabled = playerCommentsTarget != null
+    val playerCommentsFloorOpen = playerCommentsOwner.repliesState !is PlayerRepliesState.Closed
+    LaunchedEffect(playerCommentsFloorOpen) {
+        onCommentsFloorOpenChanged(playerCommentsFloorOpen)
+    }
+    LaunchedEffect(commentsBackToTopRequest) {
+        if (commentsBackToTopRequest > 0L) {
+            playerCommentsOwner.closeReplies()
+            onCommentsFloorOpenChanged(false)
+        }
+    }
     val onPlayerComments: () -> Unit = {
         val currentTarget = resolveCommentsTarget(playerState.currentOccurrence)
         if (currentTarget != null) {
@@ -504,7 +517,11 @@ fun KcpNavHost(
         }
     }
     LaunchedEffect(commentsOpen, playerCommentsTarget) {
-        if (!commentsOpen) return@LaunchedEffect
+        if (!commentsOpen) {
+            playerCommentsOwner.closeReplies()
+            onCommentsFloorOpenChanged(false)
+            return@LaunchedEffect
+        }
         if (playerCommentsTarget == null) {
             playerCommentsOwner.acceptCurrentTarget(null)
             onDismissComments()
@@ -1727,7 +1744,12 @@ fun KcpNavHost(
                     canonicalArtistId = source.canonicalArtistId,
                     playerState = playerState,
                     onBack = navController::navigateUp,
-                    onPlayQueue = onPlayerPlayQueue,
+                    onPlayQueue = { songs, startIndex ->
+                        onPlayerPlayQueueEntries(
+                            songs.asAccountPlaylistPlaybackEntries(KugouBackend.STANDARD),
+                            startIndex,
+                        )
+                    },
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
@@ -2173,12 +2195,22 @@ fun KcpNavHost(
         title = playerState.currentPresentation?.title ?: "当前歌曲",
         state = playerCommentsPresentedState,
         repliesState = playerCommentsOwner.repliesState,
-        onDismiss = onDismissComments,
+        onDismiss = {
+            playerCommentsOwner.closeReplies()
+            onCommentsFloorOpenChanged(false)
+            onDismissComments()
+        },
         onRetry = playerCommentsOwner::retry,
         onSort = playerCommentsOwner::selectSort,
         onAppend = playerCommentsOwner::append,
-        onOpenReplies = playerCommentsOwner::openReplies,
-        onCloseReplies = playerCommentsOwner::closeReplies,
+        onOpenReplies = { comment ->
+            playerCommentsOwner.openReplies(comment)
+            onCommentsFloorOpenChanged(playerCommentsOwner.repliesState !is PlayerRepliesState.Closed)
+        },
+        onCloseReplies = {
+            playerCommentsOwner.closeReplies()
+            onCommentsFloorOpenChanged(false)
+        },
         onRetryReplies = playerCommentsOwner::retryReplies,
         onAppendReplies = playerCommentsOwner::appendReplies,
     )
@@ -2224,6 +2256,9 @@ internal fun List<Song>.asAccountPlaylistPlaybackEntries(
         ?.takeIf { it.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
             it.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Song }
         ?: return@mapNotNull null
+    val provenAlbumAudioId = song.providerAlbumAudioId
+        ?.takeIf { it.toLongOrNull()?.let { value -> value > 0L } == true }
+        ?.takeIf { it == ref.nativeId }
     PlaybackQueueEntry(
         song = song,
         source = PlaybackQueueSource.RemoteCatalog,
@@ -2231,7 +2266,12 @@ internal fun List<Song>.asAccountPlaylistPlaybackEntries(
         remoteBinding = com.wenking.samoyedmusic.core.remote.KugouRemoteBinding(
             provenance = com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(backend),
             nativeIdentity = com.wenking.samoyedmusic.core.remote.KugouNativeIdentity(
-                com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole.MIX_SONG_ID, ref.nativeId,
+                if (provenAlbumAudioId != null) {
+                    com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole.ALBUM_AUDIO_ID
+                } else {
+                    com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole.MIX_SONG_ID
+                },
+                provenAlbumAudioId ?: ref.nativeId,
             ),
         ),
     )

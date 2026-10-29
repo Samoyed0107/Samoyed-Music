@@ -126,8 +126,6 @@ fun ImmersiveLyricsScreen(
                         onBack = onBack,
                         onDismissPlayer = onDismissPlayer,
                         onMore = onMore,
-                        commentsEnabled = commentsEnabled,
-                        onComments = onComments,
                     )
 
                     if (song == null) {
@@ -149,16 +147,18 @@ fun ImmersiveLyricsScreen(
                         Spacer(
                             Modifier.height(if (isCompactHeight) KcpSpacing.xxs else KcpSpacing.md),
                         )
-                        StandardPlayerControls(
+                        PlayerPrimaryAndSecondaryControls(
                             state = playerState,
                             favoriteMembership = canonicalSong?.let(favoriteMembership) ?: AccountFavoriteMembership.Unknown,
                             favoriteEnabled = canonicalSong?.let(isFavoriteActionEnabled) == true,
+                            commentsEnabled = commentsEnabled,
                             onRepeat = onRepeat,
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
                             onFavorite = { canonicalSong?.let(onFavorite) },
                             onQueue = onQueue,
+                            onComments = onComments,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )
                     }
@@ -208,8 +208,6 @@ private fun ImmersiveLyricsHeader(
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
-    commentsEnabled: Boolean,
-    onComments: () -> Unit,
 ) {
     var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -258,12 +256,6 @@ private fun ImmersiveLyricsHeader(
             onDismiss = onDismissPlayer,
             modifier = Modifier.widthIn(min = 72.dp, max = 112.dp),
         )
-        TextButton(
-            enabled = commentsEnabled,
-            onClick = onComments,
-        ) {
-            Text("评论")
-        }
         PlayerTopAction(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",

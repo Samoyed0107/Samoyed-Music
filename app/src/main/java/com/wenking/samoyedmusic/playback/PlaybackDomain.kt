@@ -172,8 +172,17 @@ internal fun validatePlaybackRemoteBinding(
             ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
         when {
             canonical != null -> {
-                require(binding.nativeIdentity.role == KugouNativeIdentityRole.MIX_SONG_ID)
-                require(binding.nativeIdentity.value == canonical.nativeId)
+                when (binding.nativeIdentity.role) {
+                    KugouNativeIdentityRole.MIX_SONG_ID ->
+                        require(binding.nativeIdentity.value == canonical.nativeId)
+                    KugouNativeIdentityRole.ALBUM_AUDIO_ID -> {
+                        val albumAudioId = song.providerAlbumAudioId
+                        require(albumAudioId?.toLongOrNull()?.let { it > 0L } == true)
+                        require(binding.nativeIdentity.value == albumAudioId)
+                        require(canonical.nativeId == albumAudioId)
+                    }
+                    else -> error("Known Kugou catalog binding requires Mix Song or proven AlbumAudio identity.")
+                }
             }
             binding.provenance == KugouBackendProvenance.UnknownLegacy && song != null -> {
                 require(binding.nativeIdentity.role == KugouNativeIdentityRole.SONG_ID)

@@ -42,10 +42,10 @@ class KugouCommentsCancellationTest {
         owner.acceptCurrentTarget(b)
         runCurrent()
 
-        val rb = CommentResourceRef("child-b", KugouBackend.STANDARD)
+        val rb = CommentResourceRef("8002", KugouBackend.STANDARD)
         pending.getValue("b").resume(RemoteDataResult.Success(CommentsPage(rb, emptyList(), 0, 1, true)))
         runCurrent()
-        pending.getValue("a").resume(RemoteDataResult.Success(CommentsPage(CommentResourceRef("child-a", KugouBackend.STANDARD), emptyList(), 0, 1, true)))
+        pending.getValue("a").resume(RemoteDataResult.Success(CommentsPage(CommentResourceRef("8001", KugouBackend.STANDARD), emptyList(), 0, 1, true)))
         runCurrent()
 
         assertEquals(b, (owner.state as PlayerCommentsState.Empty).target)

@@ -18,6 +18,7 @@ import com.wenking.samoyedmusic.feature.comments.CommentsPage
 import com.wenking.samoyedmusic.feature.comments.CommentsTarget
 import com.wenking.samoyedmusic.feature.comments.PlayerComment
 import com.wenking.samoyedmusic.feature.comments.RepliesPage
+import com.wenking.samoyedmusic.feature.comments.isPositiveProviderId
 import java.net.URLDecoder
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -54,6 +55,7 @@ internal class KugouSongCommentsRequestFactory(
         pageSize: Int,
     ): Request {
         require(resource.backend == null || resource.backend == target.backend)
+        require(resource.providerResourceId.isPositiveProviderId())
         val url = when (sortMode) {
             CommentSortMode.Hot -> HOT_URL
             CommentSortMode.Latest -> LATEST_URL
@@ -77,6 +79,7 @@ internal class KugouSongCommentsRequestFactory(
     ): Request {
         require(parentCommentId.isNotBlank())
         require(resource.backend == null || resource.backend == target.backend)
+        require(resource.providerResourceId.isPositiveProviderId())
         return createRequest(
             url = FLOOR_URL,
             profile = commentsRequestProfile(target.backend),
@@ -165,7 +168,7 @@ internal class KugouSongCommentsResponseParser {
                 root.string("childrenid") ?:
                 data.string("special_child_id") ?:
                 fallbackResource?.providerResourceId
-            )?.takeIf(String::isNotBlank) ?: return invalid()
+            )?.takeIf(String::isPositiveProviderId) ?: return invalid()
         val resource = CommentResourceRef(resourceId, backend)
         if (fallbackResource != null &&
             (fallbackResource.providerResourceId != resourceId ||
@@ -206,7 +209,7 @@ internal class KugouSongCommentsResponseParser {
                 root.string("childrenid") ?:
                 data.string("special_child_id") ?:
                 resource.providerResourceId
-            ).takeIf(String::isNotBlank) ?: return invalid()
+            ).takeIf(String::isPositiveProviderId) ?: return invalid()
         if (responseResource != resource.providerResourceId) return invalid()
         val qualifiedResource = CommentResourceRef(responseResource, backend)
         val rows = data.array("list") ?: data.array("comments") ?: root.array("list") ?: return invalid()

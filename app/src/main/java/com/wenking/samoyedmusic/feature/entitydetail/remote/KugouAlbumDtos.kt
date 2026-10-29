@@ -176,6 +176,8 @@ internal class KugouAlbumSongsResponseParser(
                     quality = AudioQuality.Standard,
                     playbackAccess = PlaybackAccess.Unresolved,
                     artistRef = artistRefs.singleOrNull(),
+                    providerAlbumAudioId = nativeSongId,
+                    providerAudioId = dto.audioId.opaqueId(),
                 ),
                 artistRefs = artistRefs,
             ),

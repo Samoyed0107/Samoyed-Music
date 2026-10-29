@@ -82,7 +82,15 @@ class CommentsContractTest {
         val source = object : KugouSongCommentsRepository.Source {
             override suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
                 calls += "top/${target.backend}/${target.locator::class.simpleName}/$sortMode/$page"
-                val resource = CommentResourceRef("child-${target.backend}-${target.locator::class.simpleName}", target.backend)
+                val resource = CommentResourceRef(
+                    when {
+                        target.backend == KugouBackend.STANDARD && target.locator is CommentSongLocator.MixSongId -> "9101"
+                        target.backend == KugouBackend.STANDARD -> "9102"
+                        target.locator is CommentSongLocator.MixSongId -> "9201"
+                        else -> "9202"
+                    },
+                    target.backend,
+                )
                 return RemoteDataResult.Success(
                     CommentsPage(resource, listOf(comment(resource, "row-$page")), 3, 300, endReached = false),
                 )
@@ -116,7 +124,10 @@ class CommentsContractTest {
     fun ownerRejectsLateOldOccurrenceAndKeepsFloorThreadCurrent() = runTest {
         val repository = object : CommentsRepository {
             override suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
-                val resource = CommentResourceRef("child-${target.occurrenceId.value}", target.backend)
+                val resource = CommentResourceRef(
+                    if (target.occurrenceId.value == "occ-1") "9301" else "9302",
+                    target.backend,
+                )
                 return RemoteDataResult.Success(
                     CommentsPage(resource, listOf(comment(resource, "row-${target.occurrenceId.value}", replies = 2)), 1, 300, true),
                 )

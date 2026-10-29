@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +27,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -336,6 +338,66 @@ internal fun StandardPlayerControls(
             icon = StandardPlayerIcon.Queue,
             contentDescription = "播放队列",
             onClick = onQueue,
+        )
+    }
+}
+
+@Composable
+internal fun PlayerCommentsSecondaryAction(
+    enabled: Boolean,
+    onComments: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    TextButton(
+        enabled = enabled,
+        onClick = onComments,
+        modifier = modifier.semantics { contentDescription = "评论" },
+    ) {
+        Text(
+            text = "评论",
+            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+            color = if (enabled) {
+                KcpTheme.colors.textSecondary
+            } else {
+                KcpTheme.colors.textSecondary.copy(alpha = 0.34f)
+            },
+        )
+    }
+}
+
+@Composable
+internal fun PlayerPrimaryAndSecondaryControls(
+    state: PlayerUiState,
+    favoriteMembership: AccountFavoriteMembership,
+    favoriteEnabled: Boolean = true,
+    commentsEnabled: Boolean,
+    onRepeat: () -> Unit,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onFavorite: () -> Unit,
+    onQueue: () -> Unit,
+    onComments: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        StandardPlayerControls(
+            state = state,
+            favoriteMembership = favoriteMembership,
+            favoriteEnabled = favoriteEnabled,
+            onRepeat = onRepeat,
+            onPrevious = onPrevious,
+            onPlayPause = onPlayPause,
+            onNext = onNext,
+            onFavorite = onFavorite,
+            onQueue = onQueue,
+        )
+        PlayerCommentsSecondaryAction(
+            enabled = commentsEnabled,
+            onComments = onComments,
         )
     }
 }

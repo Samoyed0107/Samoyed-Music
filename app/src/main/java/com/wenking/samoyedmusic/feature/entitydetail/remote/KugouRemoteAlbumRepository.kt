@@ -91,7 +91,9 @@ internal class KugouRemoteAlbumRepository(
                 return invalidAlbum()
             }
             acceptedFingerprints += pageEvidence.rawPageFingerprint
-            songs += pageEvidence.songs.map(KugouAlbumSongEvidence::song)
+            songs += pageEvidence.songs.map { evidence ->
+                evidence.song.copy(providerAlbumId = nativeAlbumId)
+            }
             rawLoaded += pageEvidence.rawRowCount
             if (rawLoaded == total) break
             page++

@@ -248,7 +248,19 @@ internal fun enqueueSongActionNext(
     )
 }
 
-private enum class PlayerSidePane { None, Queue, Comments }
+internal enum class PlayerSidePane { None, Queue, Comments }
+
+internal enum class PlayerSidePaneBackAction { CloseCommentsFloor, ClosePane }
+
+internal fun playerSidePaneBackAction(
+    pane: PlayerSidePane,
+    commentsFloorOpen: Boolean,
+): PlayerSidePaneBackAction =
+    if (pane == PlayerSidePane.Comments && commentsFloorOpen) {
+        PlayerSidePaneBackAction.CloseCommentsFloor
+    } else {
+        PlayerSidePaneBackAction.ClosePane
+    }
 
 internal class QueueModalBackHandler(
     onDismissQueue: () -> Unit,
@@ -651,11 +663,22 @@ fun SamoyedMusicApp(
     }
     val lyricsState = playerLyrics.state
     var playerSidePane by rememberSaveable { mutableStateOf(PlayerSidePane.None) }
+    var commentsFloorOpen by remember { mutableStateOf(false) }
+    var commentsBackToTopRequest by rememberSaveable { mutableStateOf(0L) }
     QueueModalBackAuthority(
         enabled = playerSidePane != PlayerSidePane.None,
-        onDismissQueue = { playerSidePane = PlayerSidePane.None },
+        onDismissQueue = {
+            when (playerSidePaneBackAction(playerSidePane, commentsFloorOpen)) {
+                PlayerSidePaneBackAction.CloseCommentsFloor -> commentsBackToTopRequest += 1L
+                PlayerSidePaneBackAction.ClosePane -> {
+                    playerSidePane = PlayerSidePane.None
+                    commentsFloorOpen = false
+                }
+            }
+        },
     )
     val openQueue: () -> Unit = {
+        commentsFloorOpen = false
         playerSidePane = PlayerSidePane.Queue
         onQueueRequested()
     }
@@ -1208,8 +1231,14 @@ fun SamoyedMusicApp(
                     onPlayerSeek = playerController::seekTo,
                     onPlayerQueue = openQueue,
                     commentsOpen = playerSidePane == PlayerSidePane.Comments,
-                    onOpenComments = { playerSidePane = PlayerSidePane.Comments },
+                    commentsBackToTopRequest = commentsBackToTopRequest,
+                    onCommentsFloorOpenChanged = { commentsFloorOpen = it },
+                    onOpenComments = {
+                        commentsFloorOpen = false
+                        playerSidePane = PlayerSidePane.Comments
+                    },
                     onDismissComments = {
+                        commentsFloorOpen = false
                         if (playerSidePane == PlayerSidePane.Comments) playerSidePane = PlayerSidePane.None
                     },
                     onPlayerMore = { anchor, onRemoveImportedExternal, removalInProgress ->
@@ -1263,7 +1292,10 @@ fun SamoyedMusicApp(
             PlaybackQueueOverlay(
                 isOpen = playerSidePane == PlayerSidePane.Queue,
                 state = playerState,
-                onDismiss = { playerSidePane = PlayerSidePane.None },
+                onDismiss = {
+                    commentsFloorOpen = false
+                    playerSidePane = PlayerSidePane.None
+                },
                 onPlayIndex = { index ->
                     playbackSelectionGate.accept()
                     playerController.playQueueIndex(index)

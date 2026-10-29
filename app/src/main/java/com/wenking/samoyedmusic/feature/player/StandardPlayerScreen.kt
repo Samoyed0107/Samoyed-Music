@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,8 +118,6 @@ fun StandardPlayerScreen(
                         onBack = onBack,
                         onDismissPlayer = onDismissPlayer,
                         onMore = onMore,
-                        commentsEnabled = commentsEnabled,
-                        onComments = onComments,
                     )
 
                     if (song == null) {
@@ -161,16 +158,18 @@ fun StandardPlayerScreen(
                             modifier = Modifier.padding(top = KcpSpacing.sm),
                         )
                         Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.xs else KcpSpacing.md))
-                        StandardPlayerControls(
+                        PlayerPrimaryAndSecondaryControls(
                             state = playerState,
                             favoriteMembership = canonicalSong?.let(favoriteMembership) ?: AccountFavoriteMembership.Unknown,
                             favoriteEnabled = canonicalSong?.let(isFavoriteActionEnabled) == true,
+                            commentsEnabled = commentsEnabled,
                             onRepeat = onRepeat,
                             onPrevious = onPrevious,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
                             onFavorite = { canonicalSong?.let(onFavorite) },
                             onQueue = onQueue,
+                            onComments = onComments,
                             modifier = Modifier.align(Alignment.CenterHorizontally),
                         )
                     }
@@ -185,8 +184,6 @@ private fun PlayerHeader(
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
-    commentsEnabled: Boolean,
-    onComments: () -> Unit,
 ) {
     var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Row(
@@ -205,12 +202,6 @@ private fun PlayerHeader(
                 .weight(1f)
                 .widthIn(max = 320.dp),
         )
-        TextButton(
-            enabled = commentsEnabled,
-            onClick = onComments,
-        ) {
-            Text("评论")
-        }
         PlayerTopAction(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",

@@ -59,9 +59,15 @@ fun resolveCommentsTarget(entry: PlaybackQueueEntry?): CommentsTarget? {
                         it.entityKind == RemoteCatalogEntityKind.Song
                 }
                 ?: return null
-            if (identity.role != KugouNativeIdentityRole.MIX_SONG_ID) return null
             if (identity.value != canonical.nativeId || !identity.value.isPositiveProviderId()) return null
-            CommentSongLocator.MixSongId(identity.value)
+            when (identity.role) {
+                KugouNativeIdentityRole.MIX_SONG_ID -> CommentSongLocator.MixSongId(identity.value)
+                KugouNativeIdentityRole.ALBUM_AUDIO_ID -> {
+                    if (song.providerAlbumAudioId != identity.value) return null
+                    CommentSongLocator.AlbumAudioId(identity.value)
+                }
+                else -> return null
+            }
         }
         PlaybackQueueSource.ProviderNativeRemote -> {
             val context = entry.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return null
@@ -83,7 +89,7 @@ data class CommentResourceRef(
     val providerResourceId: String,
     val backend: KugouBackend? = null,
 ) {
-    init { require(providerResourceId.isNotBlank()) }
+    init { require(providerResourceId.isPositiveProviderId()) }
 }
 
 @Immutable

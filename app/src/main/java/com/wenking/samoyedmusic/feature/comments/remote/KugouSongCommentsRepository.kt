@@ -53,25 +53,26 @@ internal class KugouSongCommentsRepository(
         resourceByTarget[targetKey]?.let { resource ->
             cache[CacheKey(targetKey, resource, sortMode, page, pageSize)]
                 ?.takeIf { it.expiresAtMillis > nowMillis() }
-                ?.let { return RemoteDataResult.Success(it.page) }
+                ?.let { return RemoteDataResult.Success(projectPage(targetKey, sortMode, page, pageSize, it.page)) }
         }
         return when (val loaded = source.load(target, sortMode, page, pageSize)) {
             is RemoteDataResult.Failure -> loaded
             is RemoteDataResult.Success -> {
                 val raw = loaded.value
                 if (raw.resource.backend != target.backend) return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+                val previousResource = resourceByTarget[targetKey]
+                if (page > 1 && previousResource != null && previousResource != raw.resource) {
+                    return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+                }
+                if (page == 1 && previousResource != null && previousResource != raw.resource) {
+                    invalidateTarget(targetKey)
+                }
                 resourceByTarget[targetKey] = raw.resource
-                val dedupeKey = Triple(targetKey, raw.resource, sortMode)
-                val seen = idsByResourceAndSort.getOrPut(dedupeKey) { linkedSetOf() }
-                if (page == 1) seen.clear()
-                val newRows = raw.comments.filter { seen.add(it.key) }
-                val end = raw.endReached || raw.comments.isEmpty() || raw.comments.size < pageSize || (raw.comments.isNotEmpty() && newRows.isEmpty())
-                val projected = raw.copy(comments = newRows, endReached = end)
                 raw.cacheTimeSeconds?.coerceIn(1, 300)?.let { seconds ->
                     cache[CacheKey(targetKey, raw.resource, sortMode, page, pageSize)] =
-                        CachedPage(projected, nowMillis() + seconds * 1_000L)
+                        CachedPage(raw, nowMillis() + seconds * 1_000L)
                 }
-                RemoteDataResult.Success(projected)
+                RemoteDataResult.Success(projectPage(targetKey, sortMode, page, pageSize, raw))
             }
         }
     }
@@ -84,7 +85,7 @@ internal class KugouSongCommentsRepository(
         val targetKey = target.key()
         val cacheKey = ReplyCacheKey(targetKey, resource, parentCommentId, page, pageSize)
         replyCache[cacheKey]?.takeIf { it.expiresAtMillis > nowMillis() }?.let {
-            return RemoteDataResult.Success(it.page)
+            return RemoteDataResult.Success(projectReplies(targetKey, resource, parentCommentId, page, pageSize, it.page))
         }
         return when (val loaded = source.loadReplies(target, resource, parentCommentId, page, pageSize)) {
             is RemoteDataResult.Failure -> loaded
@@ -93,17 +94,59 @@ internal class KugouSongCommentsRepository(
                 if (raw.resource != resource || raw.parentCommentId != parentCommentId) {
                     return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
                 }
-                val seen = replyIdsByThread.getOrPut(Triple(targetKey, resource, parentCommentId)) { linkedSetOf() }
-                if (page == 1) seen.clear()
-                val newRows = raw.replies.filter { seen.add(it.key) }
-                val end = raw.endReached || raw.replies.isEmpty() || raw.replies.size < pageSize || (raw.replies.isNotEmpty() && newRows.isEmpty())
-                val projected = raw.copy(replies = newRows, endReached = end)
                 raw.cacheTimeSeconds?.coerceIn(1, 300)?.let { seconds ->
-                    replyCache[cacheKey] = CachedReplies(projected, nowMillis() + seconds * 1_000L)
+                    replyCache[cacheKey] = CachedReplies(raw, nowMillis() + seconds * 1_000L)
                 }
-                RemoteDataResult.Success(projected)
+                RemoteDataResult.Success(projectReplies(targetKey, resource, parentCommentId, page, pageSize, raw))
             }
         }
+    }
+
+    private fun projectPage(
+        targetKey: CommentsTargetKey,
+        sortMode: CommentSortMode,
+        page: Int,
+        pageSize: Int,
+        raw: CommentsPage,
+    ): CommentsPage {
+        val seen = idsByResourceAndSort.getOrPut(Triple(targetKey, raw.resource, sortMode)) { linkedSetOf() }
+        if (page == 1) seen.clear()
+        val rows = raw.comments.filter { seen.add(it.key) }
+        return raw.copy(
+            comments = rows,
+            endReached = raw.endReached ||
+                raw.comments.isEmpty() ||
+                raw.comments.size < pageSize ||
+                (raw.comments.isNotEmpty() && rows.isEmpty()),
+        )
+    }
+
+    private fun projectReplies(
+        targetKey: CommentsTargetKey,
+        resource: CommentResourceRef,
+        parentCommentId: String,
+        page: Int,
+        pageSize: Int,
+        raw: RepliesPage,
+    ): RepliesPage {
+        val seen = replyIdsByThread.getOrPut(Triple(targetKey, resource, parentCommentId)) { linkedSetOf() }
+        if (page == 1) seen.clear()
+        val rows = raw.replies.filter { seen.add(it.key) }
+        return raw.copy(
+            replies = rows,
+            endReached = raw.endReached ||
+                raw.replies.isEmpty() ||
+                raw.replies.size < pageSize ||
+                (raw.replies.isNotEmpty() && rows.isEmpty()),
+        )
+    }
+
+    private fun invalidateTarget(targetKey: CommentsTargetKey) {
+        resourceByTarget.remove(targetKey)
+        cache.keys.removeAll { it.target == targetKey }
+        replyCache.keys.removeAll { it.target == targetKey }
+        idsByResourceAndSort.keys.removeAll { it.first == targetKey }
+        replyIdsByThread.keys.removeAll { it.first == targetKey }
     }
 }
 
@@ -112,11 +155,21 @@ internal class KugouSongCommentsRemoteSource(
     private val factory: KugouSongCommentsRequestFactory = KugouSongCommentsRequestFactory(KugouAnonymousContext()),
     private val parser: KugouSongCommentsResponseParser = KugouSongCommentsResponseParser(),
 ) : KugouSongCommentsRepository.Source {
+    private val pinnedResources = mutableMapOf<CommentsTargetKey, CommentResourceRef>()
+
     override suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
-        val discovery = httpClient.execute(factory.create(target, 1, pageSize)).toCommentsPage(target)
-        val resource = when (discovery) {
-            is RemoteDataResult.Failure -> return discovery
-            is RemoteDataResult.Success -> discovery.value.resource
+        val targetKey = target.key()
+        val pinned = synchronized(pinnedResources) { pinnedResources[targetKey] }
+        val resource = if (page > 1 && pinned != null) {
+            pinned
+        } else {
+            val discovery = httpClient.execute(factory.create(target, 1, pageSize)).toCommentsPage(target)
+            when (discovery) {
+                is RemoteDataResult.Failure -> return discovery
+                is RemoteDataResult.Success -> discovery.value.resource.also { discovered ->
+                    synchronized(pinnedResources) { pinnedResources[targetKey] = discovered }
+                }
+            }
         }
         return httpClient.execute(factory.createRanked(target, resource, sortMode, page, pageSize))
             .toCommentsPage(target, resource)

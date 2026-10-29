@@ -36,9 +36,10 @@ class CommentsC4PlayerIntegrationTest {
     @Test
     fun rootOwnsMutuallyExclusiveQueueAndCommentsPane() {
         val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
-        assertTrue(app.contains("private enum class PlayerSidePane { None, Queue, Comments }"))
+        assertTrue(app.contains("internal enum class PlayerSidePane { None, Queue, Comments }"))
+        assertTrue(app.contains("playerSidePaneBackAction(playerSidePane, commentsFloorOpen)"))
         assertTrue(app.contains("playerSidePane = PlayerSidePane.Queue"))
-        assertTrue(app.contains("onOpenComments = { playerSidePane = PlayerSidePane.Comments }"))
+        assertTrue(app.contains("playerSidePane = PlayerSidePane.Comments"))
         assertTrue(app.contains("isOpen = playerSidePane == PlayerSidePane.Queue"))
         assertTrue(app.contains("enabled = playerSidePane != PlayerSidePane.None"))
         assertFalse(app.contains("var isQueueOpen by"))
