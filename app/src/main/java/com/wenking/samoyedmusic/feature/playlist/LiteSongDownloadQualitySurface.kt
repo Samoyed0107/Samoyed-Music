@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.feature.download.DownloadQualityDurableState
 
 /**
  * Reuses the playlist quality picker for one canonical Lite Song.
@@ -23,6 +24,7 @@ internal fun LiteSongDownloadQualitySurface(
     onConfirm: (Song, AudioQuality) -> Unit,
     onDismiss: () -> Unit,
     repository: DownloadQualityCapabilityRepository,
+    durableQualityState: DownloadQualityDurableState = DownloadQualityDurableState(),
 ) {
     val request = remember(song.id) {
         PlaylistDownloadRequest(PlaylistDownloadScope.Selection, listOf(song.id))
@@ -42,7 +44,7 @@ internal fun LiteSongDownloadQualitySurface(
         rawState.request == request &&
         rawState.tracks == listOf(song)
     ) {
-        rawState
+        rawState.copy(options = liteDurableQualityOptions(rawState.options, durableQualityState))
     } else if (rawState is PlaylistDownloadQualityState.Content) {
         PlaylistDownloadQualityState.Loading
     } else {
@@ -85,5 +87,21 @@ internal fun LiteSongDownloadQualitySurface(
             owner.invalidate()
             onDismiss()
         },
+    )
+}
+
+internal fun liteDurableQualityOptions(
+    advertised: List<PlaylistDownloadOption>,
+    durable: DownloadQualityDurableState,
+): List<PlaylistDownloadOption> = advertised.map { option ->
+    val reason = when (option.quality) {
+        in durable.activeRequestedQualities -> "该音质已有进行中的下载任务，请在下载管理中查看"
+        in durable.completedRequestedQualities -> "该音质已下载"
+        in durable.completedResolvedQualities -> "该音质已下载"
+        else -> option.unavailableReason
+    }
+    option.copy(
+        enabled = option.enabled && reason == null,
+        unavailableReason = reason,
     )
 }

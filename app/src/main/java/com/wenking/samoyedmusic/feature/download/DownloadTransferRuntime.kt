@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.feature.download
 import java.io.File
 import java.util.IdentityHashMap
 import java.util.Locale
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
@@ -28,6 +30,7 @@ sealed interface DownloadTransferAttemptResult {
 class DownloadTransferRuntime(
     private val sourceRepository: DownloadSourceRepository,
     private val transferEngine: DownloadTransferEngine,
+    private val controlExecutor: Executor = DownloadTransferControlExecutor,
 ) {
     private data class ActiveAttempt(
         val requestIdentity: DownloadRequestIdentity,
@@ -194,9 +197,13 @@ class DownloadTransferRuntime(
             active to active.control.mark(command)
         }
         val (active, cancellation) = controlRequest
+        // Closing the publication gate and marking the command are the synchronous fence. Socket
+        // cancellation/close and callback draining may block, so they must never inherit a UI caller.
         active.progressPublications.close()
-        cancellation?.invoke()
-        active.progressPublications.awaitOtherCallbacks()
+        controlExecutor.execute {
+            cancellation?.invoke()
+            active.progressPublications.awaitOtherCallbacks()
+        }
         return true
     }
 
@@ -395,6 +402,14 @@ class DownloadTransferRuntime(
             }
         }
     }
+}
+
+private object DownloadTransferControlExecutor : Executor {
+    private val delegate = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "download-transfer-control").apply { isDaemon = true }
+    }
+
+    override fun execute(command: Runnable) = delegate.execute(command)
 }
 
 internal fun downloadPartialOwnershipKey(

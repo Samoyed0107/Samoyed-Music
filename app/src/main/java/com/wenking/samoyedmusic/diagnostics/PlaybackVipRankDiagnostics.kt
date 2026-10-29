@@ -400,6 +400,9 @@ internal object PlaybackDiagnosticRecords {
         urlCandidateCount: Int,
         safeCandidateCount: Int,
         selectedUri: Boolean,
+        requestedQuality: PlaybackPrivilegeQualityCategory = PlaybackPrivilegeQualityCategory.MISSING,
+        effectiveQuality: PlaybackPrivilegeQualityCategory = PlaybackPrivilegeQualityCategory.MISSING,
+        authIdentityType: RuntimeIdentityType = RuntimeIdentityType.NONE,
     ) = record(
         "FINAL_SOURCE",
         attempt,
@@ -415,6 +418,9 @@ internal object PlaybackDiagnosticRecords {
         "url_candidate_count" to urlCandidateCount.coerceAtLeast(0),
         "safe_candidate_count" to safeCandidateCount.coerceAtLeast(0),
         "selected_uri" to selectedUri,
+        "requested_quality" to requestedQuality,
+        "effective_quality" to effectiveQuality,
+        "auth_identity_type" to authIdentityType,
     )
 
     fun media3(

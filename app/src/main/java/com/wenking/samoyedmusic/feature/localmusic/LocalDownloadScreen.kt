@@ -75,6 +75,7 @@ internal data class ManagedDownloadActiveRowPresentation(
     val progressLabel: String?,
     val showIndeterminateProgress: Boolean,
     val action: ManagedDownloadActiveAction?,
+    val canCancel: Boolean = true,
 )
 
 /** Show only our known Resume reasons; never expose raw Provider errors or internal codes. */
@@ -792,8 +793,14 @@ private fun ManagedDownloadActiveRow(
                             ManagedDownloadActiveAction.Pause -> "暂停"
                             ManagedDownloadActiveAction.Resume -> "继续"
                             ManagedDownloadActiveAction.Retry -> "重试"
+                            ManagedDownloadActiveAction.Cancel -> "取消"
                         },
                     )
+                }
+            }
+            if (presentation.canCancel) {
+                TextButton(onClick = { onAction(ManagedDownloadActiveAction.Cancel) }) {
+                    Text("取消")
                 }
             }
         }

@@ -163,7 +163,7 @@ class DownloadTransferConcurrencyTest {
     }
 
     @Test
-    fun cancelSerializesWithInFlightProgress_andNoProgressIsAcceptedAfterCancelReturns() {
+    fun cancelFencesProgressImmediately_withoutBlockingCallerOnCallbackDrain() {
         val request = request()
         val partial = tempFile()
         val progressEntered = CountDownLatch(1)
@@ -195,11 +195,9 @@ class DownloadTransferConcurrencyTest {
             val cancel = executor.submit<Boolean> {
                 runtime.cancel(request, partial).also(cancelResult::set)
             }
-            Thread.sleep(25)
-            assertFalse(cancel.isDone)
+            assertTrue(cancel.get(2, TimeUnit.SECONDS))
             releaseProgress.countDown()
 
-            assertTrue(cancel.get(2, TimeUnit.SECONDS))
             val result = transfer.get(2, TimeUnit.SECONDS)
             assertTrue(result is DownloadTransferAttemptResult.Transfer)
             assertTrue((result as DownloadTransferAttemptResult.Transfer).result is DownloadTransferResult.Cancelled)
@@ -208,6 +206,44 @@ class DownloadTransferConcurrencyTest {
         } finally {
             releaseProgress.countDown()
             executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun pauseDispatchesSocketCloseOffCallerThread_andStillStopsPhysicalRead() {
+        val request = request()
+        val partial = tempFile()
+        val blocking = BlockingInputStream()
+        val queued = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+        val runtime = DownloadTransferRuntime(
+            sourceRepository = DownloadSourceRepository { DownloadSourceResult.Success(descriptor(request)) },
+            transferEngine = DownloadTransferEngine(
+                DownloadTransferTransport { _, _ -> response(blocking, 8) },
+            ),
+            controlExecutor = java.util.concurrent.Executor(queued::add),
+        )
+        val transferExecutor = Executors.newSingleThreadExecutor()
+        try {
+            val transfer = transferExecutor.submit<DownloadTransferAttemptResult> {
+                runBlocking { runtime.executeAttempt(request, partial) }
+            }
+            assertTrue(blocking.entered.await(2, TimeUnit.SECONDS))
+
+            val caller = Thread.currentThread()
+            assertTrue(runtime.pause(request, partial))
+            assertFalse(blocking.closed)
+            val controlThread = AtomicReference<Thread>()
+            Thread({
+                controlThread.set(Thread.currentThread())
+                queued.poll(2, TimeUnit.SECONDS)?.run()
+            }, "test-control-worker").apply { start(); join(2_000) }
+
+            val result = transfer.get(2, TimeUnit.SECONDS) as DownloadTransferAttemptResult.Transfer
+            assertTrue(result.result is DownloadTransferResult.Paused)
+            assertTrue(blocking.closed)
+            assertNotEquals(caller, controlThread.get())
+        } finally {
+            transferExecutor.shutdownNow()
         }
     }
 

@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailureDiagnosticCategory
 import com.wenking.samoyedmusic.feature.account.auth.AuthProviderGateway
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
@@ -32,6 +33,7 @@ import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
+import javax.net.ssl.SSLException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -219,7 +221,7 @@ internal class OkHttpKugouAuthTransport private constructor(
 
             val callback = object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    complete(AuthGatewayResult.Failure(e.toAuthFailure()))
+                    complete(e.toAuthGatewayFailure())
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -254,7 +256,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                             )
                         }
                     } catch (e: IOException) {
-                        AuthGatewayResult.Failure(e.toAuthFailure())
+                        e.toAuthGatewayFailure()
                     }
                     complete(result)
                 }
@@ -314,6 +316,17 @@ private fun IOException.toAuthFailure(): AuthFailure = when {
     this is InterruptedIOException && message?.contains("timeout", ignoreCase = true) == true -> AuthFailure.Timeout
     else -> AuthFailure.Network
 }
+
+private fun IOException.toAuthGatewayFailure(): AuthGatewayResult.Failure = AuthGatewayResult.Failure(
+    error = toAuthFailure(),
+    diagnosticCategory = when {
+        this is SSLException -> AuthFailureDiagnosticCategory.TLS
+        this is SocketTimeoutException -> AuthFailureDiagnosticCategory.TIMEOUT
+        this is InterruptedIOException && message?.contains("timeout", ignoreCase = true) == true ->
+            AuthFailureDiagnosticCategory.TIMEOUT
+        else -> AuthFailureDiagnosticCategory.CONNECTION
+    },
+)
 
 class KugouAuthProviderGateway(
     private val requestFactory: KugouAuthRequestFactory,
@@ -465,7 +478,16 @@ class KugouAuthProviderGateway(
                         .filterValues(String::isNotBlank),
                 )
             }
-            is AuthGatewayResult.Failure -> AuthenticatedResponse(599, result.error.toString())
+            is AuthGatewayResult.Failure -> {
+                com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics.rankSynthetic599(
+                    coroutineContext[PlaybackDiagnosticAttempt], result.diagnosticCategory,
+                )
+                AuthenticatedResponse(
+                    statusCode = 599,
+                    body = result.error.toString(),
+                    failureCategory = result.diagnosticCategory,
+                )
+            }
         }
     }
 

@@ -326,6 +326,12 @@ class ManagedDownloadCoordinator(
         }
     }
 
+    /** Explicit user cancellation for an attempt that has no active byte-transfer callback. */
+    suspend fun cancelTransferAttempt(
+        managedDownloadId: String,
+        privatePartial: File,
+    ): ManagedDownloadOperationResult = settleCancelled(managedDownloadId, privatePartial)
+
     private suspend fun settleTransferFailure(
         managedDownloadId: String,
         state: DownloadTransferState?,

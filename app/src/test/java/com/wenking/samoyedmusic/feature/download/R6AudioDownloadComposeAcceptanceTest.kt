@@ -298,6 +298,7 @@ class R6AudioDownloadComposeAcceptanceTest {
                                         ManagedDownloadActiveAction.Pause -> ManagedDownloadActivePhase.Paused
                                         ManagedDownloadActiveAction.Resume,
                                         ManagedDownloadActiveAction.Retry -> ManagedDownloadActivePhase.Transferring
+                                        ManagedDownloadActiveAction.Cancel -> ManagedDownloadActivePhase.FailedTransfer
                                     },
                                 )
                             }

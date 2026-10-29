@@ -145,8 +145,42 @@ internal fun SongActionRequest.isLiteDownloadRequest(): Boolean =
  */
 internal fun canOfferSongQualityUpgrade(
     request: SongActionRequest,
-    standardResolvedQualities: Set<AudioQuality>,
-): Boolean = request.isLiteDownloadRequest() || standardResolvedQualities.isNotEmpty()
+    completedResolvedQualities: Set<AudioQuality>,
+): Boolean = completedResolvedQualities.isNotEmpty() &&
+    AudioQuality.providerRequestable.any { it !in completedResolvedQualities }
+
+data class DownloadQualityDurableState(
+    val completedResolvedQualities: Set<AudioQuality> = emptySet(),
+    val completedRequestedQualities: Set<AudioQuality> = emptySet(),
+    val activeRequestedQualities: Set<AudioQuality> = emptySet(),
+)
+
+internal fun qualityDurableStateFor(
+    song: Song,
+    backend: KugouBackend,
+    durableState: ManagedDownloadPersistentState,
+): DownloadQualityDurableState {
+    val canonical = com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(song.id)
+    val resource = song.hash?.trim()?.takeIf(String::isNotEmpty)
+    fun DownloadRequestIdentity.matches(): Boolean =
+        backendProvenance == KugouBackendProvenance.Known(backend) &&
+            songRef == canonical &&
+            resource != null && providerContentKey.equals(resource, ignoreCase = true)
+    return DownloadQualityDurableState(
+        completedResolvedQualities = durableState.completedById.values.asSequence()
+            .filter { it.requestIdentity.matches() && it.availability == ManagedDownloadAvailability.Available }
+            .map(CompletedDownload::resolvedQuality)
+            .toSet(),
+        completedRequestedQualities = durableState.completedById.values.asSequence()
+            .filter { it.requestIdentity.matches() && it.availability != ManagedDownloadAvailability.Missing }
+            .map(CompletedDownload::requestedQuality)
+            .toSet(),
+        activeRequestedQualities = durableState.activeAttemptsById.values.asSequence()
+            .filter { it.requestIdentity.matches() }
+            .map { it.requestIdentity.requestedQuality }
+            .toSet(),
+    )
+}
 
 internal fun requestedDownloadQualityFor(request: SongActionRequest): AudioQuality =
     if (request.isLiteDownloadRequest()) AudioQuality.Standard else request.song.quality
@@ -176,6 +210,7 @@ enum class ManagedDownloadActiveAction {
     Pause,
     Resume,
     Retry,
+    Cancel,
 }
 
 data class ActiveManagedDownload(
@@ -418,6 +453,7 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
     fun standardResolvedQualities(song: Song): Set<AudioQuality> = emptySet()
     fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> = emptySet()
     fun standardActiveRequestQualities(song: Song): Set<AudioQuality> = emptySet()
+    fun liteQualityState(song: Song): DownloadQualityDurableState = DownloadQualityDurableState()
     override suspend fun verify(song: Song, quality: AudioQuality): StandardDownloadQualityAdmission =
         StandardDownloadQualityAdmission.Unresolved
     val standardDownloadAuthorityGeneration: StandardDownloadAuthorityGeneration?
@@ -523,26 +559,21 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
     var rootState: ProductionDownloadRootState by mutableStateOf(ProductionDownloadRootState())
         private set
 
+    private fun qualityState(song: Song, backend: KugouBackend): DownloadQualityDurableState {
+        return qualityDurableStateFor(song, backend, rootState.durableState)
+    }
+
     override fun standardResolvedQualities(song: Song): Set<AudioQuality> =
-        rootState.durableState.completedById.values.asSequence()
-            .filter { it.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD) }
-            .filter { it.requestIdentity.sourceKey == song.id && it.availability == ManagedDownloadAvailability.Available }
-            .map(CompletedDownload::resolvedQuality)
-            .toSet()
+        qualityState(song, KugouBackend.STANDARD).completedResolvedQualities
 
     override fun standardCompletedRequestQualities(song: Song): Set<AudioQuality> =
-        rootState.durableState.completedById.values.asSequence()
-            .filter { it.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD) }
-            .filter { it.requestIdentity.sourceKey == song.id && it.availability != ManagedDownloadAvailability.Missing }
-            .map(CompletedDownload::requestedQuality)
-            .toSet()
+        qualityState(song, KugouBackend.STANDARD).completedRequestedQualities
 
     override fun standardActiveRequestQualities(song: Song): Set<AudioQuality> =
-        rootState.durableState.activeAttemptsById.values.asSequence()
-            .filter { it.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD) }
-            .filter { it.requestIdentity.sourceKey == song.id }
-            .map { it.requestIdentity.requestedQuality }
-            .toSet()
+        qualityState(song, KugouBackend.STANDARD).activeRequestedQualities
+
+    override fun liteQualityState(song: Song): DownloadQualityDurableState =
+        qualityState(song, KugouBackend.LITE)
 
     override val standardDownloadAuthorityGeneration: StandardDownloadAuthorityGeneration
         get() = StandardDownloadAuthorityGeneration(
@@ -992,6 +1023,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             }
             else -> false
         }
+        ManagedDownloadActiveAction.Cancel -> controller.cancel(managedDownloadId)
     }
 
     override suspend fun prepareLocalPlayback(

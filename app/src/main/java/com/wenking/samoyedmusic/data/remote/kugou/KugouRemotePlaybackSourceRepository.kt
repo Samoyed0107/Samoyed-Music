@@ -26,6 +26,8 @@ import com.wenking.samoyedmusic.diagnostics.PlaybackDeviceRegisteredState
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import com.wenking.samoyedmusic.diagnostics.privilegeFailProcessCategories
 import com.wenking.samoyedmusic.diagnostics.sourceFailProcessCategories
+import com.wenking.samoyedmusic.diagnostics.RuntimeIdentityType
+import com.wenking.samoyedmusic.diagnostics.privilegeProviderQualityCategory
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import java.net.URI
 import java.net.URISyntaxException
@@ -55,6 +57,8 @@ internal class KugouRemotePlaybackSourceRepository(
         fun staleFailure(): RemotePlaybackSourceResult = failure(RemotePlaybackSourceFailure.AuthRequired)
         if (!bindingCurrent()) return staleFailure()
         val diagnostic = coroutineContext[PlaybackDiagnosticAttempt]
+        var diagnosticEffectiveQuality: AudioQuality? = null
+        var diagnosticAuthIdentityType = RuntimeIdentityType.NONE
 
         fun emitFinal(
             source: KugouSourceEvidence? = null,
@@ -78,6 +82,9 @@ internal class KugouRemotePlaybackSourceRepository(
                     urlCandidateCount = candidates.size,
                     safeCandidateCount = candidates.count { normalizeKugouPlayableUri(it.trim()) != null },
                     selectedUri = selectedUri,
+                    requestedQuality = privilegeProviderQualityCategory(request.requestedQuality?.toKugouQuality()),
+                    effectiveQuality = privilegeProviderQualityCategory(diagnosticEffectiveQuality?.toKugouQuality()),
+                    authIdentityType = diagnosticAuthIdentityType,
                 ),
             )
         }
@@ -141,6 +148,7 @@ internal class KugouRemotePlaybackSourceRepository(
         } else {
             privilege.resolveEffectiveRendition(request.requestedQuality)
         }
+        diagnosticEffectiveQuality = effectiveRendition.quality
         if (request.qualityIntent == RemotePlaybackQualityIntent.EXACT_MANUAL &&
             request.requestedQuality != null && effectiveRendition.hash == null
         ) return failure(RemotePlaybackSourceFailure.SourceMissing)
@@ -179,6 +187,11 @@ internal class KugouRemotePlaybackSourceRepository(
             val authenticated = authenticatedSourceDataSource
                 ?: return failure(RemotePlaybackSourceFailure.VipRequired)
             val albumAudioId = request.albumAudioId?.trim()?.takeIf(String::isNotEmpty)
+            diagnosticAuthIdentityType = if (albumAudioId != null) {
+                RuntimeIdentityType.ALBUM_AUDIO_ID
+            } else {
+                RuntimeIdentityType.MIX_SONG_ID
+            }
             if (!bindingCurrent()) return staleFailure()
             val authenticatedResult = if (albumAudioId != null) {
                 if (binding != null) {

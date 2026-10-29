@@ -183,15 +183,14 @@ private fun LiteAlbumReadOnlyPresentation(
     }
     var notice by remember(detail.albumId) { mutableStateOf<String?>(null) }
     val downloadCandidates = remember(detail, members) { members.mapNotNull { liteAlbumDownloadCandidate(detail, it) } }
-    val activeBySource = activeDownloads.associateBy(ActiveManagedDownload::songId)
-    val completedBySource = completedDownloads.associateBy { it.song.id }
-    val availableDownloadCandidates = downloadCandidates.filter { candidate ->
-        candidate.identity.stableKey !in activeBySource &&
-            candidate.identity.stableKey !in completedBySource
-    }
+    val activeBySource = activeDownloads.groupBy(ActiveManagedDownload::songId)
+    val completedBySource = completedDownloads.groupBy { it.song.id }
+    // A completed quality is not completion of the whole Song. The picker will disable exact
+    // completed/active tiers while leaving other legally selectable qualities available.
+    val availableDownloadCandidates = downloadCandidates
     val activeCount = downloadCandidates.count { it.identity.stableKey in activeBySource }
     val completedCount = downloadCandidates.count {
-        completedBySource[it.identity.stableKey]?.isPlayable == true
+        completedBySource[it.identity.stableKey].orEmpty().any(DownloadedKugouTrack::isPlayable)
     }
     val persistentNotice = buildList {
         if (activeCount > 0) add("正在下载 $activeCount 首")
@@ -203,6 +202,19 @@ private fun LiteAlbumReadOnlyPresentation(
         LiteAlbumDownloadConfirmation(
             candidates = selected,
             repository = downloadCapabilities,
+            durableStateByNativeKey = downloadCandidates.associate { candidate ->
+                val key = candidate.identity.stableKey
+                val completed = completedBySource[key].orEmpty()
+                val active = activeBySource[key].orEmpty()
+                key to com.wenking.samoyedmusic.feature.download.DownloadQualityDurableState(
+                    completedResolvedQualities = completed.filter(DownloadedKugouTrack::isPlayable)
+                        .mapTo(linkedSetOf(), DownloadedKugouTrack::quality),
+                    completedRequestedQualities = completed
+                        .mapTo(linkedSetOf(), DownloadedKugouTrack::quality),
+                    activeRequestedQualities = active
+                        .mapTo(linkedSetOf(), ActiveManagedDownload::requestedQuality),
+                )
+            },
             onConfirm = { confirmed, quality ->
             downloadSelection = null
             scope.launch {
@@ -302,8 +314,10 @@ private fun LiteAlbumReadOnlyPresentation(
                     ) { index, member ->
                         val candidate = liteAlbumDownloadCandidate(detail, member)
                         val nativeKey = candidate?.identity?.stableKey
-                        val active = nativeKey?.let(activeBySource::get)
+                        val active = nativeKey?.let(activeBySource::get)?.firstOrNull()
                         val completed = nativeKey?.let(completedBySource::get)
+                            ?.filter(DownloadedKugouTrack::isPlayable)
+                            ?.maxByOrNull { AudioQuality.providerRequestable.indexOf(it.quality) }
                         val localEntry = completed?.takeIf(DownloadedKugouTrack::isPlayable)?.asPlaybackQueueEntry()
                         val rowSourceContext = localEntry?.sourceContext ?: queue.getOrNull(index)?.sourceContext
                         val providerEntry = queue.getOrNull(index)
@@ -423,6 +437,7 @@ private fun LiteAlbumDownloadStatusCell(
         ManagedDownloadActiveAction.Pause -> "暂停"
         ManagedDownloadActiveAction.Resume -> "继续"
         ManagedDownloadActiveAction.Retry -> "重试"
+        ManagedDownloadActiveAction.Cancel -> "取消"
         null -> null
     }
     if (status == null) {
@@ -438,6 +453,11 @@ private fun LiteAlbumDownloadStatusCell(
         if (active != null && action != null && actionLabel != null) {
             TextButton(onClick = { onAction(active.managedDownloadId, action) }) {
                 Text(actionLabel)
+            }
+        }
+        if (active != null) {
+            TextButton(onClick = { onAction(active.managedDownloadId, ManagedDownloadActiveAction.Cancel) }) {
+                Text("取消")
             }
         }
     }

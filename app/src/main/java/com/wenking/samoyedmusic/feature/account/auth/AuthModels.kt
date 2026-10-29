@@ -309,6 +309,7 @@ data class AuthenticatedResponse(
     val body: String,
     val bodyBytes: ByteArray? = null,
     val safeProviderHeaders: Map<String, String> = emptyMap(),
+    val failureCategory: AuthFailureDiagnosticCategory? = null,
 )
 
 const val AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS = 409
@@ -347,6 +348,17 @@ sealed interface AuthFailure {
     data object AccountIdentityMismatch : AuthFailure
 }
 
+/** Closed, payload-free transport/auth category for debug diagnostics. */
+enum class AuthFailureDiagnosticCategory {
+    CONNECTION,
+    TLS,
+    TIMEOUT,
+    AUTH,
+    SESSION,
+    PROVIDER,
+    OTHER,
+}
+
 sealed interface ProviderSessionInvalidation {
     data object Revoked : ProviderSessionInvalidation
     data object RemoteDeviceKick : ProviderSessionInvalidation
@@ -354,7 +366,33 @@ sealed interface ProviderSessionInvalidation {
 
 sealed interface AuthGatewayResult<out T> {
     data class Success<T>(val value: T) : AuthGatewayResult<T>
-    data class Failure(val error: AuthFailure) : AuthGatewayResult<Nothing>
+    data class Failure(
+        val error: AuthFailure,
+        val diagnosticCategory: AuthFailureDiagnosticCategory = error.diagnosticCategory(),
+    ) : AuthGatewayResult<Nothing>
+}
+
+fun AuthFailure.diagnosticCategory(): AuthFailureDiagnosticCategory = when (this) {
+    AuthFailure.Network -> AuthFailureDiagnosticCategory.CONNECTION
+    AuthFailure.Timeout -> AuthFailureDiagnosticCategory.TIMEOUT
+    AuthFailure.InvalidCredentials,
+    AuthFailure.ReAuthRequired,
+    AuthFailure.AccessDenied,
+    AuthFailure.AccountIdentityMismatch,
+    -> AuthFailureDiagnosticCategory.AUTH
+    AuthFailure.SessionExpired,
+    AuthFailure.ProviderSessionRevoked,
+    AuthFailure.RemoteDeviceKick,
+    -> AuthFailureDiagnosticCategory.SESSION
+    is AuthFailure.ProviderFailure,
+    is AuthFailure.RiskVerificationRequired,
+    is AuthFailure.DeviceValidationRequired,
+    -> AuthFailureDiagnosticCategory.PROVIDER
+    AuthFailure.RateLimited,
+    AuthFailure.InvalidResponse,
+    AuthFailure.ChallengeExpired,
+    AuthFailure.SecureValidationUnavailable,
+    -> AuthFailureDiagnosticCategory.OTHER
 }
 
 enum class QrChallengeStatus {

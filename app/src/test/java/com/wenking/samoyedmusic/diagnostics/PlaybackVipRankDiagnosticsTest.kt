@@ -123,7 +123,14 @@ class PlaybackVipRankDiagnosticsTest {
             urlCandidateCount = 3,
             safeCandidateCount = 1,
             selectedUri = true,
+            requestedQuality = PlaybackPrivilegeQualityCategory.HIRES,
+            effectiveQuality = PlaybackPrivilegeQualityCategory.SQ,
+            authIdentityType = RuntimeIdentityType.ALBUM_AUDIO_ID,
         ).render()
+
+        assertTrue(line.contains("requested_quality=HIRES"))
+        assertTrue(line.contains("effective_quality=SQ"))
+        assertTrue(line.contains("auth_identity_type=ALBUM_AUDIO_ID"))
 
         for (secret in listOf(
             "token=", "vipToken", "authorization=", "open_time=170", "signature=", "key=",

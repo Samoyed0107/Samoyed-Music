@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.comments.remote
 
+import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
@@ -13,6 +14,11 @@ import com.wenking.samoyedmusic.feature.comments.CommentsTarget
 import com.wenking.samoyedmusic.feature.comments.CommentsTargetKey
 import com.wenking.samoyedmusic.feature.comments.RepliesPage
 import com.wenking.samoyedmusic.feature.comments.key
+import com.wenking.samoyedmusic.feature.comments.CommentSongLocator
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
+import com.wenking.samoyedmusic.diagnostics.RuntimeFinalState
+import com.wenking.samoyedmusic.diagnostics.RuntimeIdentityType
+import com.wenking.samoyedmusic.diagnostics.RuntimeParserOutcome
 
 internal class KugouSongCommentsRepository(
     private val source: Source,
@@ -238,14 +244,18 @@ internal class KugouSongCommentsRemoteSource(
                 ?.takeIf { it.backend == target.backend }
                 ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         } else {
-            val discovery = httpClient.execute(factory.create(target, 1, pageSize)).toCommentsPage(target)
+            val discoveryWire = httpClient.execute(factory.create(target, 1, pageSize))
+            val discovery = discoveryWire.toCommentsPage(target)
+            diagnoseComments("DISCOVERY", target, discoveryWire, discovery, discovery = true, ranked = false)
             when (discovery) {
                 is RemoteDataResult.Failure -> return discovery
                 is RemoteDataResult.Success -> discovery.value.resource
             }
         }
-        return httpClient.execute(factory.createRanked(target, resource, sortMode, page, pageSize))
-            .toCommentsPage(target, resource)
+        val rankedWire = httpClient.execute(factory.createRanked(target, resource, sortMode, page, pageSize))
+        val ranked = rankedWire.toCommentsPage(target, resource)
+        diagnoseComments("RANKED", target, rankedWire, ranked, discovery = false, ranked = true)
+        return ranked
     }
 
     override suspend fun loadReplies(target: CommentsTarget, resource: CommentResourceRef, parentCommentId: String, page: Int, pageSize: Int): RemoteDataResult<RepliesPage> =
@@ -275,7 +285,48 @@ internal class KugouSongCommentsRemoteSource(
             else -> RemoteDataResult.Failure(RemoteDataError.Unknown("HTTP ${value.statusCode}"))
         }
     }
+
+    private fun diagnoseComments(
+        stage: String,
+        target: CommentsTarget,
+        wire: RemoteDataResult<com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse>,
+        parsed: RemoteDataResult<CommentsPage>,
+        discovery: Boolean,
+        ranked: Boolean,
+    ) {
+        val response = (wire as? RemoteDataResult.Success)?.value
+        val error = (parsed as? RemoteDataResult.Failure)?.error
+        RuntimeClosureDiagnostics.comments(
+            stage = stage,
+            backend = target.backend,
+            targetValid = true,
+            identityType = when (target.locator) {
+                is CommentSongLocator.MixSongId -> RuntimeIdentityType.MIX_SONG_ID
+                is CommentSongLocator.AlbumAudioId -> RuntimeIdentityType.ALBUM_AUDIO_ID
+            },
+            discovery = discovery,
+            ranked = ranked,
+            httpStatus = response?.statusCode,
+            businessStatus = response?.body?.safeCommentBusinessStatus(),
+            parserOutcome = when {
+                wire is RemoteDataResult.Failure -> RuntimeParserOutcome.TRANSPORT_FAILURE
+                parsed is RemoteDataResult.Success -> RuntimeParserOutcome.SUCCESS
+                error is RemoteDataError.ProviderFailure -> RuntimeParserOutcome.PROVIDER_FAILURE
+                else -> RuntimeParserOutcome.INVALID_RESPONSE
+            },
+            finalState = when {
+                parsed is RemoteDataResult.Success && parsed.value.comments.isEmpty() -> RuntimeFinalState.EMPTY
+                parsed is RemoteDataResult.Success -> RuntimeFinalState.READY
+                else -> RuntimeFinalState.ERROR
+            },
+        )
+    }
 }
+
+private fun String.safeCommentBusinessStatus(): Int? = runCatching {
+    val root = JsonParser.parseString(this).takeIf { it.isJsonObject }?.asJsonObject ?: return@runCatching null
+    root.get("status")?.takeIf { it.isJsonPrimitive }?.asString?.toIntOrNull()
+}.getOrNull()
 
 internal fun defaultKugouSongCommentsRepository(): CommentsRepository =
     KugouSongCommentsRepository(KugouSongCommentsRemoteSource())

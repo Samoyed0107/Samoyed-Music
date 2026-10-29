@@ -1400,7 +1400,7 @@ fun SamoyedMusicApp(
                         favoriteMembership = accountFavoriteMembershipForSong(request.song),
                         allowQualityUpgrade = canOfferSongQualityUpgrade(
                             request,
-                            if (request.isLiteDownloadRequest()) emptySet()
+                            if (request.isLiteDownloadRequest()) downloadLibrary.liteQualityState(request.song).completedResolvedQualities
                             else downloadLibrary.standardResolvedQualities(request.song),
                         ),
                     ),
@@ -1449,6 +1449,7 @@ fun SamoyedMusicApp(
                     song = song,
                     isDownloadRootReady = downloadLibrary.isRootReady,
                     repository = downloadLibrary.liteDownloadCapabilities,
+                    durableQualityState = downloadLibrary.liteQualityState(song),
                     onConfirm = { confirmedSong, quality ->
                         uiScope.launch {
                             val result = try {

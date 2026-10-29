@@ -144,6 +144,7 @@ internal class ProductionDownloadRootController(
 ) {
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val authorizingJobs = ConcurrentHashMap<String, Job>()
+    private val authorizationStopCommands = ConcurrentHashMap<String, DownloadTransferCommand>()
     private val transientStates = ConcurrentHashMap<String, ProductionDownloadState>()
 
     @Volatile
@@ -266,7 +267,11 @@ internal class ProductionDownloadRootController(
     fun pause(managedDownloadId: String): Boolean {
         val attempt = repository.getAttempt(managedDownloadId) ?: return false
         if (attempt.phase != ManagedDownloadAttemptPhase.TransferInProgress) return false
-        authorizingJobs[managedDownloadId]?.let { it.cancel(); return true }
+        authorizingJobs[managedDownloadId]?.let {
+            authorizationStopCommands.putIfAbsent(managedDownloadId, DownloadTransferCommand.Pause)
+            it.cancel()
+            return true
+        }
         return executor.pause(attempt.requestIdentity, File(attempt.partialPath))
     }
 
@@ -274,7 +279,11 @@ internal class ProductionDownloadRootController(
         if (!isAuthorized()) return false
         val current = repository.getAttempt(expected.managedDownloadId) ?: return false
         if (current != expected || current.phase != ManagedDownloadAttemptPhase.TransferInProgress || !isAuthorized()) return false
-        authorizingJobs[expected.managedDownloadId]?.let { it.cancel(); return true }
+        authorizingJobs[expected.managedDownloadId]?.let {
+            authorizationStopCommands.putIfAbsent(expected.managedDownloadId, DownloadTransferCommand.Pause)
+            it.cancel()
+            return true
+        }
         return executor.pause(expected.requestIdentity, File(expected.partialPath))
     }
 
@@ -292,9 +301,22 @@ internal class ProductionDownloadRootController(
 
     fun cancel(managedDownloadId: String): Boolean {
         val attempt = repository.getAttempt(managedDownloadId) ?: return false
-        // Cancelling the read-only authorization itself must retain the task and its partial.
-        authorizingJobs[managedDownloadId]?.let { it.cancel(); return true }
-        return executor.cancel(attempt.requestIdentity, File(attempt.partialPath))
+        authorizingJobs[managedDownloadId]?.let {
+            authorizationStopCommands[managedDownloadId] = DownloadTransferCommand.Cancel
+            it.cancel()
+            return true
+        }
+        if (activeJobs.containsKey(managedDownloadId) &&
+            executor.cancel(attempt.requestIdentity, File(attempt.partialPath))
+        ) return true
+        // Paused/failed/authorization-not-yet-entered attempts have no registered response to
+        // interrupt. Claim their controller job (if any), then retire the exact durable attempt.
+        activeJobs[managedDownloadId]?.cancel()
+        scope.launch {
+            coordinator.cancelTransferAttempt(managedDownloadId, File(attempt.partialPath))
+            refresh(initialized = state.initialized)
+        }
+        return true
     }
 
     fun deleteSelected(expected: CompletedDownload, isAuthorized: (() -> Boolean)? = null): Boolean {
@@ -619,12 +641,18 @@ internal class ProductionDownloadRootController(
             } catch (cancelled: CancellationException) {
                 authorizingAttempt?.let { prepared ->
                     withContext(NonCancellable) {
-                        val state = DownloadTransferState(prepared.requestIdentity, DownloadTransferPhase.Paused,
-                            prepared.partialDescriptor?.bytesStored ?: 0L, prepared.expectedFileSize,
-                            prepared.partialDescriptor)
-                        coordinator.settleTransferAttempt(managedDownloadId,
-                            DownloadTransferAttemptResult.Transfer(DownloadTransferResult.Paused(state)),
-                            File(prepared.partialPath), now())
+                        val command = authorizationStopCommands.remove(managedDownloadId)
+                            ?: DownloadTransferCommand.Pause
+                        if (command == DownloadTransferCommand.Cancel) {
+                            coordinator.cancelTransferAttempt(managedDownloadId, File(prepared.partialPath))
+                        } else {
+                            val state = DownloadTransferState(prepared.requestIdentity, DownloadTransferPhase.Paused,
+                                prepared.partialDescriptor?.bytesStored ?: 0L, prepared.expectedFileSize,
+                                prepared.partialDescriptor)
+                            coordinator.settleTransferAttempt(managedDownloadId,
+                                DownloadTransferAttemptResult.Transfer(DownloadTransferResult.Paused(state)),
+                                File(prepared.partialPath), now())
+                        }
                     }
                 }
                 throw cancelled
@@ -634,6 +662,7 @@ internal class ProductionDownloadRootController(
                 } ?: throw error
             } finally {
                 authorizingJobs.remove(managedDownloadId, job)
+                authorizationStopCommands.remove(managedDownloadId)
                 activeJobs.remove(managedDownloadId, job)
                 transientStates.remove(managedDownloadId)
                 refresh(initialized = state.initialized)

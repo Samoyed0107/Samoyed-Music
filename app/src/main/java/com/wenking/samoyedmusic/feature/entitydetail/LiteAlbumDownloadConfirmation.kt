@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate
+import com.wenking.samoyedmusic.feature.download.DownloadQualityDurableState
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDownloadOption
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDownloadQualityState
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDownloadQualitySurface
@@ -34,6 +35,7 @@ internal fun LiteAlbumDownloadConfirmation(
     repository: DownloadQualityCapabilityRepository = KugouDownloadQualityCapabilityRepository(),
     onConfirm: (List<LiteAlbumDownloadCandidate>, AudioQuality) -> Unit,
     onDismiss: () -> Unit,
+    durableStateByNativeKey: Map<String, DownloadQualityDurableState> = emptyMap(),
 ) {
     val request = remember(candidates) {
         PlaylistDownloadRequest(
@@ -89,13 +91,23 @@ internal fun LiteAlbumDownloadConfirmation(
                 if (unavailable > 0) add("暂不可用 $unavailable 首")
                 if (missing > 0) add("未验证 $missing 首")
             }.joinToString("；").takeIf(String::isNotBlank)
+            val durableStates = candidates.map { durableStateByNativeKey[it.identity.stableKey] ?: DownloadQualityDurableState() }
+            val completed = durableStates.count {
+                quality in it.completedRequestedQualities || quality in it.completedResolvedQualities
+            }
+            val active = durableStates.count { quality in it.activeRequestedQualities }
+            val durableReason = when {
+                candidates.isNotEmpty() && completed == candidates.size -> "该音质已下载"
+                candidates.isNotEmpty() && completed + active == candidates.size -> "该音质已有下载记录或任务"
+                else -> null
+            }
             PlaylistDownloadOption(
                 quality = quality,
                 label = playlistDownloadQualityLabel(quality),
                 estimatedBytes = null,
                 requiresPrivilege = vip > 0,
-                enabled = enabled,
-                unavailableReason = detail,
+                enabled = enabled && durableReason == null,
+                unavailableReason = durableReason ?: detail,
             )
         }
     }.orEmpty()

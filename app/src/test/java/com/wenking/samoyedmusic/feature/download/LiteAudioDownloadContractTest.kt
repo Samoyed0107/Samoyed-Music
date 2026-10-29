@@ -43,13 +43,14 @@ class LiteAudioDownloadContractTest {
                 downloadState = SongDownloadState.CompletedManaged(onDeleteConfirmed = {}),
             ),
         )
-        assertTrue(canOfferSongQualityUpgrade(lite, emptySet()))
+        assertTrue(canOfferSongQualityUpgrade(lite, setOf(AudioQuality.Standard)))
         assertFalse(canOfferSongQualityUpgrade(standard, emptySet()))
         assertTrue(canOfferSongQualityUpgrade(standard, setOf(AudioQuality.Standard)))
+        assertFalse(canOfferSongQualityUpgrade(lite, AudioQuality.providerRequestable.toSet()))
         val upgrade = songActionsFor(
             downloadedLite,
             AccountFavoriteMembership.NotFavorite,
-            allowQualityUpgrade = canOfferSongQualityUpgrade(downloadedLite, emptySet()),
+            allowQualityUpgrade = canOfferSongQualityUpgrade(downloadedLite, setOf(AudioQuality.Standard)),
         ).single { it.id == SongActionId.Download }
         assertEquals("升级音质", upgrade.label)
     }

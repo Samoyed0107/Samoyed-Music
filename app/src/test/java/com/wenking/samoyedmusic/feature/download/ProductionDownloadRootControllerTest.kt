@@ -799,6 +799,52 @@ class ProductionDownloadRootControllerTest {
     }
 
     @Test
+    fun explicitCancelOfPausedAttemptDeletesOnlyItsPartialAndRetiresDurableTask() = runBlocking {
+        val attempt = pausedAttempt()
+        val partial = File(attempt.partialPath)
+        val repository = repositoryWith(attempt)
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        val controller = controller(repository, FakeAttemptExecutor(), scope)
+        controller.recoverStartup()
+
+        assertTrue(controller.cancel(attempt.managedDownloadId))
+
+        assertFalse(partial.exists())
+        assertTrue(repository.getAttempt(attempt.managedDownloadId) == null)
+        assertTrue(controller.state.durableState.activeAttemptsById.isEmpty())
+        scope.cancel()
+    }
+
+    @Test
+    fun cancelDuringExplicitResumeAuthorizationRetiresTaskInsteadOfSettlingPaused() = runBlocking {
+        val attempt = pausedAttempt()
+        val partial = File(attempt.partialPath)
+        val repository = repositoryWith(attempt)
+        val authorizationEntered = CompletableDeferred<Unit>()
+        val neverCompletes = CompletableDeferred<DownloadResumeRejection?>()
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        val controller = controller(
+            repository = repository,
+            executor = FakeAttemptExecutor(),
+            scope = scope,
+            authorizeExplicitResume = { _, _ ->
+                authorizationEntered.complete(Unit)
+                neverCompletes.await()
+            },
+        )
+        controller.recoverStartup()
+
+        assertTrue(controller.resume(attempt.managedDownloadId))
+        authorizationEntered.await()
+        assertTrue(controller.cancel(attempt.managedDownloadId))
+
+        assertFalse(partial.exists())
+        assertTrue(repository.getAttempt(attempt.managedDownloadId) == null)
+        assertEquals(0, controller.activeJobCount)
+        scope.cancel()
+    }
+
+    @Test
     fun explicitResumeUsesSameIdentityAndCheckpointAndReentersExecutor() = runBlocking {
         val attempt = pausedAttempt()
         val repository = repositoryWith(attempt)
@@ -1004,6 +1050,7 @@ class ProductionDownloadRootControllerTest {
         deleteDownload: suspend (String) -> ManagedDownloadDeleteResult = { managedDownloadId ->
             ManagedDownloadCoordinator(repository, gateway).deleteDownload(managedDownloadId)
         },
+        authorizeExplicitResume: suspend (ManagedDownloadAttempt, File) -> DownloadResumeRejection? = { _, _ -> null },
     ): ProductionDownloadRootController {
         val coordinator = ManagedDownloadCoordinator(repository, gateway)
         return ProductionDownloadRootController(
@@ -1018,6 +1065,7 @@ class ProductionDownloadRootControllerTest {
             onStateChanged = onStateChanged,
             admitTransfer = admitTransfer,
             deleteDownload = deleteDownload,
+            authorizeExplicitResume = authorizeExplicitResume,
         )
     }
 
