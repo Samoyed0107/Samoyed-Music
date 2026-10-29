@@ -109,11 +109,10 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
 import com.wenking.samoyedmusic.feature.comments.CommentSortMode
-import com.wenking.samoyedmusic.feature.comments.CommentsEligibility
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsOverlay
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsState
 import com.wenking.samoyedmusic.feature.comments.PlayerCommentsStateOwner
-import com.wenking.samoyedmusic.feature.comments.commentsEligibility
+import com.wenking.samoyedmusic.feature.comments.resolveCommentsTarget
 import com.wenking.samoyedmusic.feature.comments.remote.defaultKugouSongCommentsRepository
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.LibraryScreen
@@ -310,6 +309,9 @@ fun KcpNavHost(
     onPlayerRepeat: () -> Unit,
     onPlayerSeek: (Long) -> Unit,
     onPlayerQueue: () -> Unit,
+    commentsOpen: Boolean = false,
+    onOpenComments: () -> Unit = {},
+    onDismissComments: () -> Unit = {},
     onPlayerMore: (SongOverflowAnchor, (MediaStoreAssetKey) -> Boolean, () -> Boolean) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onProviderNativeSongInformation: (SongInformation) -> Unit = {},
@@ -492,30 +494,28 @@ fun KcpNavHost(
     val playerCommentsOwner = remember(playerCommentsScope) {
         PlayerCommentsStateOwner(defaultKugouSongCommentsRepository(), playerCommentsScope)
     }
-    var playerCommentsOpen by remember { mutableStateOf(false) }
-    val playerCommentsSong = playerState.currentSong
-    val playerCommentsEnabled = playerCommentsSong?.let { commentsEligibility(it) is CommentsEligibility.Available } == true
+    val playerCommentsTarget = resolveCommentsTarget(playerState.currentOccurrence)
+    val playerCommentsEnabled = playerCommentsTarget != null
     val onPlayerComments: () -> Unit = {
-        val currentSong = playerState.currentSong
-        if (currentSong != null && commentsEligibility(currentSong) is CommentsEligibility.Available) {
-            playerCommentsOwner.acceptCurrentSong(currentSong)
-            playerCommentsOpen = true
+        val currentTarget = resolveCommentsTarget(playerState.currentOccurrence)
+        if (currentTarget != null) {
+            playerCommentsOwner.acceptCurrentTarget(currentTarget)
+            onOpenComments()
         }
     }
-    LaunchedEffect(playerCommentsOpen, playerState.currentSong?.id) {
-        if (!playerCommentsOpen) return@LaunchedEffect
-        val currentSong = playerState.currentSong
-        if (currentSong == null || commentsEligibility(currentSong) is CommentsEligibility.Unavailable) {
-            playerCommentsOwner.acceptCurrentSong(currentSong)
-            playerCommentsOpen = false
+    LaunchedEffect(commentsOpen, playerCommentsTarget) {
+        if (!commentsOpen) return@LaunchedEffect
+        if (playerCommentsTarget == null) {
+            playerCommentsOwner.acceptCurrentTarget(null)
+            onDismissComments()
         } else {
-            playerCommentsOwner.acceptCurrentSong(currentSong)
+            playerCommentsOwner.acceptCurrentTarget(playerCommentsTarget)
         }
     }
     val playerCommentsPresentedState = when {
         !playerCommentsEnabled -> PlayerCommentsState.Unavailable
-        playerCommentsOwner.state.songId == playerCommentsSong?.id -> playerCommentsOwner.state
-        else -> PlayerCommentsState.Loading(checkNotNull(playerCommentsSong).id, CommentSortMode.Hot)
+        playerCommentsOwner.state.target == playerCommentsTarget -> playerCommentsOwner.state
+        else -> PlayerCommentsState.Loading(checkNotNull(playerCommentsTarget), CommentSortMode.Hot)
     }
     val remotePlaylistArtworkHints = remember { mutableStateMapOf<String, String>() }
     // Not Saveable: restored Lite routes must not reconstruct a qualified clicked row.
@@ -2168,15 +2168,20 @@ fun KcpNavHost(
             )
         }
     }
-    if (playerCommentsOpen && playerCommentsEnabled) {
-        PlayerCommentsOverlay(
-            state = playerCommentsPresentedState,
-            onDismiss = { playerCommentsOpen = false },
-            onRetry = playerCommentsOwner::retry,
-            onSort = playerCommentsOwner::selectSort,
-            onAppend = playerCommentsOwner::append,
-        )
-    }
+    PlayerCommentsOverlay(
+        isOpen = commentsOpen && playerCommentsEnabled,
+        title = playerState.currentPresentation?.title ?: "当前歌曲",
+        state = playerCommentsPresentedState,
+        repliesState = playerCommentsOwner.repliesState,
+        onDismiss = onDismissComments,
+        onRetry = playerCommentsOwner::retry,
+        onSort = playerCommentsOwner::selectSort,
+        onAppend = playerCommentsOwner::append,
+        onOpenReplies = playerCommentsOwner::openReplies,
+        onCloseReplies = playerCommentsOwner::closeReplies,
+        onRetryReplies = playerCommentsOwner::retryReplies,
+        onAppendReplies = playerCommentsOwner::appendReplies,
+    )
     removalNotice?.let { notice ->
         LocalNoticeSurface(notice = notice, onDismiss = { removalNotice = null })
     }

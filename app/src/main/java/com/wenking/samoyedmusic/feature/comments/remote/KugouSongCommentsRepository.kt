@@ -1,6 +1,5 @@
 package com.wenking.samoyedmusic.feature.comments.remote
 
-import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
@@ -10,35 +9,98 @@ import com.wenking.samoyedmusic.feature.comments.CommentResourceRef
 import com.wenking.samoyedmusic.feature.comments.CommentSortMode
 import com.wenking.samoyedmusic.feature.comments.CommentsPage
 import com.wenking.samoyedmusic.feature.comments.CommentsRepository
-import com.wenking.samoyedmusic.feature.comments.commentsEligibility
+import com.wenking.samoyedmusic.feature.comments.CommentsTarget
+import com.wenking.samoyedmusic.feature.comments.CommentsTargetKey
+import com.wenking.samoyedmusic.feature.comments.RepliesPage
+import com.wenking.samoyedmusic.feature.comments.key
 
 internal class KugouSongCommentsRepository(
     private val source: Source,
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) : CommentsRepository {
-    internal fun interface Source { suspend fun load(mixSongId: String, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> }
-    private data class CacheKey(val resource: CommentResourceRef, val sort: CommentSortMode, val page: Int, val size: Int)
-    private data class Cached(val page: CommentsPage, val expiresAtMillis: Long)
-    private val cache = mutableMapOf<CacheKey, Cached>()
-    private val resourceBySong = mutableMapOf<String, CommentResourceRef>()
-    private val idsBySongAndSort = mutableMapOf<Pair<String, CommentSortMode>, MutableSet<CommentKey>>()
+    internal interface Source {
+        suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage>
+        suspend fun loadReplies(target: CommentsTarget, resource: CommentResourceRef, parentCommentId: String, page: Int, pageSize: Int): RemoteDataResult<RepliesPage>
+    }
 
-    override suspend fun load(song: Song, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
-        val mixSongId = (commentsEligibility(song) as? com.wenking.samoyedmusic.feature.comments.CommentsEligibility.Available)?.mixSongId
-            ?: return RemoteDataResult.Failure(RemoteDataError.NotFound)
-        require(page >= 1); require(pageSize in 1..100)
-        resourceBySong[mixSongId]?.let { resource -> cache[CacheKey(resource, sortMode, page, pageSize)]?.takeIf { it.expiresAtMillis > nowMillis() }?.let { return RemoteDataResult.Success(it.page) } }
-        return when (val loaded = source.load(mixSongId, sortMode, page, pageSize)) {
+    private data class CacheKey(
+        val target: CommentsTargetKey,
+        val resource: CommentResourceRef,
+        val sort: CommentSortMode,
+        val page: Int,
+        val size: Int,
+    )
+    private data class ReplyCacheKey(
+        val target: CommentsTargetKey,
+        val resource: CommentResourceRef,
+        val parentCommentId: String,
+        val page: Int,
+        val size: Int,
+    )
+    private data class CachedPage(val page: CommentsPage, val expiresAtMillis: Long)
+    private data class CachedReplies(val page: RepliesPage, val expiresAtMillis: Long)
+
+    private val resourceByTarget = mutableMapOf<CommentsTargetKey, CommentResourceRef>()
+    private val cache = mutableMapOf<CacheKey, CachedPage>()
+    private val replyCache = mutableMapOf<ReplyCacheKey, CachedReplies>()
+    private val idsByResourceAndSort = mutableMapOf<Triple<CommentsTargetKey, CommentResourceRef, CommentSortMode>, MutableSet<CommentKey>>()
+    private val replyIdsByThread = mutableMapOf<Triple<CommentsTargetKey, CommentResourceRef, String>, MutableSet<CommentKey>>()
+
+    override suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
+        require(page >= 1)
+        require(pageSize in 1..100)
+        val targetKey = target.key()
+        resourceByTarget[targetKey]?.let { resource ->
+            cache[CacheKey(targetKey, resource, sortMode, page, pageSize)]
+                ?.takeIf { it.expiresAtMillis > nowMillis() }
+                ?.let { return RemoteDataResult.Success(it.page) }
+        }
+        return when (val loaded = source.load(target, sortMode, page, pageSize)) {
             is RemoteDataResult.Failure -> loaded
             is RemoteDataResult.Success -> {
                 val raw = loaded.value
-                resourceBySong[mixSongId] = raw.resource
-                val seen = idsBySongAndSort.getOrPut(mixSongId to sortMode) { linkedSetOf() }
+                if (raw.resource.backend != target.backend) return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+                resourceByTarget[targetKey] = raw.resource
+                val dedupeKey = Triple(targetKey, raw.resource, sortMode)
+                val seen = idsByResourceAndSort.getOrPut(dedupeKey) { linkedSetOf() }
                 if (page == 1) seen.clear()
                 val newRows = raw.comments.filter { seen.add(it.key) }
                 val end = raw.endReached || raw.comments.isEmpty() || raw.comments.size < pageSize || (raw.comments.isNotEmpty() && newRows.isEmpty())
                 val projected = raw.copy(comments = newRows, endReached = end)
-                raw.cacheTimeSeconds?.coerceIn(1, 300)?.let { seconds -> cache[CacheKey(raw.resource, sortMode, page, pageSize)] = Cached(projected, nowMillis() + seconds * 1_000L) }
+                raw.cacheTimeSeconds?.coerceIn(1, 300)?.let { seconds ->
+                    cache[CacheKey(targetKey, raw.resource, sortMode, page, pageSize)] =
+                        CachedPage(projected, nowMillis() + seconds * 1_000L)
+                }
+                RemoteDataResult.Success(projected)
+            }
+        }
+    }
+
+    override suspend fun loadReplies(target: CommentsTarget, resource: CommentResourceRef, parentCommentId: String, page: Int, pageSize: Int): RemoteDataResult<RepliesPage> {
+        require(parentCommentId.isNotBlank())
+        require(page >= 1)
+        require(pageSize in 1..100)
+        if (resource.backend != target.backend) return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val targetKey = target.key()
+        val cacheKey = ReplyCacheKey(targetKey, resource, parentCommentId, page, pageSize)
+        replyCache[cacheKey]?.takeIf { it.expiresAtMillis > nowMillis() }?.let {
+            return RemoteDataResult.Success(it.page)
+        }
+        return when (val loaded = source.loadReplies(target, resource, parentCommentId, page, pageSize)) {
+            is RemoteDataResult.Failure -> loaded
+            is RemoteDataResult.Success -> {
+                val raw = loaded.value
+                if (raw.resource != resource || raw.parentCommentId != parentCommentId) {
+                    return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+                }
+                val seen = replyIdsByThread.getOrPut(Triple(targetKey, resource, parentCommentId)) { linkedSetOf() }
+                if (page == 1) seen.clear()
+                val newRows = raw.replies.filter { seen.add(it.key) }
+                val end = raw.endReached || raw.replies.isEmpty() || raw.replies.size < pageSize || (raw.replies.isNotEmpty() && newRows.isEmpty())
+                val projected = raw.copy(replies = newRows, endReached = end)
+                raw.cacheTimeSeconds?.coerceIn(1, 300)?.let { seconds ->
+                    replyCache[cacheKey] = CachedReplies(projected, nowMillis() + seconds * 1_000L)
+                }
                 RemoteDataResult.Success(projected)
             }
         }
@@ -50,18 +112,36 @@ internal class KugouSongCommentsRemoteSource(
     private val factory: KugouSongCommentsRequestFactory = KugouSongCommentsRequestFactory(KugouAnonymousContext()),
     private val parser: KugouSongCommentsResponseParser = KugouSongCommentsResponseParser(),
 ) : KugouSongCommentsRepository.Source {
-    override suspend fun load(mixSongId: String, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
-        val resolved = httpClient.execute(factory.create(mixSongId, sortMode, page, pageSize)).toCommentsPage()
-        val lookupPage = when (resolved) {
-            is RemoteDataResult.Failure -> return resolved
-            is RemoteDataResult.Success -> resolved.value
+    override suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
+        val discovery = httpClient.execute(factory.create(target, 1, pageSize)).toCommentsPage(target)
+        val resource = when (discovery) {
+            is RemoteDataResult.Failure -> return discovery
+            is RemoteDataResult.Success -> discovery.value.resource
         }
-        return httpClient.execute(factory.createRanked(lookupPage.resource, sortMode, page, pageSize)).toCommentsPage()
+        return httpClient.execute(factory.createRanked(target, resource, sortMode, page, pageSize))
+            .toCommentsPage(target, resource)
     }
-    private fun RemoteDataResult<com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse>.toCommentsPage(): RemoteDataResult<CommentsPage> = when (this) {
+
+    override suspend fun loadReplies(target: CommentsTarget, resource: CommentResourceRef, parentCommentId: String, page: Int, pageSize: Int): RemoteDataResult<RepliesPage> =
+        when (val response = httpClient.execute(factory.createReplies(target, resource, parentCommentId, page, pageSize))) {
+            is RemoteDataResult.Failure -> response
+            is RemoteDataResult.Success -> when (response.value.statusCode) {
+                in 200..299 -> parser.parseReplies(response.value.body, target.backend, resource, parentCommentId)
+                401 -> RemoteDataResult.Failure(RemoteDataError.AuthRequired)
+                403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)
+                404 -> RemoteDataResult.Failure(RemoteDataError.NotFound)
+                429 -> RemoteDataResult.Failure(RemoteDataError.RateLimited)
+                else -> RemoteDataResult.Failure(RemoteDataError.Unknown("HTTP ${response.value.statusCode}"))
+            }
+        }
+
+    private fun RemoteDataResult<com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse>.toCommentsPage(
+        target: CommentsTarget,
+        fallbackResource: CommentResourceRef? = null,
+    ): RemoteDataResult<CommentsPage> = when (this) {
         is RemoteDataResult.Failure -> this
         is RemoteDataResult.Success -> when (value.statusCode) {
-            in 200..299 -> parser.parse(value.body)
+            in 200..299 -> parser.parse(value.body, target.backend, fallbackResource)
             401 -> RemoteDataResult.Failure(RemoteDataError.AuthRequired)
             403 -> RemoteDataResult.Failure(RemoteDataError.AccessDenied)
             404 -> RemoteDataResult.Failure(RemoteDataError.NotFound)

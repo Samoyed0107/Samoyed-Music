@@ -6,244 +6,203 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.comments.remote.KugouSongCommentsRepository
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
+import com.wenking.samoyedmusic.playback.PlaybackPresentation
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
+import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
+import com.wenking.samoyedmusic.playback.PlaybackQueueSource
+import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommentsContractTest {
-    @Test fun canonicalSongFromEveryRemoteOriginIsEligibleAndLocalOrWrongRefIsUnavailable() {
-        val song = remoteSong("mix-77")
-        assertEquals(CommentsEligibility.Available("mix-77"), commentsEligibility(song))
-        assertEquals(CommentsEligibility.Available("mix-77"), commentsEligibility(song.copy(id = remoteId("mix-77"))))
-        assertEquals(CommentsEligibility.Unavailable, commentsEligibility(song.copy(id = "local_volume_1")))
-        assertEquals(CommentsEligibility.Unavailable, commentsEligibility(song.copy(id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "mix-77").canonicalId())))
-        assertEquals(CommentsEligibility.Unavailable, commentsEligibility(song.copy(id = "remote_other_song_bWl4LTc3")))
-        assertEquals(CommentsEligibility.Available("mix-77"), commentsEligibility(song.copy(hash = "managed-download-hash")))
+    @Test
+    fun resolverKeepsMixSongAndAlbumAudioRolesDistinctAndOccurrenceQualified() {
+        val standard = canonicalEntry("101", KugouBackend.STANDARD, "occ-standard")
+        val lite = canonicalEntry("101", KugouBackend.LITE, "occ-lite")
+        val albumAudio = providerNativeEntry("101", KugouBackend.LITE, "occ-album")
+
+        val standardTarget = requireNotNull(resolveCommentsTarget(standard))
+        val liteTarget = requireNotNull(resolveCommentsTarget(lite))
+        val albumTarget = requireNotNull(resolveCommentsTarget(albumAudio))
+
+        assertEquals(CommentSongLocator.MixSongId("101"), standardTarget.locator)
+        assertEquals(CommentSongLocator.MixSongId("101"), liteTarget.locator)
+        assertEquals(CommentSongLocator.AlbumAudioId("101"), albumTarget.locator)
+        assertNotEquals(standardTarget, liteTarget)
+        assertNotEquals(liteTarget, albumTarget)
+        assertEquals("occ-album", albumTarget.occurrenceId.value)
     }
 
-    @Test fun repositoryPreservesProviderOrderDeduplicatesAndTerminatesOnZeroNewIds() = runBlocking {
-        val resource = CommentResourceRef("child-1")
-        val source = FakeSource(
-            mapOf(
-                1 to page(resource, listOf(comment(resource, "a"), comment(resource, "b")), total = 3),
-                2 to page(resource, listOf(comment(resource, "b"), comment(resource, "a")), total = 3),
+    @Test
+    fun resolverFailsClosedForUnknownBackendOrBindingMismatch() {
+        val song = remoteSong("201")
+        val unknown = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("unknown"),
+            song = song,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+            remoteBinding = KugouRemoteBinding(
+                KugouBackendProvenance.UnknownLegacy,
+                KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, "201"),
             ),
         )
-        val repository = KugouSongCommentsRepository(source, nowMillis = { 1L })
-        val first = repository.load(remoteSong("mix-1"), CommentSortMode.Hot, 1, 2)
-        val second = repository.load(remoteSong("mix-1"), CommentSortMode.Hot, 2, 2)
-        assertEquals(listOf("a", "b"), first.valueOrThrow().comments.map { it.key.providerCommentId })
-        assertTrue(second.valueOrThrow().endReached)
-        assertEquals(listOf(CommentSortMode.Hot, CommentSortMode.Hot), source.sorts)
-    }
+        assertNull(resolveCommentsTarget(unknown))
 
-    @Test fun repositoryRejectsUnavailableIdentityBeforeCallingProviderAndDeduplicatesWithinPage() = runBlocking {
-        val resource = CommentResourceRef("child")
-        val source = FakeSource(mapOf(1 to page(resource, listOf(comment(resource, "same"), comment(resource, "same")))))
-        val repository = KugouSongCommentsRepository(source)
-
-        assertEquals(RemoteDataResult.Failure(RemoteDataError.NotFound), repository.load(remoteSong("mix").copy(id = "local-only"), CommentSortMode.Hot, 1, 20))
-        val result = repository.load(remoteSong("mix"), CommentSortMode.Hot, 1, 20).valueOrThrow()
-
-        assertEquals(1, source.calls)
-        assertEquals(listOf("same"), result.comments.map { it.key.providerCommentId })
-    }
-
-    @Test fun repositoryCachesOnlyWithinProviderTtlAndNeverProfilesAuthors() = runBlocking {
-        var now = 1_000L
-        val resource = CommentResourceRef("child")
-        val source = FakeSource(mapOf(1 to page(resource, listOf(comment(resource, "a")), cacheSeconds = 2)))
-        val repository = KugouSongCommentsRepository(source, nowMillis = { now })
-        repository.load(remoteSong("mix"), CommentSortMode.Latest, 1, 20)
-        repository.load(remoteSong("mix"), CommentSortMode.Latest, 1, 20)
-        assertEquals(1, source.calls)
-        now += 2_001L
-        repository.load(remoteSong("mix"), CommentSortMode.Latest, 1, 20)
-        assertEquals(2, source.calls)
-        assertEquals(0, source.profileCalls)
-    }
-
-    @Test fun expiredFirstPageRefreshesRowsInsteadOfDeduplicatingItsOwnNewGeneration() = runBlocking {
-        var now = 1_000L
-        val resource = CommentResourceRef("child")
-        val source = FakeSource(mapOf(1 to page(resource, listOf(comment(resource, "a")), cacheSeconds = 1)))
-        val repository = KugouSongCommentsRepository(source, nowMillis = { now })
-
-        assertEquals(listOf("a"), repository.load(remoteSong("mix"), CommentSortMode.Hot, 1, 20).valueOrThrow().comments.map { it.key.providerCommentId })
-        now += 1_001L
-
-        assertEquals(listOf("a"), repository.load(remoteSong("mix"), CommentSortMode.Hot, 1, 20).valueOrThrow().comments.map { it.key.providerCommentId })
-    }
-
-    @Test fun repositorySeparatesCacheByResolvedResourceSortPageAndPageSize() = runBlocking {
-        var now = 1_000L
-        val requests = mutableListOf<String>()
-        val repository = KugouSongCommentsRepository(
-            source = KugouSongCommentsRepository.Source { mixSongId, sort, page, size ->
-                requests += "$mixSongId/$sort/$page/$size"
-                val resource = CommentResourceRef("resource-$mixSongId")
-                RemoteDataResult.Success(page(resource, listOf(comment(resource, "$mixSongId-$sort-$page-$size")), cacheSeconds = 300))
-            },
-            nowMillis = { now },
+        // PlaybackQueueEntry itself rejects an inconsistent provider binding before resolution.
+        assertTrue(
+            runCatching {
+                providerNativeEntry("301", KugouBackend.LITE, "bad").copy(
+                    remoteBinding = KugouRemoteBinding(
+                        KugouBackendProvenance.Known(KugouBackend.LITE),
+                        KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, "302"),
+                    ),
+                )
+            }.isFailure,
         )
-        val songA = remoteSong("a")
-
-        repository.load(songA, CommentSortMode.Hot, 1, 20)
-        repository.load(songA, CommentSortMode.Hot, 1, 20)
-        repository.load(songA, CommentSortMode.Latest, 1, 20)
-        repository.load(songA, CommentSortMode.Hot, 2, 20)
-        repository.load(songA, CommentSortMode.Hot, 1, 10)
-        repository.load(remoteSong("b"), CommentSortMode.Hot, 1, 20)
-
-        assertEquals(listOf("a/Hot/1/20", "a/Latest/1/20", "a/Hot/2/20", "a/Hot/1/10", "b/Hot/1/20"), requests)
     }
 
-    @Test fun repositoryTerminatesOnEmptyAndShortProviderPages() = runBlocking {
-        val resource = CommentResourceRef("child")
-        val empty = KugouSongCommentsRepository(FakeSource(mapOf(1 to page(resource, emptyList())))).load(remoteSong("empty"), CommentSortMode.Hot, 1, 20).valueOrThrow()
-        val short = KugouSongCommentsRepository(FakeSource(mapOf(1 to page(resource, listOf(comment(resource, "a")))))).load(remoteSong("short"), CommentSortMode.Hot, 1, 20).valueOrThrow()
+    @Test
+    fun repositorySeparatesBackendLocatorRoleSortAndFloorThread() = runTest {
+        val calls = mutableListOf<String>()
+        val source = object : KugouSongCommentsRepository.Source {
+            override suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
+                calls += "top/${target.backend}/${target.locator::class.simpleName}/$sortMode/$page"
+                val resource = CommentResourceRef("child-${target.backend}-${target.locator::class.simpleName}", target.backend)
+                return RemoteDataResult.Success(
+                    CommentsPage(resource, listOf(comment(resource, "row-$page")), 3, 300, endReached = false),
+                )
+            }
 
-        assertTrue(empty.endReached)
-        assertTrue(short.endReached)
-    }
-
-    @Test fun ownerIgnoresLateAAfterSongSwitchAndSupportsAppendRetry() = runBlocking {
-        val a = CompletableDeferred<RemoteDataResult<CommentsPage>>()
-        val b = CompletableDeferred<RemoteDataResult<CommentsPage>>()
-        val repository = object : CommentsRepository {
-            override suspend fun load(song: Song, sortMode: CommentSortMode, page: Int, pageSize: Int) = if (song.id == remoteSong("a").id) a.await() else b.await()
-        }
-        val owner = PlayerCommentsStateOwner(repository, this)
-        owner.acceptCurrentSong(remoteSong("a")); yield()
-        owner.acceptCurrentSong(remoteSong("b")); yield()
-        b.complete(RemoteDataResult.Success(page(CommentResourceRef("b"), listOf(comment(CommentResourceRef("b"), "b")))))
-        yield()
-        a.complete(RemoteDataResult.Success(page(CommentResourceRef("a"), listOf(comment(CommentResourceRef("a"), "a")))))
-        yield()
-        assertEquals(remoteSong("b").id, (owner.state as PlayerCommentsState.Content).songId)
-    }
-
-    @Test fun ownerAppendsSequentialPagesAndRetriesTheFailedAppend() = runBlocking {
-        val resource = CommentResourceRef("child")
-        val calls = mutableListOf<Int>()
-        var failSecondPage = true
-        val repository = object : CommentsRepository {
-            override suspend fun load(song: Song, sortMode: CommentSortMode, providerPage: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
-                calls += providerPage
-                if (providerPage == 2 && failSecondPage) { failSecondPage = false; return RemoteDataResult.Failure(RemoteDataError.Network) }
-                return RemoteDataResult.Success(page(resource, listOf(comment(resource, providerPage.toString())), total = 3))
+            override suspend fun loadReplies(target: CommentsTarget, resource: CommentResourceRef, parentCommentId: String, page: Int, pageSize: Int): RemoteDataResult<RepliesPage> {
+                calls += "floor/${target.backend}/$parentCommentId/$page"
+                return RemoteDataResult.Success(
+                    RepliesPage(resource, parentCommentId, listOf(reply(resource, "$parentCommentId-$page")), 2, 300, endReached = page > 1),
+                )
             }
         }
-        val owner = PlayerCommentsStateOwner(repository, this)
-        owner.acceptCurrentSong(remoteSong("mix")); yield()
-        owner.append(); yield()
-        assertTrue(owner.state is PlayerCommentsState.AppendError)
-        owner.retry(); yield()
-        owner.append(); yield()
-        val content = owner.state as PlayerCommentsState.Content
-        assertEquals(listOf(1, 2, 2, 3), calls)
-        assertEquals(listOf("1", "2", "3"), content.page.comments.map { it.key.providerCommentId })
+        val repository = KugouSongCommentsRepository(source, nowMillis = { 1000L })
+        val standard = requireNotNull(resolveCommentsTarget(canonicalEntry("401", KugouBackend.STANDARD, "s")))
+        val liteAlbum = requireNotNull(resolveCommentsTarget(providerNativeEntry("401", KugouBackend.LITE, "l")))
+
+        val s = repository.load(standard, CommentSortMode.Hot, 1, 20).success()
+        val l = repository.load(liteAlbum, CommentSortMode.Hot, 1, 20).success()
+        repository.load(standard, CommentSortMode.Latest, 1, 20).success()
+        repository.loadReplies(standard, s.resource, "parent-a", 1, 20).success()
+        repository.loadReplies(standard, s.resource, "parent-b", 1, 20).success()
+
+        assertNotEquals(s.resource, l.resource)
+        assertTrue(calls.any { it.contains("STANDARD/MixSongId/Hot") })
+        assertTrue(calls.any { it.contains("LITE/AlbumAudioId/Hot") })
+        assertTrue(calls.contains("floor/STANDARD/parent-a/1"))
+        assertTrue(calls.contains("floor/STANDARD/parent-b/1"))
     }
 
-    @Test fun ownerSortSwitchStartsLatestFirstPageRatherThanLocallySortingHotRows() = runTest {
-        val resource = CommentResourceRef("child")
-        val requests = mutableListOf<Pair<CommentSortMode, Int>>()
-        val owner = PlayerCommentsStateOwner(
-            repository = CommentsRepository { _, sort, providerPage, _ ->
-                requests += sort to providerPage
-                RemoteDataResult.Success(page(resource, listOf(comment(resource, "$sort-$providerPage"))))
-            },
-            scope = this,
-        )
-
-        owner.acceptCurrentSong(remoteSong("mix"))
-        runCurrent()
-        owner.selectSort(CommentSortMode.Latest)
-        runCurrent()
-
-        assertEquals(listOf(CommentSortMode.Hot to 1, CommentSortMode.Latest to 1), requests)
-        assertEquals("Latest-1", (owner.state as PlayerCommentsState.Content).page.comments.single().key.providerCommentId)
-    }
-
-    @Test fun staleSupersededFailureCannotPublishErrorForCurrentSong() = runTest {
-        val pending = mutableMapOf<String, Continuation<RemoteDataResult<CommentsPage>>>()
-        val owner = PlayerCommentsStateOwner(
-            repository = CommentsRepository { song, _, _, _ -> suspendCoroutine { pending[song.id] = it } },
-            scope = this,
-        )
-        val songA = remoteSong("a")
-        val songB = remoteSong("b")
-
-        owner.acceptCurrentSong(songA)
-        runCurrent()
-        owner.acceptCurrentSong(songB)
-        runCurrent()
-        pending.getValue(songA.id).resume(RemoteDataResult.Failure(RemoteDataError.Network))
-        runCurrent()
-
-        assertEquals(PlayerCommentsState.Loading(songB.id, CommentSortMode.Hot), owner.state)
-        pending.getValue(songB.id).resume(RemoteDataResult.Success(page(CommentResourceRef("b"), listOf(comment(CommentResourceRef("b"), "b")))))
-        runCurrent()
-        assertEquals(songB.id, (owner.state as PlayerCommentsState.Content).songId)
-    }
-
-    @Test fun presentationModelContainsReadOnlyMetadataAndNoWriteActions() {
-        val resource = CommentResourceRef("child")
-        val model = PlayerCommentsSurfaceModel.from(
-            PlayerCommentsState.Content(remoteSong("mix").id, CommentSortMode.Latest, page(resource, listOf(comment(resource, "id")), total = 7)),
-        )
-        assertEquals(7, model.totalCount)
-        assertEquals("avatar", model.comments.single().author.avatarUrl)
-        assertEquals("2026-09-20 12:00:00", model.comments.single().providerTimestamp)
-        assertFalse(model.hasWriteControls)
-    }
-
-    @Test fun presentationProjectionRepresentsLoadingEmptyErrorAndAppendFailureWithoutWriteControls() {
-        val song = remoteSong("mix").id
-        val resource = CommentResourceRef("child")
-        val content = page(resource, listOf(comment(resource, "id")))
-        val states = listOf(
-            PlayerCommentsState.Loading(song, CommentSortMode.Hot),
-            PlayerCommentsState.Empty(song, CommentSortMode.Hot),
-            PlayerCommentsState.Error(song, CommentSortMode.Hot, RemoteDataError.Network),
-            PlayerCommentsState.Appending(song, CommentSortMode.Hot, content),
-            PlayerCommentsState.AppendError(song, CommentSortMode.Hot, content, RemoteDataError.Network),
-        )
-
-        assertTrue(states.all { !PlayerCommentsSurfaceModel.from(it).hasWriteControls })
-        assertEquals(listOf("id"), PlayerCommentsSurfaceModel.from(states[3]).comments.map { it.key.providerCommentId })
-        assertEquals(listOf("id"), PlayerCommentsSurfaceModel.from(states[4]).comments.map { it.key.providerCommentId })
-    }
-
-    private fun remoteSong(nativeId: String) = Song(remoteId(nativeId), null, "t", "a", null, null, null, AudioQuality.Standard, PlaybackAccess.Free)
-    private fun remoteId(nativeId: String) = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, nativeId).canonicalId()
-    private fun comment(resource: CommentResourceRef, id: String) = PlayerComment(CommentKey(resource, id), CommentAuthor("u", "name", "avatar"), "body", "2026-09-20 12:00:00", 2, 3)
-    private fun page(resource: CommentResourceRef, comments: List<PlayerComment>, total: Int = comments.size, cacheSeconds: Int? = 300) = CommentsPage(resource, comments, total, cacheSeconds, endReached = comments.isEmpty())
-
-    private class FakeSource(private val pages: Map<Int, CommentsPage>) : KugouSongCommentsRepository.Source {
-        var calls = 0
-        var profileCalls = 0
-        val sorts = mutableListOf<CommentSortMode>()
-        override suspend fun load(mixSongId: String, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
-            calls++; sorts += sortMode
-            return RemoteDataResult.Success(checkNotNull(pages[page]))
+    @Test
+    fun ownerRejectsLateOldOccurrenceAndKeepsFloorThreadCurrent() = runTest {
+        val repository = object : CommentsRepository {
+            override suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int): RemoteDataResult<CommentsPage> {
+                val resource = CommentResourceRef("child-${target.occurrenceId.value}", target.backend)
+                return RemoteDataResult.Success(
+                    CommentsPage(resource, listOf(comment(resource, "row-${target.occurrenceId.value}", replies = 2)), 1, 300, true),
+                )
+            }
+            override suspend fun loadReplies(target: CommentsTarget, resource: CommentResourceRef, parentCommentId: String, page: Int, pageSize: Int): RemoteDataResult<RepliesPage> =
+                RemoteDataResult.Success(RepliesPage(resource, parentCommentId, listOf(reply(resource, "reply")), 1, 300, true))
         }
+        val owner = PlayerCommentsStateOwner(repository, this)
+        val first = requireNotNull(resolveCommentsTarget(canonicalEntry("501", KugouBackend.STANDARD, "occ-1")))
+        val second = requireNotNull(resolveCommentsTarget(canonicalEntry("501", KugouBackend.STANDARD, "occ-2")))
+
+        owner.acceptCurrentTarget(first)
+        owner.acceptCurrentTarget(second)
+        runCurrent()
+
+        val content = owner.state as PlayerCommentsState.Content
+        assertEquals(second, content.target)
+        owner.openReplies(content.page.comments.single())
+        runCurrent()
+        val replies = owner.repliesState as PlayerRepliesState.Content
+        assertEquals(second.key(), replies.thread.target)
+        assertEquals(content.page.comments.single().key.providerCommentId, replies.thread.parentCommentId)
     }
 
-    private fun <T> RemoteDataResult<T>.valueOrThrow(): T = (this as RemoteDataResult.Success).value
+    @Test
+    fun providerFailureIsNotProjectedAsEmpty() = runTest {
+        val repository = object : CommentsRepository {
+            override suspend fun load(target: CommentsTarget, sortMode: CommentSortMode, page: Int, pageSize: Int) =
+                RemoteDataResult.Failure(RemoteDataError.ProviderFailure(10002, "provider"))
+            override suspend fun loadReplies(target: CommentsTarget, resource: CommentResourceRef, parentCommentId: String, page: Int, pageSize: Int) =
+                RemoteDataResult.Failure(RemoteDataError.Network)
+        }
+        val owner = PlayerCommentsStateOwner(repository, this)
+        owner.acceptCurrentTarget(requireNotNull(resolveCommentsTarget(canonicalEntry("601", KugouBackend.STANDARD, "occ"))))
+        runCurrent()
+        assertTrue(owner.state is PlayerCommentsState.Error)
+    }
+
+    private fun canonicalEntry(id: String, backend: KugouBackend, occurrence: String): PlaybackQueueEntry {
+        val song = remoteSong(id)
+        return PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId(occurrence),
+            song = song,
+            source = PlaybackQueueSource.RemoteCatalog,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+            remoteBinding = KugouRemoteBinding(
+                KugouBackendProvenance.Known(backend),
+                KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, id),
+            ),
+        )
+    }
+
+    private fun providerNativeEntry(id: String, backend: KugouBackend, occurrence: String): PlaybackQueueEntry =
+        PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId(occurrence),
+            song = null,
+            source = PlaybackQueueSource.ProviderNativeRemote,
+            sourceContext = PlaybackSourceContext.KugouProviderNativeResolution(
+                providerAlbumAudioId = id,
+                providerHash = "0123456789abcdef0123456789abcdef",
+                rankIdentityKey = "rank-$id",
+            ),
+            remoteBinding = KugouRemoteBinding(
+                KugouBackendProvenance.Known(backend),
+                KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, id),
+            ),
+            presentation = PlaybackPresentation("title-$id", "artist"),
+        )
+
+    private fun remoteSong(id: String) = Song(
+        id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, id).canonicalId(),
+        hash = "0123456789abcdef0123456789abcdef",
+        title = "title-$id",
+        artist = "artist",
+        album = null,
+        artworkUrl = null,
+        durationMs = 180000L,
+        quality = AudioQuality.Standard,
+        playbackAccess = PlaybackAccess.Free,
+    )
+
+    private fun comment(resource: CommentResourceRef, id: String, replies: Int = 0) =
+        PlayerComment(CommentKey(resource, id), CommentAuthor("u", "name", null), "body", "now", 1, replies)
+
+    private fun reply(resource: CommentResourceRef, id: String) =
+        CommentReply(CommentKey(resource, id), CommentAuthor("u2", "reply", null), "reply body", "now", 2, "u", "name", "parent")
+
+    private fun <T> RemoteDataResult<T>.success(): T = (this as RemoteDataResult.Success<T>).value
 }

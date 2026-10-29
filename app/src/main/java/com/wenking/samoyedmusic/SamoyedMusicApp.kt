@@ -248,6 +248,8 @@ internal fun enqueueSongActionNext(
     )
 }
 
+private enum class PlayerSidePane { None, Queue, Comments }
+
 internal class QueueModalBackHandler(
     onDismissQueue: () -> Unit,
 ) : NavigationEventHandler<NavigationEventInfo.None>(
@@ -648,13 +650,13 @@ fun SamoyedMusicApp(
         playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)
     }
     val lyricsState = playerLyrics.state
-    var isQueueOpen by rememberSaveable { mutableStateOf(false) }
+    var playerSidePane by rememberSaveable { mutableStateOf(PlayerSidePane.None) }
     QueueModalBackAuthority(
-        enabled = isQueueOpen,
-        onDismissQueue = { isQueueOpen = false },
+        enabled = playerSidePane != PlayerSidePane.None,
+        onDismissQueue = { playerSidePane = PlayerSidePane.None },
     )
     val openQueue: () -> Unit = {
-        isQueueOpen = true
+        playerSidePane = PlayerSidePane.Queue
         onQueueRequested()
     }
     val favoriteState = rememberFakeFavoriteUiState(
@@ -1205,6 +1207,11 @@ fun SamoyedMusicApp(
                     onPlayerRepeat = playerController::cyclePlaybackMode,
                     onPlayerSeek = playerController::seekTo,
                     onPlayerQueue = openQueue,
+                    commentsOpen = playerSidePane == PlayerSidePane.Comments,
+                    onOpenComments = { playerSidePane = PlayerSidePane.Comments },
+                    onDismissComments = {
+                        if (playerSidePane == PlayerSidePane.Comments) playerSidePane = PlayerSidePane.None
+                    },
                     onPlayerMore = { anchor, onRemoveImportedExternal, removalInProgress ->
                         activePlayerMoreRequest = resolvePlayerMoreRequest(
                             playerState = playerController.state,
@@ -1254,9 +1261,9 @@ fun SamoyedMusicApp(
             }
 
             PlaybackQueueOverlay(
-                isOpen = isQueueOpen,
+                isOpen = playerSidePane == PlayerSidePane.Queue,
                 state = playerState,
-                onDismiss = { isQueueOpen = false },
+                onDismiss = { playerSidePane = PlayerSidePane.None },
                 onPlayIndex = { index ->
                     playbackSelectionGate.accept()
                     playerController.playQueueIndex(index)

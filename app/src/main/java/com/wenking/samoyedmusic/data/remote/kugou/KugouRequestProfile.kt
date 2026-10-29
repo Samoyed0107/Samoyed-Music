@@ -14,6 +14,7 @@ internal enum class KugouEndpointFamily {
     ACCOUNT_MEMBERSHIP,
     ACCOUNT_WRITE,
     RECOGNITION,
+    COMMENTS,
 }
 
 internal data class KugouRequestProfileId(
@@ -101,6 +102,24 @@ internal object KugouRequestProfiles {
         contractRevision = "accepted-lite-search-3116-11520-r1",
         appId = "3116",
         clientVersion = "11520",
+        signingProfile = KugouSigningProfile.LITE_ANDROID,
+    )
+
+    val STANDARD_COMMENTS_1005_20489 = profile(
+        backend = KugouBackend.STANDARD,
+        endpointFamily = KugouEndpointFamily.COMMENTS,
+        contractRevision = "standard-comments-1005-20489-r1",
+        appId = "1005",
+        clientVersion = "20489",
+        signingProfile = KugouSigningProfile.STANDARD_ANDROID,
+    )
+
+    val LITE_COMMENTS_3116_11590 = profile(
+        backend = KugouBackend.LITE,
+        endpointFamily = KugouEndpointFamily.COMMENTS,
+        contractRevision = "lite-comments-3116-11590-r1",
+        appId = "3116",
+        clientVersion = "11590",
         signingProfile = KugouSigningProfile.LITE_ANDROID,
     )
 
