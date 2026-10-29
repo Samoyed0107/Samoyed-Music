@@ -172,6 +172,27 @@ class SearchPaginationStateOwnerR1Test {
         assertFalse(second.endReached().hasMore)
     }
 
+    @Test
+    fun paginationEndReasonDistinguishesAdvertisedExhaustionProviderBoundaryAndClientCap() {
+        val all = SearchPaginationState.firstPage(30, 60, 30)
+            .appendSucceeded(60, 60, 2, pageHadRows = true)
+        assertEquals(SearchPaginationEndReason.AllAdvertisedLoaded, all.terminalReason())
+
+        val deduped = SearchPaginationState.firstPage(30, 60, 30)
+            .appendSucceeded(59, 60, 2, pageHadRows = true)
+            .endReached()
+        assertEquals(SearchPaginationEndReason.NoMoreAvailable, deduped.terminalReason())
+
+        val capped = SearchPaginationState.firstPage(30, 2000, 30)
+            .appendSucceeded(1500, 2000, 50, pageHadRows = true)
+        assertEquals(SearchPaginationEndReason.ClientPageLimit, capped.terminalReason())
+
+        val failed = SearchPaginationState.firstPage(30, 60, 30)
+            .appendFailed(RemoteDataError.Network)
+        assertNotNull(failed.appendError)
+        assertTrue(failed.hasMore)
+    }
+
     private fun owner(
         repository: SearchRepository,
         scope: kotlinx.coroutines.CoroutineScope,

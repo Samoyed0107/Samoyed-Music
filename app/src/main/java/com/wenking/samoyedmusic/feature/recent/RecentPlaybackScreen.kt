@@ -374,7 +374,8 @@ private fun LazyListScope.recentSongRows(
 ) {
     val queue = entries.mapNotNull { productionByKey[it.historyEntryId] }
     itemsIndexed(entries, key = { _, entry -> entry.historyEntryId }) { index, entry ->
-                    val current = playerState.currentSong?.id == entry.song.id
+                    val production = productionByKey[entry.historyEntryId]
+                    val current = selectsCurrentRecentPlayback(playerState.currentOccurrence, production)
                     val result = searchResults.items.first { it.item.id == entry.historyEntryId }
                     LibrarySongRow(
                         rowNumber = index + 1,

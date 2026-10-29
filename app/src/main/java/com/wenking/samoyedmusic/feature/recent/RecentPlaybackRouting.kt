@@ -38,3 +38,21 @@ internal fun ProductionRecentSongEntry.toPlaybackQueueEntryOrNull(
         recentContext = recentContext,
     )
 }
+
+/** Qualified equality for the Recent row play/pause shortcut. */
+internal fun selectsCurrentRecentPlayback(
+    currentOccurrence: PlaybackQueueEntry?,
+    selected: ProductionRecentSongEntry?,
+): Boolean {
+    if (currentOccurrence == null || selected == null) return false
+    selected.localAssetKey?.let { selectedAsset ->
+        return currentOccurrence.source == PlaybackQueueSource.LocalLibrary &&
+            currentOccurrence.sourceContext is PlaybackSourceContext.LocalMediaLocation &&
+            currentOccurrence.recentContext?.localMediaStoreAssetKey == selectedAsset
+    }
+    val selectedBinding = selected.remoteBinding ?: return false
+    return currentOccurrence.source == PlaybackQueueSource.RemoteCatalog &&
+        currentOccurrence.sourceContext == PlaybackSourceContext.RemoteResolution &&
+        currentOccurrence.song?.id == selected.song.id &&
+        currentOccurrence.remoteBinding == selectedBinding
+}

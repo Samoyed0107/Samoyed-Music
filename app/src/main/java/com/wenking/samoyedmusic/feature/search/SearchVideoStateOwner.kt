@@ -250,7 +250,7 @@ internal class SearchVideoStateOwner(
                                     next.videos.isNotEmpty(),
                                 ),
                             )
-                            liteVideo1Integration.observeSearch2Candidates(
+                            liteVideo1Integration.updateAvailableCandidatesWithoutRetiringActiveSession(
                                 observedBackend = portResult.binding.actualBackend,
                                 epochContext = liteVideoEpochContext,
                                 candidates = merged.videos.mapNotNull { it.liteVideo1RouteCandidateOrNull() },

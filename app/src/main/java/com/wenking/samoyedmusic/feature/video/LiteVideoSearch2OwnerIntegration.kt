@@ -141,6 +141,31 @@ internal class LiteVideoSearch2OwnerIntegration(
         return state
     }
 
+    /**
+     * Pagination append expands Search2 candidates without changing foreground authority.
+     * Active owner/session stays authoritative; an idle awaiting list may accept new rows.
+     */
+    fun updateAvailableCandidatesWithoutRetiringActiveSession(
+        observedBackend: KugouBackend,
+        epochContext: LiteVideoSearch2EpochContext,
+        candidates: List<LiteVideoSearch2RouteCandidate>,
+    ): LiteVideoSearch2IntegrationState {
+        check(!disposed) { "Lite Search2 VIDEO-1 integration was disposed" }
+        if (!matchesAuthority(observedBackend, epochContext)) return state
+        val accepted = candidates.filter { candidate ->
+            candidate.selectedBackend == KugouBackend.LITE &&
+                candidate.searchProfileId ==
+                    com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
+                        .ACCEPTED_LITE_SEARCH_VIDEOS_3116_11440.id
+        }
+        if (observedBackend != KugouBackend.LITE || accepted.isEmpty()) return state
+        if (currentBinding != null) return state
+        val awaiting = state as? LiteVideoSearch2IntegrationState.AwaitingRenditionRole ?: return state
+        val next = LiteVideoSearch2IntegrationState.AwaitingRenditionRole(accepted, epochContext)
+        if (awaiting != next) state = next
+        return state
+    }
+
     /** Occurrences are minted only after an explicit candidate + rendition choice exists. */
     fun openCandidate(
         candidate: LiteVideoSearch2RouteCandidate,

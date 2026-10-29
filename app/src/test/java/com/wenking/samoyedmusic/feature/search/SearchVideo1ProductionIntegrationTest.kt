@@ -9,6 +9,10 @@ import com.wenking.samoyedmusic.feature.video.LiteVideoSearch2IntegrationState
 import com.wenking.samoyedmusic.feature.video.LiteVideoSearch2OwnerIntegration
 import com.wenking.samoyedmusic.feature.video.VideoRelationRepository
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -23,6 +27,20 @@ class SearchVideo1ProductionIntegrationTest {
         val sent = mutableListOf<LiteVideoMvRequest>()
         override fun dispatch(request: LiteVideoMvRequest, complete: (LiteVideoMvReply) -> Unit) {
             sent += request
+        }
+    }
+
+    private class CompletingTransport : LiteVideoMvTransport {
+        data class Sent(
+            val request: LiteVideoMvRequest,
+            val callback: (LiteVideoMvReply) -> Unit,
+        ) {
+            fun deliver(body: String) = callback(LiteVideoMvReply(request.exchangeId, body))
+        }
+
+        val sent = mutableListOf<Sent>()
+        override fun dispatch(request: LiteVideoMvRequest, complete: (LiteVideoMvReply) -> Unit) {
+            sent += Sent(request, complete)
         }
     }
 
@@ -303,6 +321,98 @@ class SearchVideo1ProductionIntegrationTest {
         assertEquals(LiteVideoSearch2IntegrationState.Idle, integration.snapshot())
         owner.ensureSubmittedOperation(savedLite)
         assertEquals(2, calls)
+    }
+
+    @Test
+    fun lateAppendPreservesForegroundSourceResolutionAndNewPageSelection() = runBlocking {
+        LiteVideoForegroundNavigationHandoffRegistry.clear()
+        val page2 = CompletableDeferred<Unit>()
+        val requestedPages = mutableListOf<Int>()
+        val authority = LiteVideoRealPlaybackAuthority(
+            deviceContext = LiteVideoDeviceContext(
+                backend = LiteVideoBackend.LITE,
+                kind = LiteVideoContextKind.REGISTERED_LITE_529,
+                endpointProfile = LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND,
+                mid = "12345678901234567890123456789012",
+                dfid = "R6_REGISTERED_DFID_000000000001",
+            ),
+            namespace = "r2-lite",
+            namespaceEpoch = 12L,
+            credentialSubject = "registered-lite",
+            credentialEpoch = 34L,
+        )
+        val authorityProvider = LiteVideoRealPlaybackAuthorityProvider { authority }
+        val transport = CompletingTransport()
+        val integration = LiteVideoSearch2OwnerIntegration(
+            transport = transport,
+            dispatchAdmission = LiteVideoSearch2DispatchAdmission.currentReal(authorityProvider),
+            realAuthorityProvider = authorityProvider,
+        )
+        val repo = KugouLiteVideoSearchRemoteDataSource(
+            requestFactory = KugouLiteVideoSearchRequestFactory(),
+            executeRequest = { request ->
+                val page = requireNotNull(request.url.queryParameter("page")).toInt()
+                requestedPages += page
+                if (page == 2) page2.await()
+                val id = if (page == 1) 117613 else 117614
+                val from = (page - 1) * 30
+                RemoteDataResult.Success(
+                    KugouHttpResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"page":$page,"pagesize":30,"from":$from,"size":30,"total":61,"lists":[{"MvID":"$id","MvName":"Video $page","MvHash":"3B1F32C55F9774501794213C09168A18"}]}}""",
+                    ),
+                )
+            },
+        )
+        val owner = SearchVideoStateOwner(
+            repository = repo,
+            videoRelationRepository = VideoRelationRepository { error("Lite must not request Standard relation enrichment") },
+            requestScope = this,
+            liteVideo1Integration = integration,
+            liteVideoRealAuthorityProvider = authorityProvider,
+        )
+        val operation = SearchSubmittedOperation("Q", KugouBackend.LITE, 9L)
+        owner.updateLiteVideo1Authority(KugouBackendPreferenceState(KugouBackend.LITE, 9L))
+        owner.ensureSubmittedOperation(operation)
+        yield()
+        val first = (owner.state as SearchVideoRemoteState.Content).results.videos.single()
+
+        owner.loadMoreSubmittedOperation(operation)
+        yield()
+        assertEquals(listOf(1, 2), requestedPages)
+        assertTrue((owner.state as SearchVideoRemoteState.Content).pagination.loadingMore)
+
+        assertTrue(owner.prepareLiteVideo1ForegroundNavigation(first))
+        val handoff = requireNotNull(LiteVideoForegroundNavigationHandoffRegistry.consume(first.video.remoteRef))
+        val foreground = requireNotNull(handoff.sourceRepository {})
+        val resolution = async { foreground.resolve(handoff.provisionalRendition) }
+        yield()
+
+        page2.complete(Unit)
+        yield()
+        assertTrue(integration.snapshot() is LiteVideoSearch2IntegrationState.OwnerActive)
+        assertNotNull(handoff.sourceRepository {})
+        assertEquals(1, transport.sent.size)
+
+        transport.sent[0].deliver(fixture("kugou/lite-mv/detail_real_sanitized.json"))
+        assertEquals(LiteVideoMvPhase.PRIVILEGE, transport.sent[1].request.phase)
+        transport.sent[1].deliver(fixture("kugou/lite-mv/privilege_real_sanitized.json"))
+        assertEquals(LiteVideoMvPhase.SOURCE, transport.sent[2].request.phase)
+        transport.sent[2].deliver(fixture("kugou/lite-mv/source_real_sanitized.json"))
+
+        val resolved = withTimeout(2_000L) { resolution.await() }
+        assertTrue(resolved is com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult.Success)
+        assertNull(foreground.terminal)
+
+        val second = (owner.state as SearchVideoRemoteState.Content).results.videos
+            .single { it.video.remoteRef.nativeId == "117614" }
+        assertTrue(owner.prepareLiteVideo1ForegroundNavigation(second))
+        assertNotNull(LiteVideoForegroundNavigationHandoffRegistry.consume(second.video.remoteRef))
+        assertTrue(integration.snapshot() is LiteVideoSearch2IntegrationState.OwnerActive)
+
+        owner.updateLiteVideo1Authority(KugouBackendPreferenceState(KugouBackend.STANDARD, 9L))
+        assertEquals(LiteVideoSearch2IntegrationState.Idle, integration.snapshot())
+        LiteVideoForegroundNavigationHandoffRegistry.clear()
     }
 
     private fun productionOwner(

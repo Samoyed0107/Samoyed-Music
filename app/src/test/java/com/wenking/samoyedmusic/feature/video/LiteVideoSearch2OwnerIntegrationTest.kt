@@ -26,6 +26,7 @@ import com.wenking.samoyedmusic.feature.search.SearchVideo1ActionMode
 import com.wenking.samoyedmusic.feature.search.SearchVideoResult
 import com.wenking.samoyedmusic.feature.search.SearchVideoResults
 import com.wenking.samoyedmusic.feature.search.liteVideo1OwnerBindingOrNull
+import com.wenking.samoyedmusic.feature.search.liteVideo1RouteCandidateOrNull
 import com.wenking.samoyedmusic.feature.search.qualifySearchVideoResults
 import com.wenking.samoyedmusic.feature.search.searchVideo1ActionMode
 import org.junit.Assert.assertEquals
@@ -250,6 +251,55 @@ class LiteVideoSearch2OwnerIntegrationTest {
         )
         assertTrue(runtime.open(fresh) is LiteVideoSearch2IntegrationState.OwnerActive)
         assertEquals(1, transport.sent.size)
+    }
+
+    @Test
+    fun paginationRefreshPreservesActiveOwnerAndAllowsNewCandidateSelection() {
+        val epoch = LiteVideoSearch2EpochContext.anonymous(0L)
+        val activeTransport = FakeTransport()
+        val active = admittedRuntime(activeTransport)
+        val a = routed(KugouBackend.LITE, "117613")
+        val b = routed(KugouBackend.LITE, "117614")
+        val c = routed(KugouBackend.LITE, "117615")
+        val opened = active.open(binding(a, 1L, 1L))
+        assertTrue(opened is LiteVideoSearch2IntegrationState.OwnerActive)
+
+        active.updateAvailableCandidatesWithoutRetiringActiveSession(
+            KugouBackend.LITE, epoch, listOfNotNull(
+                a.liteVideo1RouteCandidateOrNull(),
+                b.liteVideo1RouteCandidateOrNull(),
+            ),
+        )
+        active.updateAvailableCandidatesWithoutRetiringActiveSession(
+            KugouBackend.LITE, epoch, listOfNotNull(
+                a.liteVideo1RouteCandidateOrNull(),
+                b.liteVideo1RouteCandidateOrNull(),
+                c.liteVideo1RouteCandidateOrNull(),
+            ),
+        )
+        assertTrue(active.snapshot() is LiteVideoSearch2IntegrationState.OwnerActive)
+        assertTrue(active.ownerSnapshot() is LiteVideoMvOwnerState.Pending)
+        assertEquals(1, activeTransport.sent.size)
+
+        val idleTransport = FakeTransport()
+        val idle = admittedRuntime(idleTransport)
+        idle.onBackendChanged(KugouBackend.LITE)
+        idle.onEpochChanged(epoch)
+        idle.observeSearch2Candidates(
+            KugouBackend.LITE, epoch, listOfNotNull(a.liteVideo1RouteCandidateOrNull()),
+        )
+        val refreshed = idle.updateAvailableCandidatesWithoutRetiringActiveSession(
+            KugouBackend.LITE, epoch, listOfNotNull(
+                a.liteVideo1RouteCandidateOrNull(),
+                b.liteVideo1RouteCandidateOrNull(),
+            ),
+        ) as LiteVideoSearch2IntegrationState.AwaitingRenditionRole
+        assertEquals(2, refreshed.candidates.size)
+        assertTrue(
+            idle.openCandidate(requireNotNull(b.liteVideo1RouteCandidateOrNull()), LiteVideoRenditionRole.Mp4Sd)
+                is LiteVideoSearch2IntegrationState.OwnerActive,
+        )
+        assertEquals(1, idleTransport.sent.size)
     }
 
     @Test

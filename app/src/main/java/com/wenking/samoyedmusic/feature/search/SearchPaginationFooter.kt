@@ -47,7 +47,11 @@ internal fun SearchPaginationFooter(
             }
 
             else -> Text(
-                text = "已全部加载",
+                text = when (pagination.terminalReason()) {
+                    SearchPaginationEndReason.AllAdvertisedLoaded -> "已全部加载"
+                    SearchPaginationEndReason.NoMoreAvailable -> "暂无更多可获取结果"
+                    SearchPaginationEndReason.ClientPageLimit -> "已达加载上限"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = KcpTheme.colors.textSecondary,
             )
