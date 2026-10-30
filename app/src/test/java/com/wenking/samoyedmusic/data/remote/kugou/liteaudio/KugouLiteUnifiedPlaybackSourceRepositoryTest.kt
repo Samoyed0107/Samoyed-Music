@@ -544,6 +544,30 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         )
     }
 
+    @Test fun unentitledPreferenceFallsBackToRealFreeStandardWhenAvailable() = runBlocking {
+        val invoked = mutableListOf<String>()
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository { request ->
+                invoked += "free:" + request.requestedQuality
+                RemotePlaybackSourceResult.Success(
+                    RemotePlayableSource("https://fsandroid.kugou.com/free.mp3", AudioQuality.Standard),
+                )
+            },
+            vip = {
+                invoked += "vip:" + it.playback.requestedQuality
+                LiteVipSourceResult.Failure(LiteVipSourceFailure.InsufficientEntitlement)
+            },
+        )
+
+        val result = repository.resolve(request(AudioQuality.HiRes))
+
+        assertEquals(listOf("vip:HiRes", "free:Standard"), invoked)
+        assertEquals(
+            AudioQuality.Standard,
+            (result as RemotePlaybackSourceResult.Success).source.resolvedQuality,
+        )
+    }
+
     @Test fun malformedEntitlementAndStaleSessionNeverTriggerFallback() = runBlocking {
         for (failure in listOf(LiteVipSourceFailure.InvalidProviderResponse, LiteVipSourceFailure.StaleSession)) {
             var freeCalls = 0

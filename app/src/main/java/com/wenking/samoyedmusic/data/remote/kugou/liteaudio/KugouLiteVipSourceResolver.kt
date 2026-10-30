@@ -459,13 +459,12 @@ internal class KugouLiteVipSourceResolver(
                         mixSongId = mixSongId,
                         expectedStandardHash = baseHash,
                         knownAlbumId = playback.albumId,
-                        expectedQualityHashes = if (purchasedCandidateMode) {
-                            mapOf(primarySelection.rendition.quality to primarySelection.rendition.hash)
-                        } else {
-                            emptyMap()
-                        },
-                        strictQualityHashes = purchasedCandidateMode,
-                        requiredQuality = primarySelection.rendition.quality.takeIf { purchasedCandidateMode },
+                        // Purchased authority is candidate-local. Hydration here proves the
+                        // whole-song anchors only; malformed/mismatched high-tier observations
+                        // are retained on KugouAudioIdentity and rejected in the candidate loop.
+                        expectedQualityHashes = emptyMap(),
+                        strictQualityHashes = false,
+                        requiredQuality = null,
                     )
                     val parsedIdentity = identityParser.parseDetailed(hydrationResponse.body, lookup)
                     coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->

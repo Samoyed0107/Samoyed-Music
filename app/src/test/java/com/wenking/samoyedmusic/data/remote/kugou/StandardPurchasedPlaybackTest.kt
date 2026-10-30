@@ -33,6 +33,7 @@ import com.wenking.samoyedmusic.feature.account.purchased.PurchasedReadFailure
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedTrackIdentity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -93,6 +94,131 @@ class StandardPurchasedPlaybackTest {
         assertEquals(AudioQuality.HighQuality, lookupQuality)
         assertEquals(HQ_HASH, lookupHash)
         assertEquals(2, h.authenticatedQualities.size)
+    }
+
+    @Test
+    fun purchasedRetryRejectsRenditionDriftBeforeSecondSourceDispatch() = runBlocking {
+        var sourceCall = 0
+        val h = harness(
+            privilegeForCall = { call ->
+                if (call == 1) privilege(PlaybackAccess.VipRequired)
+                else privilege(PlaybackAccess.VipRequired, hqHash = OTHER_HASH)
+            },
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                PurchasedPlaybackEvidenceResult.Current(evidence())
+            },
+            authenticated = { _, hash, _ ->
+                sourceCall++
+                if (sourceCall == 1) restrictedSource() else fullSource(hash)
+            },
+        )
+
+        val result = h.repository.resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertTrue(result.failure is RemotePlaybackSourceFailure.InvalidSource)
+        assertEquals(listOf(HQ_HASH), h.authenticatedHashes)
+    }
+
+    @Test
+    fun purchasedRetryRejectsBaseHashDriftBeforeSecondSourceDispatch() = runBlocking {
+        var sourceCall = 0
+        val h = harness(
+            privilegeForCall = { call ->
+                if (call == 1) privilege(PlaybackAccess.VipRequired)
+                else privilege(PlaybackAccess.VipRequired, standardHash = OTHER_HASH)
+            },
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                PurchasedPlaybackEvidenceResult.Current(evidence())
+            },
+            authenticated = { _, hash, _ ->
+                sourceCall++
+                if (sourceCall == 1) restrictedSource() else fullSource(hash)
+            },
+        )
+
+        val result = h.repository.resolve(request()) as RemotePlaybackSourceResult.Failure
+
+        assertTrue(result.failure is RemotePlaybackSourceFailure.InvalidSource)
+        assertEquals(listOf(HQ_HASH), h.authenticatedHashes)
+    }
+
+    @Test
+    fun purchasedSourceGuardRejectsPostResolutionSessionReplacementAndNeverRevives() = runBlocking {
+        var current = true
+        val h = harness(
+            current = { current },
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                PurchasedPlaybackEvidenceResult.Current(evidence())
+            },
+            authenticated = { _, hash, call ->
+                if (call == 1) restrictedSource() else fullSource(hash)
+            },
+        )
+
+        val source = (h.repository.resolve(request()) as RemotePlaybackSourceResult.Success).source
+        val guard = requireNotNull(source.guard)
+        assertEquals(source.uri, guard.exactUri)
+        assertTrue(guard.isCurrent())
+
+        current = false
+        assertFalse(guard.isCurrent())
+        assertFalse(guard.activateForPlayback())
+        current = true
+        assertFalse(guard.isCurrent())
+    }
+
+    @Test
+    fun purchasedSourceGuardLeaseOnlyBoundsPreActivationAndRetireIsPermanent() = runBlocking {
+        var elapsed = 0L
+        val expiredHarness = harness(
+            elapsedMs = { elapsed },
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                PurchasedPlaybackEvidenceResult.Current(evidence())
+            },
+            authenticated = { _, hash, call ->
+                if (call == 1) restrictedSource() else fullSource(hash)
+            },
+        )
+        val expiredGuard = requireNotNull(
+            (expiredHarness.repository.resolve(request()) as RemotePlaybackSourceResult.Success).source.guard,
+        )
+        elapsed = 10L * 60_000L
+        assertFalse(expiredGuard.activateForPlayback())
+        assertFalse(expiredGuard.isCurrent())
+
+        elapsed = 0L
+        val activeHarness = harness(
+            elapsedMs = { elapsed },
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                PurchasedPlaybackEvidenceResult.Current(evidence())
+            },
+            authenticated = { _, hash, call ->
+                if (call == 1) restrictedSource() else fullSource(hash)
+            },
+        )
+        val activeGuard = requireNotNull(
+            (activeHarness.repository.resolve(request()) as RemotePlaybackSourceResult.Success).source.guard,
+        )
+        assertTrue(activeGuard.activateForPlayback())
+        elapsed = 30L * 60_000L
+        assertTrue(activeGuard.isCurrent())
+        activeGuard.retire()
+        assertFalse(activeGuard.isCurrent())
+        assertFalse(activeGuard.activateForPlayback())
+    }
+
+    @Test
+    fun baselineVipSourceKeepsHistoricalNullGuard() = runBlocking {
+        val h = harness(
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                error("Baseline VIP success must not query Purchased")
+            },
+            authenticated = { _, hash, _ -> fullSource(hash) },
+        )
+
+        val source = (h.repository.resolve(request()) as RemotePlaybackSourceResult.Success).source
+
+        assertEquals(null, source.guard)
     }
 
     @Test
@@ -319,17 +445,24 @@ class StandardPurchasedPlaybackTest {
 
     private fun harness(
         privilege: KugouPrivilegeEvidence = privilege(PlaybackAccess.VipRequired),
+        privilegeForCall: ((Int) -> KugouPrivilegeEvidence)? = null,
         current: () -> Boolean = { true },
         evidenceSource: PurchasedPlaybackEvidenceSource,
         hydratedAlbumAudioId: Long = 222,
+        elapsedMs: () -> Long = { 0L },
         authenticated: suspend (AudioQuality?, String, Int) -> KugouSourceEvidence,
     ): Harness {
         val binding = KugouAuthenticatedResolutionBinding(context(hydratedAlbumAudioId), current)
+        var privilegeCall = 0
         var authenticatedCall = 0
         val authenticatedQualities = mutableListOf<AudioQuality?>()
+        val authenticatedHashes = mutableListOf<String>()
         val anonymousQualities = mutableListOf<AudioQuality?>()
         val repository = KugouRemotePlaybackSourceRepository(
-            privilegeDataSource = KugouPrivilegeDataSource { RemoteDataResult.Success(privilege) },
+            privilegeDataSource = KugouPrivilegeDataSource {
+                privilegeCall++
+                RemoteDataResult.Success(privilegeForCall?.invoke(privilegeCall) ?: privilege)
+            },
             sourceDataSource = KugouSourceDataSource { hash, quality ->
                 anonymousQualities += quality
                 RemoteDataResult.Success(fullSource(hash))
@@ -354,19 +487,22 @@ class StandardPurchasedPlaybackTest {
                 ): KugouAuthenticatedTrackerDataResult<KugouSourceEvidence> {
                     authenticatedCall++
                     authenticatedQualities += requestedQuality
+                    authenticatedHashes += fileHash
                     return KugouAuthenticatedTrackerDataResult.Success(
                         authenticated(requestedQuality, fileHash, authenticatedCall),
                     )
                 }
             },
             purchasedPlaybackEvidenceSource = evidenceSource,
+            elapsedMs = elapsedMs,
         )
-        return Harness(repository, authenticatedQualities, anonymousQualities)
+        return Harness(repository, authenticatedQualities, authenticatedHashes, anonymousQualities)
     }
 
     private data class Harness(
         val repository: KugouRemotePlaybackSourceRepository,
         val authenticatedQualities: List<AudioQuality?>,
+        val authenticatedHashes: List<String>,
         val anonymousQualities: List<AudioQuality?>,
     )
 
@@ -438,19 +574,25 @@ class StandardPurchasedPlaybackTest {
         purchaseScope = PurchasedPurchaseScope.Single,
     )
 
-    private fun privilege(access: PlaybackAccess) = KugouPrivilegeEvidence(
+    private fun privilege(
+        access: PlaybackAccess,
+        standardHash: String = STD_HASH,
+        hqHash: String = HQ_HASH,
+        sqHash: String = SQ_HASH,
+        hiResHash: String = HIRES_HASH,
+    ) = KugouPrivilegeEvidence(
         playbackAccess = access,
         qualityHashes = mapOf(
-            AudioQuality.Standard to STD_HASH,
-            AudioQuality.HighQuality to HQ_HASH,
-            AudioQuality.SuperQuality to SQ_HASH,
-            AudioQuality.HiRes to HIRES_HASH,
+            AudioQuality.Standard to standardHash,
+            AudioQuality.HighQuality to hqHash,
+            AudioQuality.SuperQuality to sqHash,
+            AudioQuality.HiRes to hiResHash,
         ),
         qualityPlaybackAccesses = listOf(
-            KugouQualityPlaybackAccessEvidence(AudioQuality.Standard, access, STD_HASH),
-            KugouQualityPlaybackAccessEvidence(AudioQuality.HighQuality, access, HQ_HASH),
-            KugouQualityPlaybackAccessEvidence(AudioQuality.SuperQuality, access, SQ_HASH),
-            KugouQualityPlaybackAccessEvidence(AudioQuality.HiRes, access, HIRES_HASH),
+            KugouQualityPlaybackAccessEvidence(AudioQuality.Standard, access, standardHash),
+            KugouQualityPlaybackAccessEvidence(AudioQuality.HighQuality, access, hqHash),
+            KugouQualityPlaybackAccessEvidence(AudioQuality.SuperQuality, access, sqHash),
+            KugouQualityPlaybackAccessEvidence(AudioQuality.HiRes, access, hiResHash),
         ),
     )
 
