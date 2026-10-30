@@ -571,7 +571,7 @@ internal class KugouLiteDownloadAuthority(
         val capability = DownloadQualityCapability(
             quality = quality,
             providerRenditionHash = renditionHash,
-            access = row.downloadAccess(),
+            access = row.downloadAccess(quality),
         )
         if (!isCurrentContext(context)) {
             return finish(
@@ -1024,10 +1024,17 @@ internal class KugouLiteDownloadAuthority(
         else -> null
     }
 
-    private fun LitePrivilegeRenditionEvidence.downloadAccess(): DownloadAccess = when {
+    private fun LitePrivilegeRenditionEvidence.downloadAccess(quality: AudioQuality): DownloadAccess = when {
         status == null || privilege == null || failProcess == null || payType == null -> DownloadAccess.Unresolved
         status == 1 && privilege == 0 && failProcess == 0 && payType == 0 -> DownloadAccess.Free
         status == 0 && privilege == 10 && failProcess == 4 && payType == 3 -> DownloadAccess.VipRequired
+        // Live Lite Standard (0/8/4/3) is a paid-download candidate, not a
+        // free download. Require both current-account entitlement and the exact
+        // protected source to approve it; this mapping itself grants no rights.
+        // Keep privilege=8 on high tiers and other tuple combinations unresolved.
+        quality == AudioQuality.Standard &&
+            status == 0 && privilege == 8 && failProcess == 4 && payType == 3 ->
+            DownloadAccess.VipRequired
         else -> DownloadAccess.Unresolved
     }
 

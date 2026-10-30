@@ -263,6 +263,45 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
+    fun r7_liteStandardPaidTupleRequiresRealEntitlementAndProtectedSource() = runBlocking {
+        val fixture = Fixture(access = Access.Unknown)
+        val queried = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue("$queried", queried is DownloadCapabilityResult.Success)
+        val tier = (queried as DownloadCapabilityResult.Success).capabilities.single {
+            it.quality == AudioQuality.Standard
+        }
+        assertEquals(DownloadAccess.VipRequired, tier.access)
+        val result = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+        assertTrue("$result", result is LiteDownloadAdmission.Accepted)
+        assertEquals(DownloadAccess.VipRequired, (result as LiteDownloadAdmission.Accepted).access)
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+    }
+
+    @Test
+    fun r7_liteStandardPaidTupleWithoutEntitlementCannotObtainSource() = runBlocking {
+        val fixture = Fixture(access = Access.Unknown, entitlementActive = false)
+        val result = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+        assertEquals(
+            LiteDownloadAdmission.Rejected(
+                DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired),
+            ),
+            result,
+        )
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertFalse(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+    }
+
+    @Test
+    fun r7_liteStandardPaidTupleCannotOverrideProviderSourceDenial() = runBlocking {
+        val fixture = Fixture(access = Access.Unknown, sourceStatusOverride = 3)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+        assertTrue("$admission", admission is LiteDownloadAdmission.Rejected)
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+    }
+
+    @Test
     fun d11_unknownPrivilegeTupleFailsClosedBeforeEntitlementOrSource() = runBlocking {
         val fixture = Fixture(access = Access.Unknown)
         val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
