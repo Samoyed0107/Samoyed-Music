@@ -102,24 +102,56 @@ internal class KugouPurchasedResponseParser {
 
     private fun parseSong(item: JsonObject, authority: PurchasedAuthority): PurchasedSongRecord? {
         val audio = item["audio_info"]?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
-        val albumAudioId = item.firstPositiveLong("album_audio_id", "good_scid", "mixsongid") ?: return null
-        val albumId = audio.firstPositiveLong("album_id") ?: item.firstPositiveLong("album_id")
-        if (audio.hasMalformedHash("hash", "hash_128", "hash_320", "hash_flac", "hash_high") ||
-            item.hasMalformedHash("hash")
-        ) return null
+        val albumAudioId = when (
+            val field = reconcileAuthorityFields(
+                item.strictOptionalPositiveLong("album_audio_id"),
+                item.strictOptionalPositiveLong("good_scid"),
+                item.strictOptionalPositiveLong("mixsongid"),
+            )
+        ) {
+            is StrictAuthorityField.Value -> field.value
+            StrictAuthorityField.Absent,
+            StrictAuthorityField.Invalid,
+            -> return null
+        }
+        val albumId = when (
+            val field = reconcileAuthorityFields(
+                audio.strictOptionalPositiveLong("album_id"),
+                item.strictOptionalPositiveLong("album_id"),
+            )
+        ) {
+            StrictAuthorityField.Absent -> null
+            StrictAuthorityField.Invalid -> return null
+            is StrictAuthorityField.Value -> field.value
+        }
+
+        val audioBaseHash = audio.strictOptionalHash("hash")
+        val itemBaseHash = item.strictOptionalHash("hash")
+        if (reconcileAuthorityFields(audioBaseHash, itemBaseHash) === StrictAuthorityField.Invalid) return null
+
+        val standardHash = audio.strictOptionalHash("hash_128")
+        val highQualityHash = audio.strictOptionalHash("hash_320")
+        val superQualityHash = audio.strictOptionalHash("hash_flac")
+        val hiResHash = audio.strictOptionalHash("hash_high")
+        if (listOf(standardHash, highQualityHash, superQualityHash, hiResHash).any { it === StrictAuthorityField.Invalid }) {
+            return null
+        }
+
         val hashes = linkedMapOf<AudioQuality, String>()
-        audio.validHash("hash_128")?.let { hashes[AudioQuality.Standard] = it }
-        audio.validHash("hash_320")?.let { hashes[AudioQuality.HighQuality] = it }
-        audio.validHash("hash_flac")?.let { hashes[AudioQuality.SuperQuality] = it }
-        audio.validHash("hash_high")?.let { hashes[AudioQuality.HiRes] = it }
-        val baseHash = audio.validHash("hash")
+        (standardHash as? StrictAuthorityField.Value)?.value?.let { hashes[AudioQuality.Standard] = it }
+        (highQualityHash as? StrictAuthorityField.Value)?.value?.let { hashes[AudioQuality.HighQuality] = it }
+        (superQualityHash as? StrictAuthorityField.Value)?.value?.let { hashes[AudioQuality.SuperQuality] = it }
+        (hiResHash as? StrictAuthorityField.Value)?.value?.let { hashes[AudioQuality.HiRes] = it }
+
+        val baseHash = (audioBaseHash as? StrictAuthorityField.Value)?.value
             ?: hashes[AudioQuality.Standard]
             ?: hashes[AudioQuality.HighQuality]
             ?: hashes[AudioQuality.SuperQuality]
             ?: hashes[AudioQuality.HiRes]
-            ?: item.validHash("hash")
+            ?: (itemBaseHash as? StrictAuthorityField.Value)?.value
             ?: return null
         if (hashes.isEmpty()) hashes[AudioQuality.Standard] = baseHash
+
         val identity = runCatching {
             PurchasedTrackIdentity(
                 providerCatalogRef = RemoteCatalogRef(
@@ -332,16 +364,43 @@ private fun KugouSessionNamespace.backendForPurchasedRead(): KugouBackend = when
     else -> error("Unsupported Purchased backend namespace.")
 }
 
-private fun JsonObject.validHash(name: String): String? =
-    firstString(name)?.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }?.lowercase()
+private sealed interface StrictAuthorityField<out T> {
+    data object Absent : StrictAuthorityField<Nothing>
+    data object Invalid : StrictAuthorityField<Nothing>
+    data class Value<T>(val value: T) : StrictAuthorityField<T>
+}
 
-private fun JsonObject.hasMalformedHash(vararg names: String): Boolean =
-    names.any { name ->
-        val element = get(name) ?: return@any false
-        if (element.isJsonNull) return@any false
-        val raw = runCatching { element.asString.trim() }.getOrNull() ?: return@any true
-        raw.isNotEmpty() && !raw.matches(Regex("[0-9a-fA-F]{32}"))
-    }
+private fun <T> reconcileAuthorityFields(vararg fields: StrictAuthorityField<T>): StrictAuthorityField<T> {
+    if (fields.any { it === StrictAuthorityField.Invalid }) return StrictAuthorityField.Invalid
+    val values = fields.mapNotNull { (it as? StrictAuthorityField.Value)?.value }
+    if (values.isEmpty()) return StrictAuthorityField.Absent
+    val first = values.first()
+    return if (values.all { it == first }) StrictAuthorityField.Value(first) else StrictAuthorityField.Invalid
+}
+
+private fun JsonObject.strictOptionalHash(name: String): StrictAuthorityField<String> {
+    val element = get(name) ?: return StrictAuthorityField.Absent
+    if (element.isJsonNull) return StrictAuthorityField.Absent
+    if (!element.isJsonPrimitive || !element.asJsonPrimitive.isString) return StrictAuthorityField.Invalid
+    val raw = element.asString.trim()
+    if (!STRICT_PURCHASED_HASH.matches(raw)) return StrictAuthorityField.Invalid
+    return StrictAuthorityField.Value(raw.lowercase())
+}
+
+private fun JsonObject.strictOptionalPositiveLong(name: String): StrictAuthorityField<Long> {
+    val element = get(name) ?: return StrictAuthorityField.Absent
+    if (element.isJsonNull) return StrictAuthorityField.Absent
+    if (!element.isJsonPrimitive) return StrictAuthorityField.Invalid
+    val primitive = element.asJsonPrimitive
+    if (!primitive.isNumber && !primitive.isString) return StrictAuthorityField.Invalid
+    val raw = primitive.asString.trim()
+    if (!STRICT_POSITIVE_LONG.matches(raw)) return StrictAuthorityField.Invalid
+    val value = raw.toLongOrNull()?.takeIf { it > 0L } ?: return StrictAuthorityField.Invalid
+    return StrictAuthorityField.Value(value)
+}
+
+private val STRICT_PURCHASED_HASH = Regex("[0-9a-fA-F]{32}")
+private val STRICT_POSITIVE_LONG = Regex("[1-9][0-9]*")
 
 private fun JsonObject.firstString(vararg names: String): String? =
     names.firstNotNullOfOrNull { name ->

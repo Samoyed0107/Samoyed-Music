@@ -180,6 +180,161 @@ class PurchasedDomainAndProviderReadTest {
         assertEquals(PurchasedEvidenceState.Unknown, PurchasedEvidenceState.Unknown)
     }
 
+    @Test
+    fun parserRejectsConflictingKnownIdentityAliasesAndMalformedAlias() {
+        val parser = KugouPurchasedResponseParser()
+        val auth = authority(KugouBackend.STANDARD, "101", 1)
+
+        val conflictingAlbumId = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { row, audio ->
+                audio.addProperty("album_id", "44")
+                row.addProperty("album_id", "45")
+            }),
+            auth,
+            1,
+            50,
+        )
+        val conflictingBaseHash = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { row, audio ->
+                audio.addProperty("hash", STD)
+                row.addProperty("hash", ALT)
+            }),
+            auth,
+            1,
+            50,
+        )
+        val conflictingAlbumAudioId = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { row, _ ->
+                row.addProperty("album_audio_id", 22)
+                row.addProperty("good_scid", 23)
+            }),
+            auth,
+            1,
+            50,
+        )
+        val malformedAliasWithValidAlias = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { row, _ ->
+                row.addProperty("album_audio_id", "not-a-number")
+                row.addProperty("good_scid", 22)
+            }),
+            auth,
+            1,
+            50,
+        )
+
+        listOf(conflictingAlbumId, conflictingBaseHash, conflictingAlbumAudioId, malformedAliasWithValidAlias).forEach {
+            assertEquals(PurchasedReadResult.Failure(PurchasedReadFailure.InvalidIdentity), it)
+        }
+
+        val matchingAliases = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { row, audio ->
+                row.addProperty("album_audio_id", "22")
+                row.addProperty("good_scid", 22)
+                row.addProperty("mixsongid", "22")
+                row.addProperty("album_id", "44")
+                audio.addProperty("album_id", 44)
+                audio.addProperty("hash", STD.lowercase())
+                row.addProperty("hash", STD.uppercase())
+            }),
+            auth,
+            1,
+            50,
+        )
+        assertTrue(matchingAliases is PurchasedReadResult.Success)
+    }
+
+    @Test
+    fun parserRejectsPresentMalformedHashesEvenWhenFallbackExists() {
+        val parser = KugouPurchasedResponseParser()
+        val auth = authority(KugouBackend.STANDARD, "101", 1)
+
+        val cases = listOf(
+            mutatedSongPage { _, audio -> audio.addProperty("hash", "") },
+            mutatedSongPage { _, audio -> audio.addProperty("hash", "   ") },
+            mutatedSongPage { row, _ -> row.addProperty("hash", "") },
+            mutatedSongPage { _, audio -> audio.addProperty("hash_320", " ") },
+            mutatedSongPage { _, audio -> audio.add("hash", com.google.gson.JsonObject()) },
+        )
+        cases.forEach { body ->
+            assertEquals(
+                PurchasedReadResult.Failure(PurchasedReadFailure.InvalidIdentity),
+                parser.parseSongsPage(AuthenticatedResponse(200, body), auth, 1, 50),
+            )
+        }
+    }
+
+    @Test
+    fun parserKeepsSafeMissingFallbackHashCaseNormalizationAndDistinctRenditions() {
+        val parser = KugouPurchasedResponseParser()
+        val auth = authority(KugouBackend.STANDARD, "101", 1)
+
+        val missingOptionalBase = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { row, audio ->
+                audio.remove("hash")
+                row.remove("hash")
+            }),
+            auth,
+            1,
+            50,
+        ) as PurchasedReadResult.Success
+        assertEquals(STD.lowercase(), missingOptionalBase.value.items.single().evidence.trackIdentity.baseHash)
+
+        val explicitNullBase = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { _, audio ->
+                audio.add("hash", com.google.gson.JsonNull.INSTANCE)
+            }),
+            auth,
+            1,
+            50,
+        )
+        assertTrue(explicitNullBase is PurchasedReadResult.Success)
+
+        val normalized = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { row, audio ->
+                audio.addProperty("hash", STD.lowercase())
+                row.addProperty("hash", STD.uppercase())
+                audio.addProperty("hash_128", STD.lowercase())
+                audio.addProperty("hash_320", HQ.uppercase())
+                audio.addProperty("hash_flac", SQ.lowercase())
+                audio.addProperty("hash_high", HI.uppercase())
+            }),
+            auth,
+            1,
+            50,
+        ) as PurchasedReadResult.Success
+        val identity = normalized.value.items.single().evidence.trackIdentity
+        assertEquals(STD.lowercase(), identity.baseHash)
+        assertEquals(STD.lowercase(), identity.renditionHashes[AudioQuality.Standard])
+        assertEquals(HQ.lowercase(), identity.renditionHashes[AudioQuality.HighQuality])
+        assertEquals(SQ.lowercase(), identity.renditionHashes[AudioQuality.SuperQuality])
+        assertEquals(HI.lowercase(), identity.renditionHashes[AudioQuality.HiRes])
+    }
+
+    @Test
+    fun invalidIdentityInAnySongRowPreventsPartialSnapshotPublication() = runBlocking {
+        val badPage = JsonParser.parseString(songPage(2, STD, 22, 44)).asJsonObject
+        val goods = badPage["data"].asJsonObject["goods"].asJsonArray
+        val second = JsonParser.parseString(songPage(1, STD, 23, 44))
+            .asJsonObject["data"].asJsonObject["goods"].asJsonArray[0].deepCopy()
+        second.asJsonObject["audio_info"].asJsonObject.addProperty("hash", "")
+        goods.add(second)
+
+        val context = context(KugouBackend.STANDARD, "101", 1) { request ->
+            if (request.endpoint.contains("audio/get_goods")) {
+                AuthenticatedResponse(200, badPage.toString())
+            } else {
+                AuthenticatedResponse(200, albumPage(0))
+            }
+        }
+        val repositoryResult = KugouPurchasedReadRepository(songPageSize = 50, albumPageSize = 15).readCatalog(context)
+        assertEquals(PurchasedReadResult.Failure(PurchasedReadFailure.InvalidIdentity), repositoryResult)
+
+        val owner = PurchasedCatalogStateOwner(currentContext = { context })
+        owner.refresh()
+        assertEquals(PurchasedReadState.InvalidIdentity, owner.state)
+        assertFalse(owner.state is PurchasedReadState.Current)
+    }
+
     private fun authority(backend: KugouBackend, userId: String, generation: Long): PurchasedAuthority =
         PurchasedAuthority.from(context(backend, userId, generation) { AuthenticatedResponse(500, "") })
 
@@ -228,6 +383,16 @@ class PurchasedDomainAndProviderReadTest {
         }]}}
     """.trimIndent()
 
+    private fun mutatedSongPage(
+        mutate: (com.google.gson.JsonObject, com.google.gson.JsonObject) -> Unit,
+    ): String {
+        val root = JsonParser.parseString(songPage(1, STD, 22, 44)).asJsonObject
+        val row = root["data"].asJsonObject["goods"].asJsonArray[0].asJsonObject
+        val audio = row["audio_info"].asJsonObject
+        mutate(row, audio)
+        return root.toString()
+    }
+
     private fun albumPage(total: Int): String = """{"status":1,"data":{"total":$total,"goods":[]}}"""
 
     private fun purchasedAlbumPage(): String = """
@@ -240,6 +405,7 @@ class PurchasedDomainAndProviderReadTest {
         const val STD = "0123456789ABCDEF0123456789ABCDEF"
         const val HQ = "1123456789ABCDEF0123456789ABCDEF"
         const val SQ = "2123456789ABCDEF0123456789ABCDEF"
+        const val ALT = "4123456789ABCDEF0123456789ABCDEF"
         const val HI = "3123456789ABCDEF0123456789ABCDEF"
     }
 }
