@@ -122,7 +122,10 @@ fun resolveMyCapability(
     MyCapability.SyncedPlaylists,
     -> {
         val request = LoginRequest(LoginOrigin.My, capability.accountCapability())
-        if (selectedBackend == KugouBackend.LITE && capability == MyCapability.ListeningRank) {
+        if (
+            selectedBackend == KugouBackend.LITE &&
+            capability in setOf(MyCapability.ListeningRank, MyCapability.PrivateMusicCloud)
+        ) {
             when (authState) {
                 is ProductionAuthState.LoggedIn -> {
                     val expectedNamespace = KugouSessionNamespace.fromBackend(selectedBackend)

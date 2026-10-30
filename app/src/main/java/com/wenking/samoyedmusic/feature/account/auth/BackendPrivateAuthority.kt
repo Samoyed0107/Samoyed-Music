@@ -52,3 +52,18 @@ internal fun accountListeningRankReadAuthorityOrNull(
             it.sessionGeneration.namespace == expectedNamespace
     }
 }
+
+/**
+ * Cloud-read-only authority seam. Broad private authority intentionally remains Standard-only.
+ */
+internal fun accountCloudReadAuthorityOrNull(
+    selectedBackend: KugouBackend,
+    selectedAuthority: AuthenticatedRequestContext?,
+): AuthenticatedRequestContext? {
+    val authority = selectedAuthority ?: return null
+    val expectedNamespace = KugouSessionNamespace.fromBackend(selectedBackend)
+    return authority.takeIf {
+        it.sessionNamespace == expectedNamespace &&
+            it.sessionGeneration.namespace == expectedNamespace
+    }
+}

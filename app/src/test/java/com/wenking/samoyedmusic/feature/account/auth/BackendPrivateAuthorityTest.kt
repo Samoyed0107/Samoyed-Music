@@ -47,6 +47,26 @@ class BackendPrivateAuthorityTest {
         assertFalse(accountPrivateAuthorityAvailable(KugouBackend.LITE))
     }
 
+    @Test
+    fun cloudReadAuthority_admitsOnlyMatchingSelectedNamespace_withoutWideningBroadPrivateAuthority() {
+        val standard = context(KugouSessionNamespace.STANDARD, "same-user")
+        val lite = context(KugouSessionNamespace.LITE, "same-user")
+
+        assertTrue(accountCloudReadAuthorityOrNull(KugouBackend.STANDARD, standard) === standard)
+        assertTrue(accountCloudReadAuthorityOrNull(KugouBackend.LITE, lite) === lite)
+        assertEquals(null, accountCloudReadAuthorityOrNull(KugouBackend.LITE, standard))
+        assertEquals(null, accountCloudReadAuthorityOrNull(KugouBackend.STANDARD, lite))
+        assertEquals(
+            null,
+            accountCloudReadAuthorityOrNull(
+                KugouBackend.LITE,
+                lite.copy(sessionGeneration = standard.sessionGeneration),
+            ),
+        )
+        assertFalse(accountPrivateAuthorityAvailable(KugouBackend.LITE))
+        assertEquals(null, accountPrivateAuthorityOrNull(KugouBackend.LITE, lite))
+    }
+
     private fun context(namespace: KugouSessionNamespace, userId: String) = AuthenticatedRequestContext(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, userId),
         sessionGeneration = SessionGeneration(1, namespace),

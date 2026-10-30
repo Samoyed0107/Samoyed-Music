@@ -188,12 +188,10 @@ class MyCapabilityGateTest {
                 resolveMyCapability(KugouBackend.LITE, state, capability),
             )
         }
-        listOf(MyCapability.PrivateMusicCloud).forEach { capability ->
-            assertSame(
-                MyCapabilityAccess.NotSupported,
-                resolveMyCapability(KugouBackend.LITE, state, capability),
-            )
-        }
+        assertSame(
+            MyCapabilityAccess.Available,
+            resolveMyCapability(KugouBackend.LITE, state, MyCapability.PrivateMusicCloud),
+        )
         assertSame(
             MyCapabilityAccess.Available,
             resolveMyCapability(KugouBackend.LITE, state, MyCapability.RecentPlayback),
@@ -209,7 +207,7 @@ class MyCapabilityGateTest {
     }
 
     @Test
-    fun liteListeningRank_exposesTruthfulLoginAndValidationStates_withoutOpeningCloud() {
+    fun liteListeningRankAndCloud_exposeTruthfulLoginValidationAndNamespaceStates() {
         val request = resolveMyCapability(KugouBackend.LITE, ProductionAuthState.LoggedOut, MyCapability.ListeningRank)
         assertTrue(request is MyCapabilityAccess.LoginRequired)
         assertEquals(
@@ -225,7 +223,7 @@ class MyCapabilityGateTest {
             ),
         )
         assertSame(
-            MyCapabilityAccess.NotSupported,
+            MyCapabilityAccess.Available,
             resolveMyCapability(
                 KugouBackend.LITE,
                 loggedInState(KugouSessionNamespace.LITE, "lite-user"),
@@ -235,6 +233,10 @@ class MyCapabilityGateTest {
         val mismatched = loggedInState(KugouSessionNamespace.STANDARD, "same-user")
         assertTrue(
             resolveMyCapability(KugouBackend.LITE, mismatched, MyCapability.ListeningRank)
+                is MyCapabilityAccess.TemporarilyUnavailable,
+        )
+        assertTrue(
+            resolveMyCapability(KugouBackend.LITE, mismatched, MyCapability.PrivateMusicCloud)
                 is MyCapabilityAccess.TemporarilyUnavailable,
         )
     }

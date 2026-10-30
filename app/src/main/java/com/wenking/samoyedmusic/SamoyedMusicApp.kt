@@ -61,6 +61,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.accountCloudReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountCollectionReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountListeningRankReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountProfileReadAuthorityOrNull
@@ -528,7 +529,7 @@ fun SamoyedMusicApp(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudReadStateOwner.productionFactory {
                 val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
+                accountCloudReadAuthorityOrNull(
                     backend,
                     authRootViewModel.authenticatedRequestContext(backend),
                 )

@@ -10,7 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
-import com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouCloudReadRepository
+import com.wenking.samoyedmusic.feature.cloud.provider.remote.BackendCloudReadRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -27,7 +27,7 @@ sealed interface CloudReadState {
 
 @Stable
 class CloudReadStateOwner(
-    private val repository: CloudReadRepository = KugouCloudReadRepository(),
+    private val repository: CloudReadRepository = BackendCloudReadRepository(),
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
 ) : ViewModel() {

@@ -28,6 +28,7 @@ import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
 import com.wenking.samoyedmusic.feature.account.auth.SecureSessionValidator
 import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
 import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
+import com.wenking.samoyedmusic.feature.cloud.provider.remote.CLOUD_READ_PURPOSE
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -495,6 +496,7 @@ internal class KugouLiteAuthProviderGateway(
     private val transport: KugouAuthTransport = OkHttpKugouAuthTransport(),
     private val gson: Gson = Gson(),
     private val vipWireFactory: KugouLiteVipWireFactory = KugouLiteVipWireFactory(),
+    private val cloudReadPolicy: KugouLiteCloudReadAuthenticatedPolicy = KugouLiteCloudReadAuthenticatedPolicy(),
 ) : AuthProviderGateway, SecureSessionValidator {
     override val isConfiguredByEvidence: Boolean = true
 
@@ -638,6 +640,53 @@ internal class KugouLiteAuthProviderGateway(
                 return AuthenticatedResponse(
                     AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
                     "Authenticated session generation is stale.",
+                )
+            }
+        }
+        if (request.purpose == CLOUD_READ_PURPOSE) {
+            val prepared = runCatching {
+                cloudReadPolicy.prepare(request, credential, device)
+            }.getOrElse {
+                return AuthenticatedResponse(
+                    400,
+                    "Lite Cloud read logical request was rejected by the accepted provider policy.",
+                )
+            }
+            val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {
+                transport.executeAuthenticated(prepared.request, admission)
+            } else if (admission != null) {
+                return AuthenticatedResponse(
+                    AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
+                    "Lite authenticated transport cannot provide generation-bound admission.",
+                )
+            } else {
+                transport.execute(prepared.request)
+            }
+            return when (val result = transportResult) {
+                is AuthGatewayResult.Success -> {
+                    val transformedBody = runCatching {
+                        prepared.responseBodyTransformer(result.value)
+                    }.getOrNull()
+                    val transformedBodyBytes = runCatching {
+                        prepared.responseBodyBytesTransformer(result.value)
+                    }.getOrNull()
+                    AuthenticatedResponse(
+                        statusCode = result.value.statusCode,
+                        body = transformedBody.orEmpty(),
+                        bodyBytes = transformedBodyBytes,
+                        safeProviderHeaders = result.value.headers
+                            .filterKeys { name ->
+                                LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
+                                    safeName.equals(name, ignoreCase = true)
+                                }
+                            }
+                            .filterValues(String::isNotBlank),
+                    )
+                }
+                is AuthGatewayResult.Failure -> AuthenticatedResponse(
+                    599,
+                    result.error.toString(),
+                    failureCategory = result.diagnosticCategory,
                 )
             }
         }

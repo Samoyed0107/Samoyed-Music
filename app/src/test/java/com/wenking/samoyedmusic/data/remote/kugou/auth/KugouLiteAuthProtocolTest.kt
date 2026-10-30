@@ -445,7 +445,7 @@ class KugouLiteAuthProtocolTest {
     }
 
     @Test
-    fun liteAuthenticatedExecutor_admitsProfileAndCollectionReads_butNoOtherPrivateAuthority() = runTest {
+    fun liteAuthenticatedExecutor_admitsProfileAndCollectionReads_butNoUnregisteredPrivateAuthority() = runTest {
         val transport = LiteProtocolQueueTransport(
             AuthGatewayResult.Success(
                 KugouAuthHttpResponse(
@@ -477,13 +477,49 @@ class KugouLiteAuthProtocolTest {
         val unsupported = collectionExecutor.execute(
             com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest(
                 backend = KugouBackend.LITE,
-                purpose = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose("cloud-read"),
+                purpose = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose("cloud-write-unregistered"),
                 endpoint = "/cloud",
                 method = "POST",
             ),
         )
         assertEquals(501, unsupported.statusCode)
         assertEquals(1, collectionTransport.requests.size)
+    }
+
+    @Test
+    fun liteAuthenticatedExecutor_admitsCloudRead_andDecryptsProviderResponse() = runTest {
+        val encryptedResponse = standardCloudAesEncrypt(
+            """{"status":1,"error_code":0,"data":{"list_count":0,"list":[]}}""".toByteArray(),
+            "abcdef",
+        )
+        val transport = LiteProtocolQueueTransport(
+            AuthGatewayResult.Success(
+                KugouAuthHttpResponse(
+                    statusCode = 200,
+                    body = "",
+                    bodyBytes = encryptedResponse,
+                    headers = mapOf("SSA-Code" to "cloud-risk", "Set-Cookie" to "secret-cookie"),
+                ),
+            ),
+        )
+        val gateway = KugouLiteAuthProviderGateway(
+            requestFactory = fixedFactory(),
+            transport = transport,
+            cloudReadPolicy = KugouLiteCloudReadAuthenticatedPolicy(
+                clockSeconds = { 1_700_000_000L },
+                seedProvider = { "abcdef" },
+            ),
+        )
+        val response = gateway.authenticatedExecutor(credential, device)
+            .execute(com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouLiteCloudReadRequestFactory().page(1, 30))
+
+        assertEquals(200, response.statusCode)
+        assertEquals("""{"status":1,"error_code":0,"data":{"list_count":0,"list":[]}}""", response.body)
+        assertEquals(mapOf("SSA-Code" to "cloud-risk"), response.safeProviderHeaders)
+        assertEquals(1, transport.requests.size)
+        assertEquals("/v1/get_list", transport.requests.single().url.encodedPath)
+        assertEquals("3116", transport.requests.single().url.queryParameter("appid"))
+        assertEquals("11590", transport.requests.single().url.queryParameter("clientver"))
     }
 
     @Test
