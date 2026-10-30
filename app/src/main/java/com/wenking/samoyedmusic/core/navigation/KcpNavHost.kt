@@ -1371,23 +1371,18 @@ fun KcpNavHost(
                     sessionState = privateAccountSessionState,
                     state = privateCloudReadState,
                     writeState = privateCloudWriteState,
-                    localTracks = localTracks,
                     playerState = playerState,
                     onLogin = {
                         onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                     },
                     onBack = navController::navigateUp,
                     onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
-                    onRetry = { if (standardPrivateAuthoritySelected) onCloudRefresh() },
+                    onRetry = onCloudRefresh,
                     onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
                     deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
                     currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
                     onUpload = {
                         cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = false)
-                        navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
-                    },
-                    onUploadAll = {
-                        cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = true)
                         navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
                     },
                     onPlayQueue = onCloudPlayQueue,
@@ -1422,7 +1417,7 @@ fun KcpNavHost(
                         onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                     },
                     onBack = navController::navigateUp,
-                    onRetry = { if (standardPrivateAuthoritySelected) onCloudRefresh() },
+                    onRetry = onCloudRefresh,
                     onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
                     deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
                     currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },

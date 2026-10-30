@@ -157,13 +157,11 @@ fun PrivateMusicCloudScreen(
     sessionState: AccountSessionState,
     state: CloudReadState,
     writeState: CloudWriteState,
-    localTracks: List<LocalDownloadTrack>,
     playerState: PlayerUiState,
     onLogin: () -> Unit,
     onBack: () -> Unit,
     onSearch: () -> Unit,
     onUpload: () -> Unit,
-    onUploadAll: () -> Unit,
     onRetry: () -> Unit,
     onDelete: (CloudMembershipId) -> CloudWriteSubmitResult,
     onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
@@ -178,60 +176,149 @@ fun PrivateMusicCloudScreen(
     modifier: Modifier = Modifier,
 ) {
     var pendingDelete by remember { mutableStateOf<CloudDeleteConfirmationRequest?>(null) }
+    val content = state as? CloudReadState.Content
+    val membership = content?.snapshot?.orderedItems.orEmpty()
+    val queue = membership.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
+    val membershipIds = membership.map(CloudProviderItem::membershipId)
+    var selection by remember { mutableStateOf(CollectionSelectionState<CloudMembershipId>()) }
+    LaunchedEffect(content?.snapshot?.sessionGeneration) {
+        selection = selection.exit()
+    }
+    LaunchedEffect(membershipIds) {
+        selection = selection.reconcile(membershipIds)
+    }
+    if (selection.isActive) BackHandler { selection = selection.exit() }
+    val selectedItems = membership.filter { it.membershipId in selection.selectedIds }
+    val selectedSongs = selectedItems.mapNotNull(CloudProviderItem::canonicalSong)
+    val selectedEntries = selectedItems.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
     LaunchedEffect(deleteAuthBinding) {
         pendingDelete = retainCurrentCloudDeleteConfirmation(pendingDelete, deleteAuthBinding)
     }
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
-        val candidates = cloudUploadCandidates(localTracks, emptySet())
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
-            CloudHeader(
-                title = "私人音乐云盘",
-                subtitle = if (sessionState == AccountSessionState.LoggedIn) "容量信息暂不可用" else "账号音乐能力",
-                onBack = onBack,
-                onSearch = if (sessionState == AccountSessionState.LoggedIn) onSearch else null,
-            )
-            Spacer(Modifier.height(KcpSpacing.md))
-            CloudCapacityUnavailableCard()
-            Spacer(Modifier.height(KcpSpacing.sm))
-            CloudBackupRelationshipCard(
-                candidateCount = candidates.size,
-                eligibleCount = candidates.count { it.status.selectable },
-                onUploadAll = onUploadAll,
-            )
-            Spacer(Modifier.height(KcpSpacing.sm))
-            CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
-            if (writeState !is CloudWriteState.Idle) Spacer(Modifier.height(KcpSpacing.sm))
-            when (state) {
-                CloudReadState.LoginRequired -> CloudLoggedOutGate(onLogin, Modifier.weight(1f))
-                CloudReadState.Idle,
-                is CloudReadState.Loading -> CloudLoading(Modifier.weight(1f))
-                is CloudReadState.Content -> CloudReadContent(
-                    state = state,
-                    writeState = writeState,
-                    playerState = playerState,
-                    onUpload = onUpload,
-                    onPlayQueue = onPlayQueue,
-                    onQueueNext = onQueueNext,
-                    onPlayPause = onPlayPause,
-                    onSongActionRequest = onSongActionRequest,
-                    onAddToPlaylist = onAddToPlaylist,
-                    onDeleteRequest = { membershipId, displayName ->
-                        pendingDelete = cloudDeleteConfirmationRequest(
-                            membershipId = membershipId,
-                            displayName = displayName,
-                            currentBinding = currentDeleteAuthBinding(),
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                item("cloud-header") {
+                    CloudHeader(
+                        title = "私人音乐云盘",
+                        subtitle = if (sessionState == AccountSessionState.LoggedIn) "容量信息暂不可用" else "账号音乐能力",
+                        onBack = onBack,
+                        onSearch = if (sessionState == AccountSessionState.LoggedIn) onSearch else null,
+                    )
+                }
+                item("cloud-header-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
+                item("cloud-capacity") { CloudCapacityUnavailableCard() }
+                item("cloud-capacity-gap") { Spacer(Modifier.height(KcpSpacing.sm)) }
+                if (writeState !is CloudWriteState.Idle) {
+                    item("cloud-write-status") {
+                        CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
+                    }
+                    item("cloud-write-status-gap") { Spacer(Modifier.height(KcpSpacing.sm)) }
+                }
+                when (state) {
+                    CloudReadState.LoginRequired -> item("cloud-login-required") {
+                        CloudLoggedOutGate(onLogin, Modifier.fillParentMaxHeight())
+                    }
+                    CloudReadState.Idle,
+                    is CloudReadState.Loading,
+                    -> item("cloud-loading") {
+                        CloudLoading(Modifier.fillParentMaxHeight())
+                    }
+                    is CloudReadState.Empty -> item("cloud-empty") {
+                        CloudEmpty(onUpload, Modifier.fillParentMaxHeight())
+                    }
+                    is CloudReadState.Error -> item("cloud-error") {
+                        CloudError(onRetry, Modifier.fillParentMaxHeight())
+                    }
+                    is CloudReadState.RiskVerificationRequired -> item("cloud-risk") {
+                        CloudCenteredMessage(
+                            "云盘暂不可读取",
+                            "账号需要完成安全验证后才能继续。",
+                            Modifier.fillParentMaxHeight(),
                         )
+                    }
+                    is CloudReadState.ReAuthRequired -> item("cloud-reauth") {
+                        CloudLoggedOutGate(onLogin, Modifier.fillParentMaxHeight())
+                    }
+                    is CloudReadState.Content -> {
+                        stickyHeader("cloud-toolbar") {
+                            Column(Modifier.background(KcpTheme.colors.background)) {
+                                if (selection.isActive) {
+                                    LibrarySelectionHeader(
+                                        selectedCount = selection.selectedCount,
+                                        allSelected = selection.isAllSelected(membershipIds),
+                                        onToggleAll = {
+                                            selection = if (selection.isAllSelected(membershipIds)) {
+                                                selection.deselectAll()
+                                            } else {
+                                                selection.selectAll(membershipIds)
+                                            }
+                                        },
+                                        onDone = { selection = selection.exit() },
+                                    )
+                                } else {
+                                    LibraryListToolbar(
+                                        songCount = state.snapshot.providerTotal.toInt(),
+                                        onPlayAll = { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
+                                        actions = listOf(
+                                            LibraryToolbarAction("上传", LibraryIconGraphic.Download, onClick = onUpload),
+                                            LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = { selection = selection.enter() }),
+                                        ),
+                                        playAllContentDescription = "播放全部云盘歌曲",
+                                        playAllEnabled = queue.isNotEmpty(),
+                                    )
+                                }
+                                CloudSongTableHeader()
+                            }
+                        }
+                        itemsIndexed(
+                            membership,
+                            key = { _, item -> cloudMembershipPresentationKey(item.membershipId) },
+                        ) { index, item ->
+                            val queueIndex = queue.indexOfFirst {
+                                (it.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId ==
+                                    item.membershipId
+                            }
+                            CloudProviderRow(
+                                index = index,
+                                item = item,
+                                queue = queue,
+                                queueIndex = queueIndex,
+                                playerState = playerState,
+                                onPlayQueue = onPlayQueue,
+                                onPlayPause = onPlayPause,
+                                onSongActionRequest = onSongActionRequest,
+                                deleteEnabled = deleteAuthBinding != null && !cloudDeleteBusy(writeState),
+                                onDeleteRequest = { membershipId, displayName ->
+                                    pendingDelete = cloudDeleteConfirmationRequest(
+                                        membershipId = membershipId,
+                                        displayName = displayName,
+                                        currentBinding = currentDeleteAuthBinding(),
+                                    )
+                                },
+                                selection = selection.takeIf { it.isActive }?.let {
+                                    LibrarySongRowSelection(
+                                        selected = item.membershipId in it.selectedIds,
+                                        onToggle = { selection = selection.toggle(item.membershipId) },
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (selection.isActive && state is CloudReadState.Content) {
+                LibrarySelectionActionBar(
+                    policy = CollectionSelectionPolicies.cloud,
+                    selectedCount = selection.selectedCount,
+                    onAction = { action ->
+                        when (action) {
+                            CollectionSelectionActionId.PlayNext -> onQueueNext(selectedEntries)
+                            CollectionSelectionActionId.AddTo -> PlaylistAddRequest.of(selectedSongs)?.let(onAddToPlaylist)
+                            else -> Unit
+                        }
+                        selection = selection.exit()
                     },
-                    modifier = Modifier.weight(1f),
                 )
-                is CloudReadState.Empty -> CloudEmpty(onUpload, Modifier.weight(1f))
-                is CloudReadState.Error -> CloudError(onRetry, Modifier.weight(1f))
-                is CloudReadState.RiskVerificationRequired -> CloudCenteredMessage(
-                    "云盘暂不可读取",
-                    "账号需要完成安全验证后才能继续。",
-                    Modifier.weight(1f),
-                )
-                is CloudReadState.ReAuthRequired -> CloudLoggedOutGate(onLogin, Modifier.weight(1f))
             }
         }
     }
@@ -326,6 +413,7 @@ fun CloudSearchScreen(
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
+                    deleteEnabled = deleteAuthBinding != null,
                     onDeleteRequest = { membershipId, displayName ->
                         pendingDelete = cloudDeleteConfirmationRequest(
                             membershipId = membershipId,
@@ -452,113 +540,6 @@ private fun CloudCapacityUnavailableCard() {
 }
 
 @Composable
-private fun CloudBackupRelationshipCard(candidateCount: Int, eligibleCount: Int, onUploadAll: () -> Unit) {
-    KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xl), Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(KcpSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("本地可备份", style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                Text("本地候选 $candidateCount 首 · 符合候选条件 $eligibleCount 首", color = KcpTheme.colors.textSecondary)
-            }
-            OutlinedButton(onClick = onUploadAll, enabled = false) { Text("上传功能暂不可用") }
-        }
-    }
-}
-
-@Composable
-private fun CloudReadContent(
-    state: CloudReadState.Content,
-    writeState: CloudWriteState,
-    playerState: PlayerUiState,
-    onUpload: () -> Unit,
-    onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
-    onQueueNext: (List<PlaybackQueueEntry>) -> Unit,
-    onPlayPause: () -> Unit,
-    onSongActionRequest: (SongActionRequest) -> Unit,
-    onAddToPlaylist: (PlaylistAddRequest) -> Unit,
-    onDeleteRequest: (CloudMembershipId, String) -> Unit,
-    modifier: Modifier,
-) {
-    val membership = state.snapshot.orderedItems
-    val queue = membership.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
-    val membershipIds = membership.map(CloudProviderItem::membershipId)
-    var selection by remember { mutableStateOf(CollectionSelectionState<CloudMembershipId>()) }
-    LaunchedEffect(membershipIds) {
-        selection = selection.reconcile(membershipIds)
-    }
-    if (selection.isActive) BackHandler { selection = selection.exit() }
-    val selectedItems = membership.filter { it.membershipId in selection.selectedIds }
-    val selectedSongs = selectedItems.mapNotNull(CloudProviderItem::canonicalSong)
-    val selectedEntries = selectedItems.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
-    Column(modifier) {
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            stickyHeader("cloud-toolbar") {
-                Column(Modifier.background(KcpTheme.colors.background)) {
-                    if (selection.isActive) {
-                        LibrarySelectionHeader(
-                            selectedCount = selection.selectedCount,
-                            allSelected = selection.isAllSelected(membershipIds),
-                            onToggleAll = {
-                                selection = if (selection.isAllSelected(membershipIds)) selection.deselectAll()
-                                else selection.selectAll(membershipIds)
-                            },
-                            onDone = { selection = selection.exit() },
-                        )
-                    } else {
-                        LibraryListToolbar(
-                            songCount = state.snapshot.providerTotal.toInt(),
-                            onPlayAll = { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
-                            actions = listOf(
-                                LibraryToolbarAction("上传", LibraryIconGraphic.Download, onClick = null),
-                                LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = { selection = selection.enter() }),
-                            ),
-                            playAllContentDescription = "播放全部云盘歌曲",
-                            playAllEnabled = queue.isNotEmpty(),
-                        )
-                    }
-                    CloudSongTableHeader()
-                }
-            }
-                itemsIndexed(membership, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
-                    val song = item.canonicalSong
-                    val queueIndex = queue.indexOfFirst { (it.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId }
-                    CloudProviderRow(
-                        index = index,
-                        item = item,
-                        queue = queue,
-                        queueIndex = queueIndex,
-                        playerState = playerState,
-                        onPlayQueue = onPlayQueue,
-                        onPlayPause = onPlayPause,
-                        onSongActionRequest = onSongActionRequest,
-                        deleteEnabled = !cloudDeleteBusy(writeState),
-                        onDeleteRequest = onDeleteRequest,
-                        selection = selection.takeIf { it.isActive }?.let {
-                            LibrarySongRowSelection(
-                                selected = item.membershipId in it.selectedIds,
-                                onToggle = { selection = selection.toggle(item.membershipId) },
-                            )
-                        },
-                    )
-                }
-        }
-        if (selection.isActive) {
-            LibrarySelectionActionBar(
-                policy = CollectionSelectionPolicies.cloud,
-                selectedCount = selection.selectedCount,
-                onAction = { action ->
-                    when (action) {
-                        CollectionSelectionActionId.PlayNext -> onQueueNext(selectedEntries)
-                        CollectionSelectionActionId.AddTo -> PlaylistAddRequest.of(selectedSongs)?.let(onAddToPlaylist)
-                        else -> Unit
-                    }
-                    selection = selection.exit()
-                },
-            )
-        }
-    }
-}
-
-@Composable
 private fun CloudReadSearchResults(
     results: List<CloudProviderItem>,
     writeState: CloudWriteState,
@@ -567,6 +548,7 @@ private fun CloudReadSearchResults(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onDeleteRequest: (CloudMembershipId, String) -> Unit,
+    deleteEnabled: Boolean,
     modifier: Modifier,
 ) {
     val queue = results.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
@@ -585,7 +567,7 @@ private fun CloudReadSearchResults(
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
-                    deleteEnabled = !cloudDeleteBusy(writeState),
+                    deleteEnabled = deleteEnabled && !cloudDeleteBusy(writeState),
                     onDeleteRequest = onDeleteRequest,
                 )
             }
@@ -874,7 +856,7 @@ private fun CloudEmpty(onUpload: () -> Unit, modifier: Modifier) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         LibraryEmptyState("云盘暂无歌曲", "当前账号的云盘没有成员。")
         Spacer(Modifier.height(KcpSpacing.md))
-        Button(onClick = onUpload, enabled = false) { Text("上传功能暂不可用") }
+        Button(onClick = onUpload) { Text("上传") }
     }
 }
 

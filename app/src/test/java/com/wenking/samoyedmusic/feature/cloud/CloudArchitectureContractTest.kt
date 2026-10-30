@@ -55,10 +55,28 @@ class CloudArchitectureContractTest {
         assertTrue(destinations.contains("my/cloud/search"))
         assertTrue(destinations.contains("my/cloud/upload"))
         assertEquals(1, Regex("CloudUploadPickerScreen\\(").findAll(nav).count())
-        assertEquals(2, Regex("cloudUploadPickerState\\.openUploadPicker\\(").findAll(nav).count())
+        assertEquals(1, Regex("cloudUploadPickerState\\.openUploadPicker\\(").findAll(nav).count())
         assertFalse(nav.contains("cloudReadState.openUploadPicker"))
         assertFalse(screens.contains("state.confirmUpload()"))
         assertTrue(screens.contains("上传功能暂不可用"))
+    }
+
+    @Test
+    fun cloudMainUsesOneVerticalLazyListAndFrozenScrollContract() {
+        val screens = source("CloudScreens.kt")
+        val main = screens.substringAfter("fun PrivateMusicCloudScreen(")
+            .substringBefore("fun CloudSearchScreen(")
+
+        assertEquals(1, Regex("\\bLazyColumn\\(").findAll(main).count())
+        assertFalse(main.contains("CloudBackupRelationshipCard"))
+        assertFalse(main.contains("本地可备份"))
+        assertFalse(main.contains("CloudReadContent("))
+        assertTrue(main.contains("CloudHeader("))
+        assertTrue(main.contains("CloudCapacityUnavailableCard()"))
+        assertTrue(main.contains("stickyHeader(\"cloud-toolbar\")"))
+        assertTrue(main.contains("CloudSongTableHeader()"))
+        assertTrue(main.contains("LibrarySelectionActionBar("))
+        assertTrue(main.contains("LibraryToolbarAction(\"上传\", LibraryIconGraphic.Download, onClick = onUpload)"))
     }
 
     @Test
