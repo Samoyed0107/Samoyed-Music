@@ -68,9 +68,8 @@ private fun AuthenticatedResponse.toCloudPlaybackSyntheticFailure(): CloudPlayba
             AuthFailureDiagnosticCategory.AUTH -> CloudPlaybackSourceFailure.AuthRequired
             AuthFailureDiagnosticCategory.SESSION -> CloudPlaybackSourceFailure.StaleSession
             AuthFailureDiagnosticCategory.PROVIDER -> CloudPlaybackSourceFailure.ProviderFailure(statusCode)
-            AuthFailureDiagnosticCategory.OTHER,
-            null,
-            -> CloudPlaybackSourceFailure.InvalidResponse
+            AuthFailureDiagnosticCategory.OTHER -> CloudPlaybackSourceFailure.InvalidResponse
+            null -> CloudPlaybackSourceFailure.ProviderFailure(statusCode)
         }
 
 private fun AuthFailure.toCloudPlaybackFailure(): CloudPlaybackSourceFailure = when (this) {
