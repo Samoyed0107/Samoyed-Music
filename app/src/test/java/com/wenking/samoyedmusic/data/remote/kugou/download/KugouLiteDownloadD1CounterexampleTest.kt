@@ -357,6 +357,43 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
+    fun r9_candidateHttp500MustNotEscalateToVip() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, sourceFreeHttpStatus = 500)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+        assertTrue("$admission", admission is LiteDownloadAdmission.Rejected)
+        assertEquals(1, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+        assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+    }
+
+    @Test
+    fun r9_candidateOrdinaryBusinessFailureMustNotEscalateToVip() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, sourceStatusOverride = 4)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.SuperQuality)
+        assertTrue("$admission", admission is LiteDownloadAdmission.Rejected)
+        assertEquals(1, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+        assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+    }
+
+    @Test
+    fun r9_candidateStatus3WithBusinessErrorMustNotEscalateToVip() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, sourceStatusOverride = 3, sourceBusinessCode = 20018)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+        assertTrue("$admission", admission is LiteDownloadAdmission.Rejected)
+        assertEquals(1, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+        assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+    }
+
+    @Test
+    fun r9_candidateExplicitPaywallProofStillEscalatesToEntitlement() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, sourceExplicitPaywall = true)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertEquals(DownloadAccess.VipRequired, (admission as LiteDownloadAdmission.Accepted).access)
+        assertEquals(2, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+    }
+
+    @Test
     fun r9_candidateCannotCreateAbsentExactHiResTier() = runBlocking {
         val fixture = Fixture(access = Access.Candidate, privilegeShape = PrivilegeShape.MissingHiRes)
         val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
@@ -699,6 +736,9 @@ class KugouLiteDownloadD1CounterexampleTest {
         private val sourceHashOverride: String? = null,
         private val sourceQualityOverride: AudioQuality? = null,
         private val sourceStatusOverride: Int = 1,
+        private val sourceFreeHttpStatus: Int = 200,
+        private val sourceBusinessCode: Int = 0,
+        private val sourceExplicitPaywall: Boolean = false,
         private val sourceRequiresVip: Boolean = false,
         private val sourceRequiresGrant: Boolean = false,
         private val songAuthHashOverride: String? = null,
@@ -774,7 +814,25 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val requestedQuality = fromWire(requireNotNull(request.query["quality"]))
                 val returnedQuality = sourceQualityOverride ?: requestedQuality
                 val returnedHash = sourceHashOverride ?: requestedHash
-                if (sourceRequiresVip && request.query["vip_type"] == "0") {
+                if (sourceFreeHttpStatus != 200 && request.query["vip_type"] == "0") {
+                    AuthenticatedResponse(sourceFreeHttpStatus, "{}")
+                } else if (sourceBusinessCode != 0 && request.query["vip_type"] == "0") {
+                    AuthenticatedResponse(
+                        200,
+                        source(returnedHash, returnedQuality)
+                            .replace("\"status\":1", "\"status\":$sourceStatusOverride")
+                            .replace("\"error_code\":0", "\"error_code\":$sourceBusinessCode"),
+                    )
+                } else if (sourceExplicitPaywall && request.query["vip_type"] == "0") {
+                    val paywall = JsonParser.parseString(source(returnedHash, returnedQuality)).asJsonObject
+                    val processes = com.google.gson.JsonArray()
+                    processes.add("pkg")
+                    processes.add("buy")
+                    paywall.addProperty("status", 2)
+                    paywall.add("url", com.google.gson.JsonArray())
+                    paywall.add("fail_process", processes)
+                    AuthenticatedResponse(200, paywall.toString())
+                } else if (sourceRequiresVip && request.query["vip_type"] == "0") {
                     AuthenticatedResponse(
                         200,
                         source(returnedHash, returnedQuality)

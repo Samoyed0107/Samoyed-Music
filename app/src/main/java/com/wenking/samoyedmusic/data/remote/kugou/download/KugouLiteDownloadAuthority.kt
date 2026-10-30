@@ -621,6 +621,7 @@ internal class KugouLiteDownloadAuthority(
             canonicalBaseHash,
             permitStandardCanonicalRebind,
             provenRebindAlbumAudioId,
+            candidateFreeProbe = true,
         )
         if (freeProbe is LiteDownloadAdmission.Accepted) {
             LiteCdCampaignDiagnostics.downloadCandidateResolution(request.requestedQuality, "FREE_SOURCE")
@@ -649,12 +650,10 @@ internal class KugouLiteDownloadAuthority(
         return protected
     }
 
-    private fun DownloadSourceFailure.allowsProtectedCandidateRetry(): Boolean = when (this) {
-        is DownloadSourceFailure.ProviderFailure -> true
-        is DownloadSourceFailure.AccessRestricted ->
-            access != DownloadAccess.AuthRequired
-        else -> false
-    }
+    // A generic ProviderFailure also represents HTTP 5xx and ordinary business errors;
+    // neither is evidence that the current exact rendition needs a paid download.
+    private fun DownloadSourceFailure.allowsProtectedCandidateRetry(): Boolean =
+        this is DownloadSourceFailure.AccessRestricted && access == DownloadAccess.VipRequired
 
     private suspend fun finishAdmissionResolved(
         context: AuthenticatedRequestContext,
@@ -664,6 +663,7 @@ internal class KugouLiteDownloadAuthority(
         canonicalBaseHash: String,
         permitStandardCanonicalRebind: Boolean = true,
         provenRebindAlbumAudioId: String? = null,
+        candidateFreeProbe: Boolean = false,
     ): LiteDownloadAdmission {
         currentCoroutineContext().ensureActive()
         if (!isCurrentContext(context)) return staleAdmission()
@@ -875,6 +875,18 @@ internal class KugouLiteDownloadAuthority(
                 source.status, listOfNotNull(source.errcode, source.errorCode),
             )
             LiteCdCampaignDiagnostics.downloadProof("SOURCE_BUSINESS", "FAILURE")
+            // Only a closed, source-level rights response from the *candidate Free probe*
+            // may request protected-source verification. A nonzero business code, arbitrary
+            // ProviderFailure, HTTP 5xx or transport failure must not become VIP_REQUIRED.
+            val sourceCodes = listOfNotNull(source.errcode, source.errorCode)
+            val providerSignalsProtectedSource = sourceCodes.all { it == 0 } &&
+                (source.status == 3 ||
+                    (source.status == 2 && source.failProcess.toSet() == setOf("pkg", "buy")))
+            if (candidateFreeProbe && providerSignalsProtectedSource) {
+                return LiteDownloadAdmission.Rejected(
+                    DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired),
+                )
+            }
             if (access == DownloadAccess.VipRequired && sourceGrant == null) {
                 /*
                  * R3.1 leaves a narrow fallback only after a real Provider-native Download failure.
