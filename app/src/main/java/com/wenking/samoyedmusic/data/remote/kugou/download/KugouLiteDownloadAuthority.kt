@@ -561,6 +561,13 @@ internal class KugouLiteDownloadAuthority(
                 providerErrorCode = parsed.providerErrorCode,
             )
         }
+        LiteCdCampaignDiagnostics.downloadPrivilegeTuple(
+            quality = quality,
+            status = row.status,
+            privilege = row.privilege,
+            failProcess = row.failProcess,
+            payType = row.payType,
+        )
         val capability = DownloadQualityCapability(
             quality = quality,
             providerRenditionHash = renditionHash,
@@ -606,6 +613,7 @@ internal class KugouLiteDownloadAuthority(
             DownloadAccess.Free -> null
             DownloadAccess.VipRequired -> {
                 val response = executeCurrent(context, liteVipEntitlementRequest()) ?: return staleAdmission()
+                LiteCdCampaignDiagnostics.downloadEntitlementHttp(response.statusCode)
                 LiteCdCampaignDiagnostics.downloadProof(
                     "ENTITLEMENT_HTTP", if (response.statusCode in 200..299) "SUCCESS" else "FAILURE",
                 )

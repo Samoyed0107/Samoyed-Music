@@ -63,6 +63,31 @@ class LiteCdCampaignDiagnosticsTest {
         } finally { LiteCdCampaignDiagnostics.clearForTesting() }
     }
 
+    @Test fun downloadTupleAndEntitlementHttpRemainClosedAndBounded() {
+        val lines = mutableListOf<String>()
+        LiteCdCampaignDiagnostics.clearForTesting()
+        LiteCdCampaignDiagnostics.setObserverForTesting { lines += it }
+        try {
+            LiteCdCampaignDiagnostics.downloadPrivilegeTuple(AudioQuality.Standard, 1, 10, 12, 3)
+            LiteCdCampaignDiagnostics.downloadEntitlementHttp(429)
+            assertTrue(lines.any {
+                it.contains("event=DOWNLOAD_PRIVILEGE_TUPLE") &&
+                    it.contains("quality=STANDARD") &&
+                    it.contains("status=1") &&
+                    it.contains("privilege=10") &&
+                    it.contains("fail_process=12") &&
+                    it.contains("pay_type=3")
+            })
+            assertTrue(lines.any {
+                it.contains("event=DOWNLOAD_ENTITLEMENT_HTTP") &&
+                    it.contains("http_status=429") &&
+                    it.contains("category=RATE_LIMITED")
+            })
+            assertFalse(lines.joinToString().contains(sensitive))
+            assertFalse(lines.joinToString().contains(alternate))
+        } finally { LiteCdCampaignDiagnostics.clearForTesting() }
+    }
+
     @Test fun freeFailureClassificationDoesNotPromoteUnavailableToShortPath() {
         val lines = mutableListOf<String>()
         LiteCdCampaignDiagnostics.clearForTesting()

@@ -128,6 +128,42 @@ internal object LiteCdCampaignDiagnostics {
         emit("HQ_CANONICAL_REBIND", "result" to safeResult)
     }
 
+    /** Closed raw privilege tuple for one requested quality; never provider/account identity. */
+    fun downloadPrivilegeTuple(
+        quality: AudioQuality,
+        status: Int?,
+        privilege: Int?,
+        failProcess: Int?,
+        payType: Int?,
+    ) {
+        fun bounded(value: Int?): Int = value?.takeIf { it in -1..127 } ?: -999
+        emit(
+            "DOWNLOAD_PRIVILEGE_TUPLE",
+            "quality" to qualityCode(quality),
+            "status" to bounded(status),
+            "privilege" to bounded(privilege),
+            "fail_process" to bounded(failProcess),
+            "pay_type" to bounded(payType),
+        )
+    }
+
+    /** HTTP status only; never entitlement URL/query/account/response body. */
+    fun downloadEntitlementHttp(statusCode: Int) {
+        val safe = statusCode.takeIf { it in 100..599 } ?: -1
+        val category = when (statusCode) {
+            in 200..299 -> "SUCCESS"
+            401 -> "AUTH_REQUIRED"
+            403 -> "ACCESS_DENIED"
+            404 -> "NOT_FOUND"
+            408 -> "TIMEOUT"
+            429 -> "RATE_LIMITED"
+            599 -> "NETWORK"
+            in 500..599 -> "SERVER_ERROR"
+            else -> "OTHER"
+        }
+        emit("DOWNLOAD_ENTITLEMENT_HTTP", "http_status" to safe, "category" to category)
+    }
+
     /** Emit only closed permission stages, never account or provider identity. */
     fun downloadProof(stage: String, result: String) {
         val safeStage = stage.takeIf {
