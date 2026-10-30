@@ -164,6 +164,17 @@ internal object LiteCdCampaignDiagnostics {
         emit("DOWNLOAD_ENTITLEMENT_HTTP", "http_status" to safe, "category" to category)
     }
 
+    fun downloadCandidateResolution(quality: AudioQuality, outcome: String) {
+        val safeOutcome = outcome.takeIf {
+            it in setOf("FREE_SOURCE", "ESCALATE_PROTECTED", "PROTECTED_SOURCE", "REJECTED")
+        } ?: "REJECTED"
+        emit(
+            "DOWNLOAD_CANDIDATE_RESOLUTION",
+            "quality" to qualityCode(quality),
+            "outcome" to safeOutcome,
+        )
+    }
+
     /** Emit only closed permission stages, never account or provider identity. */
     fun downloadProof(stage: String, result: String) {
         val safeStage = stage.takeIf {

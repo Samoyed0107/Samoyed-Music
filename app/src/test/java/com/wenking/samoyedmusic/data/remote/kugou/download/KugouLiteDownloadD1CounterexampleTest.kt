@@ -264,7 +264,7 @@ class KugouLiteDownloadD1CounterexampleTest {
 
     @Test
     fun r7_liteStandardPaidTupleRequiresRealEntitlementAndProtectedSource() = runBlocking {
-        val fixture = Fixture(access = Access.Unknown)
+        val fixture = Fixture(access = Access.R7PaidStandard)
         val queried = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
         assertTrue("$queried", queried is DownloadCapabilityResult.Success)
         val tier = (queried as DownloadCapabilityResult.Success).capabilities.single {
@@ -280,7 +280,7 @@ class KugouLiteDownloadD1CounterexampleTest {
 
     @Test
     fun r7_liteStandardPaidTupleWithoutEntitlementCannotObtainSource() = runBlocking {
-        val fixture = Fixture(access = Access.Unknown, entitlementActive = false)
+        val fixture = Fixture(access = Access.R7PaidStandard, entitlementActive = false)
         val result = fixture.authority.prepareSong(song(), AudioQuality.Standard)
         assertEquals(
             LiteDownloadAdmission.Rejected(
@@ -294,7 +294,7 @@ class KugouLiteDownloadD1CounterexampleTest {
 
     @Test
     fun r7_liteStandardPaidTupleCannotOverrideProviderSourceDenial() = runBlocking {
-        val fixture = Fixture(access = Access.Unknown, sourceStatusOverride = 3)
+        val fixture = Fixture(access = Access.R7PaidStandard, sourceStatusOverride = 3)
         val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
         assertTrue("$admission", admission is LiteDownloadAdmission.Rejected)
         assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
@@ -302,8 +302,77 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
+    fun r9_payTypeOneExactTiersRemainSelectableForSubmitTimeVerification() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, privilegeShape = PrivilegeShape.FullRelateGoods)
+        val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue("$result", result is DownloadCapabilityResult.Success)
+        val capabilities = (result as DownloadCapabilityResult.Success).capabilities
+        assertEquals(AudioQuality.providerRequestable, capabilities.map { it.quality })
+        assertTrue(capabilities.all { it.access == DownloadAccess.ExactSourceCandidate })
+    }
+
+    @Test
+    fun r9_candidateFreeSourceSucceedsWithoutVipEntitlementAcrossAllTiers() = runBlocking {
+        for (quality in AudioQuality.providerRequestable) {
+            val fixture = Fixture(access = Access.Candidate)
+            val admission = fixture.authority.prepareSong(song(), quality)
+            assertTrue("$quality: $admission", admission is LiteDownloadAdmission.Accepted)
+            assertEquals(DownloadAccess.Free, (admission as LiteDownloadAdmission.Accepted).access)
+            assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+            assertEquals(1, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+        }
+    }
+
+    @Test
+    fun r9_candidateEscalatesToVipOnlyAfterExactSourceRightsDenial() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, sourceRequiresVip = true)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.SuperQuality)
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertEquals(DownloadAccess.VipRequired, (admission as LiteDownloadAdmission.Accepted).access)
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertEquals(2, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+    }
+
+    @Test
+    fun r9_candidateCannotBypassDeniedVipEntitlement() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, sourceRequiresVip = true, entitlementActive = false)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
+        assertEquals(
+            LiteDownloadAdmission.Rejected(
+                DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired),
+            ),
+            admission,
+        )
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertEquals(1, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+    }
+
+    @Test
+    fun r9_candidateProviderDenialStillRejectsAfterVipEscalation() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, sourceStatusOverride = 3)
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.SuperQuality)
+        assertTrue("$admission", admission is LiteDownloadAdmission.Rejected)
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE } >= 2)
+    }
+
+    @Test
+    fun r9_candidateCannotCreateAbsentExactHiResTier() = runBlocking {
+        val fixture = Fixture(access = Access.Candidate, privilegeShape = PrivilegeShape.MissingHiRes)
+        val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
+        assertTrue(result is DownloadCapabilityResult.Success)
+        assertFalse(
+            (result as DownloadCapabilityResult.Success).capabilities.any {
+                it.quality == AudioQuality.HiRes
+            },
+        )
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.HiRes)
+        assertTrue(admission is LiteDownloadAdmission.Rejected)
+    }
+
+    @Test
     fun d11_unknownPrivilegeTupleFailsClosedBeforeEntitlementOrSource() = runBlocking {
-        val fixture = Fixture(access = Access.Unknown)
+        val fixture = Fixture(access = Access.Invalid)
         val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
 
         assertEquals(
@@ -596,7 +665,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         assertTrue((result as DownloadCapabilityResult.Failure).error is RemoteDataError.ProviderFailure)
     }
 
-    private enum class Access { Free, Vip, Unknown }
+    private enum class Access { Free, Vip, R7PaidStandard, Candidate, Invalid }
     private enum class PrivilegeShape {
         ExactTop,
         FullRelateGoods,
@@ -630,6 +699,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         private val sourceHashOverride: String? = null,
         private val sourceQualityOverride: AudioQuality? = null,
         private val sourceStatusOverride: Int = 1,
+        private val sourceRequiresVip: Boolean = false,
         private val sourceRequiresGrant: Boolean = false,
         private val songAuthHashOverride: String? = null,
         private val staleAfterPurpose: AuthenticatedRequestPurpose? = null,
@@ -704,7 +774,13 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val requestedQuality = fromWire(requireNotNull(request.query["quality"]))
                 val returnedQuality = sourceQualityOverride ?: requestedQuality
                 val returnedHash = sourceHashOverride ?: requestedHash
-                if (sourceRequiresGrant) {
+                if (sourceRequiresVip && request.query["vip_type"] == "0") {
+                    AuthenticatedResponse(
+                        200,
+                        source(returnedHash, returnedQuality)
+                            .replace("\"status\":1", "\"status\":3"),
+                    )
+                } else if (sourceRequiresGrant) {
                     val hasGrant = request.query["grant_kind"] == "auth" &&
                         request.query["grant_auth"] == "song-auth" &&
                         request.query["grant_module_id"] == "51" &&
@@ -790,10 +866,16 @@ class KugouLiteDownloadD1CounterexampleTest {
         }
 
         fun privilege(quality: AudioQuality, access: Access, shape: PrivilegeShape = PrivilegeShape.ExactTop): String {
-            fun tuple(value: Access): String = when (value) {
+            fun tuple(value: Access, rowQuality: AudioQuality): String = when (value) {
                 Access.Free -> "\"status\":1,\"privilege\":0,\"fail_process\":0,\"pay_type\":0"
                 Access.Vip -> "\"status\":0,\"privilege\":10,\"fail_process\":4,\"pay_type\":3"
-                Access.Unknown -> "\"status\":0,\"privilege\":8,\"fail_process\":4,\"pay_type\":3"
+                Access.R7PaidStandard -> "\"status\":0,\"privilege\":8,\"fail_process\":4,\"pay_type\":3"
+                Access.Candidate -> if (rowQuality == AudioQuality.Standard) {
+                    "\"status\":0,\"privilege\":8,\"fail_process\":4,\"pay_type\":1"
+                } else {
+                    "\"status\":0,\"privilege\":10,\"fail_process\":4,\"pay_type\":1"
+                }
+                Access.Invalid -> "\"status\":0,\"privilege\":3,\"fail_process\":2,\"pay_type\":0"
             }
             fun row(
                 rowQuality: AudioQuality,
@@ -803,7 +885,7 @@ class KugouLiteDownloadD1CounterexampleTest {
                 trackerJson: String? = null,
             ): String =
                 "{\"quality\":\"" + wire(rowQuality) + "\",\"level\":" + level(rowQuality) +
-                    ",\"hash\":\"" + rowHash + "\"," + tuple(rowAccess) +
+                    ",\"hash\":\"" + rowHash + "\"," + tuple(rowAccess, rowQuality) +
                     ",\"album_audio_id\":" + albumAudioId +
                     (trackerJson?.let { ",\"tracker_info\":" + it } ?: "") + "}"
             fun related(top: String, children: List<String>): String =
@@ -829,7 +911,7 @@ class KugouLiteDownloadD1CounterexampleTest {
                     related(
                         row(AudioQuality.Standard, rowAccess = Access.Free),
                         listOf(
-                            row(AudioQuality.HighQuality, rowAccess = Access.Unknown),
+                            row(AudioQuality.HighQuality, rowAccess = Access.Invalid),
                             row(AudioQuality.SuperQuality, rowAccess = Access.Vip),
                             row(AudioQuality.HiRes, rowAccess = Access.Free),
                         ),

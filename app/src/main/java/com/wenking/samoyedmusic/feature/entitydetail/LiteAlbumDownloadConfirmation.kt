@@ -74,19 +74,21 @@ internal fun LiteAlbumDownloadConfirmation(
             }
             val missing = capabilities.count { it == null }
             val vip = capabilities.count { it?.access == DownloadAccess.VipRequired }
+            val candidate = capabilities.count { it?.access == DownloadAccess.ExactSourceCandidate }
             val auth = capabilities.count { it?.access == DownloadAccess.AuthRequired }
             val unavailable = capabilities.count {
                 it?.access is DownloadAccess.Unavailable ||
-                    it?.access == DownloadAccess.Unresolved ||
-                    it?.access == DownloadAccess.ExactSourceCandidate
+                    it?.access == DownloadAccess.Unresolved
             }
             val enabled = missing == 0 && auth == 0 && unavailable == 0 &&
                 capabilities.all { capability ->
                     capability?.access == DownloadAccess.Free ||
-                        capability?.access == DownloadAccess.VipRequired
+                        capability?.access == DownloadAccess.VipRequired ||
+                        capability?.access == DownloadAccess.ExactSourceCandidate
                 }
             val detail = buildList {
                 if (vip > 0) add("需 VIP $vip 首")
+                if (candidate > 0) add("下载时验证权限 $candidate 首")
                 if (auth > 0) add("需登录 $auth 首")
                 if (unavailable > 0) add("暂不可用 $unavailable 首")
                 if (missing > 0) add("未验证 $missing 首")

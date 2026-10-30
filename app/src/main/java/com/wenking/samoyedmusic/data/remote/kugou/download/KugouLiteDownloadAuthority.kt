@@ -601,6 +601,70 @@ internal class KugouLiteDownloadAuthority(
         permitStandardCanonicalRebind: Boolean = true,
         provenRebindAlbumAudioId: String? = null,
     ): LiteDownloadAdmission {
+        if (privilege.capability.access != DownloadAccess.ExactSourceCandidate) {
+            return finishAdmissionResolved(
+                context,
+                request,
+                privilege,
+                knownAlbumId,
+                canonicalBaseHash,
+                permitStandardCanonicalRebind,
+                provenRebindAlbumAudioId,
+            )
+        }
+
+        val freeProbe = finishAdmissionResolved(
+            context,
+            request,
+            privilege.copy(capability = privilege.capability.copy(access = DownloadAccess.Free)),
+            knownAlbumId,
+            canonicalBaseHash,
+            permitStandardCanonicalRebind,
+            provenRebindAlbumAudioId,
+        )
+        if (freeProbe is LiteDownloadAdmission.Accepted) {
+            LiteCdCampaignDiagnostics.downloadCandidateResolution(request.requestedQuality, "FREE_SOURCE")
+            return freeProbe
+        }
+        val freeFailure = (freeProbe as LiteDownloadAdmission.Rejected).failure
+        if (!freeFailure.allowsProtectedCandidateRetry()) {
+            LiteCdCampaignDiagnostics.downloadCandidateResolution(request.requestedQuality, "REJECTED")
+            return freeProbe
+        }
+
+        LiteCdCampaignDiagnostics.downloadCandidateResolution(request.requestedQuality, "ESCALATE_PROTECTED")
+        val protected = finishAdmissionResolved(
+            context,
+            request,
+            privilege.copy(capability = privilege.capability.copy(access = DownloadAccess.VipRequired)),
+            knownAlbumId,
+            canonicalBaseHash,
+            permitStandardCanonicalRebind,
+            provenRebindAlbumAudioId,
+        )
+        LiteCdCampaignDiagnostics.downloadCandidateResolution(
+            request.requestedQuality,
+            if (protected is LiteDownloadAdmission.Accepted) "PROTECTED_SOURCE" else "REJECTED",
+        )
+        return protected
+    }
+
+    private fun DownloadSourceFailure.allowsProtectedCandidateRetry(): Boolean = when (this) {
+        is DownloadSourceFailure.ProviderFailure -> true
+        is DownloadSourceFailure.AccessRestricted ->
+            access != DownloadAccess.AuthRequired
+        else -> false
+    }
+
+    private suspend fun finishAdmissionResolved(
+        context: AuthenticatedRequestContext,
+        request: DownloadRequestIdentity,
+        privilege: PrivilegeSelection,
+        knownAlbumId: String?,
+        canonicalBaseHash: String,
+        permitStandardCanonicalRebind: Boolean = true,
+        provenRebindAlbumAudioId: String? = null,
+    ): LiteDownloadAdmission {
         currentCoroutineContext().ensureActive()
         if (!isCurrentContext(context)) return staleAdmission()
         if (request.backendProvenance != KugouBackendProvenance.Known(KugouBackend.LITE) ||
@@ -1028,13 +1092,19 @@ internal class KugouLiteDownloadAuthority(
         status == null || privilege == null || failProcess == null || payType == null -> DownloadAccess.Unresolved
         status == 1 && privilege == 0 && failProcess == 0 && payType == 0 -> DownloadAccess.Free
         status == 0 && privilege == 10 && failProcess == 4 && payType == 3 -> DownloadAccess.VipRequired
-        // Live Lite Standard (0/8/4/3) is a paid-download candidate, not a
-        // free download. Require both current-account entitlement and the exact
-        // protected source to approve it; this mapping itself grants no rights.
-        // Keep privilege=8 on high tiers and other tuple combinations unresolved.
+        // R7 physical evidence: this exact Standard tuple is protected and succeeds only
+        // after current-account entitlement + exact source authorization.
         quality == AudioQuality.Standard &&
             status == 0 && privilege == 8 && failProcess == 4 && payType == 3 ->
             DownloadAccess.VipRequired
+        // Official Concept fee logic treats fail_process/pay_type as bit fields: bit 4 on
+        // fail_process plus bit 1 on pay_type enters fee handling. That metadata identifies
+        // a protected/ambiguous candidate, not whether this exact rendition is free or VIP.
+        // Preserve the exact rendition as selectable; submit-time exact source is probed
+        // first without VIP and only a provider rights denial may escalate to real entitlement.
+        status == 0 && privilege > 0 &&
+            (failProcess and 4) != 0 && (payType and 1) != 0 ->
+            DownloadAccess.ExactSourceCandidate
         else -> DownloadAccess.Unresolved
     }
 

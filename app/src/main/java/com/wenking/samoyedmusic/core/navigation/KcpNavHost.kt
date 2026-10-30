@@ -1014,7 +1014,11 @@ fun KcpNavHost(
                                 } else {
                                     downloadLibrary.standardDownloadCapabilities
                                 },
-                                downloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
+                                downloadQualityPolicy = if (selectedAccountBackend == KugouBackend.LITE) {
+                                    PlaylistDownloadQualityPolicy.LiteSingleTruthful
+                                } else {
+                                    PlaylistDownloadQualityPolicy.ProviderCapabilities
+                                },
                                 onDownloadsAdmitted = if (selectedAccountBackend == KugouBackend.LITE) {
                                     downloadLibrary::admitLiteDownloads
                                 } else {
@@ -1600,7 +1604,11 @@ fun KcpNavHost(
                             } else {
                                 downloadLibrary.standardDownloadCapabilities
                             },
-                            downloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
+                            downloadQualityPolicy = if (selectedAccountBackend == KugouBackend.LITE) {
+                                PlaylistDownloadQualityPolicy.LiteSingleTruthful
+                            } else {
+                                PlaylistDownloadQualityPolicy.ProviderCapabilities
+                            },
                             onDownloadsAdmitted = if (selectedAccountBackend == KugouBackend.LITE) {
                                 downloadLibrary::admitLiteDownloads
                             } else {
@@ -1654,7 +1662,7 @@ fun KcpNavHost(
                             showSaveAction = false, catalogActionsEnabled = true,
                             isDownloadRootReady = downloadLibrary.isRootReady,
                             downloadQualityCapabilityRepository = downloadLibrary.liteDownloadCapabilities,
-                            downloadQualityPolicy = PlaylistDownloadQualityPolicy.ProviderCapabilities,
+                            downloadQualityPolicy = PlaylistDownloadQualityPolicy.LiteSingleTruthful,
                             onDownloadsAdmitted = downloadLibrary::admitLiteDownloads,
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                             presentationState = playlistPresentationState,

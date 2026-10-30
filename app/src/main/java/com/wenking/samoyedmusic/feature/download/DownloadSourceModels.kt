@@ -25,7 +25,10 @@ sealed interface DownloadAccess {
     data object Free : DownloadAccess
     data object VipRequired : DownloadAccess
     data object AuthRequired : DownloadAccess
-    /** Current authenticated VIP source-check candidate; never a preparation entitlement. */
+    /**
+     * Exact Provider rendition exists, but fee metadata alone is not final authorization.
+     * Selection is allowed only so the current source/entitlement authority can decide at submit time.
+     */
     data object ExactSourceCandidate : DownloadAccess
     data class Unavailable(val reason: String? = null) : DownloadAccess
     data object Unresolved : DownloadAccess

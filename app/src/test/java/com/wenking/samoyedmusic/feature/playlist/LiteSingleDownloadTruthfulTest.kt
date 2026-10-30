@@ -50,8 +50,15 @@ class LiteSingleDownloadTruthfulTest {
         assertTrue(free[0].enabled)
         assertFalse(free[0].requiresPrivilege)
         assertEquals(DownloadAccess.Free, free[0].downloadAccess)
-        val unknown = options(AudioQuality.Standard to DownloadAccess.ExactSourceCandidate)
-        assertFalse(unknown[0].enabled)
+        val candidate = options(AudioQuality.Standard to DownloadAccess.ExactSourceCandidate)
+        assertTrue(candidate[0].enabled)
+        assertFalse(candidate[0].requiresPrivilege)
+        assertTrue(candidate[0].unavailableReason!!.contains("下载时验证实际权限"))
+        val candidateState = PlaylistDownloadQualityState.Content(request, listOf(song), candidate)
+        assertEquals(
+            AudioQuality.Standard,
+            playlistDownloadConfirmation(request, candidateState, AudioQuality.Standard, listOf(song))?.second,
+        )
         val login = options(AudioQuality.Standard to DownloadAccess.AuthRequired)
         assertFalse(login[0].enabled)
         val absent = options()
