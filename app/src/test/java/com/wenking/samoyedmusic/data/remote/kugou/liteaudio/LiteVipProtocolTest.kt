@@ -370,6 +370,32 @@ class LiteVipProtocolTest {
         )
     }
 
+    @Test fun playbackUriAllowsOpaqueAudioPathsButDownloadRetainsExistingFilePolicy() {
+        for (path in listOf("song.m4a", "song.aac", "song.wav", "stream", "song.flac")) {
+            assertEquals(
+                "$path must pass trusted-host playback policy",
+                LiteVipChargedMediaUriAdmission.SAFE,
+                ("https://fsandroid.kugou.com/" + path).liteVipPlaybackMediaUriAdmission(),
+            )
+        }
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.EXTENSION,
+            "https://fsandroid.kugou.com/stream".liteVipChargedMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.HOST,
+            "https://evil.example/stream".liteVipPlaybackMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.SCHEME,
+            "file://fsandroid.kugou.com/stream".liteVipPlaybackMediaUriAdmission(),
+        )
+        assertEquals(
+            LiteVipChargedMediaUriAdmission.FORMAT,
+            "https://user@fsandroid.kugou.com/stream".liteVipPlaybackMediaUriAdmission(),
+        )
+    }
+
     @Test fun chargedParserRejectsMalformedProtectedSourceFields() {
         assertEquals(
             LiteChargedSourceParseResult.InvalidResponse,

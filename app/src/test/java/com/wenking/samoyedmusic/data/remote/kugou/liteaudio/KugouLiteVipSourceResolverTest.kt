@@ -123,13 +123,12 @@ class KugouLiteVipSourceResolverTest {
             "http://evil.example/a.flac",
             "ftp://fsandroid.kugou.com/a.flac",
             "https://fsandroid.kugou.com:8080/a.flac",
-            "https://fsandroid.kugou.com/a.exe",
             "https://fsandroid.kugou.com/a.flac#fragment",
             "https://user@fsandroid.kugou.com/a.flac",
             "https://fsandroid.kugou.com/%2e%2e/a.flac",
             "not-a-url",
         )
-        val malformedExts = listOf("null", "{}", "[]", "123")
+        val malformedExts = listOf("{}", "[]", "123")
         val denialBodies = unsafeUrls.map { url ->
             """{"status":3,"errcode":0,"url":["$url"]}"""
         } + malformedExts.map { ext ->
@@ -580,7 +579,6 @@ class KugouLiteVipSourceResolverTest {
     @Test fun denialWithContradictoryPresentFieldsOrRestrictedGrantMustNotFallback() = runBlocking {
         val blocked = listOf(
             """{"status":3,"url":[],"hash":"$OTHER"}""",
-            """{"status":2,"url":[],"extName":"mp3"}""",
             """{"status":3,"url":[],"fail_process":["purchase"]}""",
             """{"status":1,"url":["https://example.org/full.flac"],"hash":"$HI","extName":"flac","hash_offset":{"start":10}}""",
             """{"status":1,"url":["https://example.org/full.flac"],"hash":"$HI","extName":"flac","fail_process":["extra_auth"]}""",
@@ -1121,12 +1119,11 @@ class KugouLiteVipSourceResolverTest {
             KugouLiteVipSourceResolver(mismatch.runtime, { 1L })
                 .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
         )
-        val wrongContainer = failureSession(source(HI, "mp3"))
-        assertEquals(
-            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
-            KugouLiteVipSourceResolver(wrongContainer.runtime, { 1L })
-                .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes))),
-        )
+        val conflictingLabel = failureSession(source(HI, "mp3"))
+        val playable = KugouLiteVipSourceResolver(conflictingLabel.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)))
+        assertTrue("$playable", playable is LiteVipSourceResult.Success)
+        assertEquals(AudioQuality.HiRes, (playable as LiteVipSourceResult.Success).source.resolvedQuality)
         val unsafe = failureSession(
             """{"status":1,"errcode":0,"error_code":0,"url":["https://evil.example/a.flac"],"hash":"$HI","std_hash":"$STD","extName":"flac","timeLength":210,"bitRate":1000000,"fileSize":123456}""",
         )
@@ -1704,7 +1701,7 @@ class KugouLiteVipSourceResolverTest {
         }
     }
 
-    @Test fun knownLossyContainerCannotMasqueradeAsHiResEvenWithSafeUri() = runBlocking {
+    @Test fun metadataMismatchDoesNotOverrideAuthorizedExactHiResRendition() = runBlocking {
         val session = SessionFixture { request ->
             when (request.purpose) {
                 LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
@@ -1716,15 +1713,14 @@ class KugouLiteVipSourceResolverTest {
                 else -> error("Unexpected dispatch")
             }
         }
-        assertEquals(
-            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
-            KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
-                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), LiteVipQualityIntent.EXACT_MANUAL),
-            ),
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+            LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), LiteVipQualityIntent.EXACT_MANUAL),
         )
+        assertTrue("$result", result is LiteVipSourceResult.Success)
+        assertEquals(AudioQuality.HiRes, (result as LiteVipSourceResult.Success).source.resolvedQuality)
     }
 
-    @Test fun explicitContainerLabelsCannotBeUpgradedByFlacUriSuffix() = runBlocking {
+    @Test fun explicitContainerLabelsAreAdvisoryWhenRenditionIdentityIsVerified() = runBlocking {
         for (extName in listOf("aac", "wav", "m4a", "ape", "wma", "mystery")) {
             val session = SessionFixture { request ->
                 when (request.purpose) {
@@ -1737,17 +1733,15 @@ class KugouLiteVipSourceResolverTest {
                     else -> error("Unexpected dispatch")
                 }
             }
-            assertEquals(
-                "$extName must remain a hard conflict",
-                LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
-                KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
-                    LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), LiteVipQualityIntent.EXACT_MANUAL),
-                ),
+            val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), LiteVipQualityIntent.EXACT_MANUAL),
             )
+            assertTrue("$extName: $result", result is LiteVipSourceResult.Success)
+            assertEquals(AudioQuality.HiRes, (result as LiteVipSourceResult.Success).source.resolvedQuality)
         }
     }
 
-    @Test fun weakLosslessLabelRequiresEveryCandidateUriToConfirmFlac() = runBlocking {
+    @Test fun alternateBackupSuffixDoesNotRejectAuthorizedPrimarySource() = runBlocking {
         val session = SessionFixture { request ->
             when (request.purpose) {
                 LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
@@ -1759,12 +1753,11 @@ class KugouLiteVipSourceResolverTest {
                 else -> error("Unexpected dispatch")
             }
         }
-        assertEquals(
-            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
-            KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
-                LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), LiteVipQualityIntent.EXACT_MANUAL),
-            ),
+        val result = KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+            LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes), LiteVipQualityIntent.EXACT_MANUAL),
         )
+        assertTrue("$result", result is LiteVipSourceResult.Success)
+        assertEquals(AudioQuality.HiRes, (result as LiteVipSourceResult.Success).source.resolvedQuality)
     }
 
     @Test fun freeHiResDeniedThenVipSqQueriesEntitlementWhenReached() = runBlocking {

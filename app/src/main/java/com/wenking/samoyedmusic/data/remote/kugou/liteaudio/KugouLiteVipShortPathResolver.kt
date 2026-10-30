@@ -294,10 +294,8 @@ internal class KugouLiteVipShortPathResolver(
         // is diagnostic-only in the official client. The exact-song boundary is established
         // earlier by the hydrated album_audio_id plus /v1/authorization auth/open_time.
         val effectiveResourceHash = source.returnedHash ?: baseHash
-        if (source.extName?.let { it.lowercase() !in setOf("mp3", "ogg") } == true) {
-            trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "EXT_MISMATCH")
-            return fail(LiteVipSourceFailure.InvalidProviderResponse)
-        }
+        // An extName echo is not a protected song identity. Allow the authorized source
+        // to be decoded by Media3 even when its metadata label differs from the URI.
         trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_IDENTITY_ADMISSION, "SUCCESS")
         val candidates = source.urls + source.backupUrls
         if (candidates.isEmpty()) {

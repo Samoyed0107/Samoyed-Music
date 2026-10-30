@@ -369,11 +369,12 @@ internal object KugouLiteAudioSourceAdmission {
         if (urls.any { !uriPolicy(it) }) {
             return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URI_REJECTED)
         }
+        // Bitrate and extName are format hints, not authorization or song identity.
+        // Reject invalid rights/structural duration/size, but let the media extractor
+        // determine whether the independently authorized payload can be decoded.
         if (root.strictInt("priv_status") != 1 ||
-            root.strictInt("bitRate") != 128_000 ||
             root.strictInt("timeLength")?.let { it > 0 && it <= 24 * 60 * 60 } != true ||
-            root.strictLong("fileSize")?.let { it > 0L && it <= 4L * 1024 * 1024 * 1024 } != true ||
-            root.string("extName")?.lowercase() != "mp3"
+            root.strictLong("fileSize")?.let { it > 0L && it <= 4L * 1024 * 1024 * 1024 } != true
         ) {
             return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
         }
@@ -414,7 +415,7 @@ internal object KugouLiteAudioSourceAdmission {
         return finish(
             KugouLiteAudioSourceOutcome.Playable(
                 uri = urls.first(),
-                bitRate = 128_000,
+                bitRate = root.strictInt("bitRate")?.takeIf { it > 0 } ?: 128_000,
                 timeLengthSeconds = root.strictInt("timeLength")!!,
                 fileSizeBytes = root.strictLong("fileSize")!!,
             ),

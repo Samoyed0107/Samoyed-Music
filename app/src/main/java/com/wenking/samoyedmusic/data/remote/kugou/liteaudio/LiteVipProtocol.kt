@@ -655,7 +655,9 @@ internal enum class LiteVipChargedMediaUriAdmission {
     EXTENSION,
 }
 
-internal fun String.liteVipChargedMediaUriAdmission(): LiteVipChargedMediaUriAdmission {
+internal fun String.liteVipChargedMediaUriAdmission(
+    requireKnownExtension: Boolean = true,
+): LiteVipChargedMediaUriAdmission {
     if (isBlank() || this != trim() || any { it.isWhitespace() || it.isISOControl() }) {
         return LiteVipChargedMediaUriAdmission.FORMAT
     }
@@ -671,12 +673,23 @@ internal fun String.liteVipChargedMediaUriAdmission(): LiteVipChargedMediaUriAdm
     if (uri.port !in allowedPorts) return LiteVipChargedMediaUriAdmission.PORT
     if (uri.rawPath != uri.path || !uri.path.startsWith("/")) return LiteVipChargedMediaUriAdmission.PATH
     val extension = uri.path.substringAfterLast('.', "").lowercase()
-    if (extension !in setOf("mp3", "ogg", "flac")) return LiteVipChargedMediaUriAdmission.EXTENSION
+    // Download stays on the historical explicit-container policy. Playback accepts opaque
+    // media paths: format/codec compatibility is established by the actual Media3 extractor,
+    // not by a provider URI suffix, while trusted host/scheme/path checks remain mandatory.
+    if (requireKnownExtension && extension !in setOf("mp3", "ogg", "flac")) {
+        return LiteVipChargedMediaUriAdmission.EXTENSION
+    }
     return LiteVipChargedMediaUriAdmission.SAFE
 }
 
 internal fun String.isSafeLiteVipChargedMediaUri(): Boolean =
     liteVipChargedMediaUriAdmission() == LiteVipChargedMediaUriAdmission.SAFE
+
+internal fun String.liteVipPlaybackMediaUriAdmission(): LiteVipChargedMediaUriAdmission =
+    liteVipChargedMediaUriAdmission(requireKnownExtension = false)
+
+internal fun String.isSafeLiteVipPlaybackMediaUri(): Boolean =
+    liteVipPlaybackMediaUriAdmission() == LiteVipChargedMediaUriAdmission.SAFE
 
 private val LITE_VIP_HTTP_MEDIA_HOSTS = setOf(
     "fsandroid.kugou.com",
@@ -685,7 +698,7 @@ private val LITE_VIP_HTTP_MEDIA_HOSTS = setOf(
 )
 
 internal fun String.liteVipShortPathMediaUriAdmission(): LiteVipChargedMediaUriAdmission {
-    val admission = liteVipChargedMediaUriAdmission()
+    val admission = liteVipPlaybackMediaUriAdmission()
     if (admission != LiteVipChargedMediaUriAdmission.SAFE) return admission
     val uri = runCatching { URI(this) }.getOrElse { return LiteVipChargedMediaUriAdmission.FORMAT }
     if (uri.scheme.equals("http", ignoreCase = true) &&

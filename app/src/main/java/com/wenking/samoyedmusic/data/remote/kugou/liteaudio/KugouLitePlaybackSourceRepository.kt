@@ -179,16 +179,14 @@ internal fun String.isRestrictedLiteAudioUri(): Boolean {
         return (host == "kugou.com" || host.endsWith(".kugou.com")) &&
             parsed.port in setOf(-1, 443) &&
             parsed.rawPath == parsed.path &&
-            parsed.path.startsWith("/") &&
-            parsed.path.lowercase().endsWith(".mp3")
+            parsed.path.startsWith("/")
     }
     return parsed.scheme == "http" &&
         host in setOf("fs.youthandroid2.kugou.com", "fs.youthandroid.kugou.com") &&
         parsed.port == -1 &&
         parsed.rawQuery == null &&
         parsed.rawPath == parsed.path &&
-        parsed.path.startsWith("/") &&
-        parsed.path.lowercase().endsWith(".mp3")
+        parsed.path.startsWith("/")
 }
 
 /** Routing is chosen once from the queue entry; a Lite failure can never invoke Standard. */

@@ -771,7 +771,7 @@ internal class KugouLiteVipSourceResolver(
                 standardHashState,
                 containerState,
             )
-            val rejectedUri = sourceCandidates.firstOrNull { !it.isSafeLiteVipChargedMediaUri() }
+            val rejectedUri = sourceCandidates.firstOrNull { !it.isSafeLiteVipPlaybackMediaUri() }
             when {
                 sourceCandidates.isEmpty() ->
                     LiteAudioPlaybackDiagnostics.emitChargedUri(
@@ -810,12 +810,9 @@ internal class KugouLiteVipSourceResolver(
                 )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
             }
-            if (containerState == "CONFLICT") {
-                LiteAudioPlaybackDiagnostics.emitChargedReject(
-                    diagnosticAttempt, candidate.quality, "CONTAINER_CONFLICT", "TERMINAL_FAILURE",
-                )
-                return failure(LiteVipSourceFailure.InvalidProviderResponse)
-            }
+            // Provider extName is advisory: even an explicit label can be stale or use a
+            // different naming convention. Identity, entitlement and URI safety still gate
+            // admission; the media extractor decides whether the returned bytes are playable.
             // Even explicit quality denials cannot carry a malicious present URI.
             // Validate every advertised location before deciding to downgrade.
             if (rejectedUri != null) {
@@ -890,12 +887,7 @@ internal class KugouLiteVipSourceResolver(
                 )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
             }
-            if (containerState == "MISSING") {
-                LiteAudioPlaybackDiagnostics.emitChargedReject(
-                    diagnosticAttempt, candidate.quality, "CONTAINER_MISSING", "TERMINAL_FAILURE",
-                )
-                return failure(LiteVipSourceFailure.InvalidProviderResponse)
-            }
+            // Missing extName is not missing protected rendition identity.
             val resolvedQuality = candidateEvidence.quality
                 ?.takeIf { normalizedRenditionHash(candidateEvidence.hash) == candidate.hash }
                 ?: run {
@@ -923,7 +915,7 @@ internal class KugouLiteVipSourceResolver(
                 )
                 continue
             }
-            val uri = sourceCandidates.firstOrNull(String::isSafeLiteVipChargedMediaUri)
+            val uri = sourceCandidates.firstOrNull(String::isSafeLiteVipPlaybackMediaUri)
                 ?: run {
                     LiteAudioPlaybackDiagnostics.emitChargedReject(
                         diagnosticAttempt, candidate.quality, "URI_REJECTED", "TERMINAL_FAILURE",
@@ -1049,7 +1041,7 @@ internal class KugouLiteVipSourceResolver(
     }
 
     private fun chargedUriRejectCategory(uri: String): String {
-        return uri.liteVipChargedMediaUriAdmission().name
+        return uri.liteVipPlaybackMediaUriAdmission().name
     }
 
     private fun failure(value: LiteVipSourceFailure): LiteVipSourceResult =

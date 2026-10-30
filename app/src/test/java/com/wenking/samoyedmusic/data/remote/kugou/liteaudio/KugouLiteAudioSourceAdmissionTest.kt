@@ -149,15 +149,36 @@ class KugouLiteAudioSourceAdmissionTest {
         )
     }
 
+    @Test fun formatMetadataDoesNotRejectIndependentlyAuthorizedFreeAudio() {
+        for (ext in listOf("aac", "m4a", "wav", "unknown")) {
+            val body = bytes(
+                """{"status":1,"errcode":0,"priv_status":1,"bitRate":192000,"timeLength":402,"fileSize":6446384,"hash":"$hash","std_hash":"$hash","extName":"$ext","auth_through":[],"url":["$uri"]}""",
+            )
+            assertTrue("$ext", KugouLiteAudioSourceAdmission.admit(200, body, hash) is KugouLiteAudioSourceOutcome.Playable)
+        }
+    }
+
+    @Test fun freeSourceUriExtensionIsNotAnAuthorizationGate() {
+        val alternateUri = "https://fs.youthandroid2.kugou.com/audio/$hash.m4a"
+        val alternate = KugouLiteAudioSourceAdmission.admit(
+            200,
+            playable(urls = "\"$alternateUri\""),
+            hash,
+        )
+        assertTrue("$alternate", alternate is KugouLiteAudioSourceOutcome.Playable)
+        assertEquals(alternateUri, (alternate as KugouLiteAudioSourceOutcome.Playable).uri)
+        assertTrue(!"https://evil.example/audio/$hash.m4a".isRestrictedLiteAudioUri())
+        assertTrue(!"file://fs.youthandroid2.kugou.com/audio/$hash.m4a".isRestrictedLiteAudioUri())
+    }
+
     @Test fun missingSourceIsDistinctFromMalformedSource() {
         assertEquals(
             KugouLiteAudioSourceOutcome.SourceMissing,
             KugouLiteAudioSourceAdmission.admit(200, playable(urls = ""), hash),
         )
-        assertEquals(
-            KugouLiteAudioSourceOutcome.InvalidResponse,
-            KugouLiteAudioSourceAdmission.admit(200, playable(bitRate = 320000), hash),
-        )
+        val alternateBitrate = KugouLiteAudioSourceAdmission.admit(200, playable(bitRate = 320000), hash)
+        assertTrue(alternateBitrate is KugouLiteAudioSourceOutcome.Playable)
+        assertEquals(320000, (alternateBitrate as KugouLiteAudioSourceOutcome.Playable).bitRate)
         assertEquals(
             KugouLiteAudioSourceOutcome.InvalidResponse,
             KugouLiteAudioSourceAdmission.admit(
