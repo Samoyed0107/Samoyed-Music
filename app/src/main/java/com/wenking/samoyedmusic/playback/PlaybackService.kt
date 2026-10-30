@@ -22,6 +22,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTracker
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.purchased.KugouPurchasedPlaybackEvidenceSource
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteUnifiedPlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceResolver
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
@@ -260,6 +261,7 @@ class PlaybackService : MediaSessionService() {
                     authenticatedSourceDataSource = KugouAuthenticatedSourceRemoteDataSource(
                         KugouAuthenticatedTrackerClient(productionAuthRuntime),
                     ),
+                    purchasedPlaybackEvidenceSource = KugouPurchasedPlaybackEvidenceSource(productionAuthRuntime),
                 ),
                 lite = if (providerNetworkAllowed) {
                     KugouLiteUnifiedPlaybackSourceRepository(

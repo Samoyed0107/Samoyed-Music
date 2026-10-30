@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.JsonParseException
 import com.google.gson.annotations.SerializedName
 import com.wenking.samoyedmusic.core.model.AudioQuality
@@ -195,6 +196,7 @@ internal data class KugouSourceEnvelopeDto(
     @SerializedName("priv_status") val privilegeStatus: Int?,
     val q: String?,
     @SerializedName("fail_process") val failProcess: List<String>?,
+    @SerializedName("hash_offset") val hashOffset: JsonElement?,
 )
 
 internal data class KugouSourceEvidence(
@@ -212,6 +214,7 @@ internal data class KugouSourceEvidence(
     val privilegeStatus: Int?,
     val qualityMarker: String?,
     val failProcess: List<String>,
+    val hasHashOffset: Boolean = false,
 )
 
 internal class KugouSourceResponseParser(
@@ -237,6 +240,9 @@ internal class KugouSourceResponseParser(
                 privilegeStatus = dto.privilegeStatus,
                 qualityMarker = dto.q,
                 failProcess = dto.failProcess.orEmpty(),
+                hasHashOffset = dto.hashOffset?.let { offset ->
+                    !offset.isJsonNull && (!offset.isJsonObject || offset.asJsonObject.size() > 0)
+                } == true,
             ),
         )
     }
