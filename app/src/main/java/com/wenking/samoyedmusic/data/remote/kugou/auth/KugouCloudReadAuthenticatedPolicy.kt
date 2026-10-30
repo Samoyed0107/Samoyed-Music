@@ -29,6 +29,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
 internal val CLOUD_READ_AUTHENTICATED_PURPOSE = AuthenticatedRequestPurpose("cloud-read")
+internal const val CLOUD_READ_MAX_RESPONSE_BYTES = 1_048_576L
 
 internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
     mapOf(
@@ -150,6 +151,12 @@ internal class KugouCloudEncryptedWireFactory(
         val requestBuilder = Request.Builder()
             .url(providerUrl)
             .post(encryptedBody.toRequestBody())
+        if (operation == KugouCloudEncryptedOperation.CloudRead) {
+            requestBuilder.tag(
+                KugouAuthResponseLimit::class.java,
+                KugouAuthResponseLimit(CLOUD_READ_MAX_RESPONSE_BYTES),
+            )
+        }
         if (!operation.automaticReplayAllowed) {
             requestBuilder.tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
         }

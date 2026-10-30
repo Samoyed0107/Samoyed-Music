@@ -75,6 +75,10 @@ internal class KugouLiteCloudReadAuthenticatedPolicy(
             request = Request.Builder()
                 .url(providerUrl)
                 .post(encryptedBody.toRequestBody())
+                .tag(
+                    KugouAuthResponseLimit::class.java,
+                    KugouAuthResponseLimit(CLOUD_READ_MAX_RESPONSE_BYTES),
+                )
                 .build(),
             responseBodyTransformer = { response ->
                 response.bodyBytes

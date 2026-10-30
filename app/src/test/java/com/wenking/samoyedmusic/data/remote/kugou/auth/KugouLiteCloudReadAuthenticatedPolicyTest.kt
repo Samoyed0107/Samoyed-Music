@@ -36,6 +36,10 @@ class KugouLiteCloudReadAuthenticatedPolicyTest {
         assertEquals("11590", request.url.queryParameter("clientver"))
         assertEquals("1700000000", request.url.queryParameter("clienttime"))
         assertEquals(device.mid, request.url.queryParameter("mid"))
+        assertEquals(
+            1_048_576L,
+            request.tag(KugouAuthResponseLimit::class.java)?.maximumBytes,
+        )
         assertTrue(requireNotNull(request.url.queryParameter("p")).matches(Regex("[0-9A-F]{256}")))
         assertNotNull(request.url.queryParameter("key"))
         assertFalse(request.url.toString().contains(liteCredential.token))

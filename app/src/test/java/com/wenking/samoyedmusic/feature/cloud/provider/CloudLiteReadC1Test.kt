@@ -202,7 +202,7 @@ class CloudLiteReadC1Test {
         yield()
         pending[0].complete(CloudReadResult.Success(CloudReadSnapshot(standard.accountIdentity, standard.sessionGeneration, 0, emptyList())))
         yield()
-        assertEquals(CloudReadState.Loading(lite.accountIdentity), owner.state)
+        assertEquals(CloudReadState.Loading(lite.accountIdentity, lite.sessionGeneration), owner.state)
         pending[1].complete(CloudReadResult.Success(CloudReadSnapshot(lite.accountIdentity, lite.sessionGeneration, 0, emptyList())))
         yield()
         assertTrue(owner.state is CloudReadState.Empty)

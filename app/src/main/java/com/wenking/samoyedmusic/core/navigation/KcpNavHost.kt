@@ -101,7 +101,10 @@ import com.wenking.samoyedmusic.feature.account.session.authenticatedAccountIden
 import com.wenking.samoyedmusic.feature.cloud.CloudSearchScreen
 import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerScreen
 import com.wenking.samoyedmusic.feature.cloud.PrivateMusicCloudScreen
-import com.wenking.samoyedmusic.feature.cloud.Stage1CloudLibraryState
+import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerAuthoritySlot
+import com.wenking.samoyedmusic.feature.cloud.cloudReadAuthorityBindingOrNull
+import com.wenking.samoyedmusic.feature.cloud.cloudReadSessionStateForAuthority
+import com.wenking.samoyedmusic.feature.cloud.projectCloudReadStateForAuthority
 import com.wenking.samoyedmusic.feature.cloud.cloudMembershipCount
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudDeleteAuthBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
@@ -380,13 +383,21 @@ fun KcpNavHost(
     val privateAccountSessionState =
         if (standardPrivateAuthoritySelected) accountSessionState else AccountSessionState.LoggedOut
     val selectedAuthContext = (authState as? ProductionAuthState.LoggedIn)?.context
+    val cloudReadAuthorityBinding = cloudReadAuthorityBindingOrNull(
+        selectedAccountBackend,
+        selectedAuthContext,
+    )
+    val cloudReadAccountSessionState = cloudReadSessionStateForAuthority(
+        accountSessionState,
+        cloudReadAuthorityBinding,
+    )
     val privateProfileState = currentProfileState(
         profileState = profileState,
         accountIdentity = selectedAuthContext?.accountIdentity,
         sessionGeneration = selectedAuthContext?.sessionGeneration,
     )
     val privateListeningRankState = listeningRankState
-    val privateCloudReadState = if (standardPrivateAuthoritySelected) cloudReadState else CloudReadState.LoginRequired
+    val privateCloudReadState = projectCloudReadStateForAuthority(cloudReadState, cloudReadAuthorityBinding)
     val privateCloudWriteState = if (standardPrivateAuthoritySelected) cloudWriteState else CloudWriteState.Idle
     val pageLyricsPresentationPreferenceStore = remember(context.applicationContext) {
         PageLyricsPresentationPreferenceStore(context.applicationContext)
@@ -538,7 +549,8 @@ fun KcpNavHost(
     // Not Saveable: restored Lite routes must not reconstruct a qualified clicked row.
     val litePlaylistSelections = remember { mutableStateMapOf<String, com.wenking.samoyedmusic.feature.playlist.LitePlaylistSearchSnapshot>() }
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
-    val cloudUploadPickerState = remember { Stage1CloudLibraryState(emptyList()) }
+    val cloudUploadPickerAuthoritySlot = remember { CloudUploadPickerAuthoritySlot() }
+    val cloudUploadPickerState = cloudUploadPickerAuthoritySlot.stateFor(cloudReadAuthorityBinding)
     val myMusicSummary = MyMusicSummaryProjection(
         favoriteSongCount = when (accountLibraryPresentation) {
             AccountLibraryPresentationState.Empty -> 0
@@ -1368,7 +1380,7 @@ fun KcpNavHost(
                 )
             } else {
                 PrivateMusicCloudScreen(
-                    sessionState = privateAccountSessionState,
+                    sessionState = cloudReadAccountSessionState,
                     state = privateCloudReadState,
                     writeState = privateCloudWriteState,
                     playerState = playerState,
@@ -1408,7 +1420,7 @@ fun KcpNavHost(
                 )
             } else {
                 CloudSearchScreen(
-                    sessionState = privateAccountSessionState,
+                    sessionState = cloudReadAccountSessionState,
                     state = privateCloudReadState,
                     writeState = privateCloudWriteState,
                     localTracks = localTracks,
@@ -1440,7 +1452,7 @@ fun KcpNavHost(
                 )
             } else {
                 CloudUploadPickerScreen(
-                    sessionState = privateAccountSessionState,
+                    sessionState = cloudReadAccountSessionState,
                     pickerStateOwner = cloudUploadPickerState,
                     onLogin = {
                         onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))

@@ -512,6 +512,10 @@ fun SamoyedMusicApp(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
+    val cloudReadAuthenticatedRequestContext = accountCloudReadAuthorityOrNull(
+        selectedBackend,
+        authRootViewModel.authenticatedRequestContext(selectedBackend),
+    )
     val profileAuthenticatedRequestContext = accountProfileReadAuthorityOrNull(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
@@ -611,15 +615,22 @@ fun SamoyedMusicApp(
     LaunchedEffect(
         selectedBackend,
         backendPreference.preferenceRevision,
+        cloudReadAuthenticatedRequestContext?.accountIdentity,
+        cloudReadAuthenticatedRequestContext?.sessionGeneration,
+    ) {
+        cloudReadStateOwner.refreshAuthBinding()
+        if (cloudReadAuthenticatedRequestContext != null) {
+            cloudReadStateOwner.refresh()
+        }
+    }
+    LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
         authenticatedRequestContext?.accountIdentity,
         authenticatedRequestContext?.sessionGeneration,
     ) {
-        cloudReadStateOwner.refreshAuthBinding()
         cloudWriteStateOwner.refreshAuthBinding()
         accountWriteStateOwner.refreshAuthBinding()
-        if (authenticatedRequestContext != null) {
-            cloudReadStateOwner.refresh()
-        }
     }
     LaunchedEffect(
         selectedBackend,
@@ -1125,10 +1136,10 @@ fun SamoyedMusicApp(
                     onListeningRankLoad = { period ->
                         if (listeningRankAuthenticatedRequestContext != null) listeningRankStateOwner.load(period)
                     },
-                    cloudReadState = if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.state else com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState.LoginRequired,
+                    cloudReadState = cloudReadStateOwner.state,
                     cloudWriteState = cloudWriteStateOwner.state,
                     onCloudRefresh = {
-                        if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.refresh()
+                        if (cloudReadAuthenticatedRequestContext != null) cloudReadStateOwner.refresh()
                     },
                     // KcpNavHost owns the R51 namespace guard before dispatching this Standard callback.
                     onCloudDelete = cloudWriteStateOwner::delete,

@@ -130,7 +130,7 @@ class ProfileRankRootConvergenceTest {
         )
         assertTrue(
             app.contains(
-                "cloudReadState = if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.state",
+                "cloudReadState = cloudReadStateOwner.state",
             ),
         )
         assertTrue(nav.contains("val privateProfileState = currentProfileState("))

@@ -60,6 +60,10 @@ class KugouCloudReadAuthenticatedPolicyTest {
         assertEquals("a1f65b6a8fe7e191521406ce8661ae02", provider.url.queryParameter("key"))
         assertEquals("20489", provider.url.queryParameter("clientver"))
         assertEquals("1005", provider.url.queryParameter("appid"))
+        assertEquals(
+            1_048_576L,
+            provider.tag(KugouAuthResponseLimit::class.java)?.maximumBytes,
+        )
         assertNull(provider.url.queryParameter("signature"))
         assertNull(provider.url.queryParameter("token"))
         assertNull(provider.url.queryParameter("userid"))
@@ -84,6 +88,22 @@ class KugouCloudReadAuthenticatedPolicyTest {
             .flatMap { constructor -> constructor.parameterTypes.map(Class<*>::getName) }
 
         assertFalse(parameterTypeNames.contains("kotlin.jvm.functions.Function1"))
+    }
+
+    @Test
+    fun cloudReadResponseBoundDoesNotLeakIntoCloudWrites() {
+        val factory = KugouCloudEncryptedWireFactory(
+            clockSeconds = { 1_700_000_000L },
+            seedProvider = { "abcdef" },
+        )
+
+        listOf(
+            KugouCloudEncryptedOperation.AddFiles,
+            KugouCloudEncryptedOperation.Delete,
+        ).forEach { operation ->
+            val prepared = factory.prepare(operation, "{}", credential, device)
+            assertNull(prepared.request.tag(KugouAuthResponseLimit::class.java))
+        }
     }
 
     @Test

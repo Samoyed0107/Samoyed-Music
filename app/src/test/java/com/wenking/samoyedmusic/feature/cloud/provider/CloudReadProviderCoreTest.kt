@@ -433,7 +433,13 @@ class CloudReadProviderCoreTest {
         yield()
         pending[0].complete(successSnapshot(context(user = "user-a", generation = 1), emptyList()))
         yield()
-        assertEquals(CloudReadState.Loading(AccountIdentity(AccountProvider.KUGOU, "user-a")), owner.state)
+        assertEquals(
+            CloudReadState.Loading(
+                AccountIdentity(AccountProvider.KUGOU, "user-a"),
+                context(user = "user-a", generation = 1).sessionGeneration,
+            ),
+            owner.state,
+        )
 
         current = context(user = "user-b", generation = 1)
         pending[1].complete(successSnapshot(context(user = "user-a", generation = 1), emptyList()))
