@@ -1,6 +1,9 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailureDiagnosticCategory
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
@@ -48,11 +51,47 @@ internal class KugouCloudPlaybackSourceRepository(
             in 200..299 -> parseCloudPlaybackResponse(response.body)
             AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS -> failed(CloudPlaybackSourceFailure.StaleSession)
             429 -> failed(CloudPlaybackSourceFailure.RateLimited)
-            599 -> failed(if (response.body == "Timeout") CloudPlaybackSourceFailure.Timeout else CloudPlaybackSourceFailure.Network)
+            599 -> failed(response.toCloudPlaybackSyntheticFailure())
             400, 501 -> failed(CloudPlaybackSourceFailure.InvalidResponse)
             else -> failed(CloudPlaybackSourceFailure.ProviderFailure(response.statusCode))
         }
     }
+}
+
+private fun AuthenticatedResponse.toCloudPlaybackSyntheticFailure(): CloudPlaybackSourceFailure =
+    transportFailure?.toCloudPlaybackFailure()
+        ?: when (failureCategory) {
+            AuthFailureDiagnosticCategory.CONNECTION,
+            AuthFailureDiagnosticCategory.TLS,
+            -> CloudPlaybackSourceFailure.Network
+            AuthFailureDiagnosticCategory.TIMEOUT -> CloudPlaybackSourceFailure.Timeout
+            AuthFailureDiagnosticCategory.AUTH -> CloudPlaybackSourceFailure.AuthRequired
+            AuthFailureDiagnosticCategory.SESSION -> CloudPlaybackSourceFailure.StaleSession
+            AuthFailureDiagnosticCategory.PROVIDER -> CloudPlaybackSourceFailure.ProviderFailure(statusCode)
+            AuthFailureDiagnosticCategory.OTHER,
+            null,
+            -> CloudPlaybackSourceFailure.InvalidResponse
+        }
+
+private fun AuthFailure.toCloudPlaybackFailure(): CloudPlaybackSourceFailure = when (this) {
+    AuthFailure.Network -> CloudPlaybackSourceFailure.Network
+    AuthFailure.Timeout -> CloudPlaybackSourceFailure.Timeout
+    AuthFailure.RateLimited -> CloudPlaybackSourceFailure.RateLimited
+    AuthFailure.InvalidResponse -> CloudPlaybackSourceFailure.InvalidResponse
+    is AuthFailure.ProviderFailure -> CloudPlaybackSourceFailure.ProviderFailure(code)
+    AuthFailure.SessionExpired,
+    AuthFailure.ProviderSessionRevoked,
+    AuthFailure.RemoteDeviceKick,
+    -> CloudPlaybackSourceFailure.StaleSession
+    AuthFailure.InvalidCredentials,
+    AuthFailure.ChallengeExpired,
+    is AuthFailure.RiskVerificationRequired,
+    is AuthFailure.DeviceValidationRequired,
+    AuthFailure.ReAuthRequired,
+    AuthFailure.SecureValidationUnavailable,
+    AuthFailure.AccessDenied,
+    AuthFailure.AccountIdentityMismatch,
+    -> CloudPlaybackSourceFailure.AuthRequired
 }
 
 internal class BackendCloudPlaybackSourceRepository(

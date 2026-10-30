@@ -170,8 +170,17 @@ class KugouCloudPlaybackProtocolTest {
         current = true
         val staleTransport = cloudTestContext(executor = AuthenticatedRequestExecutor { current = false; throw java.io.IOException("fixture") })
         assertEquals(CloudPlaybackSourceFailure.StaleSession, (KugouCloudPlaybackSourceRepository { current }.resolve(staleTransport, source) as CloudPlaybackSourceResult.Failure).failure)
-        for ((status, expected) in listOf(429 to CloudPlaybackSourceFailure.RateLimited, 599 to CloudPlaybackSourceFailure.Network, 401 to CloudPlaybackSourceFailure.ProviderFailure(401))) {
-            val ctx = cloudTestContext(executor = AuthenticatedRequestExecutor { AuthenticatedResponse(status, "") })
+        for ((response, expected) in listOf(
+            AuthenticatedResponse(429, "") to CloudPlaybackSourceFailure.RateLimited,
+            AuthenticatedResponse(
+                599,
+                "",
+                failureCategory = AuthFailureDiagnosticCategory.CONNECTION,
+                transportFailure = AuthFailure.Network,
+            ) to CloudPlaybackSourceFailure.Network,
+            AuthenticatedResponse(401, "") to CloudPlaybackSourceFailure.ProviderFailure(401),
+        )) {
+            val ctx = cloudTestContext(executor = AuthenticatedRequestExecutor { response })
             assertEquals(expected, (KugouCloudPlaybackSourceRepository { true }.resolve(ctx, source) as CloudPlaybackSourceResult.Failure).failure)
         }
     }

@@ -689,6 +689,7 @@ internal class KugouLiteAuthProviderGateway(
                     599,
                     result.error.toString(),
                     failureCategory = result.diagnosticCategory,
+                    transportFailure = result.error,
                 )
             }
         }
@@ -765,7 +766,12 @@ internal class KugouLiteAuthProviderGateway(
                 RuntimeClosureDiagnostics.rankSynthetic599ForPadRank(
                     coroutineContext[RankPadDiagnosticAttempt], result.diagnosticCategory,
                 )
-                AuthenticatedResponse(599, result.error.toString(), failureCategory = result.diagnosticCategory)
+                AuthenticatedResponse(
+                    599,
+                    result.error.toString(),
+                    failureCategory = result.diagnosticCategory,
+                    transportFailure = result.error,
+                )
             }
         }
     }

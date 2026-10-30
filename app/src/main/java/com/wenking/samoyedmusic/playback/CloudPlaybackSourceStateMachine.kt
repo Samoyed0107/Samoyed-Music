@@ -16,6 +16,7 @@ internal sealed interface CloudPlaybackSourceFailure {
     data object RateLimited : CloudPlaybackSourceFailure
     data object SourceMissing : CloudPlaybackSourceFailure
     data object InvalidResponse : CloudPlaybackSourceFailure
+    data object MediaSourceFailed : CloudPlaybackSourceFailure
     data class ProviderFailure(val code: Int?) : CloudPlaybackSourceFailure
 }
 
@@ -91,6 +92,15 @@ internal class CloudPlaybackSourceStateMachine(
     fun onPlayRequested(): Boolean = when (state) {
         CloudPlaybackSourceState.Unresolved, is CloudPlaybackSourceState.Failed -> startResolution()
         else -> false
+    }
+
+    fun onMediaSourceFailure(id: PlaybackQueueEntryId, expectedAttemptId: Long): Boolean {
+        if (id != current || attemptId != expectedAttemptId || state !is CloudPlaybackSourceState.Resolved) return false
+        job?.cancel()
+        job = null
+        state = CloudPlaybackSourceState.Failed(CloudPlaybackSourceFailure.MediaSourceFailed)
+        observer?.invoke()
+        return true
     }
 
     private fun startResolution(): Boolean {

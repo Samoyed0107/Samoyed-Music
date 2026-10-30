@@ -310,6 +310,7 @@ data class AuthenticatedResponse(
     val bodyBytes: ByteArray? = null,
     val safeProviderHeaders: Map<String, String> = emptyMap(),
     val failureCategory: AuthFailureDiagnosticCategory? = null,
+    val transportFailure: AuthFailure? = null,
 )
 
 const val AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS = 409

@@ -370,6 +370,13 @@ internal class ServicePlaybackCoordinator(
         val playWhenReady: Boolean,
     )
 
+    private data class PendingCloudSourceRecovery(
+        val occurrenceId: PlaybackQueueEntryId,
+        val generation: Long,
+        val sourceAttemptId: Long,
+        val playWhenReady: Boolean,
+    )
+
     private var traversalSession = PlaybackTraversalSession.Empty
     private var queueEntries: List<PlaybackQueueEntry> = emptyList()
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
@@ -383,6 +390,7 @@ internal class ServicePlaybackCoordinator(
         }
     private var pendingPositionRestore: PendingPositionRestore? = null
     private var pendingFreshSourceRecovery: PendingFreshSourceRecovery? = null
+    private var pendingCloudSourceRecovery: PendingCloudSourceRecovery? = null
 
     var snapshot: PlaybackEngineSnapshot = PlaybackEngineSnapshot()
         private set
@@ -511,6 +519,10 @@ internal class ServicePlaybackCoordinator(
     fun playOccurrence(occurrenceId: PlaybackQueueEntryId): Boolean {
         val index = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
         if (index < 0) return false
+        if (occurrenceId == currentOccurrenceId && isCloudMediaSourceRetry(occurrenceId)) {
+            onPlayRequested()
+            return true
+        }
         val restorePoint = prepareRestorePoint() ?: return false
         return executeCoherentMutation("play occurrence", restorePoint) {
             engine.seekToItem(index, playWhenReady = true)
@@ -624,13 +636,65 @@ internal class ServicePlaybackCoordinator(
         val remoteId = currentOccurrenceId
         val manualRemoteRetry = remoteId != null && remoteOwner?.stateFor(remoteId) is RemotePlaybackSourceState.Failed
         val remotePrepared = if (manualRemoteRetry) prepareFreshRemoteGenerationForManualRetry(remoteId) else false
+        val cloudOwner = cloudSourceStateMachine
+        val cloudId = currentOccurrenceId
+        val manualCloudRetry = cloudId != null && isCloudMediaSourceRetry(cloudId)
+        val cloudPrepared = if (manualCloudRetry) {
+            prepareFreshCloudGenerationForManualRetry(checkNotNull(cloudId), checkNotNull(cloudOwner))
+        } else {
+            false
+        }
         val catalogStarted = remoteOwner?.onPlayRequested() == true
-        val cloudStarted = cloudSourceStateMachine?.onPlayRequested() == true
+        val cloudStarted = if (manualCloudRetry && !cloudPrepared) false else cloudOwner?.onPlayRequested() == true
         if (catalogStarted && manualRemoteRetry && remotePrepared) {
             stableError = null
             engine.prepare(true)
         }
-        if (catalogStarted || cloudStarted || manualRemoteRetry) publishSnapshot()
+        if (cloudStarted && manualCloudRetry && cloudPrepared) stableError = null
+        if (manualCloudRetry) discardStalePendingCloudSourceRecovery()
+        if (catalogStarted || cloudStarted || manualRemoteRetry || manualCloudRetry) publishSnapshot()
+    }
+
+    private fun isCloudMediaSourceRetry(occurrenceId: PlaybackQueueEntryId): Boolean =
+        ((cloudSourceStateMachine?.stateFor(occurrenceId) as? CloudPlaybackSourceState.Failed)?.failure ==
+            CloudPlaybackSourceFailure.MediaSourceFailed)
+
+    private fun prepareFreshCloudGenerationForManualRetry(
+        occurrenceId: PlaybackQueueEntryId,
+        owner: CloudPlaybackSourceStateMachine,
+    ): Boolean {
+        val registry = remoteMaterializationRegistry ?: return false
+        val index = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
+        val entry = queueEntries.getOrNull(index)
+            ?.takeIf { it.requiresPrivateMusicCloudResolution() }
+            ?: return false
+        val currentAttempt = owner.attemptIdFor(occurrenceId) ?: return false
+        if (currentAttempt == Long.MAX_VALUE) {
+            stableError = PlaybackError.EngineFailure("Cloud source attempt id exhausted")
+            return false
+        }
+        val nextAttempt = currentAttempt + 1L
+        val generation = registry.generationFor(occurrenceId) ?: return false
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        return try {
+            val previousGeneration = registry.resetGeneration(occurrenceId, nextAttempt)
+            check(previousGeneration == generation) { "Cloud source generation changed during manual recovery" }
+            engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextAttempt))
+            pendingCloudSourceRecovery = PendingCloudSourceRecovery(
+                occurrenceId = occurrenceId,
+                generation = nextAttempt,
+                sourceAttemptId = nextAttempt,
+                playWhenReady = true,
+            )
+            true
+        } catch (_: Exception) {
+            pendingCloudSourceRecovery = null
+            stableError = PlaybackError.EngineFailure("Manual Cloud source recovery preparation failed")
+            false
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
     }
 
     private fun prepareFreshRemoteGenerationForManualRetry(occurrenceId: PlaybackQueueEntryId): Boolean {
@@ -989,9 +1053,22 @@ internal class ServicePlaybackCoordinator(
                 is EngineOccurrenceResolution.Invalid -> stableError = PlaybackError.EngineFailure(resolution.detail)
             }
         }
+        invalidateCloudSourceAfterEngineFailure()
         settlePendingPositionRestore()
         reconcileRemoteSources()
         publishSnapshot()
+    }
+
+    private fun invalidateCloudSourceAfterEngineFailure() {
+        if (engine.error == null) return
+        val occurrenceId = currentOccurrenceId ?: return
+        val index = currentQueueIndex()
+        queueEntries.getOrNull(index)
+            ?.takeIf { it.occurrenceId == occurrenceId && it.requiresPrivateMusicCloudResolution() }
+            ?: return
+        val registry = remoteMaterializationRegistry ?: return
+        val sourceAttemptId = registry.acceptedSourceAttemptIdFor(occurrenceId) ?: return
+        cloudSourceStateMachine?.onMediaSourceFailure(occurrenceId, sourceAttemptId)
     }
 
     private fun reconcileRemoteSources() {
@@ -1000,6 +1077,7 @@ internal class ServicePlaybackCoordinator(
         remoteMaterializationRegistry?.reconcile(queueEntries)
         remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         discardStalePendingFreshSourceRecovery()
+        discardStalePendingCloudSourceRecovery()
         deliverAcceptedRemoteSource()
         deliverAcceptedCloudSource()
     }
@@ -1012,6 +1090,20 @@ internal class ServicePlaybackCoordinator(
             registry?.generationFor(pending.occurrenceId) != pending.generation
         ) {
             pendingFreshSourceRecovery = null
+        }
+    }
+
+    private fun discardStalePendingCloudSourceRecovery() {
+        val pending = pendingCloudSourceRecovery ?: return
+        val owner = cloudSourceStateMachine
+        val state = owner?.stateFor(pending.occurrenceId)
+        if (
+            pending.occurrenceId != currentOccurrenceId ||
+            owner?.attemptIdFor(pending.occurrenceId) != pending.sourceAttemptId ||
+            remoteMaterializationRegistry?.generationFor(pending.occurrenceId) != pending.generation ||
+            (state !is CloudPlaybackSourceState.Resolving && state !is CloudPlaybackSourceState.Resolved)
+        ) {
+            pendingCloudSourceRecovery = null
         }
     }
 
@@ -1139,6 +1231,7 @@ internal class ServicePlaybackCoordinator(
     private fun deliverAcceptedCloudSource() {
         val owner = cloudSourceStateMachine ?: return
         val registry = remoteMaterializationRegistry ?: return
+        discardStalePendingCloudSourceRecovery()
         queueEntries.forEachIndexed { index, entry ->
             if (!entry.requiresPrivateMusicCloudResolution()) return@forEachIndexed
             val generation = owner.generationFor(entry.occurrenceId) ?: return@forEachIndexed
@@ -1155,9 +1248,28 @@ internal class ServicePlaybackCoordinator(
             }
         }
         val id = currentOccurrenceId ?: return
+        val generation = owner.generationFor(id) ?: return
         val attempt = owner.attemptIdFor(id) ?: return
         val resolved = owner.stateFor(id) as? CloudPlaybackSourceState.Resolved ?: return
-        registry.materialize(id, attempt, resolved.source)
+        if (!registry.materialize(id, generation, attempt, resolved.source)) return
+        val pending = pendingCloudSourceRecovery
+            ?.takeIf {
+                it.occurrenceId == id &&
+                    it.generation == generation &&
+                    it.sourceAttemptId == attempt
+            }
+            ?: return
+        pendingCloudSourceRecovery = null
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        try {
+            stableError = null
+            engine.prepare(pending.playWhenReady)
+        } catch (_: Exception) {
+            stableError = PlaybackError.EngineFailure("Fresh Cloud source re-prepare failed")
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
     }
 
     private fun currentQueueIndex(): Int = currentOccurrenceId
