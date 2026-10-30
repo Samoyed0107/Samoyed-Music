@@ -251,6 +251,8 @@ class PlaybackService : MediaSessionService() {
             if (providerNetworkAllowed) ProductionAuthRuntimes.production(application) else null,
         )
         val productionAuthRuntime = playbackAuthRuntimes?.standard
+        val liteProductionAuthRuntime = playbackAuthRuntimes?.lite
+        val litePurchasedPlaybackEvidenceSource = liteProductionAuthRuntime?.let(::KugouPurchasedPlaybackEvidenceSource)
         val remoteSourceStateMachine = RemotePlaybackSourceStateMachine(
             scope = serviceScope,
             repository = BackendBoundAudioSourceRepository(
@@ -267,10 +269,12 @@ class PlaybackService : MediaSessionService() {
                     KugouLiteUnifiedPlaybackSourceRepository(
                         freeStandard = KugouLitePlaybackSourceRepository.production(this),
                         vip = KugouLiteVipSourceResolver.production(
-                            requireNotNull(playbackAuthRuntimes).lite,
+                            requireNotNull(liteProductionAuthRuntime),
+                            purchasedPlaybackEvidenceSource = litePurchasedPlaybackEvidenceSource,
                         )::resolve,
                         shortVip = KugouLiteVipShortPathResolver.production(
-                            requireNotNull(playbackAuthRuntimes).lite,
+                            requireNotNull(liteProductionAuthRuntime),
+                            purchasedPlaybackEvidenceSource = litePurchasedPlaybackEvidenceSource,
                         )::resolve,
                         // The canonical generation clock survives transient UI/Auth availability
                         // changes. Never use the nullable availability projection as a fence.

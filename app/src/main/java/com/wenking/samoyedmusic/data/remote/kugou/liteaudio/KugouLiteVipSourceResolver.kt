@@ -39,6 +39,11 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedContentEvidence
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceResult
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceSource
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackProbe
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPurchaseScope
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
@@ -144,6 +149,7 @@ internal class KugouLiteVipSourceResolver(
     private val privilegeParser: LiteVipPrivilegeParser = LiteVipPrivilegeParser(),
     private val identityParser: KugouAudioIdentityResponseParser = KugouAudioIdentityResponseParser(),
     private val sourceParser: LiteChargedSourceParser = LiteChargedSourceParser(),
+    private val purchasedPlaybackEvidenceSource: PurchasedPlaybackEvidenceSource? = null,
 ) {
     suspend fun resolve(request: LiteVipSourceRequest): LiteVipSourceResult = try {
         resolveInternal(request).also { result ->
@@ -397,11 +403,8 @@ internal class KugouLiteVipSourceResolver(
         val selected = initialSelection.rendition
         if (selected.access == PlaybackAccess.VipRequired) {
             ensureEntitlement()?.let { return failure(it) }
-            if (entitlement?.permitsVipRequired(selected.quality) != true &&
-                request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL
-            ) return failure(LiteVipSourceFailure.InsufficientEntitlement)
         }
-        val primarySelection = candidateQualities.firstNotNullOfOrNull { quality ->
+        val baselinePrimarySelection = candidateQualities.firstNotNullOfOrNull { quality ->
             privilege.selectLiteVipRenditionEvidence(
                 quality, LiteVipQualityIntent.EXACT_MANUAL,
             ) { candidate ->
@@ -409,7 +412,15 @@ internal class KugouLiteVipSourceResolver(
                     candidate.access == PlaybackAccess.VipRequired &&
                     entitlement?.permitsVipRequired(candidate.quality) == true
             }
-        } ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
+        }
+        val purchasedCandidateMode =
+            baselinePrimarySelection == null && purchasedPlaybackEvidenceSource != null
+        val primarySelection = baselinePrimarySelection
+            ?: selections.firstOrNull { it.rendition.access == PlaybackAccess.VipRequired }
+            ?: return failure(LiteVipSourceFailure.InsufficientEntitlement)
+        if (baselinePrimarySelection == null && !purchasedCandidateMode) {
+            return failure(LiteVipSourceFailure.InsufficientEntitlement)
+        }
         trace(LiteAudioPlaybackDiagnostics.Stage.VIP_RENDITION_SELECTION)
         val selectedEvidence = primarySelection.evidence
         if (rebindProof != null &&
@@ -430,12 +441,15 @@ internal class KugouLiteVipSourceResolver(
             }
             is RemotePlaybackSourceIdentity.CanonicalCatalog -> {
                 val alreadyKnown = identity.albumAudioId
-                if (alreadyKnown != null) {
+                if (alreadyKnown != null && !purchasedCandidateMode) {
                     if (!alreadyKnown.matches(Regex("[1-9][0-9]*"))) {
                         return failure(LiteVipSourceFailure.InvalidIdentity)
                     }
                     alreadyKnown
                 } else {
+                    if (alreadyKnown != null && !alreadyKnown.matches(Regex("[1-9][0-9]*"))) {
+                        return failure(LiteVipSourceFailure.InvalidIdentity)
+                    }
                     val mixSongId = identity.catalogRef.nativeId
                     trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION)
                     val hydrationResponse = executeCurrent(context, liteVipIdentityRequest(mixSongId))
@@ -445,6 +459,13 @@ internal class KugouLiteVipSourceResolver(
                         mixSongId = mixSongId,
                         expectedStandardHash = baseHash,
                         knownAlbumId = playback.albumId,
+                        expectedQualityHashes = if (purchasedCandidateMode) {
+                            mapOf(primarySelection.rendition.quality to primarySelection.rendition.hash)
+                        } else {
+                            emptyMap()
+                        },
+                        strictQualityHashes = purchasedCandidateMode,
+                        requiredQuality = primarySelection.rendition.quality.takeIf { purchasedCandidateMode },
                     )
                     val parsedIdentity = identityParser.parseDetailed(hydrationResponse.body, lookup)
                     coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
@@ -604,6 +625,9 @@ internal class KugouLiteVipSourceResolver(
                         )
                     }
                     hydratedIdentity = hydrated
+                    if (purchasedCandidateMode && alreadyKnown != null && hydrated.albumAudioId != alreadyKnown) {
+                        return failure(LiteVipSourceFailure.IdentityHydrationFailed)
+                    }
                     if (rebindProof != null && hydrated.albumAudioId != rebindProof.albumAudioId) {
                         return failure(LiteVipSourceFailure.IdentityHydrationFailed)
                     }
@@ -612,24 +636,43 @@ internal class KugouLiteVipSourceResolver(
             }
         }
 
+        var purchasedCandidateAttempted = false
         for (provisional in selections) {
             if (!authRuntime.isCurrent(context)) return failure(LiteVipSourceFailure.StaleSession)
             if (provisional.rendition.access == PlaybackAccess.VipRequired) {
                 ensureEntitlement()?.let { return failure(it) }
             }
-            val selection = privilege.selectLiteVipRenditionEvidence(
+            val baselineSelection = privilege.selectLiteVipRenditionEvidence(
                 provisional.rendition.quality, LiteVipQualityIntent.EXACT_MANUAL,
             ) { candidate ->
                 candidate.access == PlaybackAccess.Free ||
                     candidate.access == PlaybackAccess.VipRequired &&
                     entitlement?.permitsVipRequired(candidate.quality) == true
             }
+            val purchasedSelection = if (
+                baselinePrimarySelection == null &&
+                baselineSelection == null &&
+                purchasedPlaybackEvidenceSource != null &&
+                provisional.rendition.access == PlaybackAccess.VipRequired
+            ) {
+                privilege.selectLiteVipRenditionEvidence(
+                    provisional.rendition.quality,
+                    LiteVipQualityIntent.EXACT_MANUAL,
+                ) { candidate ->
+                    candidate.access == PlaybackAccess.VipRequired &&
+                        candidate.hash.equals(provisional.rendition.hash, ignoreCase = true)
+                }
+            } else {
+                null
+            }
+            val selection = baselineSelection ?: purchasedSelection
             if (selection == null) {
                 if (request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL) {
                     return failure(LiteVipSourceFailure.InsufficientEntitlement)
                 }
                 continue
             }
+            val usingPurchasedAuthority = baselineSelection == null
             val candidate = selection.rendition
             val candidateEvidence = selection.evidence
             LiteAudioPlaybackDiagnostics.emitRenditionDecision(
@@ -685,13 +728,57 @@ internal class KugouLiteVipSourceResolver(
                 }
             }
 
+            if (usingPurchasedAuthority) {
+                if (candidateEvidence.albumAudioId != null &&
+                    candidateEvidence.albumAudioId != albumAudioId
+                ) {
+                    if (request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL) {
+                        return failure(LiteVipSourceFailure.InvalidIdentity)
+                    }
+                    continue
+                }
+                val probe = litePurchasedPlaybackProbeOrNull(
+                    albumAudioId = albumAudioId,
+                    albumId = playback.albumId,
+                    baseHash = baseHash,
+                    quality = candidate.quality,
+                    renditionHash = candidate.hash,
+                )
+                if (probe == null) {
+                    if (request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL) {
+                        return failure(LiteVipSourceFailure.InsufficientEntitlement)
+                    }
+                    continue
+                }
+                if (!authRuntime.isCurrent(context)) {
+                    return failure(LiteVipSourceFailure.StaleSession)
+                }
+                val purchased = purchasedPlaybackEvidenceSource!!.lookup(context, probe)
+                if (!authRuntime.isCurrent(context)) {
+                    return failure(LiteVipSourceFailure.StaleSession)
+                }
+                val currentEvidence = (purchased as? PurchasedPlaybackEvidenceResult.Current)?.evidence
+                if (purchased is PurchasedPlaybackEvidenceResult.Stale) {
+                    return failure(LiteVipSourceFailure.StaleSession)
+                }
+                if (currentEvidence == null ||
+                    !currentEvidence.matchesLitePurchasedPlaybackProbe(context, probe)
+                ) {
+                    if (request.qualityIntent == LiteVipQualityIntent.EXACT_MANUAL) {
+                        return failure(LiteVipSourceFailure.InsufficientEntitlement)
+                    }
+                    continue
+                }
+                purchasedCandidateAttempted = true
+            }
+
             val sourceRequest = liteVipChargedSourceRequest(
                 LiteVipChargedSourceLogical(
                     albumAudioId = albumAudioId,
                     albumId = playback.albumId,
                     fileHash = playbackHash,
                     quality = candidate.quality,
-                    vipType = entitlement?.providerVipType ?: 0,
+                    vipType = if (usingPurchasedAuthority) 0 else entitlement?.providerVipType ?: 0,
                     // Concept CommonSettingPrefs.B1(userid) stores mediastore_paid_record and
                     // defaults to 0. Stage A owns no Provider paid-record mutation/cache authority.
                     ptype = 0,
@@ -970,7 +1057,13 @@ internal class KugouLiteVipSourceResolver(
             effective = null,
             result = "HIGH_TIER_EXHAUSTED",
         )
-        return failure(LiteVipSourceFailure.SourceUnavailable)
+        return failure(
+            if (baselinePrimarySelection == null && !purchasedCandidateAttempted) {
+                LiteVipSourceFailure.InsufficientEntitlement
+            } else {
+                LiteVipSourceFailure.SourceUnavailable
+            },
+        )
     }
 
     private suspend fun executeCurrent(
@@ -1062,9 +1155,63 @@ internal class KugouLiteVipSourceResolver(
 
         fun production(
             runtime: ProductionAuthRuntime,
+            purchasedPlaybackEvidenceSource: PurchasedPlaybackEvidenceSource? = null,
             elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
         ): KugouLiteVipSourceResolver =
-            KugouLiteVipSourceResolver(ProductionLiteVipAuthRuntime(runtime), elapsedMs)
+            KugouLiteVipSourceResolver(
+                ProductionLiteVipAuthRuntime(runtime),
+                elapsedMs,
+                purchasedPlaybackEvidenceSource = purchasedPlaybackEvidenceSource,
+            )
+    }
+}
+
+
+internal fun litePurchasedPlaybackProbeOrNull(
+    albumAudioId: String,
+    albumId: String?,
+    baseHash: String,
+    quality: AudioQuality,
+    renditionHash: String,
+): PurchasedPlaybackProbe? {
+    val parsedAlbumAudioId = albumAudioId.takeIf(POSITIVE_PROVIDER_ID::matches)?.toLongOrNull()
+        ?: return null
+    val parsedAlbumId = albumId?.let { value ->
+        value.takeIf(POSITIVE_PROVIDER_ID::matches)?.toLongOrNull() ?: return null
+    }
+    return runCatching {
+        PurchasedPlaybackProbe(
+            albumAudioId = parsedAlbumAudioId,
+            albumId = parsedAlbumId,
+            baseHash = baseHash,
+            renditionQuality = quality,
+            renditionHash = renditionHash,
+        )
+    }.getOrNull()
+}
+
+internal fun PurchasedContentEvidence.matchesLitePurchasedPlaybackProbe(
+    context: AuthenticatedRequestContext,
+    probe: PurchasedPlaybackProbe,
+): Boolean {
+    if (backendNamespace != KugouSessionNamespace.LITE || !authority().matches(context)) return false
+    val stored = trackIdentity.normalized()
+    val candidate = probe.trackIdentity().normalized()
+    if (stored.providerCatalogRef != candidate.providerCatalogRef) return false
+    if (stored.albumAudioId != candidate.albumAudioId) return false
+    if (stored.hasKnownIdentityConflict(candidate)) return false
+    if (stored.baseHash != candidate.baseHash) return false
+    stored.renditionHashes[probe.renditionQuality]?.let { knownHash ->
+        if (!knownHash.equals(probe.renditionHash, ignoreCase = true)) return false
+    }
+    return when (val scope = purchaseScope) {
+        PurchasedPurchaseScope.Single -> true
+        is PurchasedPurchaseScope.AlbumChild -> {
+            val purchasedAlbumId = scope.purchasedAlbum.nativeId.toLongOrNull() ?: return false
+            probe.albumId != null &&
+                probe.albumId == purchasedAlbumId &&
+                stored.albumId == purchasedAlbumId
+        }
     }
 }
 

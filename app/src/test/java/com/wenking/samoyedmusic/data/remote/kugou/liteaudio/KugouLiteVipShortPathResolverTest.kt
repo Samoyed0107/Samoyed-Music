@@ -8,11 +8,258 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.*
 import com.wenking.samoyedmusic.data.remote.kugou.auth.*
 import com.wenking.samoyedmusic.feature.account.auth.*
+import com.wenking.samoyedmusic.feature.account.purchased.*
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteVipShortPathResolverTest {
+    @Test fun purchasedNonVipStandardStillRequiresExactSongAuthorizationAndChargedSource() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        var purchasedLookups = 0
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                    AuthenticatedResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"userid":42,"album_audio_id":222,"hash":"$STD","auth":"song-auth","open_time":1787673734,"module_id":51}}""",
+                    )
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    assertEquals("0", request.query["vip_type"])
+                    AuthenticatedResponse(200, source())
+                }
+                else -> error("Unexpected Purchased short-path dispatch")
+            }
+        }
+        val purchased = PurchasedPlaybackEvidenceSource { context, probe ->
+            purchasedLookups++
+            assertEquals(KugouSessionNamespace.LITE, context.sessionNamespace)
+            assertEquals(AudioQuality.Standard, probe.renditionQuality)
+            assertEquals(STD, probe.renditionHash)
+            PurchasedPlaybackEvidenceResult.Current(
+                PurchasedContentEvidence(
+                    context.accountIdentity,
+                    context.sessionGeneration,
+                    context.sessionNamespace,
+                    probe.trackIdentity(),
+                    PurchasedPurchaseScope.Single,
+                ),
+            )
+        }
+
+        val result = KugouLiteVipShortPathResolver(
+            authRuntime = session.runtime,
+            elapsedMs = { 1L },
+            purchasedPlaybackEvidenceSource = purchased,
+        ).resolve(LiteVipSourceRequest(providerNativeRequest()))
+
+        assertTrue("$result", result is LiteVipSourceResult.Success)
+        assertEquals(1, purchasedLookups)
+        assertEquals(
+            listOf(
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                LITE_VIP_CHARGED_SOURCE_PURPOSE,
+            ),
+            calls,
+        )
+    }
+
+    @Test fun vipAndFreeListenShortPathSuccessNeverQueryPurchased() = runBlocking {
+        var lookups = 0
+        val purchased = PurchasedPlaybackEvidenceSource { _, _ ->
+            lookups++
+            error("Baseline short-path success must be terminal")
+        }
+
+        suspend fun run(freeListen: Boolean): LiteVipSourceResult {
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> {
+                        if (freeListen) error("FreeListen must not request entitlement")
+                        AuthenticatedResponse(200, entitlement(true))
+                    }
+                    LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                    LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                    else -> error("Unexpected baseline short-path dispatch")
+                }
+            }
+            return KugouLiteVipShortPathResolver(
+                session.runtime,
+                { 1L },
+                purchasedPlaybackEvidenceSource = purchased,
+            ).resolve(
+                LiteVipSourceRequest(
+                    providerNativeRequest(),
+                    allowProviderFreeListenAuthorization = freeListen,
+                ),
+            )
+        }
+
+        assertTrue(run(false) is LiteVipSourceResult.Success)
+        assertTrue(run(true) is LiteVipSourceResult.Success)
+        assertEquals(0, lookups)
+    }
+
+    @Test fun shortPathPurchasedAuthorityIsolationAndLookupFailuresPreserveInsufficientEntitlement() = runBlocking {
+        val cases = listOf<suspend (AuthenticatedRequestContext, PurchasedPlaybackProbe) -> PurchasedPlaybackEvidenceResult>(
+            { context, probe ->
+                PurchasedPlaybackEvidenceResult.Current(
+                    PurchasedContentEvidence(
+                        context.accountIdentity,
+                        SessionGeneration(context.sessionGeneration.value, KugouSessionNamespace.STANDARD),
+                        KugouSessionNamespace.STANDARD,
+                        probe.trackIdentity(),
+                        PurchasedPurchaseScope.Single,
+                    ),
+                )
+            },
+            { context, probe ->
+                PurchasedPlaybackEvidenceResult.Current(
+                    PurchasedContentEvidence(
+                        AccountIdentity(AccountProvider.KUGOU, "99"),
+                        context.sessionGeneration,
+                        context.sessionNamespace,
+                        probe.trackIdentity(),
+                        PurchasedPurchaseScope.Single,
+                    ),
+                )
+            },
+            { context, probe ->
+                PurchasedPlaybackEvidenceResult.Current(
+                    PurchasedContentEvidence(
+                        context.accountIdentity,
+                        SessionGeneration(context.sessionGeneration.value + 1, KugouSessionNamespace.LITE),
+                        KugouSessionNamespace.LITE,
+                        probe.trackIdentity(),
+                        PurchasedPurchaseScope.Single,
+                    ),
+                )
+            },
+            { _, _ -> PurchasedPlaybackEvidenceResult.Unavailable(PurchasedReadFailure.Transport) },
+            { _, _ -> PurchasedPlaybackEvidenceResult.Unavailable(PurchasedReadFailure.RateLimited) },
+            { _, _ -> PurchasedPlaybackEvidenceResult.Unavailable(PurchasedReadFailure.ProviderFailure(503, "HTTP 503")) },
+        )
+
+        cases.forEach { lookup ->
+            val calls = mutableListOf<AuthenticatedRequestPurpose>()
+            val session = SessionFixture { request ->
+                calls += request.purpose
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
+                    else -> error("Rejected Purchased authority must not reach song authorization")
+                }
+            }
+            val result = KugouLiteVipShortPathResolver(
+                session.runtime,
+                { 1L },
+                purchasedPlaybackEvidenceSource = PurchasedPlaybackEvidenceSource(lookup),
+            ).resolve(LiteVipSourceRequest(providerNativeRequest()))
+            assertEquals(
+                LiteVipSourceResult.Failure(LiteVipSourceFailure.InsufficientEntitlement),
+                result,
+            )
+            assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE), calls)
+        }
+    }
+
+    @Test fun shortPathPurchasedLookupAndSourceRemainSessionBoundAndRejectPartialSource() = runBlocking {
+        lateinit var staleSession: SessionFixture
+        staleSession = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
+                else -> error("Stale Purchased lookup must not reach song authorization")
+            }
+        }
+        val stale = KugouLiteVipShortPathResolver(
+            staleSession.runtime,
+            { 1L },
+            purchasedPlaybackEvidenceSource = PurchasedPlaybackEvidenceSource { context, probe ->
+                staleSession.current = false
+                PurchasedPlaybackEvidenceResult.Current(
+                    PurchasedContentEvidence(
+                        context.accountIdentity,
+                        context.sessionGeneration,
+                        context.sessionNamespace,
+                        probe.trackIdentity(),
+                        PurchasedPurchaseScope.Single,
+                    ),
+                )
+            },
+        ).resolve(LiteVipSourceRequest(providerNativeRequest()))
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.StaleSession), stale)
+
+        for (partial in listOf(
+            """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$STD","std_hash":"$STD","hash_offset":{"start":1}}""",
+            """{"status":1,"errcode":0,"error_code":0,"url":["https://fsandroid.kugou.com/a.mp3"],"hash":"$STD","std_hash":"$STD","fail_process":["buy"]}""",
+        )) {
+            val session = SessionFixture { request ->
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
+                    LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                    LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, partial)
+                    else -> error("Unexpected Purchased partial-source dispatch")
+                }
+            }
+            val result = KugouLiteVipShortPathResolver(
+                session.runtime,
+                { 1L },
+                purchasedPlaybackEvidenceSource = PurchasedPlaybackEvidenceSource { context, probe ->
+                    PurchasedPlaybackEvidenceResult.Current(
+                        PurchasedContentEvidence(
+                            context.accountIdentity,
+                            context.sessionGeneration,
+                            context.sessionNamespace,
+                            probe.trackIdentity(),
+                            PurchasedPurchaseScope.Single,
+                        ),
+                    )
+                },
+            ).resolve(LiteVipSourceRequest(providerNativeRequest()))
+            assertTrue("Partial Purchased source must never become success: $result", result is LiteVipSourceResult.Failure)
+        }
+    }
+
+    @Test fun purchasedShortCanonicalExplicitAlbumAudioConflictFailsBeforeLookup() = runBlocking {
+        var lookups = 0
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
+                LITE_VIP_SHORT_IDENTITY_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"album_id":444}}]}""",
+                )
+                else -> error("Conflicting short-path canonical identity must stop before authorization")
+            }
+        }
+        val base = canonicalStandardRequest()
+        val identity = (base.identity as RemotePlaybackSourceIdentity.CanonicalCatalog).copy(albumAudioId = "999")
+        val result = KugouLiteVipShortPathResolver(
+            session.runtime,
+            { 1L },
+            purchasedPlaybackEvidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                lookups++
+                error("Conflict must fail before Purchased lookup")
+            },
+        ).resolve(LiteVipSourceRequest(base.copy(identity = identity)))
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.IdentityHydrationFailed),
+            result,
+        )
+        assertEquals(0, lookups)
+    }
+
     @Test fun activeVipSongGrantProducesStandardSourceWithoutPrivilegeV2() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequest>()
         var elapsed = 10L
