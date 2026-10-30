@@ -52,6 +52,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
                 "profile-read",
                 "listening-rank-read",
                 "account-read",
+                "purchased-read",
                 "account-write-cloudlist-add-list",
                 "account-write-cloudlist-add-songs",
                 "account-write-cloudlist-delete-songs",
