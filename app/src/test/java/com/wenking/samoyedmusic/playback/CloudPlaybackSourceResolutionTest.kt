@@ -71,6 +71,27 @@ class CloudPlaybackSessionTest {
         assertTrue(keys(bundle).none { it in setOf("token", "cookie", "signature", "resolved_url", "authorization") })
         assertFalse(bundle.toString().contains("https://"))
     }
+    @Test fun liteNamespaceRoundTripsAndUnknownNamespaceFailsClosed() {
+        val base = cloudTestEntry()
+        val context = base.sourceContext as PlaybackSourceContext.PrivateMusicCloudResolution
+        val liteEntry = base.copy(
+            sourceContext = context.copy(
+                membershipId = context.membershipId.copy(sessionNamespace = KugouSessionNamespace.LITE),
+            ),
+        )
+        val encoded = PlaybackSessionBundleCodec.encodePlayQueue(listOf(PlaybackQueueSeed.from(liteEntry)), 0)
+        val decoded = PlaybackSessionBundleCodec.decodeCommand(
+            PlaybackSessionContract.PLAY_QUEUE,
+            encoded,
+        ) as PlaybackDomainCommandPayload.PlayQueue
+        val decodedContext = decoded.entries.single().sourceContext as PlaybackSourceContext.PrivateMusicCloudResolution
+        assertEquals(KugouSessionNamespace.LITE, decodedContext.membershipId.sessionNamespace)
+
+        encoded.getParcelableArrayList("entries", Bundle::class.java)!!.single()
+            .putString("cloud_session_namespace", "future-backend")
+        assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, encoded))
+    }
+
     @Test fun canonicalSongRoundTripsWithoutCatalogAuthority() {
         val song = Song("kugou:song:601", null, "Canonical", "Artist", null, null, 987, AudioQuality.HiRes, PlaybackAccess.VipRequired)
         val entry = cloudTestEntry(song)

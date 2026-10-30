@@ -173,7 +173,7 @@ internal class KugouCloudReadRepository(
             )
         }
         return CloudProviderItem(
-            membershipId = CloudMembershipId(context.accountIdentity, providerKvId),
+            membershipId = CloudMembershipId(context.accountIdentity, providerKvId, context.sessionNamespace),
             canonicalSong = song,
             providerHash = providerHash,
             providerStandardHash = standardHash,

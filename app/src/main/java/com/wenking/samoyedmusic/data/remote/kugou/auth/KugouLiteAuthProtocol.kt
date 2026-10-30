@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.diagnostics.RankPadDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
+import com.wenking.samoyedmusic.data.remote.kugou.CLOUD_SOURCE_RESOLVE_PURPOSE
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -497,6 +498,7 @@ internal class KugouLiteAuthProviderGateway(
     private val gson: Gson = Gson(),
     private val vipWireFactory: KugouLiteVipWireFactory = KugouLiteVipWireFactory(),
     private val cloudReadPolicy: KugouLiteCloudReadAuthenticatedPolicy = KugouLiteCloudReadAuthenticatedPolicy(),
+    private val cloudPlaybackPolicy: KugouLiteCloudPlaybackAuthenticatedPolicy = KugouLiteCloudPlaybackAuthenticatedPolicy(),
 ) : AuthProviderGateway, SecureSessionValidator {
     override val isConfiguredByEvidence: Boolean = true
 
@@ -694,6 +696,7 @@ internal class KugouLiteAuthProviderGateway(
             request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE &&
             request.purpose != ACCOUNT_READ_PURPOSE &&
             request.purpose != LISTENING_RANK_READ_AUTHENTICATED_PURPOSE &&
+            request.purpose != CLOUD_SOURCE_RESOLVE_PURPOSE &&
             request.purpose != LITE_VIP_ENTITLEMENT_PURPOSE &&
             request.purpose != LITE_VIP_PRIVILEGE_PURPOSE &&
             request.purpose != LITE_VIP_IDENTITY_PURPOSE &&
@@ -714,6 +717,7 @@ internal class KugouLiteAuthProviderGateway(
                 PROFILE_READ_AUTHENTICATED_PURPOSE -> requestFactory.profileRead(request, credential, device)
                 ACCOUNT_READ_PURPOSE -> requestFactory.accountCollectionRead(request, credential, device)
                 LISTENING_RANK_READ_AUTHENTICATED_PURPOSE -> requestFactory.listeningRankRead(request, credential, device)
+                CLOUD_SOURCE_RESOLVE_PURPOSE -> cloudPlaybackPolicy.prepare(request, credential, device).request
                 LITE_VIP_ENTITLEMENT_PURPOSE,
                 LITE_VIP_PRIVILEGE_PURPOSE,
                 LITE_VIP_IDENTITY_PURPOSE,

@@ -2,11 +2,13 @@ package com.wenking.samoyedmusic.feature.cloud.provider
 
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 
 data class CloudMembershipId(
     val accountIdentity: AccountIdentity,
     val providerKvId: String,
+    val sessionNamespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
 ) {
     init {
         require(providerKvId.isNotBlank()) { "Cloud provider kv_id must be nonblank." }

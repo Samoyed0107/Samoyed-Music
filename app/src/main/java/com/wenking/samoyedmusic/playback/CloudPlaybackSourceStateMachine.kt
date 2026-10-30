@@ -40,6 +40,7 @@ internal class CloudPlaybackSourceStateMachine(
     private val scope: CoroutineScope,
     private val repository: CloudPlaybackSourceRepository,
     private val contextProvider: () -> AuthenticatedRequestContext?,
+    private val sourceContextProvider: ((PlaybackSourceContext.PrivateMusicCloudResolution) -> AuthenticatedRequestContext?)? = null,
 ) {
     private var queue = emptyMap<PlaybackQueueEntryId, PlaybackQueueEntry>()
     private var current: PlaybackQueueEntryId? = null
@@ -75,7 +76,7 @@ internal class CloudPlaybackSourceStateMachine(
     }
 
     fun onAuthChanged() {
-        val context = contextProvider()
+        val context = selectedSource()?.let(::contextForSource) ?: if (current == null) contextProvider() else null
         if (!sameAuthority(context, boundContext)) {
             invalidate()
             generations.keys.toList().forEach { generations[it] = ++attemptId }
@@ -95,12 +96,17 @@ internal class CloudPlaybackSourceStateMachine(
     private fun startResolution(): Boolean {
         val id = current ?: return false
         val source = queue[id]?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution ?: return false
-        val context = contextProvider()
+        val context = contextForSource(source)
         boundContext = context
         val attempt = ++attemptId
         generations[id] = attempt
         job?.cancel()
-        if (context == null || context.accountIdentity != source.membershipId.accountIdentity) {
+        if (
+            context == null ||
+            context.accountIdentity != source.membershipId.accountIdentity ||
+            context.sessionNamespace != source.membershipId.sessionNamespace ||
+            context.sessionGeneration.namespace != source.membershipId.sessionNamespace
+        ) {
             state = CloudPlaybackSourceState.Failed(CloudPlaybackSourceFailure.AuthRequired)
             observer?.invoke()
             return true
@@ -116,7 +122,7 @@ internal class CloudPlaybackSourceStateMachine(
                 CloudPlaybackSourceResult.Failure(CloudPlaybackSourceFailure.Network)
             }
             if (current != id || attemptId != attempt || queue[id]?.sourceContext != source) return@launch
-            if (!sameAuthority(contextProvider(), context)) {
+            if (!sameAuthority(contextForSource(source), context)) {
                 state = CloudPlaybackSourceState.Failed(CloudPlaybackSourceFailure.StaleSession)
             } else {
                 state = when (result) {
@@ -133,6 +139,12 @@ internal class CloudPlaybackSourceStateMachine(
         nextJob.start()
         return true
     }
+
+    private fun selectedSource(): PlaybackSourceContext.PrivateMusicCloudResolution? =
+        current?.let(queue::get)?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution
+
+    private fun contextForSource(source: PlaybackSourceContext.PrivateMusicCloudResolution): AuthenticatedRequestContext? =
+        sourceContextProvider?.invoke(source) ?: if (sourceContextProvider == null) contextProvider() else null
 
     private fun invalidate() {
         ++attemptId
@@ -151,7 +163,9 @@ internal class CloudPlaybackSourceStateMachine(
     }
 
     private fun sameAuthority(a: AuthenticatedRequestContext?, b: AuthenticatedRequestContext?): Boolean =
-        a?.accountIdentity == b?.accountIdentity && a?.sessionGeneration == b?.sessionGeneration
+        a?.accountIdentity == b?.accountIdentity &&
+            a?.sessionGeneration == b?.sessionGeneration &&
+            a?.sessionNamespace == b?.sessionNamespace
 }
 
 internal fun CloudPlaybackSourceState?.cloudPlaybackErrorOrNull(): PlaybackError? =

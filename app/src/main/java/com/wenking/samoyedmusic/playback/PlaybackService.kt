@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouAuthenticatedSourceRemote
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteUnifiedPlaybackSourceRepository
@@ -65,6 +66,24 @@ internal data class PlaybackServiceAuthRuntimes(
 
 internal fun playbackServiceAuthRuntimes(runtimes: ProductionAuthRuntimes?): PlaybackServiceAuthRuntimes? =
     runtimes?.let { PlaybackServiceAuthRuntimes(it.standard, it.lite) }
+
+internal fun playbackServiceCloudContext(
+    source: PlaybackSourceContext.PrivateMusicCloudResolution,
+    standardContext: AuthenticatedRequestContext?,
+    liteContext: AuthenticatedRequestContext?,
+): AuthenticatedRequestContext? {
+    val namespace = source.membershipId.sessionNamespace
+    val candidate = when (namespace) {
+        KugouSessionNamespace.STANDARD -> standardContext
+        KugouSessionNamespace.LITE -> liteContext
+        else -> null
+    }
+    return candidate?.takeIf { context ->
+        context.accountIdentity == source.membershipId.accountIdentity &&
+            context.sessionNamespace == namespace &&
+            context.sessionGeneration.namespace == namespace
+    }
+}
 
 internal data class PlaybackAudioPolicy(val playWithOtherApps: Boolean) {
     val handleAudioFocus: Boolean get() = !playWithOtherApps
@@ -294,13 +313,29 @@ class PlaybackService : MediaSessionService() {
         }
         val cloudSourceStateMachine = CloudPlaybackSourceStateMachine(
             scope = serviceScope,
-            repository = com.wenking.samoyedmusic.data.remote.kugou.KugouCloudPlaybackSourceRepository {
-                productionAuthRuntime?.isCurrent(it) == true
-            },
+            repository = com.wenking.samoyedmusic.data.remote.kugou.BackendCloudPlaybackSourceRepository(
+                standard = com.wenking.samoyedmusic.data.remote.kugou.KugouCloudPlaybackSourceRepository(
+                    isCurrent = { playbackAuthRuntimes?.standard?.isCurrent(it) == true },
+                    expectedNamespace = KugouSessionNamespace.STANDARD,
+                ),
+                lite = com.wenking.samoyedmusic.data.remote.kugou.KugouCloudPlaybackSourceRepository(
+                    isCurrent = { playbackAuthRuntimes?.lite?.isCurrent(it) == true },
+                    expectedNamespace = KugouSessionNamespace.LITE,
+                    requestFactory = { ref -> com.wenking.samoyedmusic.data.remote.kugou.liteCloudPlaybackRequest(ref) },
+                ),
+            ),
             contextProvider = { productionAuthRuntime?.authenticatedRequestContext },
+            sourceContextProvider = { source ->
+                playbackServiceCloudContext(
+                    source = source,
+                    standardContext = playbackAuthRuntimes?.standard?.authenticatedRequestContext,
+                    liteContext = playbackAuthRuntimes?.lite?.authenticatedRequestContext,
+                )
+            },
         )
-        productionAuthRuntime?.let { runtime ->
-            serviceScope.launch { runtime.state.collect { cloudSourceStateMachine.onAuthChanged() } }
+        playbackAuthRuntimes?.let { runtimes ->
+            serviceScope.launch { runtimes.standard.state.collect { cloudSourceStateMachine.onAuthChanged() } }
+            serviceScope.launch { runtimes.lite.state.collect { cloudSourceStateMachine.onAuthChanged() } }
         }
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),
