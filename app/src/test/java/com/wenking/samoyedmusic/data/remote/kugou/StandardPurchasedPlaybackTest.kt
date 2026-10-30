@@ -25,11 +25,14 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedCatalogSnapshot
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedContentEvidence
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedEvidenceState
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceResult
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceSource
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPurchaseScope
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedReadFailure
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedSongRecord
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedTrackIdentity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -94,6 +97,72 @@ class StandardPurchasedPlaybackTest {
         assertEquals(AudioQuality.HighQuality, lookupQuality)
         assertEquals(HQ_HASH, lookupHash)
         assertEquals(2, h.authenticatedQualities.size)
+    }
+
+    @Test
+    fun unknownAlbumIdMayBeEnrichedFromMatchedSinglePurchasedEvidence() = runBlocking {
+        var sourceCall = 0
+        val h = harness(
+            evidenceSource = catalogEvidenceSource(evidence(albumId = 444)),
+            authenticated = { _, hash, _ ->
+                sourceCall++
+                if (sourceCall == 1) restrictedSource() else fullSource(hash)
+            },
+        )
+
+        val result = h.repository.resolve(providerNativeRequest(albumId = null))
+
+        assertTrue("$result", result is RemotePlaybackSourceResult.Success)
+        assertEquals(listOf(null, "444"), h.authenticatedAlbumIds)
+        assertEquals(2, h.authenticatedQualities.size)
+        assertTrue(requireNotNull((result as RemotePlaybackSourceResult.Success).source.guard).isCurrent())
+    }
+
+    @Test
+    fun knownAlbumIdMatchingPurchasedEvidenceKeepsExactIdentity() = runBlocking {
+        var sourceCall = 0
+        val h = harness(
+            evidenceSource = catalogEvidenceSource(evidence(albumId = 444)),
+            authenticated = { _, hash, _ ->
+                sourceCall++
+                if (sourceCall == 1) restrictedSource() else fullSource(hash)
+            },
+        )
+
+        val result = h.repository.resolve(providerNativeRequest(albumId = "444"))
+
+        assertTrue("$result", result is RemotePlaybackSourceResult.Success)
+        assertEquals(listOf("444", "444"), h.authenticatedAlbumIds)
+    }
+
+    @Test
+    fun unknownAlbumIdStaysUnknownWhenPurchasedEvidenceIsAlsoUnknown() = runBlocking {
+        var sourceCall = 0
+        val h = harness(
+            evidenceSource = catalogEvidenceSource(evidence(albumId = null)),
+            authenticated = { _, hash, _ ->
+                sourceCall++
+                if (sourceCall == 1) restrictedSource() else fullSource(hash)
+            },
+        )
+
+        val result = h.repository.resolve(providerNativeRequest(albumId = null))
+
+        assertTrue("$result", result is RemotePlaybackSourceResult.Success)
+        assertEquals(listOf(null, null), h.authenticatedAlbumIds)
+    }
+
+    @Test
+    fun knownAlbumIdConflictCannotAuthorizePurchasedRetry() = runBlocking {
+        val h = harness(
+            evidenceSource = catalogEvidenceSource(evidence(albumId = 444)),
+            authenticated = { _, _, _ -> restrictedSource() },
+        )
+
+        val result = h.repository.resolve(providerNativeRequest(albumId = "555"))
+
+        assertEquals(vipFailure(), result)
+        assertEquals(listOf("555"), h.authenticatedAlbumIds)
     }
 
     @Test
@@ -443,6 +512,27 @@ class StandardPurchasedPlaybackTest {
         authenticated = { _, _, _ -> restrictedSource() },
     )
 
+    private fun catalogEvidenceSource(
+        bought: PurchasedContentEvidence,
+    ): PurchasedPlaybackEvidenceSource {
+        val snapshot = PurchasedCatalogSnapshot(
+            accountIdentity = bought.accountIdentity,
+            sessionGeneration = bought.sessionGeneration,
+            backendNamespace = bought.backendNamespace,
+            songs = listOf(PurchasedSongRecord("g-1", bought, "Song", "Artist", null, null)),
+            albums = emptyList(),
+        )
+        return PurchasedPlaybackEvidenceSource { _, probe ->
+            when (val matched = snapshot.evidenceFor(probe.trackIdentity())) {
+                is PurchasedEvidenceState.CurrentPurchased ->
+                    PurchasedPlaybackEvidenceResult.Current(matched.evidence)
+                PurchasedEvidenceState.InvalidIdentity -> PurchasedPlaybackEvidenceResult.InvalidIdentity
+                PurchasedEvidenceState.NotPurchased -> PurchasedPlaybackEvidenceResult.NotPurchased
+                else -> error("Unexpected catalog evidence state: $matched")
+            }
+        }
+    }
+
     private fun harness(
         privilege: KugouPrivilegeEvidence = privilege(PlaybackAccess.VipRequired),
         privilegeForCall: ((Int) -> KugouPrivilegeEvidence)? = null,
@@ -457,6 +547,7 @@ class StandardPurchasedPlaybackTest {
         var authenticatedCall = 0
         val authenticatedQualities = mutableListOf<AudioQuality?>()
         val authenticatedHashes = mutableListOf<String>()
+        val authenticatedAlbumIds = mutableListOf<String?>()
         val anonymousQualities = mutableListOf<AudioQuality?>()
         val repository = KugouRemotePlaybackSourceRepository(
             privilegeDataSource = KugouPrivilegeDataSource {
@@ -488,6 +579,7 @@ class StandardPurchasedPlaybackTest {
                     authenticatedCall++
                     authenticatedQualities += requestedQuality
                     authenticatedHashes += fileHash
+                    authenticatedAlbumIds += albumId
                     return KugouAuthenticatedTrackerDataResult.Success(
                         authenticated(requestedQuality, fileHash, authenticatedCall),
                     )
@@ -496,13 +588,14 @@ class StandardPurchasedPlaybackTest {
             purchasedPlaybackEvidenceSource = evidenceSource,
             elapsedMs = elapsedMs,
         )
-        return Harness(repository, authenticatedQualities, authenticatedHashes, anonymousQualities)
+        return Harness(repository, authenticatedQualities, authenticatedHashes, authenticatedAlbumIds, anonymousQualities)
     }
 
     private data class Harness(
         val repository: KugouRemotePlaybackSourceRepository,
         val authenticatedQualities: List<AudioQuality?>,
         val authenticatedHashes: List<String>,
+        val authenticatedAlbumIds: List<String?>,
         val anonymousQualities: List<AudioQuality?>,
     )
 
@@ -524,6 +617,24 @@ class StandardPurchasedPlaybackTest {
             KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, "9001"),
         ),
         qualityIntent = intent,
+    )
+
+    private fun providerNativeRequest(
+        albumId: String?,
+        quality: AudioQuality = AudioQuality.HighQuality,
+    ) = RemotePlaybackSourceRequest(
+        identity = RemotePlaybackSourceIdentity.KugouProviderNative(
+            albumAudioId = "222",
+            albumId = albumId,
+        ),
+        fileHash = STD_HASH,
+        playbackAccess = PlaybackAccess.VipRequired,
+        requestedQuality = quality,
+        remoteBinding = KugouRemoteBinding(
+            KugouBackendProvenance.Known(KugouBackend.STANDARD),
+            KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, "9001"),
+        ),
+        qualityIntent = RemotePlaybackQualityIntent.EXACT_MANUAL,
     )
 
     private fun context(hydratedAlbumAudioId: Long) = AuthenticatedRequestContext(

@@ -329,12 +329,21 @@ internal class KugouRemotePlaybackSourceRepository(
             if (!evidence.matchesStandardPlaybackProbe(capturedContext, probe)) {
                 return failure(originalFailure)
             }
+            val validatedAlbumId = probe.albumId ?: evidence.trackIdentity.albumId
+            val admissionProbe = if (validatedAlbumId == probe.albumId) {
+                probe
+            } else {
+                probe.copy(albumId = validatedAlbumId)
+            }
+            if (!evidence.matchesStandardPlaybackProbe(capturedContext, admissionProbe)) {
+                return failure(originalFailure)
+            }
 
             val retry = resolveCandidate(
                 request = request.copy(
                     identity = RemotePlaybackSourceIdentity.KugouProviderNative(
                         albumAudioId = evidence.trackIdentity.albumAudioId.toString(),
-                        albumId = (evidence.trackIdentity.albumId ?: probe.albumId)?.toString(),
+                        albumId = admissionProbe.albumId?.toString(),
                     ),
                     playbackAccess = PlaybackAccess.VipRequired,
                     requestedQuality = quality,
@@ -345,7 +354,7 @@ internal class KugouRemotePlaybackSourceRepository(
                 purchasedAdmission = StandardPurchasedAdmission(
                     context = capturedContext,
                     binding = binding,
-                    probe = probe,
+                    probe = admissionProbe,
                     evidence = evidence,
                 ),
             )
