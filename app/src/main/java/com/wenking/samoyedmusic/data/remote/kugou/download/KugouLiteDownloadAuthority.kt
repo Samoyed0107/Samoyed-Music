@@ -601,7 +601,9 @@ internal class KugouLiteDownloadAuthority(
         permitStandardCanonicalRebind: Boolean = true,
         provenRebindAlbumAudioId: String? = null,
     ): LiteDownloadAdmission {
-        if (privilege.capability.access != DownloadAccess.ExactSourceCandidate) {
+        if (privilege.capability.access != DownloadAccess.ExactSourceCandidate &&
+            privilege.capability.access != DownloadAccess.Unresolved
+        ) {
             return finishAdmissionResolved(
                 context,
                 request,

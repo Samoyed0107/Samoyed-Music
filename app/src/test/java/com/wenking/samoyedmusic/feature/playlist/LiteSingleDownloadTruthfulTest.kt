@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.playlist
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
+import com.wenking.samoyedmusic.feature.download.DownloadQualityDurableState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -23,15 +24,15 @@ class LiteSingleDownloadTruthfulTest {
             PlaylistDownloadQualityPolicy.LiteSingleTruthful,
         )
 
-    @Test fun unresolvedStandardAndMissingHiResAreVisibleButNeverConfirmable() {
+    @Test fun unresolvedStandardWithExactRenditionIsSelectableForProviderVerification() {
         val result = options(
             AudioQuality.Standard to DownloadAccess.Unresolved,
             AudioQuality.HighQuality to DownloadAccess.VipRequired,
             AudioQuality.SuperQuality to DownloadAccess.VipRequired,
         )
         assertEquals(AudioQuality.providerRequestable, result.map { it.quality })
-        assertFalse(result[0].enabled)
-        assertTrue(result[0].unavailableReason!!.contains("权限尚未确认"))
+        assertTrue(result[0].enabled)
+        assertTrue(result[0].unavailableReason!!.contains("下载时验证实际权限"))
         assertTrue(result[1].enabled)
         assertTrue(result[1].requiresPrivilege)
         assertTrue(result[2].enabled)
@@ -39,7 +40,10 @@ class LiteSingleDownloadTruthfulTest {
         assertFalse(result[3].enabled)
         assertTrue(result[3].unavailableReason!!.contains("Provider 未提供"))
         val state = PlaylistDownloadQualityState.Content(request, listOf(song), result)
-        assertNull(playlistDownloadConfirmation(request, state, AudioQuality.Standard, listOf(song)))
+        assertEquals(
+            AudioQuality.Standard,
+            playlistDownloadConfirmation(request, state, AudioQuality.Standard, listOf(song))?.second,
+        )
         assertNull(playlistDownloadConfirmation(request, state, AudioQuality.HiRes, listOf(song)))
         assertEquals(AudioQuality.HighQuality,
             playlistDownloadConfirmation(request, state, AudioQuality.HighQuality, listOf(song))?.second)
@@ -63,6 +67,32 @@ class LiteSingleDownloadTruthfulTest {
         assertFalse(login[0].enabled)
         val absent = options()
         assertFalse(absent.any { it.enabled })
+    }
+
+    @Test fun providerVerificationDescriptionDoesNotDisableCandidateButDurableStateDoes() {
+        val candidate = options(AudioQuality.Standard to DownloadAccess.ExactSourceCandidate)
+        val undecorated = candidate.single { it.quality == AudioQuality.Standard }
+        assertTrue(undecorated.enabled)
+        assertTrue(undecorated.unavailableReason!!.contains("下载时验证实际权限"))
+
+        val idle = liteDurableQualityOptions(candidate, DownloadQualityDurableState())
+            .single { it.quality == AudioQuality.Standard }
+        assertTrue(idle.enabled)
+        assertTrue(idle.unavailableReason!!.contains("下载时验证实际权限"))
+
+        val active = liteDurableQualityOptions(
+            candidate,
+            DownloadQualityDurableState(activeRequestedQualities = setOf(AudioQuality.Standard)),
+        ).single { it.quality == AudioQuality.Standard }
+        assertFalse(active.enabled)
+        assertTrue(active.unavailableReason!!.contains("进行中的下载任务"))
+
+        val completed = liteDurableQualityOptions(
+            candidate,
+            DownloadQualityDurableState(completedRequestedQualities = setOf(AudioQuality.Standard)),
+        ).single { it.quality == AudioQuality.Standard }
+        assertFalse(completed.enabled)
+        assertTrue(completed.unavailableReason!!.contains("已下载"))
     }
 
     @Test fun oldSharedProviderPolicyStillPreservesItsExistingFilteringSemantics() {

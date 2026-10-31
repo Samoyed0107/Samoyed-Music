@@ -408,17 +408,14 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
-    fun d11_unknownPrivilegeTupleFailsClosedBeforeEntitlementOrSource() = runBlocking {
+    fun d11_unknownPrivilegeTupleWithExactRenditionReachesProviderSourceVerification() = runBlocking {
         val fixture = Fixture(access = Access.Invalid)
         val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
 
-        assertEquals(
-            LiteDownloadAdmission.Rejected(
-                DownloadSourceFailure.AccessRestricted(DownloadAccess.Unresolved),
-            ),
-            admission,
-        )
-        assertEquals(listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE), fixture.purposes)
+        assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
+        assertEquals(DownloadAccess.Free, (admission as LiteDownloadAdmission.Accepted).access)
+        assertEquals(1, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+        assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
     }
 
     @Test

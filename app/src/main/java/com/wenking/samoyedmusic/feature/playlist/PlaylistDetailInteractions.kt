@@ -331,14 +331,15 @@ fun playlistDownloadOptions(
             val enabled = access.all {
                 it == DownloadAccess.Free ||
                     it == DownloadAccess.VipRequired ||
-                    it == DownloadAccess.ExactSourceCandidate
+                    it == DownloadAccess.ExactSourceCandidate ||
+                    it == DownloadAccess.Unresolved
             }
             val reason = when {
-                enabled && access.any { it == DownloadAccess.ExactSourceCandidate } -> "下载时验证实际权限"
+                enabled && access.any {
+                    it == DownloadAccess.ExactSourceCandidate || it == DownloadAccess.Unresolved
+                } -> "下载时验证实际权限"
                 enabled -> null
                 access.any { it == DownloadAccess.AuthRequired } -> "需要登录或额外下载授权"
-                access.any { it == DownloadAccess.Unresolved } ->
-                    "下载权限尚未确认，暂不可选择"
                 access.any { it is DownloadAccess.Unavailable } -> "该音质暂不可下载"
                 else -> "Provider 未提供该音质的可验证资源"
             }

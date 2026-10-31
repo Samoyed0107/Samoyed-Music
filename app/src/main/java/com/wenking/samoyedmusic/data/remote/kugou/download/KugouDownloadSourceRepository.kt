@@ -101,9 +101,10 @@ internal class KugouDownloadSourceRepository(
         val useAuthenticatedSource = !isLiteRequest && (
             requestedAccess == DownloadAccess.VipRequired ||
                 requestedAccess == DownloadAccess.AuthRequired ||
-                requestedAccess == DownloadAccess.ExactSourceCandidate
+                requestedAccess == DownloadAccess.ExactSourceCandidate ||
+                requestedAccess == DownloadAccess.Unresolved
             )
-        if (requestedAccess is DownloadAccess.Unavailable || requestedAccess == DownloadAccess.Unresolved) {
+        if (requestedAccess is DownloadAccess.Unavailable) {
             return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(requestedAccess))
         }
 
@@ -207,11 +208,11 @@ internal class KugouDownloadSourceRepository(
             DownloadAccess.VipRequired,
             DownloadAccess.AuthRequired,
             DownloadAccess.ExactSourceCandidate,
+            DownloadAccess.Unresolved,
             -> if (!useAuthenticatedSource) {
                 return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(resolvedAccess))
             }
             is DownloadAccess.Unavailable,
-            DownloadAccess.Unresolved,
             -> return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(resolvedAccess))
         }
         val container = when (extension) {
@@ -219,7 +220,7 @@ internal class KugouDownloadSourceRepository(
             "flac" -> DownloadContainerFamily.Flac
             else -> DownloadContainerFamily.Unknown
         }
-        if (requestedAccess == DownloadAccess.ExactSourceCandidate) {
+        if (requestedAccess == DownloadAccess.ExactSourceCandidate || requestedAccess == DownloadAccess.Unresolved) {
             val expectedContainer = when (request.requestedQuality) {
                 AudioQuality.Standard, AudioQuality.HighQuality -> DownloadContainerFamily.Mp3
                 AudioQuality.SuperQuality, AudioQuality.HiRes -> DownloadContainerFamily.Flac

@@ -180,7 +180,6 @@ internal fun hasRetryableStandardUnresolved(
 ): Boolean = options.any { option ->
     option.downloadAccess != null &&
         option.downloadAccess !is DownloadAccess.Unavailable &&
-        option.downloadAccess != DownloadAccess.Unresolved &&
         admissions[option.quality] == StandardDownloadQualityAdmission.Unresolved
 }
 
@@ -205,6 +204,7 @@ internal suspend fun verifyStandardDownloadAdmissions(
                 DownloadAccess.VipRequired,
                 DownloadAccess.AuthRequired,
                 DownloadAccess.ExactSourceCandidate,
+                DownloadAccess.Unresolved,
                 -> if (authorityGeneration?.let(isAuthorityCurrent) == true) {
                     try {
                         repository.verify(song, option.quality)
@@ -218,7 +218,6 @@ internal suspend fun verifyStandardDownloadAdmissions(
                 }
 
                 is DownloadAccess.Unavailable -> StandardDownloadQualityAdmission.Restricted(access)
-                DownloadAccess.Unresolved -> StandardDownloadQualityAdmission.Restricted(DownloadAccess.Unresolved)
                 null -> StandardDownloadQualityAdmission.NotAdvertised
             }
             put(option.quality, admission)

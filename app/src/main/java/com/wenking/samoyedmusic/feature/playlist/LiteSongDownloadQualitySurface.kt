@@ -94,14 +94,14 @@ internal fun liteDurableQualityOptions(
     advertised: List<PlaylistDownloadOption>,
     durable: DownloadQualityDurableState,
 ): List<PlaylistDownloadOption> = advertised.map { option ->
-    val reason = when (option.quality) {
+    val durableReason = when (option.quality) {
         in durable.activeRequestedQualities -> "该音质已有进行中的下载任务，请在下载管理中查看"
         in durable.completedRequestedQualities -> "该音质已下载"
         in durable.completedResolvedQualities -> "该音质已下载"
-        else -> option.unavailableReason
+        else -> null
     }
     option.copy(
-        enabled = option.enabled && reason == null,
-        unavailableReason = reason,
+        enabled = option.enabled && durableReason == null,
+        unavailableReason = durableReason ?: option.unavailableReason,
     )
 }
