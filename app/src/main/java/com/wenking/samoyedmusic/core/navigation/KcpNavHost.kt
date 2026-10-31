@@ -288,6 +288,7 @@ fun KcpNavHost(
     cloudWriteState: CloudWriteState = CloudWriteState.Idle,
     onCloudRefresh: () -> Unit,
     onCloudCapacityRefresh: () -> Unit = {},
+    onCloudCapacityMutationRefresh: () -> Unit = onCloudCapacityRefresh,
     onCloudCapacityRefreshIfStale: () -> Unit = {},
     onCloudDelete: (CloudMembershipId) -> CloudWriteSubmitResult = { CloudWriteSubmitResult.LoginRequired },
     cloudDeleteAuthBinding: CloudDeleteAuthBinding? = null,
@@ -426,7 +427,7 @@ fun KcpNavHost(
         .map { it.taskId }
         .sorted()
     LaunchedEffect(confirmedUploadTaskIds) {
-        if (confirmedUploadTaskIds.isNotEmpty()) onCloudCapacityRefresh()
+        if (confirmedUploadTaskIds.isNotEmpty()) onCloudCapacityMutationRefresh()
     }
     val capacityForegroundRefresh by rememberUpdatedState(onCloudCapacityRefreshIfStale)
     val capacityLifecycleOwner = LocalLifecycleOwner.current

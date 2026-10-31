@@ -46,6 +46,51 @@ class CloudCapacityProviderTest {
     }
 
     @Test
+    fun standardCapacity_knownUserTypesMapToExactProviderQuota() = runBlocking {
+        val expected = mapOf(
+            0 to 2_147_483_648L,
+            1 to 10_737_418_240L,
+            2 to 53_687_091_200L,
+            5 to 1_099_511_627_776L,
+        )
+
+        expected.forEach { (userType, totalBytes) ->
+            val context = context(KugouSessionNamespace.STANDARD, mutableListOf()) {
+                response(
+                    """{"used_size":1024,"user_type":$userType,"type_size":{"type_0":2147483648,"type_1":10737418240,"type_2":53687091200,"type_5":1099511627776}}""",
+                )
+            }
+
+            val snapshot = (BackendCloudCapacityRepository().load(context, 0) as CloudCapacityResult.Success).snapshot
+            assertEquals("user_type=$userType", 1024L, snapshot.usedBytes)
+            assertEquals("user_type=$userType", totalBytes, snapshot.totalBytes)
+        }
+    }
+
+    @Test
+    fun standardCapacity_unknownMissingOrInvalidUserTypeKeepsOnlyTrustedUsedBytes() = runBlocking {
+        val payloads = listOf(
+            """{"used_size":1024,"user_type":99,"type_size":{"type_0":2147483648,"type_1":10737418240}}""",
+            """{"used_size":1024,"type_size":{"type_0":2147483648}}""",
+            """{"used_size":1024,"user_type":-1,"type_size":{"type_0":2147483648}}""",
+            """{"used_size":1024,"user_type":2147483648,"type_size":{"type_0":2147483648}}""",
+            """{"used_size":1024,"user_type":"0","type_size":{"type_0":2147483648}}""",
+        )
+
+        payloads.forEach { payload ->
+            val context = context(KugouSessionNamespace.STANDARD, mutableListOf()) {
+                response(payload)
+            }
+
+            val snapshot = (BackendCloudCapacityRepository().load(context, 0) as CloudCapacityResult.Success).snapshot
+            assertEquals(1024L, snapshot.usedBytes)
+            assertNull(snapshot.totalBytes)
+            assertNull(snapshot.availableBytes)
+            assertNull(snapshot.usageFraction)
+        }
+    }
+
+    @Test
     fun liteCapacity_usesProviderMaxSizeAsByteQuota() = runBlocking {
         val requests = mutableListOf<AuthenticatedRequest>()
         val context = context(KugouSessionNamespace.LITE, requests) {

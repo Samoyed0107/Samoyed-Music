@@ -701,7 +701,7 @@ fun SamoyedMusicApp(
             currentBinding = currentBinding,
             refresh = {
                 cloudReadStateOwner.refresh()
-                cloudCapacityStateOwner.refresh()
+                cloudCapacityStateOwner.refreshAfterConfirmedMutation()
             },
         )
     }
@@ -1185,6 +1185,7 @@ fun SamoyedMusicApp(
                         }
                     },
                     onCloudCapacityRefresh = cloudCapacityStateOwner::refresh,
+                    onCloudCapacityMutationRefresh = cloudCapacityStateOwner::refreshAfterConfirmedMutation,
                     onCloudCapacityRefreshIfStale = cloudCapacityStateOwner::refreshIfStale,
                     // Cloud-W has its own Standard/Lite authority seam; broad private writes stay Standard-only.
                     onCloudDelete = cloudWriteStateOwner::delete,

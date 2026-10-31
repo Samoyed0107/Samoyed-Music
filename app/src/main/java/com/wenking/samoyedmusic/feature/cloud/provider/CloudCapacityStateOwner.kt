@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.cloud.provider.remote.BackendCloudCapacityRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -55,6 +56,8 @@ class CloudCapacityStateOwner(
     private var boundSession: SessionGeneration? = null
     private var activeJob: Job? = null
     private var lastAttemptAtMillis: Long? = null
+    private var pendingMutationRefresh: RefreshBinding? = null
+    private var disposed = false
 
     var state: CloudCapacityState by mutableStateOf(CloudCapacityState.Idle)
         private set
@@ -65,6 +68,7 @@ class CloudCapacityStateOwner(
         requestGeneration++
         activeJob?.cancel()
         activeJob = null
+        pendingMutationRefresh = null
         boundIdentity = context?.accountIdentity
         boundSession = context?.sessionGeneration
         lastAttemptAtMillis = null
@@ -72,16 +76,46 @@ class CloudCapacityStateOwner(
     }
 
     fun refresh() {
-        if (activeJob?.isActive == true) return
+        refresh(forceAfterActive = false)
+    }
+
+    fun refreshAfterConfirmedMutation() {
+        refresh(forceAfterActive = true)
+    }
+
+    private fun refresh(forceAfterActive: Boolean) {
+        if (disposed) return
         val context = currentContext()
         if (context == null) {
             requestGeneration++
+            activeJob?.cancel()
+            activeJob = null
+            pendingMutationRefresh = null
             boundIdentity = null
             boundSession = null
             lastAttemptAtMillis = null
             state = CloudCapacityState.LoginRequired
             return
         }
+        if (
+            context.accountIdentity != boundIdentity ||
+            context.sessionGeneration != boundSession
+        ) {
+            refreshAuthBinding()
+        }
+        if (activeJob?.isActive == true) {
+            if (forceAfterActive) {
+                pendingMutationRefresh = RefreshBinding(
+                    accountIdentity = context.accountIdentity,
+                    sessionGeneration = context.sessionGeneration,
+                )
+            }
+            return
+        }
+        startRefresh(context)
+    }
+
+    private fun startRefresh(context: AuthenticatedRequestContext) {
         val localGeneration = ++requestGeneration
         val identity = context.accountIdentity
         val session = context.sessionGeneration
@@ -89,27 +123,49 @@ class CloudCapacityStateOwner(
         boundSession = session
         lastAttemptAtMillis = clockMillis()
         state = CloudCapacityState.Loading(identity, session)
-        activeJob = (requestScope ?: viewModelScope).launch {
-            val result = repository.load(context, currentProviderListVersion())
-            if (!isCurrent(localGeneration, identity, session)) return@launch
-            val now = clockMillis()
-            state = when (result) {
-                is CloudCapacityResult.Success -> {
-                    if (result.snapshot.usedBytes != null && result.snapshot.totalBytes != null) {
-                        CloudCapacityState.Available(result.snapshot, now)
-                    } else {
-                        CloudCapacityState.Partial(result.snapshot, now)
+        val job = (requestScope ?: viewModelScope).launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = repository.load(context, currentProviderListVersion())
+                if (!isCurrent(localGeneration, identity, session)) return@launch
+                val now = clockMillis()
+                state = when (result) {
+                    is CloudCapacityResult.Success -> {
+                        if (result.snapshot.usedBytes != null && result.snapshot.totalBytes != null) {
+                            CloudCapacityState.Available(result.snapshot, now)
+                        } else {
+                            CloudCapacityState.Partial(result.snapshot, now)
+                        }
+                    }
+                    CloudCapacityResult.Unavailable ->
+                        CloudCapacityState.Unavailable(identity, session, now)
+                    is CloudCapacityResult.Failure -> when (result.failure) {
+                        CloudCapacityFailure.Stale -> CloudCapacityState.Idle
+                        else -> CloudCapacityState.Error(identity, session, result.failure)
                     }
                 }
-                CloudCapacityResult.Unavailable ->
-                    CloudCapacityState.Unavailable(identity, session, now)
-                is CloudCapacityResult.Failure -> when (result.failure) {
-                    CloudCapacityFailure.Stale -> CloudCapacityState.Idle
-                    else -> CloudCapacityState.Error(identity, session, result.failure)
+            } finally {
+                if (isCurrent(localGeneration, identity, session)) {
+                    activeJob = null
+                    val pending = pendingMutationRefresh
+                    if (
+                        pending?.accountIdentity == identity &&
+                        pending.sessionGeneration == session
+                    ) {
+                        pendingMutationRefresh = null
+                        val current = currentContext()
+                        if (
+                            !disposed &&
+                            current?.accountIdentity == identity &&
+                            current.sessionGeneration == session
+                        ) {
+                            startRefresh(current)
+                        }
+                    }
                 }
             }
-            activeJob = null
         }
+        activeJob = job
+        job.start()
     }
 
     fun refreshIfStale() {
@@ -143,6 +199,20 @@ class CloudCapacityStateOwner(
             boundIdentity == identity &&
             boundSession == session
     }
+
+    override fun onCleared() {
+        disposed = true
+        requestGeneration++
+        pendingMutationRefresh = null
+        activeJob?.cancel()
+        activeJob = null
+        super.onCleared()
+    }
+
+    private data class RefreshBinding(
+        val accountIdentity: AccountIdentity,
+        val sessionGeneration: SessionGeneration,
+    )
 
     companion object {
         /**

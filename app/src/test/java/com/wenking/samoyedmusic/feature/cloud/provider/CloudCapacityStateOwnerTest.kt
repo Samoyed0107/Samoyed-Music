@@ -81,6 +81,154 @@ class CloudCapacityStateOwnerTest {
     }
 
     @Test
+    fun confirmedMutationDuringInflightRefreshSchedulesOneFreshRead() = runBlocking {
+        val current = context(KugouSessionNamespace.STANDARD, generation = 3)
+        val releaseFirst = CompletableDeferred<Unit>()
+        var providerUsed = 10L
+        var calls = 0
+        val owner = CloudCapacityStateOwner(
+            repository = CloudCapacityRepository { requestContext, _ ->
+                calls++
+                val capturedUsed = providerUsed
+                if (calls == 1) releaseFirst.await()
+                success(requestContext, used = capturedUsed, total = 100)
+            },
+            currentContext = { current },
+            requestScope = this,
+        )
+
+        owner.refresh()
+        yield()
+        providerUsed = 20L
+        repeat(5) { owner.refreshAfterConfirmedMutation() }
+        releaseFirst.complete(Unit)
+        repeat(4) { yield() }
+
+        assertEquals(2, calls)
+        val available = owner.state as CloudCapacityState.Available
+        assertEquals(20L, available.snapshot.usedBytes)
+    }
+
+    @Test
+    fun failedInflightRefreshStillRunsPendingMutationRefresh() = runBlocking {
+        val current = context(KugouSessionNamespace.STANDARD, generation = 4)
+        val releaseFirst = CompletableDeferred<Unit>()
+        var calls = 0
+        val owner = CloudCapacityStateOwner(
+            repository = CloudCapacityRepository { requestContext, _ ->
+                calls++
+                if (calls == 1) {
+                    releaseFirst.await()
+                    CloudCapacityResult.Failure(CloudCapacityFailure.Network)
+                } else {
+                    success(requestContext, used = 20, total = 100)
+                }
+            },
+            currentContext = { current },
+            requestScope = this,
+        )
+
+        owner.refresh()
+        yield()
+        owner.refreshAfterConfirmedMutation()
+        releaseFirst.complete(Unit)
+        repeat(4) { yield() }
+
+        assertEquals(2, calls)
+        val available = owner.state as CloudCapacityState.Available
+        assertEquals(20L, available.snapshot.usedBytes)
+    }
+
+    @Test
+    fun ordinaryRefreshBurstWhileInflightRemainsDeduplicated() = runBlocking {
+        val current = context(KugouSessionNamespace.STANDARD, generation = 5)
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val owner = CloudCapacityStateOwner(
+            repository = CloudCapacityRepository { requestContext, _ ->
+                calls++
+                release.await()
+                success(requestContext, used = 10, total = 100)
+            },
+            currentContext = { current },
+            requestScope = this,
+        )
+
+        owner.refresh()
+        yield()
+        repeat(25) { owner.refresh() }
+        release.complete(Unit)
+        repeat(3) { yield() }
+
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun sessionChangeClearsOldPendingMutationRefresh() = runBlocking {
+        val first = context(KugouSessionNamespace.STANDARD, generation = 6)
+        val second = context(KugouSessionNamespace.STANDARD, generation = 7)
+        var current: AuthenticatedRequestContext? = first
+        val pending = mutableListOf<CompletableDeferred<CloudCapacityResult>>()
+        val owner = CloudCapacityStateOwner(
+            repository = CloudCapacityRepository { _, _ ->
+                CompletableDeferred<CloudCapacityResult>().also(pending::add).await()
+            },
+            currentContext = { current },
+            requestScope = this,
+        )
+
+        owner.refresh()
+        yield()
+        owner.refreshAfterConfirmedMutation()
+        current = second
+        owner.refreshAuthBinding()
+        owner.refresh()
+        yield()
+
+        assertEquals(2, pending.size)
+        pending[1].complete(success(second, used = 30, total = 100))
+        repeat(3) { yield() }
+
+        assertEquals(2, pending.size)
+        val available = owner.state as CloudCapacityState.Available
+        assertEquals(second.sessionGeneration, available.snapshot.sessionGeneration)
+        assertEquals(30L, available.snapshot.usedBytes)
+    }
+
+    @Test
+    fun backendChangeClearsOldPendingMutationRefresh() = runBlocking {
+        val standard = context(KugouSessionNamespace.STANDARD, generation = 8)
+        val lite = context(KugouSessionNamespace.LITE, generation = 9)
+        var current: AuthenticatedRequestContext? = standard
+        val pending = mutableListOf<CompletableDeferred<CloudCapacityResult>>()
+        val owner = CloudCapacityStateOwner(
+            repository = CloudCapacityRepository { _, _ ->
+                CompletableDeferred<CloudCapacityResult>().also(pending::add).await()
+            },
+            currentContext = { current },
+            requestScope = this,
+        )
+
+        owner.refresh()
+        yield()
+        owner.refreshAfterConfirmedMutation()
+        current = lite
+        owner.refreshAuthBinding()
+        owner.refresh()
+        yield()
+
+        assertEquals(2, pending.size)
+        pending[1].complete(success(lite, used = 40, total = 100))
+        repeat(3) { yield() }
+
+        assertEquals(2, pending.size)
+        val available = owner.state as CloudCapacityState.Available
+        assertEquals(KugouSessionNamespace.LITE, available.snapshot.sessionNamespace)
+        assertEquals(lite.sessionGeneration, available.snapshot.sessionGeneration)
+        assertEquals(40L, available.snapshot.usedBytes)
+    }
+
+    @Test
     fun partialUnavailableAndErrorStayDisplayOnlyStates() = runBlocking {
         val current = context(KugouSessionNamespace.LITE, generation = 4)
         suspend fun stateFor(result: CloudCapacityResult): CloudCapacityState {

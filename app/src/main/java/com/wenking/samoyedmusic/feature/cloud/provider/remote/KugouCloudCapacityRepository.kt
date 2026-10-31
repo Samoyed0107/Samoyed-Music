@@ -127,16 +127,17 @@ internal class KugouCloudCapacityRepository(
 
     private fun standardTotalBytes(data: JsonObject): TotalParse {
         val userTypeField = data.optionalStrictIntField("user_type")
-        if (userTypeField is CapacityInt.Invalid) return TotalParse.Invalid
-        val userType = (userTypeField as? CapacityInt.Value)?.value ?: 0
-        val typeSizeElement = data.get("type_size") ?: return TotalParse.Value(null)
-        if (!typeSizeElement.isJsonObject) return TotalParse.Invalid
+        val userType = (userTypeField as? CapacityInt.Value)?.value
+            ?: return TotalParse.Value(null)
         val key = when (userType) {
+            0 -> "type_0"
             1 -> "type_1"
             2 -> "type_2"
             5 -> "type_5"
-            else -> "type_0"
+            else -> return TotalParse.Value(null)
         }
+        val typeSizeElement = data.get("type_size") ?: return TotalParse.Value(null)
+        if (!typeSizeElement.isJsonObject) return TotalParse.Invalid
         val selected = typeSizeElement.asJsonObject.capacityLong(key)
         return when (selected) {
             CapacityNumber.Missing -> TotalParse.Value(null)
