@@ -128,9 +128,13 @@ internal class LiteVipEntitlementParser(
                     isVip = isVip,
                     isPaidVip = isPaidVip,
                     purchasedType = product.optionalStrictInt("purchased_type"),
-                    vipBeginTime = product.optionalStrictString("vip_begin_time"),
-                    vipEndTime = product.optionalStrictString("vip_end_time"),
-                    paidVipExpireTime = product.optionalStrictString("paid_vip_expire_time"),
+                    // Membership time members are advisory for playback. Preserve malformed
+                    // present values as invalid time evidence instead of making the whole account
+                    // payload unparsable; non-playback consumers may still fail closed through
+                    // hasStructurallyValidVipTimeEvidence / permitsVipRequired.
+                    vipBeginTime = product.optionalMembershipTimeEvidence("vip_begin_time"),
+                    vipEndTime = product.optionalMembershipTimeEvidence("vip_end_time"),
+                    paidVipExpireTime = product.optionalMembershipTimeEvidence("paid_vip_expire_time"),
                     yType = product.optionalStrictInt("y_type"),
                     userId = product.numericTextOrNull("userid"),
                 )
@@ -766,6 +770,17 @@ private fun JsonObject.optionalStrictString(name: String): String? {
     }
     return element.asString
 }
+
+private fun JsonObject.optionalMembershipTimeEvidence(name: String): String? {
+    if (!has(name)) return null
+    val element = get(name)
+    if (element != null && element.isJsonPrimitive && element.asJsonPrimitive.isString) {
+        return element.asString
+    }
+    return INVALID_MEMBERSHIP_TIME_EVIDENCE
+}
+
+private const val INVALID_MEMBERSHIP_TIME_EVIDENCE = "__invalid_membership_time_evidence__"
 
 private fun JsonObject.stringOrNumericTextField(name: String): String? {
     if (!has(name)) return null

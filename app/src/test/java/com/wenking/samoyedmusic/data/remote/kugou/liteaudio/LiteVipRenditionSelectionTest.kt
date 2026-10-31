@@ -5,6 +5,7 @@ import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeEvidence
 import com.wenking.samoyedmusic.data.remote.kugou.KugouQualityPlaybackAccessEvidence
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class LiteVipRenditionSelectionTest {
@@ -79,6 +80,53 @@ class LiteVipRenditionSelectionTest {
         ))
         assertEquals(LiteVipRenditionDecision.NoProvenAuthorizedRendition,
             source.selectLiteVipRendition(AudioQuality.HiRes, LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK) { true })
+    }
+
+    @Test fun providerAttemptOptInCanCarryUnresolvedExactRowWithoutChangingDefaultSelector() {
+        val evidence = LitePrivilegeEvidence(
+            providerStatus = 1,
+            providerErrorCode = 0,
+            providerErrorMessage = null,
+            top = LitePrivilegeRenditionEvidence(
+                quality = AudioQuality.Standard,
+                level = 2,
+                hash = "a".repeat(32),
+                status = 1,
+                privilege = 0,
+                failProcess = 0,
+                payType = 0,
+                albumAudioId = "222",
+                grant = null,
+            ),
+            orderedRelateGoods = listOf(
+                LitePrivilegeRenditionEvidence(
+                    quality = AudioQuality.SuperQuality,
+                    level = 5,
+                    hash = "b".repeat(32),
+                    status = 0,
+                    privilege = 10,
+                    failProcess = 4,
+                    payType = 2,
+                    albumAudioId = "222",
+                    grant = null,
+                ),
+            ),
+        )
+        assertEquals(
+            null,
+            evidence.selectLiteVipRenditionEvidence(
+                AudioQuality.SuperQuality,
+                LiteVipQualityIntent.EXACT_MANUAL,
+            ) { true },
+        )
+        val selected = evidence.selectLiteVipRenditionEvidence(
+            AudioQuality.SuperQuality,
+            LiteVipQualityIntent.EXACT_MANUAL,
+            allowUnresolvedProviderAttempt = true,
+        ) { it.access == PlaybackAccess.Unresolved }
+        assertNotNull(selected)
+        assertEquals(PlaybackAccess.Unresolved, selected!!.rendition.access)
+        assertEquals("b".repeat(32), selected.rendition.hash)
     }
 
     @Test fun neverCrossPairsOrderedDuplicateHashAndAccess() {

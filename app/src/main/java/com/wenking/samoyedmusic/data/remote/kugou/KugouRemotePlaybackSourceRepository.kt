@@ -124,13 +124,9 @@ internal class KugouRemotePlaybackSourceRepository(
         if (request.requestedQuality != null && !request.requestedQuality.isProviderRequestable) {
             return failure(RemotePlaybackSourceFailure.InvalidSource("Unknown audio quality is not a provider request tier."))
         }
-        when (val knownAccess = request.playbackAccess) {
-            PlaybackAccess.VipRequired -> if (authenticatedSourceDataSource == null) {
-                return failure(RemotePlaybackSourceFailure.VipRequired)
-            }
-            is PlaybackAccess.Unavailable -> return failure(RemotePlaybackSourceFailure.Unavailable(knownAccess.reason))
-            PlaybackAccess.Free, PlaybackAccess.Unresolved -> Unit
-        }
+        // Queue/Search/Playlist access is historical routing metadata, not authority to decide
+        // whether the current Provider may be asked. Structural identity and quality admission
+        // above remain hard; fresh privilege/source evidence below owns playback access.
 
         val privilegeResult = privilegeDataSource.fetch(fileHash)
         if (!bindingCurrent()) return staleFailure()
@@ -234,8 +230,13 @@ internal class KugouRemotePlaybackSourceRepository(
             }
         }
         val effectivePrivilegeAccess = privilege.effectivePlaybackAccess(effectiveRendition.quality)
-        val requiresAuthenticatedSource = request.playbackAccess is PlaybackAccess.VipRequired ||
-            effectivePrivilegeAccess is PlaybackAccess.VipRequired
+        val requiresAuthenticatedSource = when (effectivePrivilegeAccess) {
+            PlaybackAccess.VipRequired -> true
+            PlaybackAccess.Free -> false
+            PlaybackAccess.Unresolved,
+            is PlaybackAccess.Unavailable,
+            -> request.playbackAccess is PlaybackAccess.VipRequired
+        }
         suspend fun purchasedFallbackAfterRestrictedFailure(
             originalFailure: RemotePlaybackSourceFailure,
         ): RemotePlaybackSourceResult {

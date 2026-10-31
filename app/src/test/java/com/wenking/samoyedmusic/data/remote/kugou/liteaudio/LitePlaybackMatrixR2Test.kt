@@ -108,13 +108,13 @@ class LitePlaybackMatrixR2Test {
         assertEquals(0, h.shortCalls)
     }
 
-    @Test fun networkTimeoutAndRateLimitAtPrivilegeEntitlementOrSourceNeverDowngrade() = runBlocking {
+    @Test fun privilegeAndSourceTransportFailuresRemainTerminalWhileEntitlementIsAdvisory() = runBlocking {
         val failures = listOf(
             AuthenticatedResponse(599, "Network") to RemoteDataError.Network,
             AuthenticatedResponse(599, "Timeout") to RemoteDataError.Timeout,
             AuthenticatedResponse(429, "rate") to RemoteDataError.RateLimited,
         )
-        for (phase in listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE)) {
+        for (phase in listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE)) {
             for ((response, error) in failures) {
                 val h = Harness(true, failurePhase = phase, failureResponse = response)
                 assertEquals("phase=$phase error=$error",
@@ -126,6 +126,24 @@ class LitePlaybackMatrixR2Test {
                 assertEquals(0, h.freeCalls)
                 assertEquals(0, h.shortCalls)
             }
+        }
+        for ((response, _) in failures) {
+            val h = Harness(
+                true,
+                failurePhase = LITE_VIP_ENTITLEMENT_PURPOSE,
+                failureResponse = response,
+            )
+            val result = h.bound.resolve(
+                request(AudioQuality.HiRes, true, RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK),
+            )
+            assertTrue("$response -> $result", result is RemotePlaybackSourceResult.Success)
+            assertEquals(1, h.calls.count { it.purpose == LITE_VIP_ENTITLEMENT_PURPOSE })
+            assertEquals(
+                listOf(HI),
+                h.calls.filter { it.purpose == LITE_VIP_CHARGED_SOURCE_PURPOSE }.map { it.query["hash"] },
+            )
+            assertEquals(0, h.freeCalls)
+            assertEquals(0, h.shortCalls)
         }
     }
 

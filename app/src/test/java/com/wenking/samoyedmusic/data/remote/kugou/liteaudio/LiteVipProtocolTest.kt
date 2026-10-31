@@ -115,10 +115,9 @@ class LiteVipProtocolTest {
             """{"status":1,"error_code":0,"data":{"userid":42,"vip_type":7,"busi_vip":[{"busi_type":"concept","product_type":"svip","is_vip":1,"is_paid_vip":1,"userid":42,"vip_begin_time":["2020-01-01"],"vip_end_time":"2035-01-01"}]}}""",
         )
         wrongTypeBodies.forEach { body ->
-            assertEquals(
-                LiteVipEntitlementParseResult.InvalidResponse,
-                parser.parse(body, account, generation),
-            )
+            val parsed = parser.parse(body, account, generation) as LiteVipEntitlementParseResult.Success
+            assertFalse(parsed.entitlement.hasStructurallyValidVipTimeEvidence)
+            assertFalse(parsed.entitlement.permitsVipRequired(AudioQuality.HiRes))
         }
     }
 

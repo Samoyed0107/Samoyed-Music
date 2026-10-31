@@ -14,7 +14,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteVipShortPathResolverTest {
-    @Test fun purchasedNonVipStandardStillRequiresExactSongAuthorizationAndChargedSource() = runBlocking {
+    @Test fun nonVipPurchasedHintDoesNotPreblockExactSongAuthorizationAndChargedSource() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         var purchasedLookups = 0
         val session = SessionFixture { request ->
@@ -58,7 +58,7 @@ class KugouLiteVipShortPathResolverTest {
         ).resolve(LiteVipSourceRequest(providerNativeRequest()))
 
         assertTrue("$result", result is LiteVipSourceResult.Success)
-        assertEquals(1, purchasedLookups)
+        assertEquals(0, purchasedLookups)
         assertEquals(
             listOf(
                 LITE_VIP_ENTITLEMENT_PURPOSE,
@@ -109,7 +109,62 @@ class KugouLiteVipShortPathResolverTest {
         assertEquals(0, lookups)
     }
 
-    @Test fun shortPathPurchasedAuthorityIsolationAndLookupFailuresPreserveInsufficientEntitlement() = runBlocking {
+    @Test fun unknownMembershipStillReachesPerSongProviderAuthorization() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                else -> error("Unexpected provider-first short-path dispatch")
+            }
+        }
+
+        val result = KugouLiteVipShortPathResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest()))
+
+        assertTrue("$result", result is LiteVipSourceResult.Success)
+        assertEquals(
+            listOf(
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                LITE_VIP_CHARGED_SOURCE_PURPOSE,
+            ),
+            calls,
+        )
+    }
+
+    @Test fun malformedVipTimeMetadataDoesNotPreblockSongAuthorization() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE ->
+                    AuthenticatedResponse(200, entitlement(true, beginTime = "not-a-provider-time"))
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                else -> error("Unexpected provider-first short-path dispatch")
+            }
+        }
+
+        val result = KugouLiteVipShortPathResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest()))
+
+        assertTrue("$result", result is LiteVipSourceResult.Success)
+        assertTrue(calls.contains(LITE_VIP_SHORT_USER_VERIFY_PURPOSE))
+        assertTrue(calls.contains(LITE_VIP_SHORT_SONG_AUTH_PURPOSE))
+        assertTrue(calls.contains(LITE_VIP_CHARGED_SOURCE_PURPOSE))
+    }
+
+    @Test fun purchasedEvidenceFailuresDoNotPreblockProviderSongAuthorization() = runBlocking {
         val cases = listOf<suspend (AuthenticatedRequestContext, PurchasedPlaybackProbe) -> PurchasedPlaybackEvidenceResult>(
             { context, probe ->
                 PurchasedPlaybackEvidenceResult.Current(
@@ -150,50 +205,57 @@ class KugouLiteVipShortPathResolverTest {
         )
 
         cases.forEach { lookup ->
+            var purchasedLookups = 0
             val calls = mutableListOf<AuthenticatedRequestPurpose>()
             val session = SessionFixture { request ->
                 calls += request.purpose
                 when (request.purpose) {
                     LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
-                    else -> error("Rejected Purchased authority must not reach song authorization")
+                    LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                    LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                    else -> error("Unexpected provider-first dispatch")
                 }
             }
             val result = KugouLiteVipShortPathResolver(
                 session.runtime,
                 { 1L },
-                purchasedPlaybackEvidenceSource = PurchasedPlaybackEvidenceSource(lookup),
+                purchasedPlaybackEvidenceSource = PurchasedPlaybackEvidenceSource { context, probe ->
+                    purchasedLookups++
+                    lookup(context, probe)
+                },
             ).resolve(LiteVipSourceRequest(providerNativeRequest()))
+            assertTrue("$result", result is LiteVipSourceResult.Success)
+            assertEquals(0, purchasedLookups)
             assertEquals(
-                LiteVipSourceResult.Failure(LiteVipSourceFailure.InsufficientEntitlement),
-                result,
+                listOf(
+                    LITE_VIP_ENTITLEMENT_PURPOSE,
+                    LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                    LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE,
+                ),
+                calls,
             )
-            assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE), calls)
         }
     }
 
-    @Test fun shortPathPurchasedLookupAndSourceRemainSessionBoundAndRejectPartialSource() = runBlocking {
+    @Test fun providerFirstShortPathRemainsSessionBoundAndRejectsPartialSource() = runBlocking {
         lateinit var staleSession: SessionFixture
         staleSession = SessionFixture { request ->
             when (request.purpose) {
                 LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
-                else -> error("Stale Purchased lookup must not reach song authorization")
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE -> {
+                    staleSession.current = false
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                }
+                else -> error("Stale session must stop before later song authorization")
             }
         }
         val stale = KugouLiteVipShortPathResolver(
             staleSession.runtime,
             { 1L },
-            purchasedPlaybackEvidenceSource = PurchasedPlaybackEvidenceSource { context, probe ->
-                staleSession.current = false
-                PurchasedPlaybackEvidenceResult.Current(
-                    PurchasedContentEvidence(
-                        context.accountIdentity,
-                        context.sessionGeneration,
-                        context.sessionNamespace,
-                        probe.trackIdentity(),
-                        PurchasedPurchaseScope.Single,
-                    ),
-                )
-            },
         ).resolve(LiteVipSourceRequest(providerNativeRequest()))
         assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.StaleSession), stale)
 
@@ -231,20 +293,19 @@ class KugouLiteVipShortPathResolverTest {
         }
     }
 
-    @Test fun purchasedShortCanonicalExplicitAlbumAudioConflictFailsBeforeLookup() = runBlocking {
+    @Test fun shortCanonicalHydrationExplicitAlbumConflictFailsBeforeAuthorization() = runBlocking {
         var lookups = 0
         val session = SessionFixture { request ->
             when (request.purpose) {
                 LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
                 LITE_VIP_SHORT_IDENTITY_PURPOSE -> AuthenticatedResponse(
                     200,
-                    """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"album_id":444}}]}""",
+                    """{"status":1,"error_code":0,"data":[{"base":{"album_audio_id":222,"album_id":999}}]}""",
                 )
                 else -> error("Conflicting short-path canonical identity must stop before authorization")
             }
         }
         val base = canonicalStandardRequest()
-        val identity = (base.identity as RemotePlaybackSourceIdentity.CanonicalCatalog).copy(albumAudioId = "999")
         val result = KugouLiteVipShortPathResolver(
             session.runtime,
             { 1L },
@@ -252,7 +313,7 @@ class KugouLiteVipShortPathResolverTest {
                 lookups++
                 error("Conflict must fail before Purchased lookup")
             },
-        ).resolve(LiteVipSourceRequest(base.copy(identity = identity)))
+        ).resolve(LiteVipSourceRequest(base))
         assertEquals(
             LiteVipSourceResult.Failure(LiteVipSourceFailure.IdentityHydrationFailed),
             result,
@@ -369,21 +430,33 @@ class KugouLiteVipShortPathResolverTest {
         assertFalse(guard.isCurrent())
     }
 
-    @Test fun nonVipEntitlementCannotUseGenerallyAvailableAuthenticated128Route() = runBlocking {
+    @Test fun nonVipEntitlementCanUseProviderAuthorized128Route() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         val session = SessionFixture { request ->
             calls += request.purpose
             when (request.purpose) {
                 LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
-                else -> error("Non-VIP must stop before Song Auth")
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                else -> error("Unexpected provider-first non-VIP dispatch")
             }
         }
-        assertEquals(
-            LiteVipSourceResult.Failure(LiteVipSourceFailure.InsufficientEntitlement),
+        assertTrue(
             KugouLiteVipShortPathResolver(session.runtime, { 1L })
-                .resolve(LiteVipSourceRequest(providerNativeRequest())),
+                .resolve(LiteVipSourceRequest(providerNativeRequest())) is LiteVipSourceResult.Success,
         )
-        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE), calls)
+        assertEquals(
+            listOf(
+                LITE_VIP_ENTITLEMENT_PURPOSE,
+                LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                LITE_VIP_CHARGED_SOURCE_PURPOSE,
+            ),
+            calls,
+        )
     }
 
     @Test fun providerRequestedFreeListenUsesPerSongAuthorizationWithoutVipPromotion() = runBlocking {

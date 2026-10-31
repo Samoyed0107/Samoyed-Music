@@ -115,54 +115,69 @@ internal class KugouLiteVipShortPathResolver(
         } else {
             val entitlementResponse = executeCurrent(context, liteVipEntitlementRequest())
                 ?: return fail(LiteVipSourceFailure.StaleSession)
-            responseFailure(entitlementResponse)?.let { return fail(it) }
-            // The shared entitlement parser predates the short-path experiment and only owns
-            // error_code. For this path, reject any conflicting/malformed root business code
-            // before delegating so an explicit Provider failure cannot be masked by error_code=0.
-            if (parseShortGrantData(entitlementResponse.body) == null) {
-                return fail(LiteVipSourceFailure.InvalidProviderResponse)
-            }
-            val parsedEntitlement = when (
-                val parsed = entitlementParser.parse(
-                    entitlementResponse.body,
-                    context.accountIdentity,
-                    context.sessionGeneration,
-                )
-            ) {
-                is LiteVipEntitlementParseResult.Success -> parsed.entitlement
-                is LiteVipEntitlementParseResult.ProviderFailure ->
-                    return fail(LiteVipSourceFailure.ProviderFailure(parsed.errorCode, parsed.message))
-                LiteVipEntitlementParseResult.InvalidResponse ->
-                    return fail(LiteVipSourceFailure.InvalidProviderResponse)
-            }
-            if (!authRuntime.isCurrent(context) ||
-                parsedEntitlement.sessionGeneration != context.sessionGeneration
-            ) {
-                return fail(LiteVipSourceFailure.StaleSession)
-            }
-            if (!parsedEntitlement.hasStructurallyValidVipTimeEvidence) {
-                return fail(LiteVipSourceFailure.InvalidProviderResponse)
-            }
-            val providerGeneralVip = parsedEntitlement.hasProviderReportedGeneralVip
-            val providerConceptVip = parsedEntitlement.hasProviderReportedConceptVip
-            trace(
-                LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VIP,
-                if (providerGeneralVip) "SUCCESS" else "FAILURE",
-            )
-            trace(
-                LiteAudioPlaybackDiagnostics.Stage.PROVIDER_RIGHTS,
-                if (providerConceptVip) "SUCCESS" else "FAILURE",
-            )
-            if (!providerGeneralVip && !providerConceptVip) {
-                trace(LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION, "PURCHASED_CANDIDATE")
-                if (purchasedPlaybackEvidenceSource == null) {
-                    return fail(LiteVipSourceFailure.InsufficientEntitlement)
+            val membershipTransportFailure = responseFailure(entitlementResponse)
+            if (membershipTransportFailure != null) {
+                when (membershipTransportFailure) {
+                    LiteVipSourceFailure.StaleSession,
+                    is LiteVipSourceFailure.ReAuthRequired,
+                    -> return fail(membershipTransportFailure)
+                    else -> {
+                        trace(
+                            LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION,
+                            "MEMBERSHIP_UNAVAILABLE_PROVIDER_FIRST",
+                        )
+                        null
+                    }
                 }
-                purchasedAuthorityRequired = true
             } else {
-                trace(LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION, "SUCCESS")
+                // Core/account contradictions remain hard failures. Membership business failure
+                // itself is advisory to playback and must not pre-block exact-song authorization.
+                if (parseShortGrantData(entitlementResponse.body) == null) {
+                    return fail(LiteVipSourceFailure.InvalidProviderResponse)
+                }
+                val parsedEntitlement = when (
+                    val parsed = entitlementParser.parse(
+                        entitlementResponse.body,
+                        context.accountIdentity,
+                        context.sessionGeneration,
+                    )
+                ) {
+                    is LiteVipEntitlementParseResult.Success -> parsed.entitlement
+                    is LiteVipEntitlementParseResult.ProviderFailure -> {
+                        trace(
+                            LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION,
+                            "MEMBERSHIP_PROVIDER_FAILURE_PROVIDER_FIRST",
+                        )
+                        null
+                    }
+                    LiteVipEntitlementParseResult.InvalidResponse ->
+                        return fail(LiteVipSourceFailure.InvalidProviderResponse)
+                }
+                if (parsedEntitlement == null) {
+                    null
+                } else {
+                    if (!authRuntime.isCurrent(context) ||
+                        parsedEntitlement.sessionGeneration != context.sessionGeneration
+                    ) {
+                        return fail(LiteVipSourceFailure.StaleSession)
+                    }
+                    val providerGeneralVip = parsedEntitlement.hasProviderReportedGeneralVip
+                    val providerConceptVip = parsedEntitlement.hasProviderReportedConceptVip
+                    trace(
+                        LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VIP,
+                        if (providerGeneralVip) "SUCCESS" else "FAILURE",
+                    )
+                    trace(
+                        LiteAudioPlaybackDiagnostics.Stage.PROVIDER_RIGHTS,
+                        if (providerConceptVip) "SUCCESS" else "FAILURE",
+                    )
+                    trace(
+                        LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION,
+                        if (providerGeneralVip || providerConceptVip) "SUCCESS" else "PROVIDER_FIRST",
+                    )
+                    parsedEntitlement
+                }
             }
-            parsedEntitlement
         }
 
         val albumAudioId = when (val identity = playback.identity) {

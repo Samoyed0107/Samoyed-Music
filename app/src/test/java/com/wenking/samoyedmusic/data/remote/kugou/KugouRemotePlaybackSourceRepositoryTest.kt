@@ -225,6 +225,33 @@ class KugouRemotePlaybackSourceRepositoryTest {
     }
 
     @Test
+    fun staleLocalUnavailableDoesNotPreblockFreshProviderFreeSource() = runBlocking {
+        var privilegeCalls = 0
+        var anonymousCalls = 0
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                privilegeCalls++
+                RemoteDataResult.Success(freePrivilege(emptyMap()))
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                anonymousCalls++
+                RemoteDataResult.Success(source())
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _, _, _ ->
+                error("Fresh Provider Free must not be overridden by stale local metadata")
+            },
+        )
+
+        val result = repository.resolve(
+            request().copy(playbackAccess = PlaybackAccess.Unavailable("stale catalog metadata")),
+        )
+
+        assertTrue("$result", result is RemotePlaybackSourceResult.Success)
+        assertEquals(1, privilegeCalls)
+        assertEquals(1, anonymousCalls)
+    }
+
+    @Test
     fun deviceValidation20028_isNotAuthOrPlaybackAccess() = runBlocking {
         val result = repository(
             privilege = freePrivilege(emptyMap()),
@@ -433,6 +460,33 @@ class KugouRemotePlaybackSourceRepositoryTest {
         )
 
         assertEquals(RouteCounts(anonymous = 1, authenticated = 0), counts)
+    }
+
+    @Test
+    fun freshProviderFreeOverridesStaleLocalVipRequired() = runBlocking {
+        var anonymousCalls = 0
+        var authenticatedCalls = 0
+        val repository = KugouRemotePlaybackSourceRepository(
+            privilegeDataSource = KugouPrivilegeDataSource {
+                RemoteDataResult.Success(freePrivilege(emptyMap()))
+            },
+            sourceDataSource = KugouSourceDataSource { _, _ ->
+                anonymousCalls++
+                RemoteDataResult.Success(source())
+            },
+            authenticatedSourceDataSource = KugouAuthenticatedSourceDataSource { _, _, _, _ ->
+                authenticatedCalls++
+                KugouAuthenticatedTrackerDataResult.Success(source())
+            },
+        )
+
+        val result = repository.resolve(
+            request().copy(playbackAccess = PlaybackAccess.VipRequired),
+        )
+
+        assertTrue("$result", result is RemotePlaybackSourceResult.Success)
+        assertEquals(1, anonymousCalls)
+        assertEquals(0, authenticatedCalls)
     }
 
     @Test
