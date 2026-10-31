@@ -273,6 +273,28 @@ class Stage1CloudLibraryState(
         )
     }
 
+    /**
+     * Production upload admission is based on the real local file. A paid/catalog projection
+     * is not a reason to reject bytes that are already present and readable on the device.
+     */
+    fun openProductionUploadPicker(localTracks: List<LocalDownloadTrack>, preselectAllEligible: Boolean) {
+        val candidates = cloudUploadCandidates(localTracks, emptySet()).map { candidate ->
+            if (candidate.status == CloudUploadCandidateStatus.VipRestricted) {
+                candidate.copy(status = CloudUploadCandidateStatus.Eligible)
+            } else {
+                candidate
+            }
+        }
+        pickerState = CloudUploadPickerState(
+            candidates = candidates,
+            selectedAssetIds = if (preselectAllEligible) {
+                candidates.filter { it.status.selectable }.mapTo(linkedSetOf()) { it.sourceAssetId }
+            } else {
+                emptySet()
+            },
+        )
+    }
+
     fun toggleUploadCandidate(sourceAssetId: String) {
         val current = pickerState ?: return
         if (current.candidates.none { it.sourceAssetId == sourceAssetId && it.status.selectable }) return

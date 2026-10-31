@@ -218,7 +218,7 @@ class CloudDeleteUiConvergenceTest {
         assertTrue(nav.contains("cloudDeleteAuthBinding: CloudDeleteAuthBinding?"))
         assertTrue(nav.contains("currentCloudDeleteAuthBinding"))
         assertTrue(nav.contains("writeState = privateCloudWriteState"))
-        assertTrue(nav.contains("if (standardPrivateAuthoritySelected) onCloudDelete(id)"))
+        assertTrue(nav.contains("if (cloudWriteAuthorityAvailable) onCloudDelete(id)"))
     }
 
     @Test
@@ -266,7 +266,7 @@ class CloudDeleteUiConvergenceTest {
     }
 
     @Test
-    fun deleteIsAvailableFromMainAndSearchRowsWhileUploadRemainsDisabled() {
+    fun deleteIsAvailableFromMainAndSearchRowsWhileUploadUsesRealTransactionUi() {
         val screens = source("CloudScreens.kt")
 
         assertTrue(screens.contains("fun PrivateMusicCloudScreen("))
@@ -277,7 +277,10 @@ class CloudDeleteUiConvergenceTest {
         assertTrue(screens.contains("CloudProviderRow("))
 
         assertTrue(screens.contains("LibraryToolbarAction(\"上传\", LibraryIconGraphic.Download, onClick = onUpload)"))
-        assertTrue(screens.contains("上传功能暂不可用"))
+        assertTrue(screens.contains("fun CloudUploadManagerScreen("))
+        assertTrue(screens.contains("确认上传"))
+        assertTrue(screens.contains("上传成功 · 已在云盘中确认"))
+        assertFalse(screens.contains("上传功能暂不可用"))
         assertFalse(screens.contains("confirmUpload()"))
     }
 

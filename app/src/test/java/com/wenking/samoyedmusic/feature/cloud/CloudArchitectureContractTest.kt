@@ -47,18 +47,24 @@ class CloudArchitectureContractTest {
     }
 
     @Test
-    fun uploadPickerRouteRemainsButReadSurfaceCannotFabricateUploadSuccess() {
+    fun uploadPickerAndManagerUseRealUploadOwnerWithoutFabricatedReadMembership() {
         val nav = source("KcpNavHost.kt")
         val destinations = source("AppDestination.kt")
         val screens = source("CloudScreens.kt")
 
         assertTrue(destinations.contains("my/cloud/search"))
         assertTrue(destinations.contains("my/cloud/upload"))
+        assertTrue(destinations.contains("my/cloud/uploads"))
         assertEquals(1, Regex("CloudUploadPickerScreen\\(").findAll(nav).count())
-        assertEquals(1, Regex("cloudUploadPickerState\\.openUploadPicker\\(").findAll(nav).count())
+        assertEquals(1, Regex("cloudUploadPickerState\\.openProductionUploadPicker\\(").findAll(nav).count())
         assertFalse(nav.contains("cloudReadState.openUploadPicker"))
         assertFalse(screens.contains("state.confirmUpload()"))
-        assertTrue(screens.contains("上传功能暂不可用"))
+        assertTrue(nav.contains("onSubmit = cloudUploadStateOwner::admit"))
+        assertTrue(nav.contains("cloudUploadStateOwner.refreshAuthBinding()"))
+        assertTrue(nav.contains("CloudUploadManagerScreen("))
+        assertTrue(source("CloudUploadStateOwner.kt").contains("AtomicFile(file)"))
+        assertTrue(screens.contains("上传成功 · 已在云盘中确认"))
+        assertFalse(screens.contains("上传功能暂不可用"))
     }
 
     @Test

@@ -94,7 +94,11 @@ import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.localmusic.ManagedDownloadActiveRow
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.songaction.SongAction
+import com.wenking.samoyedmusic.feature.songaction.SongActionGroup
+import com.wenking.samoyedmusic.feature.songaction.SongActionId
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
+import com.wenking.samoyedmusic.feature.songaction.SongOverflowSurface
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudDeleteAuthBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
@@ -183,6 +187,8 @@ fun PrivateMusicCloudScreen(
     videoIdForSong: (String) -> String? = { null },
     deleteAuthBinding: CloudDeleteAuthBinding? = null,
     currentDeleteAuthBinding: () -> CloudDeleteAuthBinding? = { deleteAuthBinding },
+    uploadTasks: List<CloudUploadTask> = emptyList(),
+    onUploads: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val downloadScope = rememberCoroutineScope()
@@ -221,6 +227,16 @@ fun PrivateMusicCloudScreen(
                 item("cloud-header-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
                 item("cloud-capacity") { CloudCapacityUnavailableCard() }
                 item("cloud-capacity-gap") { Spacer(Modifier.height(KcpSpacing.sm)) }
+                if (uploadTasks.any {
+                        it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded &&
+                            it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled
+                    }
+                ) {
+                    item("cloud-upload-status") {
+                        CloudUploadStatusSurface(uploadTasks = uploadTasks, onOpen = onUploads)
+                    }
+                    item("cloud-upload-status-gap") { Spacer(Modifier.height(KcpSpacing.sm)) }
+                }
                 if (writeState !is CloudWriteState.Idle) {
                     item("cloud-write-status") {
                         CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
@@ -379,8 +395,9 @@ fun PrivateMusicCloudScreen(
     }
     pendingDelete?.let { confirmation ->
         LibraryCollectionRemovalConfirmation(
-            title = "从私人音乐云盘移除",
-            message = "将“${confirmation.displayName.ifBlank { "此云盘项目" }}”从当前账号的私人音乐云盘中移除。此操作只移除云盘成员关系。",
+            title = "从私人音乐云盘移除？",
+            message = "确定将《" + confirmation.displayName.ifBlank { "此云盘项目" } +
+                "》从当前账号的私人音乐云盘移除吗？此操作不会删除设备上的本地音乐文件。",
             confirmLabel = "移除",
             onConfirm = {
                 pendingDelete = null
@@ -513,8 +530,9 @@ fun CloudSearchScreen(
     }
     pendingDelete?.let { confirmation ->
         LibraryCollectionRemovalConfirmation(
-            title = "从私人音乐云盘移除",
-            message = "将“${confirmation.displayName.ifBlank { "此云盘项目" }}”从当前账号的私人音乐云盘中移除。此操作只移除云盘成员关系。",
+            title = "从私人音乐云盘移除？",
+            message = "确定将《" + confirmation.displayName.ifBlank { "此云盘项目" } +
+                "》从当前账号的私人音乐云盘移除吗？此操作不会删除设备上的本地音乐文件。",
             confirmLabel = "移除",
             onConfirm = {
                 pendingDelete = null
@@ -531,17 +549,19 @@ fun CloudUploadPickerScreen(
     pickerStateOwner: Stage1CloudLibraryState,
     onLogin: () -> Unit,
     onCancel: () -> Unit,
-    onConfirmed: (CloudUploadResult) -> Unit,
+    onSubmit: (List<CloudUploadCandidate>) -> CloudUploadAdmissionResult,
+    onAdmitted: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val picker = pickerStateOwner.pickerState
+    var submissionError by remember { mutableStateOf<String?>(null) }
     BackHandler {
         pickerStateOwner.cancelUploadPicker()
         onCancel()
     }
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
-            CloudHeader("选择歌曲上传", "上传功能暂不可用", onBack = {
+            CloudHeader("选择歌曲上传", "选择真实本地音频并加入上传队列", onBack = {
                 pickerStateOwner.cancelUploadPicker()
                 onCancel()
             }, onSearch = null, backContentDescription = "返回云盘")
@@ -551,7 +571,7 @@ fun CloudUploadPickerScreen(
                 return@Column
             }
             if (picker == null) {
-                CloudCenteredMessage("上传功能暂不可用", "真实云盘上传将在写入能力接入后开放。", Modifier.weight(1f))
+                CloudCenteredMessage("没有可上传候选", "请返回云盘后重新选择本地歌曲。", Modifier.weight(1f))
                 return@Column
             }
             UploadPickerSummary(picker, pickerStateOwner::toggleSelectAllEligible)
@@ -577,11 +597,164 @@ fun CloudUploadPickerScreen(
                     pickerStateOwner.cancelUploadPicker()
                     onCancel()
                 },
-                onConfirm = {},
-                confirmEnabled = false,
+                onConfirm = {
+                    submissionError = null
+                    when (val result = onSubmit(picker.selectedCandidates)) {
+                        is CloudUploadAdmissionResult.Admitted -> {
+                            pickerStateOwner.cancelUploadPicker()
+                            onAdmitted()
+                        }
+                        is CloudUploadAdmissionResult.Rejected -> submissionError = result.message
+                    }
+                },
             )
+            submissionError?.let {
+                Text(
+                    text = it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.fillMaxWidth().padding(top = KcpSpacing.xs),
+                )
+            }
         }
     }
+}
+
+@Composable
+fun CloudUploadManagerScreen(
+    tasks: List<CloudUploadTask>,
+    onBack: () -> Unit,
+    onCancel: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onRecheck: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val active = tasks.count { !it.terminal }
+    val completed = tasks.count { it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded }
+    val failed = tasks.count {
+        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed ||
+            it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous
+    }
+    KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
+        Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
+            CloudHeader(
+                "上传管理",
+                "上传中 $active · 已完成 $completed · 失败 $failed",
+                onBack,
+                null,
+                "返回私人音乐云盘",
+            )
+            Spacer(Modifier.height(KcpSpacing.sm))
+            if (tasks.isEmpty()) {
+                CloudCenteredMessage("暂无上传任务", "从云盘页面选择本地歌曲后，任务会显示在这里。", Modifier.weight(1f))
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                ) {
+                    items(tasks, key = CloudUploadTask::taskId) { task ->
+                        CloudUploadTaskRow(task, onCancel, onRetry, onRecheck)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudUploadStatusSurface(uploadTasks: List<CloudUploadTask>, onOpen: () -> Unit) {
+    val attention = uploadTasks.filter {
+        it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded &&
+            it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled
+    }
+    if (attention.isEmpty()) return
+    val active = attention.count { !it.terminal }
+    val title = if (active > 0) "正在上传 $active 首歌曲" else "有 " + attention.size + " 个上传任务需要处理"
+    KcpGlassSurface(
+        GlassLevel.Level1,
+        RoundedCornerShape(KcpRadii.lg),
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                Text("点击查看上传任务", color = KcpTheme.colors.textSecondary)
+            }
+            Text("›", color = KcpTheme.colors.textSecondary, style = MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
+@Composable
+private fun CloudUploadTaskRow(
+    task: CloudUploadTask,
+    onCancel: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onRecheck: (String) -> Unit,
+) {
+    val fraction = task.totalBytes?.takeIf { it > 0L }?.let {
+        (task.bytesUploaded.toDouble() / it.toDouble()).coerceIn(0.0, 1.0).toFloat()
+    }
+    KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.lg), Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                CloudArtwork(task.asset.displayName)
+                Spacer(Modifier.width(KcpSpacing.md))
+                Column(Modifier.weight(1f)) {
+                    Text(task.asset.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                    Text(
+                        listOf(task.asset.artist, task.asset.extension.uppercase()).filter(String::isNotBlank).joinToString(" · "),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
+                Text(cloudUploadTaskStatus(task), color = KcpTheme.colors.textSecondary, style = MaterialTheme.typography.labelMedium)
+            }
+            if (fraction != null) {
+                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                Text(
+                    formatCloudBytes(task.bytesUploaded) + " / " + formatCloudBytes(requireNotNull(task.totalBytes)),
+                    color = KcpTheme.colors.textSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            } else if (!task.terminal) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                when (task.phase) {
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed,
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled,
+                    -> OutlinedButton(onClick = { onRetry(task.taskId) }) { Text("重试") }
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous,
+                    -> OutlinedButton(onClick = { onRecheck(task.taskId) }) { Text("重新检查") }
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded -> Unit
+                    else -> OutlinedButton(onClick = { onCancel(task.taskId) }) { Text("取消") }
+                }
+            }
+        }
+    }
+}
+
+private fun cloudUploadTaskStatus(task: CloudUploadTask): String = task.message ?: when (task.phase) {
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Preparing -> "正在准备"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Hashing -> "正在校验文件"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Authorizing -> "正在获取上传授权"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Uploading -> "正在上传"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Finalizing -> "正在完成文件传输"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.AddingFiles,
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Reconciling,
+    -> "正在同步云盘"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded -> "上传成功 · 已在云盘中确认"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed -> "上传失败 · 重试"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled -> "已取消"
+    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous -> "正在确认上传结果"
 }
 
 @Composable
@@ -724,7 +897,23 @@ private fun CloudProviderRow(
         },
         onOverflow = { anchor ->
             songActionAnchor = anchor
-            actionsOpen = true
+            if (song != null) {
+                onSongActionRequest(
+                    cloudSongActionRequest(
+                        song = song,
+                        anchor = anchor,
+                        playbackEntry = queue.getOrNull(queueIndex),
+                        onCloudDownload = downloadIntent?.let { intent -> { onDownload(intent) } },
+                        onCloudRemove = if (deleteEnabled) {
+                            { onDeleteRequest(item.membershipId, displayName) }
+                        } else {
+                            null
+                        },
+                    ),
+                )
+            } else {
+                actionsOpen = true
+            }
         },
         selection = selection,
         artwork = { CloudArtwork(displayName) },
@@ -744,14 +933,10 @@ private fun CloudProviderRow(
         )
         CloudProviderActionSurface(
             displayName = displayName,
-            hasSongActions = song != null,
+            anchor = songActionAnchor,
             downloadAvailable = downloadIntent != null,
             downloadPresentation = downloadPresentation,
             deleteEnabled = deleteEnabled,
-            onSongActions = {
-                actionsOpen = false
-                song?.let { onSongActionRequest(cloudSongActionRequest(it, songActionAnchor, queue.getOrNull(queueIndex))) }
-            },
             onDownload = {
                 actionsOpen = false
                 downloadIntent?.let(onDownload)
@@ -768,79 +953,42 @@ private fun CloudProviderRow(
 @Composable
 private fun CloudProviderActionSurface(
     displayName: String,
-    hasSongActions: Boolean,
+    anchor: SongOverflowAnchor?,
     downloadAvailable: Boolean,
     downloadPresentation: CloudDownloadMenuPresentation,
     deleteEnabled: Boolean,
-    onSongActions: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        KcpGlassSurface(
-            level = GlassLevel.Level2,
-            shape = RoundedCornerShape(KcpRadii.lg),
-            modifier = Modifier.widthIn(min = 300.dp, max = 360.dp),
-        ) {
-            Column(Modifier.padding(vertical = KcpSpacing.xs)) {
-                Text(
-                    text = displayName.ifBlank { "云盘项目" },
-                    modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.sm),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                HorizontalDivider(color = KcpTheme.colors.divider.copy(alpha = 0.55f))
-                if (hasSongActions) {
-                    CloudProviderActionRow("歌曲操作", enabled = true, destructive = false, onClick = onSongActions)
-                }
-                CloudProviderActionRow(
-                    label = downloadPresentation.label,
-                    enabled = downloadAvailable && downloadPresentation.enabled,
-                    destructive = false,
-                    onClick = onDownload,
-                )
-                CloudProviderActionRow(
-                    label = "从私人音乐云盘移除",
-                    enabled = deleteEnabled,
-                    destructive = true,
-                    onClick = onDelete,
-                )
+    SongOverflowSurface(
+        title = displayName.ifBlank { "云盘项目" },
+        anchor = anchor,
+        actions = listOf(
+            SongAction(
+                SongActionId.CloudDownloadOriginal,
+                downloadPresentation.label,
+                group = SongActionGroup.PersonalLibrary,
+                enabled = downloadAvailable && downloadPresentation.enabled,
+            ),
+            SongAction(
+                SongActionId.RemoveFromCloud,
+                "从云盘移除",
+                destructive = true,
+                group = SongActionGroup.ContextRemoval,
+                enabled = deleteEnabled,
+            ),
+        ),
+        onAction = { action ->
+            onDismiss()
+            when (action.id) {
+                SongActionId.CloudDownloadOriginal -> if (action.enabled) onDownload()
+                SongActionId.RemoveFromCloud -> if (action.enabled) onDelete()
+                else -> Unit
             }
-        }
-    }
-}
-
-@Composable
-private fun CloudProviderActionRow(
-    label: String,
-    enabled: Boolean,
-    destructive: Boolean,
-    onClick: () -> Unit,
-) {
-    val interaction = if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .then(interaction)
-            .semantics { if (!enabled) disabled() }
-            .padding(horizontal = KcpSpacing.lg),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = when {
-                !enabled -> KcpTheme.colors.textSecondary
-                destructive -> Color(0xFFD94B55)
-                else -> KcpTheme.colors.textPrimary
-            },
-        )
-    }
+        },
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable
@@ -914,7 +1062,12 @@ private fun UploadCandidateRow(candidate: CloudUploadCandidate, selected: Boolea
         CloudArtwork(candidate.track.title)
         Column(Modifier.weight(1f)) {
             Text(candidate.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (selectable) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary, fontWeight = FontWeight.Medium)
-            Text("${candidate.track.artist} · ${candidate.sourceLabel}", maxLines = 1, overflow = TextOverflow.Ellipsis, color = KcpTheme.colors.textSecondary)
+            Text(
+                candidate.track.artist + " · " + cloudUploadFormatLabel(candidate) + " · " + candidate.sourceLabel,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = KcpTheme.colors.textSecondary,
+            )
         }
         candidate.sizeBytes?.let { Text(formatCloudBytes(it), color = KcpTheme.colors.textSecondary) }
         Text(candidate.status.label, modifier = Modifier.widthIn(min = 88.dp), color = if (selectable) KcpTheme.colors.accent else KcpTheme.colors.textSecondary)
@@ -934,7 +1087,7 @@ private fun UploadPickerConfirmBar(
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("已选 ${picker.selectedCount} 首", color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+            Text("已选择 ${picker.selectedCount} 首 · 总大小", color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
             picker.selectedKnownSizeBytes?.let { knownBytes ->
                 Text(
                     buildString {
@@ -945,14 +1098,18 @@ private fun UploadPickerConfirmBar(
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
-            Text("上传功能暂不可用；当前选择不会写入真实云盘。", color = KcpTheme.colors.textSecondary, style = MaterialTheme.typography.labelMedium)
         }
         OutlinedButton(onClick = onCancel) { Text("取消") }
         Button(onClick = onConfirm, enabled = confirmEnabled && picker.confirmEnabled) {
-            Text(if (confirmEnabled) "确认上传" else "暂不可用")
+            Text("上传到云盘")
         }
     }
 }
+
+private fun cloudUploadFormatLabel(candidate: CloudUploadCandidate): String = when (val track = candidate.track) {
+    is com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack -> track.format
+    is com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack -> track.format
+}?.uppercase()?.takeIf(String::isNotBlank) ?: "音频"
 
 @Composable
 private fun CloudArtwork(title: String) {

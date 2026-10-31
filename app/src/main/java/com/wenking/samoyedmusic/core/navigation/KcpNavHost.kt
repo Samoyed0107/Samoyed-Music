@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -100,6 +101,8 @@ import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.account.session.authenticatedAccountIdentityOrNull
 import com.wenking.samoyedmusic.feature.cloud.CloudSearchScreen
 import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerScreen
+import com.wenking.samoyedmusic.feature.cloud.CloudUploadManagerScreen
+import com.wenking.samoyedmusic.feature.cloud.CloudUploadStateOwner
 import com.wenking.samoyedmusic.feature.cloud.PrivateMusicCloudScreen
 import com.wenking.samoyedmusic.feature.cloud.CloudUploadPickerAuthoritySlot
 import com.wenking.samoyedmusic.feature.cloud.cloudReadAuthorityBindingOrNull
@@ -398,7 +401,22 @@ fun KcpNavHost(
     )
     val privateListeningRankState = listeningRankState
     val privateCloudReadState = projectCloudReadStateForAuthority(cloudReadState, cloudReadAuthorityBinding)
-    val privateCloudWriteState = if (standardPrivateAuthoritySelected) cloudWriteState else CloudWriteState.Idle
+    val cloudWriteAuthorityAvailable = cloudReadAuthorityBinding != null && selectedAuthContext != null
+    val privateCloudWriteState = if (cloudWriteAuthorityAvailable) cloudWriteState else CloudWriteState.Idle
+    val cloudUploadContextState = rememberUpdatedState(selectedAuthContext?.takeIf { cloudWriteAuthorityAvailable })
+    val cloudUploadStateOwner: CloudUploadStateOwner = viewModel(
+        factory = remember(context.applicationContext) {
+            CloudUploadStateOwner.productionFactory(context.applicationContext) { cloudUploadContextState.value }
+        },
+    )
+    LaunchedEffect(
+        selectedAccountBackend,
+        selectedAuthContext?.accountIdentity,
+        selectedAuthContext?.sessionGeneration,
+    ) {
+        cloudUploadStateOwner.refreshAuthBinding()
+    }
+    val currentCloudUploadTasks = cloudUploadStateOwner.tasksForCurrentAuthority()
     val pageLyricsPresentationPreferenceStore = remember(context.applicationContext) {
         PageLyricsPresentationPreferenceStore(context.applicationContext)
     }
@@ -1392,11 +1410,13 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
                     onRetry = onCloudRefresh,
-                    onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
-                    deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
-                    currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
+                    onDelete = { id -> if (cloudWriteAuthorityAvailable) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
+                    deleteAuthBinding = cloudDeleteAuthBinding.takeIf { cloudWriteAuthorityAvailable },
+                    currentDeleteAuthBinding = { if (cloudWriteAuthorityAvailable) currentCloudDeleteAuthBinding() else null },
+                    uploadTasks = currentCloudUploadTasks,
+                    onUploads = { navController.navigate(AppDestination.PrivateMusicCloudUploads.route) },
                     onUpload = {
-                        cloudUploadPickerState.openUploadPicker(localTracks, preselectAllEligible = false)
+                        cloudUploadPickerState.openProductionUploadPicker(localTracks, preselectAllEligible = false)
                         navController.navigate(AppDestination.PrivateMusicCloudUpload.route)
                     },
                     onPlayQueue = onCloudPlayQueue,
@@ -1434,9 +1454,9 @@ fun KcpNavHost(
                     },
                     onBack = navController::navigateUp,
                     onRetry = onCloudRefresh,
-                    onDelete = { id -> if (standardPrivateAuthoritySelected) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
-                    deleteAuthBinding = cloudDeleteAuthBinding.takeIf { standardPrivateAuthoritySelected },
-                    currentDeleteAuthBinding = { if (standardPrivateAuthoritySelected) currentCloudDeleteAuthBinding() else null },
+                    onDelete = { id -> if (cloudWriteAuthorityAvailable) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
+                    deleteAuthBinding = cloudDeleteAuthBinding.takeIf { cloudWriteAuthorityAvailable },
+                    currentDeleteAuthBinding = { if (cloudWriteAuthorityAvailable) currentCloudDeleteAuthBinding() else null },
                     onPlayQueue = onCloudPlayQueue,
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
@@ -1462,9 +1482,23 @@ fun KcpNavHost(
                         onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                     },
                     onCancel = navController::navigateUp,
-                    onConfirmed = { navController.navigateUp() },
+                    onSubmit = cloudUploadStateOwner::admit,
+                    onAdmitted = {
+                        navController.navigate(AppDestination.PrivateMusicCloudUploads.route) {
+                            popUpTo(AppDestination.PrivateMusicCloudUpload.route) { inclusive = true }
+                        }
+                    },
                 )
             }
+        }
+        composable(AppDestination.PrivateMusicCloudUploads.route) {
+            CloudUploadManagerScreen(
+                tasks = currentCloudUploadTasks,
+                onBack = navController::navigateUp,
+                onCancel = cloudUploadStateOwner::cancel,
+                onRetry = { cloudUploadStateOwner.retry(it) },
+                onRecheck = cloudUploadStateOwner::recheck,
+            )
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)

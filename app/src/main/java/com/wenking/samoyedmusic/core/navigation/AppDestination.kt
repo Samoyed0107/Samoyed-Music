@@ -113,6 +113,12 @@ sealed interface AppDestination {
         override val isTopLevel = false
     }
 
+    data object PrivateMusicCloudUploads : AppDestination {
+        override val route = "my/cloud/uploads"
+        override val label = "上传管理"
+        override val isTopLevel = false
+    }
+
     data object ListeningRank : AppDestination {
         override val route = "my/listening-rank"
         override val label = "听歌排行"

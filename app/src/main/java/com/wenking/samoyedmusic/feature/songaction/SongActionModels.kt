@@ -19,6 +19,7 @@ enum class SongActionId {
     ResumeDownload,
     RetryDownload,
     DownloadToLocal,
+    CloudDownloadOriginal,
     DeleteDownload,
     Share,
     SongInfo,
@@ -26,6 +27,7 @@ enum class SongActionId {
     RemoveFromPlaylist,
     RemoveRecent,
     RemoveLocal,
+    RemoveFromCloud,
 }
 
 data class SongAction(
@@ -207,6 +209,8 @@ data class SongActionRequest(
     val managedDownloadId: String? = null,
     val selectedLocalLocation: String? = null,
     val playerMoreOccurrence: PlayerMoreOccurrenceAuthorization? = null,
+    val cloudOriginalDownload: (() -> Unit)? = null,
+    val cloudRemove: (() -> Unit)? = null,
 )
 
 data class PlayerMoreActionRequest(
@@ -351,6 +355,9 @@ fun songActionsFor(
             ),
         )
     }
+    request.cloudOriginalDownload?.let {
+        add(SongAction(SongActionId.CloudDownloadOriginal, "下载到本地", group = SongActionGroup.PersonalLibrary))
+    }
     if (request.capabilities.canShare) {
         add(SongAction(SongActionId.Share, "分享", group = SongActionGroup.ExternalInformation))
     }
@@ -358,6 +365,16 @@ fun songActionsFor(
         add(SongAction(SongActionId.SongInfo, "歌曲信息", group = SongActionGroup.ExternalInformation))
     }
     sourceRemovalAction(request)?.let(::add)
+    request.cloudRemove?.let {
+        add(
+            SongAction(
+                SongActionId.RemoveFromCloud,
+                "从云盘移除",
+                destructive = true,
+                group = SongActionGroup.ContextRemoval,
+            ),
+        )
+    }
     val canDeleteManaged = request.capabilities.downloadState is SongDownloadState.CompletedManaged ||
         request.capabilities.downloadState is SongDownloadState.Unverified ||
         request.capabilities.downloadState is SongDownloadState.DeleteFailed
@@ -695,6 +712,7 @@ fun dispatchSongAction(
             else -> Unit
         }
         SongActionId.DownloadToLocal -> Unit
+        SongActionId.CloudDownloadOriginal -> request.cloudOriginalDownload?.invoke()
         SongActionId.Share -> handlers.onShare(request.song)
         SongActionId.SongInfo -> handlers.onShowInformation(request.information)
         SongActionId.Quality -> Unit
@@ -722,6 +740,7 @@ fun dispatchSongAction(
                 handlers.onConfirmationRequired(action, removal.onConfirmed)
             }
         }
+        SongActionId.RemoveFromCloud -> request.cloudRemove?.invoke()
     }
 }
 
@@ -806,10 +825,12 @@ fun dispatchProviderNativeSongAction(
         SongActionId.Favorite,
         SongActionId.AddToPlaylist,
         SongActionId.DownloadToLocal,
+        SongActionId.CloudDownloadOriginal,
         SongActionId.Quality,
         SongActionId.RemoveFromPlaylist,
         SongActionId.RemoveRecent,
         SongActionId.RemoveLocal,
+        SongActionId.RemoveFromCloud,
         -> Unit
     }
 }

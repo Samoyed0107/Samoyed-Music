@@ -62,6 +62,7 @@ import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.accountCloudReadAuthorityOrNull
+import com.wenking.samoyedmusic.feature.account.auth.accountCloudWriteAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountCollectionReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountListeningRankReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountProfileReadAuthorityOrNull
@@ -528,7 +529,11 @@ fun SamoyedMusicApp(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
-    val cloudDeleteAuthBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
+    val cloudWriteAuthenticatedRequestContext = accountCloudWriteAuthorityOrNull(
+        selectedBackend,
+        authRootViewModel.authenticatedRequestContext(selectedBackend),
+    )
+    val cloudDeleteAuthBinding = cloudWriteAuthenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudReadStateOwner.productionFactory {
@@ -544,7 +549,7 @@ fun SamoyedMusicApp(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudWriteStateOwner.productionFactory {
                 val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
+                accountCloudWriteAuthorityOrNull(
                     backend,
                     authRootViewModel.authenticatedRequestContext(backend),
                 )
@@ -1141,15 +1146,14 @@ fun SamoyedMusicApp(
                     onCloudRefresh = {
                         if (cloudReadAuthenticatedRequestContext != null) cloudReadStateOwner.refresh()
                     },
-                    // KcpNavHost owns the R51 namespace guard before dispatching this Standard callback.
+                    // Cloud-W has its own Standard/Lite authority seam; broad private writes stay Standard-only.
                     onCloudDelete = cloudWriteStateOwner::delete,
                     cloudDeleteAuthBinding = cloudDeleteAuthBinding,
                     currentCloudDeleteAuthBinding = {
-                        if (selectedBackend == KugouBackend.STANDARD) {
-                            authenticatedRequestContext?.cloudDeleteAuthBinding()
-                        } else {
-                            null
-                        }
+                        accountCloudWriteAuthorityOrNull(
+                            selectedBackend,
+                            authRootViewModel.authenticatedRequestContext(selectedBackend),
+                        )?.cloudDeleteAuthBinding()
                     },
                     productionLoginStateOwner = authRootViewModel.loginStateOwner(selectedBackend),
                     playerState = playerState,
