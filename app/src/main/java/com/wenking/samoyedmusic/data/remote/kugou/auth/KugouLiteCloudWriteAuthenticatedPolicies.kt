@@ -9,6 +9,7 @@ import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -114,6 +115,7 @@ internal class KugouLiteCloudWriteUploadInitiatePolicy(
                 .post(tail.toRequestBody(LITE_OCTET_STREAM))
                 .build(),
             responseBodyTransformer = { response ->
+                RuntimeClosureDiagnostics.cloudWriteInitiateWireShape(KugouBackend.LITE, response.statusCode, response.body)
                 response.takeIf(KugouAuthHttpResponse::liteSuccessfulHttp)?.body?.let(::liteParseInitiateCapability)
             },
         )
@@ -424,14 +426,32 @@ private fun liteRequireBounded(value: String, name: String) {
 private fun liteRequireExternalHost(value: String): String {
     if (
         value.isBlank() || value.length > 512 ||
-        value.any { it.isWhitespace() || it.isISOControl() } ||
-        value.contains("://") || value.any { it == '/' || it == '\\' || it == '?' || it == '#' || it == '@' }
+        value.any { it.isWhitespace() || it.isISOControl() }
     ) rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
-    val parsed = "https://$value/".toHttpUrlOrNull() ?: rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
-    if (parsed.scheme != "https" || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
+
+    val authority = if (value.startsWith("https://", ignoreCase = true)) {
+        val absolute = value.toHttpUrlOrNull()
+            ?: rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
+        if (
+            absolute.scheme != "https" || absolute.username.isNotEmpty() || absolute.password.isNotEmpty() ||
+            absolute.encodedPath != "/" || absolute.query != null || absolute.fragment != null
+        ) rejectLiteCloudWrite("Lite Cloud-W external_host is outside the accepted authority.")
+        value.substringAfter("://").removeSuffix("/")
+    } else {
+        if (value.contains("://")) rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
+        value
+    }
+
+    if (authority.any { it == '/' || it == '\\' || it == '?' || it == '#' || it == '@' }) {
+        rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
+    }
+    val parsed = "https://$authority/".toHttpUrlOrNull()
+        ?: rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
+    if (
+        parsed.scheme != "https" || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
         parsed.encodedPath != "/" || parsed.query != null || parsed.fragment != null
     ) rejectLiteCloudWrite("Lite Cloud-W external_host is outside the accepted authority.")
-    return value
+    return authority
 }
 
 private fun liteValidateAddFilesBody(body: String): JsonObject {

@@ -50,6 +50,74 @@ internal object RuntimeClosureDiagnostics {
             "list_root=${root?.get("list")?.isJsonArray == true} list_data=${data?.get("list")?.isJsonArray == true}")
     }
 
+    /** Cloud-write runtime diagnostics: structural facts only, never values/IDs/URLs/bodies. */
+    fun cloudWriteRequest(
+        stage: String,
+        backend: KugouBackend,
+        method: String,
+        binaryBytes: Int?,
+        fileSizeBytes: Long?,
+        extension: String?,
+        sessionNamespaceMatchesGeneration: Boolean,
+    ) = emit(
+        "CLOUD_WRITE_REQUEST",
+        "stage=${safeToken(stage)} backend=${backend.name} method=${safeToken(method)} " +
+            "endpoint_class=PROVIDER_POLICY_OWNED query_keys=POLICY_CLOSED " +
+            "binary_present=${binaryBytes != null} binary_bytes=${binaryBytes ?: 0} " +
+            "file_size=${fileSizeBytes ?: -1L} extension=${extension?.let(::safeToken) ?: "NONE"} " +
+            "session_namespace_match=$sessionNamespaceMatchesGeneration",
+    )
+
+    fun cloudWriteResult(
+        stage: String,
+        backend: KugouBackend,
+        httpStatus: Int?,
+        transportCategory: AuthFailureDiagnosticCategory?,
+        transformedBodyPresent: Boolean,
+        exceptionType: String? = null,
+    ) = emit(
+        "CLOUD_WRITE_RESULT",
+        "stage=${safeToken(stage)} backend=${backend.name} http_status=${safeStatus(httpStatus)} " +
+            "transport_category=${transportCategory?.name ?: "NONE"} " +
+            "transformed_body=$transformedBodyPresent exception_type=${exceptionType?.let(::safeToken) ?: "NONE"}",
+    )
+
+    fun cloudWriteInitiateWireShape(backend: KugouBackend, httpStatus: Int?, body: String) {
+        if (!BuildConfig.DEBUG && observer == null) return
+        val trimmed = body.trim()
+        val parsed = runCatching { JsonParser.parseString(trimmed) }.getOrNull()
+        val root = parsed?.takeIf { it.isJsonObject }?.asJsonObject
+        val data = root?.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+        val status = root?.get("status")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+            ?.takeIf { it.isNumber }?.asInt
+        val errorCode = (root?.get("error_code") ?: root?.get("errcode"))
+            ?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+            ?.takeIf { it.isNumber }?.asInt
+        val host = data?.get("external_host")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+            ?.takeIf { it.isString }?.asString
+        val hostShape = when {
+            host == null -> "MISSING"
+            host.startsWith("https://", ignoreCase = true) -> "ABS_HTTPS"
+            host.contains("://") -> "OTHER_SCHEME"
+            host.any { it == '/' || it == '?' || it == '#' || it == '@' } -> "NON_AUTHORITY"
+            else -> "AUTHORITY"
+        }
+        val rootType = when {
+            trimmed.isEmpty() -> "EMPTY"
+            root != null -> "OBJECT"
+            parsed == null -> "UNPARSEABLE"
+            parsed.isJsonArray -> "ARRAY"
+            else -> "OTHER_JSON"
+        }
+        emit(
+            "CLOUD_WRITE_INITIATE_WIRE",
+            "backend=${backend.name} http_status=${safeStatus(httpStatus)} root_type=$rootType " +
+                "business_status=${status ?: "NONE"} error_code=${errorCode ?: "NONE"} data_object=${data != null} " +
+                "upload_id_present=${data?.has("upload_id") == true} external_host_shape=$hostShape " +
+                "provider_filename_present=${data?.has("x-bss-filename") == true} receipt_present=${data?.has("receipt") == true}",
+        )
+    }
+
     fun comments(
         stage: String,
         backend: KugouBackend,

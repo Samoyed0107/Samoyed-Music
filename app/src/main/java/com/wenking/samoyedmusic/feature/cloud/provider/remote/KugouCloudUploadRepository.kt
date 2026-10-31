@@ -18,6 +18,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STAL
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadRepository
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadResult
@@ -236,15 +237,38 @@ internal class KugouCloudUploadRepository(
         context: AuthenticatedRequestContext,
         request: AuthenticatedRequest,
     ): JsonObject? {
+        val stage = request.purpose.value
+        RuntimeClosureDiagnostics.cloudWriteRequest(
+            stage = stage,
+            backend = request.backend,
+            method = request.method,
+            binaryBytes = request.binaryBody?.size,
+            fileSizeBytes = request.query["filesize"]?.toLongOrNull(),
+            extension = request.query["extendname"],
+            sessionNamespaceMatchesGeneration = context.sessionGeneration.namespace == context.sessionNamespace,
+        )
         val response = try {
             context.executor.execute(request)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: SocketTimeoutException) {
+            RuntimeClosureDiagnostics.cloudWriteResult(
+                stage, request.backend, null, null, false, "SOCKET_TIMEOUT_EXCEPTION",
+            )
             return null
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            RuntimeClosureDiagnostics.cloudWriteResult(
+                stage, request.backend, null, null, false, error::class.java.simpleName,
+            )
             return null
         }
+        RuntimeClosureDiagnostics.cloudWriteResult(
+            stage = stage,
+            backend = request.backend,
+            httpStatus = response.statusCode,
+            transportCategory = response.failureCategory,
+            transformedBodyPresent = response.body.isNotBlank(),
+        )
         if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS || response.statusCode !in 200..299) return null
         return runCatching {
             JsonParser.parseString(response.body).takeIf(JsonElement::isJsonObject)?.asJsonObject

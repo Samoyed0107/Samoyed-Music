@@ -13,6 +13,7 @@ import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -111,6 +112,46 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
             .filterNot { it == "signature" }
             .associateWith { requireNotNull(provider.url.queryParameter(it)) }
         assertEquals(KugouSigningProfile.LITE_ANDROID.sign(unsigned), provider.url.queryParameter("signature"))
+    }
+
+    @Test
+    fun liteUploadInitiate_acceptsOfficialAbsoluteHttpsExternalHost_andNormalizesAuthority() {
+        val prepared = KugouLiteCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE,
+                endpoint = CLOUD_WRITE_UPLOAD_INITIATE_URL,
+                method = "POST",
+                query = mapOf(
+                    "filename" to FILE_MD5,
+                    "extendname" to "mp3",
+                    "filesize" to "123456",
+                    "authorization" to "provider-capability",
+                ),
+                binaryBody = byteArrayOf(1, 2, 3),
+            ),
+            credential,
+            device,
+        )
+
+        val accepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(
+                200,
+                """{"status":1,"error_code":0,"data":{"upload_id":123,"external_host":"https://upload.example.com:443","x-bss-filename":"provider-hash","receipt":"r1"}}""",
+            ),
+        )
+        val acceptedJson = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
+        assertEquals(123L, acceptedJson["upload_id"].asLong)
+        assertEquals("upload.example.com:443", acceptedJson["external_host"].asString)
+
+        assertNull(
+            prepared.responseBodyTransformer(
+                KugouAuthHttpResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":{"upload_id":123,"external_host":"http://upload.example.com"}}""",
+                ),
+            ),
+        )
     }
 
     @Test
