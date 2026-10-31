@@ -132,7 +132,7 @@ internal class KugouLiteVipShortPathResolver(
             } else {
                 // Core/account contradictions remain hard failures. Membership business failure
                 // itself is advisory to playback and must not pre-block exact-song authorization.
-                if (parseShortGrantData(entitlementResponse.body) == null) {
+                if (!hasStructurallySafeShortMembershipEnvelope(entitlementResponse.body)) {
                     return fail(LiteVipSourceFailure.InvalidProviderResponse)
                 }
                 val parsedEntitlement = when (
@@ -518,6 +518,22 @@ internal fun parseLiteVipSongAuthorization(
     val openTime = data.shortText("open_time")?.takeIf { it != "0" } ?: return null
     return LiteVipSongAuthorizationGrant(auth, openTime)
 }
+
+private fun hasStructurallySafeShortMembershipEnvelope(body: String): Boolean = runCatching {
+    if (!hasUniqueProtectedShortFields(body)) return false
+    val root = JsonParser.parseString(body).takeIf { it.isJsonObject }?.asJsonObject ?: return false
+    if (!root.validShortRootFields("status", "error_code", "errcode")) return false
+    val status = root.shortText("status") ?: return false
+    val errorCode = root.shortText("error_code")
+    val providerBusinessFailure = status != "1" || (errorCode != null && errorCode != "0")
+    if (providerBusinessFailure) return true
+
+    // A declared-success membership payload still has to be unambiguous. The shared entitlement
+    // parser performs the authoritative data/account checks; keep the short-path-specific errcode
+    // contradiction fail-closed here instead of treating it as advisory.
+    root.shortText("errcode")?.let { if (it != "0") return false }
+    true
+}.getOrDefault(false)
 
 private fun parseShortGrantData(body: String): JsonObject? = runCatching {
     if (!hasUniqueProtectedShortFields(body)) return null

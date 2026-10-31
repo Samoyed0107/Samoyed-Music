@@ -139,6 +139,112 @@ class KugouLiteVipShortPathResolverTest {
         )
     }
 
+    @Test fun membershipOrdinaryBusinessFailuresAreAdvisoryAndReachExactSongSource() = runBlocking {
+        val membershipFailures = listOf(
+            """{"status":0,"error_code":500,"message":"temporary membership failure"}""",
+            """{"status":1,"error_code":500,"data":{"userid":42}}""",
+        )
+
+        membershipFailures.forEach { membershipBody ->
+            val calls = mutableListOf<AuthenticatedRequestPurpose>()
+            val session = SessionFixture { request ->
+                calls += request.purpose
+                when (request.purpose) {
+                    LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, membershipBody)
+                    LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"user-auth"}}""")
+                    LITE_VIP_SHORT_SONG_AUTH_PURPOSE ->
+                        AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"auth":"song-auth","open_time":1787673734}}""")
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE -> AuthenticatedResponse(200, source())
+                    else -> error("Unexpected provider-first membership failure dispatch")
+                }
+            }
+
+            val result = KugouLiteVipShortPathResolver(session.runtime, { 1L })
+                .resolve(LiteVipSourceRequest(providerNativeRequest()))
+
+            assertTrue("$membershipBody -> $result", result is LiteVipSourceResult.Success)
+            assertEquals(
+                listOf(
+                    LITE_VIP_ENTITLEMENT_PURPOSE,
+                    LITE_VIP_SHORT_USER_VERIFY_PURPOSE,
+                    LITE_VIP_SHORT_SONG_AUTH_PURPOSE,
+                    LITE_VIP_CHARGED_SOURCE_PURPOSE,
+                ),
+                calls,
+            )
+        }
+    }
+
+    @Test fun malformedMembershipSuccessStillFailsClosedBeforeSongAuthorization() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":{"userid":{"unexpected":42},"vip_type":7}}""",
+                )
+                else -> error("Malformed membership success must stop before exact-song authorization")
+            }
+        }
+
+        val result = KugouLiteVipShortPathResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest()))
+
+        assertEquals(
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
+            result,
+        )
+        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE), calls)
+    }
+
+    @Test fun membershipReauthRemainsTerminalBeforeSongAuthorization() = runBlocking {
+        val calls = mutableListOf<AuthenticatedRequestPurpose>()
+        val session = SessionFixture { request ->
+            calls += request.purpose
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(401, "reauth required")
+                else -> error("Re-auth must stop before exact-song authorization")
+            }
+        }
+
+        val result = KugouLiteVipShortPathResolver(session.runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest()))
+
+        assertTrue(
+            "$result",
+            result is LiteVipSourceResult.Failure && result.failure is LiteVipSourceFailure.ReAuthRequired,
+        )
+        assertEquals(listOf(LITE_VIP_ENTITLEMENT_PURPOSE), calls)
+    }
+
+    @Test fun membershipAdvisoryFailureStillStopsWhenSessionBecomesStale() = runBlocking {
+        val expectedContext = AuthenticatedRequestContext(
+            AccountIdentity(AccountProvider.KUGOU, "42"),
+            SessionGeneration(17, KugouSessionNamespace.LITE),
+            AccountProvider.KUGOU,
+            AuthenticatedDeviceContext("mid", "uuid", "dfid", "device"),
+            AuthenticatedRequestExecutor {
+                AuthenticatedResponse(200, """{"status":0,"error_code":500,"message":"temporary membership failure"}""")
+            },
+            KugouSessionNamespace.LITE,
+        )
+        var currentChecks = 0
+        val runtime = object : LiteVipAuthRuntime {
+            override fun availability() = ProductionMediaAuthAvailability.Available(expectedContext)
+            override fun isCurrent(context: AuthenticatedRequestContext): Boolean {
+                currentChecks++
+                return context == expectedContext && currentChecks <= 3
+            }
+        }
+
+        val result = KugouLiteVipShortPathResolver(runtime, { 1L })
+            .resolve(LiteVipSourceRequest(providerNativeRequest()))
+
+        assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.StaleSession), result)
+    }
+
     @Test fun malformedVipTimeMetadataDoesNotPreblockSongAuthorization() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         val session = SessionFixture { request ->
