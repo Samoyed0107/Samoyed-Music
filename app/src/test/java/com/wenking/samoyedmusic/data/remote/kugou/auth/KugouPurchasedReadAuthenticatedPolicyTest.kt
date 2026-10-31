@@ -51,8 +51,10 @@ class KugouPurchasedReadAuthenticatedPolicyTest {
         assertEquals("gateway.kugou.com", lite.url.host)
         assertEquals("/openapi/copyright/v1/audio/get_goods", standard.url.encodedPath)
         assertEquals(standard.url.encodedPath, lite.url.encodedPath)
-        assertEquals("media.store.kugou.com", standard.header("x-router"))
-        assertEquals("media.store.kugou.com", lite.header("x-router"))
+        assertEquals(null, standard.header("x-router"))
+        assertEquals(null, lite.header("x-router"))
+        assertEquals("480", standard.header("KG-TID"))
+        assertEquals("480", lite.header("KG-TID"))
 
         assertEquals("1005", standard.url.queryParameter("appid"))
         assertEquals("20489", standard.url.queryParameter("clientver"))
@@ -102,8 +104,13 @@ class KugouPurchasedReadAuthenticatedPolicyTest {
         val standard = KugouPurchasedReadAuthenticatedPolicy(clockSeconds = { 1_700_000_000L })
             .prepare(logical.albums(1, 15, KugouBackend.STANDARD), standardCredential, device)
             .request
+        val lite = KugouLiteAuthRequestFactory(clockMillis = { 1_700_000_000_000L })
+            .purchasedRead(logical.albums(1, 15, KugouBackend.LITE), liteCredential, device)
         val body = JsonParser.parseString(standard.bodyText()).asJsonObject
         assertEquals("/openapi/v1/copyright/get_album_goods", standard.url.encodedPath)
+        assertEquals(standard.url.encodedPath, lite.url.encodedPath)
+        assertEquals("508", standard.header("KG-TID"))
+        assertEquals("508", lite.header("KG-TID"))
         assertFalse(body.has("need_audio_info"))
         assertFalse(body.has("area_code"))
         assertTrue(productionAuthenticatedRequestPolicies().containsKey(PURCHASED_READ_PURPOSE))

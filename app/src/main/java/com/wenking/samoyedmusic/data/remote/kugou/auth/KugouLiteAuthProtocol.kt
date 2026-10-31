@@ -29,6 +29,7 @@ import com.wenking.samoyedmusic.feature.account.auth.SecureSessionValidator
 import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
 import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
 import com.wenking.samoyedmusic.feature.account.purchased.PURCHASED_READ_PURPOSE
+import com.wenking.samoyedmusic.feature.account.purchased.purchasedTidFor
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -348,7 +349,6 @@ internal class KugouLiteAuthRequestFactory(
             .post(body.toRequestBody(JSON))
             .header("Content-Type", "application/json; charset=UTF-8")
             .header("Accept", "application/json")
-            .header("X-Router", PURCHASED_ROUTER)
             .header("User-Agent", LITE_QR_USER_AGENT)
             .header("dfid", device.dfid ?: "-")
             .header("clienttime", now.toString())
@@ -357,6 +357,7 @@ internal class KugouLiteAuthRequestFactory(
             .header("kg-thash", "5d816a0")
             .header("kg-rec", "1")
             .header("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
+            .header("KG-TID", purchasedTidFor(logicalRequest.endpoint))
             .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(PURCHASED_MAX_RESPONSE_BYTES))
             .build()
             .also { request -> check(request.url.isHttps && request.url.host == "gateway.kugou.com") }

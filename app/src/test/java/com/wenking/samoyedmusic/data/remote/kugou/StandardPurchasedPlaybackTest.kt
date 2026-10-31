@@ -386,6 +386,60 @@ class StandardPurchasedPlaybackTest {
     }
 
     @Test
+    fun albumChildProviderSuccessMayUseHashAndQualityAlias() = runBlocking {
+        var sourceCall = 0
+        val albumRef = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Album,
+            "444",
+        )
+        val h = harness(
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                PurchasedPlaybackEvidenceResult.Current(
+                    evidence(scope = PurchasedPurchaseScope.AlbumChild(albumRef)),
+                )
+            },
+            authenticated = { _, _, _ ->
+                sourceCall++
+                if (sourceCall == 1) restrictedSource()
+                else fullSource(
+                    OTHER_HASH,
+                    returnedHash = OTHER_HASH,
+                    extName = "flac",
+                    bitRate = 999_999,
+                )
+            },
+        )
+
+        val result = h.repository.resolve(request())
+
+        assertTrue("$result", result is RemotePlaybackSourceResult.Success)
+        assertEquals(
+            AudioQuality.HighQuality,
+            (result as RemotePlaybackSourceResult.Success).source.resolvedQuality,
+        )
+    }
+
+    @Test
+    fun singlePurchasedProviderHashAliasRemainsRejected() = runBlocking {
+        var sourceCall = 0
+        val h = harness(
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                PurchasedPlaybackEvidenceResult.Current(evidence())
+            },
+            authenticated = { _, _, _ ->
+                sourceCall++
+                if (sourceCall == 1) restrictedSource()
+                else fullSource(OTHER_HASH, returnedHash = OTHER_HASH)
+            },
+        )
+
+        val result = h.repository.resolve(request())
+
+        assertTrue("$result", result is RemotePlaybackSourceResult.Failure)
+    }
+
+    @Test
     fun purchasedCandidateWithHashOffsetIsNotAdmittedAsFullSource() = runBlocking {
         var sourceCall = 0
         val h = harness(
@@ -505,6 +559,33 @@ class StandardPurchasedPlaybackTest {
         assertEquals(1, h.authenticatedQualities.size)
     }
 
+    @Test
+    fun providerBuyDenialCanConsultPurchasedEvidenceWhenPrivilegeWasUnresolved() = runBlocking {
+        var lookups = 0
+        val h = harness(
+            privilege = privilege(PlaybackAccess.Unresolved),
+            evidenceSource = PurchasedPlaybackEvidenceSource { _, _ ->
+                lookups++
+                PurchasedPlaybackEvidenceResult.Current(evidence())
+            },
+            anonymous = { _, _ -> restrictedSource() },
+            authenticated = { _, hash, _ -> fullSource(hash) },
+        )
+
+        val result = h.repository.resolve(
+            request(
+                quality = AudioQuality.Standard,
+                intent = RemotePlaybackQualityIntent.EXACT_MANUAL,
+                playbackAccess = PlaybackAccess.Unresolved,
+            ),
+        )
+
+        assertTrue(result is RemotePlaybackSourceResult.Success)
+        assertEquals(1, lookups)
+        assertEquals(listOf(AudioQuality.Standard), h.anonymousQualities)
+        assertEquals(listOf(AudioQuality.Standard), h.authenticatedQualities)
+    }
+
     private fun restrictedHarness(
         lookup: suspend () -> PurchasedPlaybackEvidenceResult,
     ): Harness = harness(
@@ -540,6 +621,7 @@ class StandardPurchasedPlaybackTest {
         evidenceSource: PurchasedPlaybackEvidenceSource,
         hydratedAlbumAudioId: Long = 222,
         elapsedMs: () -> Long = { 0L },
+        anonymous: (String, AudioQuality?) -> KugouSourceEvidence = { hash, _ -> fullSource(hash) },
         authenticated: suspend (AudioQuality?, String, Int) -> KugouSourceEvidence,
     ): Harness {
         val binding = KugouAuthenticatedResolutionBinding(context(hydratedAlbumAudioId), current)
@@ -556,7 +638,7 @@ class StandardPurchasedPlaybackTest {
             },
             sourceDataSource = KugouSourceDataSource { hash, quality ->
                 anonymousQualities += quality
-                RemoteDataResult.Success(fullSource(hash))
+                RemoteDataResult.Success(anonymous(hash, quality))
             },
             authenticatedSourceDataSource = object : KugouAuthenticatedSourceDataSource {
                 override fun captureResolutionBinding() = binding
@@ -662,6 +744,7 @@ class StandardPurchasedPlaybackTest {
         albumAudioId: Long = 222,
         albumId: Long? = 444,
         hqHash: String = HQ_HASH,
+        scope: PurchasedPurchaseScope = PurchasedPurchaseScope.Single,
     ) = PurchasedContentEvidence(
         accountIdentity = account,
         sessionGeneration = generation,
@@ -682,7 +765,7 @@ class StandardPurchasedPlaybackTest {
             albumAudioId = albumAudioId,
             albumId = albumId,
         ),
-        purchaseScope = PurchasedPurchaseScope.Single,
+        purchaseScope = scope,
     )
 
     private fun privilege(
@@ -712,6 +795,8 @@ class StandardPurchasedPlaybackTest {
         hasHashOffset: Boolean = false,
         returnedHash: String? = hash,
         qualityMarker: String? = null,
+        extName: String = "mp3",
+        bitRate: Int = 320_000,
     ) = KugouSourceEvidence(
         status = 1,
         errcode = 0,
@@ -719,9 +804,9 @@ class StandardPurchasedPlaybackTest {
         error = null,
         urls = listOf("https://fsandroid.kugou.com/$hash.mp3"),
         backupUrls = emptyList(),
-        extName = "mp3",
+        extName = extName,
         timeLength = 210_000,
-        bitRate = 320_000,
+        bitRate = bitRate,
         fileSize = 123_456,
         hash = returnedHash,
         privilegeStatus = null,

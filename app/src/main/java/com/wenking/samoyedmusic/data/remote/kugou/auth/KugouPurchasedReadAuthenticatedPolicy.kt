@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.purchased.PURCHASED_ALBUMS_PATH
 import com.wenking.samoyedmusic.feature.account.purchased.PURCHASED_READ_PURPOSE
 import com.wenking.samoyedmusic.feature.account.purchased.PURCHASED_SONGS_PATH
+import com.wenking.samoyedmusic.feature.account.purchased.purchasedTidFor
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -83,6 +84,8 @@ internal class KugouPurchasedReadAuthenticatedPolicy(
                 context = providerContext,
                 clientTime = clientTime,
             )
+            .removeHeader("x-router")
+            .header("KG-TID", purchasedTidFor(request.endpoint))
             .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(PURCHASED_MAX_RESPONSE_BYTES))
             .build()
         return KugouPreparedAuthenticatedRequest(providerRequest)

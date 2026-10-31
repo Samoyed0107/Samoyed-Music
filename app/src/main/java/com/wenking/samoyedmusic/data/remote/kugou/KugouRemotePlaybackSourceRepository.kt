@@ -239,7 +239,7 @@ internal class KugouRemotePlaybackSourceRepository(
         suspend fun purchasedFallbackAfterRestrictedFailure(
             originalFailure: RemotePlaybackSourceFailure,
         ): RemotePlaybackSourceResult {
-            if (!allowPurchasedFallback || purchasedAdmission != null || !requiresAuthenticatedSource) {
+            if (!allowPurchasedFallback || purchasedAdmission != null) {
                 return failure(originalFailure)
             }
             if (originalFailure != RemotePlaybackSourceFailure.VipRequired &&
@@ -463,7 +463,9 @@ internal class KugouRemotePlaybackSourceRepository(
             emitFinal(source, PlaybackDiagnosticFailureClass.PROVIDER)
             return failure(RemotePlaybackSourceFailure.Unknown(source.error ?: "Kugou source status ${source.status}"))
         }
-        if (purchasedAdmission != null) {
+        val albumChildPurchasedAdmission =
+            purchasedAdmission?.evidence?.purchaseScope is PurchasedPurchaseScope.AlbumChild
+        if (purchasedAdmission != null && !albumChildPurchasedAdmission) {
             val expectedHash = normalizedRenditionHash(sourceHash)
             val returnedHash = normalizedRenditionHash(source.hash)
             if (expectedHash == null || (returnedHash != null && returnedHash != expectedHash)) {
@@ -489,7 +491,12 @@ internal class KugouRemotePlaybackSourceRepository(
         }
         val resolvedQuality = resolveKugouQuality(source, privilege)
             ?: source.qualityMarker?.let(::kugouAudioQuality).takeIf { purchasedAdmission != null }
-        if (purchasedAdmission != null && effectiveRendition.quality != null && resolvedQuality != effectiveRendition.quality) {
+            ?: effectiveRendition.quality.takeIf { albumChildPurchasedAdmission }
+        if (purchasedAdmission != null &&
+            !albumChildPurchasedAdmission &&
+            effectiveRendition.quality != null &&
+            resolvedQuality != effectiveRendition.quality
+        ) {
             emitFinal(source, PlaybackDiagnosticFailureClass.INVALID_RESPONSE)
             return failure(
                 RemotePlaybackSourceFailure.InvalidSource(

@@ -1,8 +1,10 @@
 package com.wenking.samoyedmusic.feature.account.purchased
 
+import android.util.Log
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
@@ -304,6 +306,11 @@ internal class KugouPurchasedReadRepository(
         request: AuthenticatedRequest,
     ): PurchasedReadResult<AuthenticatedResponse> = try {
         val response = context.executor.execute(request)
+        purchasedReadWireDiag(
+            endpoint = request.endpoint,
+            backend = request.backend,
+            statusCode = response.statusCode,
+        )
         when (response.statusCode) {
             AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS -> PurchasedReadResult.Failure(PurchasedReadFailure.StaleSession)
             401, 403 -> PurchasedReadResult.Failure(PurchasedReadFailure.AuthRequired)
@@ -318,6 +325,25 @@ internal class KugouPurchasedReadRepository(
         throw cancelled
     } catch (_: Exception) {
         PurchasedReadResult.Failure(PurchasedReadFailure.Transport)
+    }
+}
+
+private fun purchasedReadWireDiag(
+    endpoint: String,
+    backend: KugouBackend,
+    statusCode: Int,
+) {
+    if (!BuildConfig.DEBUG) return
+    val endpointCategory = when (endpoint) {
+        PURCHASED_SONGS_PATH -> "SONGS"
+        PURCHASED_ALBUMS_PATH -> "ALBUMS"
+        else -> "OTHER"
+    }
+    runCatching {
+        Log.d(
+            "PlaybackVipRankDiag",
+            "event=PURCHASED_WIRE backend=${backend.name} endpoint=$endpointCategory http_status=$statusCode",
+        )
     }
 }
 
