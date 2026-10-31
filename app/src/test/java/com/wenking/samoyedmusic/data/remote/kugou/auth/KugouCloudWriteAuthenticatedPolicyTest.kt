@@ -42,6 +42,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertEquals(
             setOf(
                 "cloud-read",
+                "cloud-capacity",
                 "cloud-source-resolve",
                 "cloud-write-upload-auth",
                 "cloud-write-upload-initiate",

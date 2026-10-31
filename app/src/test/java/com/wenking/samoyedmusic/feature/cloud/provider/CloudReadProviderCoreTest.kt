@@ -256,7 +256,10 @@ class CloudReadProviderCoreTest {
         val fields = CloudReadSnapshot::class.java.declaredFields
             .filterNot { it.isSynthetic || Modifier.isStatic(it.modifiers) }
             .map { it.name }.toSet()
-        assertEquals(setOf("accountIdentity", "sessionGeneration", "providerTotal", "orderedItems"), fields)
+        assertEquals(
+            setOf("accountIdentity", "sessionGeneration", "providerTotal", "orderedItems", "providerListVersion"),
+            fields,
+        )
         assertTrue(fields.none { it.contains("capacity", true) || it.contains("quota", true) || it.contains("used", true) })
     }
 

@@ -53,6 +53,8 @@ import com.wenking.samoyedmusic.feature.download.standardDownloadConfirmationFee
 import com.wenking.samoyedmusic.feature.download.liteDownloadConfirmationFeedback
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudPlayerMoreActionRequest
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudCapacityStateOwner
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteStateOwner
@@ -545,6 +547,26 @@ fun SamoyedMusicApp(
             }
         },
     )
+    val cloudCapacityStateOwner: CloudCapacityStateOwner = viewModel(
+        factory = remember(authRootViewModel, backendPreferenceOwner, cloudReadStateOwner) {
+            CloudCapacityStateOwner.productionFactory(
+                currentContext = {
+                    val backend = backendPreferenceOwner.state.value.backend
+                    accountCloudReadAuthorityOrNull(
+                        backend,
+                        authRootViewModel.authenticatedRequestContext(backend),
+                    )
+                },
+                currentProviderListVersion = {
+                    when (val cloudState = cloudReadStateOwner.state) {
+                        is CloudReadState.Content -> cloudState.snapshot.providerListVersion
+                        is CloudReadState.Empty -> cloudState.snapshot.providerListVersion
+                        else -> null
+                    }
+                },
+            )
+        },
+    )
     val cloudWriteStateOwner: CloudWriteStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudWriteStateOwner.productionFactory {
@@ -624,8 +646,10 @@ fun SamoyedMusicApp(
         cloudReadAuthenticatedRequestContext?.sessionGeneration,
     ) {
         cloudReadStateOwner.refreshAuthBinding()
+        cloudCapacityStateOwner.refreshAuthBinding()
         if (cloudReadAuthenticatedRequestContext != null) {
             cloudReadStateOwner.refresh()
+            cloudCapacityStateOwner.refresh()
         }
     }
     LaunchedEffect(
@@ -675,7 +699,10 @@ fun SamoyedMusicApp(
         val currentBinding = cloudWriteAuthenticatedRequestContext?.cloudDeleteAuthBinding()
         cloudWriteStateOwner.state.refreshCloudReadIfCurrent(
             currentBinding = currentBinding,
-            refresh = cloudReadStateOwner::refresh,
+            refresh = {
+                cloudReadStateOwner.refresh()
+                cloudCapacityStateOwner.refresh()
+            },
         )
     }
     var wasAuthenticated by remember(authRootViewModel, selectedBackend) {
@@ -1149,10 +1176,16 @@ fun SamoyedMusicApp(
                         if (listeningRankAuthenticatedRequestContext != null) listeningRankStateOwner.load(period)
                     },
                     cloudReadState = cloudReadStateOwner.state,
+                    cloudCapacityState = cloudCapacityStateOwner.state,
                     cloudWriteState = cloudWriteStateOwner.state,
                     onCloudRefresh = {
-                        if (cloudReadAuthenticatedRequestContext != null) cloudReadStateOwner.refresh()
+                        if (cloudReadAuthenticatedRequestContext != null) {
+                            cloudReadStateOwner.refresh()
+                            cloudCapacityStateOwner.refresh()
+                        }
                     },
+                    onCloudCapacityRefresh = cloudCapacityStateOwner::refresh,
+                    onCloudCapacityRefreshIfStale = cloudCapacityStateOwner::refreshIfStale,
                     // Cloud-W has its own Standard/Lite authority seam; broad private writes stay Standard-only.
                     onCloudDelete = cloudWriteStateOwner::delete,
                     cloudDeleteAuthBinding = cloudDeleteAuthBinding,

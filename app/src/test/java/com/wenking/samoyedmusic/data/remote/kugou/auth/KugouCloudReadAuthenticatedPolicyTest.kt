@@ -349,6 +349,7 @@ class KugouCloudReadAuthenticatedPolicyTest {
         assertEquals(
             setOf(
                 AuthenticatedRequestPurpose("cloud-read"),
+                AuthenticatedRequestPurpose("cloud-capacity"),
                 AuthenticatedRequestPurpose("cloud-source-resolve"),
                 AuthenticatedRequestPurpose("cloud-write-upload-auth"),
                 AuthenticatedRequestPurpose("cloud-write-upload-initiate"),

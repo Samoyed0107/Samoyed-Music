@@ -34,6 +34,7 @@ internal const val CLOUD_READ_MAX_RESPONSE_BYTES = 1_048_576L
 internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
     mapOf(
         CLOUD_READ_AUTHENTICATED_PURPOSE to KugouCloudReadAuthenticatedPolicy(),
+        com.wenking.samoyedmusic.feature.cloud.provider.remote.CLOUD_CAPACITY_PURPOSE to KugouCloudCapacityAuthenticatedPolicy(),
         com.wenking.samoyedmusic.data.remote.kugou.CLOUD_SOURCE_RESOLVE_PURPOSE to KugouCloudPlaybackAuthenticatedPolicy(),
         CLOUD_WRITE_UPLOAD_AUTH_PURPOSE to KugouCloudWriteUploadAuthPolicy(),
         CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE to KugouCloudWriteUploadInitiatePolicy(),
@@ -107,6 +108,7 @@ internal enum class KugouCloudEncryptedOperation(
     val automaticReplayAllowed: Boolean,
 ) {
     CloudRead(CLOUD_READ_URL, true),
+    Capacity(com.wenking.samoyedmusic.feature.cloud.provider.remote.CLOUD_CAPACITY_URL, true),
     AddFiles("https://mcloudservice.kugou.com/v1/add_files", false),
     Delete("https://mcloudservice.kugou.com/v1/del_files", false),
 }
@@ -151,7 +153,10 @@ internal class KugouCloudEncryptedWireFactory(
         val requestBuilder = Request.Builder()
             .url(providerUrl)
             .post(encryptedBody.toRequestBody())
-        if (operation == KugouCloudEncryptedOperation.CloudRead) {
+        if (
+            operation == KugouCloudEncryptedOperation.CloudRead ||
+            operation == KugouCloudEncryptedOperation.Capacity
+        ) {
             requestBuilder.tag(
                 KugouAuthResponseLimit::class.java,
                 KugouAuthResponseLimit(CLOUD_READ_MAX_RESPONSE_BYTES),

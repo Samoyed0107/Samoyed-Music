@@ -78,7 +78,7 @@ class CloudArchitectureContractTest {
         assertFalse(main.contains("本地可备份"))
         assertFalse(main.contains("CloudReadContent("))
         assertTrue(main.contains("CloudHeader("))
-        assertTrue(main.contains("CloudCapacityUnavailableCard()"))
+        assertTrue(main.contains("CloudCapacityCard(capacityState, onRetry)"))
         assertTrue(main.contains("stickyHeader(\"cloud-toolbar\")"))
         assertTrue(main.contains("CloudSongTableHeader()"))
         assertTrue(main.contains("LibrarySelectionActionBar("))
@@ -90,7 +90,8 @@ class CloudArchitectureContractTest {
         val screens = source("CloudScreens.kt")
         val models = source("CloudModels.kt")
 
-        assertFalse(screens.contains("CloudCapacityCard"))
+        assertTrue(screens.contains("CloudCapacityCard"))
+        assertTrue(screens.contains("capacityState: CloudCapacityState"))
         assertFalse(screens.contains("state.capacity"))
         assertFalse(screens.contains("60 GB"))
         assertTrue(screens.contains("容量信息暂不可用"))

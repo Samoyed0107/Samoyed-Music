@@ -109,6 +109,7 @@ import com.wenking.samoyedmusic.feature.cloud.cloudReadAuthorityBindingOrNull
 import com.wenking.samoyedmusic.feature.cloud.cloudReadSessionStateForAuthority
 import com.wenking.samoyedmusic.feature.cloud.projectCloudReadStateForAuthority
 import com.wenking.samoyedmusic.feature.cloud.cloudMembershipCount
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudCapacityState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudDeleteAuthBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
@@ -283,8 +284,11 @@ fun KcpNavHost(
     listeningRankState: ListeningRankState = ListeningRankState.LoginRequired,
     onListeningRankLoad: (ProviderListeningRankPeriod) -> Unit = {},
     cloudReadState: CloudReadState,
+    cloudCapacityState: CloudCapacityState = CloudCapacityState.Idle,
     cloudWriteState: CloudWriteState = CloudWriteState.Idle,
     onCloudRefresh: () -> Unit,
+    onCloudCapacityRefresh: () -> Unit = {},
+    onCloudCapacityRefreshIfStale: () -> Unit = {},
     onCloudDelete: (CloudMembershipId) -> CloudWriteSubmitResult = { CloudWriteSubmitResult.LoginRequired },
     cloudDeleteAuthBinding: CloudDeleteAuthBinding? = null,
     currentCloudDeleteAuthBinding: () -> CloudDeleteAuthBinding? = { cloudDeleteAuthBinding },
@@ -417,6 +421,22 @@ fun KcpNavHost(
         cloudUploadStateOwner.refreshAuthBinding()
     }
     val currentCloudUploadTasks = cloudUploadStateOwner.tasksForCurrentAuthority()
+    val confirmedUploadTaskIds = currentCloudUploadTasks
+        .filter { it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded }
+        .map { it.taskId }
+        .sorted()
+    LaunchedEffect(confirmedUploadTaskIds) {
+        if (confirmedUploadTaskIds.isNotEmpty()) onCloudCapacityRefresh()
+    }
+    val capacityForegroundRefresh by rememberUpdatedState(onCloudCapacityRefreshIfStale)
+    val capacityLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(capacityLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) capacityForegroundRefresh()
+        }
+        capacityLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { capacityLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val pageLyricsPresentationPreferenceStore = remember(context.applicationContext) {
         PageLyricsPresentationPreferenceStore(context.applicationContext)
     }
@@ -1388,6 +1408,7 @@ fun KcpNavHost(
         composable(AppDestination.PrivateMusicCloud.route) {
             val access = myCapabilityAccess(MyCapability.PrivateMusicCloud)
             val loginRequest = access.loginRequestOrNull()
+            LaunchedEffect(Unit) { onCloudCapacityRefreshIfStale() }
             if (access != MyCapabilityAccess.Available) {
                 MySecondaryPlaceholderScreen(
                     title = AppDestination.PrivateMusicCloud.label,
@@ -1400,6 +1421,7 @@ fun KcpNavHost(
                 PrivateMusicCloudScreen(
                     sessionState = cloudReadAccountSessionState,
                     state = privateCloudReadState,
+                    capacityState = cloudCapacityState,
                     writeState = privateCloudWriteState,
                     downloadBackend = selectedAccountBackend,
                     downloadLibrary = downloadLibrary,

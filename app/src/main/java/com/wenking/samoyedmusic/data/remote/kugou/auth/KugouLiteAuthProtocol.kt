@@ -499,6 +499,7 @@ internal class KugouLiteAuthProviderGateway(
     private val gson: Gson = Gson(),
     private val vipWireFactory: KugouLiteVipWireFactory = KugouLiteVipWireFactory(),
     private val cloudReadPolicy: KugouLiteCloudReadAuthenticatedPolicy = KugouLiteCloudReadAuthenticatedPolicy(),
+    private val cloudCapacityPolicy: KugouLiteCloudCapacityAuthenticatedPolicy = KugouLiteCloudCapacityAuthenticatedPolicy(),
     private val cloudPlaybackPolicy: KugouLiteCloudPlaybackAuthenticatedPolicy = KugouLiteCloudPlaybackAuthenticatedPolicy(),
     private val cloudWritePolicies: Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
         productionLiteCloudWriteAuthenticatedPolicies(),
@@ -648,13 +649,20 @@ internal class KugouLiteAuthProviderGateway(
                 )
             }
         }
-        if (request.purpose == CLOUD_READ_PURPOSE) {
+        if (
+            request.purpose == CLOUD_READ_PURPOSE ||
+            request.purpose == com.wenking.samoyedmusic.feature.cloud.provider.remote.CLOUD_CAPACITY_PURPOSE
+        ) {
             val prepared = runCatching {
-                cloudReadPolicy.prepare(request, credential, device)
+                if (request.purpose == CLOUD_READ_PURPOSE) {
+                    cloudReadPolicy.prepare(request, credential, device)
+                } else {
+                    cloudCapacityPolicy.prepare(request, credential, device)
+                }
             }.getOrElse {
                 return AuthenticatedResponse(
                     400,
-                    "Lite Cloud read logical request was rejected by the accepted provider policy.",
+                    "Lite Cloud read/capacity logical request was rejected by the accepted provider policy.",
                 )
             }
             val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {

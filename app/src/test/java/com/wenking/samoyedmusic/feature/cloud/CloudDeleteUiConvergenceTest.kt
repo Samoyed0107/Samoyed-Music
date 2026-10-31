@@ -213,7 +213,8 @@ class CloudDeleteUiConvergenceTest {
         assertTrue(app.contains("cloudWriteAuthenticatedRequestContext?.accountIdentity"))
         assertTrue(app.contains("cloudWriteAuthenticatedRequestContext?.sessionGeneration"))
         assertTrue(app.contains("refreshCloudReadIfCurrent"))
-        assertTrue(app.contains("refresh = cloudReadStateOwner::refresh"))
+        assertTrue(app.contains("cloudReadStateOwner.refresh()"))
+        assertTrue(app.contains("cloudCapacityStateOwner.refresh()"))
 
         assertTrue(nav.contains("cloudWriteState: CloudWriteState"))
         assertTrue(nav.contains("onCloudDelete: (CloudMembershipId) -> CloudWriteSubmitResult"))

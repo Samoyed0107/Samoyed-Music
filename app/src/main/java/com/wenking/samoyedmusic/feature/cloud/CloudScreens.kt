@@ -99,6 +99,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionGroup
 import com.wenking.samoyedmusic.feature.songaction.SongActionId
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowSurface
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudCapacityState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudDeleteAuthBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
@@ -168,6 +169,7 @@ internal fun cloudMembershipPresentationKey(
 fun PrivateMusicCloudScreen(
     sessionState: AccountSessionState,
     state: CloudReadState,
+    capacityState: CloudCapacityState = CloudCapacityState.Idle,
     writeState: CloudWriteState,
     downloadBackend: KugouBackend,
     downloadLibrary: ProductionDownloadLibrary,
@@ -219,13 +221,13 @@ fun PrivateMusicCloudScreen(
                 item("cloud-header") {
                     CloudHeader(
                         title = "私人音乐云盘",
-                        subtitle = if (sessionState == AccountSessionState.LoggedIn) "容量信息暂不可用" else "账号音乐能力",
+                        subtitle = cloudCapacityHeaderSubtitle(sessionState, capacityState),
                         onBack = onBack,
                         onSearch = if (sessionState == AccountSessionState.LoggedIn) onSearch else null,
                     )
                 }
                 item("cloud-header-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
-                item("cloud-capacity") { CloudCapacityUnavailableCard() }
+                item("cloud-capacity") { CloudCapacityCard(capacityState, onRetry) }
                 item("cloud-capacity-gap") { Spacer(Modifier.height(KcpSpacing.sm)) }
                 if (uploadTasks.any {
                         it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded &&
@@ -781,17 +783,95 @@ private fun CloudHeader(
     }
 }
 
+internal fun cloudCapacityHeaderSubtitle(
+    sessionState: AccountSessionState,
+    capacityState: CloudCapacityState,
+): String {
+    if (sessionState != AccountSessionState.LoggedIn) return "账号音乐能力"
+    return when (capacityState) {
+        is CloudCapacityState.Available -> {
+            val snapshot = capacityState.snapshot
+            "已使用 ${formatCloudBytes(requireNotNull(snapshot.usedBytes))} / ${formatCloudBytes(requireNotNull(snapshot.totalBytes))}"
+        }
+        is CloudCapacityState.Partial -> capacityState.snapshot.usedBytes?.let {
+            "已使用 ${formatCloudBytes(it)}"
+        } ?: capacityState.snapshot.totalBytes?.let {
+            "总容量 ${formatCloudBytes(it)}"
+        } ?: "容量信息暂不可用"
+        is CloudCapacityState.Loading -> "正在读取云盘容量"
+        else -> "容量信息暂不可用"
+    }
+}
+
 @Composable
-private fun CloudCapacityUnavailableCard() {
+private fun CloudCapacityCard(
+    state: CloudCapacityState,
+    onRetry: () -> Unit,
+) {
     KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xl), Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(KcpSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(KcpTheme.colors.accentSoft), contentAlignment = Alignment.Center) {
                 Text("☁", color = KcpTheme.colors.accent, style = MaterialTheme.typography.titleLarge)
             }
             Spacer(Modifier.width(KcpSpacing.md))
-            Column(Modifier.weight(1f)) {
-                Text("容量信息暂不可用", color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                Text("当前未取得可信的云盘容量与配额信息。", color = KcpTheme.colors.textSecondary)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+                Text("云盘容量", color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                when (state) {
+                    is CloudCapacityState.Available -> {
+                        val snapshot = state.snapshot
+                        val used = requireNotNull(snapshot.usedBytes)
+                        val total = requireNotNull(snapshot.totalBytes)
+                        Text(
+                            "已使用 ${formatCloudBytes(used)} / 总容量 ${formatCloudBytes(total)}",
+                            color = KcpTheme.colors.textSecondary,
+                        )
+                        snapshot.usageFraction?.let { fraction ->
+                            LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth().height(3.dp),
+                                color = KcpTheme.colors.accent,
+                                trackColor = KcpTheme.colors.divider,
+                            )
+                        }
+                        snapshot.availableBytes?.let { remaining ->
+                            Text(
+                                "剩余 ${formatCloudBytes(remaining)}",
+                                color = KcpTheme.colors.textSecondary,
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                    is CloudCapacityState.Partial -> {
+                        state.snapshot.usedBytes?.let {
+                            Text("已使用 ${formatCloudBytes(it)}", color = KcpTheme.colors.textSecondary)
+                        }
+                        state.snapshot.totalBytes?.let {
+                            Text("总容量 ${formatCloudBytes(it)}", color = KcpTheme.colors.textSecondary)
+                        }
+                        Text(
+                            if (state.snapshot.totalBytes == null) "总容量暂不可用" else "已使用容量暂不可用",
+                            color = KcpTheme.colors.textSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    is CloudCapacityState.Loading -> {
+                        Text("正在读取 Provider 容量信息", color = KcpTheme.colors.textSecondary)
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                            color = KcpTheme.colors.accent,
+                            trackColor = KcpTheme.colors.divider,
+                        )
+                    }
+                    else -> {
+                        Text("容量信息暂不可用", color = KcpTheme.colors.textSecondary)
+                        Text(
+                            "当前没有可用于展示的可信 Provider 容量数据。",
+                            color = KcpTheme.colors.textSecondary,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                        OutlinedButton(onClick = onRetry) { Text("重试") }
+                    }
+                }
             }
         }
     }
