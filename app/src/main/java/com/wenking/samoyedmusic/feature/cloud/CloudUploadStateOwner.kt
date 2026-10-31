@@ -119,12 +119,11 @@ class CloudUploadStateOwner private constructor(
             return CloudUploadAdmissionResult.Rejected("所选文件中存在当前无法读取或格式不受支持的音频。")
         }
         val duplicate = assets.any { asset ->
-            tasks.any {
-                (!it.terminal || it.phase == CloudUploadPhase.Ambiguous) &&
-                    it.accountNativeId == context.accountIdentity.nativeUserId &&
-                    it.namespaceToken == context.sessionNamespace.storageToken &&
-                    it.asset.stableAssetId == asset.stableAssetId
-            }
+            hasUnresolvedMutationReservation(
+                accountNativeId = context.accountIdentity.nativeUserId,
+                namespaceToken = context.sessionNamespace.storageToken,
+                stableAssetId = asset.stableAssetId,
+            )
         }
         if (duplicate) return CloudUploadAdmissionResult.Rejected("所选文件已存在于上传队列中。")
         val binding = context.cloudUploadAuthorityBinding()
@@ -145,6 +144,7 @@ class CloudUploadStateOwner private constructor(
 
     fun cancel(taskId: String) {
         val current = tasks.firstOrNull { it.taskId == taskId } ?: return
+        if (current.terminal) return
         val possibleCommit =
             current.mutationBoundary == CloudUploadMutationBoundary.PossiblyCommitted ||
                 current.phase in setOf(CloudUploadPhase.AddingFiles, CloudUploadPhase.Reconciling)
@@ -183,6 +183,16 @@ class CloudUploadStateOwner private constructor(
             old.accountNativeId != context.accountIdentity.nativeUserId ||
             old.namespaceToken != context.sessionNamespace.storageToken
         ) return CloudUploadAdmissionResult.Rejected("只能在原账号与原后端下重试该任务。")
+        if (
+            hasUnresolvedMutationReservation(
+                accountNativeId = old.accountNativeId,
+                namespaceToken = old.namespaceToken,
+                stableAssetId = old.asset.stableAssetId,
+                excludingTaskId = old.taskId,
+            )
+        ) {
+            return CloudUploadAdmissionResult.Rejected("同一文件仍有待确认的云盘上传结果，请先重新检查该任务。")
+        }
         val replacement = old.copy(
             taskId = UUID.randomUUID().toString(),
             admittedGeneration = context.sessionGeneration.value,
@@ -196,6 +206,19 @@ class CloudUploadStateOwner private constructor(
         mutate { it + replacement }
         launch(replacement.taskId, context, context.cloudUploadAuthorityBinding())
         return CloudUploadAdmissionResult.Admitted(listOf(replacement.taskId))
+    }
+
+    private fun hasUnresolvedMutationReservation(
+        accountNativeId: String,
+        namespaceToken: String,
+        stableAssetId: String,
+        excludingTaskId: String? = null,
+    ): Boolean = tasks.any { task ->
+        task.taskId != excludingTaskId &&
+            (!task.terminal || task.phase == CloudUploadPhase.Ambiguous) &&
+            task.accountNativeId == accountNativeId &&
+            task.namespaceToken == namespaceToken &&
+            task.asset.stableAssetId == stableAssetId
     }
 
     fun recheck(taskId: String) {
