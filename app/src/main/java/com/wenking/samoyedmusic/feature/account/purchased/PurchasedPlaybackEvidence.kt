@@ -68,6 +68,34 @@ internal fun interface PurchasedPlaybackEvidenceSource {
     ): PurchasedPlaybackEvidenceResult
 }
 
+/**
+ * Download-specific use of current Purchased content evidence.
+ *
+ * The Provider Download privilege/source remains final authority. The hash carried here is the
+ * fresh Download rendition being verified; Purchased catalog hash aliases are deliberately not
+ * used as a local veto for the candidate lookup.
+ */
+internal data class PurchasedDownloadProbe(
+    val albumAudioId: Long,
+    val albumId: Long?,
+    val requestedQuality: AudioQuality,
+    val providerContentHash: String,
+) {
+    init {
+        require(albumAudioId > 0L)
+        require(albumId == null || albumId > 0L)
+        require(requestedQuality.isProviderRequestable)
+        require(PLAYBACK_HASH.matches(providerContentHash))
+    }
+}
+
+internal fun interface PurchasedDownloadEvidenceSource {
+    suspend fun lookup(
+        context: AuthenticatedRequestContext,
+        probe: PurchasedDownloadProbe,
+    ): PurchasedPlaybackEvidenceResult
+}
+
 internal sealed interface PurchasedAlbumMembershipResult {
     data object NotMember : PurchasedAlbumMembershipResult
     data object InvalidIdentity : PurchasedAlbumMembershipResult
@@ -197,7 +225,7 @@ internal class KugouPurchasedPlaybackEvidenceSource(
     private val runtime: ProductionAuthRuntime,
     private val repository: KugouPurchasedReadRepository = KugouPurchasedReadRepository(),
     private val albumMembershipVerifier: PurchasedAlbumMembershipVerifier = KugouPurchasedAlbumMembershipVerifier(),
-) : PurchasedPlaybackEvidenceSource {
+) : PurchasedPlaybackEvidenceSource, PurchasedDownloadEvidenceSource {
     @Volatile
     private var cachedSnapshot: PurchasedCatalogSnapshot? = null
 
@@ -331,6 +359,106 @@ internal class KugouPurchasedPlaybackEvidenceSource(
                     "result" to "UNAVAILABLE_" + purchasedReadFailureCategory(failure),
                 )
                 PurchasedPlaybackEvidenceResult.Unavailable(failure)
+            }
+        }
+    }
+
+    override suspend fun lookup(
+        context: AuthenticatedRequestContext,
+        probe: PurchasedDownloadProbe,
+    ): PurchasedPlaybackEvidenceResult {
+        if (context.sessionNamespace != runtime.sessionNamespace || !runtime.isCurrent(context)) {
+            discardCache()
+            return PurchasedPlaybackEvidenceResult.Stale
+        }
+
+        val authority = PurchasedAuthority.from(context)
+        cachedSnapshot?.takeUnless { it.matches(authority) }?.let { discardCache() }
+        val snapshot = cachedSnapshot
+            ?.takeIf { it.matches(authority) }
+            ?: when (val result = repository.readCatalog(context)) {
+                is PurchasedReadResult.Failure -> {
+                    if (!runtime.isCurrent(context)) return PurchasedPlaybackEvidenceResult.Stale
+                    return when (result.failure) {
+                        PurchasedReadFailure.StaleSession -> PurchasedPlaybackEvidenceResult.Stale
+                        PurchasedReadFailure.InvalidIdentity -> PurchasedPlaybackEvidenceResult.InvalidIdentity
+                        else -> PurchasedPlaybackEvidenceResult.Unavailable(result.failure)
+                    }
+                }
+                is PurchasedReadResult.Success -> {
+                    if (!runtime.isCurrent(context) || !result.value.matches(authority)) {
+                        return PurchasedPlaybackEvidenceResult.Stale
+                    }
+                    synchronized(this) {
+                        if (runtime.isCurrent(context)) cachedSnapshot = result.value
+                    }
+                    result.value
+                }
+            }
+
+        if (!runtime.isCurrent(context) || !snapshot.matches(authority)) {
+            return PurchasedPlaybackEvidenceResult.Stale
+        }
+
+        val sameNativeItem = snapshot.songs.filter {
+            it.evidence.trackIdentity.albumAudioId == probe.albumAudioId
+        }
+        val compatibleSingles = sameNativeItem.filter {
+            val purchasedAlbumId = it.evidence.trackIdentity.albumId
+            purchasedAlbumId == null || probe.albumId == null || purchasedAlbumId == probe.albumId
+        }
+        if (sameNativeItem.isNotEmpty() && compatibleSingles.isEmpty()) {
+            return PurchasedPlaybackEvidenceResult.InvalidIdentity
+        }
+        compatibleSingles.firstOrNull()?.evidence?.let { evidence ->
+            return if (evidence.authority() == authority) {
+                PurchasedPlaybackEvidenceResult.Current(evidence)
+            } else {
+                PurchasedPlaybackEvidenceResult.Stale
+            }
+        }
+
+        val albumId = probe.albumId ?: return purchasedNotPurchased(context)
+        val matchingAlbums = snapshot.albums.filter { it.identity.albumId == albumId }
+        if (matchingAlbums.size > 1) return PurchasedPlaybackEvidenceResult.InvalidIdentity
+        val album = matchingAlbums.singleOrNull() ?: return purchasedNotPurchased(context)
+        if (album.authority() != authority || !runtime.isCurrent(context)) {
+            return PurchasedPlaybackEvidenceResult.Stale
+        }
+
+        val membershipProbe = PurchasedPlaybackProbe(
+            albumAudioId = probe.albumAudioId,
+            albumId = albumId,
+            baseHash = probe.providerContentHash,
+            renditionQuality = probe.requestedQuality,
+            renditionHash = probe.providerContentHash,
+        )
+        return when (val membership = albumMembershipVerifier.verify(album, membershipProbe)) {
+            PurchasedAlbumMembershipResult.NotMember -> purchasedNotPurchased(context)
+            PurchasedAlbumMembershipResult.InvalidIdentity ->
+                PurchasedPlaybackEvidenceResult.InvalidIdentity
+            is PurchasedAlbumMembershipResult.Unavailable ->
+                currentAlbumChildEvidence(
+                    context = context,
+                    authority = authority,
+                    album = album,
+                    probe = membershipProbe,
+                    membershipResult = "DOWNLOAD_DEFERRED_TO_SOURCE",
+                )
+            is PurchasedAlbumMembershipResult.Current -> {
+                if (membership.albumId != albumId ||
+                    membership.albumAudioId != probe.albumAudioId
+                ) {
+                    PurchasedPlaybackEvidenceResult.InvalidIdentity
+                } else {
+                    currentAlbumChildEvidence(
+                        context = context,
+                        authority = authority,
+                        album = album,
+                        probe = membershipProbe,
+                        membershipResult = "DOWNLOAD_CURRENT",
+                    )
+                }
             }
         }
     }

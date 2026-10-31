@@ -15,6 +15,12 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTracker
 import com.wenking.samoyedmusic.data.remote.kugou.auth.standardDownloadPrivilegeRequest
 import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol
 import com.wenking.samoyedmusic.feature.account.auth.*
+import com.wenking.samoyedmusic.feature.account.purchased.KugouPurchasedPlaybackEvidenceSource
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedContentEvidence
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadEvidenceSource
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadProbe
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceResult
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPurchaseScope
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
@@ -40,11 +46,13 @@ internal class KugouStandardDownloadPrivilegeAuthority(
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val isContextCurrent: (AuthenticatedRequestContext) -> Boolean,
     private val invalidateUnauthorized: (AuthenticatedRequestContext) -> Unit = {},
+    private val purchasedEvidenceSource: PurchasedDownloadEvidenceSource? = null,
 ) : StandardDownloadPrivilegeAuthority {
     constructor(runtime: ProductionAuthRuntime) : this(
         { runtime.authenticatedRequestContext },
         { runtime.isCurrent(it) && runtime.isCurrentSessionGeneration(it.sessionGeneration) },
         { runtime.invalidateProviderSessionIfCurrent(it, ProviderSessionInvalidation.Revoked) },
+        KugouPurchasedPlaybackEvidenceSource(runtime),
     )
 
     override fun isCurrent(snapshot: StandardDownloadPrivilegeSnapshot): Boolean = isContextCurrent(snapshot.context)
@@ -172,9 +180,58 @@ internal class KugouStandardDownloadPrivilegeAuthority(
             ) rendition.copy(capability = rendition.capability.copy(access = DownloadAccess.ExactSourceCandidate))
             else rendition
         }) else withStandard
+
+        val purchaseAware = if (vip == 0 && purchasedEvidenceSource != null) {
+            val albumAudioId = identity.albumAudioId.toLongOrNull()?.takeIf { it > 0L } ?: return invalid()
+            val currentAlbumId = albumId.toLongOrNull()?.takeIf { it > 0L } ?: return invalid()
+            val updated = interpreted.renditions.toMutableMap()
+            for ((quality, rendition) in interpreted.renditions) {
+                if (rendition.providerPrivilege != KugouDownloadProviderPrivilege(0, 2, 4, 1) ||
+                    rendition.capability.access !is DownloadAccess.Unavailable ||
+                    !rendition.capability.providerRenditionHash.matches(Regex("[0-9a-f]{32}")) ||
+                    (quality != AudioQuality.Standard && rendition.goods?.let { goods ->
+                        goods.goodsId != null && goods.goodsId > 0 &&
+                            goods.albumId == currentAlbumId &&
+                            goods.albumAudioId == albumAudioId
+                    } != true)
+                ) {
+                    continue
+                }
+
+                val probe = PurchasedDownloadProbe(
+                    albumAudioId = albumAudioId,
+                    albumId = currentAlbumId,
+                    requestedQuality = quality,
+                    providerContentHash = rendition.capability.providerRenditionHash,
+                )
+                val purchased = purchasedEvidenceSource.lookup(context, probe)
+                coroutineContext.ensureActive()
+                if (!isContextCurrent(context)) return authRequired()
+                when (purchased) {
+                    PurchasedPlaybackEvidenceResult.Stale -> return authRequired()
+                    is PurchasedPlaybackEvidenceResult.Unavailable -> Unit
+                    PurchasedPlaybackEvidenceResult.InvalidIdentity ->
+                        return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+                    is PurchasedPlaybackEvidenceResult.Current -> {
+                        if (purchased.evidence.matchesStandardPurchasedDownloadProbe(context, probe)) {
+                            updated[quality] = rendition.copy(
+                                capability = rendition.capability.copy(
+                                    access = DownloadAccess.ExactSourceCandidate,
+                                ),
+                            )
+                        }
+                    }
+                    PurchasedPlaybackEvidenceResult.NotPurchased -> Unit
+                }
+            }
+            interpreted.copy(renditions = updated)
+        } else {
+            interpreted
+        }
+
         coroutineContext.ensureActive()
         if (!isContextCurrent(context)) return authRequired()
-        return RemoteDataResult.Success(StandardDownloadPrivilegeSnapshot(interpreted, context, vip))
+        return RemoteDataResult.Success(StandardDownloadPrivilegeSnapshot(purchaseAware, context, vip))
     }
 }
 
@@ -186,6 +243,29 @@ internal class KugouStandardDownloadQualityCapabilityRepository(
         is RemoteDataResult.Success -> if (authority.isCurrent(result.value)) {
             DownloadCapabilityResult.Success(result.value.evidence.capabilities.values.toList())
         } else DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+    }
+}
+
+private fun PurchasedContentEvidence.matchesStandardPurchasedDownloadProbe(
+    context: AuthenticatedRequestContext,
+    probe: PurchasedDownloadProbe,
+): Boolean {
+    if (backendNamespace != KugouSessionNamespace.STANDARD || !authority().matches(context)) {
+        return false
+    }
+    val stored = trackIdentity.normalized()
+    if (stored.albumAudioId != probe.albumAudioId) return false
+    if (stored.albumId != null && probe.albumId != null && stored.albumId != probe.albumId) {
+        return false
+    }
+    return when (val scope = purchaseScope) {
+        PurchasedPurchaseScope.Single -> true
+        is PurchasedPurchaseScope.AlbumChild -> {
+            val purchasedAlbumId = scope.purchasedAlbum.nativeId.toLongOrNull() ?: return false
+            probe.albumId != null &&
+                probe.albumId == purchasedAlbumId &&
+                stored.albumId == purchasedAlbumId
+        }
     }
 }
 
