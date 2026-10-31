@@ -37,6 +37,7 @@ class CloudUploadRepositoryStateTest {
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val phases = mutableListOf<CloudUploadPhase>()
+        var checkpointed: CloudUploadFingerprint? = null
         val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
 
         val outcome = repository.upload(
@@ -45,9 +46,14 @@ class CloudUploadRepositoryStateTest {
                 providerResponse(request, addFilesResponse = AuthenticatedResponse(503, ""))
             },
             asset(),
+            onMutationBoundary = {
+                checkpointed = it
+                true
+            },
         ) { phases += it.phase }
 
         assertTrue(outcome is CloudUploadOutcome.Succeeded)
+        assertEquals(fingerprint, checkpointed)
         assertEquals(2, reads.loadCount)
         assertEquals(1, requests.count { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE })
         val addFiles = requests.single { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE }
@@ -83,6 +89,29 @@ class CloudUploadRepositoryStateTest {
 
         assertTrue(outcome is CloudUploadOutcome.Succeeded)
         assertEquals(2, reads.loadCount)
+    }
+
+    @Test
+    fun rejectedMutationCheckpoint_stopsBeforeAddFilesDispatch() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, emptyList(), listVersion = 4))),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.upload(
+            context.withExecutor { request ->
+                requests += request
+                providerResponse(request)
+            },
+            asset(),
+            onMutationBoundary = { false },
+        ) {}
+
+        assertTrue(outcome is CloudUploadOutcome.Failed)
+        assertEquals(0, requests.count { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE })
     }
 
     @Test

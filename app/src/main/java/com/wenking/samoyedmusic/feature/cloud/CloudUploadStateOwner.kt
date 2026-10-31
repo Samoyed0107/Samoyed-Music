@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadAssetReader
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadAuthorityBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadFingerprint
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadLocalAsset
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadMutationBoundary
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadOutcome
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadRepository
@@ -47,6 +48,7 @@ data class CloudUploadTask(
     val totalBytes: Long? = asset.expectedSizeBytes,
     val md5: String? = null,
     val fingerprintSizeBytes: Long? = null,
+    val mutationBoundary: CloudUploadMutationBoundary? = null,
     val message: String? = null,
 ) {
     val terminal: Boolean get() = phase in TERMINAL_UPLOAD_PHASES
@@ -118,7 +120,7 @@ class CloudUploadStateOwner private constructor(
         }
         val duplicate = assets.any { asset ->
             tasks.any {
-                !it.terminal &&
+                (!it.terminal || it.phase == CloudUploadPhase.Ambiguous) &&
                     it.accountNativeId == context.accountIdentity.nativeUserId &&
                     it.namespaceToken == context.sessionNamespace.storageToken &&
                     it.asset.stableAssetId == asset.stableAssetId
@@ -142,8 +144,28 @@ class CloudUploadStateOwner private constructor(
     }
 
     fun cancel(taskId: String) {
-        jobs.remove(taskId)?.cancel()
-        update(taskId) { it.copy(phase = CloudUploadPhase.Cancelled, message = "已取消上传") }
+        val current = tasks.firstOrNull { it.taskId == taskId } ?: return
+        val possibleCommit =
+            current.mutationBoundary == CloudUploadMutationBoundary.PossiblyCommitted ||
+                current.phase in setOf(CloudUploadPhase.AddingFiles, CloudUploadPhase.Reconciling)
+        if (possibleCommit) {
+            // A readback already in progress is safety reconciliation, not another mutation.
+            // Let it finish under the transport's bounded lifetime instead of cancelling it.
+            if (current.phase != CloudUploadPhase.Reconciling) {
+                jobs.remove(taskId)?.cancel()
+            }
+            update(taskId) {
+                it.copy(
+                    phase = CloudUploadPhase.Ambiguous,
+                    message = "云盘成员写入可能已发生；取消后需重新检查，不能直接重试上传。",
+                )
+            }
+        } else {
+            jobs.remove(taskId)?.cancel()
+            update(taskId) {
+                it.copy(phase = CloudUploadPhase.Cancelled, message = "已取消上传")
+            }
+        }
     }
 
     fun retry(taskId: String): CloudUploadAdmissionResult {
@@ -168,6 +190,7 @@ class CloudUploadStateOwner private constructor(
             bytesUploaded = 0L,
             md5 = null,
             fingerprintSizeBytes = null,
+            mutationBoundary = null,
             message = null,
         )
         mutate { it + replacement }
@@ -212,7 +235,13 @@ class CloudUploadStateOwner private constructor(
                     update(taskId) { it.copy(phase = CloudUploadPhase.Failed, message = "上传授权已变化。") }
                     return@launch
                 }
-                val outcome = repository.upload(context, task.asset) { progress ->
+                val outcome = repository.upload(
+                    context = context,
+                    asset = task.asset,
+                    onMutationBoundary = { fingerprint ->
+                        persistMutationCheckpoint(taskId, fingerprint)
+                    },
+                ) { progress ->
                     update(taskId) {
                         it.copy(
                             phase = progress.phase,
@@ -246,13 +275,46 @@ class CloudUploadStateOwner private constructor(
                 }
             } catch (cancelled: CancellationException) {
                 update(taskId) { current ->
-                    if (current.phase in setOf(CloudUploadPhase.Cancelled, CloudUploadPhase.Ambiguous)) current
-                    else current.copy(phase = CloudUploadPhase.Cancelled, message = "已取消上传")
+                    when {
+                        current.phase == CloudUploadPhase.Ambiguous -> current
+                        current.mutationBoundary == CloudUploadMutationBoundary.PossiblyCommitted ||
+                            current.phase in setOf(CloudUploadPhase.AddingFiles, CloudUploadPhase.Reconciling) ->
+                            current.copy(
+                                phase = CloudUploadPhase.Ambiguous,
+                                message = "云盘成员写入可能已发生；取消后需重新检查，不能直接重试上传。",
+                            )
+                        current.phase == CloudUploadPhase.Cancelled -> current
+                        else -> current.copy(phase = CloudUploadPhase.Cancelled, message = "已取消上传")
+                    }
                 }
             } finally {
                 jobs.remove(taskId)
             }
         }
+    }
+
+    private fun persistMutationCheckpoint(
+        taskId: String,
+        fingerprint: CloudUploadFingerprint,
+    ): Boolean {
+        val next = tasks.map { task ->
+            if (task.taskId != taskId) {
+                task
+            } else {
+                task.copy(
+                    phase = CloudUploadPhase.AddingFiles,
+                    bytesUploaded = fingerprint.sizeBytes,
+                    totalBytes = fingerprint.sizeBytes,
+                    md5 = fingerprint.md5,
+                    fingerprintSizeBytes = fingerprint.sizeBytes,
+                    mutationBoundary = CloudUploadMutationBoundary.PossiblyCommitted,
+                    message = progressLabel(CloudUploadPhase.AddingFiles),
+                )
+            }
+        }
+        if (!store.saveStrict(next)) return false
+        tasks = next
+        return true
     }
 
     private fun finishSuccess(
@@ -466,17 +528,22 @@ private class CloudUploadTaskStore(private val file: File) {
     }.getOrDefault(emptyList())
 
     fun save(tasks: List<CloudUploadTask>) {
-        runCatching {
-            atomicFile.baseFile.parentFile?.mkdirs()
-            val stream = atomicFile.startWrite()
-            try {
-                stream.write(gson.toJson(tasks).toByteArray(Charsets.UTF_8))
-                stream.flush()
-                atomicFile.finishWrite(stream)
-            } catch (error: Throwable) {
-                atomicFile.failWrite(stream)
-                throw error
-            }
+        runCatching { write(tasks) }
+    }
+
+    fun saveStrict(tasks: List<CloudUploadTask>): Boolean =
+        runCatching { write(tasks) }.isSuccess
+
+    private fun write(tasks: List<CloudUploadTask>) {
+        atomicFile.baseFile.parentFile?.mkdirs()
+        val stream = atomicFile.startWrite()
+        try {
+            stream.write(gson.toJson(tasks).toByteArray(Charsets.UTF_8))
+            stream.flush()
+            atomicFile.finishWrite(stream)
+        } catch (error: Throwable) {
+            atomicFile.failWrite(stream)
+            throw error
         }
     }
 }

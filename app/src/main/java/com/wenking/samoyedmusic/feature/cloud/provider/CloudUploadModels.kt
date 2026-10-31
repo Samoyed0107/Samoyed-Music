@@ -67,6 +67,10 @@ enum class CloudUploadPhase {
     Succeeded, Failed, Cancelled, Ambiguous,
 }
 
+enum class CloudUploadMutationBoundary {
+    PossiblyCommitted,
+}
+
 data class CloudUploadProgress(
     val phase: CloudUploadPhase,
     val bytesUploaded: Long = 0L,
@@ -84,6 +88,7 @@ interface CloudUploadRepository {
     suspend fun upload(
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
+        onMutationBoundary: (CloudUploadFingerprint) -> Boolean = { true },
         onProgress: (CloudUploadProgress) -> Unit,
     ): CloudUploadOutcome
 

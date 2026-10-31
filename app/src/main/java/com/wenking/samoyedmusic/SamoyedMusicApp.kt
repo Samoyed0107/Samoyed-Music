@@ -631,10 +631,17 @@ fun SamoyedMusicApp(
     LaunchedEffect(
         selectedBackend,
         backendPreference.preferenceRevision,
+        cloudWriteAuthenticatedRequestContext?.accountIdentity,
+        cloudWriteAuthenticatedRequestContext?.sessionGeneration,
+    ) {
+        cloudWriteStateOwner.refreshAuthBinding()
+    }
+    LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
         authenticatedRequestContext?.accountIdentity,
         authenticatedRequestContext?.sessionGeneration,
     ) {
-        cloudWriteStateOwner.refreshAuthBinding()
         accountWriteStateOwner.refreshAuthBinding()
     }
     LaunchedEffect(
@@ -665,7 +672,7 @@ fun SamoyedMusicApp(
         profileStateOwner.refresh()
     }
     LaunchedEffect(cloudWriteStateOwner.state, cloudDeleteAuthBinding) {
-        val currentBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
+        val currentBinding = cloudWriteAuthenticatedRequestContext?.cloudDeleteAuthBinding()
         cloudWriteStateOwner.state.refreshCloudReadIfCurrent(
             currentBinding = currentBinding,
             refresh = cloudReadStateOwner::refresh,

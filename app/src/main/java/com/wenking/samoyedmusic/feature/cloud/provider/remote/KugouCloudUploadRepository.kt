@@ -40,6 +40,7 @@ internal class KugouCloudUploadRepository(
     override suspend fun upload(
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
+        onMutationBoundary: (CloudUploadFingerprint) -> Boolean,
         onProgress: (CloudUploadProgress) -> Unit,
     ): CloudUploadOutcome {
         if (context.sessionGeneration.namespace != context.sessionNamespace) {
@@ -159,6 +160,12 @@ internal class KugouCloudUploadRepository(
             return CloudUploadOutcome.Failed("Provider 未确认文件传输完成。", fingerprint)
         }
 
+        if (!onMutationBoundary(fingerprint)) {
+            return CloudUploadOutcome.Failed(
+                "无法持久化云盘提交检查点，未执行成员写入。",
+                fingerprint,
+            )
+        }
         onProgress(CloudUploadProgress(CloudUploadPhase.AddingFiles, fingerprint.sizeBytes, fingerprint.sizeBytes))
         var cancelledAfterMembershipMutation = false
         val addAck = try {
