@@ -699,7 +699,43 @@ class KugouLiteDownloadD1CounterexampleTest {
         assertTrue((result as DownloadCapabilityResult.Failure).error is RemoteDataError.ProviderFailure)
     }
 
-    private enum class Access { Free, Vip, R7PaidStandard, Candidate, Invalid }
+    @Test
+    fun d30_standardCanonicalRebindKeepsUnresolvedFreshPrivilegeProviderFirst() = runBlocking {
+        val fixture = Fixture(
+            access = Access.UnresolvedFreeCandidate,
+            privilegeShape = PrivilegeShape.EchoRequestedStandardHash,
+            identityStandardHashOverride = OTHER,
+        )
+
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+
+        assertTrue("admission=$admission", admission is LiteDownloadAdmission.Accepted)
+        val accepted = admission as LiteDownloadAdmission.Accepted
+        assertEquals(OTHER, accepted.descriptor.providerRenditionHash)
+        assertEquals(listOf(STD, OTHER), fixture.privilegeRequestedHashes)
+        assertEquals(listOf(OTHER), fixture.sourceRequestedHashes)
+        assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+    }
+
+    @Test
+    fun d31_standardCanonicalRebindRefreshesStaleOldPrivilegeAlbumAudioId() = runBlocking {
+        val fixture = Fixture(
+            access = Access.UnresolvedFreeCandidate,
+            privilegeShape = PrivilegeShape.EchoRequestedStandardHashWithStaleOldAlbumAudioId,
+            identityStandardHashOverride = OTHER,
+        )
+
+        val admission = fixture.authority.prepareSong(song(), AudioQuality.Standard)
+
+        assertTrue("admission=$admission", admission is LiteDownloadAdmission.Accepted)
+        val accepted = admission as LiteDownloadAdmission.Accepted
+        assertEquals(OTHER, accepted.descriptor.providerRenditionHash)
+        assertEquals(listOf(STD, OTHER), fixture.privilegeRequestedHashes)
+        assertEquals(listOf(OTHER), fixture.sourceRequestedHashes)
+        assertFalse(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+    }
+
+    private enum class Access { Free, Vip, R7PaidStandard, Candidate, UnresolvedFreeCandidate, Invalid }
     private enum class PrivilegeShape {
         ExactTop,
         FullRelateGoods,
@@ -722,6 +758,8 @@ class KugouLiteDownloadD1CounterexampleTest {
         CanonicalStandardWithAliasForward,
         CanonicalStandardWithAliasReverse,
         CanonicalStandardConflict,
+        EchoRequestedStandardHash,
+        EchoRequestedStandardHashWithStaleOldAlbumAudioId,
         ProviderFailure,
     }
 
@@ -741,6 +779,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         private val songAuthHashOverride: String? = null,
         private val staleAfterPurpose: AuthenticatedRequestPurpose? = null,
         private val privilegeShape: PrivilegeShape = PrivilegeShape.ExactTop,
+        private val identityStandardHashOverride: String = STD,
     ) {
         var current = true
         val calls = mutableListOf<AuthenticatedRequest>()
@@ -781,7 +820,8 @@ class KugouLiteDownloadD1CounterexampleTest {
         private fun responseFor(request: AuthenticatedRequest): AuthenticatedResponse = when (request.purpose) {
             LITE_DOWNLOAD_PRIVILEGE_PURPOSE -> {
                 val body = JsonParser.parseString(requireNotNull(request.body)).asJsonObject
-                privilegeRequestedHashes += body.getAsJsonArray("resource")[0].asJsonObject["hash"].asString
+                val requestedHash = body.getAsJsonArray("resource")[0].asJsonObject["hash"].asString
+                privilegeRequestedHashes += requestedHash
                 assertEquals("download", body["behavior"].asString)
                 assertEquals(0, body["relate"].asInt)
                 assertFalse(body.has("need_hash_offset"))
@@ -789,10 +829,10 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val qualities = body.getAsJsonArray("qualities")
                 assertEquals(1, qualities.size())
                 val quality = fromWire(qualities[0].asString)
-                AuthenticatedResponse(200, privilege(quality, access, privilegeShape))
+                AuthenticatedResponse(200, privilege(quality, access, privilegeShape, requestedHash))
             }
             LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive, entitlementEndTime, entitlementBeginTime))
-            LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200, identity())
+            LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200, identity(identityStandardHashOverride))
             LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
                 AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":42,"module_id":51,"auth":"user-auth"}}""")
             LITE_VIP_SHORT_SONG_AUTH_PURPOSE -> {
@@ -920,7 +960,12 @@ class KugouLiteDownloadD1CounterexampleTest {
             else -> error("Unexpected quality " + value)
         }
 
-        fun privilege(quality: AudioQuality, access: Access, shape: PrivilegeShape = PrivilegeShape.ExactTop): String {
+        fun privilege(
+            quality: AudioQuality,
+            access: Access,
+            shape: PrivilegeShape = PrivilegeShape.ExactTop,
+            requestedHash: String = hash(quality),
+        ): String {
             fun tuple(value: Access, rowQuality: AudioQuality): String = when (value) {
                 Access.Free -> "\"status\":1,\"privilege\":0,\"fail_process\":0,\"pay_type\":0"
                 Access.Vip -> "\"status\":0,\"privilege\":10,\"fail_process\":4,\"pay_type\":3"
@@ -930,6 +975,7 @@ class KugouLiteDownloadD1CounterexampleTest {
                 } else {
                     "\"status\":0,\"privilege\":10,\"fail_process\":4,\"pay_type\":1"
                 }
+                Access.UnresolvedFreeCandidate -> "\"status\":0,\"privilege\":5,\"fail_process\":0,\"pay_type\":0"
                 Access.Invalid -> "\"status\":0,\"privilege\":3,\"fail_process\":2,\"pay_type\":0"
             }
             fun row(
@@ -1091,6 +1137,16 @@ class KugouLiteDownloadD1CounterexampleTest {
                             row(AudioQuality.Standard, rowHash = OTHER),
                         ),
                     )
+                PrivilegeShape.EchoRequestedStandardHash ->
+                    "{\"status\":1,\"error_code\":0,\"data\":[" +
+                        row(AudioQuality.Standard, rowHash = requestedHash) + "]}"
+                PrivilegeShape.EchoRequestedStandardHashWithStaleOldAlbumAudioId ->
+                    "{\"status\":1,\"error_code\":0,\"data\":[" +
+                        row(
+                            AudioQuality.Standard,
+                            rowHash = requestedHash,
+                            albumAudioId = if (requestedHash.equals(STD, ignoreCase = true)) 999 else 222,
+                        ) + "]}"
                 PrivilegeShape.ProviderFailure ->
                     """{"status":1,"error_code":45123,"error_msg":"provider denied","data":[]}"""
             }
@@ -1104,15 +1160,16 @@ class KugouLiteDownloadD1CounterexampleTest {
                 ",\"is_paid_vip\":" + flag + ",\"purchased_type\":1,\"userid\":42,\"vip_begin_time\":\"" + beginTime + "\",\"vip_end_time\":\"" + endTime + "\",\"y_type\":7}]}}"
         }
 
-        fun identity(): String =
+        fun identity(standardHash: String = STD): String =
             "{\"status\":1,\"error_code\":0,\"data\":[{\"base\":{\"album_audio_id\":222,\"audio_id\":333,\"album_id\":444}," +
-                "\"audio_info\":{\"hash\":\"" + STD + "\",\"hash_320\":\"" + HQ + "\",\"hash_flac\":\"" + SQ +
+                "\"audio_info\":{\"hash\":\"" + standardHash + "\",\"hash_320\":\"" + HQ + "\",\"hash_flac\":\"" + SQ +
                 "\",\"hash_high\":\"" + HI + "\"}}]}"
 
         fun source(returnedHash: String, quality: AudioQuality): String {
             val ext = if (quality in listOf(AudioQuality.SuperQuality, AudioQuality.HiRes)) "flac" else "mp3"
             return "{\"status\":1,\"errcode\":0,\"error_code\":0,\"url\":[\"https://fsandroid.kugou.com/d1." + ext +
-                "\"],\"hash\":\"" + returnedHash + "\",\"std_hash\":\"" + STD + "\",\"extName\":\"" + ext +
+                "\"],\"hash\":\"" + returnedHash + "\",\"std_hash\":\"" +
+                (if (quality == AudioQuality.Standard) returnedHash else STD) + "\",\"extName\":\"" + ext +
                 "\",\"q\":\"" + wire(quality) + "\",\"timeLength\":210,\"bitRate\":1000000,\"fileSize\":123456}"
         }
     }

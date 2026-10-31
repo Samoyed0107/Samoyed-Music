@@ -777,11 +777,15 @@ internal class KugouLiteDownloadAuthority(
                             ?.takeIf { it != normalizedBaseHash }
                         val albumContinuous = knownAlbumId == null ||
                             (verified?.albumId != null && verified.albumId == knownAlbumId)
-                        val oldAaiContinuous = privilege.evidence.albumAudioId == null ||
-                            privilege.evidence.albumAudioId == verified?.albumAudioId
-                        if (freshBase != null && albumContinuous && oldAaiContinuous &&
-                            isCurrentContext(context)
+                        val preRequeryCurrent = isCurrentContext(context)
+                        if (freshBase != null && albumContinuous &&
+                            preRequeryCurrent
                         ) {
+                            // The old privilege row is bound to the stale Standard hash that just
+                            // failed canonical identity validation. Its AlbumAudioID may therefore
+                            // be stale as well and must not preblock the fresh Provider requery.
+                            // Safety is re-established below by requiring the fresh privilege to
+                            // bind the fresh hash and its AlbumAudioID to match canonical identity.
                             val freshPrivilege = when (val refreshed = fetchPrivilege(
                                 context = context,
                                 targetHash = freshBase,
@@ -793,16 +797,29 @@ internal class KugouLiteDownloadAuthority(
                             }
                             val freshAaiContinuous = freshPrivilege?.evidence?.albumAudioId == null ||
                                 freshPrivilege?.evidence?.albumAudioId == verified?.albumAudioId
-                            if (freshPrivilege != null &&
-                                freshPrivilege.capability.providerRenditionHash == freshBase &&
-                                freshPrivilege.capability.access in setOf(
+                            val postRequeryCurrent = isCurrentContext(context)
+                            val freshHashBound =
+                                freshPrivilege?.capability?.providerRenditionHash == freshBase
+                            val freshAccessProviderFirstEligible =
+                                freshPrivilege?.capability?.access in setOf(
                                     DownloadAccess.Free,
                                     DownloadAccess.VipRequired,
-                                ) &&
-                                freshPrivilege.evidence.grant != LiteVipContentGrantEvidence.Incomplete &&
+                                    DownloadAccess.ExactSourceCandidate,
+                                    DownloadAccess.Unresolved,
+                                )
+                            val freshGrantUsable =
+                                freshPrivilege?.evidence?.grant != LiteVipContentGrantEvidence.Incomplete
+                            if (freshPrivilege != null &&
+                                freshHashBound &&
+                                freshAccessProviderFirstEligible &&
+                                freshGrantUsable &&
                                 freshAaiContinuous &&
-                                isCurrentContext(context)
+                                postRequeryCurrent
                             ) {
+                                // Canonical rebind proves only the current exact Standard identity/hash.
+                                // Unresolved/candidate privilege is not a grant: finishAdmission() must
+                                // still probe the exact Free source first, and only an explicit
+                                // Provider VipRequired denial may escalate to protected authorization.
                                 return finishAdmission(
                                     context = context,
                                     request = DownloadRequestIdentity(
