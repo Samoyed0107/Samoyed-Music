@@ -140,7 +140,7 @@ class ManagedDownloadPersistenceTest {
         assertFalse(stale.stableId == current.stableId)
 
         repository.putAttempt(cloudAttempt(stale))
-        assertFalse(repository.hasBlockingIdentity(current))
+        assertTrue(repository.hasBlockingIdentity(current))
 
         repository.removeAttempt(stale.stableId)
         repository.putCompleted(cloudCompleted(stale))

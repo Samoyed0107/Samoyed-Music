@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadActivePhase
+import com.wenking.samoyedmusic.feature.download.ManagedDownloadAdmissionOutcome
 import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
 import com.wenking.samoyedmusic.feature.localmusic.LocalBackingFileAvailability
 import com.wenking.samoyedmusic.feature.localmusic.LocalCloudUploadRestriction
@@ -18,7 +20,58 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 
 const val cloudDemoDisclosure = "演示模式"
 const val cloudCapacityDisclosure = "演示数据"
-const val cloudDownloadToLocalUnavailableReason = "当前版本暂不支持"
+const val cloudDownloadToLocalUnavailableReason =
+    "此处为普通歌曲音质下载；云盘原文件请使用上一层“下载原文件”。"
+
+data class CloudDownloadMenuPresentation(
+    val label: String,
+    val enabled: Boolean,
+)
+
+fun cloudDownloadMenuPresentation(
+    phase: ManagedDownloadActivePhase?,
+    completed: Boolean,
+    submitting: Boolean,
+): CloudDownloadMenuPresentation {
+    if (completed) return CloudDownloadMenuPresentation("已下载原文件", enabled = false)
+    if (submitting) return CloudDownloadMenuPresentation("准备下载", enabled = false)
+    return when (phase) {
+        null -> CloudDownloadMenuPresentation("下载原文件", enabled = true)
+        ManagedDownloadActivePhase.Starting -> CloudDownloadMenuPresentation("准备下载", enabled = false)
+        ManagedDownloadActivePhase.Transferring -> CloudDownloadMenuPresentation("原文件下载中", enabled = false)
+        ManagedDownloadActivePhase.Paused -> CloudDownloadMenuPresentation("原文件下载已暂停", enabled = false)
+        ManagedDownloadActivePhase.Resuming -> CloudDownloadMenuPresentation("正在继续下载", enabled = false)
+        ManagedDownloadActivePhase.FailedTransfer -> CloudDownloadMenuPresentation("原文件下载失败", enabled = false)
+        ManagedDownloadActivePhase.FailedPublication -> CloudDownloadMenuPresentation("文件保存失败", enabled = false)
+        ManagedDownloadActivePhase.Publishing -> CloudDownloadMenuPresentation("正在保存文件", enabled = false)
+    }
+}
+
+fun cloudDownloadAdmissionFeedback(outcome: ManagedDownloadAdmissionOutcome): String? = when (outcome) {
+    ManagedDownloadAdmissionOutcome.Admitted -> null
+    ManagedDownloadAdmissionOutcome.AlreadyDownloaded -> "该云盘原文件已下载。"
+    ManagedDownloadAdmissionOutcome.AlreadyManaged -> "该云盘原文件已有下载任务。"
+    ManagedDownloadAdmissionOutcome.NotReady -> "下载状态仍在恢复，请稍后重试。"
+    ManagedDownloadAdmissionOutcome.NotRequestable -> "当前云盘原文件暂不可下载。"
+    is ManagedDownloadAdmissionOutcome.Failed -> "原文件下载暂时无法开始，请稍后重试。"
+}
+
+@Stable
+class CloudDownloadSubmissionState {
+    private var submittingIds by mutableStateOf<Set<String>>(emptySet())
+
+    fun tryBegin(managedDownloadId: String): Boolean {
+        if (managedDownloadId in submittingIds) return false
+        submittingIds = submittingIds + managedDownloadId
+        return true
+    }
+
+    fun finish(managedDownloadId: String) {
+        submittingIds = submittingIds - managedDownloadId
+    }
+
+    fun isSubmitting(managedDownloadId: String): Boolean = managedDownloadId in submittingIds
+}
 
 enum class CloudContentPresentation {
     Loading,

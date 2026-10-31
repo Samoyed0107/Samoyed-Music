@@ -52,10 +52,11 @@ interface ManagedDownloadRepository {
     fun listCompleted(): List<CompletedDownload>
     fun hasBlockingIdentity(request: DownloadRequestIdentity): Boolean =
         if (request.nativeCloud != null) {
-            // A stale Cloud attempt belongs to its original SessionGeneration and must not be
-            // adopted by a newly authenticated generation. Completed local bytes, however, are
-            // durable and continue to de-duplicate the same Cloud content across re-authentication.
-            listAttempts().any { it.requestIdentity.stableId == request.stableId } ||
+            // Cloud admission retires stale active generations before this guard is evaluated.
+            // The durable repository therefore keeps one active owner per Cloud membership lane,
+            // matching validatePersistentState instead of pretending a second generation can be
+            // inserted beside the stale attempt.
+            listAttempts().any { it.requestIdentity.ownershipKey == request.ownershipKey } ||
                 listCompleted().any {
                     it.requestIdentity.nativeCloud != null &&
                         it.requestIdentity.ownershipKey == request.ownershipKey &&

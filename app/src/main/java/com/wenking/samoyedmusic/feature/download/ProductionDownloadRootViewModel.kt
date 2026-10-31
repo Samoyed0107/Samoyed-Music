@@ -1090,12 +1090,33 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         ManagedDownloadActiveAction.Retry -> when (rootState.durableState.activeAttemptsById[managedDownloadId]?.phase) {
             ManagedDownloadAttemptPhase.FailedTransfer -> controller.resume(managedDownloadId)
             ManagedDownloadAttemptPhase.FailedPublish -> {
-                controller.retryRecovery()
-                true
+                val attempt = rootState.durableState.activeAttemptsById[managedDownloadId] ?: return false
+                if (attempt.requestIdentity.nativeCloud != null) {
+                    controller.retryFailedPublicationIfCurrent(attempt) {
+                        isCurrentCloudDownloadAuthority(attempt.requestIdentity)
+                    }
+                    isCurrentCloudDownloadAuthority(attempt.requestIdentity)
+                } else {
+                    controller.retryRecovery()
+                    true
+                }
             }
             else -> false
         }
         ManagedDownloadActiveAction.Cancel -> controller.cancel(managedDownloadId)
+    }
+
+    private fun isCurrentCloudDownloadAuthority(request: DownloadRequestIdentity): Boolean {
+        val native = request.nativeCloud ?: return false
+        val runtime = when (native.backend) {
+            KugouBackend.STANDARD -> productionAuthRuntime
+            KugouBackend.LITE -> liteAuthRuntime
+        }
+        val current = runtime.authenticatedRequestContext ?: return false
+        return current.accountIdentity == native.accountIdentity &&
+            current.sessionNamespace == native.sessionNamespace &&
+            current.sessionGeneration == native.sessionGeneration &&
+            runtime.isCurrent(current)
     }
 
     override suspend fun prepareLocalPlayback(

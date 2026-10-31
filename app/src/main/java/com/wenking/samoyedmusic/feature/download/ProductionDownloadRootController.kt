@@ -155,7 +155,13 @@ internal class ProductionDownloadRootController(
 
     suspend fun recoverStartup() {
         refresh(initialized = false)
-        coordinator.recoverAll(now())
+        coordinator.recoverAll(now()) { attempt ->
+            if (attempt.requestIdentity.nativeCloud == null) {
+                null
+            } else {
+                (reauthorizeFailedPublication(attempt) as? DownloadSourceResult.Success)?.descriptor
+            }
+        }
         refresh(initialized = true)
         coordinator.loadState().activeAttemptsById.values
             .filter { it.phase == ManagedDownloadAttemptPhase.TransferInProgress }

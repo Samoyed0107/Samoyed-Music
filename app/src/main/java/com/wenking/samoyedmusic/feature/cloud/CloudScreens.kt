@@ -65,6 +65,7 @@ import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.toCloudPlaybackQueueEntryOrNull
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.download.ActiveManagedDownload
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
 import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
@@ -89,6 +90,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelecti
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadTrack
+import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.localmusic.ManagedDownloadActiveRow
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -100,6 +102,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 internal data class CloudDeleteConfirmationRequest(
@@ -183,6 +186,8 @@ fun PrivateMusicCloudScreen(
     modifier: Modifier = Modifier,
 ) {
     val downloadScope = rememberCoroutineScope()
+    val downloadSubmissionState = remember { CloudDownloadSubmissionState() }
+    var downloadNotice by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<CloudDeleteConfirmationRequest?>(null) }
     val content = state as? CloudReadState.Content
     val membership = content?.snapshot?.orderedItems.orEmpty()
@@ -307,10 +312,27 @@ fun PrivateMusicCloudScreen(
                                 onPlayPause = onPlayPause,
                                 onSongActionRequest = onSongActionRequest,
                                 downloadIntent = downloadIntent,
-                                downloadActive = activeDownload != null,
+                                activeDownload = activeDownload,
                                 downloadCompleted = downloadCompleted,
+                                downloadSubmitting = downloadIntent?.requestIdentity?.stableId
+                                    ?.let(downloadSubmissionState::isSubmitting) == true,
                                 onDownload = { intent ->
-                                    downloadScope.launch { downloadLibrary.admitCloudDownload(intent) }
+                                    val managedId = intent.requestIdentity.stableId
+                                    if (downloadSubmissionState.tryBegin(managedId)) {
+                                        downloadScope.launch {
+                                            try {
+                                                cloudDownloadAdmissionFeedback(
+                                                    downloadLibrary.admitCloudDownload(intent),
+                                                )?.let { downloadNotice = it }
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                downloadNotice = "原文件下载暂时无法开始，请稍后重试。"
+                                            } finally {
+                                                downloadSubmissionState.finish(managedId)
+                                            }
+                                        }
+                                    }
                                 },
                                 deleteEnabled = deleteAuthBinding != null && !cloudDeleteBusy(writeState),
                                 onDeleteRequest = { membershipId, displayName ->
@@ -352,6 +374,9 @@ fun PrivateMusicCloudScreen(
             }
         }
     }
+    downloadNotice?.let { notice ->
+        LocalNoticeSurface(notice = notice, onDismiss = { downloadNotice = null })
+    }
     pendingDelete?.let { confirmation ->
         LibraryCollectionRemovalConfirmation(
             title = "从私人音乐云盘移除",
@@ -387,6 +412,8 @@ fun CloudSearchScreen(
     modifier: Modifier = Modifier,
 ) {
     val downloadScope = rememberCoroutineScope()
+    val downloadSubmissionState = remember { CloudDownloadSubmissionState() }
+    var downloadNotice by remember { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<CloudDeleteConfirmationRequest?>(null) }
     LaunchedEffect(deleteAuthBinding) {
@@ -444,8 +471,24 @@ fun CloudSearchScreen(
                     snapshot = (state as CloudReadState.Content).snapshot,
                     downloadBackend = downloadBackend,
                     downloadLibrary = downloadLibrary,
+                    downloadSubmissionState = downloadSubmissionState,
                     onDownload = { intent ->
-                        downloadScope.launch { downloadLibrary.admitCloudDownload(intent) }
+                        val managedId = intent.requestIdentity.stableId
+                        if (downloadSubmissionState.tryBegin(managedId)) {
+                            downloadScope.launch {
+                                try {
+                                    cloudDownloadAdmissionFeedback(
+                                        downloadLibrary.admitCloudDownload(intent),
+                                    )?.let { downloadNotice = it }
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    downloadNotice = "原文件下载暂时无法开始，请稍后重试。"
+                                } finally {
+                                    downloadSubmissionState.finish(managedId)
+                                }
+                            }
+                        }
                     },
                     writeState = writeState,
                     playerState = playerState,
@@ -464,6 +507,9 @@ fun CloudSearchScreen(
                 )
             }
         }
+    }
+    downloadNotice?.let { notice ->
+        LocalNoticeSurface(notice = notice, onDismiss = { downloadNotice = null })
     }
     pendingDelete?.let { confirmation ->
         LibraryCollectionRemovalConfirmation(
@@ -584,6 +630,7 @@ private fun CloudReadSearchResults(
     snapshot: com.wenking.samoyedmusic.feature.cloud.provider.CloudReadSnapshot,
     downloadBackend: KugouBackend,
     downloadLibrary: ProductionDownloadLibrary,
+    downloadSubmissionState: CloudDownloadSubmissionState,
     onDownload: (CloudDownloadIntent) -> Unit,
     writeState: CloudWriteState,
     playerState: PlayerUiState,
@@ -622,8 +669,10 @@ private fun CloudReadSearchResults(
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
                     downloadIntent = downloadIntent,
-                    downloadActive = activeDownload != null,
+                    activeDownload = activeDownload,
                     downloadCompleted = downloadCompleted,
+                    downloadSubmitting = downloadIntent?.requestIdentity?.stableId
+                        ?.let(downloadSubmissionState::isSubmitting) == true,
                     onDownload = onDownload,
                     deleteEnabled = deleteEnabled && !cloudDeleteBusy(writeState),
                     onDeleteRequest = onDeleteRequest,
@@ -649,8 +698,9 @@ private fun CloudProviderRow(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     downloadIntent: CloudDownloadIntent?,
-    downloadActive: Boolean,
+    activeDownload: ActiveManagedDownload?,
     downloadCompleted: Boolean,
+    downloadSubmitting: Boolean,
     onDownload: (CloudDownloadIntent) -> Unit,
     deleteEnabled: Boolean,
     onDeleteRequest: (CloudMembershipId, String) -> Unit,
@@ -687,12 +737,16 @@ private fun CloudProviderRow(
     )
 
     if (actionsOpen) {
+        val downloadPresentation = cloudDownloadMenuPresentation(
+            phase = activeDownload?.phase,
+            completed = downloadCompleted,
+            submitting = downloadSubmitting,
+        )
         CloudProviderActionSurface(
             displayName = displayName,
             hasSongActions = song != null,
             downloadAvailable = downloadIntent != null,
-            downloadActive = downloadActive,
-            downloadCompleted = downloadCompleted,
+            downloadPresentation = downloadPresentation,
             deleteEnabled = deleteEnabled,
             onSongActions = {
                 actionsOpen = false
@@ -716,8 +770,7 @@ private fun CloudProviderActionSurface(
     displayName: String,
     hasSongActions: Boolean,
     downloadAvailable: Boolean,
-    downloadActive: Boolean,
-    downloadCompleted: Boolean,
+    downloadPresentation: CloudDownloadMenuPresentation,
     deleteEnabled: Boolean,
     onSongActions: () -> Unit,
     onDownload: () -> Unit,
@@ -745,12 +798,8 @@ private fun CloudProviderActionSurface(
                     CloudProviderActionRow("歌曲操作", enabled = true, destructive = false, onClick = onSongActions)
                 }
                 CloudProviderActionRow(
-                    label = when {
-                        downloadCompleted -> "已下载原文件"
-                        downloadActive -> "原文件下载进行中"
-                        else -> "下载原文件"
-                    },
-                    enabled = downloadAvailable && !downloadActive && !downloadCompleted,
+                    label = downloadPresentation.label,
+                    enabled = downloadAvailable && downloadPresentation.enabled,
                     destructive = false,
                     onClick = onDownload,
                 )
