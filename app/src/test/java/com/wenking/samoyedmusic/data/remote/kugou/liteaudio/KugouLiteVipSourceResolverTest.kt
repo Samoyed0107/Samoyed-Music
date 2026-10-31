@@ -912,6 +912,51 @@ class KugouLiteVipSourceResolverTest {
         assertEquals(listOf(HI, SQ, HQ), charged)
     }
 
+    @Test fun status2WithoutPlayableSourceIsNeedProcessNotForbiddenAndDoesNotRetrySameCandidate() = runBlocking {
+        val charged = mutableListOf<String>()
+        val lines = mutableListOf<String>()
+        val session = SessionFixture { request ->
+            when (request.purpose) {
+                LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(true))
+                LITE_VIP_PRIVILEGE_PURPOSE -> AuthenticatedResponse(200, privilegeWithAllHighTiers())
+                LITE_VIP_CHARGED_SOURCE_PURPOSE -> {
+                    val hash = requireNotNull(request.query["hash"])
+                    charged += hash
+                    when (hash) {
+                        HI -> AuthenticatedResponse(200, """{"status":0,"errcode":0,"error_code":35002,"url":[]}""")
+                        SQ -> AuthenticatedResponse(
+                            200,
+                            """{"status":2,"errcode":0,"error_code":0,"url":[],"fail_process":[]}""",
+                        )
+                        HQ -> AuthenticatedResponse(200, source(HQ, "mp3"))
+                        else -> error("Unexpected status=2 fallback candidate")
+                    }
+                }
+                else -> error("Unexpected provider dispatch")
+            }
+        }
+
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        val result = try {
+            withContext(PlaybackDiagnosticAttempt(8202L)) {
+                KugouLiteVipSourceResolver(session.runtime, { 1L }).resolve(
+                    LiteVipSourceRequest(providerNativeRequest(AudioQuality.HiRes)),
+                )
+            }
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+        } as LiteVipSourceResult.Success
+
+        assertEquals(AudioQuality.HighQuality, result.source.effectiveQuality)
+        assertEquals(listOf(HI, SQ, HQ), charged)
+        assertTrue(lines.any {
+            it.contains(
+                "candidate=SQ reason=NEED_PROCESS_STATUS_2_NO_SOURCE decision=CANDIDATE_CONTINUE",
+            )
+        })
+        assertFalse(lines.any { it.contains("candidate=SQ reason=QUALITY_DENIAL_STATUS_2") })
+    }
+
     @Test fun allHighTierDenialsReturnSourceUnavailableWithoutVipStandardAttempt() = runBlocking {
         val charged = mutableListOf<String>()
         val session = SessionFixture { request ->

@@ -1031,18 +1031,18 @@ internal class KugouLiteVipSourceResolver(
                 )
                 return failure(LiteVipSourceFailure.ProviderFailure(terminalCode, sourceEvidence.error))
             }
-            val explicitQualityDenial =
+            val candidateNotPlayable =
                 QUALITY_SPECIFIC_DENIAL_CODE in businessCodes ||
-                    sourceEvidence.status == QUALITY_DENIED_STATUS ||
+                    sourceEvidence.status == NEED_PROCESS_STATUS ||
                     sourceEvidence.status == QUALITY_UNAVAILABLE_STATUS
-            if (explicitQualityDenial) {
-                val denialReason = when {
+            if (candidateNotPlayable) {
+                val rejectionReason = when {
                     QUALITY_SPECIFIC_DENIAL_CODE in businessCodes -> "QUALITY_DENIAL_35002"
-                    sourceEvidence.status == QUALITY_DENIED_STATUS -> "QUALITY_DENIAL_STATUS_2"
+                    sourceEvidence.status == NEED_PROCESS_STATUS -> "NEED_PROCESS_STATUS_2_NO_SOURCE"
                     else -> "QUALITY_DENIAL_STATUS_3"
                 }
                 LiteAudioPlaybackDiagnostics.emitChargedReject(
-                    diagnosticAttempt, candidate.quality, denialReason, "CANDIDATE_CONTINUE",
+                    diagnosticAttempt, candidate.quality, rejectionReason, "CANDIDATE_CONTINUE",
                     if (QUALITY_SPECIFIC_DENIAL_CODE in businessCodes) QUALITY_SPECIFIC_DENIAL_CODE else null,
                 )
                 LiteAudioPlaybackDiagnostics.emitRenditionDecision(
@@ -1286,7 +1286,10 @@ internal class KugouLiteVipSourceResolver(
         /** Samoyed-local safety bound; Concept 5.2.9 did not expose an official charged URL TTL. */
         const val SOURCE_LEASE_MS = 10L * 60_000L
         private const val SPECIAL_PAGE_TICKET_ID = "810079944"
-        private const val QUALITY_DENIED_STATUS = 2
+        // Concept 5.2.9 parses charged-source status=2 as "need process" / error 11.
+        // Without a playable URL or actionable preview/process evidence, it is not a source success
+        // and the current rendition may be skipped, but it must not be mislabeled as forbidden.
+        private const val NEED_PROCESS_STATUS = 2
         private const val QUALITY_UNAVAILABLE_STATUS = 3
         private const val QUALITY_SPECIFIC_DENIAL_CODE = 35002
         private val HIGH_TIER_QUALITIES = setOf(
