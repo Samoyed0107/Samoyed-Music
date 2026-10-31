@@ -26,6 +26,10 @@ class KugouLiteCloudReadAuthenticatedPolicyTest {
 
     @Test
     fun liteCloudPolicyUsesConceptAppClientEncryptedBodyAndCredentialProof() {
+        assertEquals(
+            "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB",
+            LITE_RSA_PUBLIC_KEY_BASE64,
+        )
         val policy = KugouLiteCloudReadAuthenticatedPolicy(clockSeconds = { 1_700_000_000L }, seedProvider = { "abcdef" })
         val prepared = policy.prepare(KugouLiteCloudReadRequestFactory().page(3, 30), liteCredential, device)
         val request = prepared.request
@@ -41,7 +45,7 @@ class KugouLiteCloudReadAuthenticatedPolicyTest {
             request.tag(KugouAuthResponseLimit::class.java)?.maximumBytes,
         )
         assertTrue(requireNotNull(request.url.queryParameter("p")).matches(Regex("[0-9A-F]{256}")))
-        assertNotNull(request.url.queryParameter("key"))
+        assertEquals("788a671d7cde3604665564fc00edfd60", request.url.queryParameter("key"))
         assertFalse(request.url.toString().contains(liteCredential.token))
         val encrypted = Buffer().also { requireNotNull(request.body).writeTo(it) }.readByteArray()
         val decrypted = standardCloudAesDecrypt(encrypted, "abcdef")

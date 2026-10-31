@@ -55,7 +55,7 @@ internal class KugouLiteCloudReadAuthenticatedPolicy(
             if (it < 0L) rejectLiteCloud("Cloud-R Lite clienttime must be non-negative Unix seconds.")
         }.toString()
         val proofPlaintext = buildCloudProofPlaintext(seed, userId, token)
-        val proofBytes = standardRsaPkcs1Encrypt(proofPlaintext.toByteArray(StandardCharsets.UTF_8))
+        val proofBytes = liteRsaPkcs1Encrypt(proofPlaintext.toByteArray(StandardCharsets.UTF_8))
         if (proofBytes.size != LITE_CLOUD_RSA_CIPHERTEXT_BYTES) {
             rejectLiteCloud("Cloud-R Lite PKCS#1 proof has an unexpected ciphertext width.")
         }
@@ -63,7 +63,7 @@ internal class KugouLiteCloudReadAuthenticatedPolicy(
         val query = linkedMapOf(
             "clienttime" to clientTime,
             "mid" to device.mid,
-            "key" to standardSignParamsKey(LITE_CLOUD_APP_ID, LITE_CLOUD_CLIENT_VERSION, clientTime),
+            "key" to liteCloudSignParamsKey(LITE_CLOUD_APP_ID, LITE_CLOUD_CLIENT_VERSION, clientTime),
             "clientver" to LITE_CLOUD_CLIENT_VERSION,
             "appid" to LITE_CLOUD_APP_ID,
             "p" to proofBytes.hexUpperLiteCloud(),

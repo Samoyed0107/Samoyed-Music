@@ -864,6 +864,12 @@ private fun liteSignedQuery(query: Map<String, String>, body: String): String {
     return md5Hex(LITE_APP_KEY + fields + body + LITE_APP_KEY)
 }
 
+internal fun liteCloudSignParamsKey(
+    appId: String,
+    clientVersion: String,
+    clientTime: String,
+): String = md5Hex("$appId$LITE_APP_KEY$clientVersion$clientTime")
+
 private fun JsonElement?.jsonIntOrNull(): Int? = runCatching {
     this?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
 }.getOrNull()
@@ -896,9 +902,18 @@ private fun aesDecrypt(ciphertext: ByteArray, key: ByteArray, iv: ByteArray): By
         doFinal(ciphertext)
     }
 
+internal fun liteRsaPkcs1Encrypt(input: ByteArray): ByteArray =
+    Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
+        val publicKey = KeyFactory.getInstance("RSA").generatePublic(
+            X509EncodedKeySpec(requireNotNull(LITE_RSA_PUBLIC_KEY_BASE64.decodeBase64()).toByteArray()),
+        )
+        init(Cipher.ENCRYPT_MODE, publicKey)
+        doFinal(input)
+    }
+
 private fun rawRsaNoPadding(input: ByteArray): ByteArray {
     val publicKey = KeyFactory.getInstance("RSA").generatePublic(
-        X509EncodedKeySpec(requireNotNull(LITE_RSA_PUBLIC_KEY.decodeBase64()).toByteArray()),
+        X509EncodedKeySpec(requireNotNull(LITE_RSA_PUBLIC_KEY_BASE64.decodeBase64()).toByteArray()),
     ) as RSAPublicKey
     val length = (publicKey.modulus.bitLength() + 7) / 8
     require(input.size <= length)
@@ -938,7 +953,7 @@ private const val LITE_QR_USER_AGENT = "Android15-1070-11083-46-0-DiscoveryDRADP
 private const val LITE_DEFAULT_MAC = "02:00:00:00:00:00"
 private const val MAX_RESPONSE_BYTES = 65_536
 private val LITE_SAFE_PROVIDER_RESPONSE_HEADERS = setOf("ssa-code", "ssaCode", "eventid", "event-id")
-private const val LITE_RSA_PUBLIC_KEY = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
+internal const val LITE_RSA_PUBLIC_KEY_BASE64 = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
 private val LITE_P3_KEY = "c24f74ca2820225badc01946dba4fdf7".toByteArray(StandardCharsets.US_ASCII)
 private val LITE_P3_IV = "adc01946dba4fdf7".toByteArray(StandardCharsets.US_ASCII)
 private val LITE_T1_KEY = "5e4ef500e9597fe004bd09a46d8add98".toByteArray(StandardCharsets.US_ASCII)
