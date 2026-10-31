@@ -16,6 +16,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
 import com.wenking.samoyedmusic.feature.account.auth.AuthProviderGateway
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDispatchAdmission
@@ -499,6 +500,8 @@ internal class KugouLiteAuthProviderGateway(
     private val vipWireFactory: KugouLiteVipWireFactory = KugouLiteVipWireFactory(),
     private val cloudReadPolicy: KugouLiteCloudReadAuthenticatedPolicy = KugouLiteCloudReadAuthenticatedPolicy(),
     private val cloudPlaybackPolicy: KugouLiteCloudPlaybackAuthenticatedPolicy = KugouLiteCloudPlaybackAuthenticatedPolicy(),
+    private val cloudWritePolicies: Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
+        productionLiteCloudWriteAuthenticatedPolicies(),
 ) : AuthProviderGateway, SecureSessionValidator {
     override val isConfiguredByEvidence: Boolean = true
 
@@ -652,6 +655,54 @@ internal class KugouLiteAuthProviderGateway(
                 return AuthenticatedResponse(
                     400,
                     "Lite Cloud read logical request was rejected by the accepted provider policy.",
+                )
+            }
+            val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {
+                transport.executeAuthenticated(prepared.request, admission)
+            } else if (admission != null) {
+                return AuthenticatedResponse(
+                    AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
+                    "Lite authenticated transport cannot provide generation-bound admission.",
+                )
+            } else {
+                transport.execute(prepared.request)
+            }
+            return when (val result = transportResult) {
+                is AuthGatewayResult.Success -> {
+                    val transformedBody = runCatching {
+                        prepared.responseBodyTransformer(result.value)
+                    }.getOrNull()
+                    val transformedBodyBytes = runCatching {
+                        prepared.responseBodyBytesTransformer(result.value)
+                    }.getOrNull()
+                    AuthenticatedResponse(
+                        statusCode = result.value.statusCode,
+                        body = transformedBody.orEmpty(),
+                        bodyBytes = transformedBodyBytes,
+                        safeProviderHeaders = result.value.headers
+                            .filterKeys { name ->
+                                LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
+                                    safeName.equals(name, ignoreCase = true)
+                                }
+                            }
+                            .filterValues(String::isNotBlank),
+                    )
+                }
+                is AuthGatewayResult.Failure -> AuthenticatedResponse(
+                    599,
+                    result.error.toString(),
+                    failureCategory = result.diagnosticCategory,
+                    transportFailure = result.error,
+                )
+            }
+        }
+        cloudWritePolicies[request.purpose]?.let { policy ->
+            val prepared = runCatching {
+                policy.prepare(request, credential, device)
+            }.getOrElse {
+                return AuthenticatedResponse(
+                    400,
+                    "Lite Cloud write logical request was rejected by the accepted provider policy.",
                 )
             }
             val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {

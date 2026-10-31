@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouCloudWriteRepository
 import kotlinx.coroutines.CancellationException
@@ -20,10 +21,11 @@ import kotlinx.coroutines.launch
 data class CloudDeleteAuthBinding(
     val accountIdentity: AccountIdentity,
     val sessionGeneration: SessionGeneration,
+    val sessionNamespace: KugouSessionNamespace = sessionGeneration.namespace,
 )
 
 internal fun AuthenticatedRequestContext.cloudDeleteAuthBinding(): CloudDeleteAuthBinding =
-    CloudDeleteAuthBinding(accountIdentity, sessionGeneration)
+    CloudDeleteAuthBinding(accountIdentity, sessionGeneration, sessionNamespace)
 
 sealed interface CloudWriteState {
     val binding: CloudDeleteAuthBinding?

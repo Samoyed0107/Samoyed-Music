@@ -37,9 +37,11 @@ data class CloudReadSnapshot(
     val sessionGeneration: SessionGeneration,
     val providerTotal: Long,
     val orderedItems: List<CloudProviderItem>,
+    val providerListVersion: Long? = null,
 ) {
     init {
         require(providerTotal >= 0L)
+        require(providerListVersion == null || providerListVersion >= 0L)
     }
 }
 

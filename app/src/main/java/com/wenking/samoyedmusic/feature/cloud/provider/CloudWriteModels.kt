@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.cloud.provider
 
 sealed interface CloudWriteFailure {
     data object AccountMismatch : CloudWriteFailure
+    data object AuthorityMismatch : CloudWriteFailure
     data class ReadFailure(val failure: CloudReadFailure) : CloudWriteFailure
     data object InvalidAuthoritativeState : CloudWriteFailure
     data class ProviderRejected(val statusCode: Int?, val message: String? = null) : CloudWriteFailure

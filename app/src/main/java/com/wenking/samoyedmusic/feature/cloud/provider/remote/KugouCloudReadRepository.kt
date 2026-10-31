@@ -47,6 +47,8 @@ internal class KugouCloudReadRepository(
         val items = mutableListOf<CloudProviderItem>()
         val seenMemberships = mutableSetOf<CloudMembershipId>()
         var frozenTotal: Long? = null
+        var frozenListVersion: Long? = null
+        var observedListVersion = false
         var rawRows = 0L
 
         for (page in 1..maxPages) {
@@ -64,6 +66,11 @@ internal class KugouCloudReadRepository(
             val expectedTotal = frozenTotal
             if (expectedTotal == null) frozenTotal = pageEvidence.providerTotal
             else if (expectedTotal != pageEvidence.providerTotal) return invalid()
+            pageEvidence.providerListVersion?.let { listVersion ->
+                if (observedListVersion && frozenListVersion != listVersion) return invalid()
+                frozenListVersion = listVersion
+                observedListVersion = true
+            }
 
             for (item in pageEvidence.items) {
                 if (!seenMemberships.add(item.membershipId)) return invalid()
@@ -80,6 +87,7 @@ internal class KugouCloudReadRepository(
                         sessionGeneration = context.sessionGeneration,
                         providerTotal = total,
                         orderedItems = items.toList(),
+                        providerListVersion = frozenListVersion,
                     ),
                 )
             }
@@ -127,13 +135,14 @@ internal class KugouCloudReadRepository(
             ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)
         val list = data.get("list")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
             ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)
+        val listVersion = data.longOrNull("list_ver")?.takeIf { it >= 0L }
         val mapped = ArrayList<CloudProviderItem>(list.size())
         for (element in list) {
             val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject
                 ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)
             mapped += mapRow(row, context)
         }
-            PageParse.Success(CloudPageEvidence(total, mapped))
+            PageParse.Success(CloudPageEvidence(total, mapped, listVersion))
         } catch (_: InvalidCloudResponse) {
             PageParse.Failure(CloudReadFailure.InvalidResponse)
         } catch (_: RuntimeException) {
@@ -220,6 +229,7 @@ internal class KugouCloudReadRepository(
     private data class CloudPageEvidence(
         val providerTotal: Long,
         val items: List<CloudProviderItem>,
+        val providerListVersion: Long?,
     )
 
     private class InvalidCloudResponse : RuntimeException()

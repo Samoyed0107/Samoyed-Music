@@ -137,9 +137,9 @@ class CloudWriteDeleteRepositoryStateTest {
             context.withExecutor { writes++; AuthenticatedResponse(200, "") },
             other,
         )
-        assertEquals(CloudDeleteOutcome.Failed(other, CloudWriteFailure.AccountMismatch), mismatch)
+        assertEquals(CloudDeleteOutcome.Failed(other, CloudWriteFailure.AuthorityMismatch), mismatch)
         assertEquals(0, writes)
-        assertEquals(1, mismatchReads.loadCount)
+        assertEquals(0, mismatchReads.loadCount)
     }
 
     @Test

@@ -454,7 +454,9 @@ private fun validateAddFilesBody(body: String) {
     if (data.size() != 1) rejectCloudWrite("Cloud-W add_files V1 requires exactly one selected asset.")
     val row = data[0].takeIf(JsonElement::isJsonObject)?.asJsonObject
         ?: rejectCloudWrite("Cloud-W add_files row must be an object.")
-    if (row.keySet() != ADD_FILES_ROW_KEYS) rejectCloudWrite("Cloud-W add_files row contains missing or unexpected keys.")
+    if (!row.keySet().containsAll(ADD_FILES_ROW_KEYS) || row.keySet().any { it !in ADD_FILES_ROW_KEYS && it != "receipt" }) {
+        rejectCloudWrite("Cloud-W add_files row contains missing or unexpected keys.")
+    }
     row.requireJsonString("name", nonblank = true)
     row.requireJsonString("ext", nonblank = true)
     row.requireJsonString("author_name", nonblank = false)
@@ -467,6 +469,7 @@ private fun validateAddFilesBody(body: String) {
         rejectCloudWrite("Cloud-W add_files size must be positive.")
     }
     row.requireNonnegativeJsonLong("timelen", "Cloud-W add_files timelen")
+    if (row.has("receipt")) row.requireJsonString("receipt", nonblank = true)
 }
 
 private fun validateDeleteBody(body: String) {

@@ -1,0 +1,220 @@
+package com.wenking.samoyedmusic.feature.cloud.provider
+
+import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_ADD_FILES_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_UPLOAD_AUTH_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_UPLOAD_PART_PURPOSE
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouCloudUploadRepository
+import java.util.ArrayDeque
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CloudUploadRepositoryStateTest {
+    @Test
+    fun ambiguousAddFilesResponse_requiresReadbackAndCanConvergeToSuccess() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val uploaded = item(context, fingerprint)
+        val reads = RecordingReadRepository(
+            ArrayDeque(
+                listOf(
+                    success(context, emptyList(), listVersion = 9),
+                    success(context, listOf(uploaded), listVersion = 10),
+                ),
+            ),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val phases = mutableListOf<CloudUploadPhase>()
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.upload(
+            context.withExecutor { request ->
+                requests += request
+                providerResponse(request, addFilesResponse = AuthenticatedResponse(503, ""))
+            },
+            asset(),
+        ) { phases += it.phase }
+
+        assertTrue(outcome is CloudUploadOutcome.Succeeded)
+        assertEquals(2, reads.loadCount)
+        assertEquals(1, requests.count { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE })
+        val addFiles = requests.single { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE }
+        assertTrue(requireNotNull(addFiles.body).contains("\"name\":\"Artist - Upload song.mp3\""))
+        assertTrue(requireNotNull(addFiles.body).contains("\"list_ver\":9"))
+        assertTrue(CloudUploadPhase.Reconciling in phases)
+    }
+
+    @Test
+    fun cancellationAtMembershipMutation_doesNonCancellableReadbackInsteadOfReportingPlainCancel() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val uploaded = item(context, fingerprint)
+        val reads = RecordingReadRepository(
+            ArrayDeque(
+                listOf(
+                    success(context, emptyList(), listVersion = 4),
+                    success(context, listOf(uploaded), listVersion = 5),
+                ),
+            ),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.upload(
+            context.withExecutor { request ->
+                if (request.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE) {
+                    throw CancellationException("caller cancelled after mutation dispatch")
+                }
+                providerResponse(request)
+            },
+            asset(),
+        ) {}
+
+        assertTrue(outcome is CloudUploadOutcome.Succeeded)
+        assertEquals(2, reads.loadCount)
+    }
+
+    @Test
+    fun reconcileRejectsMatchingHashFromDifferentSessionSnapshot() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val staleContext = context.copy(sessionGeneration = SessionGeneration(context.sessionGeneration.value + 1))
+        val staleItem = item(staleContext, fingerprint)
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(staleContext, listOf(staleItem), listVersion = 6))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.reconcile(context, asset(), fingerprint)
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+        assertEquals(1, reads.loadCount)
+    }
+
+    private fun providerResponse(
+        request: AuthenticatedRequest,
+        addFilesResponse: AuthenticatedResponse = AuthenticatedResponse(
+            200,
+            """{"provider_commit_accepted":true}""",
+        ),
+    ): AuthenticatedResponse = when (request.purpose) {
+        CLOUD_WRITE_UPLOAD_AUTH_PURPOSE -> AuthenticatedResponse(200, """{"authorization":"auth-capability"}""")
+        CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE -> AuthenticatedResponse(
+            200,
+            """{"upload_id":91,"external_host":"upload.example.com"}""",
+        )
+        CLOUD_WRITE_UPLOAD_PART_PURPOSE -> AuthenticatedResponse(
+            200,
+            """{"provider_part_accepted":true,"partnumber":1}""",
+        )
+        CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE -> AuthenticatedResponse(
+            200,
+            """{"provider_complete_accepted":true,"receipt":"receipt-1"}""",
+        )
+        CLOUD_WRITE_ADD_FILES_PURPOSE -> addFilesResponse
+        else -> error("unexpected request purpose: ${request.purpose.value}")
+    }
+
+    private fun context(): AuthenticatedRequestContext = AuthenticatedRequestContext(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, "upload-user"),
+        sessionGeneration = SessionGeneration(7),
+        provider = AccountProvider.KUGOU,
+        deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
+        executor = AuthenticatedRequestExecutor { error("executor not installed") },
+    )
+
+    private fun AuthenticatedRequestContext.withExecutor(
+        execute: suspend (AuthenticatedRequest) -> AuthenticatedResponse,
+    ): AuthenticatedRequestContext = copy(
+        executor = AuthenticatedRequestExecutor { request -> execute(request) },
+    )
+
+    private fun asset() = CloudUploadLocalAsset(
+        stableAssetId = "external:1",
+        contentLocation = "content://media/external/audio/media/1",
+        displayName = "Upload song",
+        artist = "Artist",
+        extension = "mp3",
+        expectedSizeBytes = 4L,
+        durationMs = 180_000L,
+        providerAlbumAudioId = 123L,
+    )
+
+    private fun fingerprint() = CloudUploadFingerprint(
+        md5 = "abcdef0123456789abcdef0123456789",
+        sizeBytes = 4L,
+        tail64KiB = byteArrayOf(1, 2, 3, 4),
+    )
+
+    private fun item(
+        context: AuthenticatedRequestContext,
+        fingerprint: CloudUploadFingerprint,
+    ) = CloudProviderItem(
+        membershipId = CloudMembershipId(
+            context.accountIdentity,
+            "kv-upload",
+            context.sessionNamespace,
+        ),
+        canonicalSong = null,
+        providerHash = fingerprint.md5,
+        providerStandardHash = fingerprint.md5,
+        audioId = null,
+        albumAudioId = "123",
+        rawFlag = null,
+        sizeBytes = fingerprint.sizeBytes,
+        fileName = "Upload song.mp3",
+    )
+
+    private fun success(
+        context: AuthenticatedRequestContext,
+        items: List<CloudProviderItem>,
+        listVersion: Long,
+    ) = CloudReadResult.Success(
+        CloudReadSnapshot(
+            accountIdentity = context.accountIdentity,
+            sessionGeneration = context.sessionGeneration,
+            providerTotal = items.size.toLong(),
+            orderedItems = items,
+            providerListVersion = listVersion,
+        ),
+    )
+
+    private class FakeAssetReader(
+        private val fingerprint: CloudUploadFingerprint,
+    ) : CloudUploadAssetReader {
+        override suspend fun fingerprint(asset: CloudUploadLocalAsset): Result<CloudUploadFingerprint> =
+            Result.success(fingerprint)
+
+        override suspend fun streamParts(
+            asset: CloudUploadLocalAsset,
+            partSizeBytes: Int,
+            onPart: suspend (partNumber: Int, bytes: ByteArray, totalBytesRead: Long) -> Unit,
+        ): Result<CloudUploadFingerprint> {
+            onPart(1, byteArrayOf(1, 2, 3, 4), fingerprint.sizeBytes)
+            return Result.success(fingerprint)
+        }
+    }
+
+    private class RecordingReadRepository(
+        private val results: ArrayDeque<CloudReadResult>,
+    ) : CloudReadRepository {
+        var loadCount = 0
+            private set
+
+        override suspend fun load(context: AuthenticatedRequestContext): CloudReadResult {
+            loadCount += 1
+            return results.removeFirst()
+        }
+    }
+}

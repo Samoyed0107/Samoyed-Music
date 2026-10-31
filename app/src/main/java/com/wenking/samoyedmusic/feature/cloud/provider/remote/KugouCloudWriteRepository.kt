@@ -28,7 +28,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class KugouCloudWriteRepository(
-    private val readRepository: CloudReadRepository = KugouCloudReadRepository(),
+    private val readRepository: CloudReadRepository = BackendCloudReadRepository(),
 ) : CloudWriteRepository {
     override suspend fun delete(
         context: AuthenticatedRequestContext,
@@ -36,15 +36,19 @@ internal class KugouCloudWriteRepository(
         onPhase: (CloudDeletePhase) -> Unit,
     ): CloudDeleteOutcome {
         onPhase(CloudDeletePhase.Preparing)
+        if (
+            target.accountIdentity != context.accountIdentity ||
+            target.sessionNamespace != context.sessionNamespace ||
+            context.sessionGeneration.namespace != context.sessionNamespace
+        ) {
+            return CloudDeleteOutcome.Failed(target, CloudWriteFailure.AuthorityMismatch)
+        }
         val preRead = readAuthoritative(context)
         val preSnapshot = when (preRead) {
             is AuthoritativeRead.Failure -> return CloudDeleteOutcome.Failed(target, preRead.failure)
             is AuthoritativeRead.Success -> preRead.snapshot
         }
 
-        if (target.accountIdentity != context.accountIdentity) {
-            return CloudDeleteOutcome.Failed(target, CloudWriteFailure.AccountMismatch)
-        }
         val matches = preSnapshot.orderedItems.filter { it.membershipId == target }
         if (matches.isEmpty()) return CloudDeleteOutcome.NoOpAlreadySatisfied(target)
         if (matches.size != 1) {
@@ -52,7 +56,7 @@ internal class KugouCloudWriteRepository(
         }
 
         currentCoroutineContext().ensureActive()
-        val request = deleteRequest(matches.single())
+        val request = deleteRequest(context, matches.single())
         onPhase(CloudDeletePhase.Committing)
         currentCoroutineContext().ensureActive()
 
@@ -112,9 +116,15 @@ internal class KugouCloudWriteRepository(
         accountIdentity == context.accountIdentity &&
             sessionGeneration == context.sessionGeneration &&
             providerTotal == orderedItems.size.toLong() &&
-            orderedItems.all { it.membershipId.accountIdentity == context.accountIdentity }
+            orderedItems.all {
+                it.membershipId.accountIdentity == context.accountIdentity &&
+                    it.membershipId.sessionNamespace == context.sessionNamespace
+            }
 
-    private fun deleteRequest(item: CloudProviderItem): AuthenticatedRequest {
+    private fun deleteRequest(
+        context: AuthenticatedRequestContext,
+        item: CloudProviderItem,
+    ): AuthenticatedRequest {
         val row = JsonObject().apply {
             addProperty("kv_id", item.membershipId.providerKvId)
             addProperty("album_audio_id", item.albumAudioId.toNonnegativeLongOrZero())
@@ -123,7 +133,7 @@ internal class KugouCloudWriteRepository(
             add("data", JsonArray().apply { add(row) })
         }
         return AuthenticatedRequest(
-            backend = KugouBackend.STANDARD,
+            backend = context.sessionNamespace.backend,
             purpose = CLOUD_WRITE_DELETE_PURPOSE,
             endpoint = CLOUD_WRITE_DELETE_URL,
             method = "POST",
