@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.core.model.VideoEntity
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityRepository
+import com.wenking.samoyedmusic.data.remote.kugou.KugouCloudDownloadSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouAuthenticatedDownloadSourceRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadSourceRepository
@@ -26,6 +27,7 @@ import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
+import com.wenking.samoyedmusic.feature.cloud.CloudDownloadIntent
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MediaStoreDownloadPublisher
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.download.data.persistence.FileVipPreparationLedger
@@ -495,6 +497,8 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
             unavailableCount = requestedCount,
         )
     }
+    suspend fun admitCloudDownload(intent: CloudDownloadIntent): ManagedDownloadAdmissionOutcome =
+        ManagedDownloadAdmissionOutcome.NotRequestable
     fun reconcileDownloads() = Unit
     fun admit(song: Song): Boolean
     fun performActiveDownloadAction(managedDownloadId: String, action: ManagedDownloadActiveAction): Boolean
@@ -524,6 +528,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             KugouAuthenticatedTrackerClient(productionAuthRuntime),
         ),
     )
+    private val cloudDownloadSourceRepository = KugouCloudDownloadSourceRepository.production(application)
     private val standardDownloadAdmissionRepository =
         DownloadSourceStandardAdmissionRepository(sourceRepository)
     override val liteDownloadCapabilities: DownloadQualityCapabilityRepository =
@@ -556,7 +561,14 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
     private val standardDownloadConfirmation = standardAssembly.confirmation
     private val transferTransport = OkHttpDownloadTransferTransport()
     private val transferEngine = DownloadTransferEngine(transferTransport)
-    private val transferRuntime = DownloadTransferRuntime(preparedTransferSources ?: sourceRepository, transferEngine)
+    private val managedTransferSources = DownloadSourceRepository { request ->
+        if (request.nativeCloud != null) {
+            cloudDownloadSourceRepository.resolve(request)
+        } else {
+            (preparedTransferSources ?: sourceRepository).resolve(request)
+        }
+    }
+    private val transferRuntime = DownloadTransferRuntime(managedTransferSources, transferEngine)
     private val coordinator = ManagedDownloadCoordinator(repository, mediaStorePublisher)
     private val downloadScope = CoroutineScope(viewModelScope.coroutineContext + Dispatchers.IO)
     private val partialDirectory = File(application.filesDir, "managed_download/partials")
@@ -631,11 +643,23 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         now = System::currentTimeMillis,
         onStateChanged = { rootState = it },
         admitTransfer = { request, presentation, partial, timestamp ->
-            standardAssembly.admitTransfer(coordinator, request, presentation, partial, timestamp)
+            if (request.nativeCloud != null) {
+                coordinator.admitTransfer(request, presentation, partial, timestamp)
+            } else {
+                standardAssembly.admitTransfer(coordinator, request, presentation, partial, timestamp)
+            }
         },
-        authorizeExplicitResume = { attempt, partial -> preparedTransferSources?.reauthorizeResume(attempt, partial) },
+        authorizeExplicitResume = { attempt, partial ->
+            if (attempt.requestIdentity.nativeCloud != null) {
+                reauthorizeCloudResume(attempt, partial)
+            } else {
+                preparedTransferSources?.reauthorizeResume(attempt, partial)
+            }
+        },
         reauthorizeFailedPublication = { attempt ->
-            if (attempt.requestIdentity.backendProvenance ==
+            if (attempt.requestIdentity.nativeCloud != null) {
+                cloudDownloadSourceRepository.resolve(attempt.requestIdentity)
+            } else if (attempt.requestIdentity.backendProvenance ==
                 KugouBackendProvenance.Known(KugouBackend.LITE)
             ) {
                 liteDownloadAuthority.resolve(attempt.requestIdentity)
@@ -645,6 +669,31 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         },
         currentStandardAuthority = if (preparationEnabled) ::currentVipPreparationAuthority else null,
     )
+
+    private suspend fun reauthorizeCloudResume(
+        attempt: ManagedDownloadAttempt,
+        partial: File,
+    ): DownloadResumeRejection? {
+        val resolved = cloudDownloadSourceRepository.resolve(attempt.requestIdentity)
+        if (resolved is DownloadSourceResult.Failure) return resolved.failure.resumeRejection()
+        val source = (resolved as DownloadSourceResult.Success).descriptor
+        if (
+            source.expectedFileSize == null || source.expectedFileSize <= 0L ||
+            attempt.resolvedQuality?.let { it != source.resolvedQuality } == true ||
+            attempt.providerRenditionHash?.let { !it.equals(source.providerRenditionHash, true) } == true ||
+            attempt.containerFamily?.let { it != source.containerFamily } == true ||
+            attempt.extension?.let { !it.equals(source.extension, true) } == true ||
+            attempt.expectedFileSize?.let { it != source.expectedFileSize } == true ||
+            attempt.partialDescriptor?.let { !it.isCompatibleWith(source) } == true
+        ) return DownloadResumeRejection.RenditionChanged
+        val compatiblePartial = runCatching {
+            val length = if (partial.exists()) partial.length() else 0L
+            val checkpoint = attempt.partialDescriptor
+            length <= source.expectedFileSize &&
+                (checkpoint == null && length == 0L || checkpoint != null && checkpoint.bytesStored == length)
+        }.getOrDefault(false)
+        return if (compatiblePartial) null else DownloadResumeRejection.PartialMismatch
+    }
 
     override val downloadedTracks: List<DownloadedKugouTrack>
         get() = rootState.durableState.completedById.values
@@ -781,6 +830,24 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
 
     override suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult =
         controller.confirmDownloads(plan)
+
+    override suspend fun admitCloudDownload(intent: CloudDownloadIntent): ManagedDownloadAdmissionOutcome {
+        val native = intent.requestIdentity.nativeCloud ?: return ManagedDownloadAdmissionOutcome.NotRequestable
+        if (!isRootReady) return ManagedDownloadAdmissionOutcome.NotReady
+        val resolved = cloudDownloadSourceRepository.resolve(intent.requestIdentity)
+        if (resolved is DownloadSourceResult.Failure) {
+            return ManagedDownloadAdmissionOutcome.Failed(resolved.failure.toString())
+        }
+        val descriptor = (resolved as DownloadSourceResult.Success).descriptor
+        if (
+            descriptor.containerFamily == DownloadContainerFamily.Unknown ||
+            native.expectedFileSize == null ||
+            native.expectedFileSize <= 0L
+        ) {
+            return ManagedDownloadAdmissionOutcome.NotRequestable
+        }
+        return controller.admitNativeAndAwait(intent.requestIdentity, intent.presentation)
+    }
 
     override suspend fun verify(song: Song, quality: AudioQuality): StandardDownloadQualityAdmission =
         standardDownloadAdmissionRepository.verify(song, quality)

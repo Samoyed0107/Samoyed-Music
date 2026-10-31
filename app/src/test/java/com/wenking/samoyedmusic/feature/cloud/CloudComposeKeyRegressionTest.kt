@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
@@ -17,6 +18,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadSnapshot
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.components.CanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.playback.FakePlayerController
 import org.junit.Assert.assertTrue
@@ -25,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.lang.reflect.Proxy
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w1200dp-h1600dp")
@@ -33,6 +36,7 @@ class CloudComposeKeyRegressionTest {
 
     private val account = AccountIdentity(AccountProvider.KUGOU, "compose-key-account")
     private val playerState = FakePlayerController(emptyList()).state
+    private val downloadLibrary = emptyDownloadLibrary()
 
     @Test
     fun mainCloudComposesProviderRowWithoutUnsupportedLazySaveableKey() {
@@ -41,6 +45,8 @@ class CloudComposeKeyRegressionTest {
                 sessionState = AccountSessionState.LoggedIn,
                 state = contentState("kv-main", "Main identityless.wma"),
                 writeState = CloudWriteState.Idle,
+                downloadBackend = KugouBackend.STANDARD,
+                downloadLibrary = downloadLibrary,
                 playerState = playerState,
                 onLogin = {},
                 onBack = {},
@@ -67,6 +73,8 @@ class CloudComposeKeyRegressionTest {
                 sessionState = AccountSessionState.LoggedIn,
                 state = contentState("kv-search", "Search identityless.m4a"),
                 writeState = CloudWriteState.Idle,
+                downloadBackend = KugouBackend.STANDARD,
+                downloadLibrary = downloadLibrary,
                 localTracks = emptyList(),
                 playerState = playerState,
                 onLogin = {},
@@ -91,6 +99,8 @@ class CloudComposeKeyRegressionTest {
                 sessionState = AccountSessionState.LoggedIn,
                 state = contentState("kv-header", "Header identityless.m4a"),
                 writeState = CloudWriteState.Idle,
+                downloadBackend = KugouBackend.STANDARD,
+                downloadLibrary = downloadLibrary,
                 playerState = playerState,
                 onLogin = {},
                 onBack = {},
@@ -140,4 +150,18 @@ class CloudComposeKeyRegressionTest {
                 ),
             ),
         )
+
+    private fun emptyDownloadLibrary(): ProductionDownloadLibrary = Proxy.newProxyInstance(
+        ProductionDownloadLibrary::class.java.classLoader,
+        arrayOf(ProductionDownloadLibrary::class.java),
+    ) { proxy, method, args ->
+        when (method.name) {
+            "getDownloadedTracks", "getDownloadedVideos", "getActiveDownloads" -> emptyList<Any>()
+            "isRootReady" -> true
+            "hashCode" -> 0
+            "equals" -> proxy === args?.firstOrNull()
+            "toString" -> "EmptyCloudDownloadLibrary"
+            else -> error("Unexpected download library access: ${method.name}")
+        }
+    } as ProductionDownloadLibrary
 }

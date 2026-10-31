@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +64,8 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.toCloudPlaybackQueueEntryOrNull
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
 import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
@@ -86,6 +89,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelecti
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadTrack
+import com.wenking.samoyedmusic.feature.localmusic.ManagedDownloadActiveRow
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -96,6 +100,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
 import com.wenking.samoyedmusic.playback.PlayerUiState
+import kotlinx.coroutines.launch
 
 internal data class CloudDeleteConfirmationRequest(
     val membershipId: CloudMembershipId,
@@ -157,6 +162,8 @@ fun PrivateMusicCloudScreen(
     sessionState: AccountSessionState,
     state: CloudReadState,
     writeState: CloudWriteState,
+    downloadBackend: KugouBackend,
+    downloadLibrary: ProductionDownloadLibrary,
     playerState: PlayerUiState,
     onLogin: () -> Unit,
     onBack: () -> Unit,
@@ -175,6 +182,7 @@ fun PrivateMusicCloudScreen(
     currentDeleteAuthBinding: () -> CloudDeleteAuthBinding? = { deleteAuthBinding },
     modifier: Modifier = Modifier,
 ) {
+    val downloadScope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<CloudDeleteConfirmationRequest?>(null) }
     val content = state as? CloudReadState.Content
     val membership = content?.snapshot?.orderedItems.orEmpty()
@@ -278,6 +286,17 @@ fun PrivateMusicCloudScreen(
                                 (it.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId ==
                                     item.membershipId
                             }
+                            val downloadIntent = cloudDownloadIntent(downloadBackend, state.snapshot, item)
+                            val activeDownload = downloadIntent?.let { intent ->
+                                downloadLibrary.activeDownloads.firstOrNull {
+                                    it.managedDownloadId == intent.requestIdentity.stableId
+                                }
+                            }
+                            val downloadCompleted = downloadIntent?.let { intent ->
+                                downloadLibrary.downloadedTracks.any {
+                                    it.song.id == intent.requestIdentity.sourceKey
+                                }
+                            } == true
                             CloudProviderRow(
                                 index = index,
                                 item = item,
@@ -287,6 +306,12 @@ fun PrivateMusicCloudScreen(
                                 onPlayQueue = onPlayQueue,
                                 onPlayPause = onPlayPause,
                                 onSongActionRequest = onSongActionRequest,
+                                downloadIntent = downloadIntent,
+                                downloadActive = activeDownload != null,
+                                downloadCompleted = downloadCompleted,
+                                onDownload = { intent ->
+                                    downloadScope.launch { downloadLibrary.admitCloudDownload(intent) }
+                                },
                                 deleteEnabled = deleteAuthBinding != null && !cloudDeleteBusy(writeState),
                                 onDeleteRequest = { membershipId, displayName ->
                                     pendingDelete = cloudDeleteConfirmationRequest(
@@ -302,6 +327,11 @@ fun PrivateMusicCloudScreen(
                                     )
                                 },
                             )
+                            activeDownload?.let { active ->
+                                ManagedDownloadActiveRow(active) { action ->
+                                    downloadLibrary.performActiveDownloadAction(active.managedDownloadId, action)
+                                }
+                            }
                         }
                     }
                 }
@@ -341,6 +371,8 @@ fun CloudSearchScreen(
     sessionState: AccountSessionState,
     state: CloudReadState,
     writeState: CloudWriteState,
+    downloadBackend: KugouBackend,
+    downloadLibrary: ProductionDownloadLibrary,
     localTracks: List<LocalDownloadTrack>,
     playerState: PlayerUiState,
     onLogin: () -> Unit,
@@ -354,6 +386,7 @@ fun CloudSearchScreen(
     currentDeleteAuthBinding: () -> CloudDeleteAuthBinding? = { deleteAuthBinding },
     modifier: Modifier = Modifier,
 ) {
+    val downloadScope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<CloudDeleteConfirmationRequest?>(null) }
     LaunchedEffect(deleteAuthBinding) {
@@ -408,6 +441,12 @@ fun CloudSearchScreen(
                 results.isEmpty() -> CloudCenteredMessage("未找到匹配歌曲", "请尝试其他关键词。", Modifier.weight(1f))
                 else -> CloudReadSearchResults(
                     results = results,
+                    snapshot = (state as CloudReadState.Content).snapshot,
+                    downloadBackend = downloadBackend,
+                    downloadLibrary = downloadLibrary,
+                    onDownload = { intent ->
+                        downloadScope.launch { downloadLibrary.admitCloudDownload(intent) }
+                    },
                     writeState = writeState,
                     playerState = playerState,
                     onPlayQueue = onPlayQueue,
@@ -542,6 +581,10 @@ private fun CloudCapacityUnavailableCard() {
 @Composable
 private fun CloudReadSearchResults(
     results: List<CloudProviderItem>,
+    snapshot: com.wenking.samoyedmusic.feature.cloud.provider.CloudReadSnapshot,
+    downloadBackend: KugouBackend,
+    downloadLibrary: ProductionDownloadLibrary,
+    onDownload: (CloudDownloadIntent) -> Unit,
     writeState: CloudWriteState,
     playerState: PlayerUiState,
     onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
@@ -558,6 +601,17 @@ private fun CloudReadSearchResults(
             itemsIndexed(results, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
                 val song = item.canonicalSong
                 val queueIndex = queue.indexOfFirst { (it.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId }
+                val downloadIntent = cloudDownloadIntent(downloadBackend, snapshot, item)
+                val activeDownload = downloadIntent?.let { intent ->
+                    downloadLibrary.activeDownloads.firstOrNull {
+                        it.managedDownloadId == intent.requestIdentity.stableId
+                    }
+                }
+                val downloadCompleted = downloadIntent?.let { intent ->
+                    downloadLibrary.downloadedTracks.any {
+                        it.song.id == intent.requestIdentity.sourceKey
+                    }
+                } == true
                 CloudProviderRow(
                     index = index,
                     item = item,
@@ -567,9 +621,18 @@ private fun CloudReadSearchResults(
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
                     onSongActionRequest = onSongActionRequest,
+                    downloadIntent = downloadIntent,
+                    downloadActive = activeDownload != null,
+                    downloadCompleted = downloadCompleted,
+                    onDownload = onDownload,
                     deleteEnabled = deleteEnabled && !cloudDeleteBusy(writeState),
                     onDeleteRequest = onDeleteRequest,
                 )
+                activeDownload?.let { active ->
+                    ManagedDownloadActiveRow(active) { action ->
+                        downloadLibrary.performActiveDownloadAction(active.managedDownloadId, action)
+                    }
+                }
             }
         }
     }
@@ -585,6 +648,10 @@ private fun CloudProviderRow(
     onPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
+    downloadIntent: CloudDownloadIntent?,
+    downloadActive: Boolean,
+    downloadCompleted: Boolean,
+    onDownload: (CloudDownloadIntent) -> Unit,
     deleteEnabled: Boolean,
     onDeleteRequest: (CloudMembershipId, String) -> Unit,
     selection: LibrarySongRowSelection? = null,
@@ -623,10 +690,17 @@ private fun CloudProviderRow(
         CloudProviderActionSurface(
             displayName = displayName,
             hasSongActions = song != null,
+            downloadAvailable = downloadIntent != null,
+            downloadActive = downloadActive,
+            downloadCompleted = downloadCompleted,
             deleteEnabled = deleteEnabled,
             onSongActions = {
                 actionsOpen = false
                 song?.let { onSongActionRequest(cloudSongActionRequest(it, songActionAnchor, queue.getOrNull(queueIndex))) }
+            },
+            onDownload = {
+                actionsOpen = false
+                downloadIntent?.let(onDownload)
             },
             onDelete = {
                 actionsOpen = false
@@ -641,8 +715,12 @@ private fun CloudProviderRow(
 private fun CloudProviderActionSurface(
     displayName: String,
     hasSongActions: Boolean,
+    downloadAvailable: Boolean,
+    downloadActive: Boolean,
+    downloadCompleted: Boolean,
     deleteEnabled: Boolean,
     onSongActions: () -> Unit,
+    onDownload: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -666,6 +744,16 @@ private fun CloudProviderActionSurface(
                 if (hasSongActions) {
                     CloudProviderActionRow("歌曲操作", enabled = true, destructive = false, onClick = onSongActions)
                 }
+                CloudProviderActionRow(
+                    label = when {
+                        downloadCompleted -> "已下载原文件"
+                        downloadActive -> "原文件下载进行中"
+                        else -> "下载原文件"
+                    },
+                    enabled = downloadAvailable && !downloadActive && !downloadCompleted,
+                    destructive = false,
+                    onClick = onDownload,
+                )
                 CloudProviderActionRow(
                     label = "从私人音乐云盘移除",
                     enabled = deleteEnabled,

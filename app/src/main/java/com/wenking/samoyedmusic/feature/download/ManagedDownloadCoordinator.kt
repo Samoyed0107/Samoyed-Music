@@ -963,6 +963,14 @@ class ManagedDownloadCoordinator(
         val mimeType = when (container) {
             DownloadContainerFamily.Mp3 -> "audio/mpeg"
             DownloadContainerFamily.Flac -> "audio/flac"
+            DownloadContainerFamily.ProviderOriginal -> when (extension.trim().lowercase()) {
+                "m4a" -> "audio/mp4"
+                "aac" -> "audio/aac"
+                "ogg", "oga", "opus" -> "audio/ogg"
+                "wav" -> "audio/wav"
+                "wma" -> "audio/x-ms-wma"
+                else -> return null
+            }
             DownloadContainerFamily.Unknown -> return null
         }
         return ValidatedDownloadArtifact(

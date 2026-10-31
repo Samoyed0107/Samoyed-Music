@@ -6,6 +6,9 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 
 /** Album membership/source locator, deliberately independent of canonical MixSongID. */
 data class ProviderNativeAlbumDownloadIdentity(
@@ -18,6 +21,52 @@ data class ProviderNativeAlbumDownloadIdentity(
     // Existing fully populated durable keys remain backward compatible. Absent optional IDs
     // have an explicit distinct representation; they must never be inferred or fabricated.
     val stableKey: String get() = "lite-album:${albumId ?: "-"}:$albumAudioId:${audioId ?: "-"}"
+}
+
+/** Durable identity for one private-cloud membership/file; no catalog Song identity is invented. */
+data class ProviderNativeCloudDownloadIdentity(
+    val backend: KugouBackend,
+    val accountIdentity: AccountIdentity,
+    val sessionGeneration: SessionGeneration,
+    val providerKvId: String,
+    val providerHash: String,
+    val fileName: String?,
+    val expectedFileSize: Long?,
+    val audioId: String?,
+    val albumAudioId: String?,
+    val durationMs: Long?,
+    val bitrate: Int?,
+) {
+    val provenance: KugouBackendProvenance = KugouBackendProvenance.Known(backend)
+    val sessionNamespace: KugouSessionNamespace get() = sessionGeneration.namespace
+
+    init {
+        val expectedNamespace = when (backend) {
+            KugouBackend.STANDARD -> KugouSessionNamespace.STANDARD
+            KugouBackend.LITE -> KugouSessionNamespace.LITE
+        }
+        require(sessionGeneration.namespace == expectedNamespace)
+        require(providerKvId.isNotBlank())
+        require(providerHash.trim().lowercase().matches(Regex("[0-9a-f]{32}")))
+        require(expectedFileSize == null || expectedFileSize > 0L)
+        require(durationMs == null || durationMs >= 0L)
+        require(bitrate == null || bitrate >= 0)
+        require(fileName == null || fileName.isNotBlank())
+        require(audioId == null || audioId.isNotBlank())
+        require(albumAudioId == null || albumAudioId.isNotBlank())
+    }
+
+    val normalizedProviderHash: String get() = providerHash.trim().lowercase()
+    val stableSourceKey: String
+        get() = buildString {
+            append("cloud:v1|").append(backend.name)
+            append('|').append(accountIdentity.provider.name)
+            append('|').append(accountIdentity.nativeUserId.length).append(':').append(accountIdentity.nativeUserId)
+            append('|').append(sessionNamespace.storageToken)
+            append('|').append(providerKvId.length).append(':').append(providerKvId)
+        }
+    val generationKey: String
+        get() = "${sessionGeneration.namespace.storageToken}:${sessionGeneration.value}:${sessionGeneration.runtimeIncarnation.value}"
 }
 
 /** Download capability is intentionally independent from PlaybackAccess. */
@@ -52,8 +101,9 @@ class DownloadRequestIdentity(
     val requestedQuality: AudioQuality,
     providerContentKey: String,
     val nativeAlbum: ProviderNativeAlbumDownloadIdentity? = null,
+    val nativeCloud: ProviderNativeCloudDownloadIdentity? = null,
     val backendProvenance: KugouBackendProvenance =
-        nativeAlbum?.provenance ?: KugouBackendProvenance.Known(KugouBackend.STANDARD),
+        nativeAlbum?.provenance ?: nativeCloud?.provenance ?: KugouBackendProvenance.Known(KugouBackend.STANDARD),
     canonicalBaseContentKey: String? = null,
 ) {
     val providerContentKey: String = providerContentKey.trim().lowercase()
@@ -64,7 +114,7 @@ class DownloadRequestIdentity(
             }
 
     init {
-        require((songRef != null) xor (nativeAlbum != null)) {
+        require(listOf(songRef, nativeAlbum, nativeCloud).count { it != null } == 1) {
             "A Download request requires exactly one canonical or provider-native source identity."
         }
         require(songRef == null || songRef.entityKind == RemoteCatalogEntityKind.Song)
@@ -72,6 +122,8 @@ class DownloadRequestIdentity(
             "Provider-native Album downloads require Known(LITE) authority."
         }
         require(nativeAlbum == null || this.providerContentKey.matches(Regex("[0-9a-f]{32}")))
+        require(nativeCloud == null || this.providerContentKey == nativeCloud.normalizedProviderHash)
+        require(nativeCloud == null || backendProvenance == nativeCloud.provenance)
         require(this.canonicalBaseContentKey == null ||
             this.canonicalBaseContentKey.matches(Regex("[0-9a-f]{32}"))) {
             "Canonical base content key must be a 32-hex provider hash when present."
@@ -80,15 +132,16 @@ class DownloadRequestIdentity(
             this.canonicalBaseContentKey != null) {
             "Provider-native high-tier Download requires a canonical Standard/base hash anchor."
         }
-        require(requestedQuality.isProviderRequestable) {
-            "A Download request requires a provider-requestable quality."
+        require(if (nativeCloud != null) requestedQuality == AudioQuality.Unknown else requestedQuality.isProviderRequestable) {
+            "Cloud provider files use Unknown/Provider File quality; catalog requests require a provider tier."
         }
         require(this.providerContentKey.isNotEmpty()) {
             "A Download request requires a stable provider content key."
         }
     }
 
-    val sourceKey: String get() = songRef?.canonicalId() ?: requireNotNull(nativeAlbum).stableKey
+    val sourceKey: String
+        get() = songRef?.canonicalId() ?: nativeAlbum?.stableKey ?: requireNotNull(nativeCloud).stableSourceKey
 
     /**
      * One durable ownership lane. Backend and requested quality are intentionally part of the
@@ -103,7 +156,9 @@ class DownloadRequestIdentity(
         }
 
     val stableId: String
-        get() = when (backendProvenance) {
+        get() = if (nativeCloud != null) {
+            "${backendStableKey()}|$sourceKey|${requestedQuality.name}|$providerContentKey|${nativeCloud.generationKey}"
+        } else when (backendProvenance) {
             KugouBackendProvenance.UnknownLegacy ->
                 "$sourceKey|${requestedQuality.name}|$providerContentKey"
             is KugouBackendProvenance.Known ->
@@ -115,13 +170,14 @@ class DownloadRequestIdentity(
             other is DownloadRequestIdentity &&
             songRef == other.songRef &&
             nativeAlbum == other.nativeAlbum &&
+            nativeCloud == other.nativeCloud &&
             backendProvenance == other.backendProvenance &&
             requestedQuality == other.requestedQuality &&
             providerContentKey == other.providerContentKey &&
             canonicalBaseContentKey == other.canonicalBaseContentKey
 
     override fun hashCode(): Int {
-        var result = songRef?.hashCode() ?: requireNotNull(nativeAlbum).hashCode()
+        var result = songRef?.hashCode() ?: nativeAlbum?.hashCode() ?: requireNotNull(nativeCloud).hashCode()
         result = 31 * result + backendProvenance.hashCode()
         result = 31 * result + requestedQuality.hashCode()
         result = 31 * result + providerContentKey.hashCode()
@@ -130,7 +186,7 @@ class DownloadRequestIdentity(
     }
 
     override fun toString(): String =
-        "DownloadRequestIdentity(songRef=$songRef, nativeAlbum=$nativeAlbum, backendProvenance=$backendProvenance, requestedQuality=$requestedQuality, providerContentKey=$providerContentKey, canonicalBaseContentKey=$canonicalBaseContentKey)"
+        "DownloadRequestIdentity(songRef=$songRef, nativeAlbum=$nativeAlbum, nativeCloud=$nativeCloud, backendProvenance=$backendProvenance, requestedQuality=$requestedQuality, providerContentKey=$providerContentKey, canonicalBaseContentKey=$canonicalBaseContentKey)"
 
     private fun backendStableKey(): String = when (val provenance = backendProvenance) {
         KugouBackendProvenance.UnknownLegacy -> "LEGACY"
@@ -146,6 +202,7 @@ class DownloadRequestIdentity(
 internal fun DownloadRequestIdentity.matchesManagedProjection(other: DownloadRequestIdentity): Boolean =
     songRef == other.songRef &&
         nativeAlbum == other.nativeAlbum &&
+        nativeCloud == other.nativeCloud &&
         backendProvenance == other.backendProvenance &&
         requestedQuality == other.requestedQuality &&
         providerContentKey == other.providerContentKey &&
@@ -160,6 +217,8 @@ internal fun DownloadRequestIdentity.matchesManagedProjection(other: DownloadReq
  */
 internal fun DownloadRequestIdentity.matchesManagedSourceProjection(other: DownloadRequestIdentity): Boolean =
     sourceKey == other.sourceKey &&
+        nativeCloud?.accountIdentity == other.nativeCloud?.accountIdentity &&
+        nativeCloud?.sessionNamespace == other.nativeCloud?.sessionNamespace &&
         backendProvenance == other.backendProvenance &&
         (canonicalBaseContentKey == null ||
             other.canonicalBaseContentKey == null ||
@@ -182,6 +241,8 @@ internal fun DownloadRequestIdentity.matchesProviderNativeTarget(target: LiteAlb
 enum class DownloadContainerFamily {
     Mp3,
     Flac,
+    /** Provider-native/original audio container; extension remains part of the exact descriptor. */
+    ProviderOriginal,
     Unknown,
 }
 

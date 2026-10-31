@@ -5,6 +5,12 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.RuntimeSessionIncarnation
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.download.CompletedDownload
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadPartialDescriptor
@@ -13,6 +19,7 @@ import com.wenking.samoyedmusic.feature.download.ManagedDownloadAttempt
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadAttemptPhase
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadAvailability
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadPresentationMetadata
+import com.wenking.samoyedmusic.feature.download.ProviderNativeCloudDownloadIdentity
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.io.IOException
 import org.junit.Assert.assertEquals
@@ -60,10 +67,90 @@ class ManagedDownloadPersistenceTest {
         assertThrows(IllegalStateException::class.java) { repository.putAttempt(attempt("duplicate-native", changedHash)) }
     }
 
+    @Test fun cloudNativeAttemptRoundTripsAccountNamespaceGenerationAndProviderFileIdentity() {
+        val file = MemoryStateFile()
+        val repository = AtomicFileManagedDownloadRepository(file)
+        val native = ProviderNativeCloudDownloadIdentity(
+            backend = KugouBackend.LITE,
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "cloud-user"),
+            sessionGeneration = SessionGeneration(
+                value = 17,
+                namespace = KugouSessionNamespace.LITE,
+                runtimeIncarnation = RuntimeSessionIncarnation(23),
+            ),
+            providerKvId = "kv-99",
+            providerHash = HASH,
+            fileName = "provider original.m4a",
+            expectedFileSize = 4096,
+            audioId = "701",
+            albumAudioId = null,
+            durationMs = 180_000,
+            bitrate = 256_000,
+        )
+        val request = DownloadRequestIdentity(
+            songRef = null,
+            requestedQuality = AudioQuality.Unknown,
+            providerContentKey = HASH,
+            nativeCloud = native,
+            backendProvenance = native.provenance,
+        )
+        val cloudAttempt = ManagedDownloadAttempt(
+            managedDownloadId = request.stableId,
+            requestIdentity = request,
+            presentation = presentation(),
+            partialPath = "C:/app/files/downloads/cloud.part",
+            phase = ManagedDownloadAttemptPhase.Paused,
+            resolvedQuality = AudioQuality.Unknown,
+            providerRenditionHash = HASH,
+            containerFamily = DownloadContainerFamily.ProviderOriginal,
+            extension = "m4a",
+            expectedFileSize = 4096,
+            partialDescriptor = DownloadPartialDescriptor(
+                requestIdentity = request,
+                providerRenditionHash = HASH,
+                requestedQuality = AudioQuality.Unknown,
+                resolvedQuality = AudioQuality.Unknown,
+                containerFamily = DownloadContainerFamily.ProviderOriginal,
+                extension = "m4a",
+                expectedFileSize = 4096,
+                bytesStored = 1024,
+            ),
+            mediaStoreAssetKey = null,
+            updatedAtEpochMillis = 123,
+            failureDetail = null,
+        )
+
+        repository.putAttempt(cloudAttempt)
+        val reopened = AtomicFileManagedDownloadRepository(file).getAttempt(request.stableId)!!
+
+        assertEquals(cloudAttempt, reopened)
+        assertEquals(native, reopened.requestIdentity.nativeCloud)
+        assertNull(reopened.requestIdentity.songRef)
+        assertTrue(file.committed!!.contains("\"schemaVersion\":4"))
+        assertTrue(file.committed!!.contains("\"identityKind\":\"ProviderNativeCloud\""))
+        assertFalse(file.committed!!.contains("sourceCandidates"))
+    }
+
+    @Test fun staleCloudAttemptDoesNotBlockNewGenerationButCompletedContentStillDeduplicates() {
+        val file = MemoryStateFile()
+        val repository = AtomicFileManagedDownloadRepository(file)
+        val stale = cloudRequest(generation = 17, runtimeIncarnation = 23)
+        val current = cloudRequest(generation = 18, runtimeIncarnation = 24)
+        assertEquals(stale.ownershipKey, current.ownershipKey)
+        assertFalse(stale.stableId == current.stableId)
+
+        repository.putAttempt(cloudAttempt(stale))
+        assertFalse(repository.hasBlockingIdentity(current))
+
+        repository.removeAttempt(stale.stableId)
+        repository.putCompleted(cloudCompleted(stale))
+        assertTrue(repository.hasBlockingIdentity(current))
+    }
+
     @Test fun v1CanonicalStateMigratesWithoutInventingNativeIdentityAndKeepsStableId() {
         val file = MemoryStateFile()
         AtomicFileManagedDownloadRepository(file).putAttempt(attempt())
-        file.committed = file.committed!!.replace("\"schemaVersion\":3", "\"schemaVersion\":1")
+        file.committed = file.committed!!.replace("\"schemaVersion\":4", "\"schemaVersion\":1")
             .replace("\"identityKind\":\"CanonicalSong\",", "")
             .replace("\"backend\":\"STANDARD\",", "")
         val legacy = AtomicFileManagedDownloadRepository(file).getAttempt(MANAGED_ID)!!
@@ -73,7 +160,7 @@ class ManagedDownloadPersistenceTest {
         assertEquals(request().providerContentKey, legacy.requestIdentity.providerContentKey)
         assertNull(legacy.requestIdentity.nativeAlbum)
         AtomicFileManagedDownloadRepository(file).putAttempt(legacy)
-        assertTrue(file.committed!!.contains("\"schemaVersion\":3"))
+        assertTrue(file.committed!!.contains("\"schemaVersion\":4"))
     }
 
     @Test fun malformedOrWrongBackendNativePersistenceFailsClosed() {
@@ -103,7 +190,7 @@ class ManagedDownloadPersistenceTest {
 
         val payload = requireNotNull(file.committed)
         val reopened = AtomicFileManagedDownloadRepository(file).loadState()
-        assertTrue(payload.contains("\"schemaVersion\":3"))
+        assertTrue(payload.contains("\"schemaVersion\":4"))
         assertFalse(payload.contains("cdn.example"))
         assertFalse(payload.contains("sourceCandidates"))
         assertTrue(reopened.activeAttemptsById.isEmpty())
@@ -305,6 +392,70 @@ class ManagedDownloadPersistenceTest {
         completedAtEpochMillis = 456L,
         presentation = presentation(),
         availability = availability,
+    )
+
+    private fun cloudRequest(
+        generation: Long,
+        runtimeIncarnation: Long,
+    ): DownloadRequestIdentity {
+        val native = ProviderNativeCloudDownloadIdentity(
+            backend = KugouBackend.LITE,
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "cloud-user"),
+            sessionGeneration = SessionGeneration(
+                value = generation,
+                namespace = KugouSessionNamespace.LITE,
+                runtimeIncarnation = RuntimeSessionIncarnation(runtimeIncarnation),
+            ),
+            providerKvId = "kv-99",
+            providerHash = HASH,
+            fileName = "provider original.m4a",
+            expectedFileSize = 4096,
+            audioId = "701",
+            albumAudioId = null,
+            durationMs = 180_000,
+            bitrate = 256_000,
+        )
+        return DownloadRequestIdentity(
+            songRef = null,
+            requestedQuality = AudioQuality.Unknown,
+            providerContentKey = HASH,
+            nativeCloud = native,
+            backendProvenance = native.provenance,
+        )
+    }
+
+    private fun cloudAttempt(request: DownloadRequestIdentity) = ManagedDownloadAttempt(
+        managedDownloadId = request.stableId,
+        requestIdentity = request,
+        presentation = presentation(),
+        partialPath = "C:/app/files/downloads/cloud-stale.part",
+        phase = ManagedDownloadAttemptPhase.Paused,
+        resolvedQuality = AudioQuality.Unknown,
+        providerRenditionHash = HASH,
+        containerFamily = DownloadContainerFamily.ProviderOriginal,
+        extension = "m4a",
+        expectedFileSize = 4096,
+        partialDescriptor = null,
+        mediaStoreAssetKey = null,
+        updatedAtEpochMillis = 123,
+        failureDetail = null,
+    )
+
+    private fun cloudCompleted(request: DownloadRequestIdentity) = CompletedDownload(
+        managedDownloadId = request.stableId,
+        requestIdentity = request,
+        songRef = null,
+        requestedQuality = AudioQuality.Unknown,
+        resolvedQuality = AudioQuality.Unknown,
+        providerRenditionHash = HASH,
+        containerFamily = DownloadContainerFamily.ProviderOriginal,
+        extension = "m4a",
+        mimeType = "audio/mp4",
+        mediaStoreAssetKey = MediaStoreAssetKey("external_primary", 99L),
+        byteSize = 4096,
+        completedAtEpochMillis = 456,
+        presentation = presentation(),
+        availability = ManagedDownloadAvailability.Available,
     )
 
     private fun presentation() = ManagedDownloadPresentationMetadata(

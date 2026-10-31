@@ -726,7 +726,7 @@ private fun LazyListScope.localTrackRows(
 }
 
 @Composable
-private fun ManagedDownloadActiveRow(
+internal fun ManagedDownloadActiveRow(
     download: ActiveManagedDownload,
     onAction: (ManagedDownloadActiveAction) -> Unit,
 ) {

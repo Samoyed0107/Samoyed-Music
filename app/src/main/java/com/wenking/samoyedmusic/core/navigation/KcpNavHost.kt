@@ -1383,6 +1383,8 @@ fun KcpNavHost(
                     sessionState = cloudReadAccountSessionState,
                     state = privateCloudReadState,
                     writeState = privateCloudWriteState,
+                    downloadBackend = selectedAccountBackend,
+                    downloadLibrary = downloadLibrary,
                     playerState = playerState,
                     onLogin = {
                         onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
@@ -1423,6 +1425,8 @@ fun KcpNavHost(
                     sessionState = cloudReadAccountSessionState,
                     state = privateCloudReadState,
                     writeState = privateCloudWriteState,
+                    downloadBackend = selectedAccountBackend,
+                    downloadLibrary = downloadLibrary,
                     localTracks = localTracks,
                     playerState = playerState,
                     onLogin = {

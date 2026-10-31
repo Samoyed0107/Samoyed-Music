@@ -382,8 +382,8 @@ internal class ProductionDownloadRootController(
         if (expected.phase != ManagedDownloadAttemptPhase.FailedPublish || !isAuthorized()) return
         scope.launch {
             val freshAuthorization = if (
-                expected.requestIdentity.backendProvenance ==
-                KugouBackendProvenance.Known(KugouBackend.LITE)
+                expected.requestIdentity.nativeCloud != null ||
+                expected.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.LITE)
             ) {
                 (reauthorizeFailedPublication(expected) as? DownloadSourceResult.Success)?.descriptor
                     ?: return@launch
@@ -407,7 +407,9 @@ internal class ProductionDownloadRootController(
         song: Song,
         request: DownloadRequestIdentity,
     ): ManagedDownloadAdmissionOutcome {
-        if (request.nativeAlbum != null) return ManagedDownloadAdmissionOutcome.NotRequestable
+        if (request.nativeAlbum != null || request.nativeCloud != null) {
+            return ManagedDownloadAdmissionOutcome.NotRequestable
+        }
         val expectedRef = RemoteCatalogRef.parseCanonicalId(song.id)
             ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
             ?: return ManagedDownloadAdmissionOutcome.NotRequestable
@@ -421,7 +423,9 @@ internal class ProductionDownloadRootController(
         request: DownloadRequestIdentity,
         presentation: ManagedDownloadPresentationMetadata,
     ): ManagedDownloadAdmissionOutcome {
-        if (request.nativeAlbum == null) return ManagedDownloadAdmissionOutcome.NotRequestable
+        if (request.nativeAlbum == null && request.nativeCloud == null) {
+            return ManagedDownloadAdmissionOutcome.NotRequestable
+        }
         if (!state.initialized) return ManagedDownloadAdmissionOutcome.NotReady
         markStarting(request)
         return admitPreparedAndAwait(presentation, request)
@@ -444,6 +448,7 @@ internal class ProductionDownloadRootController(
         val outcome = try {
             val inherited = currentCoroutineContext()[StandardTransferAuthorization]
             val expectation = if (currentStandardAuthority != null &&
+                request.nativeCloud == null &&
                 request.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD)) {
                 inherited ?: StandardTransferAuthorization(currentStandardAuthority.invoke())
             } else null
@@ -556,8 +561,9 @@ internal class ProductionDownloadRootController(
                 } else {
                     repository.getAttempt(managedDownloadId)
                 } ?: return@launch
-                val standardOperation = currentStandardAuthority != null && prepared.requestIdentity.backendProvenance ==
-                    KugouBackendProvenance.Known(KugouBackend.STANDARD)
+                val standardOperation = currentStandardAuthority != null &&
+                    prepared.requestIdentity.nativeCloud == null &&
+                    prepared.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD)
                 val partialFile = File(prepared.partialPath)
                 transientStates[managedDownloadId] = if (explicit) {
                     ProductionDownloadState.Resuming(prepared.progressFraction())
