@@ -40,12 +40,59 @@ class PreparedStandardTransferSourceTest {
         assertTrue(repository.resolve(request) is DownloadSourceResult.Success)
     }
 
-    @Test fun unavailableCandidateStillCannotEnterTaskAdmission() = runBlocking {
+    @Test fun unresolvedCanBeAuthorizedAtTaskAdmissionOnlyAfterExactProviderSourceSucceeds() = runBlocking {
+        var sourceCalls = 0
         val repository = wrapper(
-            resolve = { error("Restricted capability must fail before source resolution") },
+            resolve = {
+                sourceCalls++
+                DownloadSourceResult.Success(source)
+            },
+            access = DownloadAccess.Unresolved,
+        )
+
+        assertTrue(repository.authorizeExisting(request, authority))
+        assertEquals(1, sourceCalls)
+        assertTrue(repository.resolve(request) is DownloadSourceResult.Success)
+        assertEquals(2, sourceCalls)
+    }
+
+    @Test fun unavailableCandidateStillCannotEnterTaskAdmission() = runBlocking {
+        var sourceCalls = 0
+        val repository = wrapper(
+            resolve = {
+                sourceCalls++
+                error("Restricted capability must fail before source resolution")
+            },
             access = DownloadAccess.Unavailable("denied"),
         )
         assertFalse(repository.authorizeExisting(request, authority))
+        assertEquals(0, sourceCalls)
+    }
+
+    @Test fun unresolvedExplicitResumeRevalidatesExactProviderSourceAndRestoresPermit() = runBlocking {
+        var sourceCalls = 0
+        val repository = wrapper(
+            resolve = {
+                sourceCalls++
+                DownloadSourceResult.Success(source)
+            },
+            access = DownloadAccess.Unresolved,
+        )
+        val partial = temporary.newFile("unresolved-resume.part")
+        val attempt = ManagedDownloadAttempt(
+            managedDownloadId = request.stableId,
+            requestIdentity = request,
+            presentation = ManagedDownloadPresentationMetadata("Fixture", "Artist", null, null, null),
+            partialPath = partial.absolutePath,
+            phase = ManagedDownloadAttemptPhase.Paused,
+            updatedAtEpochMillis = 1L,
+            accountNamespace = authority.accountNamespace,
+        )
+
+        assertNull(repository.reauthorizeResume(attempt, partial))
+        assertEquals(1, sourceCalls)
+        assertTrue(repository.resolve(request) is DownloadSourceResult.Success)
+        assertEquals(2, sourceCalls)
     }
 
     @Test fun processRecreationDoesNotRestoreAccountTransferPermission() = runBlocking {

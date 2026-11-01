@@ -140,7 +140,8 @@ internal class PreparedStandardTransferSource(
                 capability.quality != request.requestedQuality) DownloadSourceResult.Failure(DownloadSourceFailure.InvalidResponse)
             else if (capability.access != DownloadAccess.Free && capability.access != DownloadAccess.VipRequired &&
                     capability.access != DownloadAccess.AuthRequired &&
-                    capability.access != DownloadAccess.ExactSourceCandidate) DownloadSourceResult.Failure(
+                    capability.access != DownloadAccess.ExactSourceCandidate &&
+                    capability.access != DownloadAccess.Unresolved) DownloadSourceResult.Failure(
                 DownloadSourceFailure.AccessRestricted(capability.access))
             else when (val result = sources.resolve(request)) {
                 is DownloadSourceResult.Failure -> result
