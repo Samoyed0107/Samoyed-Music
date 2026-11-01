@@ -94,6 +94,7 @@ import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.metadata.cloudMetadataPresentation
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadTrack
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.localmusic.ManagedDownloadActiveRow
@@ -972,7 +973,8 @@ private fun CloudProviderRow(
     selection: LibrarySongRowSelection? = null,
 ) {
     val song = item.canonicalSong
-    val displayName = cloudProviderDisplayName(item)
+    val metadataPresentation = cloudMetadataPresentation(item)
+    val displayName = metadataPresentation.title
     var actionsOpen by remember(item.membershipId) { mutableStateOf(false) }
     var songActionAnchor by remember(item.membershipId) { mutableStateOf<SongOverflowAnchor?>(null) }
 
@@ -1011,14 +1013,15 @@ private fun CloudProviderRow(
         artwork = {
             CloudArtwork(
                 title = displayName,
-                artworkUrl = song?.artworkUrl,
-                stableIdentity = song?.id ?: cloudMembershipPresentationKey(item.membershipId),
+                artworkUrl = metadataPresentation.artworkUrl,
+                stableIdentity = metadataPresentation.canonicalIdentityKey
+                    ?: cloudMembershipPresentationKey(item.membershipId),
             )
         },
         metadata = {
-            LibraryMetadataCell(cloudProviderDisplayArtist(item), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-            LibraryMetadataCell(cloudProviderDisplayAlbum(item), Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
-            LibraryMetadataCell(cloudProviderDurationLabel(item), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
+            LibraryMetadataCell(metadataPresentation.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+            LibraryMetadataCell(metadataPresentation.album.orEmpty(), Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+            LibraryMetadataCell(metadataPresentation.durationLabel, Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
         },
         playbackEnabled = queueIndex >= 0,
     )
@@ -1117,7 +1120,7 @@ private fun CloudDeleteStatus(writeState: CloudWriteState, onRefresh: () -> Unit
 }
 
 internal fun cloudProviderDurationLabel(item: CloudProviderItem): String =
-    cloudProviderDisplayDurationMs(item)?.let(::formatLibraryDuration).orEmpty()
+    cloudMetadataPresentation(item).durationLabel
 
 @Composable
 private fun CloudSongTableHeader() {

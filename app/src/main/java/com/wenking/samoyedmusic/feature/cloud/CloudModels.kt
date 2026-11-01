@@ -17,6 +17,8 @@ import com.wenking.samoyedmusic.feature.localmusic.LocalExternalTrack
 import com.wenking.samoyedmusic.feature.localmusic.sourceAwareAssetId
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
+import com.wenking.samoyedmusic.feature.metadata.cloudCanonicalSongOrNull
+import com.wenking.samoyedmusic.feature.metadata.cloudMetadataPresentation
 
 const val cloudDemoDisclosure = "演示模式"
 const val cloudCapacityDisclosure = "演示数据"
@@ -93,38 +95,31 @@ fun cloudMembershipCount(state: CloudReadState): Int? {
 }
 
 fun cloudProviderDisplayName(item: CloudProviderItem): String =
-    item.canonicalSong?.title?.takeIf(String::isNotBlank)
-        ?: item.providerTitle?.takeIf(String::isNotBlank)
-        ?: item.fileName?.takeIf(String::isNotBlank)
-        ?: ""
+    cloudMetadataPresentation(item).title
 
 fun cloudProviderDisplayArtist(item: CloudProviderItem): String =
-    item.canonicalSong?.artist?.takeIf(String::isNotBlank)
-        ?: item.providerArtist?.takeIf(String::isNotBlank)
-        ?: ""
+    cloudMetadataPresentation(item).artist
 
 fun cloudProviderDisplayAlbum(item: CloudProviderItem): String =
-    item.canonicalSong?.album?.takeIf(String::isNotBlank)
-        ?: item.providerAlbum?.takeIf(String::isNotBlank)
-        ?: ""
+    cloudMetadataPresentation(item).album.orEmpty()
 
 fun cloudProviderDisplayDurationMs(item: CloudProviderItem): Long? =
-    item.canonicalSong?.durationMs?.takeIf { it > 0L }
-        ?: item.providerDurationMs?.takeIf { it > 0L }
+    item.providerDurationMs?.takeIf { it > 0L }
+        ?: cloudCanonicalSongOrNull(item)?.durationMs?.takeIf { it > 0L }
 
 fun cloudReadSearchResults(query: String, state: CloudReadState): List<CloudProviderItem> {
     val normalized = query.trim()
     if (normalized.isEmpty()) return emptyList()
     return cloudReadItems(state).filter { item ->
-        val song = item.canonicalSong
+        val presentation = cloudMetadataPresentation(item)
         listOfNotNull(
             item.fileName,
             item.providerTitle,
             item.providerArtist,
             item.providerAlbum,
-            song?.title,
-            song?.artist,
-            song?.album,
+            presentation.title,
+            presentation.artist,
+            presentation.album,
         )
             .any { metadata -> metadata.contains(normalized, ignoreCase = true) }
     }

@@ -44,6 +44,7 @@ class CloudSearchAndActionTest {
         val canonical = song("uploaded", "Shared title").copy(
             artist = "CANONICAL_ARTIST_SEARCH_SENTINEL",
             album = "CANONICAL_ALBUM_SEARCH_SENTINEL",
+            providerAlbumAudioId = "98765432123456789",
         )
         val identityless = CloudProviderItem(
             membershipId = CloudMembershipId(identity, "kv-file"),
@@ -105,8 +106,8 @@ class CloudSearchAndActionTest {
     }
 
     @Test
-    fun unknownDurationRendersBlankRatherThanZero() {
-        assertEquals("", cloudProviderDurationLabel(identitylessPresentationItem().copy(providerDurationMs = null)))
+    fun unknownDurationRendersTruthfulUnknownRatherThanBlankOrZero() {
+        assertEquals("--:--", cloudProviderDurationLabel(identitylessPresentationItem().copy(providerDurationMs = null)))
     }
 
     @Test

@@ -144,6 +144,7 @@ internal class KugouPurchasedResponseParser {
         (highQualityHash as? StrictAuthorityField.Value)?.value?.let { hashes[AudioQuality.HighQuality] = it }
         (superQualityHash as? StrictAuthorityField.Value)?.value?.let { hashes[AudioQuality.SuperQuality] = it }
         (hiResHash as? StrictAuthorityField.Value)?.value?.let { hashes[AudioQuality.HiRes] = it }
+        val reportedQualities = hashes.keys.toSet()
 
         val baseHash = (audioBaseHash as? StrictAuthorityField.Value)?.value
             ?: hashes[AudioQuality.Standard]
@@ -181,6 +182,7 @@ internal class KugouPurchasedResponseParser {
             artist = item.firstString("author_name", "singername", "artist_name") ?: audio.firstString("author_name"),
             albumName = audio.firstString("album_name") ?: item.firstString("album_name"),
             artworkUri = item.firstString("album_cover", "cover", "sizable_cover", "img", "imgurl")?.normalizeCover(),
+            reportedQualities = reportedQualities,
         )
     }
 

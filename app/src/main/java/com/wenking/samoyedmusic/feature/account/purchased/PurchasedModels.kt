@@ -127,9 +127,13 @@ data class PurchasedSongRecord(
     val artist: String?,
     val albumName: String?,
     val artworkUri: String?,
+    /** Explicit Provider quality tiers only; identity fallbacks are not presentation evidence. */
+    val reportedQualities: Set<AudioQuality> = emptySet(),
 ) {
     init {
         require(providerGoodsId.isNotBlank())
+        require(AudioQuality.Unknown !in reportedQualities)
+        require(reportedQualities.all(evidence.trackIdentity.renditionHashes::containsKey))
     }
 }
 

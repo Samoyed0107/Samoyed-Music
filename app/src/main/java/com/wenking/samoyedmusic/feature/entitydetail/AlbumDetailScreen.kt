@@ -17,6 +17,8 @@ import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.feature.library.components.*
+import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
+import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -103,9 +105,13 @@ fun AlbumDetailScreen(
         rows = {
                 itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
                     val current = playerState.currentSong?.id == song.id
+                    val presentation = songMetadataPresentation(
+                        song,
+                        MetadataQualityEvidence.CatalogWithoutDefaultStandard,
+                    )
                     LibrarySongRow(
                         rowNumber = index + 1,
-                        title = song.title,
+                        title = presentation.title,
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
                         onRowPlayback = { dispatchCollectionSongRowPlayback(detail.songs, index, playerState, onPlayQueue, onPlayPause) },
@@ -118,7 +124,17 @@ fun AlbumDetailScreen(
                                 ),
                             )
                         },
-                        artwork = { EntityArtwork(song.id, song.title, LibraryDensity.songArtworkSize) },
+                        artwork = {
+                            EntityArtwork(
+                                song.id,
+                                presentation.title,
+                                LibraryDensity.songArtworkSize,
+                                artworkUrl = presentation.artworkUrl,
+                            )
+                        },
+                        titleTrailing = {
+                            presentation.vipLabel?.let { LibraryVipBadge(it) }
+                        },
                         onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
                         selection = if (selectionState.isActive) {
                             LibrarySongRowSelection(
@@ -129,13 +145,13 @@ fun AlbumDetailScreen(
                             null
                         },
                         metadata = {
-                            LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                            LibraryMetadataCell(presentation.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
                             LibraryQualityCell(
-                                song.quality,
+                                presentation.highestKnownQuality,
                                 Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
                                 showStandard = false,
                             )
-                            LibraryMetadataCell(formatLibraryDuration(song.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
+                            LibraryMetadataCell(presentation.durationLabel, Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                         },
                     )
                 }

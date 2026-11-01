@@ -47,6 +47,7 @@ import com.wenking.samoyedmusic.feature.download.ManagedDownloadActiveAction
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadActivePhase
 import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
 import com.wenking.samoyedmusic.feature.localmusic.asPlaybackQueueEntry
+import com.wenking.samoyedmusic.feature.metadata.metadataDurationLabel
 import com.wenking.samoyedmusic.feature.songaction.*
 import kotlinx.coroutines.launch
 
@@ -393,6 +394,7 @@ private fun LiteAlbumReadOnlyPresentation(
                                     identity = "lite-audio-${member.nativeAudioId}",
                                     label = member.title,
                                     size = LibraryDensity.songArtworkSize,
+                                    artworkUrl = artworkUrl,
                                 )
                             },
                             metadata = {
@@ -409,7 +411,7 @@ private fun LiteAlbumReadOnlyPresentation(
                                     ),
                                 )
                                 LibraryMetadataCell(
-                                    formatLibraryDuration(member.durationMs),
+                                    metadataDurationLabel(member.durationMs),
                                     Modifier.weight(com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics.durationWeight),
                                 )
                             },

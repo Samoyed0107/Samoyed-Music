@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.entitydetail.remote
 
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -78,6 +79,7 @@ class KugouAlbumResponseParserTest {
         assertEquals("见幸福", song.album)
         assertEquals("https://imge.kugou.com/stdmusic/400/a.jpg", song.artworkUrl)
         assertEquals(313000L, song.durationMs)
+        assertEquals(AudioQuality.Unknown, song.quality)
     }
 
     @Test

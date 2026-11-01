@@ -311,6 +311,27 @@ class PurchasedDomainAndProviderReadTest {
     }
 
     @Test
+    fun baseHashFallbackForIdentityDoesNotInventReportedStandardQuality() {
+        val parser = KugouPurchasedResponseParser()
+        val auth = authority(KugouBackend.STANDARD, "101", 1)
+        val baseOnly = parser.parseSongsPage(
+            AuthenticatedResponse(200, mutatedSongPage { _, audio ->
+                audio.remove("hash_128")
+                audio.remove("hash_320")
+                audio.remove("hash_flac")
+                audio.remove("hash_high")
+            }),
+            auth,
+            1,
+            50,
+        ) as PurchasedReadResult.Success
+        val record = baseOnly.value.items.single()
+
+        assertEquals(setOf(AudioQuality.Standard), record.evidence.trackIdentity.renditionHashes.keys)
+        assertTrue(record.reportedQualities.isEmpty())
+    }
+
+    @Test
     fun invalidIdentityInAnySongRowPreventsPartialSnapshotPublication() = runBlocking {
         val badPage = JsonParser.parseString(songPage(2, STD, 22, 44)).asJsonObject
         val goods = badPage["data"].asJsonObject["goods"].asJsonArray

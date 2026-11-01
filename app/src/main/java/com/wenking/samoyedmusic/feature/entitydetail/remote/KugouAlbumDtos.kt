@@ -173,7 +173,7 @@ internal class KugouAlbumSongsResponseParser(
                     album = dto.albumInfo?.albumName?.trim()?.takeIf(String::isNotEmpty),
                     artworkUrl = normalizeKugouArtistArtwork(dto.albumInfo?.sizableCover),
                     durationMs = durationMs,
-                    quality = AudioQuality.Standard,
+                    quality = AudioQuality.Unknown,
                     playbackAccess = PlaybackAccess.Unresolved,
                     artistRef = artistRefs.singleOrNull(),
                     providerAlbumAudioId = nativeSongId,
