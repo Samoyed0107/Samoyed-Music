@@ -29,7 +29,9 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadLocalAsset
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadOutcome
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadProgress
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadReconciliationBaseline
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadRepository
+import com.wenking.samoyedmusic.feature.cloud.provider.cloudUploadAuthorityBinding
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -42,7 +44,7 @@ internal class KugouCloudUploadRepository(
     override suspend fun upload(
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
-        onMutationBoundary: (CloudUploadFingerprint) -> Boolean,
+        onMutationBoundary: (CloudUploadFingerprint, CloudUploadReconciliationBaseline) -> Boolean,
         onProgress: (CloudUploadProgress) -> Unit,
     ): CloudUploadOutcome {
         if (context.sessionGeneration.namespace != context.sessionNamespace) {
@@ -62,6 +64,7 @@ internal class KugouCloudUploadRepository(
         exactMembership(pre.orderedItems, fingerprint, context)?.let {
             return CloudUploadOutcome.AlreadyPresent(it, fingerprint)
         }
+        val reconciliationBaseline = reconciliationBaseline(pre.orderedItems, asset, fingerprint, context)
         val listVersion = pre.providerListVersion
             ?: return CloudUploadOutcome.Failed("Provider 未返回可验证的云盘 list_ver，未开始上传。", fingerprint)
 
@@ -177,7 +180,7 @@ internal class KugouCloudUploadRepository(
             }
         }
 
-        if (!onMutationBoundary(fingerprint)) {
+        if (!onMutationBoundary(fingerprint, reconciliationBaseline)) {
             return CloudUploadOutcome.Failed(
                 "无法持久化云盘提交检查点，未执行成员写入。",
                 fingerprint,
@@ -204,9 +207,9 @@ internal class KugouCloudUploadRepository(
         }
         onProgress(CloudUploadProgress(CloudUploadPhase.Reconciling, fingerprint.sizeBytes, fingerprint.sizeBytes))
         val reconciled = if (cancelledAfterMembershipMutation) {
-            withContext(NonCancellable) { reconcile(context, asset, fingerprint) }
+            withContext(NonCancellable) { reconcile(context, asset, fingerprint, reconciliationBaseline) }
         } else {
-            reconcile(context, asset, fingerprint)
+            reconcile(context, asset, fingerprint, reconciliationBaseline)
         }
         if (reconciled is CloudUploadOutcome.Succeeded) return reconciled
         if (addAck?.boolean("provider_commit_accepted") == true) return reconciled
@@ -232,6 +235,7 @@ internal class KugouCloudUploadRepository(
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
         fingerprint: CloudUploadFingerprint,
+        baseline: CloudUploadReconciliationBaseline?,
     ): CloudUploadOutcome = when (val read = readRepository.load(context)) {
         is CloudReadResult.Failure -> CloudUploadOutcome.Ambiguous("云盘回读失败，上传结果待确认。", fingerprint)
         is CloudReadResult.Success -> {
@@ -243,7 +247,7 @@ internal class KugouCloudUploadRepository(
                 CloudUploadOutcome.Ambiguous("云盘回读不属于当前上传会话，结果待确认。", fingerprint)
             } else {
                 emitReconcileSnapshotDiagnostics(snapshot, asset, fingerprint, context)
-                reconciledMembership(snapshot.orderedItems, asset, fingerprint, context)
+                reconciledMembership(snapshot.orderedItems, asset, fingerprint, context, baseline)
                     ?.let { CloudUploadOutcome.Succeeded(it, fingerprint) }
                     ?: CloudUploadOutcome.Ambiguous("Provider 尚未在云盘回读中确认该文件。", fingerprint)
             }
@@ -327,19 +331,55 @@ internal class KugouCloudUploadRepository(
         asset: CloudUploadLocalAsset,
         fingerprint: CloudUploadFingerprint,
         context: AuthenticatedRequestContext,
+        baseline: CloudUploadReconciliationBaseline?,
     ): CloudProviderItem? {
         exactMembership(items, fingerprint, context)?.let { return it }
+        if (
+            baseline == null ||
+            !baseline.matches(context, asset, fingerprint) ||
+            !baseline.filenameSizeEvidenceComplete
+        ) return null
+        val preExistingIds = baseline.preExistingFilenameSizeMembershipIds.toHashSet()
+        return filenameSizeCandidates(items, asset, fingerprint, context)
+            .filterNot { it.membershipId.providerKvId in preExistingIds }
+            .singleOrNull()
+    }
+
+    private fun reconciliationBaseline(
+        items: List<CloudProviderItem>,
+        asset: CloudUploadLocalAsset,
+        fingerprint: CloudUploadFingerprint,
+        context: AuthenticatedRequestContext,
+    ): CloudUploadReconciliationBaseline {
+        val ids = filenameSizeCandidates(items, asset, fingerprint, context)
+            .map { it.membershipId.providerKvId }
+            .distinct()
+        return CloudUploadReconciliationBaseline(
+            authority = context.cloudUploadAuthorityBinding(),
+            stableAssetId = asset.stableAssetId,
+            fingerprintMd5 = fingerprint.md5,
+            fingerprintSizeBytes = fingerprint.sizeBytes,
+            preExistingFilenameSizeMembershipIds = ids.take(MAX_PREEXISTING_FILENAME_SIZE_MEMBERSHIPS),
+            filenameSizeEvidenceComplete = ids.size <= MAX_PREEXISTING_FILENAME_SIZE_MEMBERSHIPS,
+        )
+    }
+
+    private fun filenameSizeCandidates(
+        items: List<CloudProviderItem>,
+        asset: CloudUploadLocalAsset,
+        fingerprint: CloudUploadFingerprint,
+        context: AuthenticatedRequestContext,
+    ): List<CloudProviderItem> {
         val acceptedNames = setOf(
             providerCloudFileName(asset),
             "${asset.displayName}.${asset.extension}",
         )
-        val candidates = items.filter { item ->
+        return items.filter { item ->
             item.membershipId.accountIdentity == context.accountIdentity &&
                 item.membershipId.sessionNamespace == context.sessionNamespace &&
                 item.sizeBytes == fingerprint.sizeBytes &&
                 item.fileName?.let { fileName -> acceptedNames.any { it.equals(fileName, ignoreCase = true) } } == true
         }
-        return candidates.singleOrNull()
     }
 
     private fun exactMembership(
@@ -400,3 +440,5 @@ internal class KugouCloudUploadRepository(
 
     private class UploadProtocolFailure(message: String) : RuntimeException(message)
 }
+
+private const val MAX_PREEXISTING_FILENAME_SIZE_MEMBERSHIPS = 64

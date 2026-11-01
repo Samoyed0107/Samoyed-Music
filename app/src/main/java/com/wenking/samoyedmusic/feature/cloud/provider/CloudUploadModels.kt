@@ -53,6 +53,33 @@ data class CloudUploadFingerprint(
     }
 }
 
+data class CloudUploadReconciliationBaseline(
+    val authority: CloudUploadAuthorityBinding,
+    val stableAssetId: String,
+    val fingerprintMd5: String,
+    val fingerprintSizeBytes: Long,
+    val preExistingFilenameSizeMembershipIds: List<String>,
+    val filenameSizeEvidenceComplete: Boolean,
+) {
+    init {
+        require(stableAssetId.isNotBlank())
+        require(fingerprintMd5.matches(Regex("[0-9a-f]{32}")))
+        require(fingerprintSizeBytes > 0L)
+        require(preExistingFilenameSizeMembershipIds.size <= 64)
+        require(preExistingFilenameSizeMembershipIds.all(String::isNotBlank))
+    }
+
+    fun matches(
+        context: AuthenticatedRequestContext,
+        asset: CloudUploadLocalAsset,
+        fingerprint: CloudUploadFingerprint,
+    ): Boolean =
+        authority.matches(context) &&
+            stableAssetId == asset.stableAssetId &&
+            fingerprintMd5 == fingerprint.md5 &&
+            fingerprintSizeBytes == fingerprint.sizeBytes
+}
+
 interface CloudUploadAssetReader {
     suspend fun fingerprint(asset: CloudUploadLocalAsset): Result<CloudUploadFingerprint>
     suspend fun streamParts(
@@ -88,7 +115,7 @@ interface CloudUploadRepository {
     suspend fun upload(
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
-        onMutationBoundary: (CloudUploadFingerprint) -> Boolean = { true },
+        onMutationBoundary: (CloudUploadFingerprint, CloudUploadReconciliationBaseline) -> Boolean = { _, _ -> true },
         onProgress: (CloudUploadProgress) -> Unit,
     ): CloudUploadOutcome
 
@@ -96,5 +123,6 @@ interface CloudUploadRepository {
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
         fingerprint: CloudUploadFingerprint,
+        baseline: CloudUploadReconciliationBaseline? = null,
     ): CloudUploadOutcome
 }

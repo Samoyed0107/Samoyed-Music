@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.cloud.provider
 
+import com.google.gson.Gson
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_ADD_FILES_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_UPLOAD_AUTH_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE
@@ -13,6 +14,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.cloud.CloudUploadTask
 import com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouCloudUploadRepository
 import java.util.ArrayDeque
 import kotlinx.coroutines.CancellationException
@@ -39,6 +41,7 @@ class CloudUploadRepositoryStateTest {
         val requests = mutableListOf<AuthenticatedRequest>()
         val phases = mutableListOf<CloudUploadPhase>()
         var checkpointed: CloudUploadFingerprint? = null
+        var checkpointBaseline: CloudUploadReconciliationBaseline? = null
         val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
 
         val outcome = repository.upload(
@@ -47,14 +50,16 @@ class CloudUploadRepositoryStateTest {
                 providerResponse(request, addFilesResponse = AuthenticatedResponse(503, ""))
             },
             asset(),
-            onMutationBoundary = {
-                checkpointed = it
+            onMutationBoundary = { actualFingerprint, baseline ->
+                checkpointed = actualFingerprint
+                checkpointBaseline = baseline
                 true
             },
         ) { phases += it.phase }
 
         assertTrue(outcome is CloudUploadOutcome.Succeeded)
         assertEquals(fingerprint, checkpointed)
+        assertTrue(requireNotNull(checkpointBaseline).preExistingFilenameSizeMembershipIds.isEmpty())
         assertEquals(2, reads.loadCount)
         assertEquals(1, requests.count { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE })
         val initiate = requests.single { it.purpose == CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE }
@@ -158,11 +163,43 @@ class CloudUploadRepositoryStateTest {
                 providerResponse(request)
             },
             asset(),
-            onMutationBoundary = { false },
+            onMutationBoundary = { _, _ -> false },
         ) {}
 
         assertTrue(outcome is CloudUploadOutcome.Failed)
         assertEquals(0, requests.count { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE })
+    }
+
+    @Test
+    fun unchangedPreExistingFilenameSizeCandidate_doesNotProveThisUploadSucceeded() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val oldMembership = item(context, fingerprint).copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-old", context.sessionNamespace),
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = "22222222222222222222222222222222",
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(
+                listOf(
+                    success(context, listOf(oldMembership), listVersion = 21),
+                    success(context, listOf(oldMembership), listVersion = 21),
+                ),
+            ),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.upload(
+            context.withExecutor { request ->
+                providerResponse(request, addFilesResponse = AuthenticatedResponse(503, ""))
+            },
+            asset(),
+        ) {}
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+        assertEquals(2, reads.loadCount)
     }
 
     @Test
@@ -180,9 +217,167 @@ class CloudUploadRepositoryStateTest {
         )
         val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
 
-        val outcome = repository.reconcile(context, asset(), fingerprint)
+        val outcome = repository.reconcile(context, asset(), fingerprint, baseline(context))
 
         assertTrue(outcome is CloudUploadOutcome.Succeeded)
+    }
+
+    @Test
+    fun reconcileAfterMutation_rejectsUnchangedPreExistingFilenameSizeCandidate() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val oldMembership = item(context, fingerprint).copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-old", context.sessionNamespace),
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = null,
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, listOf(oldMembership), listVersion = 13))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.reconcile(context, asset(), fingerprint, baseline(context, "kv-old"))
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+    }
+
+    @Test
+    fun reconcileAfterMutation_acceptsOneNewCandidateBesideUnchangedPreExistingCandidate() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val oldMembership = item(context, fingerprint).copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-old", context.sessionNamespace),
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = null,
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val newMembership = oldMembership.copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-new", context.sessionNamespace),
+            providerHash = "22222222222222222222222222222222",
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, listOf(oldMembership, newMembership), listVersion = 14))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.reconcile(context, asset(), fingerprint, baseline(context, "kv-old"))
+
+        assertTrue(outcome is CloudUploadOutcome.Succeeded)
+        assertEquals("kv-new", (outcome as CloudUploadOutcome.Succeeded).membership.membershipId.providerKvId)
+    }
+
+    @Test
+    fun reconcileWithoutPersistedBaseline_doesNotUseFilenameSizeFallback_butExactHashStillWorks() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val canonicalized = item(context, fingerprint).copy(
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = null,
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val exact = item(context, fingerprint)
+        val reads = RecordingReadRepository(
+            ArrayDeque(
+                listOf(
+                    success(context, listOf(canonicalized), listVersion = 15),
+                    success(context, listOf(exact), listVersion = 16),
+                ),
+            ),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val withoutBaseline = repository.reconcile(context, asset(), fingerprint)
+        val exactHash = repository.reconcile(context, asset(), fingerprint)
+
+        assertTrue(withoutBaseline is CloudUploadOutcome.Ambiguous)
+        assertTrue(exactHash is CloudUploadOutcome.Succeeded)
+    }
+
+    @Test
+    fun persistedBaseline_afterTaskRestore_recheckStillRejectsUnchangedOldCandidate() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val oldMembership = item(context, fingerprint).copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-old", context.sessionNamespace),
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = null,
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val persistedTask = CloudUploadTask(
+            taskId = "task-restored",
+            accountNativeId = context.accountIdentity.nativeUserId,
+            namespaceToken = context.sessionNamespace.storageToken,
+            admittedGeneration = context.sessionGeneration.value,
+            asset = asset(),
+            phase = CloudUploadPhase.Ambiguous,
+            md5 = fingerprint.md5,
+            fingerprintSizeBytes = fingerprint.sizeBytes,
+            mutationBoundary = CloudUploadMutationBoundary.PossiblyCommitted,
+            reconciliationBaseline = baseline(context, "kv-old"),
+        )
+        val restoredTask = Gson().fromJson(Gson().toJson(persistedTask), CloudUploadTask::class.java)
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, listOf(oldMembership), listVersion = 17))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.reconcile(
+            context,
+            restoredTask.asset,
+            fingerprint,
+            restoredTask.reconciliationBaseline,
+        )
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+    }
+
+    @Test
+    fun filenameSizeFallback_rejectsBaselineFromDifferentSessionGeneration() = runBlocking {
+        val oldContext = context()
+        val currentContext = oldContext.copy(sessionGeneration = SessionGeneration(oldContext.sessionGeneration.value + 1))
+        val fingerprint = fingerprint()
+        val canonicalized = item(currentContext, fingerprint).copy(
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = null,
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(currentContext, listOf(canonicalized), listVersion = 18))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.reconcile(currentContext, asset(), fingerprint, baseline(oldContext))
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+    }
+
+    @Test
+    fun filenameSizeFallback_rejectsBaselineFromDifferentFingerprint() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val canonicalized = item(context, fingerprint).copy(
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = null,
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, listOf(canonicalized), listVersion = 19))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+        val wrongFingerprintBaseline = baseline(context).copy(
+            fingerprintMd5 = "00000000000000000000000000000000",
+        )
+
+        val outcome = repository.reconcile(context, asset(), fingerprint, wrongFingerprintBaseline)
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
     }
 
     @Test
@@ -205,7 +400,7 @@ class CloudUploadRepositoryStateTest {
         )
         val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
 
-        val outcome = repository.reconcile(context, asset(), fingerprint)
+        val outcome = repository.reconcile(context, asset(), fingerprint, baseline(context))
 
         assertTrue(outcome is CloudUploadOutcome.Ambiguous)
     }
@@ -226,6 +421,18 @@ class CloudUploadRepositoryStateTest {
         assertTrue(outcome is CloudUploadOutcome.Ambiguous)
         assertEquals(1, reads.loadCount)
     }
+
+    private fun baseline(
+        context: AuthenticatedRequestContext,
+        vararg providerKvIds: String,
+    ) = CloudUploadReconciliationBaseline(
+        authority = context.cloudUploadAuthorityBinding(),
+        stableAssetId = asset().stableAssetId,
+        fingerprintMd5 = fingerprint().md5,
+        fingerprintSizeBytes = fingerprint().sizeBytes,
+        preExistingFilenameSizeMembershipIds = providerKvIds.toList(),
+        filenameSizeEvidenceComplete = true,
+    )
 
     private fun providerResponse(
         request: AuthenticatedRequest,

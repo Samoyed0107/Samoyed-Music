@@ -23,6 +23,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadLocalAsset
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadMutationBoundary
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadOutcome
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadReconciliationBaseline
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadRepository
 import com.wenking.samoyedmusic.feature.cloud.provider.cloudUploadAuthorityBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouCloudUploadRepository
@@ -49,6 +50,7 @@ data class CloudUploadTask(
     val md5: String? = null,
     val fingerprintSizeBytes: Long? = null,
     val mutationBoundary: CloudUploadMutationBoundary? = null,
+    val reconciliationBaseline: CloudUploadReconciliationBaseline? = null,
     val failureCount: Int = 0,
     val message: String? = null,
 ) {
@@ -208,6 +210,7 @@ class CloudUploadStateOwner private constructor(
             md5 = null,
             fingerprintSizeBytes = null,
             mutationBoundary = null,
+            reconciliationBaseline = null,
             message = null,
         )
         mutate { current -> current.map { task -> if (task.taskId == old.taskId) replacement else task } }
@@ -241,7 +244,7 @@ class CloudUploadStateOwner private constructor(
         jobs[taskId] = viewModelScope.launch {
             update(taskId) { it.copy(phase = CloudUploadPhase.Reconciling, message = "正在确认上传结果") }
             val fingerprint = CloudUploadFingerprint(task.md5, task.fingerprintSizeBytes, byteArrayOf())
-            when (val outcome = repository.reconcile(context, task.asset, fingerprint)) {
+            when (val outcome = repository.reconcile(context, task.asset, fingerprint, task.reconciliationBaseline)) {
                 is CloudUploadOutcome.Succeeded,
                 is CloudUploadOutcome.AlreadyPresent,
                 -> update(taskId) { it.copy(phase = CloudUploadPhase.Succeeded, message = "上传成功 · 已在云盘中确认") }
@@ -274,8 +277,8 @@ class CloudUploadStateOwner private constructor(
                 val outcome = repository.upload(
                     context = context,
                     asset = task.asset,
-                    onMutationBoundary = { fingerprint ->
-                        persistMutationCheckpoint(taskId, fingerprint)
+                    onMutationBoundary = { fingerprint, baseline ->
+                        persistMutationCheckpoint(taskId, fingerprint, baseline)
                     },
                 ) { progress ->
                     update(taskId) {
@@ -334,6 +337,7 @@ class CloudUploadStateOwner private constructor(
     private fun persistMutationCheckpoint(
         taskId: String,
         fingerprint: CloudUploadFingerprint,
+        reconciliationBaseline: CloudUploadReconciliationBaseline,
     ): Boolean {
         val next = tasks.map { task ->
             if (task.taskId != taskId) {
@@ -346,6 +350,7 @@ class CloudUploadStateOwner private constructor(
                     md5 = fingerprint.md5,
                     fingerprintSizeBytes = fingerprint.sizeBytes,
                     mutationBoundary = CloudUploadMutationBoundary.PossiblyCommitted,
+                    reconciliationBaseline = reconciliationBaseline,
                     message = progressLabel(CloudUploadPhase.AddingFiles),
                 )
             }
@@ -367,6 +372,7 @@ class CloudUploadStateOwner private constructor(
                 fingerprintSizeBytes = fingerprint.sizeBytes,
                 bytesUploaded = fingerprint.sizeBytes,
                 totalBytes = fingerprint.sizeBytes,
+                reconciliationBaseline = null,
                 message = message,
             )
         }
