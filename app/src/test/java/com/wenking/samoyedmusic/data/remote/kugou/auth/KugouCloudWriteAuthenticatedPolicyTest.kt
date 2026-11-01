@@ -404,6 +404,47 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         )
     }
 
+    @Test
+    fun standardDeleteEmitsClosedWireShapeDiagnosticsBeforeCommitParser() {
+        val policy = KugouCloudWriteDeletePolicy(cloudWireFactory = deterministicCloudWireFactory())
+        val prepared = policy.prepare(
+            AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
+                purpose = CLOUD_WRITE_DELETE_PURPOSE,
+                endpoint = CLOUD_WRITE_DELETE_URL,
+                method = "POST",
+                body = """{"data":[{"kv_id":"000123opaque","album_audio_id":0}]}""",
+            ),
+            credential,
+            device,
+        )
+        val encryptedAck = standardCloudAesEncrypt(
+            """{"status":"1","error_code":"0","data":{"flag":1}}""".toByteArray(),
+            "abcdef",
+        )
+        val lines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(lines::add)
+        try {
+            assertEquals(
+                """{"provider_commit_accepted":true}""",
+                prepared.responseBodyTransformer(KugouAuthHttpResponse(200, "ciphertext", encryptedAck)),
+            )
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
+
+        val wire = lines.single { it.startsWith("event=CLOUD_WRITE_DELETE_WIRE") }
+        assertTrue(wire.contains("backend=STANDARD"))
+        assertTrue(wire.contains("http_status=200"))
+        assertTrue(wire.contains("decrypt_success=true"))
+        assertTrue(wire.contains("root_type=OBJECT"))
+        assertTrue(wire.contains("status_type=STRING"))
+        assertTrue(wire.contains("business_status=1"))
+        assertTrue(wire.contains("error_code_type=STRING"))
+        assertTrue(wire.contains("error_code=0"))
+        assertFalse(wire.contains("000123opaque"))
+    }
+
     private fun deterministicCloudWireFactory() = KugouCloudEncryptedWireFactory(
         clockSeconds = { 1_700_000_000L },
         seedProvider = { "abcdef" },

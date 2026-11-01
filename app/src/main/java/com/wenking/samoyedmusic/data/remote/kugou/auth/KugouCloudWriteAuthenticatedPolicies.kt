@@ -263,9 +263,19 @@ internal class KugouCloudWriteDeletePolicy(
         val prepared = cloudWireFactory.prepare(KugouCloudEncryptedOperation.Delete, body, credential, device)
         return prepared.copy(
             responseBodyTransformer = { response ->
-                response.takeIf(KugouAuthHttpResponse::isSuccessfulHttp)
-                    ?.let(prepared.responseBodyTransformer)
-                    ?.let(::parseProviderCommitAccepted)
+                if (!response.isSuccessfulHttp()) {
+                    null
+                } else {
+                    val plaintext = prepared.responseBodyTransformer(response)
+                    RuntimeClosureDiagnostics.cloudWriteDeleteWire(
+                        backend = KugouBackend.STANDARD,
+                        httpStatus = response.statusCode,
+                        rawBodyBytes = response.bodyBytes?.size,
+                        decryptSucceeded = plaintext != null,
+                        plaintext = plaintext,
+                    )
+                    plaintext?.let(::parseProviderCommitAccepted)
+                }
             },
         )
     }
