@@ -427,7 +427,10 @@ fun KcpNavHost(
         .map { it.taskId }
         .sorted()
     LaunchedEffect(confirmedUploadTaskIds) {
-        if (confirmedUploadTaskIds.isNotEmpty()) onCloudCapacityMutationRefresh()
+        if (confirmedUploadTaskIds.isNotEmpty()) {
+            onCloudRefresh()
+            onCloudCapacityMutationRefresh()
+        }
     }
     val capacityForegroundRefresh by rememberUpdatedState(onCloudCapacityRefreshIfStale)
     val capacityLifecycleOwner = LocalLifecycleOwner.current
@@ -1519,6 +1522,7 @@ fun KcpNavHost(
                 tasks = currentCloudUploadTasks,
                 onBack = navController::navigateUp,
                 onCancel = cloudUploadStateOwner::cancel,
+                onDismiss = cloudUploadStateOwner::dismiss,
                 onRetry = { cloudUploadStateOwner.retry(it) },
                 onRecheck = cloudUploadStateOwner::recheck,
             )

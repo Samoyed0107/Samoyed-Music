@@ -243,7 +243,7 @@ internal class KugouCloudUploadRepository(
                 CloudUploadOutcome.Ambiguous("云盘回读不属于当前上传会话，结果待确认。", fingerprint)
             } else {
                 emitReconcileSnapshotDiagnostics(snapshot, asset, fingerprint, context)
-                exactMembership(snapshot.orderedItems, fingerprint, context)
+                reconciledMembership(snapshot.orderedItems, asset, fingerprint, context)
                     ?.let { CloudUploadOutcome.Succeeded(it, fingerprint) }
                     ?: CloudUploadOutcome.Ambiguous("Provider 尚未在云盘回读中确认该文件。", fingerprint)
             }
@@ -320,6 +320,26 @@ internal class KugouCloudUploadRepository(
             filenameSizeMatches = scoped.count { filenameMatches(it) && sizeMatches(it) },
             listVersionPresent = snapshot.providerListVersion != null,
         )
+    }
+
+    private fun reconciledMembership(
+        items: List<CloudProviderItem>,
+        asset: CloudUploadLocalAsset,
+        fingerprint: CloudUploadFingerprint,
+        context: AuthenticatedRequestContext,
+    ): CloudProviderItem? {
+        exactMembership(items, fingerprint, context)?.let { return it }
+        val acceptedNames = setOf(
+            providerCloudFileName(asset),
+            "${asset.displayName}.${asset.extension}",
+        )
+        val candidates = items.filter { item ->
+            item.membershipId.accountIdentity == context.accountIdentity &&
+                item.membershipId.sessionNamespace == context.sessionNamespace &&
+                item.sizeBytes == fingerprint.sizeBytes &&
+                item.fileName?.let { fileName -> acceptedNames.any { it.equals(fileName, ignoreCase = true) } } == true
+        }
+        return candidates.singleOrNull()
     }
 
     private fun exactMembership(

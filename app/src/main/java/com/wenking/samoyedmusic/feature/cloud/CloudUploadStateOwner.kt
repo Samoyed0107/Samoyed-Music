@@ -169,6 +169,13 @@ class CloudUploadStateOwner private constructor(
         }
     }
 
+    fun dismiss(taskId: String) {
+        val current = tasks.firstOrNull { it.taskId == taskId } ?: return
+        if (current.phase !in setOf(CloudUploadPhase.Failed, CloudUploadPhase.Cancelled, CloudUploadPhase.Succeeded)) return
+        jobs.remove(taskId)?.cancel()
+        mutate { existing -> existing.filterNot { it.taskId == taskId } }
+    }
+
     fun retry(taskId: String): CloudUploadAdmissionResult {
         val old = tasks.firstOrNull { it.taskId == taskId }
             ?: return CloudUploadAdmissionResult.Rejected("上传任务不存在。")

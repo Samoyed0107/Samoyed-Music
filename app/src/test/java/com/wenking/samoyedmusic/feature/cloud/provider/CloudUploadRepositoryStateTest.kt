@@ -166,6 +166,51 @@ class CloudUploadRepositoryStateTest {
     }
 
     @Test
+    fun reconcileAfterMutation_acceptsUniqueFilenameAndCompatibleSize_whenProviderHashDiffers() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val uploaded = item(context, fingerprint).copy(
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = "22222222222222222222222222222222",
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, listOf(uploaded), listVersion = 12))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.reconcile(context, asset(), fingerprint)
+
+        assertTrue(outcome is CloudUploadOutcome.Succeeded)
+    }
+
+    @Test
+    fun reconcileAfterMutation_rejectsAmbiguousDuplicateFilenameFallback() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val first = item(context, fingerprint).copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-a", context.sessionNamespace),
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = null,
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val second = first.copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-b", context.sessionNamespace),
+            providerHash = "22222222222222222222222222222222",
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, listOf(first, second), listVersion = 13))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.reconcile(context, asset(), fingerprint)
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+    }
+
+    @Test
     fun reconcileRejectsMatchingHashFromDifferentSessionSnapshot() = runBlocking {
         val context = context()
         val fingerprint = fingerprint()

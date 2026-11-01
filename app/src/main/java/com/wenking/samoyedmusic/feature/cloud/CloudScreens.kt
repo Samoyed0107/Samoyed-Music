@@ -627,6 +627,7 @@ fun CloudUploadManagerScreen(
     tasks: List<CloudUploadTask>,
     onBack: () -> Unit,
     onCancel: (String) -> Unit,
+    onDismiss: (String) -> Unit,
     onRetry: (String) -> Unit,
     onRecheck: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -655,7 +656,7 @@ fun CloudUploadManagerScreen(
                     verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                 ) {
                     items(visibleTasks, key = CloudUploadTask::taskId) { task ->
-                        CloudUploadTaskRow(task, onCancel, onRetry, onRecheck)
+                        CloudUploadTaskRow(task, onCancel, onDismiss, onRetry, onRecheck)
                     }
                 }
             }
@@ -694,6 +695,7 @@ private fun CloudUploadStatusSurface(uploadTasks: List<CloudUploadTask>, onOpen:
 private fun CloudUploadTaskRow(
     task: CloudUploadTask,
     onCancel: (String) -> Unit,
+    onDismiss: (String) -> Unit,
     onRetry: (String) -> Unit,
     onRecheck: (String) -> Unit,
 ) {
@@ -731,9 +733,13 @@ private fun CloudUploadTaskRow(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 when (task.phase) {
-                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed,
-                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled,
-                    -> OutlinedButton(onClick = { onRetry(task.taskId) }) { Text("重试") }
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed -> {
+                        OutlinedButton(onClick = { onDismiss(task.taskId) }) { Text("取消") }
+                        Spacer(Modifier.width(KcpSpacing.sm))
+                        OutlinedButton(onClick = { onRetry(task.taskId) }) { Text("重试") }
+                    }
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled ->
+                        OutlinedButton(onClick = { onDismiss(task.taskId) }) { Text("移除") }
                     com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous,
                     -> OutlinedButton(onClick = { onRecheck(task.taskId) }) { Text("重新检查") }
                     com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded -> Unit

@@ -91,6 +91,18 @@ class CloudArchitectureContractTest {
     }
 
     @Test
+    fun failedUploadOffersDismissAlongsideRetry_andSuccessRefreshesCloudRead() {
+        val owner = source("CloudUploadStateOwner.kt")
+        val screens = source("CloudScreens.kt")
+        val nav = source("KcpNavHost.kt")
+
+        assertTrue(owner.contains("fun dismiss(taskId: String)"))
+        assertTrue(screens.contains("Text(\"取消\")"))
+        assertTrue(nav.contains("onDismiss = cloudUploadStateOwner::dismiss"))
+        assertTrue(nav.contains("onCloudRefresh()"))
+    }
+
+    @Test
     fun cloudMainUsesOneVerticalLazyListAndFrozenScrollContract() {
         val screens = source("CloudScreens.kt")
         val main = screens.substringAfter("fun PrivateMusicCloudScreen(")
