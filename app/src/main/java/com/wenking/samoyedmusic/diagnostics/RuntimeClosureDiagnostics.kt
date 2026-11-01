@@ -126,6 +126,47 @@ internal object RuntimeClosureDiagnostics {
         )
     }
 
+    fun cloudWriteDeleteWire(
+        backend: KugouBackend,
+        httpStatus: Int?,
+        rawBodyBytes: Int?,
+        decryptSucceeded: Boolean,
+        plaintext: String?,
+    ) {
+        if (!BuildConfig.DEBUG && observer == null) return
+        val trimmed = plaintext?.trim().orEmpty()
+        val parsed = plaintext?.let { runCatching { JsonParser.parseString(it) }.getOrNull() }
+        val root = parsed?.takeIf { it.isJsonObject }?.asJsonObject
+        val statusPrimitive = root?.get("status")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+        val errorPrimitive = (root?.get("error_code") ?: root?.get("errcode"))
+            ?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+        fun primitiveType(value: com.google.gson.JsonPrimitive?): String = when {
+            value == null -> "MISSING"
+            value.isNumber -> "NUMBER"
+            value.isString -> "STRING"
+            value.isBoolean -> "BOOLEAN"
+            else -> "OTHER"
+        }
+        val rootType = when {
+            plaintext == null -> "NOT_DECRYPTED"
+            trimmed.isEmpty() -> "EMPTY"
+            root != null -> "OBJECT"
+            parsed == null -> "UNPARSEABLE"
+            parsed.isJsonArray -> "ARRAY"
+            else -> "OTHER_JSON"
+        }
+        val rawSize = rawBodyBytes ?: 0
+        emit(
+            "CLOUD_WRITE_DELETE_WIRE",
+            "backend=${backend.name} http_status=${safeStatus(httpStatus)} " +
+                "raw_bytes_present=${rawBodyBytes != null} raw_bytes=$rawSize " +
+                "block_aligned=${rawBodyBytes != null && rawBodyBytes > 0 && rawBodyBytes % 16 == 0} " +
+                "decrypt_success=$decryptSucceeded root_type=$rootType " +
+                "status_type=${primitiveType(statusPrimitive)} business_status=${statusPrimitive?.asString?.toLongOrNull() ?: "NONE"} " +
+                "error_code_type=${primitiveType(errorPrimitive)} error_code=${errorPrimitive?.asString?.toLongOrNull() ?: "NONE"}",
+        )
+    }
+
     fun cloudWriteInitiateParser(
         backend: KugouBackend,
         uploadIdAccepted: Boolean,

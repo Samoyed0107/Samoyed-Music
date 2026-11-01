@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.data.remote.kugou.auth
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -69,16 +70,30 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
             """{"status":1,"error_code":0}""".toByteArray(StandardCharsets.UTF_8),
             "abcdef",
         )
-        assertEquals(
-            """{"provider_commit_accepted":true}""",
-            prepared.responseBodyTransformer(
-                KugouAuthHttpResponse(
-                    statusCode = 200,
-                    body = "",
-                    bodyBytes = encryptedResponse,
+        val diagnosticLines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(diagnosticLines::add)
+        try {
+            assertEquals(
+                """{"provider_commit_accepted":true}""",
+                prepared.responseBodyTransformer(
+                    KugouAuthHttpResponse(
+                        statusCode = 200,
+                        body = "",
+                        bodyBytes = encryptedResponse,
+                    ),
                 ),
-            ),
-        )
+            )
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
+        val deleteWire = diagnosticLines.single { it.startsWith("event=CLOUD_WRITE_DELETE_WIRE") }
+        assertTrue(deleteWire.contains("raw_bytes_present=true"))
+        assertTrue(deleteWire.contains("block_aligned=true"))
+        assertTrue(deleteWire.contains("decrypt_success=true"))
+        assertTrue(deleteWire.contains("root_type=OBJECT"))
+        assertTrue(deleteWire.contains("status_type=NUMBER"))
+        assertTrue(deleteWire.contains("error_code_type=NUMBER"))
+        assertFalse(deleteWire.contains("kv-1"))
     }
 
     @Test

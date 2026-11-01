@@ -295,11 +295,22 @@ internal class KugouLiteCloudWriteDeletePolicy(
                 .post(encryptedBody.toRequestBody())
                 .build(),
             responseBodyTransformer = { response ->
-                if (!response.liteSuccessfulHttp()) null
-                else response.bodyBytes
-                    ?.let { standardCloudAesDecrypt(it, seed) }
-                    ?.let { String(it, StandardCharsets.UTF_8) }
-                    ?.let(::liteProviderCommitAck)
+                val encrypted = response.bodyBytes
+                val plaintext = if (!response.liteSuccessfulHttp()) {
+                    null
+                } else {
+                    encrypted
+                        ?.let { standardCloudAesDecrypt(it, seed) }
+                        ?.let { String(it, StandardCharsets.UTF_8) }
+                }
+                RuntimeClosureDiagnostics.cloudWriteDeleteWire(
+                    backend = KugouBackend.LITE,
+                    httpStatus = response.statusCode,
+                    rawBodyBytes = encrypted?.size,
+                    decryptSucceeded = plaintext != null,
+                    plaintext = plaintext,
+                )
+                plaintext?.let(::liteProviderCommitAck)
             },
         )
     }
