@@ -34,6 +34,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -59,7 +60,6 @@ import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -123,7 +123,7 @@ fun ImmersiveLyricsScreen(
                 ) {
                     ImmersiveLyricsHeader(
                         song = song,
-                        currentQuality = playerState.currentPlaybackQuality ?: AudioQuality.Unknown,
+                        metadata = playerMetadataPresentation(playerState),
                         isCompact = isNarrow || isCompactHeight,
                         onBack = onBack,
                         onDismissPlayer = onDismissPlayer,
@@ -205,7 +205,7 @@ internal fun PlayerLyricsBody(
 @Composable
 private fun ImmersiveLyricsHeader(
     song: PlaybackPresentation?,
-    currentQuality: AudioQuality,
+    metadata: PlayerMetadataPresentation?,
     isCompact: Boolean,
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
@@ -239,7 +239,31 @@ private fun ImmersiveLyricsHeader(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        QualityBadge(currentQuality)
+                        metadata?.highestKnownQuality
+                            ?.let(::playerHighestKnownQualityBadgeLabel)
+                            ?.let { label ->
+                                PlayerBadge(
+                                    text = label,
+                                    background = KcpTheme.colors.accentSoft,
+                                    foreground = KcpTheme.colors.accent,
+                                )
+                            }
+                        metadata?.runtimeResolvedQuality
+                            ?.let(::playerRuntimeResolvedQualityBadgeLabel)
+                            ?.let { label ->
+                                PlayerBadge(
+                                    text = label,
+                                    background = KcpTheme.colors.glassStrong,
+                                    foreground = KcpTheme.colors.textPrimary,
+                                )
+                            }
+                        metadata?.vipLabel?.let { vipLabel ->
+                            PlayerBadge(
+                                text = vipLabel,
+                                background = Color(0xFFFFE9C8),
+                                foreground = Color(0xFFB66E18),
+                            )
+                        }
                     }
                     Text(
                         metadataArtistLabel(song.artist),

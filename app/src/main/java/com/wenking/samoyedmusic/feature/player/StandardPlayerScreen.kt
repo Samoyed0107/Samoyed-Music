@@ -57,7 +57,6 @@ import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.metadata.metadataAlbumLabel
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
-import com.wenking.samoyedmusic.feature.metadata.metadataVipBadgeLabel
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -88,6 +87,7 @@ fun StandardPlayerScreen(
 ) {
     val canonicalSong = playerState.currentSong
     val song = playerState.currentPresentation
+    val metadata = playerMetadataPresentation(playerState)
     val palette = song?.let(::playerPaletteFor)
 
     Box(
@@ -139,7 +139,7 @@ fun StandardPlayerScreen(
 
                         PlayerMainContent(
                             song = song,
-                            currentQuality = playerState.currentPlaybackQuality ?: AudioQuality.Unknown,
+                            metadata = requireNotNull(metadata),
                             artworkSize = artworkSize,
                             lyricsState = lyricsState,
                             playbackPositionMs = playerState.currentPositionMs,
@@ -225,7 +225,7 @@ private fun PlayerHeader(
 @Composable
 private fun PlayerMainContent(
     song: PlaybackPresentation,
-    currentQuality: AudioQuality,
+    metadata: PlayerMetadataPresentation,
     artworkSize: Dp,
     lyricsState: PlayerLyricsLoadState,
     playbackPositionMs: Long,
@@ -246,7 +246,7 @@ private fun PlayerMainContent(
         ) {
             PlayerIdentity(
                 song = song,
-                currentQuality = currentQuality,
+                metadata = metadata,
                 artworkSize = artworkSize,
                 isNarrow = true,
                 onArtistClick = onArtistClick,
@@ -279,7 +279,7 @@ private fun PlayerMainContent(
         ) {
             PlayerIdentity(
                 song = song,
-                currentQuality = currentQuality,
+                metadata = metadata,
                 artworkSize = artworkSize,
                 isNarrow = false,
                 onArtistClick = onArtistClick,
@@ -334,7 +334,7 @@ private fun LyricStatusPane(
 @Composable
 private fun PlayerIdentity(
     song: PlaybackPresentation,
-    currentQuality: AudioQuality,
+    metadata: PlayerMetadataPresentation,
     artworkSize: Dp,
     isNarrow: Boolean,
     onArtistClick: (ArtistRef) -> Unit,
@@ -357,7 +357,7 @@ private fun PlayerIdentity(
             horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
         ) {
             Text(
-                text = metadataTitleLabel(song.title),
+                text = metadata.title,
                 style = if (isNarrow) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                 color = KcpTheme.colors.textPrimary,
                 fontWeight = FontWeight.SemiBold,
@@ -365,8 +365,9 @@ private fun PlayerIdentity(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            QualityBadge(currentQuality)
-            metadataVipBadgeLabel(song.playbackAccess)?.let { vipLabel ->
+            HighestKnownQualityBadge(metadata.highestKnownQuality)
+            RuntimeResolvedQualityBadge(metadata.runtimeResolvedQuality)
+            metadata.vipLabel?.let { vipLabel ->
                 PlayerBadge(
                     text = vipLabel,
                     background = Color(0xFFFFE9C8),
@@ -415,6 +416,28 @@ internal fun standardPlayerArtistTarget(song: PlaybackPresentation): ArtistRef? 
     return artistRef.takeIf {
         catalogRef.provider == RemoteCatalogProvider.Kugou &&
             catalogRef.entityKind == RemoteCatalogEntityKind.Artist
+    }
+}
+
+@Composable
+private fun HighestKnownQualityBadge(quality: AudioQuality) {
+    playerHighestKnownQualityBadgeLabel(quality)?.let { label ->
+        PlayerBadge(
+            text = label,
+            background = KcpTheme.colors.accentSoft,
+            foreground = KcpTheme.colors.accent,
+        )
+    }
+}
+
+@Composable
+private fun RuntimeResolvedQualityBadge(quality: AudioQuality?) {
+    playerRuntimeResolvedQualityBadgeLabel(quality)?.let { label ->
+        PlayerBadge(
+            text = label,
+            background = KcpTheme.colors.glassStrong,
+            foreground = KcpTheme.colors.textPrimary,
+        )
     }
 }
 
