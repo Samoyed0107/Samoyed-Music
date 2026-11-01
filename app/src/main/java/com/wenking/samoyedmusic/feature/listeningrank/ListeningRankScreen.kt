@@ -70,6 +70,8 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySegmentedContr
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongAction
@@ -310,7 +312,7 @@ private fun ListeningRankContent(
                         val playbackEntry = queue[index]
                         LibrarySongRow(
                             rowNumber = entry.ordinal,
-                            title = entry.title,
+                            title = metadataTitleLabel(entry.title),
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
                             onRowPlayback = {
@@ -354,7 +356,7 @@ private fun ListeningRankContent(
                             onMv = canonicalSong?.let { FakeEntityDetailCatalog.videoForSong(it.id) }
                                 ?.let { video -> ({ onVideoClick(video.id) }) },
                             metadata = {
-                                LibraryMetadataCell(entry.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                                LibraryMetadataCell(metadataArtistLabel(entry.artist), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
                                 LibraryQualityCell(entry.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
                                 LibraryMetadataCell(formatLibraryDuration(entry.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                             },

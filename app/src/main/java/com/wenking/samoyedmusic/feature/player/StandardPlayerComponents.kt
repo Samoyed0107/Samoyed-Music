@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -69,12 +71,16 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import coil3.compose.AsyncImage
 
 internal data class PlayerPalette(
     val sky: Color,
@@ -163,6 +169,8 @@ internal fun StandardPlayerArtwork(
 ) {
     val palette = playerPaletteFor(song)
     val shape = RoundedCornerShape(KcpRadii.xl)
+    val artworkModel = metadataArtworkModel(song.artworkUrl)
+    val artworkIdentity = metadataArtworkIdentity(song.artworkSeed, song.artworkUrl)
     Box(
         modifier = modifier
             .size(size)
@@ -231,6 +239,16 @@ internal fun StandardPlayerArtwork(
                 )
             }
         }
+        if (artworkModel != null) {
+            key(artworkIdentity) {
+                AsyncImage(
+                    model = artworkModel,
+                    contentDescription = "${metadataTitleLabel(song.title)}封面",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
     }
 }
 
@@ -261,7 +279,7 @@ internal fun StandardPlayerProgress(
                 .height(32.dp),
         )
         Text(
-            text = formatPlayerTime(state.durationMs),
+            text = formatPlayerDurationTime(state.durationMs),
             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
             color = KcpTheme.colors.textSecondary,
         )
@@ -720,3 +738,6 @@ internal fun formatPlayerTime(milliseconds: Long): String {
     val totalSeconds = milliseconds.coerceAtLeast(0L) / 1_000L
     return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
+
+internal fun formatPlayerDurationTime(milliseconds: Long): String =
+    if (milliseconds <= 0L) "--:--" else formatPlayerTime(milliseconds)

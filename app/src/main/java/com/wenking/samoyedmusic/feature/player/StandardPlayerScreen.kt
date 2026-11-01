@@ -48,13 +48,16 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.AudioQuality
-import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
+import com.wenking.samoyedmusic.feature.metadata.metadataAlbumLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataVipBadgeLabel
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -354,7 +357,7 @@ private fun PlayerIdentity(
             horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
         ) {
             Text(
-                text = song.title,
+                text = metadataTitleLabel(song.title),
                 style = if (isNarrow) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                 color = KcpTheme.colors.textPrimary,
                 fontWeight = FontWeight.SemiBold,
@@ -363,9 +366,9 @@ private fun PlayerIdentity(
                 modifier = Modifier.weight(1f, fill = false),
             )
             QualityBadge(currentQuality)
-            if (song.playbackAccess is PlaybackAccess.VipRequired) {
+            metadataVipBadgeLabel(song.playbackAccess)?.let { vipLabel ->
                 PlayerBadge(
-                    text = "VIP",
+                    text = vipLabel,
                     background = Color(0xFFFFE9C8),
                     foreground = Color(0xFFB66E18),
                 )
@@ -395,12 +398,12 @@ internal fun standardPlayerArtistAlbumText(
                 linkInteractionListener = { onArtistClick(artistTarget) },
             ),
         ) {
-            append(song.artist)
+            append(metadataArtistLabel(song.artist))
         }
     } else {
-        append(song.artist)
+        append(metadataArtistLabel(song.artist))
     }
-    song.album?.let { album ->
+    metadataAlbumLabel(song.album)?.let { album ->
         append("  ·  ")
         append(album)
     }

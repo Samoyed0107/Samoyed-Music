@@ -55,6 +55,8 @@ import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnosti
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.LibraryTableHeaderCell
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -373,7 +375,7 @@ private fun SearchSongRow(
 ) {
     LibrarySongRow(
         rowNumber = rowNumber,
-        title = debugSearchFavoriteIdentityTitle(result.song.title, routedResult),
+        title = debugSearchFavoriteIdentityTitle(metadataTitleLabel(result.song.title), routedResult),
         isCurrentSong = isCurrentSong,
         isPlaying = isPlaying,
         onRowPlayback = onPlayPause,
@@ -458,7 +460,7 @@ private fun SearchArtistMetadataCell(
     modifier: Modifier = Modifier,
 ) {
     Text(
-        text = artistTarget?.name ?: artist,
+        text = artistTarget?.name ?: metadataArtistLabel(artist),
         modifier = modifier
             .padding(horizontal = KcpSpacing.xs)
             .then(

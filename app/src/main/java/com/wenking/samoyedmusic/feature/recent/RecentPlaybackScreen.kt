@@ -62,6 +62,8 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -379,7 +381,7 @@ private fun LazyListScope.recentSongRows(
                     val result = searchResults.items.first { it.item.id == entry.historyEntryId }
                     LibrarySongRow(
                         rowNumber = index + 1,
-                        title = entry.song.title,
+                        title = metadataTitleLabel(entry.song.title),
                         titleMatchRanges = result.titleMatchRanges,
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
@@ -407,7 +409,7 @@ private fun LazyListScope.recentSongRows(
                         metadata = {
                             if (columnPolicy.showArtistColumn) {
                                 LibraryHighlightedMatchText(
-                                    text = entry.song.artist,
+                                    text = metadataArtistLabel(entry.song.artist),
                                     matchRanges = result.artistMatchRanges,
                                     modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                     color = KcpTheme.colors.textSecondary,

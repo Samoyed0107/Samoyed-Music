@@ -136,6 +136,19 @@ class ListeningRankProviderCoreTest {
         assertEquals("101", week.entries[1].providerAlbumAudioId)
     }
 
+    @Test fun accountTotalsStaySnapshotLevelAndRowListenTotalIsNotInventedAsPerSongCount() {
+        val body = success(
+            """{"total_week":42,"lists":[{"mixsongid":1,"SongName":"Track","SingerName":"Artist","listen_total":999}]}""",
+        )
+
+        val snapshot = (KugouListeningRankProtocol().parse(body, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success).value
+        val entry = snapshot.entries.single()
+
+        assertEquals(42L, snapshot.accountPlayTotal)
+        assertEquals("Track", entry.title)
+        assertFalse(entry.javaClass.declaredFields.any { it.name in setOf("listenCount", "playCount", "perSongListenCount") })
+    }
+
     @Test fun mixLocatorAliasesMapToCanonicalSongWithoutInventingAlbumAudioIdentity() {
         for (alias in listOf("mixsongid", "mix_song_id", "mxid", "MixSongID")) {
             val body = success("""{"lists":[{"$alias":"23","SongName":"Track"}]}""")

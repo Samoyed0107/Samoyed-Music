@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -89,6 +91,9 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionHeade
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelection
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.feature.localmusic.LocalDownloadTrack
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.localmusic.ManagedDownloadActiveRow
@@ -109,6 +114,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteSubmitResult
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import coil3.compose.AsyncImage
 
 internal data class CloudDeleteConfirmationRequest(
     val membershipId: CloudMembershipId,
@@ -1002,7 +1008,13 @@ private fun CloudProviderRow(
             }
         },
         selection = selection,
-        artwork = { CloudArtwork(displayName) },
+        artwork = {
+            CloudArtwork(
+                title = displayName,
+                artworkUrl = song?.artworkUrl,
+                stableIdentity = song?.id ?: cloudMembershipPresentationKey(item.membershipId),
+            )
+        },
         metadata = {
             LibraryMetadataCell(cloudProviderDisplayArtist(item), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
             LibraryMetadataCell(cloudProviderDisplayAlbum(item), Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
@@ -1198,14 +1210,30 @@ private fun cloudUploadFormatLabel(candidate: CloudUploadCandidate): String = wh
 }?.uppercase()?.takeIf(String::isNotBlank) ?: "音频"
 
 @Composable
-private fun CloudArtwork(title: String) {
+private fun CloudArtwork(
+    title: String,
+    artworkUrl: String? = null,
+    stableIdentity: String = title,
+) {
+    val artworkModel = metadataArtworkModel(artworkUrl)
+    val artworkIdentity = metadataArtworkIdentity(stableIdentity, artworkUrl)
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(KcpRadii.sm)).background(
             Brush.linearGradient(listOf(Color(0xFFDDF1FF), Color(0xFFDCDFFF), Color(0xFFFFE6F0))),
         ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(title.take(1).ifBlank { "♪" }, color = KcpTheme.colors.accent, fontWeight = FontWeight.SemiBold)
+        Text(metadataTitleLabel(title).take(1), color = KcpTheme.colors.accent, fontWeight = FontWeight.SemiBold)
+        if (artworkModel != null) {
+            key(artworkIdentity) {
+                AsyncImage(
+                    model = artworkModel,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
     }
 }
 

@@ -69,6 +69,8 @@ import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSon
 import com.wenking.samoyedmusic.feature.library.components.isCurrentCollectionSongRow
 import com.wenking.samoyedmusic.feature.library.components.filterCollectionSearchItems
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.feature.library.components.songIndexColumnWidthForTotal
 import com.wenking.samoyedmusic.feature.library.components.sortCollectionItems
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -404,7 +406,7 @@ fun PlaylistDetailScreen(
                                 },
                                 titleContent = {
                                     LibraryHighlightedMatchText(
-                                        text = track.title,
+                                        text = metadataTitleLabel(track.title),
                                         matchRanges = result.titleMatchRanges,
                                         modifier = Modifier.weight(1f, fill = false),
                                         color = KcpTheme.colors.textPrimary,
@@ -413,7 +415,7 @@ fun PlaylistDetailScreen(
                                 },
                                 metadata = {
                                     LibraryHighlightedMatchText(
-                                        text = track.artist,
+                                        text = metadataArtistLabel(track.artist),
                                         matchRanges = result.artistMatchRanges,
                                         modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                         color = KcpTheme.colors.textSecondary,

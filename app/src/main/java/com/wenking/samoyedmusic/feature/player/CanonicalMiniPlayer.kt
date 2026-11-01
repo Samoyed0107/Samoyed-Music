@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -47,9 +49,14 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
+import coil3.compose.AsyncImage
 
 internal data class MiniPlayerControlAvailability(
     val previous: Boolean,
@@ -83,8 +90,8 @@ internal fun miniPlayerPresentation(state: PlayerUiState): MiniPlayerPresentatio
         )
     } else {
         MiniPlayerPresentation(
-            title = song.title,
-            secondaryText = song.artist,
+            title = metadataTitleLabel(song.title),
+            secondaryText = metadataArtistLabel(song.artist),
             hasCurrentSong = true,
             controls = MiniPlayerControlAvailability(
                 previous = state.hasPrevious,
@@ -277,7 +284,7 @@ private fun SongInfo(
         if (song == null) {
             EmptyArtwork(artworkSize = artworkSize)
         } else {
-            FakeArtwork(song = song, size = artworkSize)
+            MiniPlayerArtwork(song = song, size = artworkSize)
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -332,13 +339,15 @@ private fun EmptyArtwork(artworkSize: Dp) {
 }
 
 @Composable
-private fun FakeArtwork(song: PlaybackPresentation, size: Dp) {
+private fun MiniPlayerArtwork(song: PlaybackPresentation, size: Dp) {
     val palettes = listOf(
         listOf(Color(0xFFADDFF8), Color(0xFFD7CFF4), Color(0xFFFFE0EC)),
         listOf(Color(0xFFC7E8FF), Color(0xFFBBD8EE), Color(0xFFE7F4FF)),
         listOf(Color(0xFFD3E4F5), Color(0xFFE4D9F6), Color(0xFFC7F1ED)),
     )
     val colors = palettes[(song.artworkSeed.hashCode() and Int.MAX_VALUE) % palettes.size]
+    val artworkModel = metadataArtworkModel(song.artworkUrl)
+    val artworkIdentity = metadataArtworkIdentity(song.artworkSeed, song.artworkUrl)
 
     Box(
         modifier = Modifier
@@ -348,11 +357,21 @@ private fun FakeArtwork(song: PlaybackPresentation, size: Dp) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = song.title.take(1),
+            text = metadataTitleLabel(song.title).take(1),
             style = MaterialTheme.typography.titleLarge,
             color = Color.White.copy(alpha = 0.9f),
             fontWeight = FontWeight.SemiBold,
         )
+        if (artworkModel != null) {
+            key(artworkIdentity) {
+                AsyncImage(
+                    model = artworkModel,
+                    contentDescription = null,
+                    modifier = Modifier.size(size),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
     }
 }
 
@@ -473,7 +492,7 @@ private fun ProgressInfo(
             strokeCap = StrokeCap.Round,
         )
         Text(
-            text = formatTime(state.durationMs),
+            text = formatPlayerDurationTime(state.durationMs),
             style = MaterialTheme.typography.bodyMedium,
             color = KcpTheme.colors.textSecondary,
         )
