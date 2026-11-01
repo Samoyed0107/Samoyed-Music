@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecuto
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouCloudWriteRepository
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -53,6 +54,34 @@ class CloudWriteDeleteRepositoryStateTest {
         assertTrue(row["kv_id"].asJsonPrimitive.isString)
         assertEquals("000123", row["kv_id"].asString)
         assertEquals(77L, row["album_audio_id"].asLong)
+    }
+
+    @Test
+    fun deleteDiagnosticsReportClosedVocabularyProviderAckWithoutMembershipIds() = runBlocking {
+        val context = context()
+        val target = CloudMembershipId(context.accountIdentity, "secret-membership-id")
+        val readRepository = recordingReadRepository(
+            ArrayDeque(
+                listOf(
+                    success(context, listOf(item(target, albumAudioId = "77"))),
+                    success(context, emptyList()),
+                ),
+            ),
+        )
+        val lines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(lines::add)
+        try {
+            val result = KugouCloudWriteRepository(readRepository).delete(
+                context.withExecutor { AuthenticatedResponse(200, """{"provider_commit_accepted":true}""") },
+                target,
+            )
+            assertEquals(CloudDeleteOutcome.Succeeded(target), result)
+            assertTrue(lines.any { it.contains("event=CLOUD_WRITE_REQUEST") && it.contains("stage=CLOUD_WRITE_DELETE") })
+            assertTrue(lines.any { it.contains("event=CLOUD_WRITE_RESULT") && it.contains("stage=CLOUD_WRITE_DELETE") && it.contains("http_status=200") && it.contains("transformed_body=true") })
+            assertFalse(lines.joinToString("\n").contains("secret-membership-id"))
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
     }
 
     @Test

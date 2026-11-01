@@ -631,7 +631,10 @@ fun CloudUploadManagerScreen(
     onRecheck: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val active = tasks.count { !it.terminal }
+    val visibleTasks = tasks.filterNot {
+        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded
+    }
+    val active = visibleTasks.count { !it.terminal }
     val completed = tasks.count { it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded }
     val failed = tasks.sumOf(CloudUploadTask::failureCount)
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
@@ -644,14 +647,14 @@ fun CloudUploadManagerScreen(
                 "返回私人音乐云盘",
             )
             Spacer(Modifier.height(KcpSpacing.sm))
-            if (tasks.isEmpty()) {
+            if (visibleTasks.isEmpty()) {
                 CloudCenteredMessage("暂无上传任务", "从云盘页面选择本地歌曲后，任务会显示在这里。", Modifier.weight(1f))
             } else {
                 LazyColumn(
                     Modifier.fillMaxWidth().weight(1f),
                     verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                 ) {
-                    items(tasks, key = CloudUploadTask::taskId) { task ->
+                    items(visibleTasks, key = CloudUploadTask::taskId) { task ->
                         CloudUploadTaskRow(task, onCancel, onRetry, onRecheck)
                     }
                 }

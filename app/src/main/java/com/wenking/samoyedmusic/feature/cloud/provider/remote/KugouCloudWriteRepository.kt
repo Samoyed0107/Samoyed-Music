@@ -7,6 +7,7 @@ import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_DELETE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_DELETE_URL
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
@@ -60,13 +61,47 @@ internal class KugouCloudWriteRepository(
         onPhase(CloudDeletePhase.Committing)
         currentCoroutineContext().ensureActive()
 
+        RuntimeClosureDiagnostics.cloudWriteRequest(
+            stage = "CLOUD_WRITE_DELETE",
+            backend = context.sessionNamespace.backend,
+            method = request.method,
+            binaryBytes = request.binaryBody?.size,
+            fileSizeBytes = null,
+            extension = null,
+            sessionNamespaceMatchesGeneration = context.sessionGeneration.namespace == context.sessionNamespace,
+        )
         var cancelledAfterMutation = false
         val attempt = try {
-            classifyDeleteResponse(context.executor.execute(request))
+            val response = context.executor.execute(request)
+            val classified = classifyDeleteResponse(response)
+            RuntimeClosureDiagnostics.cloudWriteResult(
+                stage = "CLOUD_WRITE_DELETE",
+                backend = context.sessionNamespace.backend,
+                httpStatus = response.statusCode,
+                transportCategory = response.failureCategory,
+                transformedBodyPresent = classified is DeleteAttempt.Accepted,
+            )
+            classified
         } catch (_: CancellationException) {
             cancelledAfterMutation = true
+            RuntimeClosureDiagnostics.cloudWriteResult(
+                stage = "CLOUD_WRITE_DELETE",
+                backend = context.sessionNamespace.backend,
+                httpStatus = null,
+                transportCategory = null,
+                transformedBodyPresent = false,
+                exceptionType = "CancellationException",
+            )
             DeleteAttempt.TransportAmbiguous
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            RuntimeClosureDiagnostics.cloudWriteResult(
+                stage = "CLOUD_WRITE_DELETE",
+                backend = context.sessionNamespace.backend,
+                httpStatus = null,
+                transportCategory = null,
+                transformedBodyPresent = false,
+                exceptionType = error::class.simpleName ?: "Exception",
+            )
             DeleteAttempt.TransportAmbiguous
         }
 

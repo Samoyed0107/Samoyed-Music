@@ -79,6 +79,18 @@ class CloudArchitectureContractTest {
     }
 
     @Test
+    fun uploadManagerHidesSucceededRowsButKeepsUnderlyingTaskState() {
+        val screens = source("CloudScreens.kt")
+        val manager = screens.substringAfter("fun CloudUploadManagerScreen(")
+            .substringBefore("private fun CloudUploadStatusSurface(")
+
+        assertTrue(manager.contains("val visibleTasks = tasks.filterNot"))
+        assertTrue(manager.contains("CloudUploadPhase.Succeeded"))
+        assertTrue(manager.contains("if (visibleTasks.isEmpty())"))
+        assertTrue(manager.contains("items(visibleTasks, key = CloudUploadTask::taskId)"))
+    }
+
+    @Test
     fun cloudMainUsesOneVerticalLazyListAndFrozenScrollContract() {
         val screens = source("CloudScreens.kt")
         val main = screens.substringAfter("fun PrivateMusicCloudScreen(")
