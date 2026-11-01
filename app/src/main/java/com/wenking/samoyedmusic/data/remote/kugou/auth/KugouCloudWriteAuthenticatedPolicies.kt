@@ -410,9 +410,16 @@ private fun parseInitiateCapability(body: String): String? {
     val root = parseProviderObject(body) ?: return null
     if (!providerSucceeded(root)) return null
     val data = root.objectOrNull("data") ?: return null
-    val uploadId = data.providerPositiveLongOrNull("upload_id") ?: return null
-    val externalHost = data.strictStringOrNull("external_host")?.let { runCatching { requireExternalHost(it) }.getOrNull() }
-        ?: return null
+    val uploadId = data.providerPositiveLongOrNull("upload_id")
+    val rawHost = data.strictStringOrNull("external_host")
+    val externalHost = rawHost?.let { runCatching { requireExternalHost(it) }.getOrNull() }
+    RuntimeClosureDiagnostics.cloudWriteInitiateParser(
+        backend = KugouBackend.STANDARD,
+        uploadIdAccepted = uploadId != null,
+        externalHostPresent = rawHost != null,
+        externalHostAccepted = externalHost != null,
+    )
+    if (uploadId == null || externalHost == null) return null
     val result = linkedMapOf<String, Any>(
         "upload_id" to uploadId,
         "external_host" to externalHost,

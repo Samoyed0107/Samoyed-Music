@@ -173,6 +173,11 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertTrue(initiateWire.contains("backend=STANDARD"))
         assertTrue(initiateWire.contains("upload_id_type=STRING"))
         assertTrue(initiateWire.contains("external_host_shape=AUTHORITY"))
+        val initiateParser = diagnosticLines.single { it.startsWith("event=CLOUD_WRITE_INITIATE_PARSER") }
+        assertTrue(initiateParser.contains("backend=STANDARD"))
+        assertTrue(initiateParser.contains("upload_id_accepted=true"))
+        assertTrue(initiateParser.contains("external_host_present=true"))
+        assertTrue(initiateParser.contains("external_host_accepted=true"))
         val acceptedJson = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
         assertEquals(123L, acceptedJson["upload_id"].asLong)
         assertEquals("upload.example.com:443", acceptedJson["external_host"].asString)
