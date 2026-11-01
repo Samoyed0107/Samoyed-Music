@@ -185,12 +185,16 @@ class KugouCloudWriteAuthenticatedPolicyTest {
 
         listOf(
             """{"status":1,"data":{"external_host":"upload.example.com"}}""",
-            """{"status":1,"data":{"upload_id":0,"external_host":"upload.example.com"}}""",
-            """{"status":1,"data":{"upload_id":"bad","external_host":"upload.example.com"}}""",
-            """{"status":1,"data":{"upload_id":1,"external_host":"http://upload.example.com"}}""",
             """{"status":1,"data":{"upload_id":1,"external_host":"upload.example.com/path"}}""",
+            """{"status":1,"data":{"upload_id":1,"external_host":"upload.example.com?x=1"}}""",
             """{"status":1,"data":{"upload_id":1,"external_host":"u:p@upload.example.com"}}""",
         ).forEach { body -> assertNull(prepared.responseBodyTransformer(KugouAuthHttpResponse(200, body))) }
+        val httpHostAccepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(200, """{"status":1,"data":{"upload_id":"bad","external_host":"http://upload.example.com"}}"""),
+        )
+        val httpHostJson = JsonParser.parseString(requireNotNull(httpHostAccepted)).asJsonObject
+        assertEquals("bad", httpHostJson["upload_id"].asString)
+        assertEquals("upload.example.com", httpHostJson["external_host"].asString)
         assertRejected(policy, initiateLogical())
         assertRejected(policy, initiateLogical(ByteArray(65_537)))
         assertNull(
@@ -204,7 +208,41 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     }
 
     @Test
-    fun uploadPart_acceptsOnlySchemeLessAuthority_andPreservesRawBinaryBodyByteForByte() {
+    fun initiate_trustsProviderCapabilityTokens_withoutLongOrDnsSelfGates() {
+        val policy = KugouCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L })
+        val prepared = policy.prepare(initiateLogical(byteArrayOf(1, 2, 3)), credential, device)
+        val accepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(
+                200,
+                """{"status":"1","error_code":"0","data":{"upload_id":"UP-opaque-18446744073709551616","external_host":" upload.example.com:443 ","x-bss-filename":"provider-hash","receipt":"r1"}}""",
+            ),
+        )
+        val json = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
+        assertEquals("UP-opaque-18446744073709551616", json["upload_id"].asString)
+        assertEquals("upload.example.com:443", json["external_host"].asString)
+    }
+
+    @Test
+    fun partAndComplete_forwardOpaqueProviderUploadId() {
+        val token = "UP-opaque-18446744073709551616"
+        val bytes = byteArrayOf(1, 2, 3)
+        val part = KugouCloudWriteUploadPartPolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            partLogical(bytes = bytes, uploadId = token),
+            credential,
+            device,
+        ).request
+        assertEquals(token, part.url.queryParameter("upload_id"))
+
+        val complete = KugouCloudWriteUploadCompletePolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            completeLogical(uploadId = token),
+            credential,
+            device,
+        ).request
+        assertEquals(token, complete.url.queryParameter("upload_id"))
+    }
+
+    @Test
+    fun uploadPart_acceptsProviderOriginCapability_andPreservesRawBinaryBodyByteForByte() {
         val bytes = byteArrayOf(0, 1, 2, 0x7f, 0x80.toByte(), 0xff.toByte())
         val policy = KugouCloudWriteUploadPartPolicy(clockSeconds = { 1_700_000_000L })
         val prepared = policy.prepare(partLogical(bytes = bytes), credential, device)
@@ -224,16 +262,26 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertEquals(1024 * 1024, CLOUD_WRITE_CLIENT_PART_SIZE_BYTES)
 
         assertRejected(policy, partLogical(endpoint = "https://upload.example.com/v4/multipart/musicclound/upload_part", bytes = bytes))
+        assertEquals(
+            "upload.example.com",
+            policy.prepare(partLogical(externalHost = "http://upload.example.com", bytes = bytes), credential, device).request.url.host,
+        )
+        assertEquals(
+            "upload.example.com",
+            policy.prepare(partLogical(externalHost = "https://upload.example.com", bytes = bytes), credential, device).request.url.host,
+        )
         listOf(
-            "http://upload.example.com",
-            "https://upload.example.com",
             "upload.example.com/path",
             "upload.example.com?x=1",
             "upload.example.com#f",
             "u:p@upload.example.com",
-            "upload.example.com\n",
+            "upload.exa\nmple.com",
             "",
         ).forEach { host -> assertRejected(policy, partLogical(externalHost = host, bytes = bytes)) }
+        assertEquals(
+            "upload.example.com",
+            policy.prepare(partLogical(externalHost = "  upload.example.com  ", bytes = bytes), credential, device).request.url.host,
+        )
     }
 
     @Test
@@ -371,6 +419,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         endpoint: String = CLOUD_WRITE_UPLOAD_PART_LOGICAL_ENDPOINT,
         externalHost: String = "upload.example.com:443",
         bytes: ByteArray,
+        uploadId: String = "123",
     ) = AuthenticatedRequest(
         backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_PART_PURPOSE,
@@ -381,12 +430,12 @@ class KugouCloudWriteAuthenticatedPolicyTest {
             "authorization" to "provider-capability",
             "filename" to FILE_MD5,
             "partnumber" to "2",
-            "upload_id" to "123",
+            "upload_id" to uploadId,
         ),
         binaryBody = bytes,
     )
 
-    private fun completeLogical() = AuthenticatedRequest(
+    private fun completeLogical(uploadId: String = "123") = AuthenticatedRequest(
         backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE,
         endpoint = CLOUD_WRITE_UPLOAD_COMPLETE_LOGICAL_ENDPOINT,
@@ -396,7 +445,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
             "authorization" to "provider-capability",
             "filename" to FILE_MD5,
             "partnumber" to "3",
-            "upload_id" to "123",
+            "upload_id" to uploadId,
         ),
     )
 

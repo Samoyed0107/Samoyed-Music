@@ -145,11 +145,11 @@ internal class KugouCloudWriteUploadPartPolicy(
             setOf("external_host", "authorization", "filename", "partnumber", "upload_id"),
             "Cloud-W upload-part",
         )
-        val externalHost = requireExternalHost(request.query.getValue("external_host"))
+        val externalHost = requireProviderHostCapability(request.query.getValue("external_host"))
         val authorization = requireCapability(request.query.getValue("authorization"))
         val filename = requireMd5(request.query.getValue("filename"), "Cloud-W upload-part filename")
         val partNumber = requirePositiveDecimal(request.query.getValue("partnumber"), "Cloud-W upload-part partnumber")
-        val uploadId = requirePositiveDecimal(request.query.getValue("upload_id"), "Cloud-W upload-part upload_id")
+        val uploadId = requireProviderCapabilityToken(request.query.getValue("upload_id"), "upload_id")
         val binaryBody = request.binaryBody?.takeIf(ByteArray::isNotEmpty)
             ?: rejectCloudWrite("Cloud-W upload-part requires a non-empty binary payload.")
         if (binaryBody.size > CLOUD_WRITE_CLIENT_PART_SIZE_BYTES) {
@@ -193,11 +193,11 @@ internal class KugouCloudWriteUploadCompletePolicy(
             setOf("external_host", "authorization", "filename", "partnumber", "upload_id"),
             "Cloud-W upload-complete",
         )
-        val externalHost = requireExternalHost(request.query.getValue("external_host"))
+        val externalHost = requireProviderHostCapability(request.query.getValue("external_host"))
         val authorization = requireCapability(request.query.getValue("authorization"))
         val filename = requireMd5(request.query.getValue("filename"), "Cloud-W upload-complete filename")
         val partNumber = requirePositiveDecimal(request.query.getValue("partnumber"), "Cloud-W upload-complete partnumber")
-        val uploadId = requirePositiveDecimal(request.query.getValue("upload_id"), "Cloud-W upload-complete upload_id")
+        val uploadId = requireProviderCapabilityToken(request.query.getValue("upload_id"), "upload_id")
         val query = bssBaseQuery(credential, device, clockSeconds()).apply {
             put("bucket", CLOUD_BUCKET)
             put("authorization", authorization)
@@ -382,20 +382,29 @@ private fun requireBoundedValue(value: String, name: String) {
     }
 }
 
-private fun requireExternalHost(value: String): String {
-    if (value.isBlank() || value.length > 512 || value.any { it.isWhitespace() || it.isISOControl() } ||
-        value.contains("://") || value.any { it == '/' || it == '\\' || it == '?' || it == '#' || it == '@' }
-    ) {
-        rejectCloudWrite("Cloud-W external_host must be a scheme-less authority.")
+private fun requireProviderCapabilityToken(value: String, name: String): String {
+    val normalized = value.trim()
+    if (normalized.isEmpty() || normalized.length > 4_096 || normalized.any(Char::isISOControl)) {
+        rejectCloudWrite("Cloud-W Provider $name capability is invalid.")
     }
-    val parsed = "https://$value/".toHttpUrlOrNull()
-        ?: rejectCloudWrite("Cloud-W external_host is not a valid authority.")
-    if (parsed.scheme != "https" || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
-        parsed.encodedPath != "/" || parsed.query != null || parsed.fragment != null || parsed.host.isBlank()
-    ) {
-        rejectCloudWrite("Cloud-W external_host is outside the accepted authority shape.")
+    return normalized
+}
+
+private fun requireProviderHostCapability(value: String): String {
+    val normalized = value.trim()
+    if (normalized.isEmpty() || normalized.length > 512 || normalized.any { it.isWhitespace() || it.isISOControl() }) {
+        rejectCloudWrite("Cloud-W external_host capability is invalid.")
     }
-    return value
+    val authority = when {
+        normalized.startsWith("https://", ignoreCase = true) -> normalized.substring(8)
+        normalized.startsWith("http://", ignoreCase = true) -> normalized.substring(7)
+        normalized.contains("://") -> rejectCloudWrite("Cloud-W external_host capability scheme is unsupported.")
+        else -> normalized
+    }.removeSuffix("/")
+    if (authority.isEmpty() || authority.any { it == '/' || it == '\\' || it == '?' || it == '#' || it == '@' }) {
+        rejectCloudWrite("Cloud-W external_host capability contains unsafe URL structure.")
+    }
+    return authority
 }
 
 private fun parseUploadAuthorization(body: String): String? {
@@ -410,9 +419,9 @@ private fun parseInitiateCapability(body: String): String? {
     val root = parseProviderObject(body) ?: return null
     if (!providerSucceeded(root)) return null
     val data = root.objectOrNull("data") ?: return null
-    val uploadId = data.providerPositiveLongOrNull("upload_id")
+    val uploadId = data.providerCapabilityTokenOrNull("upload_id")
     val rawHost = data.strictStringOrNull("external_host")
-    val externalHost = rawHost?.let { runCatching { requireExternalHost(it) }.getOrNull() }
+    val externalHost = rawHost?.let { runCatching { requireProviderHostCapability(it) }.getOrNull() }
     RuntimeClosureDiagnostics.cloudWriteInitiateParser(
         backend = KugouBackend.STANDARD,
         uploadIdAccepted = uploadId != null,
@@ -452,12 +461,12 @@ private fun parseProviderCommitAccepted(body: String): String? {
 }
 
 private fun providerSucceeded(root: JsonObject): Boolean {
-    val status = root.strictJsonLongOrNull("status") ?: return false
+    val status = root.providerNonnegativeLongOrNull("status") ?: return false
     if (status != 1L) return false
     val errorCode = root.get("error_code") ?: root.get("errcode")
     if (errorCode != null && !errorCode.isJsonNull) {
         val primitive = errorCode.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return false
-        if (!primitive.isNumber || primitive.asString.toLongOrNull() != 0L) return false
+        if (primitive.providerNonnegativeLongOrNull() != 0L) return false
     }
     return true
 }
@@ -531,12 +540,21 @@ private fun JsonObject.strictStringOrNull(name: String): String? {
     return primitive.takeIf { it.isString }?.asString
 }
 
-private fun JsonObject.providerPositiveLongOrNull(name: String): Long? {
+private fun JsonObject.providerCapabilityTokenOrNull(name: String): String? {
     val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
     if (!primitive.isNumber && !primitive.isString) return null
-    val raw = primitive.asString
-    if (!POSITIVE_DECIMAL.matches(raw)) return null
-    return raw.toLongOrNull()?.takeIf { it > 0L }
+    val raw = primitive.asString.trim()
+    return raw.takeIf { it.isNotEmpty() && it.length <= 4_096 && it.none(Char::isISOControl) }
+}
+
+private fun JsonObject.providerNonnegativeLongOrNull(name: String): Long? =
+    get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive?.providerNonnegativeLongOrNull()
+
+private fun com.google.gson.JsonPrimitive.providerNonnegativeLongOrNull(): Long? {
+    if (!isNumber && !isString) return null
+    val raw = asString.trim()
+    if (!NONNEGATIVE_JSON_INTEGER.matches(raw)) return null
+    return raw.toLongOrNull()
 }
 
 private fun JsonObject.strictPositiveJsonLongOrNull(name: String): Long? =

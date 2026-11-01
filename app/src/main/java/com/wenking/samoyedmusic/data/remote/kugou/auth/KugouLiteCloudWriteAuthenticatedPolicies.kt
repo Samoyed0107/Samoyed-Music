@@ -146,7 +146,7 @@ internal class KugouLiteCloudWriteUploadPartPolicy(
         val authorization = liteRequireCapability(request.query.getValue("authorization"))
         val filename = liteRequireMd5(request.query.getValue("filename"), "filename")
         val partNumber = liteRequirePositiveDecimal(request.query.getValue("partnumber"), "partnumber")
-        val uploadId = liteRequirePositiveDecimal(request.query.getValue("upload_id"), "upload_id")
+        val uploadId = liteRequireProviderCapability(request.query.getValue("upload_id"), "upload_id")
         val bytes = request.binaryBody?.takeIf(ByteArray::isNotEmpty)
             ?: rejectLiteCloudWrite("Lite Cloud-W part requires a non-empty binary payload.")
         if (bytes.size > CLOUD_WRITE_CLIENT_PART_SIZE_BYTES) {
@@ -198,7 +198,7 @@ internal class KugouLiteCloudWriteUploadCompletePolicy(
         val authorization = liteRequireCapability(request.query.getValue("authorization"))
         val filename = liteRequireMd5(request.query.getValue("filename"), "filename")
         val partNumber = liteRequirePositiveDecimal(request.query.getValue("partnumber"), "partnumber")
-        val uploadId = liteRequirePositiveDecimal(request.query.getValue("upload_id"), "upload_id")
+        val uploadId = liteRequireProviderCapability(request.query.getValue("upload_id"), "upload_id")
         val query = liteBssBase(credential, device, clockSeconds()).apply {
             put("bucket", LITE_CLOUD_BUCKET)
             put("authorization", authorization)
@@ -428,6 +428,14 @@ private fun liteRequirePositiveDecimal(value: String, name: String): String {
 
 private fun liteRequireCapability(value: String): String = value.also { liteRequireBounded(it, "authorization") }
 
+private fun liteRequireProviderCapability(value: String, name: String): String {
+    val normalized = value.trim()
+    if (normalized.isEmpty() || normalized.length > LITE_MAX_VALUE || normalized.any(Char::isISOControl)) {
+        rejectLiteCloudWrite("Lite Cloud-W Provider $name capability is invalid.")
+    }
+    return normalized
+}
+
 private fun liteRequireBounded(value: String, name: String) {
     if (value.isBlank() || value.length > LITE_MAX_VALUE || value.any(Char::isISOControl)) {
         rejectLiteCloudWrite("Lite Cloud-W $name is invalid.")
@@ -435,33 +443,19 @@ private fun liteRequireBounded(value: String, name: String) {
 }
 
 private fun liteRequireExternalHost(value: String): String {
-    if (
-        value.isBlank() || value.length > 512 ||
-        value.any { it.isWhitespace() || it.isISOControl() }
-    ) rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
-
-    val authority = if (value.startsWith("https://", ignoreCase = true)) {
-        val absolute = value.toHttpUrlOrNull()
-            ?: rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
-        if (
-            absolute.scheme != "https" || absolute.username.isNotEmpty() || absolute.password.isNotEmpty() ||
-            absolute.encodedPath != "/" || absolute.query != null || absolute.fragment != null
-        ) rejectLiteCloudWrite("Lite Cloud-W external_host is outside the accepted authority.")
-        value.substringAfter("://").removeSuffix("/")
-    } else {
-        if (value.contains("://")) rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
-        value
+    val normalized = value.trim()
+    if (normalized.isEmpty() || normalized.length > 512 || normalized.any { it.isWhitespace() || it.isISOControl() }) {
+        rejectLiteCloudWrite("Lite Cloud-W external_host capability is invalid.")
     }
-
-    if (authority.any { it == '/' || it == '\\' || it == '?' || it == '#' || it == '@' }) {
-        rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
+    val authority = when {
+        normalized.startsWith("https://", ignoreCase = true) -> normalized.substring(8)
+        normalized.startsWith("http://", ignoreCase = true) -> normalized.substring(7)
+        normalized.contains("://") -> rejectLiteCloudWrite("Lite Cloud-W external_host capability scheme is unsupported.")
+        else -> normalized
+    }.removeSuffix("/")
+    if (authority.isEmpty() || authority.any { it == '/' || it == '\\' || it == '?' || it == '#' || it == '@' }) {
+        rejectLiteCloudWrite("Lite Cloud-W external_host capability contains unsafe URL structure.")
     }
-    val parsed = "https://$authority/".toHttpUrlOrNull()
-        ?: rejectLiteCloudWrite("Lite Cloud-W external_host is invalid.")
-    if (
-        parsed.scheme != "https" || parsed.username.isNotEmpty() || parsed.password.isNotEmpty() ||
-        parsed.encodedPath != "/" || parsed.query != null || parsed.fragment != null
-    ) rejectLiteCloudWrite("Lite Cloud-W external_host is outside the accepted authority.")
     return authority
 }
 
@@ -558,7 +552,7 @@ private fun liteParseInitiateCapability(body: String): String? {
     val root = liteProviderObject(body) ?: return null
     if (!root.liteProviderSucceeded()) return null
     val data = root["data"]?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
-    val uploadId = data.liteProviderPositiveLong("upload_id")
+    val uploadId = data.liteProviderCapability("upload_id")
     val rawHost = data.liteProviderString("external_host")
     val host = rawHost?.let { runCatching { liteRequireExternalHost(it) }.getOrNull() }
     RuntimeClosureDiagnostics.cloudWriteInitiateParser(
@@ -619,6 +613,13 @@ private fun JsonObject.liteProviderSucceeded(): Boolean {
 
 private fun JsonObject.liteProviderString(name: String): String? =
     get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive?.takeIf { it.isString }?.asString
+
+private fun JsonObject.liteProviderCapability(name: String): String? {
+    val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
+    if (!primitive.isNumber && !primitive.isString) return null
+    val raw = primitive.asString.trim()
+    return raw.takeIf { it.isNotEmpty() && it.length <= LITE_MAX_VALUE && it.none(Char::isISOControl) }
+}
 
 private fun JsonObject.liteProviderPositiveLong(name: String): Long? =
     liteProviderNonnegativeLong(name)?.takeIf { it > 0L }

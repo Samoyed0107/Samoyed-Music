@@ -183,13 +183,15 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
         assertEquals(123L, acceptedJson["upload_id"].asLong)
         assertEquals("upload.example.com:443", acceptedJson["external_host"].asString)
 
-        assertNull(
-            prepared.responseBodyTransformer(
-                KugouAuthHttpResponse(
-                    200,
-                    """{"status":1,"error_code":0,"data":{"upload_id":123,"external_host":"http://upload.example.com"}}""",
-                ),
+        val httpHostAccepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(
+                200,
+                """{"status":1,"error_code":0,"data":{"upload_id":123,"external_host":"http://upload.example.com"}}""",
             ),
+        )
+        assertEquals(
+            "upload.example.com",
+            JsonParser.parseString(requireNotNull(httpHostAccepted)).asJsonObject["external_host"].asString,
         )
     }
 
@@ -221,6 +223,76 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
         )
         val acceptedJson = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
         assertEquals(123L, acceptedJson["upload_id"].asLong)
+    }
+
+    @Test
+    fun liteUploadCapabilities_doNotRequireLongUploadId_orStrictHostParser() {
+        val token = "UP-opaque-18446744073709551616"
+        val initiate = KugouLiteCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE,
+                endpoint = CLOUD_WRITE_UPLOAD_INITIATE_URL,
+                method = "POST",
+                query = mapOf(
+                    "filename" to FILE_MD5,
+                    "extendname" to "mp3",
+                    "filesize" to "123456",
+                    "authorization" to "provider-capability",
+                ),
+                binaryBody = byteArrayOf(1, 2, 3),
+            ),
+            credential,
+            device,
+        )
+        val accepted = initiate.responseBodyTransformer(
+            KugouAuthHttpResponse(
+                200,
+                """{"status":"1","error_code":"0","data":{"upload_id":"$token","external_host":" https://upload.example.com:443/ ","x-bss-filename":"provider-hash","receipt":"r1"}}""",
+            ),
+        )
+        val acceptedJson = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
+        assertEquals(token, acceptedJson["upload_id"].asString)
+        assertEquals("upload.example.com:443", acceptedJson["external_host"].asString)
+
+        val part = KugouLiteCloudWriteUploadPartPolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = CLOUD_WRITE_UPLOAD_PART_PURPOSE,
+                endpoint = CLOUD_WRITE_UPLOAD_PART_LOGICAL_ENDPOINT,
+                method = "POST",
+                query = mapOf(
+                    "external_host" to "upload.example.com:443",
+                    "authorization" to "provider-capability",
+                    "filename" to FILE_MD5,
+                    "partnumber" to "1",
+                    "upload_id" to token,
+                ),
+                binaryBody = byteArrayOf(1, 2, 3),
+            ),
+            credential,
+            device,
+        ).request
+        assertEquals(token, part.url.queryParameter("upload_id"))
+
+        val complete = KugouLiteCloudWriteUploadCompletePolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE,
+                endpoint = CLOUD_WRITE_UPLOAD_COMPLETE_LOGICAL_ENDPOINT,
+                method = "POST",
+                query = mapOf(
+                    "external_host" to "upload.example.com:443",
+                    "authorization" to "provider-capability",
+                    "filename" to FILE_MD5,
+                    "partnumber" to "1",
+                    "upload_id" to token,
+                ),
+            ),
+            credential,
+            device,
+        ).request
+        assertEquals(token, complete.url.queryParameter("upload_id"))
     }
 
     @Test

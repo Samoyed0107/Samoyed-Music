@@ -59,6 +59,9 @@ class CloudUploadRepositoryStateTest {
         assertEquals(1, requests.count { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE })
         val initiate = requests.single { it.purpose == CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE }
         assertArrayEquals(fingerprint.tail64KiB, requireNotNull(initiate.binaryBody))
+        val opaqueUploadId = "UP-opaque-18446744073709551616"
+        requests.filter { it.purpose == CLOUD_WRITE_UPLOAD_PART_PURPOSE || it.purpose == CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE }
+            .forEach { assertEquals(opaqueUploadId, it.query["upload_id"]) }
         val addFiles = requests.single { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE }
         assertTrue(requireNotNull(addFiles.body).contains("\"name\":\"Artist - Upload song.mp3\""))
         assertTrue(requireNotNull(addFiles.body).contains("\"list_ver\":9"))
@@ -144,7 +147,7 @@ class CloudUploadRepositoryStateTest {
         CLOUD_WRITE_UPLOAD_AUTH_PURPOSE -> AuthenticatedResponse(200, """{"authorization":"auth-capability"}""")
         CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE -> AuthenticatedResponse(
             200,
-            """{"upload_id":91,"external_host":"upload.example.com"}""",
+            """{"upload_id":"UP-opaque-18446744073709551616","external_host":"upload.example.com"}""",
         )
         CLOUD_WRITE_UPLOAD_PART_PURPOSE -> AuthenticatedResponse(
             200,

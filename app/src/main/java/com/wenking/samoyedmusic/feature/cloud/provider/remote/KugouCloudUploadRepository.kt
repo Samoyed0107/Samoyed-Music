@@ -92,7 +92,7 @@ internal class KugouCloudUploadRepository(
                 binaryBody = fingerprint.tail64KiB,
             ),
         ) ?: return CloudUploadOutcome.Failed("Provider 未建立上传事务。", fingerprint)
-        val uploadId = initiate.positiveLong("upload_id")
+        val uploadId = initiate.providerCapability("upload_id")
             ?: return CloudUploadOutcome.Failed("Provider 上传事务缺少 upload_id。", fingerprint)
         val externalHost = initiate.string("external_host")
             ?: return CloudUploadOutcome.Failed("Provider 上传事务缺少上传主机。", fingerprint)
@@ -113,7 +113,7 @@ internal class KugouCloudUploadRepository(
                             "authorization" to authorization,
                             "filename" to fingerprint.md5,
                             "partnumber" to partNumber.toString(),
-                            "upload_id" to uploadId.toString(),
+                            "upload_id" to uploadId,
                         ),
                         binaryBody = bytes,
                     ),
@@ -153,7 +153,7 @@ internal class KugouCloudUploadRepository(
                     "authorization" to authorization,
                     "filename" to fingerprint.md5,
                     "partnumber" to lastPart.toString(),
-                    "upload_id" to uploadId.toString(),
+                    "upload_id" to uploadId,
                 ),
             ),
         )
@@ -318,6 +318,12 @@ internal class KugouCloudUploadRepository(
 
     private fun JsonObject.string(name: String): String? =
         get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString?.takeIf(String::isNotBlank)
+
+    private fun JsonObject.providerCapability(name: String): String? {
+        val primitive = get(name)?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive ?: return null
+        if (!primitive.isString && !primitive.isNumber) return null
+        return primitive.asString.trim().takeIf { it.isNotEmpty() && it.length <= 8_192 && it.none(Char::isISOControl) }
+    }
 
     private fun JsonObject.positiveLong(name: String): Long? =
         get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asLong?.takeIf { it > 0L }
