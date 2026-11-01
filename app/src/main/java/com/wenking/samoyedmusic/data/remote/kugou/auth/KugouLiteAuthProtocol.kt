@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.diagnostics.RankPadDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
+import com.wenking.samoyedmusic.data.remote.kugou.CLOUD_SOURCE_RESOLVE_PURPOSE
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -15,6 +16,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
 import com.wenking.samoyedmusic.feature.account.auth.AuthProviderGateway
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDispatchAdmission
@@ -28,6 +30,7 @@ import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
 import com.wenking.samoyedmusic.feature.account.auth.SecureSessionValidator
 import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
 import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
+import com.wenking.samoyedmusic.feature.cloud.provider.remote.CLOUD_READ_PURPOSE
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
 import java.security.MessageDigest
@@ -495,6 +498,11 @@ internal class KugouLiteAuthProviderGateway(
     private val transport: KugouAuthTransport = OkHttpKugouAuthTransport(),
     private val gson: Gson = Gson(),
     private val vipWireFactory: KugouLiteVipWireFactory = KugouLiteVipWireFactory(),
+    private val cloudReadPolicy: KugouLiteCloudReadAuthenticatedPolicy = KugouLiteCloudReadAuthenticatedPolicy(),
+    private val cloudCapacityPolicy: KugouLiteCloudCapacityAuthenticatedPolicy = KugouLiteCloudCapacityAuthenticatedPolicy(),
+    private val cloudPlaybackPolicy: KugouLiteCloudPlaybackAuthenticatedPolicy = KugouLiteCloudPlaybackAuthenticatedPolicy(),
+    private val cloudWritePolicies: Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
+        productionLiteCloudWriteAuthenticatedPolicies(),
 ) : AuthProviderGateway, SecureSessionValidator {
     override val isConfiguredByEvidence: Boolean = true
 
@@ -642,9 +650,113 @@ internal class KugouLiteAuthProviderGateway(
             }
         }
         if (
+            request.purpose == CLOUD_READ_PURPOSE ||
+            request.purpose == com.wenking.samoyedmusic.feature.cloud.provider.remote.CLOUD_CAPACITY_PURPOSE
+        ) {
+            val prepared = runCatching {
+                if (request.purpose == CLOUD_READ_PURPOSE) {
+                    cloudReadPolicy.prepare(request, credential, device)
+                } else {
+                    cloudCapacityPolicy.prepare(request, credential, device)
+                }
+            }.getOrElse {
+                return AuthenticatedResponse(
+                    400,
+                    "Lite Cloud read/capacity logical request was rejected by the accepted provider policy.",
+                )
+            }
+            val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {
+                transport.executeAuthenticated(prepared.request, admission)
+            } else if (admission != null) {
+                return AuthenticatedResponse(
+                    AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
+                    "Lite authenticated transport cannot provide generation-bound admission.",
+                )
+            } else {
+                transport.execute(prepared.request)
+            }
+            return when (val result = transportResult) {
+                is AuthGatewayResult.Success -> {
+                    val transformedBody = runCatching {
+                        prepared.responseBodyTransformer(result.value)
+                    }.getOrNull()
+                    val transformedBodyBytes = runCatching {
+                        prepared.responseBodyBytesTransformer(result.value)
+                    }.getOrNull()
+                    AuthenticatedResponse(
+                        statusCode = result.value.statusCode,
+                        body = transformedBody.orEmpty(),
+                        bodyBytes = transformedBodyBytes,
+                        safeProviderHeaders = result.value.headers
+                            .filterKeys { name ->
+                                LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
+                                    safeName.equals(name, ignoreCase = true)
+                                }
+                            }
+                            .filterValues(String::isNotBlank),
+                    )
+                }
+                is AuthGatewayResult.Failure -> AuthenticatedResponse(
+                    599,
+                    result.error.toString(),
+                    failureCategory = result.diagnosticCategory,
+                    transportFailure = result.error,
+                )
+            }
+        }
+        cloudWritePolicies[request.purpose]?.let { policy ->
+            val prepared = runCatching {
+                policy.prepare(request, credential, device)
+            }.getOrElse {
+                return AuthenticatedResponse(
+                    400,
+                    "Lite Cloud write logical request was rejected by the accepted provider policy.",
+                )
+            }
+            val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {
+                transport.executeAuthenticated(prepared.request, admission)
+            } else if (admission != null) {
+                return AuthenticatedResponse(
+                    AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS,
+                    "Lite authenticated transport cannot provide generation-bound admission.",
+                )
+            } else {
+                transport.execute(prepared.request)
+            }
+            return when (val result = transportResult) {
+                is AuthGatewayResult.Success -> {
+                    val transformedBody = runCatching {
+                        prepared.responseBodyTransformer(result.value)
+                    }.getOrNull()
+                    val transformedBodyBytes = runCatching {
+                        prepared.responseBodyBytesTransformer(result.value)
+                    }.getOrNull()
+                    AuthenticatedResponse(
+                        statusCode = result.value.statusCode,
+                        body = transformedBody.orEmpty(),
+                        bodyBytes = transformedBodyBytes,
+                        safeProviderHeaders = result.value.headers
+                            .filterKeys { name ->
+                                LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
+                                    safeName.equals(name, ignoreCase = true)
+                                }
+                            }
+                            .filterValues(String::isNotBlank),
+                    )
+                }
+                is AuthGatewayResult.Failure -> AuthenticatedResponse(
+                    599,
+                    result.error.toString(),
+                    failureCategory = result.diagnosticCategory,
+                    transportFailure = result.error,
+                )
+            }
+        }
+        if (
             request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE &&
             request.purpose != ACCOUNT_READ_PURPOSE &&
             request.purpose != LISTENING_RANK_READ_AUTHENTICATED_PURPOSE &&
+            request.purpose != CLOUD_SOURCE_RESOLVE_PURPOSE &&
             request.purpose != LITE_VIP_ENTITLEMENT_PURPOSE &&
             request.purpose != LITE_VIP_PRIVILEGE_PURPOSE &&
             request.purpose != LITE_VIP_IDENTITY_PURPOSE &&
@@ -665,6 +777,7 @@ internal class KugouLiteAuthProviderGateway(
                 PROFILE_READ_AUTHENTICATED_PURPOSE -> requestFactory.profileRead(request, credential, device)
                 ACCOUNT_READ_PURPOSE -> requestFactory.accountCollectionRead(request, credential, device)
                 LISTENING_RANK_READ_AUTHENTICATED_PURPOSE -> requestFactory.listeningRankRead(request, credential, device)
+                CLOUD_SOURCE_RESOLVE_PURPOSE -> cloudPlaybackPolicy.prepare(request, credential, device).request
                 LITE_VIP_ENTITLEMENT_PURPOSE,
                 LITE_VIP_PRIVILEGE_PURPOSE,
                 LITE_VIP_IDENTITY_PURPOSE,
@@ -712,7 +825,12 @@ internal class KugouLiteAuthProviderGateway(
                 RuntimeClosureDiagnostics.rankSynthetic599ForPadRank(
                     coroutineContext[RankPadDiagnosticAttempt], result.diagnosticCategory,
                 )
-                AuthenticatedResponse(599, result.error.toString(), failureCategory = result.diagnosticCategory)
+                AuthenticatedResponse(
+                    599,
+                    result.error.toString(),
+                    failureCategory = result.diagnosticCategory,
+                    transportFailure = result.error,
+                )
             }
         }
     }
@@ -805,6 +923,12 @@ private fun liteSignedQuery(query: Map<String, String>, body: String): String {
     return md5Hex(LITE_APP_KEY + fields + body + LITE_APP_KEY)
 }
 
+internal fun liteCloudSignParamsKey(
+    appId: String,
+    clientVersion: String,
+    clientTime: String,
+): String = md5Hex("$appId$LITE_APP_KEY$clientVersion$clientTime")
+
 private fun JsonElement?.jsonIntOrNull(): Int? = runCatching {
     this?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asInt
 }.getOrNull()
@@ -837,9 +961,18 @@ private fun aesDecrypt(ciphertext: ByteArray, key: ByteArray, iv: ByteArray): By
         doFinal(ciphertext)
     }
 
+internal fun liteRsaPkcs1Encrypt(input: ByteArray): ByteArray =
+    Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
+        val publicKey = KeyFactory.getInstance("RSA").generatePublic(
+            X509EncodedKeySpec(requireNotNull(LITE_RSA_PUBLIC_KEY_BASE64.decodeBase64()).toByteArray()),
+        )
+        init(Cipher.ENCRYPT_MODE, publicKey)
+        doFinal(input)
+    }
+
 private fun rawRsaNoPadding(input: ByteArray): ByteArray {
     val publicKey = KeyFactory.getInstance("RSA").generatePublic(
-        X509EncodedKeySpec(requireNotNull(LITE_RSA_PUBLIC_KEY.decodeBase64()).toByteArray()),
+        X509EncodedKeySpec(requireNotNull(LITE_RSA_PUBLIC_KEY_BASE64.decodeBase64()).toByteArray()),
     ) as RSAPublicKey
     val length = (publicKey.modulus.bitLength() + 7) / 8
     require(input.size <= length)
@@ -879,7 +1012,7 @@ private const val LITE_QR_USER_AGENT = "Android15-1070-11083-46-0-DiscoveryDRADP
 private const val LITE_DEFAULT_MAC = "02:00:00:00:00:00"
 private const val MAX_RESPONSE_BYTES = 65_536
 private val LITE_SAFE_PROVIDER_RESPONSE_HEADERS = setOf("ssa-code", "ssaCode", "eventid", "event-id")
-private const val LITE_RSA_PUBLIC_KEY = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
+internal const val LITE_RSA_PUBLIC_KEY_BASE64 = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"
 private val LITE_P3_KEY = "c24f74ca2820225badc01946dba4fdf7".toByteArray(StandardCharsets.US_ASCII)
 private val LITE_P3_IV = "adc01946dba4fdf7".toByteArray(StandardCharsets.US_ASCII)
 private val LITE_T1_KEY = "5e4ef500e9597fe004bd09a46d8add98".toByteArray(StandardCharsets.US_ASCII)

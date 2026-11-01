@@ -11,6 +11,11 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.RuntimeSessionIncarnation
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.download.CompletedDownload
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadPartialDescriptor
@@ -28,7 +33,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-private const val CURRENT_SCHEMA_VERSION = 3
+private const val CURRENT_SCHEMA_VERSION = 4
 private const val STATE_DIRECTORY = "managed_download"
 private const val STATE_FILE = "managed_download_state.json"
 
@@ -46,11 +51,25 @@ interface ManagedDownloadRepository {
     fun listAttempts(): List<ManagedDownloadAttempt>
     fun listCompleted(): List<CompletedDownload>
     fun hasBlockingIdentity(request: DownloadRequestIdentity): Boolean =
-        listAttempts().any { it.requestIdentity.ownershipKey == request.ownershipKey } ||
-            listCompleted().any {
-                it.requestIdentity.ownershipKey == request.ownershipKey &&
-                    it.availability != ManagedDownloadAvailability.Missing
-            }
+        if (request.nativeCloud != null) {
+            // Cloud admission retires stale active generations before this guard is evaluated.
+            // The durable repository therefore keeps one active owner per Cloud membership lane,
+            // matching validatePersistentState instead of pretending a second generation can be
+            // inserted beside the stale attempt.
+            listAttempts().any { it.requestIdentity.ownershipKey == request.ownershipKey } ||
+                listCompleted().any {
+                    it.requestIdentity.nativeCloud != null &&
+                        it.requestIdentity.ownershipKey == request.ownershipKey &&
+                        it.requestIdentity.providerContentKey == request.providerContentKey &&
+                        it.availability != ManagedDownloadAvailability.Missing
+                }
+        } else {
+            listAttempts().any { it.requestIdentity.ownershipKey == request.ownershipKey } ||
+                listCompleted().any {
+                    it.requestIdentity.ownershipKey == request.ownershipKey &&
+                        it.availability != ManagedDownloadAvailability.Missing
+                }
+        }
     fun hasBlockingSong(songRef: RemoteCatalogRef): Boolean
     fun putAttempt(attempt: ManagedDownloadAttempt)
     fun removeAttempt(managedDownloadId: String): Boolean
@@ -313,6 +332,19 @@ private data class RequestDisk(
     val requestedQuality: String? = null,
     val providerContentKey: String? = null,
     val canonicalBaseContentKey: String? = null,
+    val cloudAccountProvider: String? = null,
+    val cloudNativeUserId: String? = null,
+    val cloudSessionNamespace: String? = null,
+    val cloudSessionGeneration: Long? = null,
+    val cloudRuntimeIncarnation: Long? = null,
+    val cloudKvId: String? = null,
+    val cloudProviderHash: String? = null,
+    val cloudFileName: String? = null,
+    val cloudExpectedFileSize: Long? = null,
+    val cloudAudioId: String? = null,
+    val cloudAlbumAudioId: String? = null,
+    val cloudDurationMs: Long? = null,
+    val cloudBitrate: Int? = null,
 )
 
 private data class PresentationDisk(
@@ -372,7 +404,11 @@ private data class CompletedDownloadDisk(
 )
 
 private fun requestToDisk(request: DownloadRequestIdentity) = RequestDisk(
-    identityKind = if (request.nativeAlbum == null) "CanonicalSong" else "ProviderNativeAlbum",
+    identityKind = when {
+        request.nativeCloud != null -> "ProviderNativeCloud"
+        request.nativeAlbum != null -> "ProviderNativeAlbum"
+        else -> "CanonicalSong"
+    },
     backend = (request.backendProvenance as? KugouBackendProvenance.Known)?.backend?.name,
     albumId = request.nativeAlbum?.albumId,
     albumAudioId = request.nativeAlbum?.albumAudioId,
@@ -383,9 +419,65 @@ private fun requestToDisk(request: DownloadRequestIdentity) = RequestDisk(
     requestedQuality = request.requestedQuality.name,
     providerContentKey = request.providerContentKey,
     canonicalBaseContentKey = request.canonicalBaseContentKey,
+    cloudAccountProvider = request.nativeCloud?.accountIdentity?.provider?.name,
+    cloudNativeUserId = request.nativeCloud?.accountIdentity?.nativeUserId,
+    cloudSessionNamespace = request.nativeCloud?.sessionGeneration?.namespace?.storageToken,
+    cloudSessionGeneration = request.nativeCloud?.sessionGeneration?.value,
+    cloudRuntimeIncarnation = request.nativeCloud?.sessionGeneration?.runtimeIncarnation?.value,
+    cloudKvId = request.nativeCloud?.providerKvId,
+    cloudProviderHash = request.nativeCloud?.normalizedProviderHash,
+    cloudFileName = request.nativeCloud?.fileName,
+    cloudExpectedFileSize = request.nativeCloud?.expectedFileSize,
+    cloudAudioId = request.nativeCloud?.audioId,
+    cloudAlbumAudioId = request.nativeCloud?.albumAudioId,
+    cloudDurationMs = request.nativeCloud?.durationMs,
+    cloudBitrate = request.nativeCloud?.bitrate,
 )
 
 private fun requestFromDisk(disk: RequestDisk): DownloadRequestIdentity {
+    if (disk.identityKind == "ProviderNativeCloud") {
+        val backend = enumValue<KugouBackend>(requireField(disk.backend, "request.backend"), "request.backend")
+        val namespace = KugouSessionNamespace.fromStorageToken(
+            requireField(disk.cloudSessionNamespace, "request.cloudSessionNamespace"),
+        ) ?: throw ManagedDownloadStorageException("Unknown request.cloudSessionNamespace")
+        val native = com.wenking.samoyedmusic.feature.download.ProviderNativeCloudDownloadIdentity(
+            backend = backend,
+            accountIdentity = AccountIdentity(
+                provider = enumValue<AccountProvider>(
+                    requireField(disk.cloudAccountProvider, "request.cloudAccountProvider"),
+                    "request.cloudAccountProvider",
+                ),
+                nativeUserId = requireField(disk.cloudNativeUserId, "request.cloudNativeUserId"),
+            ),
+            sessionGeneration = SessionGeneration(
+                value = requireField(disk.cloudSessionGeneration, "request.cloudSessionGeneration"),
+                namespace = namespace,
+                runtimeIncarnation = RuntimeSessionIncarnation(
+                    requireField(disk.cloudRuntimeIncarnation, "request.cloudRuntimeIncarnation"),
+                ),
+            ),
+            providerKvId = requireField(disk.cloudKvId, "request.cloudKvId"),
+            providerHash = requireField(disk.cloudProviderHash, "request.cloudProviderHash"),
+            fileName = disk.cloudFileName,
+            expectedFileSize = disk.cloudExpectedFileSize,
+            audioId = disk.cloudAudioId,
+            albumAudioId = disk.cloudAlbumAudioId,
+            durationMs = disk.cloudDurationMs,
+            bitrate = disk.cloudBitrate,
+        )
+        require(disk.provider == null && disk.entityKind == null && disk.nativeId == null)
+        return DownloadRequestIdentity(
+            songRef = null,
+            requestedQuality = enumValue<AudioQuality>(
+                requireField(disk.requestedQuality, "request.requestedQuality"),
+                "request.requestedQuality",
+            ),
+            providerContentKey = requireField(disk.providerContentKey, "request.providerContentKey"),
+            nativeCloud = native,
+            backendProvenance = KugouBackendProvenance.Known(backend),
+            canonicalBaseContentKey = disk.canonicalBaseContentKey,
+        )
+    }
     if (disk.identityKind == "ProviderNativeAlbum") {
         require(disk.backend == "LITE" && disk.provider == null && disk.entityKind == null && disk.nativeId == null)
         return DownloadRequestIdentity(

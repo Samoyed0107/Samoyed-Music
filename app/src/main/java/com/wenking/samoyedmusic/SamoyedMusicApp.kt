@@ -53,6 +53,8 @@ import com.wenking.samoyedmusic.feature.download.standardDownloadConfirmationFee
 import com.wenking.samoyedmusic.feature.download.liteDownloadConfirmationFeedback
 import com.wenking.samoyedmusic.feature.discover.DiscoverTarget
 import com.wenking.samoyedmusic.feature.cloud.cloudPlayerMoreActionRequest
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudCapacityStateOwner
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadStateOwner
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteState
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteStateOwner
@@ -61,6 +63,8 @@ import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.accountCloudReadAuthorityOrNull
+import com.wenking.samoyedmusic.feature.account.auth.accountCloudWriteAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountCollectionReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountListeningRankReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountProfileReadAuthorityOrNull
@@ -511,6 +515,10 @@ fun SamoyedMusicApp(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
+    val cloudReadAuthenticatedRequestContext = accountCloudReadAuthorityOrNull(
+        selectedBackend,
+        authRootViewModel.authenticatedRequestContext(selectedBackend),
+    )
     val profileAuthenticatedRequestContext = accountProfileReadAuthorityOrNull(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
@@ -523,23 +531,47 @@ fun SamoyedMusicApp(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
-    val cloudDeleteAuthBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
+    val cloudWriteAuthenticatedRequestContext = accountCloudWriteAuthorityOrNull(
+        selectedBackend,
+        authRootViewModel.authenticatedRequestContext(selectedBackend),
+    )
+    val cloudDeleteAuthBinding = cloudWriteAuthenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudReadStateOwner.productionFactory {
                 val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
+                accountCloudReadAuthorityOrNull(
                     backend,
                     authRootViewModel.authenticatedRequestContext(backend),
                 )
             }
         },
     )
+    val cloudCapacityStateOwner: CloudCapacityStateOwner = viewModel(
+        factory = remember(authRootViewModel, backendPreferenceOwner, cloudReadStateOwner) {
+            CloudCapacityStateOwner.productionFactory(
+                currentContext = {
+                    val backend = backendPreferenceOwner.state.value.backend
+                    accountCloudReadAuthorityOrNull(
+                        backend,
+                        authRootViewModel.authenticatedRequestContext(backend),
+                    )
+                },
+                currentProviderListVersion = {
+                    when (val cloudState = cloudReadStateOwner.state) {
+                        is CloudReadState.Content -> cloudState.snapshot.providerListVersion
+                        is CloudReadState.Empty -> cloudState.snapshot.providerListVersion
+                        else -> null
+                    }
+                },
+            )
+        },
+    )
     val cloudWriteStateOwner: CloudWriteStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             CloudWriteStateOwner.productionFactory {
                 val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
+                accountCloudWriteAuthorityOrNull(
                     backend,
                     authRootViewModel.authenticatedRequestContext(backend),
                 )
@@ -610,15 +642,31 @@ fun SamoyedMusicApp(
     LaunchedEffect(
         selectedBackend,
         backendPreference.preferenceRevision,
+        cloudReadAuthenticatedRequestContext?.accountIdentity,
+        cloudReadAuthenticatedRequestContext?.sessionGeneration,
+    ) {
+        cloudReadStateOwner.refreshAuthBinding()
+        cloudCapacityStateOwner.refreshAuthBinding()
+        if (cloudReadAuthenticatedRequestContext != null) {
+            cloudReadStateOwner.refresh()
+            cloudCapacityStateOwner.refresh()
+        }
+    }
+    LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
+        cloudWriteAuthenticatedRequestContext?.accountIdentity,
+        cloudWriteAuthenticatedRequestContext?.sessionGeneration,
+    ) {
+        cloudWriteStateOwner.refreshAuthBinding()
+    }
+    LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
         authenticatedRequestContext?.accountIdentity,
         authenticatedRequestContext?.sessionGeneration,
     ) {
-        cloudReadStateOwner.refreshAuthBinding()
-        cloudWriteStateOwner.refreshAuthBinding()
         accountWriteStateOwner.refreshAuthBinding()
-        if (authenticatedRequestContext != null) {
-            cloudReadStateOwner.refresh()
-        }
     }
     LaunchedEffect(
         selectedBackend,
@@ -648,10 +696,13 @@ fun SamoyedMusicApp(
         profileStateOwner.refresh()
     }
     LaunchedEffect(cloudWriteStateOwner.state, cloudDeleteAuthBinding) {
-        val currentBinding = authenticatedRequestContext?.cloudDeleteAuthBinding()
+        val currentBinding = cloudWriteAuthenticatedRequestContext?.cloudDeleteAuthBinding()
         cloudWriteStateOwner.state.refreshCloudReadIfCurrent(
             currentBinding = currentBinding,
-            refresh = cloudReadStateOwner::refresh,
+            refresh = {
+                cloudReadStateOwner.refresh()
+                cloudCapacityStateOwner.refreshAfterConfirmedMutation()
+            },
         )
     }
     var wasAuthenticated by remember(authRootViewModel, selectedBackend) {
@@ -1124,20 +1175,26 @@ fun SamoyedMusicApp(
                     onListeningRankLoad = { period ->
                         if (listeningRankAuthenticatedRequestContext != null) listeningRankStateOwner.load(period)
                     },
-                    cloudReadState = if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.state else com.wenking.samoyedmusic.feature.cloud.provider.CloudReadState.LoginRequired,
+                    cloudReadState = cloudReadStateOwner.state,
+                    cloudCapacityState = cloudCapacityStateOwner.state,
                     cloudWriteState = cloudWriteStateOwner.state,
                     onCloudRefresh = {
-                        if (selectedBackend == KugouBackend.STANDARD) cloudReadStateOwner.refresh()
+                        if (cloudReadAuthenticatedRequestContext != null) {
+                            cloudReadStateOwner.refresh()
+                            cloudCapacityStateOwner.refresh()
+                        }
                     },
-                    // KcpNavHost owns the R51 namespace guard before dispatching this Standard callback.
+                    onCloudCapacityRefresh = cloudCapacityStateOwner::refresh,
+                    onCloudCapacityMutationRefresh = cloudCapacityStateOwner::refreshAfterConfirmedMutation,
+                    onCloudCapacityRefreshIfStale = cloudCapacityStateOwner::refreshIfStale,
+                    // Cloud-W has its own Standard/Lite authority seam; broad private writes stay Standard-only.
                     onCloudDelete = cloudWriteStateOwner::delete,
                     cloudDeleteAuthBinding = cloudDeleteAuthBinding,
                     currentCloudDeleteAuthBinding = {
-                        if (selectedBackend == KugouBackend.STANDARD) {
-                            authenticatedRequestContext?.cloudDeleteAuthBinding()
-                        } else {
-                            null
-                        }
+                        accountCloudWriteAuthorityOrNull(
+                            selectedBackend,
+                            authRootViewModel.authenticatedRequestContext(selectedBackend),
+                        )?.cloudDeleteAuthBinding()
                     },
                     productionLoginStateOwner = authRootViewModel.loginStateOwner(selectedBackend),
                     playerState = playerState,

@@ -7,6 +7,8 @@ import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_DELETE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_DELETE_URL
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
+import com.wenking.samoyedmusic.diagnostics.RuntimeCloudDeletePreflightState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
@@ -28,7 +30,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 internal class KugouCloudWriteRepository(
-    private val readRepository: CloudReadRepository = KugouCloudReadRepository(),
+    private val readRepository: CloudReadRepository = BackendCloudReadRepository(),
 ) : CloudWriteRepository {
     override suspend fun delete(
         context: AuthenticatedRequestContext,
@@ -36,33 +38,105 @@ internal class KugouCloudWriteRepository(
         onPhase: (CloudDeletePhase) -> Unit,
     ): CloudDeleteOutcome {
         onPhase(CloudDeletePhase.Preparing)
+        if (
+            target.accountIdentity != context.accountIdentity ||
+            target.sessionNamespace != context.sessionNamespace ||
+            context.sessionGeneration.namespace != context.sessionNamespace
+        ) {
+            RuntimeClosureDiagnostics.cloudDeletePreflight(
+                backend = context.sessionNamespace.backend,
+                state = RuntimeCloudDeletePreflightState.AUTHORITY_MISMATCH,
+            )
+            return CloudDeleteOutcome.Failed(target, CloudWriteFailure.AuthorityMismatch)
+        }
         val preRead = readAuthoritative(context)
         val preSnapshot = when (preRead) {
-            is AuthoritativeRead.Failure -> return CloudDeleteOutcome.Failed(target, preRead.failure)
+            is AuthoritativeRead.Failure -> {
+                RuntimeClosureDiagnostics.cloudDeletePreflight(
+                    backend = context.sessionNamespace.backend,
+                    state = if (preRead.failure == CloudWriteFailure.InvalidAuthoritativeState) {
+                        RuntimeCloudDeletePreflightState.SNAPSHOT_INVALID
+                    } else {
+                        RuntimeCloudDeletePreflightState.PRE_READ_FAILURE
+                    },
+                )
+                return CloudDeleteOutcome.Failed(target, preRead.failure)
+            }
             is AuthoritativeRead.Success -> preRead.snapshot
         }
 
-        if (target.accountIdentity != context.accountIdentity) {
-            return CloudDeleteOutcome.Failed(target, CloudWriteFailure.AccountMismatch)
-        }
         val matches = preSnapshot.orderedItems.filter { it.membershipId == target }
-        if (matches.isEmpty()) return CloudDeleteOutcome.NoOpAlreadySatisfied(target)
+        if (matches.isEmpty()) {
+            RuntimeClosureDiagnostics.cloudDeletePreflight(
+                backend = context.sessionNamespace.backend,
+                state = RuntimeCloudDeletePreflightState.TARGET_ABSENT,
+                itemCount = preSnapshot.orderedItems.size,
+                targetMatches = 0,
+            )
+            return CloudDeleteOutcome.NoOpAlreadySatisfied(target)
+        }
         if (matches.size != 1) {
+            RuntimeClosureDiagnostics.cloudDeletePreflight(
+                backend = context.sessionNamespace.backend,
+                state = RuntimeCloudDeletePreflightState.TARGET_DUPLICATE,
+                itemCount = preSnapshot.orderedItems.size,
+                targetMatches = matches.size,
+            )
             return CloudDeleteOutcome.Failed(target, CloudWriteFailure.InvalidAuthoritativeState)
         }
+        RuntimeClosureDiagnostics.cloudDeletePreflight(
+            backend = context.sessionNamespace.backend,
+            state = RuntimeCloudDeletePreflightState.READY_TO_MUTATE,
+            itemCount = preSnapshot.orderedItems.size,
+            targetMatches = 1,
+        )
 
         currentCoroutineContext().ensureActive()
-        val request = deleteRequest(matches.single())
+        val request = deleteRequest(context, matches.single())
         onPhase(CloudDeletePhase.Committing)
         currentCoroutineContext().ensureActive()
 
+        RuntimeClosureDiagnostics.cloudWriteRequest(
+            stage = "CLOUD_WRITE_DELETE",
+            backend = context.sessionNamespace.backend,
+            method = request.method,
+            binaryBytes = request.binaryBody?.size,
+            fileSizeBytes = null,
+            extension = null,
+            sessionNamespaceMatchesGeneration = context.sessionGeneration.namespace == context.sessionNamespace,
+        )
         var cancelledAfterMutation = false
         val attempt = try {
-            classifyDeleteResponse(context.executor.execute(request))
+            val response = context.executor.execute(request)
+            val classified = classifyDeleteResponse(response)
+            RuntimeClosureDiagnostics.cloudWriteResult(
+                stage = "CLOUD_WRITE_DELETE",
+                backend = context.sessionNamespace.backend,
+                httpStatus = response.statusCode,
+                transportCategory = response.failureCategory,
+                transformedBodyPresent = classified is DeleteAttempt.Accepted,
+            )
+            classified
         } catch (_: CancellationException) {
             cancelledAfterMutation = true
+            RuntimeClosureDiagnostics.cloudWriteResult(
+                stage = "CLOUD_WRITE_DELETE",
+                backend = context.sessionNamespace.backend,
+                httpStatus = null,
+                transportCategory = null,
+                transformedBodyPresent = false,
+                exceptionType = "CancellationException",
+            )
             DeleteAttempt.TransportAmbiguous
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            RuntimeClosureDiagnostics.cloudWriteResult(
+                stage = "CLOUD_WRITE_DELETE",
+                backend = context.sessionNamespace.backend,
+                httpStatus = null,
+                transportCategory = null,
+                transformedBodyPresent = false,
+                exceptionType = error::class.simpleName ?: "Exception",
+            )
             DeleteAttempt.TransportAmbiguous
         }
 
@@ -112,18 +186,34 @@ internal class KugouCloudWriteRepository(
         accountIdentity == context.accountIdentity &&
             sessionGeneration == context.sessionGeneration &&
             providerTotal == orderedItems.size.toLong() &&
-            orderedItems.all { it.membershipId.accountIdentity == context.accountIdentity }
+            orderedItems.all {
+                it.membershipId.accountIdentity == context.accountIdentity &&
+                    it.membershipId.sessionNamespace == context.sessionNamespace
+            }
 
-    private fun deleteRequest(item: CloudProviderItem): AuthenticatedRequest {
+    private fun deleteRequest(
+        context: AuthenticatedRequestContext,
+        item: CloudProviderItem,
+    ): AuthenticatedRequest {
         val row = JsonObject().apply {
-            addProperty("kv_id", item.membershipId.providerKvId)
+            val providerKvId = item.membershipId.providerKvId
+            val numericKvId = providerKvId
+                .takeIf { context.sessionNamespace.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD }
+                ?.takeIf { value -> value.all(Char::isDigit) }
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+            if (numericKvId != null) {
+                addProperty("kv_id", numericKvId)
+            } else {
+                addProperty("kv_id", providerKvId)
+            }
             addProperty("album_audio_id", item.albumAudioId.toNonnegativeLongOrZero())
         }
         val body = JsonObject().apply {
             add("data", JsonArray().apply { add(row) })
         }
         return AuthenticatedRequest(
-            backend = KugouBackend.STANDARD,
+            backend = context.sessionNamespace.backend,
             purpose = CLOUD_WRITE_DELETE_PURPOSE,
             endpoint = CLOUD_WRITE_DELETE_URL,
             method = "POST",

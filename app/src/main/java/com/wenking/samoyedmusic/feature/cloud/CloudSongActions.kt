@@ -16,6 +16,8 @@ fun cloudSongActionRequest(
     song: Song,
     anchor: SongOverflowAnchor? = null,
     playbackEntry: PlaybackQueueEntry? = null,
+    onCloudDownload: (() -> Unit)? = null,
+    onCloudRemove: (() -> Unit)? = null,
 ): SongActionRequest = SongActionRequest(
     song = song,
     context = SongActionContext.CloudLibrary,
@@ -26,11 +28,13 @@ fun cloudSongActionRequest(
         playlistSong = song,
         canAddToPlaylist = true,
         canDownload = false,
-        cloudDownloadToLocalUnavailableReason = cloudDownloadToLocalUnavailableReason,
+        canShare = false,
     ),
     information = remoteSongInformation(song),
     anchor = anchor,
     playbackEntry = playbackEntry?.takeIf { it.song == song && it.source == PlaybackQueueSource.PrivateMusicCloud },
+    cloudOriginalDownload = onCloudDownload,
+    cloudRemove = onCloudRemove,
 )
 
 fun cloudPlayerMoreActionRequest(
@@ -50,7 +54,6 @@ fun cloudPlayerMoreActionRequest(
             playlistSong = canonicalSong,
             canAddToPlaylist = canonicalSong != null,
             canDownload = false,
-            cloudDownloadToLocalUnavailableReason = cloudDownloadToLocalUnavailableReason,
             canShare = canonicalSong != null,
             canShowInformation = true,
         ),

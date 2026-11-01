@@ -117,20 +117,26 @@ class CloudSearchAndActionTest {
     }
 
     @Test
-    fun cloudActionsStaySafeAndReuseSharedMultiTargetEntryWhileDownloadToLocalIsDisabled() {
-        val request = cloudSongActionRequest(song("cloud-song", "Cloud song"))
+    fun cloudActionsUseSharedMenuWithOriginalDownloadAndCloudRemovalOverrides() {
+        val request = cloudSongActionRequest(
+            song("cloud-song", "Cloud song"),
+            onCloudDownload = {},
+            onCloudRemove = {},
+        )
         val actions = songActionsFor(request, isFavorite = false)
-        val downloadToLocal = actions.single { it.id == SongActionId.DownloadToLocal }
+        val downloadToLocal = actions.single { it.id == SongActionId.CloudDownloadOriginal }
+        val removeFromCloud = actions.single { it.id == SongActionId.RemoveFromCloud }
 
         assertEquals(SongActionContext.CloudLibrary, request.context)
         assertFalse(actions.any { it.id == SongActionId.PlayNext })
         assertTrue(actions.any { it.id == SongActionId.Favorite })
         assertTrue(actions.any { it.id == SongActionId.AddToPlaylist })
-        assertTrue(actions.any { it.id == SongActionId.Share })
+        assertFalse(actions.any { it.id == SongActionId.Share })
         assertTrue(actions.any { it.id == SongActionId.SongInfo })
-        assertFalse(downloadToLocal.enabled)
+        assertTrue(downloadToLocal.enabled)
         assertEquals("下载到本地", downloadToLocal.label)
-        assertEquals("当前版本暂不支持", downloadToLocal.supportingText)
+        assertTrue(removeFromCloud.destructive)
+        assertEquals("从云盘移除", removeFromCloud.label)
         assertNull(request.sourceRemoval)
     }
 

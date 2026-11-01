@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AUTHENTICATED_RESPONSE_STAL
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadFailure
@@ -24,9 +25,10 @@ import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
 
 internal class KugouCloudReadRepository(
-    private val requestFactory: KugouCloudReadRequestFactory = KugouCloudReadRequestFactory(),
+    private val requestFactory: CloudReadPageRequestFactory = KugouCloudReadRequestFactory(),
     private val pageSize: Int = 30,
     private val maxPages: Int = 200,
+    private val expectedNamespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
 ) : CloudReadRepository {
     init {
         require(pageSize in 1..100)
@@ -34,16 +36,25 @@ internal class KugouCloudReadRepository(
     }
 
     override suspend fun load(context: AuthenticatedRequestContext): CloudReadResult {
-        if (context.provider != AccountProvider.KUGOU || context.accountIdentity.provider != AccountProvider.KUGOU) {
+        if (
+            context.provider != AccountProvider.KUGOU ||
+            context.accountIdentity.provider != AccountProvider.KUGOU ||
+            context.sessionNamespace != expectedNamespace ||
+            context.sessionGeneration.namespace != expectedNamespace
+        ) {
             return invalid()
         }
         val items = mutableListOf<CloudProviderItem>()
         val seenMemberships = mutableSetOf<CloudMembershipId>()
         var frozenTotal: Long? = null
+        var frozenListVersion: Long? = null
+        var observedListVersion = false
         var rawRows = 0L
 
         for (page in 1..maxPages) {
-            val response = when (val executed = execute(context, requestFactory.page(page, pageSize))) {
+            val request = requestFactory.page(page, pageSize)
+            if (request.backend != expectedNamespace.backend) return invalid()
+            val response = when (val executed = execute(context, request)) {
                 is PageExecution.Failure -> return CloudReadResult.Failure(executed.failure)
                 is PageExecution.Success -> executed.response
             }
@@ -55,6 +66,11 @@ internal class KugouCloudReadRepository(
             val expectedTotal = frozenTotal
             if (expectedTotal == null) frozenTotal = pageEvidence.providerTotal
             else if (expectedTotal != pageEvidence.providerTotal) return invalid()
+            pageEvidence.providerListVersion?.let { listVersion ->
+                if (observedListVersion && frozenListVersion != listVersion) return invalid()
+                frozenListVersion = listVersion
+                observedListVersion = true
+            }
 
             for (item in pageEvidence.items) {
                 if (!seenMemberships.add(item.membershipId)) return invalid()
@@ -71,6 +87,7 @@ internal class KugouCloudReadRepository(
                         sessionGeneration = context.sessionGeneration,
                         providerTotal = total,
                         orderedItems = items.toList(),
+                        providerListVersion = frozenListVersion,
                     ),
                 )
             }
@@ -118,13 +135,14 @@ internal class KugouCloudReadRepository(
             ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)
         val list = data.get("list")?.takeIf(JsonElement::isJsonArray)?.asJsonArray
             ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)
+        val listVersion = data.longOrNull("list_ver")?.takeIf { it >= 0L }
         val mapped = ArrayList<CloudProviderItem>(list.size())
         for (element in list) {
             val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject
                 ?: return PageParse.Failure(CloudReadFailure.InvalidResponse)
             mapped += mapRow(row, context)
         }
-            PageParse.Success(CloudPageEvidence(total, mapped))
+            PageParse.Success(CloudPageEvidence(total, mapped, listVersion))
         } catch (_: InvalidCloudResponse) {
             PageParse.Failure(CloudReadFailure.InvalidResponse)
         } catch (_: RuntimeException) {
@@ -143,7 +161,7 @@ internal class KugouCloudReadRepository(
         val sizeBytes = if (row.has("size")) {
             row.longOrNull("size")?.takeIf { it >= 0L } ?: throw InvalidCloudResponse()
         } else null
-        val fileName = row.firstText("filename", "file_name")
+        val fileName = row.firstText("filename", "file_name", "name")
         val providerTitle = row.firstText("songname", "song_name", "name")
         val providerArtist = row.firstText("author_name", "singername", "singer_name", "singer", "artist")
         val providerAlbum = row.firstText("album_name", "albumname")
@@ -164,7 +182,7 @@ internal class KugouCloudReadRepository(
             )
         }
         return CloudProviderItem(
-            membershipId = CloudMembershipId(context.accountIdentity, providerKvId),
+            membershipId = CloudMembershipId(context.accountIdentity, providerKvId, context.sessionNamespace),
             canonicalSong = song,
             providerHash = providerHash,
             providerStandardHash = standardHash,
@@ -211,10 +229,37 @@ internal class KugouCloudReadRepository(
     private data class CloudPageEvidence(
         val providerTotal: Long,
         val items: List<CloudProviderItem>,
+        val providerListVersion: Long?,
     )
 
     private class InvalidCloudResponse : RuntimeException()
 
+}
+
+internal class KugouLiteCloudReadRepository(
+    pageSize: Int = 30,
+    maxPages: Int = 200,
+) : CloudReadRepository by KugouCloudReadRepository(
+    requestFactory = KugouLiteCloudReadRequestFactory(),
+    pageSize = pageSize,
+    maxPages = maxPages,
+    expectedNamespace = KugouSessionNamespace.LITE,
+)
+
+internal class BackendCloudReadRepository(
+    private val standardRepository: CloudReadRepository = KugouCloudReadRepository(),
+    private val liteRepository: CloudReadRepository = KugouLiteCloudReadRepository(),
+) : CloudReadRepository {
+    override suspend fun load(context: AuthenticatedRequestContext): CloudReadResult {
+        if (context.sessionGeneration.namespace != context.sessionNamespace) {
+            return CloudReadResult.Failure(CloudReadFailure.InvalidResponse)
+        }
+        return when (context.sessionNamespace) {
+            KugouSessionNamespace.STANDARD -> standardRepository.load(context)
+            KugouSessionNamespace.LITE -> liteRepository.load(context)
+            else -> CloudReadResult.Failure(CloudReadFailure.InvalidResponse)
+        }
+    }
 }
 
 private fun JsonObject.text(key: String): String? =

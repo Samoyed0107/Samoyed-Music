@@ -61,6 +61,12 @@ class ManagedDownloadCoordinator(
                     it.availability == ManagedDownloadAvailability.Missing
             }
             .forEach { repository.removeCompleted(it.managedDownloadId) }
+        if (!retireSupersededCloudAttemptsLocked(request)) {
+            val stale = repository.listAttempts().firstOrNull {
+                it.requestIdentity.ownershipKey == request.ownershipKey
+            }
+            return@withLock ManagedDownloadAdmission.Existing(stale?.managedDownloadId ?: managedId)
+        }
         if (repository.hasBlockingIdentity(request)) {
             return@withLock ManagedDownloadAdmission.SongAlreadyManaged(request.songRef)
         }
@@ -75,6 +81,27 @@ class ManagedDownloadCoordinator(
         )
         repository.putAttempt(attempt)
         ManagedDownloadAdmission.Admitted(attempt)
+    }
+
+    private fun retireSupersededCloudAttemptsLocked(request: DownloadRequestIdentity): Boolean {
+        if (request.nativeCloud == null) return true
+        val superseded = repository.listAttempts().filter { attempt ->
+            attempt.requestIdentity.nativeCloud != null &&
+                attempt.requestIdentity.ownershipKey == request.ownershipKey &&
+                attempt.managedDownloadId != request.stableId
+        }
+        for (attempt in superseded) {
+            attempt.mediaStoreAssetKey?.let { ticket ->
+                val deletion = mediaStore.delete(ticket)
+                if (deletion is MediaStoreDeleteResult.Failure &&
+                    mediaStore.inspect(ticket) !is MediaStoreAssetInspection.Missing
+                ) return false
+            }
+            val partial = File(attempt.partialPath)
+            if (partial.exists() && !partial.delete()) return false
+            if (!repository.removeAttempt(attempt.managedDownloadId)) return false
+        }
+        return true
     }
 
     suspend fun publishTransferredBytes(
@@ -404,7 +431,10 @@ class ManagedDownloadCoordinator(
      * Reconciles durable publication windows. TransferInProgress/FailedTransfer are intentionally
      * left restartable for the later root/background owner to re-enter D1-A source resolution.
      */
-    suspend fun recoverAll(now: Long) {
+    suspend fun recoverAll(
+        now: Long,
+        reauthorizeCloud: suspend (ManagedDownloadAttempt) -> DownloadSourceDescriptor? = { null },
+    ) {
         val snapshot = repository.loadState()
         synchronized(orphanSafetyLock) {
             val latestState = runCatching { repository.loadState() }.getOrNull()
@@ -415,9 +445,56 @@ class ManagedDownloadCoordinator(
             }
         }
 
-        snapshot.activeAttemptsById.values.forEach { observed ->
+        for (observed in snapshot.activeAttemptsById.values) {
+            val publicationPhase = observed.phase in setOf(
+                ManagedDownloadAttemptPhase.TransferBytesComplete,
+                ManagedDownloadAttemptPhase.Publishing,
+                ManagedDownloadAttemptPhase.FailedPublish,
+                ManagedDownloadAttemptPhase.PublishedAwaitingDurableCommit,
+            )
+            val cloudAuthorization = if (observed.requestIdentity.nativeCloud != null && publicationPhase) {
+                reauthorizeCloud(observed)
+            } else {
+                null
+            }
             lane(observed.requestIdentity.ownershipKey).withLock {
                 val attempt = repository.getAttempt(observed.managedDownloadId) ?: return@withLock
+                if (attempt.requestIdentity.nativeCloud != null && publicationPhase) {
+                    // Reauthorization happens outside the ownership lane. A cancel/re-admit can
+                    // legally replace the durable record with the same stable id in that window;
+                    // a recovery snapshot must never operate on that later attempt.
+                    if (attempt != observed) return@withLock
+                    if (!attempt.acceptsFreshCloudPublicationAuthorization(cloudAuthorization)) {
+                        pausePrivatePublicationLocked(attempt, now)
+                        return@withLock
+                    }
+                    when (attempt.phase) {
+                        ManagedDownloadAttemptPhase.TransferBytesComplete ->
+                            recoverValidatedAttempt(
+                                attempt,
+                                now,
+                                cloudAuthorization!!.transferSessionCurrent,
+                                cloudAuthorization.transferSessionLease,
+                            )
+                        ManagedDownloadAttemptPhase.Publishing,
+                        ManagedDownloadAttemptPhase.FailedPublish,
+                        -> recoverPublication(
+                            attempt,
+                            now,
+                            cloudAuthorization!!.transferSessionCurrent,
+                            cloudAuthorization.transferSessionLease,
+                        )
+                        ManagedDownloadAttemptPhase.PublishedAwaitingDurableCommit ->
+                            recoverFinalized(
+                                attempt,
+                                now,
+                                cloudAuthorization!!.transferSessionCurrent,
+                                cloudAuthorization.transferSessionLease,
+                            )
+                        else -> Unit
+                    }
+                    return@withLock
+                }
                 // No persisted Lite generation can independently authorize publication on restart.
                 if (attempt.requestIdentity.backendProvenance ==
                     KugouBackendProvenance.Known(KugouBackend.LITE) &&
@@ -458,6 +535,38 @@ class ManagedDownloadCoordinator(
         reconcileCompleted()
     }
 
+    private fun ManagedDownloadAttempt.acceptsFreshCloudPublicationAuthorization(
+        fresh: DownloadSourceDescriptor?,
+    ): Boolean {
+        if (requestIdentity.nativeCloud == null || fresh == null) return false
+        val checkpoint = partialDescriptor ?: return false
+        return fresh.requestIdentity == requestIdentity &&
+            fresh.authorityScope == DownloadSourceAuthorityScope.CurrentAccountSession &&
+            fresh.transferSessionCurrent != null &&
+            fresh.transferSessionLease != null &&
+            fresh.transferSessionLease.isCurrent() &&
+            fresh.transferSessionCurrent.invoke() &&
+            checkpoint.isCompatibleWith(fresh) &&
+            checkpoint.bytesStored == checkpoint.expectedFileSize
+    }
+
+    private fun pausePrivatePublicationLocked(attempt: ManagedDownloadAttempt, now: Long) {
+        val removed = attempt.mediaStoreAssetKey?.let { ticket ->
+            mediaStore.delete(ticket) !is MediaStoreDeleteResult.Failure ||
+                mediaStore.inspect(ticket) is MediaStoreAssetInspection.Missing
+        } ?: true
+        if (removed) {
+            repository.putAttempt(
+                attempt.copy(
+                    phase = ManagedDownloadAttemptPhase.Paused,
+                    mediaStoreAssetKey = null,
+                    updatedAtEpochMillis = now,
+                    failureDetail = null,
+                ),
+            )
+        }
+    }
+
     /** Explicit Retry for one previously selected failed publication, not global startup recovery. */
     suspend fun recoverFailedPublicationIfCurrent(
         expected: ManagedDownloadAttempt,
@@ -469,11 +578,11 @@ class ManagedDownloadCoordinator(
         if (current != expected || current.phase != ManagedDownloadAttemptPhase.FailedPublish ||
             !isAuthorized()
         ) return@withLock false
-        val lite = current.requestIdentity.backendProvenance ==
-            KugouBackendProvenance.Known(KugouBackend.LITE)
-        val fresh = if (lite) freshAuthorization ?: return@withLock false else null
-        val checkpoint = if (lite) current.partialDescriptor ?: return@withLock false else null
-        if (lite && (
+        val requiresFreshAuthorization = current.requestIdentity.nativeCloud != null ||
+            current.requestIdentity.backendProvenance == KugouBackendProvenance.Known(KugouBackend.LITE)
+        val fresh = if (requiresFreshAuthorization) freshAuthorization ?: return@withLock false else null
+        val checkpoint = if (requiresFreshAuthorization) current.partialDescriptor ?: return@withLock false else null
+        if (requiresFreshAuthorization && (
                 fresh!!.authorityScope != DownloadSourceAuthorityScope.CurrentAccountSession ||
                     fresh.transferSessionCurrent == null ||
                     fresh.transferSessionLease == null ||
@@ -963,6 +1072,14 @@ class ManagedDownloadCoordinator(
         val mimeType = when (container) {
             DownloadContainerFamily.Mp3 -> "audio/mpeg"
             DownloadContainerFamily.Flac -> "audio/flac"
+            DownloadContainerFamily.ProviderOriginal -> when (extension.trim().lowercase()) {
+                "m4a" -> "audio/mp4"
+                "aac" -> "audio/aac"
+                "ogg", "oga", "opus" -> "audio/ogg"
+                "wav" -> "audio/wav"
+                "wma" -> "audio/x-ms-wma"
+                else -> return null
+            }
             DownloadContainerFamily.Unknown -> return null
         }
         return ValidatedDownloadArtifact(

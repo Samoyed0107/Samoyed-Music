@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -42,6 +43,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertEquals(
             setOf(
                 "cloud-read",
+                "cloud-capacity",
                 "cloud-source-resolve",
                 "cloud-write-upload-auth",
                 "cloud-write-upload-initiate",
@@ -134,7 +136,8 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     @Test
     fun initiate_usesOnlySecureV4_andRequiresExplicitMultipartCapability() {
         val policy = KugouCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L })
-        val prepared = policy.prepare(initiateLogical(), credential, device)
+        val tail = byteArrayOf(1, 2, 3, 4, 5, 6)
+        val prepared = policy.prepare(initiateLogical(tail), credential, device)
         val provider = prepared.request
 
         assertEquals("POST", provider.method)
@@ -144,19 +147,37 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertFalse(provider.url.toString().contains("bssulbig.kugou.com/v2"))
         assertEquals("musicclound", provider.url.queryParameter("bucket"))
         assertEquals(FILE_MD5, provider.url.queryParameter("filename"))
-        assertEquals("1", provider.url.queryParameter("ssl"))
+        assertNull(provider.url.queryParameter("ssl"))
+        assertNull(provider.url.queryParameter("uuid"))
         assertEquals("m4a", provider.url.queryParameter("extendname"))
         assertEquals("123456", provider.url.queryParameter("filesize"))
+        assertEquals("1", provider.url.queryParameter("body_empty"))
         assertEquals("source-hash", provider.url.queryParameter("source_hash"))
-        assertEquals("provider-capability", provider.url.queryParameter("authorization"))
+        assertNull(provider.url.queryParameter("authorization"))
         assertEquals("provider-capability", provider.header("Authorization"))
+        assertArrayEquals(tail, provider.bodyBytes())
 
-        val accepted = prepared.responseBodyTransformer(
-            KugouAuthHttpResponse(
-                200,
-                """{"status":1,"data":{"upload_id":123,"external_host":"upload.example.com:443","x-bss-filename":"provider-hash","receipt":"r1"}}""",
-            ),
-        )
+        val diagnosticLines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(diagnosticLines::add)
+        val accepted = try {
+            prepared.responseBodyTransformer(
+                KugouAuthHttpResponse(
+                    200,
+                    """{"status":1,"data":{"upload_id":"123","external_host":"upload.example.com:443","x-bss-filename":"provider-hash","receipt":"r1"}}""",
+                ),
+            )
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
+        val initiateWire = diagnosticLines.single { it.startsWith("event=CLOUD_WRITE_INITIATE_WIRE") }
+        assertTrue(initiateWire.contains("backend=STANDARD"))
+        assertTrue(initiateWire.contains("upload_id_type=STRING"))
+        assertTrue(initiateWire.contains("external_host_shape=AUTHORITY"))
+        val initiateParser = diagnosticLines.single { it.startsWith("event=CLOUD_WRITE_INITIATE_PARSER") }
+        assertTrue(initiateParser.contains("backend=STANDARD"))
+        assertTrue(initiateParser.contains("upload_id_accepted=true"))
+        assertTrue(initiateParser.contains("external_host_present=true"))
+        assertTrue(initiateParser.contains("external_host_accepted=true"))
         val acceptedJson = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
         assertEquals(123L, acceptedJson["upload_id"].asLong)
         assertEquals("upload.example.com:443", acceptedJson["external_host"].asString)
@@ -164,12 +185,18 @@ class KugouCloudWriteAuthenticatedPolicyTest {
 
         listOf(
             """{"status":1,"data":{"external_host":"upload.example.com"}}""",
-            """{"status":1,"data":{"upload_id":0,"external_host":"upload.example.com"}}""",
-            """{"status":1,"data":{"upload_id":"bad","external_host":"upload.example.com"}}""",
-            """{"status":1,"data":{"upload_id":1,"external_host":"http://upload.example.com"}}""",
             """{"status":1,"data":{"upload_id":1,"external_host":"upload.example.com/path"}}""",
+            """{"status":1,"data":{"upload_id":1,"external_host":"upload.example.com?x=1"}}""",
             """{"status":1,"data":{"upload_id":1,"external_host":"u:p@upload.example.com"}}""",
         ).forEach { body -> assertNull(prepared.responseBodyTransformer(KugouAuthHttpResponse(200, body))) }
+        val httpHostAccepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(200, """{"status":1,"data":{"upload_id":"bad","external_host":"http://upload.example.com"}}"""),
+        )
+        val httpHostJson = JsonParser.parseString(requireNotNull(httpHostAccepted)).asJsonObject
+        assertEquals("bad", httpHostJson["upload_id"].asString)
+        assertEquals("upload.example.com", httpHostJson["external_host"].asString)
+        assertRejected(policy, initiateLogical())
+        assertRejected(policy, initiateLogical(ByteArray(65_537)))
         assertNull(
             prepared.responseBodyTransformer(
                 KugouAuthHttpResponse(
@@ -181,7 +208,58 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     }
 
     @Test
-    fun uploadPart_acceptsOnlySchemeLessAuthority_andPreservesRawBinaryBodyByteForByte() {
+    fun initiate_acceptsOfficialSecondUpload_withoutMultipartCapability() {
+        val policy = KugouCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L })
+        val prepared = policy.prepare(initiateLogical(byteArrayOf(1, 2, 3)), credential, device)
+        val accepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(
+                200,
+                """{"status":1,"error_code":0,"data":{"upload_id":"","external_host":"","x-bss-filename":"$FILE_MD5","x-bss-hash":"server-hash","receipt":"r-second"}}""",
+            ),
+        )
+        val json = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
+        assertEquals(false, json["multipart_required"].asBoolean)
+        assertEquals(FILE_MD5, json["x-bss-filename"].asString)
+        assertEquals("server-hash", json["x-bss-hash"].asString)
+        assertEquals("r-second", json["receipt"].asString)
+    }
+
+    @Test
+    fun initiate_trustsProviderCapabilityTokens_withoutLongOrDnsSelfGates() {
+        val policy = KugouCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L })
+        val prepared = policy.prepare(initiateLogical(byteArrayOf(1, 2, 3)), credential, device)
+        val accepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(
+                200,
+                """{"status":"1","error_code":"0","data":{"upload_id":"UP-opaque-18446744073709551616","external_host":" upload.example.com:443 ","x-bss-filename":"provider-hash","receipt":"r1"}}""",
+            ),
+        )
+        val json = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
+        assertEquals("UP-opaque-18446744073709551616", json["upload_id"].asString)
+        assertEquals("upload.example.com:443", json["external_host"].asString)
+    }
+
+    @Test
+    fun partAndComplete_forwardOpaqueProviderUploadId() {
+        val token = "UP-opaque-18446744073709551616"
+        val bytes = byteArrayOf(1, 2, 3)
+        val part = KugouCloudWriteUploadPartPolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            partLogical(bytes = bytes, uploadId = token),
+            credential,
+            device,
+        ).request
+        assertEquals(token, part.url.queryParameter("upload_id"))
+
+        val complete = KugouCloudWriteUploadCompletePolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            completeLogical(uploadId = token),
+            credential,
+            device,
+        ).request
+        assertEquals(token, complete.url.queryParameter("upload_id"))
+    }
+
+    @Test
+    fun uploadPart_acceptsProviderOriginCapability_andPreservesRawBinaryBodyByteForByte() {
         val bytes = byteArrayOf(0, 1, 2, 0x7f, 0x80.toByte(), 0xff.toByte())
         val policy = KugouCloudWriteUploadPartPolicy(clockSeconds = { 1_700_000_000L })
         val prepared = policy.prepare(partLogical(bytes = bytes), credential, device)
@@ -201,16 +279,26 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertEquals(1024 * 1024, CLOUD_WRITE_CLIENT_PART_SIZE_BYTES)
 
         assertRejected(policy, partLogical(endpoint = "https://upload.example.com/v4/multipart/musicclound/upload_part", bytes = bytes))
+        assertEquals(
+            "upload.example.com",
+            policy.prepare(partLogical(externalHost = "http://upload.example.com", bytes = bytes), credential, device).request.url.host,
+        )
+        assertEquals(
+            "upload.example.com",
+            policy.prepare(partLogical(externalHost = "https://upload.example.com", bytes = bytes), credential, device).request.url.host,
+        )
         listOf(
-            "http://upload.example.com",
-            "https://upload.example.com",
             "upload.example.com/path",
             "upload.example.com?x=1",
             "upload.example.com#f",
             "u:p@upload.example.com",
-            "upload.example.com\n",
+            "upload.exa\nmple.com",
             "",
         ).forEach { host -> assertRejected(policy, partLogical(externalHost = host, bytes = bytes)) }
+        assertEquals(
+            "upload.example.com",
+            policy.prepare(partLogical(externalHost = "  upload.example.com  ", bytes = bytes), credential, device).request.url.host,
+        )
     }
 
     @Test
@@ -304,8 +392,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertFalse(requireNotNull(transformed).contains("Deleted"))
         assertNull(prepared.responseBodyTransformer(KugouAuthHttpResponse(500, "ciphertext", encryptedAck)))
 
-        assertRejected(
-            policy,
+        val numericPrepared = policy.prepare(
             AuthenticatedRequest(
                 backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = CLOUD_WRITE_DELETE_PURPOSE,
@@ -313,7 +400,57 @@ class KugouCloudWriteAuthenticatedPolicyTest {
                 method = "POST",
                 body = """{"data":[{"kv_id":123,"album_audio_id":0}]}""",
             ),
+            credential,
+            device,
         )
+        val numericBody = String(
+            requireNotNull(standardCloudAesDecrypt(numericPrepared.request.bodyBytes(), "abcdef")),
+            StandardCharsets.UTF_8,
+        )
+        val numericRow = JsonParser.parseString(numericBody).asJsonObject["data"].asJsonArray.single().asJsonObject
+        assertTrue(numericRow["kv_id"].asJsonPrimitive.isNumber)
+        assertEquals(123L, numericRow["kv_id"].asLong)
+    }
+
+    @Test
+    fun standardDeleteEmitsClosedWireShapeDiagnosticsBeforeCommitParser() {
+        val policy = KugouCloudWriteDeletePolicy(cloudWireFactory = deterministicCloudWireFactory())
+        val prepared = policy.prepare(
+            AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
+                purpose = CLOUD_WRITE_DELETE_PURPOSE,
+                endpoint = CLOUD_WRITE_DELETE_URL,
+                method = "POST",
+                body = """{"data":[{"kv_id":"000123opaque","album_audio_id":0}]}""",
+            ),
+            credential,
+            device,
+        )
+        val encryptedAck = standardCloudAesEncrypt(
+            """{"status":"1","error_code":"0","data":{"flag":1}}""".toByteArray(),
+            "abcdef",
+        )
+        val lines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(lines::add)
+        try {
+            assertEquals(
+                """{"provider_commit_accepted":true}""",
+                prepared.responseBodyTransformer(KugouAuthHttpResponse(200, "ciphertext", encryptedAck)),
+            )
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
+
+        val wire = lines.single { it.startsWith("event=CLOUD_WRITE_DELETE_WIRE") }
+        assertTrue(wire.contains("backend=STANDARD"))
+        assertTrue(wire.contains("http_status=200"))
+        assertTrue(wire.contains("decrypt_success=true"))
+        assertTrue(wire.contains("root_type=OBJECT"))
+        assertTrue(wire.contains("status_type=STRING"))
+        assertTrue(wire.contains("business_status=1"))
+        assertTrue(wire.contains("error_code_type=STRING"))
+        assertTrue(wire.contains("error_code=0"))
+        assertFalse(wire.contains("000123opaque"))
     }
 
     private fun deterministicCloudWireFactory() = KugouCloudEncryptedWireFactory(
@@ -329,7 +466,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         query = query,
     )
 
-    private fun initiateLogical() = AuthenticatedRequest(
+    private fun initiateLogical(tail: ByteArray? = null) = AuthenticatedRequest(
         backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE,
         endpoint = CLOUD_WRITE_UPLOAD_INITIATE_URL,
@@ -341,12 +478,14 @@ class KugouCloudWriteAuthenticatedPolicyTest {
             "source_hash" to "source-hash",
             "authorization" to "provider-capability",
         ),
+        binaryBody = tail,
     )
 
     private fun partLogical(
         endpoint: String = CLOUD_WRITE_UPLOAD_PART_LOGICAL_ENDPOINT,
         externalHost: String = "upload.example.com:443",
         bytes: ByteArray,
+        uploadId: String = "123",
     ) = AuthenticatedRequest(
         backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_PART_PURPOSE,
@@ -357,12 +496,12 @@ class KugouCloudWriteAuthenticatedPolicyTest {
             "authorization" to "provider-capability",
             "filename" to FILE_MD5,
             "partnumber" to "2",
-            "upload_id" to "123",
+            "upload_id" to uploadId,
         ),
         binaryBody = bytes,
     )
 
-    private fun completeLogical() = AuthenticatedRequest(
+    private fun completeLogical(uploadId: String = "123") = AuthenticatedRequest(
         backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE,
         endpoint = CLOUD_WRITE_UPLOAD_COMPLETE_LOGICAL_ENDPOINT,
@@ -372,7 +511,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
             "authorization" to "provider-capability",
             "filename" to FILE_MD5,
             "partnumber" to "3",
-            "upload_id" to "123",
+            "upload_id" to uploadId,
         ),
     )
 

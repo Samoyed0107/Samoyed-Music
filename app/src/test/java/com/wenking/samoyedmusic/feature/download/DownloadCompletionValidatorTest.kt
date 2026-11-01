@@ -37,6 +37,29 @@ class DownloadCompletionValidatorTest {
     }
 
     @Test
+    fun providerOriginalCommonAudioContainersKeepExactExtensionAndMime() {
+        for ((extension, mime) in listOf(
+            "m4a" to "audio/mp4",
+            "aac" to "audio/aac",
+            "ogg" to "audio/ogg",
+            "opus" to "audio/ogg",
+            "wav" to "audio/wav",
+            "wma" to "audio/x-ms-wma",
+        )) {
+            val validation = DownloadCompletionValidator.validate(
+                bytesComplete(
+                    expected = 8,
+                    container = DownloadContainerFamily.ProviderOriginal,
+                    extension = extension,
+                ),
+                tempFile(8),
+            ) as DownloadCompletionValidation.Valid
+            assertEquals(extension, validation.artifact.extension)
+            assertEquals(mime, validation.artifact.mimeType)
+        }
+    }
+
+    @Test
     fun zeroByteFileIsRejected() {
         val result = bytesComplete(expected = 8)
         val validation = DownloadCompletionValidator.validate(result, tempFile(0))

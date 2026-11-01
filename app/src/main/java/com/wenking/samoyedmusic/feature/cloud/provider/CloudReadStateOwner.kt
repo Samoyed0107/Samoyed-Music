@@ -10,24 +10,39 @@ import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
-import com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouCloudReadRepository
+import com.wenking.samoyedmusic.feature.cloud.provider.remote.BackendCloudReadRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 sealed interface CloudReadState {
     data object LoginRequired : CloudReadState
     data object Idle : CloudReadState
-    data class Loading(val accountIdentity: AccountIdentity) : CloudReadState
+    data class Loading(
+        val accountIdentity: AccountIdentity,
+        val sessionGeneration: SessionGeneration? = null,
+    ) : CloudReadState
     data class Content(val snapshot: CloudReadSnapshot) : CloudReadState
     data class Empty(val snapshot: CloudReadSnapshot) : CloudReadState
-    data class Error(val accountIdentity: AccountIdentity, val failure: CloudReadFailure) : CloudReadState
-    data class RiskVerificationRequired(val accountIdentity: AccountIdentity, val eventId: String?) : CloudReadState
-    data class ReAuthRequired(val accountIdentity: AccountIdentity, val failure: CloudReadFailure) : CloudReadState
+    data class Error(
+        val accountIdentity: AccountIdentity,
+        val failure: CloudReadFailure,
+        val sessionGeneration: SessionGeneration? = null,
+    ) : CloudReadState
+    data class RiskVerificationRequired(
+        val accountIdentity: AccountIdentity,
+        val eventId: String?,
+        val sessionGeneration: SessionGeneration? = null,
+    ) : CloudReadState
+    data class ReAuthRequired(
+        val accountIdentity: AccountIdentity,
+        val failure: CloudReadFailure,
+        val sessionGeneration: SessionGeneration? = null,
+    ) : CloudReadState
 }
 
 @Stable
 class CloudReadStateOwner(
-    private val repository: CloudReadRepository = KugouCloudReadRepository(),
+    private val repository: CloudReadRepository = BackendCloudReadRepository(),
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
 ) : ViewModel() {
@@ -60,7 +75,7 @@ class CloudReadStateOwner(
         val sessionGeneration = context.sessionGeneration
         boundIdentity = accountIdentity
         boundSession = sessionGeneration
-        state = CloudReadState.Loading(accountIdentity)
+        state = CloudReadState.Loading(accountIdentity, sessionGeneration)
         (requestScope ?: viewModelScope).launch {
             val result = repository.load(context)
             if (!isCurrent(localGeneration, accountIdentity, sessionGeneration)) return@launch
@@ -68,10 +83,11 @@ class CloudReadStateOwner(
                 is CloudReadResult.Success -> mapSuccess(context, result.snapshot)
                 is CloudReadResult.Failure -> when (val failure = result.failure) {
                     CloudReadFailure.Stale -> CloudReadState.Idle
-                    CloudReadFailure.SessionExpired -> CloudReadState.ReAuthRequired(accountIdentity, failure)
+                    CloudReadFailure.SessionExpired ->
+                        CloudReadState.ReAuthRequired(accountIdentity, failure, sessionGeneration)
                     is CloudReadFailure.RiskVerificationRequired ->
-                        CloudReadState.RiskVerificationRequired(accountIdentity, failure.eventId)
-                    else -> CloudReadState.Error(accountIdentity, failure)
+                        CloudReadState.RiskVerificationRequired(accountIdentity, failure.eventId, sessionGeneration)
+                    else -> CloudReadState.Error(accountIdentity, failure, sessionGeneration)
                 }
             }
         }
@@ -82,7 +98,11 @@ class CloudReadStateOwner(
             snapshot.sessionGeneration != context.sessionGeneration ||
             snapshot.providerTotal != snapshot.orderedItems.size.toLong()
         ) {
-            return CloudReadState.Error(context.accountIdentity, CloudReadFailure.InvalidResponse)
+            return CloudReadState.Error(
+                context.accountIdentity,
+                CloudReadFailure.InvalidResponse,
+                context.sessionGeneration,
+            )
         }
         return if (snapshot.providerTotal == 0L) CloudReadState.Empty(snapshot) else CloudReadState.Content(snapshot)
     }

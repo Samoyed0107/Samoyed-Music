@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecuto
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.cloud.provider.remote.KugouCloudWriteRepository
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -50,9 +51,69 @@ class CloudWriteDeleteRepositoryStateTest {
         assertEquals("https://mcloudservice.kugou.com/v1/del_files", request.endpoint)
         assertEquals("POST", request.method)
         val row = JsonParser.parseString(requireNotNull(request.body)).asJsonObject["data"].asJsonArray.single().asJsonObject
-        assertTrue(row["kv_id"].asJsonPrimitive.isString)
-        assertEquals("000123", row["kv_id"].asString)
+        assertTrue(row["kv_id"].asJsonPrimitive.isNumber)
+        assertEquals(123L, row["kv_id"].asLong)
         assertEquals(77L, row["album_audio_id"].asLong)
+    }
+
+    @Test
+    fun standardDelete_preservesTrulyOpaqueKvIdAsString() = runBlocking {
+        val context = context()
+        val target = CloudMembershipId(context.accountIdentity, "000123opaque")
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val repo = KugouCloudWriteRepository(
+            recordingReadRepository(
+                ArrayDeque(
+                    listOf(
+                        success(context, listOf(item(target, albumAudioId = "0"))),
+                        success(context, emptyList()),
+                    ),
+                ),
+            ),
+        )
+
+        val result = repo.delete(
+            context.withExecutor { request ->
+                requests += request
+                AuthenticatedResponse(200, """{"provider_commit_accepted":true}""")
+            },
+            target,
+        )
+
+        assertEquals(CloudDeleteOutcome.Succeeded(target), result)
+        val row = JsonParser.parseString(requireNotNull(requests.single().body))
+            .asJsonObject["data"].asJsonArray.single().asJsonObject
+        assertTrue(row["kv_id"].asJsonPrimitive.isString)
+        assertEquals("000123opaque", row["kv_id"].asString)
+    }
+
+    @Test
+    fun deleteDiagnosticsReportClosedVocabularyProviderAckWithoutMembershipIds() = runBlocking {
+        val context = context()
+        val target = CloudMembershipId(context.accountIdentity, "secret-membership-id")
+        val readRepository = recordingReadRepository(
+            ArrayDeque(
+                listOf(
+                    success(context, listOf(item(target, albumAudioId = "77"))),
+                    success(context, emptyList()),
+                ),
+            ),
+        )
+        val lines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(lines::add)
+        try {
+            val result = KugouCloudWriteRepository(readRepository).delete(
+                context.withExecutor { AuthenticatedResponse(200, """{"provider_commit_accepted":true}""") },
+                target,
+            )
+            assertEquals(CloudDeleteOutcome.Succeeded(target), result)
+            assertTrue(lines.any { it.contains("event=CLOUD_WRITE_REQUEST") && it.contains("stage=CLOUD_WRITE_DELETE") })
+            assertTrue(lines.any { it.contains("event=CLOUD_DELETE_PREFLIGHT") && it.contains("state=READY_TO_MUTATE") && it.contains("backend=STANDARD") })
+            assertTrue(lines.any { it.contains("event=CLOUD_WRITE_RESULT") && it.contains("stage=CLOUD_WRITE_DELETE") && it.contains("http_status=200") && it.contains("transformed_body=true") })
+            assertFalse(lines.joinToString("\n").contains("secret-membership-id"))
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
     }
 
     @Test
@@ -137,9 +198,46 @@ class CloudWriteDeleteRepositoryStateTest {
             context.withExecutor { writes++; AuthenticatedResponse(200, "") },
             other,
         )
-        assertEquals(CloudDeleteOutcome.Failed(other, CloudWriteFailure.AccountMismatch), mismatch)
+        assertEquals(CloudDeleteOutcome.Failed(other, CloudWriteFailure.AuthorityMismatch), mismatch)
         assertEquals(0, writes)
-        assertEquals(1, mismatchReads.loadCount)
+        assertEquals(0, mismatchReads.loadCount)
+    }
+
+    @Test
+    fun deletePreflightDiagnosticsClassifyPreMutationExitsWithoutIdentifiers() = runBlocking {
+        val context = context()
+        val target = CloudMembershipId(context.accountIdentity, "secret-target")
+        val lines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(lines::add)
+        try {
+            val timeout = KugouCloudWriteRepository(
+                recordingReadRepository(ArrayDeque(listOf(CloudReadResult.Failure(CloudReadFailure.Timeout)))),
+            ).delete(context.withExecutor { error("must not mutate") }, target)
+            assertEquals(
+                CloudDeleteOutcome.Failed(target, CloudWriteFailure.ReadFailure(CloudReadFailure.Timeout)),
+                timeout,
+            )
+
+            val absent = KugouCloudWriteRepository(
+                recordingReadRepository(ArrayDeque(listOf(success(context, emptyList())))),
+            ).delete(context.withExecutor { error("must not mutate") }, target)
+            assertEquals(CloudDeleteOutcome.NoOpAlreadySatisfied(target), absent)
+
+            val other = CloudMembershipId(AccountIdentity(AccountProvider.KUGOU, "other-account"), "secret-target")
+            val mismatch = KugouCloudWriteRepository(
+                recordingReadRepository(ArrayDeque(listOf(success(context, listOf(item(target)))))),
+            ).delete(context.withExecutor { error("must not mutate") }, other)
+            assertEquals(CloudDeleteOutcome.Failed(other, CloudWriteFailure.AuthorityMismatch), mismatch)
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
+
+        val joined = lines.joinToString("\n")
+        assertTrue(lines.any { it.contains("event=CLOUD_DELETE_PREFLIGHT") && it.contains("state=PRE_READ_FAILURE") })
+        assertTrue(lines.any { it.contains("event=CLOUD_DELETE_PREFLIGHT") && it.contains("state=TARGET_ABSENT") })
+        assertTrue(lines.any { it.contains("event=CLOUD_DELETE_PREFLIGHT") && it.contains("state=AUTHORITY_MISMATCH") })
+        assertFalse(joined.contains("secret-target"))
+        assertFalse(joined.contains("other-account"))
     }
 
     @Test
@@ -309,10 +407,13 @@ class CloudWriteDeleteRepositoryStateTest {
     }
 
     @Test
-    fun opaqueKvId_isPreservedExactly_andAlbumAudioIdFallsBackToZero() = runBlocking {
+    fun standardKvId_representationPreservesProviderSemantics_andAlbumAudioIdFallsBackToZero() = runBlocking {
         val context = context()
-        val ids = listOf("000123", "922337203685477580812345")
-        for (id in ids) {
+        val cases = listOf(
+            "000123" to 123L,
+            "922337203685477580812345" to null,
+        )
+        for ((id, numericExpected) in cases) {
             val target = CloudMembershipId(context.accountIdentity, id)
             val requests = mutableListOf<AuthenticatedRequest>()
             val reads = recordingReadRepository(
@@ -327,8 +428,13 @@ class CloudWriteDeleteRepositoryStateTest {
             )
             assertEquals(CloudDeleteOutcome.Succeeded(target), outcome)
             val row = JsonParser.parseString(requireNotNull(requests.single().body)).asJsonObject["data"].asJsonArray.single().asJsonObject
-            assertTrue(row["kv_id"].asJsonPrimitive.isString)
-            assertEquals(id, row["kv_id"].asString)
+            if (numericExpected != null) {
+                assertTrue(row["kv_id"].asJsonPrimitive.isNumber)
+                assertEquals(numericExpected, row["kv_id"].asLong)
+            } else {
+                assertTrue(row["kv_id"].asJsonPrimitive.isString)
+                assertEquals(id, row["kv_id"].asString)
+            }
             assertEquals(0L, row["album_audio_id"].asLong)
         }
     }

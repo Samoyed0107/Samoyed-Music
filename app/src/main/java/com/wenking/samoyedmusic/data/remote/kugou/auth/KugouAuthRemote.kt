@@ -486,6 +486,7 @@ class KugouAuthProviderGateway(
                     statusCode = 599,
                     body = result.error.toString(),
                     failureCategory = result.diagnosticCategory,
+                    transportFailure = result.error,
                 )
             }
         }

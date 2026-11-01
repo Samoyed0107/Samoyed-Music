@@ -256,7 +256,10 @@ class CloudReadProviderCoreTest {
         val fields = CloudReadSnapshot::class.java.declaredFields
             .filterNot { it.isSynthetic || Modifier.isStatic(it.modifiers) }
             .map { it.name }.toSet()
-        assertEquals(setOf("accountIdentity", "sessionGeneration", "providerTotal", "orderedItems"), fields)
+        assertEquals(
+            setOf("accountIdentity", "sessionGeneration", "providerTotal", "orderedItems", "providerListVersion"),
+            fields,
+        )
         assertTrue(fields.none { it.contains("capacity", true) || it.contains("quota", true) || it.contains("used", true) })
     }
 
@@ -433,7 +436,13 @@ class CloudReadProviderCoreTest {
         yield()
         pending[0].complete(successSnapshot(context(user = "user-a", generation = 1), emptyList()))
         yield()
-        assertEquals(CloudReadState.Loading(AccountIdentity(AccountProvider.KUGOU, "user-a")), owner.state)
+        assertEquals(
+            CloudReadState.Loading(
+                AccountIdentity(AccountProvider.KUGOU, "user-a"),
+                context(user = "user-a", generation = 1).sessionGeneration,
+            ),
+            owner.state,
+        )
 
         current = context(user = "user-b", generation = 1)
         pending[1].complete(successSnapshot(context(user = "user-a", generation = 1), emptyList()))

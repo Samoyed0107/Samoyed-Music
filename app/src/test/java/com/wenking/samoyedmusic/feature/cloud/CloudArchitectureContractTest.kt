@@ -47,18 +47,77 @@ class CloudArchitectureContractTest {
     }
 
     @Test
-    fun uploadPickerRouteRemainsButReadSurfaceCannotFabricateUploadSuccess() {
+    fun uploadPickerAndManagerUseRealUploadOwnerWithoutFabricatedReadMembership() {
         val nav = source("KcpNavHost.kt")
         val destinations = source("AppDestination.kt")
         val screens = source("CloudScreens.kt")
 
         assertTrue(destinations.contains("my/cloud/search"))
         assertTrue(destinations.contains("my/cloud/upload"))
+        assertTrue(destinations.contains("my/cloud/uploads"))
         assertEquals(1, Regex("CloudUploadPickerScreen\\(").findAll(nav).count())
-        assertEquals(2, Regex("cloudUploadPickerState\\.openUploadPicker\\(").findAll(nav).count())
+        assertEquals(1, Regex("cloudUploadPickerState\\.openProductionUploadPicker\\(").findAll(nav).count())
         assertFalse(nav.contains("cloudReadState.openUploadPicker"))
         assertFalse(screens.contains("state.confirmUpload()"))
-        assertTrue(screens.contains("上传功能暂不可用"))
+        assertTrue(nav.contains("onSubmit = cloudUploadStateOwner::admit"))
+        assertTrue(nav.contains("cloudUploadStateOwner.refreshAuthBinding()"))
+        assertTrue(nav.contains("CloudUploadManagerScreen("))
+        assertTrue(source("CloudUploadStateOwner.kt").contains("AtomicFile(file)"))
+        assertTrue(screens.contains("上传成功 · 已在云盘中确认"))
+        assertFalse(screens.contains("上传功能暂不可用"))
+    }
+
+    @Test
+    fun uploadRetryReusesOneLogicalRowAndTracksFailureAttemptsSeparately() {
+        val owner = source("CloudUploadStateOwner.kt")
+        val screens = source("CloudScreens.kt")
+
+        assertTrue(owner.contains("val failureCount: Int = 0"))
+        assertFalse(owner.contains("taskId = UUID.randomUUID().toString(),\n            admittedGeneration = context.sessionGeneration.value,\n            phase = CloudUploadPhase.Preparing"))
+        assertTrue(owner.contains("current.map { task -> if (task.taskId == old.taskId) replacement else task }"))
+        assertTrue(screens.contains("tasks.sumOf(CloudUploadTask::failureCount)"))
+    }
+
+    @Test
+    fun uploadManagerHidesSucceededRowsButKeepsUnderlyingTaskState() {
+        val screens = source("CloudScreens.kt")
+        val manager = screens.substringAfter("fun CloudUploadManagerScreen(")
+            .substringBefore("private fun CloudUploadStatusSurface(")
+
+        assertTrue(manager.contains("val visibleTasks = tasks.filterNot"))
+        assertTrue(manager.contains("CloudUploadPhase.Succeeded"))
+        assertTrue(manager.contains("if (visibleTasks.isEmpty())"))
+        assertTrue(manager.contains("items(visibleTasks, key = CloudUploadTask::taskId)"))
+    }
+
+    @Test
+    fun failedUploadOffersDismissAlongsideRetry_andSuccessRefreshesCloudRead() {
+        val owner = source("CloudUploadStateOwner.kt")
+        val screens = source("CloudScreens.kt")
+        val nav = source("KcpNavHost.kt")
+
+        assertTrue(owner.contains("fun dismiss(taskId: String)"))
+        assertTrue(screens.contains("Text(\"取消\")"))
+        assertTrue(nav.contains("onDismiss = cloudUploadStateOwner::dismiss"))
+        assertTrue(nav.contains("onCloudRefresh()"))
+    }
+
+    @Test
+    fun cloudMainUsesOneVerticalLazyListAndFrozenScrollContract() {
+        val screens = source("CloudScreens.kt")
+        val main = screens.substringAfter("fun PrivateMusicCloudScreen(")
+            .substringBefore("fun CloudSearchScreen(")
+
+        assertEquals(1, Regex("\\bLazyColumn\\(").findAll(main).count())
+        assertFalse(main.contains("CloudBackupRelationshipCard"))
+        assertFalse(main.contains("本地可备份"))
+        assertFalse(main.contains("CloudReadContent("))
+        assertTrue(main.contains("CloudHeader("))
+        assertTrue(main.contains("CloudCapacityCard(capacityState, onRetry)"))
+        assertTrue(main.contains("stickyHeader(\"cloud-toolbar\")"))
+        assertTrue(main.contains("CloudSongTableHeader()"))
+        assertTrue(main.contains("LibrarySelectionActionBar("))
+        assertTrue(main.contains("LibraryToolbarAction(\"上传\", LibraryIconGraphic.Download, onClick = onUpload)"))
     }
 
     @Test
@@ -66,7 +125,8 @@ class CloudArchitectureContractTest {
         val screens = source("CloudScreens.kt")
         val models = source("CloudModels.kt")
 
-        assertFalse(screens.contains("CloudCapacityCard"))
+        assertTrue(screens.contains("CloudCapacityCard"))
+        assertTrue(screens.contains("capacityState: CloudCapacityState"))
         assertFalse(screens.contains("state.capacity"))
         assertFalse(screens.contains("60 GB"))
         assertTrue(screens.contains("容量信息暂不可用"))

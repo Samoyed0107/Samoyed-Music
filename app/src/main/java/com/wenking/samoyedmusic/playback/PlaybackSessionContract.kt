@@ -643,6 +643,7 @@ internal object PlaybackSessionBundleCodec {
                 V6Field("cloud_account_provider", V6RuntimeType.STRING),
                 V6Field("cloud_account_id", V6RuntimeType.STRING),
                 V6Field("cloud_membership_id", V6RuntimeType.STRING),
+                V6Field("cloud_session_namespace", V6RuntimeType.STRING),
                 V6Field("cloud_hash", V6RuntimeType.STRING),
                 V6Field("cloud_audio_id", V6RuntimeType.STRING),
                 V6Field("cloud_album_audio_id", V6RuntimeType.STRING),
@@ -721,6 +722,7 @@ internal object PlaybackSessionBundleCodec {
                 putString("cloud_account_provider", context.membershipId.accountIdentity.provider.name)
                 putString("cloud_account_id", context.membershipId.accountIdentity.nativeUserId)
                 putString("cloud_membership_id", context.membershipId.providerKvId)
+                putString("cloud_session_namespace", context.membershipId.sessionNamespace.storageToken)
                 putString("cloud_hash", context.sourceRef.providerHash)
                 putString("cloud_audio_id", context.sourceRef.audioId)
                 putString("cloud_album_audio_id", context.sourceRef.albumAudioId)
@@ -826,8 +828,13 @@ internal object PlaybackSessionBundleCodec {
             "private_cloud" -> runCatching {
                 val provider = com.wenking.samoyedmusic.feature.account.auth.AccountProvider.valueOf(requireNotNull(bundle.getString("cloud_account_provider")))
                 val account = com.wenking.samoyedmusic.feature.account.auth.AccountIdentity(provider, requireNotNull(bundle.getString("cloud_account_id")))
+                val namespace = when (bundle.getString("cloud_session_namespace")) {
+                    null, "standard" -> com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.STANDARD
+                    "lite" -> com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE
+                    else -> error("Unsupported Cloud session namespace.")
+                }
                 PlaybackSourceContext.PrivateMusicCloudResolution(
-                    com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId(account, requireNotNull(bundle.getString("cloud_membership_id"))),
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId(account, requireNotNull(bundle.getString("cloud_membership_id")), namespace),
                     CloudPlaybackSourceRef(requireNotNull(bundle.getString("cloud_hash")), bundle.getString("cloud_audio_id"), bundle.getString("cloud_album_audio_id"), bundle.getString("cloud_file_name")),
                 )
             }.getOrNull() ?: return null

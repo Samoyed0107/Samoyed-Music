@@ -52,3 +52,34 @@ internal fun accountListeningRankReadAuthorityOrNull(
             it.sessionGeneration.namespace == expectedNamespace
     }
 }
+
+/**
+ * Cloud-read-only authority seam. Broad private authority intentionally remains Standard-only.
+ */
+internal fun accountCloudReadAuthorityOrNull(
+    selectedBackend: KugouBackend,
+    selectedAuthority: AuthenticatedRequestContext?,
+): AuthenticatedRequestContext? {
+    val authority = selectedAuthority ?: return null
+    val expectedNamespace = KugouSessionNamespace.fromBackend(selectedBackend)
+    return authority.takeIf {
+        it.sessionNamespace == expectedNamespace &&
+            it.sessionGeneration.namespace == expectedNamespace
+    }
+}
+
+/**
+ * Cloud-write-only authority seam. Upload/Delete have independent Standard/Lite provider
+ * policies; widening this seam must not widen Favorites, playlist, or other private writes.
+ */
+internal fun accountCloudWriteAuthorityOrNull(
+    selectedBackend: KugouBackend,
+    selectedAuthority: AuthenticatedRequestContext?,
+): AuthenticatedRequestContext? {
+    val authority = selectedAuthority ?: return null
+    val expectedNamespace = KugouSessionNamespace.fromBackend(selectedBackend)
+    return authority.takeIf {
+        it.sessionNamespace == expectedNamespace &&
+            it.sessionGeneration.namespace == expectedNamespace
+    }
+}
