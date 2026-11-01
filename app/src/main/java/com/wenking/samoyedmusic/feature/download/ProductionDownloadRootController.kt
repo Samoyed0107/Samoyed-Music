@@ -230,8 +230,16 @@ internal class ProductionDownloadRootController(
     ): ManagedDownloadBatchResult = coroutineScope {
         val selected = songs.distinctBy(Song::id)
         if (!state.initialized) return@coroutineScope notReadyBatchResult(selected.size)
+        val requestedQuality = quality ?: return@coroutineScope ManagedDownloadBatchResult(
+            requestedCount = selected.size,
+            newlyAdmittedCount = 0,
+            alreadyDownloadedCount = 0,
+            alreadyManagedCount = 0,
+            notRequestableCount = selected.size,
+            admissionFailedCount = 0,
+        )
         val outcomes = selected.map { song ->
-            async { admitAndAwait(song, quality ?: song.quality, backendProvenance) }
+            async { admitAndAwait(song, requestedQuality, backendProvenance) }
         }.awaitAll()
         ManagedDownloadBatchResult(
             requestedCount = selected.size,
@@ -244,9 +252,12 @@ internal class ProductionDownloadRootController(
         )
     }
 
-    suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult {
+    suspend fun confirmDownloads(
+        plan: ManagedDownloadPlan,
+        quality: AudioQuality,
+    ): ManagedDownloadBatchResult {
         if (!state.initialized || !plan.isRootReady) return notReadyBatchResult(plan.selectedCount)
-        val result = admitDownloads(plan.eligibleMissingSongs)
+        val result = admitDownloads(plan.eligibleMissingSongs, quality)
         val durablyDownloadedIds = plan.alreadyDownloadedSongs.mapTo(hashSetOf(), Song::id)
         val alreadyManagedOnlyCount = buildList {
             addAll(plan.activeSongs)

@@ -35,7 +35,7 @@ class R6AudioDownloadBoundaryAcceptanceTest {
         assertEquals(1, admission.eligibleSongs.size)
         val durableRequest = downloadRequestFor(
             admission.eligibleSongs.single(),
-            requestedDownloadQualityFor(lite),
+            requireNotNull(requestedDownloadQualityFor(lite)),
             requestedDownloadBackendFor(lite),
         )!!
         assertEquals(KugouBackendProvenance.Known(KugouBackend.LITE), durableRequest.backendProvenance)
@@ -68,7 +68,7 @@ class R6AudioDownloadBoundaryAcceptanceTest {
         val lite = action(KugouBackend.LITE)
         val request = downloadRequestFor(
             lite.song,
-            requestedDownloadQualityFor(lite),
+            requireNotNull(requestedDownloadQualityFor(lite)),
             requestedDownloadBackendFor(lite),
         )!!
         var anonymousCalls = 0
@@ -95,7 +95,7 @@ class R6AudioDownloadBoundaryAcceptanceTest {
         val lite = action(KugouBackend.LITE)
         val request = downloadRequestFor(
             lite.song,
-            requestedDownloadQualityFor(lite),
+            requireNotNull(requestedDownloadQualityFor(lite)),
             requestedDownloadBackendFor(lite),
         )!!
         var sourceCalls = 0
@@ -116,8 +116,8 @@ class R6AudioDownloadBoundaryAcceptanceTest {
     @Test fun canonicalBackendAuthorityPersistsAndSeparatesStableIdentity() {
         val lite = action(KugouBackend.LITE)
         val standard = action(KugouBackend.STANDARD)
-        val a = downloadRequestFor(lite.song, requestedDownloadQualityFor(lite), requestedDownloadBackendFor(lite))!!
-        val b = downloadRequestFor(standard.song, requestedDownloadQualityFor(standard), requestedDownloadBackendFor(standard))!!
+        val a = downloadRequestFor(lite.song, requireNotNull(requestedDownloadQualityFor(lite)), requestedDownloadBackendFor(lite))!!
+        val b = downloadRequestFor(standard.song, AudioQuality.Standard, requestedDownloadBackendFor(standard))!!
         assertNotEquals(a, b)
         assertNotEquals(a.stableId, b.stableId)
         var payload: String? = null

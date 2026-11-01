@@ -158,11 +158,14 @@ class R6AudioDownloadComposeAcceptanceTest {
             override val isRootReady = true
             override fun resolve(request: SongActionRequest) = request
             override fun planDownloads(songs: Collection<Song>): ManagedDownloadPlan = error("Unused")
-            override suspend fun confirmDownloads(plan: ManagedDownloadPlan): ManagedDownloadBatchResult = error("Unused")
+            override suspend fun confirmDownloads(
+                plan: ManagedDownloadPlan,
+                quality: AudioQuality,
+            ): ManagedDownloadBatchResult = error("Unused")
             override suspend fun admitDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult = error("Unused")
             override suspend fun admitLiteDownloads(songs: Collection<Song>, quality: AudioQuality?): ManagedDownloadBatchResult = error("Unused")
             override suspend fun admitLiteAlbumDownloads(candidates: Collection<LiteAlbumDownloadCandidate>): LiteAlbumDownloadBatchResult = error("Unused")
-            override fun admit(song: Song) = false
+            override fun admit(song: Song, quality: AudioQuality) = false
             override fun performActiveDownloadAction(managedDownloadId: String, action: ManagedDownloadActiveAction): Boolean {
                 assertEquals(request.stableId, managedDownloadId); actions += action
                 active = active.map { it.copy(phase = if (action == ManagedDownloadActiveAction.Pause) ManagedDownloadActivePhase.Paused else ManagedDownloadActivePhase.Transferring) }

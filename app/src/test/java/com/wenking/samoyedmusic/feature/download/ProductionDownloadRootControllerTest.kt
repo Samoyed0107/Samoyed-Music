@@ -271,7 +271,7 @@ class ProductionDownloadRootControllerTest {
         assertFalse(controller.admit(candidate, candidate.quality))
         assertSame(ManagedDownloadAdmissionOutcome.NotReady, controller.admitAndAwait(candidate, candidate.quality))
 
-        val batch = controller.admitDownloads(listOf(candidate))
+        val batch = controller.admitDownloads(listOf(candidate), candidate.quality)
         assertEquals(1, batch.requestedCount)
         assertEquals(1, batch.notReadyCount)
 
@@ -280,7 +280,7 @@ class ProductionDownloadRootControllerTest {
             ProductionDownloadRootState(initialized = true),
         )
         assertTrue(readyShapedPlan.isEnabled)
-        val confirmation = controller.confirmDownloads(readyShapedPlan)
+        val confirmation = controller.confirmDownloads(readyShapedPlan, candidate.quality)
         assertEquals(1, confirmation.requestedCount)
         assertEquals(1, confirmation.notReadyCount)
         assertEquals(0, coordinatorAdmissionCalls)
@@ -720,7 +720,7 @@ class ProductionDownloadRootControllerTest {
         )
         controller.recoverStartup()
 
-        val result = controller.admitDownloads(songs)
+        val result = controller.admitDownloads(songs, AudioQuality.Standard)
 
         assertEquals(3, result.requestedCount)
         assertEquals(1, result.newlyAdmittedCount)

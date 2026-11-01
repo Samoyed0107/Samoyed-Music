@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.download
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
@@ -223,6 +224,21 @@ internal fun DownloadRequestIdentity.matchesManagedSourceProjection(other: Downl
         (canonicalBaseContentKey == null ||
             other.canonicalBaseContentKey == null ||
             canonicalBaseContentKey == other.canonicalBaseContentKey)
+
+/**
+ * Pre-chooser projection for one canonical Song. It deliberately carries no requested quality:
+ * metadata Highest Known quality is not download request intent.
+ */
+internal fun DownloadRequestIdentity.matchesManagedSourceProjection(
+    song: Song,
+    backend: KugouBackendProvenance,
+): Boolean {
+    val ref = RemoteCatalogRef.parseCanonicalId(song.id) ?: return false
+    val baseHash = song.hash?.trim()?.lowercase()?.takeIf(String::isNotEmpty) ?: return false
+    if (songRef != ref || nativeAlbum != null || nativeCloud != null || backendProvenance != backend) return false
+    return canonicalBaseContentKey?.equals(baseHash, ignoreCase = true)
+        ?: providerContentKey.equals(baseHash, ignoreCase = true)
+}
 
 /** Optional native IDs are evidence, not prerequisites or wildcard guesses for known conflicts.
  * A sparse Lite row may match one fuller persisted operation on AAI + compatible base hash;

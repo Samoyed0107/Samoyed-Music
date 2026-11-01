@@ -537,13 +537,13 @@ private fun sourceRemovalAction(request: SongActionRequest): SongAction? {
 
 fun isDownloadStructurallyRequestable(
     song: Song,
-    quality: AudioQuality = song.quality,
+    quality: AudioQuality? = null,
 ): Boolean {
     val songRef = RemoteCatalogRef.parseCanonicalId(song.id) ?: return false
     return songRef.provider == RemoteCatalogProvider.Kugou &&
         songRef.entityKind == RemoteCatalogEntityKind.Song &&
         !song.hash.isNullOrBlank() &&
-        quality.isProviderRequestable
+        (quality == null || quality.isProviderRequestable)
 }
 
 fun remoteSongActionRequest(

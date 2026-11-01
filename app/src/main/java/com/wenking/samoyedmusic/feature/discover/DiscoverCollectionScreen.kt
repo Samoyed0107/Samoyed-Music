@@ -72,7 +72,7 @@ import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
-import com.wenking.samoyedmusic.feature.localmusic.ManagedBatchDownloadConfirmation
+import com.wenking.samoyedmusic.feature.playlist.StandardManagedBatchDownloadQualitySurface
 import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
@@ -197,13 +197,17 @@ private fun DiscoverReadOnlyCollectionScreen(
         onExitSelection = { selection = selection.exit() },
     )
     pendingDownloadPlan?.let { plan ->
-        ManagedBatchDownloadConfirmation(
-            plan = plan,
-            onConfirm = {
+        StandardManagedBatchDownloadQualitySurface(
+            songs = plan.eligibleMissingSongs,
+            isDownloadRootReady = plan.isRootReady,
+            repository = downloadLibrary.standardDownloadCapabilities,
+            onConfirm = { _, quality ->
                 pendingDownloadPlan = null
                 selection = selection.exit()
                 scope.launch {
-                    downloadNotice = managedDownloadBatchNotice(downloadLibrary.confirmDownloads(plan))
+                    downloadNotice = managedDownloadBatchNotice(
+                        downloadLibrary.confirmDownloads(plan, quality),
+                    )
                 }
             },
             onDismiss = { pendingDownloadPlan = null },

@@ -167,26 +167,22 @@ class Stage1DownloadLibraryStateTest {
     @Test
     fun providerRequestableQualityIsRequiredForStage1DownloadCapability() {
         AudioQuality.providerRequestable.forEach { quality ->
-            assertTrue(isDownloadStructurallyRequestable(song("known-${quality.name}").copy(quality = quality)))
+            val candidate = song("known-${quality.name}").copy(quality = quality)
+            assertTrue(isDownloadStructurallyRequestable(candidate))
+            assertTrue(isDownloadStructurallyRequestable(candidate, quality))
         }
 
-        assertFalse(isDownloadStructurallyRequestable(song("unknown").copy(quality = AudioQuality.Unknown)))
+        val unknown = song("unknown").copy(quality = AudioQuality.Unknown)
+        assertTrue(isDownloadStructurallyRequestable(unknown))
+        assertFalse(isDownloadStructurallyRequestable(unknown, AudioQuality.Unknown))
     }
 
     @Test
-    fun unknownQualityIsUnavailableThroughOrdinarySongActions() {
+    fun unknownMetadataQualityDoesNotRemoveOrdinaryDownloadActionBeforeQualityChoice() {
         val unknown = song("unknown-action").copy(quality = AudioQuality.Unknown)
-        val state = Stage1DownloadLibraryState(emptyList())
-        val request = state.resolve(
-            remoteSongActionRequest(unknown, SongActionContext.Search),
-        )
+        val request = remoteSongActionRequest(unknown, SongActionContext.Search)
 
-        assertFalse(request.capabilities.canDownload)
-        assertEquals(
-            com.wenking.samoyedmusic.feature.songaction.SongDownloadState.Unsupported,
-            request.capabilities.downloadState,
-        )
-        assertFalse(songActionsFor(request, false).any { it.id == SongActionId.Download })
+        assertTrue(request.capabilities.canDownload)
     }
 
     @Test

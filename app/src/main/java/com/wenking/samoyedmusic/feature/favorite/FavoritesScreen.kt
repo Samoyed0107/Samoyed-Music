@@ -33,7 +33,7 @@ import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.entitydetail.asFavoriteVideo
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
-import com.wenking.samoyedmusic.feature.localmusic.ManagedBatchDownloadConfirmation
+import com.wenking.samoyedmusic.feature.playlist.StandardManagedBatchDownloadQualitySurface
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
@@ -258,13 +258,17 @@ private fun FavoriteSongsContent(
         val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
 
         pendingDownloadPlan?.let { pendingPlan ->
-            ManagedBatchDownloadConfirmation(
-                plan = pendingPlan,
-                onConfirm = {
+            StandardManagedBatchDownloadQualitySurface(
+                songs = pendingPlan.eligibleMissingSongs,
+                isDownloadRootReady = pendingPlan.isRootReady,
+                repository = downloadLibrary.standardDownloadCapabilities,
+                onConfirm = { _, quality ->
                     pendingDownloadPlan = null
                     onStateChange(state.exitSelection())
                     scope.launch {
-                        downloadNotice = managedDownloadBatchNotice(downloadLibrary.confirmDownloads(pendingPlan))
+                        downloadNotice = managedDownloadBatchNotice(
+                            downloadLibrary.confirmDownloads(pendingPlan, quality),
+                        )
                     }
                 },
                 onDismiss = { pendingDownloadPlan = null },

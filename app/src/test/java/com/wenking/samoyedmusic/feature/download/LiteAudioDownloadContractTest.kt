@@ -25,6 +25,7 @@ import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -68,7 +69,7 @@ class LiteAudioDownloadContractTest {
         assertTrue(lite.isLiteDownloadRequest())
         assertEquals(AudioQuality.Standard, requestedDownloadQualityFor(lite))
         assertFalse(standard.isLiteDownloadRequest())
-        assertEquals(AudioQuality.HiRes, requestedDownloadQualityFor(standard))
+        assertNull(requestedDownloadQualityFor(standard))
     }
 
     @Test
