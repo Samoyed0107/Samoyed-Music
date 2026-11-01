@@ -96,6 +96,26 @@ internal fun interface PurchasedDownloadEvidenceSource {
     ): PurchasedPlaybackEvidenceResult
 }
 
+internal fun PurchasedContentEvidence.matchesDownloadProbe(
+    context: AuthenticatedRequestContext,
+    probe: PurchasedDownloadProbe,
+    expectedNamespace: KugouSessionNamespace,
+): Boolean {
+    if (backendNamespace != expectedNamespace || !authority().matches(context)) return false
+    val stored = trackIdentity.normalized()
+    if (stored.albumAudioId != probe.albumAudioId) return false
+    if (stored.albumId != null && probe.albumId != null && stored.albumId != probe.albumId) return false
+    return when (val scope = purchaseScope) {
+        PurchasedPurchaseScope.Single -> true
+        is PurchasedPurchaseScope.AlbumChild -> {
+            val purchasedAlbumId = scope.purchasedAlbum.nativeId.toLongOrNull() ?: return false
+            probe.albumId != null &&
+                probe.albumId == purchasedAlbumId &&
+                stored.albumId == purchasedAlbumId
+        }
+    }
+}
+
 internal sealed interface PurchasedAlbumMembershipResult {
     data object NotMember : PurchasedAlbumMembershipResult
     data object InvalidIdentity : PurchasedAlbumMembershipResult

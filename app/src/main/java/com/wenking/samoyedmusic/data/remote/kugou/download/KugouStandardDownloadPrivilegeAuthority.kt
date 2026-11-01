@@ -20,7 +20,7 @@ import com.wenking.samoyedmusic.feature.account.purchased.PurchasedContentEviden
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadEvidenceSource
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadProbe
 import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceResult
-import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPurchaseScope
+import com.wenking.samoyedmusic.feature.account.purchased.matchesDownloadProbe
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
@@ -213,7 +213,12 @@ internal class KugouStandardDownloadPrivilegeAuthority(
                     PurchasedPlaybackEvidenceResult.InvalidIdentity ->
                         return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
                     is PurchasedPlaybackEvidenceResult.Current -> {
-                        if (purchased.evidence.matchesStandardPurchasedDownloadProbe(context, probe)) {
+                        if (purchased.evidence.matchesDownloadProbe(
+                                context,
+                                probe,
+                                KugouSessionNamespace.STANDARD,
+                            )
+                        ) {
                             updated[quality] = rendition.copy(
                                 capability = rendition.capability.copy(
                                     access = DownloadAccess.ExactSourceCandidate,
@@ -243,29 +248,6 @@ internal class KugouStandardDownloadQualityCapabilityRepository(
         is RemoteDataResult.Success -> if (authority.isCurrent(result.value)) {
             DownloadCapabilityResult.Success(result.value.evidence.capabilities.values.toList())
         } else DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
-    }
-}
-
-private fun PurchasedContentEvidence.matchesStandardPurchasedDownloadProbe(
-    context: AuthenticatedRequestContext,
-    probe: PurchasedDownloadProbe,
-): Boolean {
-    if (backendNamespace != KugouSessionNamespace.STANDARD || !authority().matches(context)) {
-        return false
-    }
-    val stored = trackIdentity.normalized()
-    if (stored.albumAudioId != probe.albumAudioId) return false
-    if (stored.albumId != null && probe.albumId != null && stored.albumId != probe.albumId) {
-        return false
-    }
-    return when (val scope = purchaseScope) {
-        PurchasedPurchaseScope.Single -> true
-        is PurchasedPurchaseScope.AlbumChild -> {
-            val purchasedAlbumId = scope.purchasedAlbum.nativeId.toLongOrNull() ?: return false
-            probe.albumId != null &&
-                probe.albumId == purchasedAlbumId &&
-                stored.albumId == purchasedAlbumId
-        }
     }
 }
 

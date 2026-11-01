@@ -51,6 +51,11 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
+import com.wenking.samoyedmusic.feature.account.purchased.KugouPurchasedPlaybackEvidenceSource
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadEvidenceSource
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadProbe
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceResult
+import com.wenking.samoyedmusic.feature.account.purchased.matchesDownloadProbe
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
@@ -109,6 +114,7 @@ internal class KugouLiteDownloadAuthority(
     private val availability: () -> ProductionMediaAuthAvailability,
     private val isCurrent: (AuthenticatedRequestContext) -> Boolean,
     private val sideEffectLease: ((AuthenticatedRequestContext) -> DownloadSessionSideEffectLease)? = null,
+    private val purchasedEvidenceSource: PurchasedDownloadEvidenceSource? = null,
     private val privilegeParser: LiteVipPrivilegeParser = LiteVipPrivilegeParser(),
     private val entitlementParser: LiteVipEntitlementParser = LiteVipEntitlementParser(),
     private val identityParser: KugouAudioIdentityResponseParser = KugouAudioIdentityResponseParser(),
@@ -127,14 +133,21 @@ internal class KugouLiteDownloadAuthority(
                             DownloadSessionSideEffectResult.Current(result.value)
                         AuthenticatedSessionSideEffectResult.Stale ->
                             DownloadSessionSideEffectResult.Stale
-                    }
+                }
             }
         },
+        purchasedEvidenceSource = KugouPurchasedPlaybackEvidenceSource(runtime),
     )
 
     private data class PrivilegeSelection(
         val capability: DownloadQualityCapability,
         val evidence: LitePrivilegeRenditionEvidence,
+    )
+
+    private data class PrivilegeTarget(
+        val baseHash: String,
+        val albumId: String?,
+        val albumAudioId: String?,
     )
 
     private sealed interface PrivilegeResult {
@@ -240,17 +253,38 @@ internal class KugouLiteDownloadAuthority(
                 result.selection
             }
         }
+        val hydratedPurchasedIdentity = if (
+            purchasedEvidenceSource != null &&
+            privilege.capability.access == DownloadAccess.VipRequired &&
+            privilege.evidence.albumAudioId == null
+        ) {
+            hydratePurchasedSongProbeIdentity(context, query, privilege)
+        } else {
+            null
+        }
+        val purchaseAwarePrivilege = when (val result = qualifyPurchasedCandidate(
+            context = context,
+            privilege = privilege,
+            albumAudioId = privilege.evidence.albumAudioId?.toLongOrNull()?.takeIf { it > 0L }
+                ?: hydratedPurchasedIdentity?.first,
+            albumId = query.providerAlbumId?.toLongOrNull()?.takeIf { it > 0L }
+                ?: hydratedPurchasedIdentity?.second,
+        )) {
+            is RemoteDataResult.Failure ->
+                return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
+            is RemoteDataResult.Success -> result.value
+        }
         val request = DownloadRequestIdentity(
             songRef = query.songRef,
             requestedQuality = quality,
-            providerContentKey = privilege.capability.providerRenditionHash,
+            providerContentKey = purchaseAwarePrivilege.capability.providerRenditionHash,
             backendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE),
             canonicalBaseContentKey = query.providerContentHash,
         )
         val admission = finishAdmission(
             context = context,
             request = request,
-            privilege = privilege,
+            privilege = purchaseAwarePrivilege,
             knownAlbumId = query.providerAlbumId,
             canonicalBaseHash = query.providerContentHash.trim().lowercase(),
         )
@@ -279,10 +313,20 @@ internal class KugouLiteDownloadAuthority(
             is PrivilegeResult.Failure -> return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
             is PrivilegeResult.Success -> result.selection
         }
+        val purchaseAwarePrivilege = when (val result = qualifyPurchasedCandidate(
+            context = context,
+            privilege = privilege,
+            albumAudioId = candidate.identity.albumAudioId,
+            albumId = candidate.identity.albumId,
+        )) {
+            is RemoteDataResult.Failure ->
+                return LiteDownloadAdmission.Rejected(result.error.toDownloadFailure())
+            is RemoteDataResult.Success -> result.value
+        }
         val request = DownloadRequestIdentity(
             songRef = null,
             requestedQuality = quality,
-            providerContentKey = privilege.capability.providerRenditionHash,
+            providerContentKey = purchaseAwarePrivilege.capability.providerRenditionHash,
             nativeAlbum = candidate.identity,
             backendProvenance = KugouBackendProvenance.Known(KugouBackend.LITE),
             canonicalBaseContentKey = baseHash,
@@ -290,7 +334,7 @@ internal class KugouLiteDownloadAuthority(
         val admission = finishAdmission(
             context = context,
             request = request,
-            privilege = privilege,
+            privilege = purchaseAwarePrivilege,
             knownAlbumId = candidate.identity.albumId?.toString(),
             canonicalBaseHash = baseHash,
         )
@@ -334,7 +378,11 @@ internal class KugouLiteDownloadAuthority(
                         "Lite provider-native resume omitted the canonical Standard hash.",
                     ),
                 )
-            baseHash to request.nativeAlbum.albumId?.toString()
+            PrivilegeTarget(
+                baseHash = baseHash,
+                albumId = request.nativeAlbum.albumId?.toString(),
+                albumAudioId = request.nativeAlbum.albumAudioId.toString(),
+            )
         } else {
             val ref = request.songRef ?: return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Lite Download canonical Song identity is missing."),
@@ -370,19 +418,32 @@ internal class KugouLiteDownloadAuthority(
                         "Lite Download resume identity omitted the canonical Standard hash.",
                     ),
                 )
-            standardHash to identity.albumId
+            PrivilegeTarget(
+                baseHash = standardHash,
+                albumId = identity.albumId,
+                albumAudioId = identity.albumAudioId,
+            )
         }
         val privilege = when (val result = fetchPrivilege(
             context,
-            privilegeTarget.first,
-            privilegeTarget.second,
+            privilegeTarget.baseHash,
+            privilegeTarget.albumId,
             request.requestedQuality,
         )) {
             PrivilegeResult.Absent -> return DownloadSourceResult.Failure(RemoteDataError.InvalidResponse.toDownloadFailure())
             is PrivilegeResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
             is PrivilegeResult.Success -> result.selection
         }
-        if (!privilege.capability.providerRenditionHash.equals(request.providerContentKey, ignoreCase = true)) {
+        val purchaseAwarePrivilege = when (val result = qualifyPurchasedCandidate(
+            context = context,
+            privilege = privilege,
+            albumAudioId = privilegeTarget.albumAudioId?.toLongOrNull()?.takeIf { it > 0L },
+            albumId = privilegeTarget.albumId?.toLongOrNull()?.takeIf { it > 0L },
+        )) {
+            is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
+            is RemoteDataResult.Success -> result.value
+        }
+        if (!purchaseAwarePrivilege.capability.providerRenditionHash.equals(request.providerContentKey, ignoreCase = true)) {
             return DownloadSourceResult.Failure(
                 DownloadSourceFailure.InvalidSource("Lite privilege changed the exact requested rendition hash."),
             )
@@ -390,9 +451,9 @@ internal class KugouLiteDownloadAuthority(
         return when (val admission = finishAdmission(
             context = context,
             request = request,
-            privilege = privilege,
-            knownAlbumId = privilegeTarget.second,
-            canonicalBaseHash = privilegeTarget.first,
+            privilege = purchaseAwarePrivilege,
+            knownAlbumId = privilegeTarget.albumId,
+            canonicalBaseHash = privilegeTarget.baseHash,
         )) {
             is LiteDownloadAdmission.Accepted -> DownloadSourceResult.Success(admission.descriptor)
             is LiteDownloadAdmission.Rejected -> DownloadSourceResult.Failure(admission.failure)
@@ -401,6 +462,88 @@ internal class KugouLiteDownloadAuthority(
 
     override fun discard(request: DownloadRequestIdentity) {
         staged.remove(request.stableId)
+    }
+
+    private suspend fun hydratePurchasedSongProbeIdentity(
+        context: AuthenticatedRequestContext,
+        query: DownloadCapabilityQuery,
+        privilege: PrivilegeSelection,
+    ): Pair<Long, Long?>? {
+        val ref = query.songRef?.takeIf {
+            it.provider == RemoteCatalogProvider.Kugou &&
+                it.entityKind == RemoteCatalogEntityKind.Song
+        } ?: return null
+        val response = executeCurrent(context, liteVipIdentityRequest(ref.nativeId)) ?: return null
+        if (responseError(response) != null) return null
+        val lookup = KugouAudioIdentityLookup(
+            mixSongId = ref.nativeId,
+            expectedStandardHash = query.providerContentHash,
+            knownAlbumId = query.providerAlbumId,
+            expectedQualityHashes = mapOf(
+                privilege.capability.quality to privilege.capability.providerRenditionHash,
+            ),
+            strictQualityHashes = true,
+            requiredQuality = privilege.capability.quality,
+        )
+        val parsed = (identityParser.parseDetailed(response.body, lookup)
+            as? KugouAudioIdentityParseResult.Success)?.value ?: return null
+        if (!isCurrentContext(context)) return null
+        val albumAudioId = parsed.albumAudioId.toLongOrNull()?.takeIf { it > 0L } ?: return null
+        val albumId = parsed.albumId?.toLongOrNull()?.takeIf { it > 0L }
+        return albumAudioId to albumId
+    }
+
+    private suspend fun qualifyPurchasedCandidate(
+        context: AuthenticatedRequestContext,
+        privilege: PrivilegeSelection,
+        albumAudioId: Long?,
+        albumId: Long?,
+    ): RemoteDataResult<PrivilegeSelection> {
+        val source = purchasedEvidenceSource
+        if (source == null ||
+            privilege.capability.access != DownloadAccess.VipRequired ||
+            albumAudioId == null
+        ) {
+            return RemoteDataResult.Success(privilege)
+        }
+
+        val probe = PurchasedDownloadProbe(
+            albumAudioId = albumAudioId,
+            albumId = albumId,
+            requestedQuality = privilege.capability.quality,
+            providerContentHash = privilege.capability.providerRenditionHash,
+        )
+        val purchased = source.lookup(context, probe)
+        currentCoroutineContext().ensureActive()
+        if (!isCurrentContext(context)) return RemoteDataResult.Failure(RemoteDataError.AuthRequired)
+
+        return when (purchased) {
+            PurchasedPlaybackEvidenceResult.Stale ->
+                RemoteDataResult.Failure(RemoteDataError.AuthRequired)
+            PurchasedPlaybackEvidenceResult.InvalidIdentity ->
+                RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+            PurchasedPlaybackEvidenceResult.NotPurchased,
+            is PurchasedPlaybackEvidenceResult.Unavailable,
+            -> RemoteDataResult.Success(privilege)
+            is PurchasedPlaybackEvidenceResult.Current -> {
+                if (purchased.evidence.matchesDownloadProbe(
+                        context,
+                        probe,
+                        KugouSessionNamespace.LITE,
+                    )
+                ) {
+                    RemoteDataResult.Success(
+                        privilege.copy(
+                            capability = privilege.capability.copy(
+                                access = DownloadAccess.ExactSourceCandidate,
+                            ),
+                        ),
+                    )
+                } else {
+                    RemoteDataResult.Success(privilege)
+                }
+            }
+        }
     }
 
     private suspend fun fetchPrivilege(
