@@ -270,7 +270,7 @@ internal class KugouLiteCloudWriteDeletePolicy(
             rejectLiteCloudWrite("Lite Cloud-W del_files accepts only semantic JSON.")
         }
         val logicalBody = request.body ?: rejectLiteCloudWrite("Lite Cloud-W del_files body is required.")
-        liteValidateDeleteBody(logicalBody)
+        val providerBody = litePrepareDeleteBody(logicalBody)
         val userId = credential.accountIdentity.nativeUserId.toLongOrNull()?.takeIf { it > 0L }
             ?: rejectLiteCloudWrite("Lite Cloud-W userid must be a positive numeric provider id.")
         val seed = seedProvider().also(::liteRequireSeed)
@@ -281,7 +281,7 @@ internal class KugouLiteCloudWriteDeletePolicy(
             buildCloudProofPlaintext(seed, userId, credential.token).toByteArray(StandardCharsets.UTF_8),
         )
         if (proof.size != LITE_CLOUD_RSA_BYTES) rejectLiteCloudWrite("Lite Cloud-W RSA proof width is invalid.")
-        val encryptedBody = standardCloudAesEncrypt(logicalBody.toByteArray(StandardCharsets.UTF_8), seed)
+        val encryptedBody = standardCloudAesEncrypt(providerBody.toByteArray(StandardCharsets.UTF_8), seed)
         val query = linkedMapOf(
             "clienttime" to clientTime,
             "mid" to device.mid,
@@ -496,7 +496,7 @@ private fun liteValidateAddFilesBody(body: String): JsonObject {
     return root.deepCopy()
 }
 
-private fun liteValidateDeleteBody(body: String) {
+private fun litePrepareDeleteBody(body: String): String {
     val root = liteStrictObject(body, "del_files")
     if (root.keySet() != setOf("data")) rejectLiteCloudWrite("Lite Cloud-W del_files top-level keys are invalid.")
     val data = root["data"]?.takeIf(JsonElement::isJsonArray)?.asJsonArray
@@ -505,8 +505,12 @@ private fun liteValidateDeleteBody(body: String) {
     val row = data[0].takeIf(JsonElement::isJsonObject)?.asJsonObject
         ?: rejectLiteCloudWrite("Lite Cloud-W del_files row must be an object.")
     if (row.keySet() != setOf("kv_id", "album_audio_id")) rejectLiteCloudWrite("Lite Cloud-W del_files row keys are invalid.")
-    row.liteString("kv_id", true)
+    val kvIdRaw = row.liteString("kv_id", true)
+    val kvId = kvIdRaw.takeIf(LITE_POSITIVE::matches)?.toLongOrNull()?.takeIf { it > 0L }
+        ?: rejectLiteCloudWrite("Lite Cloud-W kv_id must be a positive provider integer.")
     row.liteNonnegativeLong("album_audio_id")
+    row.addProperty("kv_id", kvId)
+    return LITE_CLOUD_WRITE_GSON.toJson(root)
 }
 
 private fun liteStrictObject(body: String, operation: String): JsonObject {

@@ -37,6 +37,7 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
 
     @Test
     fun liteDeleteUsesConceptAuthorityAndEncryptedV1MutationWire() {
+
         val policy = KugouLiteCloudWriteDeletePolicy(
             clockSeconds = { 1_700_000_000L },
             seedProvider = { "abcdef" },
@@ -47,7 +48,7 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
                 purpose = CLOUD_WRITE_DELETE_PURPOSE,
                 endpoint = CLOUD_WRITE_DELETE_URL,
                 method = "POST",
-                body = """{"data":[{"kv_id":"kv-1","album_audio_id":123}]}""",
+                body = """{"data":[{"kv_id":"123","album_audio_id":123}]}""",
             ),
             credential,
             device,
@@ -64,7 +65,9 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
 
         val encrypted = Buffer().also { requireNotNull(prepared.request.body).writeTo(it) }.readByteArray()
         val plaintext = String(requireNotNull(standardCloudAesDecrypt(encrypted, "abcdef")), StandardCharsets.UTF_8)
-        assertEquals("kv-1", JsonParser.parseString(plaintext).asJsonObject["data"].asJsonArray[0].asJsonObject["kv_id"].asString)
+        val deleteRow = JsonParser.parseString(plaintext).asJsonObject["data"].asJsonArray[0].asJsonObject
+        assertTrue(deleteRow["kv_id"].asJsonPrimitive.isNumber)
+        assertEquals(123L, deleteRow["kv_id"].asLong)
 
         val encryptedResponse = standardCloudAesEncrypt(
             """{"status":1,"error_code":0}""".toByteArray(StandardCharsets.UTF_8),
@@ -93,7 +96,28 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
         assertTrue(deleteWire.contains("root_type=OBJECT"))
         assertTrue(deleteWire.contains("status_type=NUMBER"))
         assertTrue(deleteWire.contains("error_code_type=NUMBER"))
-        assertFalse(deleteWire.contains("kv-1"))
+        assertFalse(deleteWire.contains("123"))
+    }
+
+    @Test
+    fun liteDeleteRejectsNonnumericProviderKvIdBeforeDispatch() {
+        val policy = KugouLiteCloudWriteDeletePolicy(
+            clockSeconds = { 1_700_000_000L },
+            seedProvider = { "abcdef" },
+        )
+        assertThrows(UnacceptedAuthProviderWireException::class.java) {
+            policy.prepare(
+                AuthenticatedRequest(
+                    backend = KugouBackend.LITE,
+                    purpose = CLOUD_WRITE_DELETE_PURPOSE,
+                    endpoint = CLOUD_WRITE_DELETE_URL,
+                    method = "POST",
+                    body = """{"data":[{"kv_id":"kv-1","album_audio_id":123}]}""",
+                ),
+                credential,
+                device,
+            )
+        }
     }
 
     @Test
