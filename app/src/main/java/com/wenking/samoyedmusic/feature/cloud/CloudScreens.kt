@@ -633,10 +633,7 @@ fun CloudUploadManagerScreen(
 ) {
     val active = tasks.count { !it.terminal }
     val completed = tasks.count { it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded }
-    val failed = tasks.count {
-        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed ||
-            it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous
-    }
+    val failed = tasks.sumOf(CloudUploadTask::failureCount)
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
             CloudHeader(

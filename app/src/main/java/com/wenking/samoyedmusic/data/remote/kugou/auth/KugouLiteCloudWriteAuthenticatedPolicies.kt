@@ -543,9 +543,16 @@ private fun liteParseInitiateCapability(body: String): String? {
     val root = liteProviderObject(body) ?: return null
     if (!root.liteProviderSucceeded()) return null
     val data = root["data"]?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
-    val uploadId = data.liteProviderPositiveLong("upload_id") ?: return null
-    val host = data.liteProviderString("external_host")?.let { runCatching { liteRequireExternalHost(it) }.getOrNull() }
-        ?: return null
+    val uploadId = data.liteProviderPositiveLong("upload_id")
+    val rawHost = data.liteProviderString("external_host")
+    val host = rawHost?.let { runCatching { liteRequireExternalHost(it) }.getOrNull() }
+    RuntimeClosureDiagnostics.cloudWriteInitiateParser(
+        backend = KugouBackend.LITE,
+        uploadIdAccepted = uploadId != null,
+        externalHostPresent = rawHost != null,
+        externalHostAccepted = host != null,
+    )
+    if (uploadId == null || host == null) return null
     val result = linkedMapOf<String, Any>("upload_id" to uploadId, "external_host" to host)
     data.liteProviderString("x-bss-filename")?.takeIf(String::isNotBlank)?.let { result["x-bss-filename"] = it }
     data.liteProviderString("receipt")?.takeIf(String::isNotBlank)?.let { result["receipt"] = it }
@@ -590,7 +597,7 @@ private fun JsonObject.liteProviderSucceeded(): Boolean {
     val error = get("error_code") ?: get("errcode")
     if (error != null && !error.isJsonNull) {
         val primitive = error.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return false
-        if (!primitive.isNumber || primitive.asString.toLongOrNull() != 0L) return false
+        if (primitive.liteProviderNonnegativeLongOrNull() != 0L) return false
     }
     return true
 }
@@ -601,10 +608,12 @@ private fun JsonObject.liteProviderString(name: String): String? =
 private fun JsonObject.liteProviderPositiveLong(name: String): Long? =
     liteProviderNonnegativeLong(name)?.takeIf { it > 0L }
 
-private fun JsonObject.liteProviderNonnegativeLong(name: String): Long? {
-    val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
-    if (!primitive.isNumber) return null
-    val raw = primitive.asString
+private fun JsonObject.liteProviderNonnegativeLong(name: String): Long? =
+    get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive?.liteProviderNonnegativeLongOrNull()
+
+private fun com.google.gson.JsonPrimitive.liteProviderNonnegativeLongOrNull(): Long? {
+    if (!isNumber && !isString) return null
+    val raw = asString
     if (!LITE_NONNEGATIVE.matches(raw)) return null
     return raw.toLongOrNull()
 }

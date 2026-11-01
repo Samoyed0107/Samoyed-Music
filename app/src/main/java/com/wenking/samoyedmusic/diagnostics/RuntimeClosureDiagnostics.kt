@@ -93,6 +93,14 @@ internal object RuntimeClosureDiagnostics {
         val errorCode = (root?.get("error_code") ?: root?.get("errcode"))
             ?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
             ?.takeIf { it.isNumber }?.asInt
+        val uploadIdPrimitive = data?.get("upload_id")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+        val uploadIdType = when {
+            uploadIdPrimitive == null -> "MISSING"
+            uploadIdPrimitive.isNumber -> "NUMBER"
+            uploadIdPrimitive.isString -> "STRING"
+            uploadIdPrimitive.isBoolean -> "BOOLEAN"
+            else -> "OTHER"
+        }
         val host = data?.get("external_host")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
             ?.takeIf { it.isString }?.asString
         val hostShape = when {
@@ -113,10 +121,21 @@ internal object RuntimeClosureDiagnostics {
             "CLOUD_WRITE_INITIATE_WIRE",
             "backend=${backend.name} http_status=${safeStatus(httpStatus)} root_type=$rootType " +
                 "business_status=${status ?: "NONE"} error_code=${errorCode ?: "NONE"} data_object=${data != null} " +
-                "upload_id_present=${data?.has("upload_id") == true} external_host_shape=$hostShape " +
+                "upload_id_present=${data?.has("upload_id") == true} upload_id_type=$uploadIdType external_host_shape=$hostShape " +
                 "provider_filename_present=${data?.has("x-bss-filename") == true} receipt_present=${data?.has("receipt") == true}",
         )
     }
+
+    fun cloudWriteInitiateParser(
+        backend: KugouBackend,
+        uploadIdAccepted: Boolean,
+        externalHostPresent: Boolean,
+        externalHostAccepted: Boolean,
+    ) = emit(
+        "CLOUD_WRITE_INITIATE_PARSER",
+        "backend=${backend.name} upload_id_accepted=$uploadIdAccepted " +
+            "external_host_present=$externalHostPresent external_host_accepted=$externalHostAccepted",
+    )
 
     fun comments(
         stage: String,

@@ -49,6 +49,7 @@ data class CloudUploadTask(
     val md5: String? = null,
     val fingerprintSizeBytes: Long? = null,
     val mutationBoundary: CloudUploadMutationBoundary? = null,
+    val failureCount: Int = 0,
     val message: String? = null,
 ) {
     val terminal: Boolean get() = phase in TERMINAL_UPLOAD_PHASES
@@ -64,7 +65,7 @@ class CloudUploadStateOwner private constructor(
     private val repository: CloudUploadRepository,
     private val store: CloudUploadTaskStore,
 ) : ViewModel() {
-    var tasks by mutableStateOf(store.load().map(::recoverPersistedTask))
+    var tasks by mutableStateOf(compactPersistedUploadTasks(store.load().map(::recoverPersistedTask)))
         private set
     private val jobs = linkedMapOf<String, Job>()
 
@@ -194,7 +195,6 @@ class CloudUploadStateOwner private constructor(
             return CloudUploadAdmissionResult.Rejected("同一文件仍有待确认的云盘上传结果，请先重新检查该任务。")
         }
         val replacement = old.copy(
-            taskId = UUID.randomUUID().toString(),
             admittedGeneration = context.sessionGeneration.value,
             phase = CloudUploadPhase.Preparing,
             bytesUploaded = 0L,
@@ -203,7 +203,7 @@ class CloudUploadStateOwner private constructor(
             mutationBoundary = null,
             message = null,
         )
-        mutate { it + replacement }
+        mutate { current -> current.map { task -> if (task.taskId == old.taskId) replacement else task } }
         launch(replacement.taskId, context, context.cloudUploadAuthorityBinding())
         return CloudUploadAdmissionResult.Admitted(listOf(replacement.taskId))
     }
@@ -255,7 +255,13 @@ class CloudUploadStateOwner private constructor(
         jobs[taskId] = viewModelScope.launch {
             try {
                 if (!binding.matches(context)) {
-                    update(taskId) { it.copy(phase = CloudUploadPhase.Failed, message = "上传授权已变化。") }
+                    update(taskId) {
+                        it.copy(
+                            phase = CloudUploadPhase.Failed,
+                            failureCount = it.failureCount + 1,
+                            message = "上传授权已变化。",
+                        )
+                    }
                     return@launch
                 }
                 val outcome = repository.upload(
@@ -282,6 +288,7 @@ class CloudUploadStateOwner private constructor(
                             phase = CloudUploadPhase.Failed,
                             md5 = outcome.fingerprint?.md5 ?: it.md5,
                             fingerprintSizeBytes = outcome.fingerprint?.sizeBytes ?: it.fingerprintSizeBytes,
+                            failureCount = it.failureCount + 1,
                             message = outcome.message,
                         )
                     }
@@ -292,6 +299,7 @@ class CloudUploadStateOwner private constructor(
                             fingerprintSizeBytes = outcome.fingerprint.sizeBytes,
                             bytesUploaded = outcome.fingerprint.sizeBytes,
                             totalBytes = outcome.fingerprint.sizeBytes,
+                            failureCount = it.failureCount + 1,
                             message = outcome.message,
                         )
                     }
@@ -445,6 +453,19 @@ class CloudUploadStateOwner private constructor(
             }
         }
     }
+}
+
+internal fun compactPersistedUploadTasks(tasks: List<CloudUploadTask>): List<CloudUploadTask> {
+    val merged = linkedMapOf<Triple<String, String, String>, CloudUploadTask>()
+    tasks.forEach { task ->
+        val key = Triple(task.accountNativeId, task.namespaceToken, task.asset.stableAssetId)
+        val inferredFailureCount = task.failureCount.coerceAtLeast(
+            if (task.phase == CloudUploadPhase.Failed || task.phase == CloudUploadPhase.Ambiguous) 1 else 0,
+        )
+        val cumulativeFailureCount = (merged[key]?.failureCount ?: 0) + inferredFailureCount
+        merged[key] = task.copy(failureCount = cumulativeFailureCount)
+    }
+    return merged.values.toList()
 }
 
 private class AndroidCloudUploadAssetReader(

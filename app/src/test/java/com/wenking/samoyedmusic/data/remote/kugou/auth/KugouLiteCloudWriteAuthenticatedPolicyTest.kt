@@ -155,6 +155,36 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
     }
 
     @Test
+    fun liteUploadInitiate_acceptsProviderNumericStringUploadIdLikeOfficialOptLong() {
+        val prepared = KugouLiteCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE,
+                endpoint = CLOUD_WRITE_UPLOAD_INITIATE_URL,
+                method = "POST",
+                query = mapOf(
+                    "filename" to FILE_MD5,
+                    "extendname" to "mp3",
+                    "filesize" to "123456",
+                    "authorization" to "provider-capability",
+                ),
+                binaryBody = byteArrayOf(1, 2, 3),
+            ),
+            credential,
+            device,
+        )
+
+        val accepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(
+                200,
+                """{"status":1,"error_code":0,"data":{"upload_id":"123","external_host":"upload.example.com","x-bss-filename":"provider-hash","receipt":"r1"}}""",
+            ),
+        )
+        val acceptedJson = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
+        assertEquals(123L, acceptedJson["upload_id"].asLong)
+    }
+
+    @Test
     fun liteAddFilesInjectsCredentialOnlyAtAuthBoundaryAndUsesV3Gateway() {
         val logicalBody = """{"data":[{"name":"song.flac","ext":"flac","author_name":"artist","hash":"$FILE_MD5","hash_std":"$FILE_MD5","audio_id":0,"bitrate":0,"album_audio_id":0,"size":123456,"timelen":180000,"receipt":"r-1"}],"list_ver":9}"""
         val prepared = KugouLiteCloudWriteAddFilesPolicy(clockSeconds = { 1_700_000_000L }).prepare(

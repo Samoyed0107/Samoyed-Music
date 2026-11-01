@@ -68,6 +68,17 @@ class CloudArchitectureContractTest {
     }
 
     @Test
+    fun uploadRetryReusesOneLogicalRowAndTracksFailureAttemptsSeparately() {
+        val owner = source("CloudUploadStateOwner.kt")
+        val screens = source("CloudScreens.kt")
+
+        assertTrue(owner.contains("val failureCount: Int = 0"))
+        assertFalse(owner.contains("taskId = UUID.randomUUID().toString(),\n            admittedGeneration = context.sessionGeneration.value,\n            phase = CloudUploadPhase.Preparing"))
+        assertTrue(owner.contains("current.map { task -> if (task.taskId == old.taskId) replacement else task }"))
+        assertTrue(screens.contains("tasks.sumOf(CloudUploadTask::failureCount)"))
+    }
+
+    @Test
     fun cloudMainUsesOneVerticalLazyListAndFrozenScrollContract() {
         val screens = source("CloudScreens.kt")
         val main = screens.substringAfter("fun PrivateMusicCloudScreen(")
