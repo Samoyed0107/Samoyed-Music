@@ -75,12 +75,35 @@ class StandardAccountDownloadAuthorityR20FTest {
         assertEquals(456L, result.descriptor.expectedFileSize)
     }
 
-    @Test fun currentAccountUnavailableAndPurchaseOnlyNeverCallSource() = runBlocking {
-        for (tuple in listOf("0,2,4,1", "0,99,4,3")) {
-            val session = Session().apply { privilege = privilegeBody(tuple) }
-            val result = sourceRepository(session.authority()) { _, _ -> error("Denied source must not run") }.resolve(request())
-            assertTrue((result as DownloadSourceResult.Failure).failure is DownloadSourceFailure.AccessRestricted)
-        }
+    @Test fun currentAccountPurchaseOnlyStillNeverCallsSourceWithoutPurchasedEvidence() = runBlocking {
+        val session = Session().apply { privilege = privilegeBody("0,2,4,1") }
+        val result = sourceRepository(session.authority()) { _, _ ->
+            error("Purchase-only source must not run without Purchased evidence")
+        }.resolve(request())
+        assertTrue((result as DownloadSourceResult.Failure).failure is DownloadSourceFailure.AccessRestricted)
+    }
+
+    @Test fun currentAccountUnknownTupleIsUnresolvedAndProviderSourceRemainsAuthority() = runBlocking {
+        val session = Session().apply { privilege = privilegeBody("0,99,4,3") }
+        val snapshot = (session.authority().fetch(query) as RemoteDataResult.Success).value
+        assertEquals(
+            DownloadAccess.Unresolved,
+            snapshot.evidence.capabilities.getValue(AudioQuality.Standard).access,
+        )
+        var sourceCalls = 0
+        val success = sourceRepository(session.authority()) { hash, quality ->
+            sourceCalls++
+            assertEquals(HASH, hash)
+            assertEquals(AudioQuality.Standard, quality)
+            source()
+        }.resolve(request())
+        assertTrue(success is DownloadSourceResult.Success)
+        assertEquals(1, sourceCalls)
+
+        val denied = sourceRepository(session.authority()) { _, _ ->
+            source(status = 2, fail = listOf("pkg"))
+        }.resolve(request())
+        assertTrue(denied is DownloadSourceResult.Failure)
     }
 
     @Test fun r20hAuthenticatedR20GTupleContinuesToExactSourceButIsNotAuthorizedOnDenial() = runBlocking {

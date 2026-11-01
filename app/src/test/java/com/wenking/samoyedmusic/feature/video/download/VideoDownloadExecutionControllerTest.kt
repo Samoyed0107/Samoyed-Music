@@ -1376,6 +1376,7 @@ class VideoDownloadExecutionControllerTest {
                     input = input,
                     contentLength = 8L,
                     contentRangeStart = null,
+                    cancelAction = input::cancelTransport,
                 )
             }
             return if (startByte == 0L) {
@@ -1409,6 +1410,7 @@ class VideoDownloadExecutionControllerTest {
         val entered = CountDownLatch(1)
         private val release = CountDownLatch(1)
         private var prefixOffset = 0
+        @Volatile private var transportCancelled: Boolean = false
         @Volatile var closed: Boolean = false
             private set
 
@@ -1425,8 +1427,13 @@ class VideoDownloadExecutionControllerTest {
             }
             entered.countDown()
             check(release.await(3, TimeUnit.SECONDS)) { "Timed out waiting for transfer control." }
-            if (closed) throw IOException("transfer cancelled")
+            if (transportCancelled || closed) throw IOException("transfer cancelled")
             return -1
+        }
+
+        fun cancelTransport() {
+            transportCancelled = true
+            if (!holdAfterClose) releaseRead()
         }
 
         override fun close() {

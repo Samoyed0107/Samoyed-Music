@@ -135,6 +135,48 @@ class StandardPurchasedDownloadR1Test {
     }
 
     @Test
+    fun positiveVipPurchasedAlbumChildObservedTupleStillReachesExactProviderSource() = runBlocking {
+        val session = Session(vipType = 6, tuple = "4,10,0,0")
+        var sourceCalls = 0
+        val albumRef = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Album,
+            "444",
+        )
+        val purchased = PurchasedDownloadEvidenceSource { context, probe ->
+            PurchasedPlaybackEvidenceResult.Current(
+                evidence(
+                    context,
+                    probe.requestedQuality,
+                    probe.providerContentHash,
+                    scope = PurchasedPurchaseScope.AlbumChild(albumRef),
+                ),
+            )
+        }
+
+        val authority = session.authority(purchased)
+        val snapshot = (authority.fetch(query) as RemoteDataResult.Success).value
+        assertEquals(
+            DownloadAccess.ExactSourceCandidate,
+            snapshot.evidence.capabilities.getValue(AudioQuality.Standard).access,
+        )
+
+        val denied = sourceRepository(authority) { _, _ ->
+            sourceCalls++
+            source(status = 2, fail = listOf("buy"))
+        }.resolve(request())
+        assertTrue(denied is DownloadSourceResult.Failure)
+        assertEquals(1, sourceCalls)
+
+        val result = sourceRepository(authority) { _, _ ->
+            sourceCalls++
+            source()
+        }.resolve(request())
+        assertTrue(result is DownloadSourceResult.Success)
+        assertEquals(2, sourceCalls)
+    }
+
+    @Test
     fun purchasedAbsenceDoesNotChangeExistingFreeOrVipRoutes() = runBlocking {
         var lookups = 0
         val absent = PurchasedDownloadEvidenceSource { _, _ ->
